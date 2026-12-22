@@ -64,7 +64,7 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	defer mcpSrv.Close()
 
 	var modelCalls atomic.Int32
-	var sawMemberTool atomic.Bool
+	var sawMemberTool, resumed atomic.Bool
 	modelSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		modelCalls.Add(1)
 		if strings.Split(r.URL.Path, "?")[0] != "/v1/chat/completions" {
@@ -72,8 +72,12 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 			return
 		}
 		var body struct {
-			Model string `json:"model"`
-			Tools []struct{ Function struct{ Name string } }
+			Model    string `json:"model"`
+			Tools    []struct{ Function struct{ Name string } }
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, "bad json", http.StatusBadRequest)
@@ -84,6 +88,17 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 				sawMemberTool.Store(true)
 			}
 		}
+		content := "OPENCODE_LIVE_OK"
+		var previous bool
+		for _, message := range body.Messages {
+			if message.Role == "assistant" && strings.Contains(string(message.Content), "OPENCODE_LIVE_OK") {
+				previous = true
+			}
+			if previous && message.Role == "user" && strings.Contains(string(message.Content), "SECOND_PROMPT") {
+				content = "OPENCODE_RESUMED"
+				resumed.Store(true)
+			}
+		}
 		model := body.Model
 		if model == "" {
 			model = "fixture-chat"
@@ -91,7 +106,7 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fl, _ := w.(http.Flusher)
 		chunks := []any{
-			map[string]any{"id": "oc-1", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": "OPENCODE_LIVE_OK"}, "finish_reason": nil}}},
+			map[string]any{"id": "oc-1", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"role": "assistant", "content": content}, "finish_reason": nil}}},
 			map[string]any{"id": "oc-1", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": []any{map[string]any{"index": 0, "delta": map[string]any{}, "finish_reason": "stop"}}},
 			map[string]any{"id": "oc-1", "object": "chat.completion.chunk", "created": 1, "model": model, "choices": []any{}, "usage": map[string]any{"prompt_tokens": 35, "completion_tokens": 5, "total_tokens": 40, "prompt_tokens_details": map[string]any{"cached_tokens": 2}}},
 		}
@@ -201,6 +216,16 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 
 	if supported(status.Version, [3]int{2, 5, 1}) && !sawMemberTool.Load() {
 		t.Fatal("OpenCode 已初始化，但模型首轮未收到成员工具")
+	}
+	if receipt.NativeSessionID == "" || !status.Capabilities.Resume {
+		t.Fatal("OpenCode 未返回可续接的会话")
+	}
+	req.NativeSessionID, req.Prompt = receipt.NativeSessionID, "SECOND_PROMPT"
+	req.ContextGeneration = "gen-oc-second"
+	next, err := p.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+	if err != nil || next.State != domain.RunSucceeded || next.NativeSessionID != req.NativeSessionID ||
+		!resumed.Load() || !strings.Contains(next.Text, "OPENCODE_RESUMED") || strings.Contains(next.Text, "OPENCODE_LIVE_OK") {
+		t.Fatalf("OpenCode 续接未命中原会话或混入了历史输出，状态 %s，错误 %v", next.State, err)
 	}
 	if files, err := filepath.Glob(filepath.Join(rt, "opencode-*", "members.json")); err != nil || len(files) > 0 {
 		t.Fatal("本轮临时成员凭据未清理")

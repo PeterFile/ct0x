@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Icon } from "../../Icon";
-import { accountProviders, accountsPath, type AccountProvider, type ProviderAccount } from "../../api/accounts";
+import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
+import type { ProviderStatus } from "../../api/types";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { Data, Form, id, useRead, type PanelContext, type Write } from "../operations/shared";
 import { AccountUsage, QuotaSettings } from "./QuotaSettings";
 import { RoutingSettings, type RoutingView } from "./RoutingSettings";
 import "./accounts.css";
 
-type Panel = { kind: "add"; provider: AccountProvider } | { kind: "login" | "manage" | "remove"; account: string };
+type Panel = { kind: "add"; provider: string } | { kind: "login" | "manage" | "remove"; account: string };
 type Patch = Partial<Pick<ProviderAccount, "label" | "priority" | "default" | "paused">> & { reauth?: true };
 
-function Login({ account, check, busy }: { account: ProviderAccount; check: () => void; busy: boolean }) {
+function Login({ account, hint, check, busy }: { account: ProviderAccount; hint?: string; check: () => void; busy: boolean }) {
   const [notice, setNotice] = useState("");
   async function copy() {
     try {
@@ -22,7 +23,7 @@ function Login({ account, check, busy }: { account: ProviderAccount; check: () =
   }
   if (!account.login_command) return <p role="alert">账号目录不可用，请检查目录权限并刷新列表。</p>;
   return <div className="account-editor">
-    <p>在运行工作台的电脑上打开终端，执行以下命令{account.provider_id === "pi" ? "，进入 Pi 后输入 /login" : ""}。完成登录后再检查凭据。</p>
+    <p>在运行工作台的电脑上打开终端，执行以下命令{hint && "，" + hint}。完成登录后再检查凭据。</p>
     <code>{account.login_command}</code>
     <div className="button-row">
       <button type="button" onClick={copy}><Icon name="copy" size={14} />复制命令</button>
@@ -34,11 +35,19 @@ function Login({ account, check, busy }: { account: ProviderAccount; check: () =
 
 export default function Accounts({ context, write }: { context: PanelContext; write: Write }) {
   const result = useRead<ProviderAccount[]>(context, accountsPath);
+  const catalog = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const [routing, setRouting] = useState<RoutingView>();
   const [panel, setPanel] = useState<Panel>();
-  const busy = write.busy || result.loading;
+  const busy = write.busy || result.loading || catalog.loading;
+  const providers = catalog.data ?? [];
+  const accounts = result.data ?? [];
+  const supportsAccounts = providers.some(accountSpec);
+  const groups = new Set(providers.filter(p => accountSpec(p) || p.capabilities.quota).map(p => p.id));
+  if (catalog.data || catalog.error) {
+    for (const account of accounts) groups.add(account.provider_id);
+  }
 
-  async function add(provider: AccountProvider, label: string) {
+  async function add(provider: string, label: string) {
     const account = await write.send<ProviderAccount>(accountsPath, "POST", { provider_id: provider, label }, "已添加账号，请在本机登录。");
     if (account) setPanel({ kind: "login", account: account.id });
   }
@@ -56,29 +65,35 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
   }
 
   return <Data {...result} label="账号列表">
-    <QuotaSettings write={write} />
-    <RoutingSettings context={context} accounts={result.data ?? []} write={write} view={routing} change={setRouting} />
-    <div className="account-heading">
-      <p>未指定默认账号时，沿用各服务商在本机的登录配置。</p>
-      <button type="button" className="button-link" disabled={busy} onClick={result.retry}>刷新列表</button>
-    </div>
-    {(Object.keys(accountProviders) as AccountProvider[]).map(provider => {
-      const name = accountProviders[provider];
-      const group = (result.data ?? []).filter(a => a.provider_id === provider).sort((a, b) => a.priority - b.priority);
-      const adding = panel?.kind === "add" && panel.provider === provider;
+    <Data {...catalog} label="服务商目录">
+      {providers.some(p => p.capabilities.quota) && <QuotaSettings providers={providers} write={write} />}
+      {supportsAccounts && <RoutingSettings context={context} accounts={accounts} providers={providers} write={write} view={routing} change={setRouting} />}
+      <div className="account-heading">
+        {supportsAccounts && <p>未指定默认账号时，沿用各服务商在本机的登录配置。</p>}
+        <button type="button" className="button-link" disabled={busy} onClick={() => { result.retry(); catalog.retry(); }}>刷新列表</button>
+      </div>
+      {!groups.size && <p>当前服务商均未提供账号管理或额度查询。</p>}
+    </Data>
+    {[...groups].map(provider => {
+      const driver = providers.find(p => p.id === provider);
+      const spec = accountSpec(driver);
+      const name = driver?.display_name || provider;
+      const group = accounts.filter(a => a.provider_id === provider).sort((a, b) => a.priority - b.priority);
+      const adding = !!spec && panel?.kind === "add" && panel.provider === provider;
       return <section key={provider} aria-label={name} className="account-group">
         <header className="account-heading">
           <ProviderIcon identity={"agent:" + provider} fallback="providers" />
           <div>
             <h3>{name}</h3>
-            <small>{group.length} 个账号 · 默认使用{group.find(a => a.default)?.label ?? "本机配置"}</small>
+            <small>{spec ? `${group.length} 个账号 · 默认使用${group.find(a => a.default)?.label ?? "本机配置"}` :
+              driver?.capabilities.quota ? "仅支持查询本机额度" : "未取得服务商的账号配置，仅显示已保存的账号"}</small>
           </div>
-          <button type="button" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
+          {spec && <button type="button" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
             onClick={() => setPanel(adding ? undefined : { kind: "add", provider })}>
             <Icon name="plus" size={14} />添加账号
-          </button>
+          </button>}
         </header>
-        <AccountUsage provider={provider} write={write} />
+        {driver?.capabilities.quota && <AccountUsage provider={driver} write={write} />}
         {adding && <div className="account-editor">
           <Form onSubmit={data => add(provider, String(data.get("label")).trim())}>
             <label>账号别名<input name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" /></label>
@@ -89,25 +104,25 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
           </Form>
         </div>}
         {group.map(account => {
-          const mode = panel && panel.kind !== "add" && panel.account === account.id ? panel.kind : undefined;
+          const mode = spec && panel && panel.kind !== "add" && panel.account === account.id ? panel.kind : undefined;
           const manage = mode === "manage" || mode === "remove";
           return <article key={account.id} className="account-row" aria-label={account.label}>
             <div className="account-heading">
               <div>
                 <h4>{account.label}{account.default && <span>默认</span>}</h4>
-                <small>{account.paused ? "已暂停" : account.auth_present ? "已检测到凭据" : "未检测到凭据"} · 顺序 {account.priority}</small>
+                <small>{!spec ? "已保存的账号，仅供查看" : account.paused ? "已暂停" : account.auth_present ? "已检测到凭据" : "未检测到凭据"} · 顺序 {account.priority}</small>
               </div>
-              <div className="button-row">
+              {spec && <div className="button-row">
                 <button type="button" disabled={busy} aria-expanded={mode === "login"}
                   onClick={() => setPanel(mode === "login" ? undefined : { kind: "login", account: account.id })}>
                   {account.auth_present ? "重新登录" : "登录"}
                 </button>
                 <button type="button" disabled={busy} aria-expanded={manage}
                   onClick={() => setPanel(manage ? undefined : { kind: "manage", account: account.id })}>管理</button>
-              </div>
+              </div>}
             </div>
-            <AccountUsage provider={provider} account={account} write={write} />
-            {mode === "login" && <Login account={account} busy={busy}
+            {spec && driver?.capabilities.quota && <AccountUsage provider={driver} account={account} write={write} />}
+            {mode === "login" && <Login account={account} hint={spec?.login_hint} busy={busy}
               check={() => update(account, { reauth: true }, "已检测到凭据，登录配置已更新。")} />}
             {mode === "manage" && <div className="account-editor" key={account.revision}>
               <Form onSubmit={data => update(account, { label: String(data.get("label")).trim(), priority: Number(data.get("priority")) }, "已保存账号设置。")}>
@@ -144,7 +159,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
               <summary>{account.assignments.filter(item => item.kind === "member").length} 位成员使用此账号</summary>
               {account.assignments.map(item => <div key={item.kind + item.owner_id}>
                 {item.kind === "profile" ? "模板" : item.channel} · {item.name} · {item.fixed ? "固定使用" : "跟随默认"}
-                {item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}
+                {spec && item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}
                   aria-label={`设置${item.name}的自动切换`} onClick={() => {
                     setRouting({ owner: item.owner_id });
                     document.getElementById("routing-toggle")?.focus();

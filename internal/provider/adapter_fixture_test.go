@@ -46,7 +46,7 @@ func fixtureProvider(t *testing.T, id, path string, env []string, transport, mod
 	d := AdapterDescriptor{ID: id, Path: path, Transport: AdapterTransport(transport), Env: env,
 		Args: []string{"-test.run=^TestGenericAdapterFixtureProcess$"}, Timeout: 8 * time.Second}
 	if mode == "mcp" || mode == "mcp-unsupported" || mode == "case-mcp-http" {
-		d.Capabilities.MCP = true
+		d.Capabilities.MCPToolRoute = true
 	}
 	if mode == "timeout" {
 		d.Timeout = 4 * time.Second
