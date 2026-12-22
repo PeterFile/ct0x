@@ -52,6 +52,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@supports (appearance: base-select) {
+  .ops .provider-binary-field select {
+    position: relative;
+    padding-inline-end: 36px;
+  }
+  .ops .provider-binary-field select::picker-icon {
+    position: absolute;
+    inset-inline-end: 0;
+    padding-inline: 10px;
+    background-color: inherit;
+  }
+}
 .provider-binary-field > span {
   position: absolute;
   visibility: hidden;
