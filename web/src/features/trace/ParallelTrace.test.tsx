@@ -113,7 +113,8 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，错误定位�
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("10 秒");
   expect(trace.getByText("失败轮次").nextElementSibling).toHaveTextContent("1");
   expect(trace.getByText("成员").nextElementSibling).toHaveTextContent("2");
-  expect(trace.getByText("已认领轮次").nextElementSibling).toHaveTextContent("3");
+  expect(trace.getByLabelText("切换追踪轮次")).toHaveDisplayValue("协作全程 · 已认领 3 轮");
+  expect(trace.queryByText("已认领轮次")).toBeNull();
   expect(trace.getByRole("button", { name: /委派.*复核/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /交回.*小林/ })).toHaveTextContent("3 秒");
   expect(trace.getByRole("button", { name: /汇总续办/ })).toHaveTextContent("1 秒");
@@ -146,7 +147,8 @@ it("区分未认领的重试、委派和已恢复轮次，不推算等待终点"
   const trace = await openTrace();
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("未知");
-  expect(trace.getByText("已认领轮次").nextElementSibling).toHaveTextContent("3");
+  expect(trace.getByLabelText("切换追踪轮次")).toHaveDisplayValue("协作全程 · 已认领 3 轮");
+  expect(trace.queryByText("已认领轮次")).toBeNull();
   expect(trace.getByRole("button", { name: /等待回答.*待回答/ })).toHaveTextContent("耗时未知");
   expect(trace.getByRole("button", { name: /等待重试/ })).toHaveTextContent("耗时未知");
   expect(trace.getByRole("button", { name: /重试.*已认领/ })).toHaveTextContent("2 秒");

@@ -152,17 +152,19 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
     usage.cache_read_tokens <= usage.input_tokens && count(tokens);
   const time = count(total) ? duration(total) : "未知";
-  const counts = measurement && modelMetrics(measurement.stats, time);
-  const metrics = counts?.metrics ?? [
-    ["耗时", time],
-    ["费用", costLabel(accounting?.cost)],
-    ["Token", valid && tokens !== undefined ? number.format(tokens) : "未知"],
-    ["缓存读取", valid ? number.format(usage.cache_read_tokens) : "未知"],
-    ["缓存写入", valid && write !== undefined && count(write) && write <= usage.input_tokens - usage.cache_read_tokens ? number.format(write) : "未知"],
-    ["模型调用", receipt?.first_call_usage ? "≥ 1" : "未知"],
-    ["工具调用", (truncated ? "≥ " : "") + tools.length],
-    ["失败步骤", String(trace.errors.length)],
-  ];
+  const separate = valid && count(write) && write <= usage.input_tokens - usage.cache_read_tokens;
+  const executed = tools.filter(tool => tool.state !== "pending").length;
+  const counts = measurement ? modelMetrics(measurement.stats) : {
+    stats: undefined,
+    total: valid ? number.format(tokens) : "未知",
+    input: valid ? number.format(usage.input_tokens - usage.cache_read_tokens - (separate ? write : 0)) : "未知",
+    output: valid ? number.format(usage.output_tokens) : "未知",
+    read: valid ? number.format(usage.cache_read_tokens) : "未知",
+    write: separate ? number.format(write) : "未知",
+    calls: receipt?.first_call_usage ? "≥ 1" : "未知",
+    tools: truncated ? executed ? "≥ " + number.format(executed) : "未知" : number.format(executed),
+    costs: [costLabel(accounting?.cost)], notes: [],
+  };
   const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
     (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
   const first = trace.rows[0]?.at;
@@ -172,7 +174,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       elapsed: first - created,
       preparation: accepted !== undefined && accepted >= created && accepted <= first ? accepted - created : undefined,
     } : undefined;
-  return { ...trace, metrics, counts, partial, measurement, leadIn, clock: total ?? trace.span };
+  return { ...trace, time, counts, partial, measurement, leadIn, clock: total ?? trace.span };
 }
 
 const links = {
@@ -218,7 +220,8 @@ export function collaborationTrace(graph: RunTrace) {
   const trace = timeline(steps);
   const stats = graph.stats;
   const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
-  const counts = modelMetrics(stats, total === undefined ? "未知" : duration(total), "全程耗时");
+  const counts = modelMetrics(stats);
+  const time = total === undefined ? "未知" : duration(total);
   const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
-  return { ...trace, metrics: counts.metrics, counts, choices, members: members.size, partial, clock: total ?? trace.span };
+  return { ...trace, time, counts, choices, members: members.size, relationsIncomplete: !!graph.partial, partial, clock: total ?? trace.span };
 }
