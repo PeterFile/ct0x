@@ -93,7 +93,8 @@ function StepDetail({ row, inspect }: { row: Row; inspect: (id: string) => void 
       <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
     </>}
     {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
-      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" onClick={() => inspect(target.id)}>
+      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" aria-label={target.label}
+        onClick={() => inspect(target.id)}>
         <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
       </button>)}</dd></div>}
   </dl>;
