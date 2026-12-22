@@ -213,6 +213,7 @@ export function Chat({
     const control = noticeButton.current;
     if (!control) return;
     focusedNotice.current = jump.ticket;
+    if (document.activeElement?.matches("textarea, input, [contenteditable=true]")) return;
     control.focus({ preventScroll: true });
     control.scrollIntoView?.({ block: "nearest" });
   }, [jump, timeline.located, visible, feed.items, tasksById]);
