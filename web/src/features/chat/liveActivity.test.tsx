@@ -135,7 +135,7 @@ it("shows non-interactive receipt checks and the terminal reason in chat", () =>
     ...frame, state: "failed", closed: true, sequence: 3, reason: "提供方报告执行失败",
   }), "p1", "c1");
   rerender(<LiveActivity activity={activity} {...props} />);
-  expect(screen.getByRole("status")).toHaveTextContent("运行失败");
+  expect(screen.getByRole("status")).toHaveTextContent(/^执行失败$/);
   expect(screen.getByText("提供方报告执行失败")).toBeVisible();
   expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 });
@@ -156,6 +156,41 @@ function liveRun() {
     return runs;
   };
 }
+
+it.each([
+  ["not_started", "提供方未能启动，请查看运行日志。", "未能启动"],
+  ["failed", "提供方报告执行失败，请查看运行日志。", "执行失败"],
+  ["truncated", "提供方未完成本轮回复，请查看运行日志。", "回复中断"],
+  ["failed", "内部/路径", "执行失败"],
+  ["truncated", "第一行\n第二行", "回复中断"],
+  ["not_started", "内部\\路径", "未能启动"],
+])("实时回执只说明一次 %s，保留查看日志的路径且不展示私有原因 %#", (state, reason, label) => {
+  const send = liveRun();
+  send(1, { text: "不是已发送的回复" });
+  render(<LiveActivity {...props} activity={send(2, { closed: true, state, reason })} />);
+  expect(screen.getByRole("status").textContent).toBe(label);
+  expect(screen.getByText("请查看运行日志")).toBeVisible();
+  expect(screen.getByRole("article").textContent).not.toContain(reason);
+  expect(screen.queryByText("不是已发送的回复")).toBeNull();
+});
+
+it("说明保留执行锁时仅可写的原成员提供一个核对入口", () => {
+  const onRun = vi.fn();
+  const work = { revision: 0, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const activity = liveRun()(1, { state: "unknown", closed: true, reason: "请核对原运行。在确认前，执行锁会保留。" });
+  const view = (readOnly: boolean, known: boolean) => <MemberWork value={{ ...work, readOnly }}>
+    <LiveActivity {...props} names={known ? props.names : new Map()} activity={activity} />
+  </MemberWork>;
+  const { rerender } = render(view(false, true));
+  expect(screen.getByRole("status").textContent).toBe("结果未知，核实前保留执行锁。");
+  fireEvent.click(screen.getByRole("button", { name: "核对原运行" }));
+  expect(onRun).toHaveBeenCalledExactlyOnceWith(props.names.get("m1"), "t1", "reconcile");
+  for (const next of [view(true, true), view(false, false)]) {
+    rerender(next);
+    expect(screen.queryByRole("button", { name: "核对原运行" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("核实前保留执行锁");
+  }
+});
 
 function openSteps(member = "导出开发") {
   fireEvent.click(screen.getByRole("button", { name: new RegExp(member + "的实时步骤") }));
