@@ -1271,7 +1271,12 @@ describe("原生工作台", () => {
     fireEvent.focus(searchbox());
     expect(screen.queryByRole("button", { name: /返回上次结果/ })).toBeNull();
     expect(screen.queryByText("第一组搜索结果")).toBeNull();
-    await leaveDuringDebounce("跨频道词", () => openChannel("结算", "告警"));
+    await leaveDuringDebounce("跨频道词", async () => {
+      const tree = within(screen.getByRole("navigation", { name: "项目与频道" }));
+      await act(async () => { fireEvent.click(tree.getByRole("button", { name: "结算" })); });
+      await act(async () => { fireEvent.click(tree.getByRole("button", { name: "告警" })); });
+      expect(screen.getByRole("textbox", { name: "消息" })).toBeVisible();
+    });
     expect(searchbox()).toHaveValue("");
     expect(screen.queryByRole("region", { name: "搜索结果" })).toBeNull();
     fireEvent.focus(searchbox());
