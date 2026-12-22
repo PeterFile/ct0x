@@ -61,7 +61,7 @@ func takeBudgetedDiscussionRuns(t *testing.T, ready <-chan budgetedDiscussionRun
 			if run.id.Scope != scope || run.id.TaskID != "" || !slices.ContainsFunc(members, func(member domain.Member) bool {
 				return member.ID == run.id.MemberID
 			}) {
-				t.Fatalf("unexpected discussion run: %+v", run.id)
+				t.Fatalf("讨论执行归属不符，范围 %+v，成员 %s，任务 %s", run.id.Scope, run.id.MemberID, run.id.TaskID)
 			}
 			if _, exists := runs[run.id.MemberID]; exists {
 				t.Fatalf("duplicate discussion run for %s", run.id.MemberID)
@@ -70,6 +70,27 @@ func takeBudgetedDiscussionRuns(t *testing.T, ready <-chan budgetedDiscussionRun
 		case <-timer.C:
 			t.Fatalf("discussion started %d of %d expected runs", len(runs), len(members))
 		}
+	}
+	return runs
+}
+
+func takeDispatchedDiscussionRuns(t *testing.T, f fixture, ready <-chan budgetedDiscussionRun, members ...domain.Member) map[domain.ID]budgetedDiscussionRun {
+	t.Helper()
+	sessions := make(map[string]domain.ID, len(members))
+	for range members {
+		request := nextRun(t, f.p)
+		if request.SessionID == "" || request.ClaimToken == "" || sessions[request.ClaimToken] != "" {
+			t.Fatal("讨论请求缺少会话或执行凭据，或同一执行被重复调度")
+		}
+		sessions[request.ClaimToken] = request.SessionID
+	}
+	runs := takeBudgetedDiscussionRuns(t, ready, f.scope, members...)
+	for _, run := range runs {
+		if session, ok := sessions[run.request.ClaimToken]; !ok || session != run.request.SessionID ||
+			run.request.ClaimToken != run.id.ClaimToken || run.request.SessionID != run.id.SessionID {
+			t.Fatal("讨论成员的执行身份与收到的请求不一致")
+		}
+		delete(sessions, run.request.ClaimToken)
 	}
 	return runs
 }
