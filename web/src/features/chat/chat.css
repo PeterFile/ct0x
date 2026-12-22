@@ -490,7 +490,7 @@
       height: 25px;
     }
   }
-  @container chat (min-width: 32rem) {
+  @container chat (min-width: 30rem) {
     .message:not([data-grouped=true]):has(> .message-actions > .reply-progress .reply-trace[data-long=false]) {
       & .message-body > header { padding-inline-end: 17.25rem; }
       & > .message-actions:not(:has([role=status], [role=alert])) { grid-row: 2; margin-top: -3px; max-width: 17rem; }
