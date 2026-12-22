@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
@@ -224,6 +224,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
           {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
           {current && <Avatar id={current.member_id} size={22} />}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
+            {"HTMLSelectedContentElement" in window && <button type="button">{createElement("selectedcontent")}</button>}
             <option value="">协作全程 · 已认领 {overview.choices.length} 轮</option>
             {overview.choices.map((item, index) => {
               const name = graph?.runs[index].member_name;
@@ -400,7 +401,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
         })}
       </ol>
       {!visible.length && <p className="trace-empty">{rows.length ?
-        <><span>没有匹配的步骤</span>，清空搜索可查看全部步骤。</> : "本轮没有公开步骤"}</p>}
+        <><span>没有匹配的步骤</span>，清空搜索可查看全部。</> : "本轮没有公开步骤"}</p>}
       <div className="trace-legend">
         <span hidden={!rows.some(row => row.kind === "phase" || row.kind === "run")}>{overview ? "运行" : "公开阶段"}</span>
         <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
