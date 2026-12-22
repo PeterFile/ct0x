@@ -152,7 +152,7 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 	}
 
 	rt := t.TempDir()
-	p := New(filepath.Join(rt, "missing-pi"), filepath.Join(rt, "missing-codex"), rt)
+	p := New(map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "opencode")
@@ -214,7 +214,7 @@ func TestOpenCodeLiveInstalledACP(t *testing.T) {
 
 func TestManagedOpenCodeUsesNativeACP(t *testing.T) {
 	root := t.TempDir()
-	registry, err := NewProductionRegistry(New("", "", root), root, "")
+	registry, err := NewProductionRegistry(New(nil, root), root, "")
 	if err != nil {
 		t.Fatal(err)
 	}

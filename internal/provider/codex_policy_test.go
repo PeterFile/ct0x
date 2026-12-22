@@ -13,11 +13,13 @@ import (
 )
 
 func TestProviderSupportsNativeExecutionAndDarwinInspect(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
-		if p.SupportsNativeExecution(id) {
-			t.Errorf("%s 不应启动平台沙箱进程", id)
-		}
+		root := t.TempDir()
+		assertRetiredLaunchRejected(t, p, domain.RunRequest{
+			ProviderID: id, SessionID: "fixture", ClaimToken: "fixture", Prompt: "test", CWD: root,
+			NativeScope: &domain.NativeExecutionScope{WorkingDir: root, Roots: []domain.NativeExecutionRoot{{Path: root}}},
+		})
 	}
 	if runtime.GOOS != "darwin" {
 		return

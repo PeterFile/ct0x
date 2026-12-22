@@ -447,7 +447,7 @@ func TestNonInteractiveCancellationAfterPartialInput(t *testing.T) {
 
 func TestGenericAdapterRequiresSelectionAndBinding(t *testing.T) {
 	_, req := genericFixture(t, "acp", "must-not-start")
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	after := func(domain.ProviderEvent) error {
 		t.Error("unregistered provider published a process identity")
 		return nil

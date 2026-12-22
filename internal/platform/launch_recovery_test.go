@@ -128,7 +128,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	p := &testProvider{runs: make(chan domain.RunRequest, 8)}
 	pkgRoot := filepath.Join(dir, "node_modules", "@openai", "codex")
 	bin := filepath.Join(pkgRoot, "bin", "codex")
-	native := provider.New("", bin, filepath.Join(dir, "provider"))
+	native := provider.New(map[string]string{"codex": bin}, filepath.Join(dir, "provider"))
 	launcher := &crashLaunchProvider{testProvider: p, native: native, stubBoot: os.Getenv("AW_LAUNCH_CRASH_STUB_BOOT")}
 	var adapter domain.Provider = launcher
 	if window == fallbackLaunchWindow {
@@ -316,7 +316,7 @@ func TestProviderLaunchCrashRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			var crash interruptedLaunch
-			native := provider.New("", "", filepath.Join(dir, "provider"))
+			native := provider.New(nil, filepath.Join(dir, "provider"))
 			watcher := crashLaunchProvider{native: native}
 			if _, err := native.LaunchBootID(); err != nil {
 				watcher.stubBoot = launchStubBoot

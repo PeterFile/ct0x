@@ -19,7 +19,7 @@ func TestProbeDoesNotClaimAppendInputFromHistory(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex"} {
 		status, err := p.ProbeProvider(context.Background(), id)
 		if err != nil {
@@ -45,7 +45,7 @@ func TestCodexOptionalProbeTimeoutKeepsVerifiedLaunchBinding(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
 			root := t.TempDir()
-			p := New("", fixture(t, "codex", tc.mode), root)
+			p := New(map[string]string{"codex": fixture(t, "codex", tc.mode)}, root)
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)
@@ -96,7 +96,7 @@ func TestPiProbeAccountUsesActiveModel(t *testing.T) {
 
 			script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestPiAccountProbeFixture$' -- \"$@\"\n", os.Args[0])
 			executable := packageFixture(t, "pi", script)
-			p := New(executable, filepath.Join(root, "no-codex"), t.TempDir())
+			p := New(map[string]string{"pi": executable, "codex": filepath.Join(root, "no-codex")}, t.TempDir())
 			got, err := p.ProbeProvider(context.Background(), "pi")
 			if err != nil {
 				t.Fatal(err)
@@ -157,7 +157,7 @@ func TestProviderEvidenceUsesLaunchedExecutableOnReprobe(t *testing.T) {
 	if err := os.Symlink(a, selected); err != nil {
 		t.Fatal(err)
 	}
-	p := New(filepath.Join(root, "no-pi"), selected, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(root, "no-pi"), "codex": selected}, t.TempDir())
 	statuses, err := p.ProbeProvider(ctx, "codex")
 	if err != nil {
 		t.Fatal(err)
@@ -217,7 +217,7 @@ func TestProviderProbeDoesNotBindAnExecutableReplacedDuringHandshake(t *testing.
 	replacement := fixture(t, "codex", "ok")
 	script := fmt.Sprintf("#!/bin/sh\n: > \"$TMPDIR/handshake-started\"\ni=0\nwhile [ ! -e \"$TMPDIR/replaced\" ] && [ \"$i\" -lt 200 ]; do\n\tsleep 0.01\n\ti=$((i + 1))\ndone\nexec %q -test.run '^TestProviderFixture$' -- codex ok \"$@\"\n", os.Args[0])
 	current := packageFixture(t, "codex", script)
-	p := New(filepath.Join(t.TempDir(), "no-pi"), current, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": current}, t.TempDir())
 
 	done := make(chan struct{})
 	errCh := make(chan error, 1)
@@ -278,7 +278,7 @@ func TestProviderConnectivityUsesTypedCodexTerminalErrors(t *testing.T) {
 	} {
 		t.Run(tc.mode, func(t *testing.T) {
 			t.Setenv("CODEX_HOME", t.TempDir())
-			p := New(filepath.Join(t.TempDir(), "no-pi"), fixture(t, "codex", tc.mode), t.TempDir())
+			p := New(map[string]string{"pi": filepath.Join(t.TempDir(), "no-pi"), "codex": fixture(t, "codex", tc.mode)}, t.TempDir())
 			ctx := context.Background()
 			if _, err := p.ProbeProvider(ctx, "codex"); err != nil {
 				t.Fatal(err)

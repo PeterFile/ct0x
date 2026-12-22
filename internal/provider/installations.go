@@ -47,17 +47,6 @@ func managedCLIByID(id string) (nativeCLI, bool) {
 	return nativeCLI{}, false
 }
 
-func (p *Provider) configuredPath(id string) string {
-	switch id {
-	case "pi":
-		return p.piPath
-	case "codex":
-		return p.codexPath
-	default:
-		return ""
-	}
-}
-
 func (p *Provider) UseProviderChoices(choices map[string]domain.ProviderChoice) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
@@ -90,10 +79,10 @@ func (p *Provider) installation(id string, choice domain.ProviderChoice) (path s
 	if !ok {
 		return "", false, domain.Invalid
 	}
-	isNative := cli.id == "pi" || cli.id == "codex"
+	isNative := slices.Contains(nativeCLIs, cli)
 	selected := choice.Path
-	if selected == "" && isNative {
-		selected = p.configuredPath(id)
+	if selected == "" {
+		selected = p.paths[id]
 	}
 	if selected != "" {
 		path, err := explicitPath(id, selected)
@@ -128,22 +117,13 @@ func (p *Provider) executable(id string, choice domain.ProviderChoice) (string, 
 
 func (p *Provider) ProviderInstallations(ctx context.Context) ([]domain.ProviderInstallations, error) {
 	var out []domain.ProviderInstallations
-	for _, cli := range nativeCLIs {
-		choice, configured := p.choice(cli.id), p.configuredPath(cli.id)
-		group := domain.ProviderInstallations{ID: cli.id, Name: cli.name, ConfiguredPath: configured,
-			Candidates: publicCandidates(p.nativeCandidates(ctx, cli, choice))}
-		if choice.Path != "" {
-			group.Choice = &choice.ProviderBinary
-		}
-		out = append(out, group)
-	}
-	for _, cli := range managedExtraCLIs {
-		choice := p.choice(cli.id)
+	for _, cli := range managedCLIs() {
+		choice, configured := p.choice(cli.id), p.paths[cli.id]
 		candidates := p.nativeCandidates(ctx, cli, choice)
-		if len(candidates) == 0 && choice.Path == "" {
+		if len(candidates) == 0 && choice.Path == "" && configured == "" && !slices.Contains(nativeCLIs, cli) {
 			continue
 		}
-		group := domain.ProviderInstallations{ID: cli.id, Name: cli.name, Candidates: publicCandidates(candidates)}
+		group := domain.ProviderInstallations{ID: cli.id, Name: cli.name, ConfiguredPath: configured, Candidates: publicCandidates(candidates)}
 		if choice.Path != "" {
 			group.Choice = &choice.ProviderBinary
 		}
@@ -210,7 +190,7 @@ func publicCandidates(candidates []installationCandidate) []domain.ProviderCandi
 
 func (p *Provider) nativeCandidates(ctx context.Context, cli nativeCLI, choice domain.ProviderChoice) []installationCandidate {
 	paths := make([]string, 0, 2)
-	for _, preferred := range []string{choice.Path, p.configuredPath(cli.id)} {
+	for _, preferred := range []string{choice.Path, p.paths[cli.id]} {
 		if preferred != "" {
 			if path, err := explicitPath(cli.id, preferred); err == nil {
 				paths = append(paths, path)

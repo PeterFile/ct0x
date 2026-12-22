@@ -60,14 +60,18 @@ func TestNativeDefaultsAndProjectContext(t *testing.T) {
 	if strings.Contains(string(piExtension), "setActiveTools") {
 		t.Error("Pi 关闭了原生工具")
 	}
-	p := New("", "", root)
+	p := New(nil, root)
 	r, err := NewProductionRegistry(p, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
-		if r.OrdinaryKernelRun(id) || r.SupportsNativeExecution(id) || r.SupportsWorktreeVolumeExecution(id) {
+		if r.OrdinaryKernelRun(id) {
 			t.Errorf("%s 仍启动平台沙箱", id)
 		}
+		assertRetiredLaunchRejected(t, r, domain.RunRequest{
+			ProviderID: id, SessionID: "fixture", ClaimToken: "fixture", Prompt: "test", CWD: root,
+			NativeScope: &domain.NativeExecutionScope{WorkingDir: root, Roots: []domain.NativeExecutionRoot{{Path: root}}},
+		})
 	}
 }

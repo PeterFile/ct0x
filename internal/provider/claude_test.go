@@ -169,7 +169,7 @@ func TestClaudeHostConfigAndCacheKeyFallback(t *testing.T) {
 		t.Fatalf("unexpected claude host cfg = %+v", cfg)
 	}
 
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	if p.isClaudeCacheKeyRejected("http://127.0.0.1:3425") {
 		t.Fatal("cache rejection should default to false")
 	}
@@ -273,10 +273,10 @@ exit 0
 	if err := os.Symlink(bin, link); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", scriptDir+":/usr/bin:/bin")
+	t.Setenv("PATH", "/usr/bin:/bin")
 
 	rt := t.TempDir()
-	p := New(filepath.Join(rt, "no-pi"), filepath.Join(rt, "no-codex"), rt)
+	p := New(map[string]string{"claude": link}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "claude")
@@ -470,7 +470,7 @@ func TestClaudeLiveInstalledBinary(t *testing.T) {
 	}
 
 	rt := t.TempDir()
-	p := New(filepath.Join(rt, "missing-pi"), filepath.Join(rt, "missing-codex"), rt)
+	p := New(map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "claude")
@@ -530,16 +530,16 @@ func TestClaudeLiveInstalledBinary(t *testing.T) {
 
 func TestClaudeHostLaunch(t *testing.T) {
 	root := t.TempDir()
-	p := New("", "", root)
+	p := New(nil, root)
 	defer p.Close()
 	r, err := NewProductionRegistry(p, root, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.OrdinaryKernelRun("claude") || r.SupportsNativeExecution("claude") || r.SupportsWorktreeVolumeExecution("claude") {
+	if r.OrdinaryKernelRun("claude") {
 		t.Fatal("Claude Code 仍要求平台提供沙箱")
 	}
-	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", CWD: root, OrdinaryKernel: true}
+	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", Prompt: "test", CWD: root, OrdinaryKernel: true}
 	receipt, err := p.Run(t.Context(), req, nil)
 	if !errors.Is(err, domain.Invalid) || receipt.State != domain.RunNotStarted {
 		t.Fatal("未拒绝过期的隔离执行请求")

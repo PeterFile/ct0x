@@ -8,10 +8,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-
 	"strings"
+	"unicode"
 
 	"agentworkspace/internal/httpapi"
+	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -23,19 +24,19 @@ const (
 )
 
 type config struct {
-	listen     string
-	dataDir    string
-	webDir     string
-	devOrigin  string
-	maxActive  int
-	sqliteSync store.SQLiteSyncMode
-	piPath     string
-	codexPath  string
+	listen        string
+	dataDir       string
+	webDir        string
+	devOrigin     string
+	maxActive     int
+	sqliteSync    store.SQLiteSyncMode
+	providerPaths map[string]string
 }
 
 func parseConfig(args []string, output io.Writer) (config, error) {
 	cfg := config{
-		sqliteSync: store.SyncFull,
+		sqliteSync:    store.SyncFull,
+		providerPaths: make(map[string]string),
 	}
 	flags := flag.NewFlagSet("workspace", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -47,8 +48,7 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 			"  --dev-origin 来源   单个 HTTP 回环开发来源，须含非零端口（默认禁用）\n"+
 			"  --max-active 数量   最大并发执行数（默认 %d，范围 %d..%d）\n"+
 			"  --sqlite-sync 模式  SQLite 同步模式：full 或 normal（默认 full）\n"+
-			"  --pi-path 路径      Pi 可执行文件绝对路径（可选）\n"+
-			"  --codex-path 路径   Codex 可执行文件绝对路径（可选）\n"+
+			"  --provider-path <id>=<path>  服务商可执行文件的绝对路径（不同 ID 可重复指定）\n"+
 			"  AW_PROVIDER_ADAPTERS  启动时登记经摘要核验的适配器（ACP、非交互、人工终端）\n",
 			defaultListenAddress, defaultMaxActive, minMaxActive, maxMaxActive)
 	}
@@ -73,15 +73,14 @@ func parseConfig(args []string, output io.Writer) (config, error) {
 		return nil
 	})
 
-	for name, destination := range map[string]*string{"pi-path": &cfg.piPath, "codex-path": &cfg.codexPath} {
-		flags.Func(name, "CLI 绝对路径", func(value string) error {
-			if *destination != "" || !filepath.IsAbs(value) || strings.ContainsRune(value, 0) {
-				return errors.New("CLI 路径只能指定一次且必须是绝对路径")
-			}
-			*destination = filepath.Clean(value)
-			return nil
-		})
-	}
+	flags.Func("provider-path", "服务商可执行文件路径", func(value string) error {
+		id, path, ok := strings.Cut(value, "=")
+		if !ok || !provider.ValidID(id) || cfg.providerPaths[id] != "" || !filepath.IsAbs(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return errors.New("每个服务商只能指定一次可执行文件绝对路径")
+		}
+		cfg.providerPaths[id] = filepath.Clean(path)
+		return nil
+	})
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

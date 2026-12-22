@@ -175,7 +175,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if err := os.Chmod(filepath.Join(home, "models.json"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	p := New(canonicalPath(executable), filepath.Join(home, "missing-codex"), state)
+	p := New(map[string]string{"pi": canonicalPath(executable), "codex": filepath.Join(home, "missing-codex")}, state)
 	defer p.Close()
 	r, err := NewRegistry(p)
 	if err != nil {

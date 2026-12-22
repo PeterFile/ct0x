@@ -102,25 +102,6 @@ func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (dom
 	return model, nil
 }
 
-func (p *Provider) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, ref string) error {
-	if selection.ID != "pi" || !selection.Bound() {
-		return domain.Unavailable
-	}
-	binding, _ := p.observedExecutable(selection.ID)
-	if binding == nil || binding.selection != selection {
-		return domain.Unavailable
-	}
-	model, err := binding.piAccountModel(ctx, ref)
-	if err != nil {
-		return err
-	}
-	err = binding.checkPiModelAccount(ctx, model)
-	if current, _ := p.observedExecutable(selection.ID); current != binding {
-		return domain.Unavailable
-	}
-	return err
-}
-
 func (p *Provider) UsePiModel(model domain.PiModel) {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()

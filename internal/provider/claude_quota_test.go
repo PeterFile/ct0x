@@ -49,7 +49,7 @@ if IFS= read -r extra; then exit 4; fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New("", "", dir)
+	p := New(nil, dir)
 	t.Cleanup(func() { p.Close() })
 	p.beginExecutableProbe("claude")
 	p.rememberExecutable(&executableBinding{

@@ -83,7 +83,7 @@ func TestACPOpenCodeQuestionInstalled(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "TMPDIR=" + home, "PATH=" + os.Getenv("PATH"), "XDG_CONFIG_HOME=" + home + "/config", "XDG_DATA_HOME=" + home + "/data", "XDG_STATE_HOME=" + home + "/state", "XDG_CACHE_HOME=" + home + "/cache", "NO_PROXY=127.0.0.1,localhost", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true", "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true", "DO_NOT_TRACK=1"}
-	registry, err := NewRegistry(struct{ domain.Provider }{New("", "", home)}, AdapterDescriptor{ID: "acp-question", Transport: TransportACP, Path: binary, Args: []string{"acp"}, Env: env, Timeout: 50 * time.Second})
+	registry, err := NewRegistry(struct{ domain.Provider }{New(nil, home)}, AdapterDescriptor{ID: "acp-question", Transport: TransportACP, Path: binary, Args: []string{"acp"}, Env: env, Timeout: 50 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}

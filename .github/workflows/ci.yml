@@ -128,7 +128,32 @@ jobs:
           AW_REQUIRE_LINUX_SANDBOX: '1'
           AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
         run: |
-          go test -race -v -count=1 -timeout 6m -run '^Test(LinuxSandbox(ScopeAndDrain|IsolatedCompanion)|LinuxLandlockDenyVisiblePaths|LinuxPrivateLoopbackScope|LinuxPinnedVerifierReadOnly|Native(CodexControl|ExecutionScope|Inventory|ModelEgress|Reconcile)|RetiredNativeExecution|PiNativeInstalledLinuxMachineRouteAndSummary$|ProductionAdapterPolicyReadBoundary$|Restricted(PTYAgent|TerminalDriver)$|WorkspaceSchedulesRestrictedPTYAgent$)' ./internal/localsandbox ./internal/provider ./internal/platform ./internal/workspacefs ./internal/store ./cmd/workspace
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/localsandbox \
+            TestLinuxLandlockDenyVisiblePaths TestLinuxPinnedVerifierReadOnly TestLinuxPrivateLoopbackScope \
+            TestLinuxSandboxIsolatedCompanion TestLinuxSandboxScopeAndDrain
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/provider \
+            TestNativeCodexControlKernelBoundary TestNativeCodexControlMCPBridgeChecksTargetAndStopsStreams \
+            TestNativeCodexControlMCPURL TestNativeCodexControlModelOnlyKernelBoundary \
+            TestNativeCodexControlModelOnlyRejectsBroaderPlan TestNativeCodexControlPlanRejectsCustomMCPPath \
+            TestNativeModelEgressRejectsNonPrivateDirectoryAndClosesBeforeServing \
+            TestNativeModelEgressRejectsNonPublicResolution TestNativeModelEgressRejectsUnknownAuthorities \
+            TestNativeModelEgressTunnelsTLSAndClosesActiveConnection TestNativeWorkerInspectionWithoutLauncher \
+            TestPiNativeInstalledLinuxMachineRouteAndSummary \
+            TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
+            TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
+            TestNativeExecutionScopePinsMatchingTerminalTree TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement \
+            TestNativeExecutionScopeRejectsStaleAuthorization TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree \
+            TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
+            TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
+            TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
+            TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
+            TestNativeInventoryRejectsReplacedRootsAndLimits
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/store \
+            TestRetiredNativeExecutionRequiresScopedPlatformRecord
+          python3 .github/scripts/go_required.py --race --timeout 6m ./cmd/workspace \
+            TestWorkspaceSchedulesRestrictedPTYAgent
 
   linux_opencode_acp:
     name: Linux OpenCode ACP

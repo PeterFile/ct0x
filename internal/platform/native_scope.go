@@ -8,6 +8,16 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
+type nativeScopeTransport interface {
+	domain.NativeWorkerInspector
+	SupportsNativeExecution(string) bool
+}
+
+func supportsNativeScope(transport domain.Provider, providerID string) bool {
+	node, ok := transport.(nativeScopeTransport)
+	return ok && node.SupportsNativeExecution(providerID)
+}
+
 func (s *Service) nativeExecutionScope(ctx context.Context, job run) (*domain.NativeExecutionScope, error) {
 	if job.wakeup.TaskID == "" || usesTaskLocalContext(job.wakeup.Reason) {
 		return nil, nil

@@ -53,7 +53,7 @@ func (p *Provider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
 	proc.Forget()
 	clis := append([]nativeCLI(nil), nativeCLIs...)
 	for _, cli := range managedExtraCLIs {
-		if p.choice(cli.id).Path != "" || proc.FindTool(cli.id) != "" {
+		if p.paths[cli.id] != "" || p.choice(cli.id).Path != "" || proc.FindTool(cli.id) != "" {
 			clis = append(clis, cli)
 		}
 	}
@@ -113,8 +113,8 @@ func (p *Provider) probeOne(ctx context.Context, cli nativeCLI, timeout time.Dur
 		return s
 	case err != nil:
 		s.Evidence = "找不到可执行程序"
-		if !allowNativeVersion && choice.Path == "" {
-			s.Evidence = "未找到可确认归属的可执行程序，可使用 --" + s.ID + "-path 指定绝对路径"
+		if p.paths[s.ID] == "" && choice.Path == "" {
+			s.Evidence = "未找到可确认归属的可执行程序，可使用 --provider-path " + s.ID + "=<path> 指定绝对路径"
 		}
 		return s
 	}

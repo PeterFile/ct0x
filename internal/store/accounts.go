@@ -2,28 +2,6 @@ package store
 
 import "agentworkspace/internal/domain"
 
-const accountSchema = `
-CREATE TABLE IF NOT EXISTS account_policies (
- owner_kind TEXT NOT NULL CHECK (owner_kind IN ('member','profile')),
- owner_id TEXT NOT NULL,
- account_id TEXT NOT NULL CHECK (account_id <> ''),
- PRIMARY KEY(owner_kind, owner_id)
-) STRICT, WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS provider_accounts (
-    id TEXT PRIMARY KEY,
-    provider_id TEXT NOT NULL CHECK (provider_id IN ('codex','claude','pi')),
-    label TEXT NOT NULL COLLATE NOCASE,
-    priority INTEGER NOT NULL CHECK (priority > 0),
-    paused INTEGER NOT NULL CHECK (paused IN (0,1)),
-    is_default INTEGER NOT NULL CHECK (is_default IN (0,1) AND paused + is_default <= 1),
-    revision INTEGER NOT NULL CHECK (revision > 0),
-    auth_revision INTEGER NOT NULL CHECK (auth_revision > 0),
-    UNIQUE(provider_id, label)
-);
-CREATE UNIQUE INDEX IF NOT EXISTS provider_default_account ON provider_accounts(provider_id) WHERE is_default=1;
-`
-
 const accountColumns = "id, provider_id, label, priority, paused, is_default, revision, auth_revision"
 
 func scanAccount(row scanner) (domain.ProviderAccount, error) {

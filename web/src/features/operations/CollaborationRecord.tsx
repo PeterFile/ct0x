@@ -19,7 +19,7 @@ function DelegationState({ item }: { item: WorkDelegation }) {
   return <span className="ui-badge" data-tone={warning ? "warning" : badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
 }
 
-function RecordText({ text }: { text: string }) {
+export function RecordText({ text }: { text: string }) {
   const ref = useRef<HTMLParagraphElement>(null);
   const [clipped, setClipped] = useState(false);
   const [open, setOpen] = useState(false);
