@@ -6,6 +6,7 @@ import { PaneDivider } from "./PaneDivider";
 import { SettingsExit } from "./settingsExit";
 import "./shell.css";
 
+export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
@@ -130,7 +131,7 @@ export function AppShell({
   }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId, listOnly, projectsVisible]);
 
   function navButton(item: ShellNavigation) {
-    const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? "等待系统回执的写入" : undefined;
+    const detail = item.id === "inbox" ? "工作区内需要你答复的事项" : item.id === "journal" ? journalHint : undefined;
     return <div key={item.id} className="workspace-link">
       <button type="button" aria-label={item.label}
         aria-description={detail && (item.reminder ? `${detail}，${item.reminder} 项` : detail)}

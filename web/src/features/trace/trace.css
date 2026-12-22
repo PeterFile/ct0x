@@ -177,10 +177,27 @@
   background: var(--color-panel);
   padding-block: 6px;
 }
-.trace-axis div { display: flex; justify-content: space-between; white-space: nowrap; }
+.trace-axis div {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 0;
+  white-space: nowrap;
+  container: trace-ticks / inline-size;
+}
+.trace-axis div span { width: max-content; }
+.trace-axis div span:not(:first-child, :last-child) { transform: translateX(-50%); }
+.trace-axis div span:nth-child(3) { grid-column: 3; }
+.trace-axis div span:last-child { grid-column: 5; justify-self: end; }
+@container trace-ticks (width < 24rem) {
+  .trace-axis div span:nth-child(even) { display: none; }
+}
+.trace-axis .trace-no-scale { grid-column: 2; }
+.trace-axis .trace-scale-basis { display: block; color: var(--color-secondary); }
+.trace-rows > li { scroll-margin-block-start: 3.5rem; }
 .trace-axis > span:last-child { text-align: right; }
 .trace-rows { list-style: none; padding: 0; margin: 0; }
-.trace-lead .trace-name small { color: var(--color-muted); }
+.trace-lead .trace-name { flex-wrap: wrap; row-gap: 2px; }
+.trace-row.trace-intro .trace-name small { color: var(--color-secondary); }
+.trace-intro .trace-name span { white-space: normal; overflow: visible; }
 .trace-lead .trace-track i {
   background: repeating-linear-gradient(135deg, var(--color-selected-strong) 0 3px, var(--color-indicator) 3px 6px);
   overflow: hidden;
@@ -192,8 +209,13 @@
   --bar: repeating-linear-gradient(135deg, var(--color-control) 0 3px, var(--color-muted) 3px 6px);
 }
 .trace-rows [data-failed=true], .trace-legend span:last-child { --bar: var(--color-danger); }
-.trace-legend .trace-handoff::before { height: 3px; border-top: 2px dashed var(--bar); background: transparent; }
-.trace-rows [data-kind=handoff] .trace-track i { background: transparent; height: 1px; top: 50%; border-top: 2px dashed var(--bar); }
+.trace-legend .trace-handoff::before, .trace-rows [data-kind=handoff] .trace-track i {
+  height: 2px;
+  border-radius: 0;
+  background: repeating-linear-gradient(to right, var(--bar) 0 5px, transparent 5px 9px);
+}
+.trace-legend .trace-handoff::before { vertical-align: middle; }
+.trace-rows [data-kind=handoff] .trace-track i { top: calc(50% - 1px); }
 .trace-row {
   width: 100%;
   min-height: 36px;
@@ -207,6 +229,19 @@
 }
 .trace-row:hover:not(:disabled) { background: var(--color-hover); border-color: transparent; }
 .trace-row:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) {
+  .trace-dialog .trace-row { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .trace-track i { border: 1px solid CanvasText; }
+  .trace-track i b { background: Highlight; forced-color-adjust: none; }
+  .trace-rows [data-failed=true] i { border-color: LinkText; }
+  .trace-legend .trace-handoff::before, .trace-rows [data-kind=handoff] .trace-track i {
+    background: none;
+    border: 0;
+    border-top: 2px dashed CanvasText;
+  }
+}
 .trace-row[aria-expanded=true] { background: var(--color-selected); }
 .trace-name, .trace-time { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .trace-name svg { flex: none; color: var(--color-muted); }
@@ -332,8 +367,10 @@
   .trace-switch select { flex: 1; max-width: 100%; }
   .trace-targets button, .trace-switch button, .trace-switch select { height: var(--control-height); min-height: var(--control-height); }
   .trace-axis { display: block; }
-  .trace-axis > span { display: none; }
-  .trace-row {
+  .trace-axis > span:last-child { display: none; }
+  .trace-axis .trace-no-scale { grid-column: auto; }
+  .trace-axis .trace-quantity { display: none; }
+  .trace-dialog .trace-row {
     grid-template-columns: minmax(0, 1fr) auto;
     min-height: 54px;
     gap: 4px 8px;

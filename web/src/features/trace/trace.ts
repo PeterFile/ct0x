@@ -35,7 +35,7 @@ const number = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
 
 function timestamp(value?: string) {
   const time = value ? Date.parse(value) : NaN;
-  return Number.isFinite(time) ? time : undefined;
+  return Number.isFinite(time) && new Date(time).getUTCFullYear() > 1 ? time : undefined;
 }
 
 function elapsed(start?: number, end?: number) {
@@ -174,7 +174,8 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       elapsed: first - created,
       preparation: accepted !== undefined && accepted >= created && accepted <= first ? accepted - created : undefined,
     } : undefined;
-  return { ...trace, time, counts, partial, measurement, leadIn, clock: total ?? trace.span };
+  return { ...trace, time, counts, partial, measurement, leadIn, clock: count(total) ? total : trace.span,
+    observed: !count(total) && trace.span > 0 };
 }
 
 const links = {
@@ -223,5 +224,6 @@ export function collaborationTrace(graph: RunTrace) {
   const counts = modelMetrics(stats);
   const time = total === undefined ? "未知" : duration(total);
   const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
-  return { ...trace, time, counts, choices, members: members.size, relationsIncomplete: !!graph.partial, partial, clock: total ?? trace.span };
+  return { ...trace, time, counts, choices, members: members.size, relationsIncomplete: !!graph.partial, partial, clock: total ?? trace.span,
+    observed: total === undefined && trace.span > 0 };
 }

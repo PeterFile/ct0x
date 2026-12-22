@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, channelPath, errorText, query, request } from "../../api/client";
 import { readPages } from "../../api/queries";
-import type { Message, UnknownAttempt } from "../../api/types";
-import { ReconcileControls } from "../operations/runtime";
+import type { Message, ReconcileResult, UnknownAttempt } from "../../api/types";
+import { ReconcileControls, ReconcileReceipt } from "../operations/runtime";
 import { runStates } from "../operations/tasks";
 import { useWrite } from "../operations/shared";
 import type { RecipientNames } from "./mentions";
@@ -12,12 +12,12 @@ function RecoveryPanel({ attempt, name, refresh, onSettled }: {
   attempt: UnknownAttempt;
   name: string;
   refresh: () => void;
-  onSettled: (text: string) => void;
+  onSettled: (receipt: ReconcileResult, text: string) => void;
 }) {
   const write = useWrite(request, refresh);
   return <div className="ops message-recovery" role="group" aria-label={name + "的运行结果待核对"}>
     <ReconcileControls attempt={attempt} write={write} label={name + " · 运行结果待核对"}
-      onSettled={result => onSettled(name + " · 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
+      onSettled={result => onSettled(result, name + " · 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
     {write.feedback}
   </div>;
 }
@@ -28,7 +28,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
   const source = enabled && waiting.values().next().value;
   const url = source ? query(api + "/me/unknown-attempts", { project_id: source.project_id, channel_id: source.channel_id }) : "";
   const [result, setResult] = useState<{ url: string; attempts?: UnknownAttempt[]; error?: string }>();
-  const [receipts, setReceipts] = useState<Map<string, { message: string; text: string }>>(() => new Map());
+  const [receipts, setReceipts] = useState<Map<string, { message: string; text: string; result: ReconcileResult }>>(() => new Map());
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     if (!url) {
@@ -52,7 +52,9 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
     byMessage.set(message, group);
   }
   for (const [id, receipt] of receipts) {
-    append(receipt.message, <p key={id} className="message-route" role="status">{receipt.text}</p>);
+    append(receipt.message, <div className="ops message-reconciled" key={id}>
+      <ReconcileReceipt receipt={receipt.result} message={receipt.text} />
+    </div>);
   }
   if (!source || result?.url !== url) return byMessage;
   const refresh = () => setRetry(n => n + 1);
@@ -71,7 +73,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
       (message.task_id && attempt.task_id !== message.task_id) || !message.route?.recipient_member_ids?.includes(attempt.actor_id)) continue;
     seen.add(attempt.id);
     append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? "成员 · " + attempt.actor_id}
-      refresh={refresh} onSettled={text => setReceipts(previous => new Map(previous).set(attempt.id, { message: message.id, text }))} />);
+      refresh={refresh} onSettled={(result, text) => setReceipts(previous => new Map(previous).set(attempt.id, { message: message.id, text, result }))} />);
   }
   return byMessage;
 }

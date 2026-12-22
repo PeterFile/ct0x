@@ -18,14 +18,22 @@ function OriginalText({ value }: { value: string }) {
   </>;
 }
 
-export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (write: Write, result: unknown) => void }) {
+export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
+  onRetry: (write: Write, result: unknown) => void;
+  onRefresh?: () => void;
+}) {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
   const [receipt, setReceipt] = useState("");
   const [target, setTarget] = useState("");
-  const [, refresh] = useState(0);
+  const [, setRevision] = useState(0);
   const writes = readJournal();
+
+  function refresh() {
+    setRevision(n => n + 1);
+    onRefresh?.();
+  }
 
   async function retry(write: Write) {
     if (inFlight.current) return;
@@ -36,7 +44,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
     if (detail.blocked || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         saved.experienceChannel !== write.experienceChannel || JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || "原请求已变化，请重新核对本浏览器的暂存记录。");
-      refresh(n => n + 1);
+      refresh();
       return;
     }
     inFlight.current = true;
@@ -46,7 +54,7 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
       const result = await request(write.path, write);
       if (write.path.endsWith("/answer") && !confirmedAnswer(write.path, write.body as AnswerInput, result)) {
         setFailure("服务尚未确认作答，请到收件箱核对。");
-        refresh(n => n + 1);
+        refresh();
         return;
       }
       setReceipt(`已收到${detail.resource}请求的回执。`);
@@ -63,12 +71,12 @@ export function Journal({ onRetry, ...context }: JournalContext & { onRetry: (wr
     {receipt && <p role="status" className="write-feedback">{target} · <span>{receipt}</span></p>}
     {!writes ? <div className="write-empty">
       <p role="alert">无法读取本浏览器的暂存记录</p>
-      <button className="button-secondary" type="button" onClick={() => refresh(n => n + 1)}>重新读取</button>
+      <button className="button-secondary" type="button" onClick={refresh}>重新读取</button>
     </div> : !writes.length ? <div className="write-empty">
       <p>本浏览器暂无待确认的写入</p>
       <small>断线后可在这里核对本浏览器已暂存的请求。</small>
     </div> : <>
-      <p className="muted">尚未收到系统回执。重试会沿用原内容和请求标识。</p>
+      <p className="muted">本浏览器尚未收到系统回执。重试会沿用原内容和请求标识。</p>
       <div className="write-list">
         {writes.map(write => {
           const detail = writeDetails(write, context);

@@ -49,3 +49,7 @@
   .write-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .write-row > button { justify-self: start; }
 }
+@media (pointer: coarse) {
+  .write-journal :is(button, summary) { min-height: 44px; }
+  .write-body summary { align-content: center; }
+}

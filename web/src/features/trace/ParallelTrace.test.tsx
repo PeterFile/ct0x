@@ -183,6 +183,8 @@ it("未取得可信终点时，不把更新时间或整轮汇总当作时长和�
     runs: [{ ...anchor, stats: totals }, peer, continuation] });
   const trace = await openTrace();
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("按已记录的时间范围")).toBeVisible();
+  expect(trace.getByRole("slider")).toHaveAttribute("max", "10000");
   expect(trace.getByRole("button", { name: /^小林.*第 1 轮/ })).toHaveTextContent("耗时未知");
   fireEvent.change(trace.getByLabelText("切换追踪轮次"), { target: { value: "root" } });
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("未知");
@@ -215,6 +217,7 @@ it("服务端对整段取整后，摘要、时间轴和回放终点使用同一�
   const trace = await openTrace();
   expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("99 毫秒");
   expect(trace.getByRole("slider")).toHaveAttribute("max", "99");
+  expect(trace.queryByText("按已记录的时间范围")).toBeNull();
   expect(trace.queryByText("100 毫秒")).toBeNull();
 });
 
