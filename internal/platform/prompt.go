@@ -423,7 +423,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			ThinkingLevel string
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.PiAccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}

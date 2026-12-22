@@ -45,7 +45,7 @@ type piMachineEntry struct {
 
 type piMachinePlan struct {
 	binding        *executableBinding
-	model          domain.PiModel
+	model          domain.ConnectionModel
 	settings       piMachineSettings
 	destination    string
 	config         executableFile
@@ -121,12 +121,12 @@ func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest)
 	}
 }
 
-func (p *piDriver) ConnectionObservation(status domain.ProviderStatus) *domain.PiRouteObservation {
+func (p *piDriver) ConnectionObservation(status domain.ProviderStatus) *domain.RouteObservation {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	b := p.observed
 	if b == nil || p.piRouteBinding != b || b.selection != status.Selection() ||
-		b.piAccount.model != status.PiResolvedModel || b.piAccount.revision() != status.PiConfigRevision {
+		b.piAccount.model != status.Connection.ResolvedModel || b.piAccount.revision() != status.Connection.ConfigRevision {
 		return nil
 	}
 	return p.piRoute
@@ -136,7 +136,7 @@ func (p *piDriver) recordPiRoute(b *executableBinding, err error) {
 	if b == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	result := &domain.PiRouteObservation{ObservedAt: time.Now().UTC()}
+	result := &domain.RouteObservation{ObservedAt: time.Now().UTC()}
 	if err != nil {
 		result.Reason = "Pi 后台选人未通过核验，仍可由默认或指定成员接话"
 		var problem domain.Problem
@@ -157,7 +157,7 @@ func (p *piDriver) recordPiRoute(b *executableBinding, err error) {
 	}
 }
 
-func (p *piDriver) machinePiChoice() domain.PiModel {
+func (p *piDriver) machinePiChoice() domain.ConnectionModel {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
 	if b := p.observed; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.piAccount.baseURL, "http://") {
@@ -166,7 +166,7 @@ func (p *piDriver) machinePiChoice() domain.PiModel {
 	return p.piModel
 }
 
-func (p *piDriver) selectPiMachinePlan(choice domain.PiModel) (piMachinePlan, func() bool, error) {
+func (p *piDriver) selectPiMachinePlan(choice domain.ConnectionModel) (piMachinePlan, func() bool, error) {
 	binding, _ := p.observedExecutable()
 	if binding == nil || !binding.accountReady {
 		return piMachinePlan{binding: binding}, nil, piAccountUnavailable
@@ -371,7 +371,7 @@ func piMachineRPCArgs(plan piMachinePlan, req MachineModelRequest) []string {
 		"--no-context-files", "--no-approve", "--offline"}
 }
 
-func verifyPiMachineAccount(probe *exec.Cmd, model domain.PiModel) error {
+func verifyPiMachineAccount(probe *exec.Cmd, model domain.ConnectionModel) error {
 	var account struct{ Provider, Status, AuthType string }
 	var output boundedLoginResult
 	probe.Stdout, probe.WaitDelay = &output, time.Second
