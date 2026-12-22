@@ -1,0 +1,39 @@
+.run-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--border-rule);
+}
+.run-usage-title, .run-usage-title .button-link {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+.run-usage-title { justify-content: space-between; flex-wrap: wrap; }
+.run-usage-title h3 { font-size: var(--text-small); scroll-margin-block-start: 100px; }
+.run-usage-title span, .run-usage p, .run-skills p.muted { color: var(--color-muted); font-size: var(--text-compact); }
+.run-usage-title .button-link { font-size: var(--text-compact); min-height: 28px; }
+.run-usage-title [aria-expanded=true] svg { transform: rotate(180deg); }
+.run-usage-scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
+.run-usage table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--text-compact);
+  font-variant-numeric: tabular-nums;
+}
+.run-usage :is(th, td) { text-align: end; padding: var(--space-1) 0 var(--space-1) var(--space-2); }
+.run-usage th { color: var(--color-secondary); font-weight: var(--weight-normal); }
+.run-usage thead th { color: var(--color-muted); font-size: var(--text-meta); border-bottom: var(--border-rule); }
+.run-usage th:first-child { text-align: start; padding-inline-start: 0; min-width: 5rem; }
+.run-usage td { white-space: nowrap; color: var(--color-text); user-select: text; }
+.ops .run-skills > article { gap: var(--space-2); padding-block: var(--space-2); }
+.run-skills :is(.ops-prose, code) { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.run-skills code { color: var(--color-text); background: transparent; padding: 0; border: 0; font-size: var(--text-compact); }
+.run-skills .button-link { font-size: var(--text-compact); }
+@container operations (width < 36rem) {
+  .run-skills .ops-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+@media (pointer: coarse) {
+  .run-usage-title .button-link, .ops .run-skills summary, .run-skills .button-link { min-height: 44px; }
+}

@@ -522,3 +522,7 @@ func TestRejectPreProjectSchemaWithoutChangingWAL(t *testing.T) {
 func TestRejectPreNativeOnlySchemaWithoutChangingWAL(t *testing.T) {
 	checkRejectedRevisionWAL(t, "r24-project")
 }
+
+func TestRejectProviderAllowlistSchemaWithoutChangingWAL(t *testing.T) {
+	checkRejectedRevisionWAL(t, "r24")
+}
