@@ -450,6 +450,7 @@ func TestConsoleCompletionDoesNotDependOnInboxPage(t *testing.T) {
 	if err := s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	nextRun(t, f.p)
 	waitFor(t, func() bool {
 		got, err := s.Task(f.ctx, f.scope, task.ID)
 		return err == nil && got.Status == domain.TaskCompleted && got.CompletedAttemptID != ""
