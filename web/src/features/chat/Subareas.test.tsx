@@ -488,6 +488,7 @@ it("最近 6 条发言按作者去重，余下两位展开后各自列名", () =
   expect(button(/整理目录.*成员m.*附件/)).toBeVisible();
   fireEvent.click(authors);
   const list = within(screen.getByRole("group", { name: "最近发言人" }));
+  expect(list.getByText("另 2 位")).toBeVisible();
   for (const name of ["成员m", "你", "成员a", "成员b", "成员c", "成员d"]) expect(list.getByText(name)).toBeVisible();
   expect(context.onOpen).not.toHaveBeenCalled();
 });
