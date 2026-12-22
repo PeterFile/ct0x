@@ -57,6 +57,10 @@
 }
 .ops .button-row > form { display: contents; }
 .ops-body { padding: 12px 14px 28px; }
+.ops-page-error { color: var(--color-danger); }
+@media (pointer: coarse) {
+  .ops-page-error button.button-link { min-height: 44px; }
+}
 .ops-fields { display: contents; }
 .ops-fields[disabled] :is(input, textarea, select) { opacity: 1; color: var(--color-secondary); }
 .ops .resource-archive, .ops .resource-scope {

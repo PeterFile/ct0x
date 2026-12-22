@@ -20,9 +20,12 @@ export function deferredPage(title: string, load: () => Promise<Page>) {
       return () => { active = false; };
     }, [page]);
     if (page === undefined) return <p className="muted" role="status">正在载入{title}…</p>;
-    if (!page) return <div className="button-row" role="alert">
+    if (!page) return <div className="button-row ops-page-error" role="alert">
       <span>{title}页面载入失败。</span>
-      <button type="button" className="button-link" onClick={() => setPage(undefined)}>重新载入页面</button>
+      <button type="button" className="button-link" onClick={event => {
+        event.currentTarget.closest<HTMLElement>(".ops-body")?.focus({ preventScroll: true });
+        setPage(undefined);
+      }}>重新载入页面</button>
     </div>;
     const View = page.default;
     return <View {...props} />;

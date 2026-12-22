@@ -59,7 +59,7 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
       {section !== "reconcile" && section !== "providers" &&
         (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}
     </header>
-    <div className="ops-body">
+    <div className="ops-body" tabIndex={-1}>
       {resource && context.readOnly && <p className="resource-archive" role="status">
         {context.archivedScope === "project" ? "项目" : "频道"}已归档，历史记录只读。
       </p>}
