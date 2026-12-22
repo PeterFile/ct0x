@@ -14,7 +14,7 @@ import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/sh
 import { projectMarks } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
-import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
+import { QuestionCard, questionTitle, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 import { useAnswerPlace, type AnswerPlace } from "./AnswerWorkspace";
 import "./inbox.css";
 
@@ -121,7 +121,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
   const question = decision.question;
   const owner = question.action === "choose_owner";
   const reselect = owner && failure === "原成员暂时无法接单，请重新选择负责人";
-  const prompt = ownerPrompt(question);
+  const prompt = question.action === "native_reply" ? questionTitle(question, draft.question?.index) : ownerPrompt(question);
   const handover = decision.kind === "handover";
   const unavailable = new Set(decision.unavailable_option_indices);
   const optionIndex = draft.option === "" ? -1 : Number(draft.option);
