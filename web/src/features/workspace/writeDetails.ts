@@ -56,6 +56,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    kind === "selection" && segments[0] === "providers" && decode(segments[1]),
     write.path === "/api/v1/providers/pi/connection" && "Pi",
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
@@ -73,7 +74,13 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (write.path === "/api/v1/providers/pi/connection") {
+  if (kind === "selection" && segments[0] === "providers") {
+    const path = field("path");
+    action = path ? "保存运行器选择" : "恢复默认查找方式";
+    summary = path ? [field("version"), path].filter(Boolean).join(" · ") : "清除指定路径，下次使用启动参数或自动查找。";
+    warning = "重试会按原选择更改该 Agent 下次执行所用的运行器。";
+    if (!segments[1] || typeof input.path !== "string") blocked = "运行器或路径信息缺失，请返回服务商核对。";
+  } else if (write.path === "/api/v1/providers/pi/connection") {
     const model = field("model"), provider = field("provider");
     action = model && provider ? "保存 Pi 模型选择" : "使用 Pi 默认模型";
     summary = model && provider ? provider + "/" + model : "重试将清除指定模型并重检默认配置。";

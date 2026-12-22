@@ -8,7 +8,7 @@ import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
-  ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
+  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
   badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
@@ -16,6 +16,7 @@ import {
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
+import { ProviderSelector, selectionPath } from "./ProviderSelector";
 import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
@@ -145,6 +146,7 @@ export function Providers({ context, write }: ViewProps) {
   const previousSelected = useRef<string | undefined>(undefined);
   const lastPicked = useRef<string | undefined>(undefined);
   const listTop = useRef(0);
+  const [drafts] = useState(() => new Map<string, ProviderBinary>());
 
   function pick(key: string) {
     listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
@@ -253,7 +255,9 @@ export function Providers({ context, write }: ViewProps) {
   </div>);
 
   if (picked) {
-    const status = picked.group.status;
+    const { installation, status, discovered } = picked.group;
+    const target = installation?.id || status?.id || discovered?.id;
+    const displaced = target && (!installation || installation.discovery_only) && write.path === selectionPath(target);
     const connection = status?.id === "pi" && (status.pi_model || status.install === "installed") &&
       <PiConnection status={status} write={write} draft={piDraft} onChange={setPiDraft} notice={write.path === piPath && write.feedback} />;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
@@ -261,8 +265,9 @@ export function Providers({ context, write }: ViewProps) {
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {(write.path !== piPath || status?.id === "pi" && !connection) && write.feedback}
-      <ProviderDetail connection={connection} key={picked.key} {...picked.group} ambiguous={!!picked.identifier} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
+      {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && write.feedback}
+      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} {...picked.group} ambiguous={!!picked.identifier}
+        write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -300,7 +305,8 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, installation, status, discovered, write, loading, unavailable, ambiguous }: {
+function ProviderDetail({ connection, installation, status, discovered, write, loading, unavailable, ambiguous, drafts }: {
+  drafts: Map<string, ProviderBinary>;
   ambiguous: boolean;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
@@ -353,55 +359,9 @@ function ProviderDetail({ connection, installation, status, discovered, write, l
     </> : !installation?.discovery_only && !unavailable && <p>{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
-      installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
+      installation && <ProviderSelector group={installation} write={write} drafts={drafts} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
-}
-
-function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {
-  const { choice, candidates, configured_path } = group;
-  const selectable = (candidate: ProviderInstallations["candidates"][number]) =>
-    candidate.install === "installed" && !!candidate.version?.trim();
-  const saved = choice && candidates.find(candidate =>
-    candidate.path === choice.path && candidate.version === choice.version && candidate.install === "installed");
-  const current = choice ? saved?.path ?? "saved" : "";
-  const [draft, setDraft] = useState<string>();
-  const path = draft ?? current;
-  const picked = candidates.find(candidate => candidate.path === path && selectable(candidate));
-  const pathOnly = choice && !choice.version && candidates.some(candidate => candidate.path === choice.path && candidate.install === "installed");
-  const canSave = !write.busy && path !== current && (path === "" || !!picked);
-  return <>
-    {(configured_path || current === "saved") && <details className="technical-facts">
-      <summary>{current === "saved" ? "已保存的版本需核对" : "启动参数路径"}</summary>
-      <Facts rows={[
-        ["启动参数路径", configured_path && <code>{configured_path}</code>],
-        ["已保存路径", current === "saved" && choice?.path ? <code>{choice.path}</code> : undefined],
-      ]} />
-    </details>}
-    <Form onSubmit={() => {
-      if (!canSave) return;
-      const binary = picked ? { path: picked.path, version: picked.version } : { path: "" };
-      return write.send(`/api/v1/providers/${id(group.id)}/selection`, "POST", binary,
-        picked ? "已保存。将在下一次执行时使用。" : "已恢复默认查找方式。");
-    }}>
-      <p className="muted">更换 Agent 版本后，下次执行生效。</p>
-      <div className="ops-inline-row">
-        <label>{group.name} 版本与路径
-          <select value={path} onChange={event => setDraft(event.target.value)} disabled={write.busy}>
-            <option value="">{configured_path ? "使用启动参数" : "自动查找"}</option>
-            {current === "saved" && <option value="saved" disabled>
-              {pathOnly ? "已固定路径" : `已保存的${choice?.version ? `版本 ${choice.version} ` : "路径"}不可用`}
-            </option>}
-            {candidates.map(candidate => <option key={candidate.path} value={candidate.path} disabled={!selectable(candidate)}>
-              {candidate.version?.trim() || "版本未知"} · {candidate.path}{candidate.install === "incompatible" ? "（不兼容）" : ""}
-            </option>)}
-          </select>
-        </label>
-        <Submit label="保存选择" busy={!canSave} />
-      </div>
-      {picked && path !== current && <p className="muted ops-provider-path"><code>{picked.path}</code></p>}
-    </Form>
-  </>;
 }
 
 const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "Agent 沙箱", os_kernel_sandbox: "操作系统沙箱" };
