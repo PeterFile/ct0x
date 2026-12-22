@@ -1,5 +1,6 @@
 import { StatusMark } from "./StatusMark";
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { deferredDialog } from "../../ui/deferredView";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import { AttemptRecord } from "./AttemptRecord";
 import { StopTask } from "./StopTask";
@@ -429,8 +430,8 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
 }
 
 const activeAttemptStates = ["starting", "running", "cancel_requested", "unknown"];
-const WorktreeReviewDialog = lazy(() => import("./WorktreeReviewDialog"));
-const WorktreeDiscardDialog = lazy(() => import("./WorktreeDiscardDialog"));
+const WorktreeReviewDialog = deferredDialog("差异", () => import("./WorktreeReviewDialog"));
+const WorktreeDiscardDialog = deferredDialog("丢弃确认", () => import("./WorktreeDiscardDialog"));
 
 type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
 
@@ -467,21 +468,17 @@ function Attempts({ context, write, path, task, ref, onStarted, attempts, warnin
       <Data {...attempts} label="执行记录">
         {records.length ? records.map(attempt => <AttemptRecord key={attempt.id} attempt={attempt} identifier={identifier(attempt)}
           label={runStates[attempt.state]} running={activeAttemptStates.includes(attempt.state)} write={write}
-          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}>
-          {attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
-            <Suspense fallback={<p role="status">正在打开差异…</p>}>
-              <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
-                running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
-                onClose={() => setWorktreeDialog(undefined)} />
-            </Suspense>}
-          {!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
+          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}
+          review={attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
+            <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
+              running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
+              onClose={() => setWorktreeDialog(undefined)} />}
+          discard={!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
             worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
-            <Suspense fallback={<p role="status">正在打开丢弃确认…</p>}>
-              <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
-                endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
-                context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />
-            </Suspense>}
-        </AttemptRecord>) : <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
+            <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
+              endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
+              context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />} />) :
+          <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
         {attempts.controls}
       </Data>
       {canStart && <div className="attempt-start">

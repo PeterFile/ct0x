@@ -13,10 +13,11 @@ type Props = {
   readOnly?: boolean;
   running: boolean;
   open: (kind: "review" | "discard") => void;
-  children: ReactNode;
+  review: ReactNode;
+  discard: ReactNode;
 };
 
-export function AttemptRecord({ attempt, label, identifier, write, readOnly, running, open, children }: Props) {
+export function AttemptRecord({ attempt, label, identifier, write, readOnly, running, open, review, discard }: Props) {
   const endpoint = projectPath(attempt) + "/attempts/" + id(attempt.id);
   const cancel = endpoint + "/cancel";
   const release = endpoint + "/release-worktree";
@@ -59,6 +60,7 @@ export function AttemptRecord({ attempt, label, identifier, write, readOnly, run
       <span>工作树 · {active ? running ? "使用中" : "已保留" : "已释放"}</span>
       {active && <button type="button" className="button-link" onClick={() => open("review")}>查看本轮变更</button>}
     </div>}
+    {review}
     {!readOnly && !requested && !result && (attempt.state === "starting" || attempt.state === "running") &&
       <button type="button" className="danger" disabled={write.busy || !!pending} onClick={() => void submit("cancel")}>
         请求取消本轮执行
@@ -72,8 +74,8 @@ export function AttemptRecord({ attempt, label, identifier, write, readOnly, run
       <button type="button" className="danger" disabled={write.busy || (!!pending && !pending.endsWith("/discard"))}
         onClick={() => open("discard")}>丢弃工作树 · 先核对范围</button>
     </>}
+    {discard}
     {pending && !write.busy && <p role="status">请在「写入待确认」核对本轮{pending === cancel ? "取消请求" :
       pending === release ? "释放请求" : pending.endsWith("/discard") ? "丢弃请求" : "合回请求"}。</p>}
-    {children}
   </article>;
 }
