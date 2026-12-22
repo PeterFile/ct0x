@@ -1235,17 +1235,30 @@ describe("原生工作台", () => {
   it("草拟的新搜索词和已查询的词分别恢复，防抖期间切换面板或频道不抢占且不串用", async () => {
     const { reads, options } = setup();
     options.historyPaged = true;
-    const wait = (ms: number) => act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
     render(<App />);
     await openChannel();
     const searchbox = () => screen.getByRole("searchbox", { name: "搜索历史" });
+    async function leaveDuringDebounce(value: string, leave: () => void | Promise<unknown>) {
+      const before = reads.filter(read => read.includes("/history?"));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        fireEvent.change(searchbox(), { target: { value } });
+        await act(async () => { await vi.advanceTimersByTimeAsync(199); });
+        expect(searchbox()).toHaveValue(value);
+        await leave();
+        await act(async () => { await vi.advanceTimersByTimeAsync(260); });
+        expect(reads.filter(read => read.includes("/history?"))).toEqual(before);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
     fireEvent.change(searchbox(), { target: { value: "订单" } });
     fireEvent.submit(searchbox().closest("form")!);
     await screen.findByText("第一组搜索结果");
-    fireEvent.change(searchbox(), { target: { value: "文件名" } });
-    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-    fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
-    await wait(260);
+    await leaveDuringDebounce("文件名", () => {
+      fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+      fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
+    });
     expect(screen.queryByRole("region", { name: "搜索结果" })).toBeNull();
     expect(within(screen.getByRole("complementary", { name: "频道详情" })).getByRole("button", { name: "频道管理", pressed: true })).toBeVisible();
     fireEvent.focus(searchbox());
@@ -1258,9 +1271,12 @@ describe("原生工作台", () => {
     fireEvent.focus(searchbox());
     expect(screen.queryByRole("button", { name: /返回上次结果/ })).toBeNull();
     expect(screen.queryByText("第一组搜索结果")).toBeNull();
-    fireEvent.change(searchbox(), { target: { value: "跨频道词" } });
-    await openChannel("结算", "告警");
-    await wait(260);
+    await leaveDuringDebounce("跨频道词", async () => {
+      const tree = within(screen.getByRole("navigation", { name: "项目与频道" }));
+      await act(async () => { fireEvent.click(tree.getByRole("button", { name: "结算" })); });
+      await act(async () => { fireEvent.click(tree.getByRole("button", { name: "告警" })); });
+      expect(screen.getByRole("textbox", { name: "消息" })).toBeVisible();
+    });
     expect(searchbox()).toHaveValue("");
     expect(screen.queryByRole("region", { name: "搜索结果" })).toBeNull();
     fireEvent.focus(searchbox());
@@ -1273,6 +1289,29 @@ describe("原生工作台", () => {
     await screen.findByText("第一组搜索结果");
     const searches = reads.filter(read => read.includes("/history?")).map(read => new URL(read, "http://localhost"));
     expect(searches.map(url => [url.pathname, url.searchParams.get("q"), url.searchParams.get("fuzzy")])).toEqual(Array(3).fill([`${c("p1")}/history`, "订单", "1"]));
+  });
+
+  it("未切换频道时，输入满 200 毫秒才按最新词搜索一次", async () => {
+    const { reads, options } = setup();
+    options.historyPaged = true;
+    render(<App />);
+    await openChannel();
+    const input = screen.getByRole("searchbox", { name: "搜索历史" });
+    const searches = () => reads.filter(path => path.includes("/history?")).map(path => new URL(path, "http://localhost"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.change(input, { target: { value: "订" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(199); });
+      fireEvent.change(input, { target: { value: "订单" } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(199); });
+      expect(searches()).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText("第一组搜索结果")).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(260); });
+      expect(searches().map(url => [url.pathname, url.searchParams.get("q"), url.searchParams.get("fuzzy")])).toEqual([[`${c("p1")}/history`, "订单", "1"]]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("正文、引用与回复预览共享可读的文件名、链接文本与代码", async () => {
