@@ -9,7 +9,7 @@ func (s *Service) executionRoute(r domain.Reader, node *executionNode, member do
 		if err != nil {
 			return route, err
 		}
-		if node.ID != s.defaultNode || account.ProviderID != member.ProviderID || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, selected) == "" {
+		if node.ID != s.defaultNode || account.ProviderID != member.ProviderID || s.accountSpec(member.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, selected) == "" {
 			return route, domain.PreconditionFailed
 		}
 		route.AccountID, route.AccountRevision = selected, account.AuthRevision
@@ -24,7 +24,7 @@ func (s *Service) executionRoute(r domain.Reader, node *executionNode, member do
 	}
 	for _, account := range accounts {
 		if account.ProviderID == member.ProviderID && account.Default {
-			if account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, account.ID) == "" {
+			if s.accountSpec(member.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, account.ID) == "" {
 				return route, domain.PreconditionFailed
 			}
 			route.AccountID, route.AccountRevision = account.ID, account.AuthRevision

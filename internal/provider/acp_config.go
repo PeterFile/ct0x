@@ -17,7 +17,7 @@ type acpSetting struct {
 	category, label, value, id string
 }
 
-func (a *acpConnection) configure(req domain.RunRequest, session json.RawMessage) (adapterResult, error) {
+func (a *acpDriver) configure(req domain.RunRequest, session json.RawMessage) (adapterResult, error) {
 	var settings []acpSetting
 	if req.Model != "" {
 		settings = append(settings, acpSetting{category: "model", label: "模型", value: req.Model})
