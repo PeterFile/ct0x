@@ -417,6 +417,13 @@ it.each([[failed], [missing], [failed + missing]])("按本批记录区分失败�
   expect(entry.getByText(/请核对未交付部分/).textContent).toBe(raw);
 });
 
+it("委派原话包含汇总分隔词且与未交回数不匹配时保留原文", async () => {
+  const raw = "委派结果已汇总，已交回 1 项，共 2 项。" + failed + instruction + "\n尚未交回：按原格式核对：\n尚未交回：数量";
+  const entry = await logTrigger(raw, "delegation-batch-source");
+  expect(entry.getByText(/委派结果已汇总/).textContent).toBe(raw);
+  expect(entry.queryByText(/本批委派已交回/)).toBeNull();
+});
+
 it.each([
   ["delivery-followup:assignment:13", { sender_id: "other" }], ["delivery-followup:assignment:13", { subarea_id: "other" }],
   ["delivery-followup:assignment:13", { channel_id: "other" }], ["unrelated", {}],

@@ -38,7 +38,7 @@ function triggerPreview(run: AgentRun, source: NonNullable<AgentRun["trigger"]>)
     return "整体交付未确认，已发起首次核对。";
   }
   if (!/^delegation-batch-.+$/.test(run.wakeup_id)) return;
-  const match = source.content.match(/^委派结果已汇总，已交回 (\d+) 项，共 ([1-9]\d*) 项。(至少一项执行失败。)?(有执行结束后缺少正式交回。)?([\s\S]*)$/);
+  const match = source.content.match(/^委派结果已汇总，已交回 (0|[1-9]\d*) 项，共 ([1-9]\d*) 项。(至少一项执行失败。)?(有执行结束后缺少正式交回。)?([\s\S]*)$/);
   if (!match) return;
   const [, count, total, failed, missing, next] = match;
   if (!Number.isSafeInteger(Number(total)) || Number(count) > Number(total)) return;
@@ -46,9 +46,10 @@ function triggerPreview(run: AgentRun, source: NonNullable<AgentRun["trigger"]>)
   if (!failed && !missing) return !next && total === count ? summary : undefined;
   if (!next.startsWith(reviewTasks)) return;
   const questions = next.slice(reviewTasks.length);
-  if (questions && !questions.startsWith("\n尚未交回：")) return;
+  const marker = "\n尚未交回：";
+  if (questions && (!questions.startsWith(marker) || questions.split(marker).length - 1 !== Number(total) - Number(count))) return;
   return summary + (failed ? "\n" + failed : "") + (missing ? "\n有分工已结束，尚未正式交回报告。" : "") +
-    questions.replaceAll("\n尚未交回：", "\n尚未交回 · ");
+    questions.replaceAll(marker, "\n尚未交回 · ");
 }
 
 function timed(entry: Entry) {
