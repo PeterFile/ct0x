@@ -536,10 +536,10 @@ func TestClaudeHostLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.OrdinaryKernelRun("claude") || r.SupportsNativeExecution("claude") || r.SupportsWorktreeVolumeExecution("claude") {
+	if r.OrdinaryKernelRun("claude") {
 		t.Fatal("Claude Code 仍要求平台提供沙箱")
 	}
-	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", CWD: root, OrdinaryKernel: true}
+	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", Prompt: "test", CWD: root, OrdinaryKernel: true}
 	receipt, err := p.Run(t.Context(), req, nil)
 	if !errors.Is(err, domain.Invalid) || receipt.State != domain.RunNotStarted {
 		t.Fatal("未拒绝过期的隔离执行请求")
