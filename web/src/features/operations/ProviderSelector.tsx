@@ -21,8 +21,8 @@ function candidateLabel(candidate: ProviderInstallations["candidates"][number]) 
   return version + " · " + candidate.path + state;
 }
 
-export function ProviderSelector({ group, name, write, drafts }: {
-  group: ProviderInstallations; name: string; write: Write; drafts: Map<string, ProviderBinary>;
+export function ProviderSelector({ group, name, write, drafts, unchecked }: {
+  group: ProviderInstallations; name: string; write: Write; drafts: Map<string, ProviderBinary>; unchecked?: boolean;
 }) {
   const { choice, candidates, configured_path } = group;
   const [draft, setDraft] = useState(() => drafts.get(group.id));
@@ -40,6 +40,7 @@ export function ProviderSelector({ group, name, write, drafts }: {
   const automatic = configured_path ? "使用启动参数" : "自动查找";
   const available = changed && (!requested?.path || (picked && selectable(picked)));
   const notice = write.path === path ? write.feedback : null;
+  const checking = unchecked && !changed && (!notice || write.confirmed);
 
   function key(item: ProviderBinary) {
     return candidates.some(other => other.path === item.path && other.version !== item.version)
@@ -106,7 +107,9 @@ export function ProviderSelector({ group, name, write, drafts }: {
       <Submit label="保存选择" busy={write.busy || !available} />
       {requested?.path && ((picked && clipped) || (changed && missing)) &&
         <p className="provider-path-review"><code>{requested.version && requested.version + " · "}{requested.path}</code></p>}
-      {notice || <p className="provider-effect">{changed && !draft.path ? "保存后清除指定路径。" : ""}更换 Agent 版本后，下次执行生效。</p>}
+      {checking ? <p role="status" className="provider-effect">
+        {choice?.path ? "版本选择已保存，下次执行生效。" : "已恢复默认查找方式，下次执行生效。"}检测尚未完成。
+      </p> : notice || <p className="provider-effect">{changed && !draft.path ? "保存后清除指定路径。" : ""}更换 Agent 版本后，下次执行生效。</p>}
     </Form>
   </div>;
 }
