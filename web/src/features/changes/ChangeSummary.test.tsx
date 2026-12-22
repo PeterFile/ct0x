@@ -373,7 +373,7 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
     if (pathname.endsWith("/changes")) return Response.json({ items: [observed] });
     return Response.json({ patch: "" });
   });
-  render(chat(0, question));
+  await act(async () => { render(chat(0, question)); });
   const summary = await screen.findByRole("button", { name: /文件有变更/ });
   const row = within(screen.getByRole("article"));
   expect(row.getByRole("button", { name: /2 个文件有变更.*运行期间观察到/ })).toBe(summary);
