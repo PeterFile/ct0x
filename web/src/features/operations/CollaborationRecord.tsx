@@ -10,13 +10,14 @@ function DelegationState({ item }: { item: WorkDelegation }) {
   const state = item.execution_state;
   if (item.status === "reported") return <span className="ui-badge" data-tone="success">已回报</span>;
   if (item.status === "suppressed") return <span className="ui-badge" data-tone="warning">未投递</span>;
-  const labels: Partial<Record<RunState, string>> = {
+  const labels: Record<RunState, string> = {
     running: "执行中", starting: "正在启动", failed: "执行失败", failed_reconciled: "执行失败",
     aborted: "已终止", aborted_after_crash: "执行中断", not_started: "未启动", truncated: "输出截断",
     unknown: "待核对", cancel_requested: "取消中", succeeded: "执行结束，未回报",
   };
   const warning = state === "succeeded" || state === "unknown" || state === "cancel_requested";
-  return <span className="ui-badge" data-tone={warning ? "warning" : badgeTone(state ?? "pending")}>{state ? labels[state] : "待回报"}</span>;
+  const label = !state ? "待回报" : Object.hasOwn(labels, state) ? labels[state] : "执行状态未知";
+  return <span className="ui-badge" data-tone={warning ? "warning" : badgeTone(state ?? "pending")}>{label}</span>;
 }
 
 export function RecordText({ text }: { text: string }) {
@@ -56,11 +57,13 @@ export function CollaborationRecord({ item, names, revision }: {
   return <article className="task-collab-card" aria-label={label}>
     <header>
       {actor && <Avatar id={actor} kind={actor === "user" ? "user" : "member"} size={20} />}
-      <strong>{name}</strong>
+      <span className="collab-person">
+        <strong>{name}</strong>
+        <span>{role}{!delegation && same && " · 兼登记人"}</span>
+      </span>
       <RecordTime at={item.created_at} />
     </header>
     <div className="collab-meta">
-      <span>{role}{!delegation && same && " · 兼登记人"}</span>
       {delegation && <DelegationState item={item} />}
       <span>任务版本 {item.task_revision ?? "未记录"}{historical && `（当前 ${revision}）`}</span>
     </div>

@@ -692,7 +692,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setOrigins([...origins, { selection, pane, panel, page, path, workInput: origin.workInput,
           prior: document.activeElement, restorePosition: captureReadingPosition(location) }]);
       }
-      navigate(origin.project_id, origin.channel_id, origin.message_id);
+      navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
     }} /> : null;
 
   const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>

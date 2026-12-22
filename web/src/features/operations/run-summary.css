@@ -31,6 +31,10 @@
 .run-summary .run-state[data-tone=danger] { color: var(--color-danger); }
 .run-summary .run-state[data-tone=warning], .run-summary [data-different=true] > div:last-child { color: var(--color-warning); }
 .run-heading .trace-open { background: transparent; }
+.run-heading .trace-open:focus-visible, .run-message-links button:enabled:focus-visible {
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
+}
 .run-summary .log-time { font-variant-numeric: tabular-nums; }
 .ops[data-section=runs] .ops-detail > .technical-facts .ops-facts {
   border: 0;
