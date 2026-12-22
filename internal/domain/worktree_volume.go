@@ -1,10 +1,5 @@
 package domain
 
-type WorktreeVolumeExecutionProvider interface {
-	GatedLaunchProvider
-	SupportsWorktreeVolumeExecution(providerID string) bool
-}
-
 type WorktreeVolumeExecution struct {
 	Generation   string `json:"generation"`
 	VolumeUUID   string `json:"volume_uuid"`

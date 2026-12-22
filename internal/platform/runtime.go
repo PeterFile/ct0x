@@ -781,7 +781,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	if err == nil {
 		if job.attempt.Worktree != nil && useVolume {
 			err = s.prepareWorktreeVolumeLaunch(ctx, job, &plan.request)
-		} else if native, ok := job.node.Transport.(domain.NativeExecutionProvider); ok && native.SupportsNativeExecution(job.member.ProviderID) {
+		} else if supportsNativeScope(job.node.Transport, job.member.ProviderID) {
 			plan.request.NativeScope, err = s.nativeExecutionScope(ctx, job)
 		}
 	}

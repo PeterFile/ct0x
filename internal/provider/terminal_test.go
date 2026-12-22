@@ -118,6 +118,9 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 				}
 			}
 			await("ready=24x80\n")
+			if state, err := registry.InspectTerminal(ctx, lease); err != nil || state != domain.ProcessMatching {
+				t.Fatalf("live terminal state=%s err=%v", state, err)
+			}
 			switch test {
 			case "normal":
 				if err := process.Resize(ctx, domain.TerminalSize{Rows: 42, Cols: 132}); err != nil {
@@ -155,6 +158,9 @@ func TestRestrictedTerminalDriver(t *testing.T) {
 				}
 			case <-ctx.Done():
 				t.Fatal("terminal did not settle")
+			}
+			if state, err := registry.InspectTerminal(ctx, lease); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("settled terminal state=%s err=%v", state, err)
 			}
 		})
 	}

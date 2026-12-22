@@ -137,8 +137,7 @@ type adapterResult struct {
 }
 
 var _ domain.GatedLaunchProvider = (*Registry)(nil)
-var _ domain.WorktreeVolumeExecutionProvider = (*Registry)(nil)
-var _ domain.NativeExecutionProvider = (*Registry)(nil)
+var _ domain.NativeWorkerInspector = (*Registry)(nil)
 
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
@@ -258,19 +257,6 @@ func (r *Registry) AlternateModelCandidate(selection domain.ProviderSelection) f
 	return nil
 }
 
-func (r *Registry) CheckModelAccount(ctx context.Context, selection domain.ProviderSelection, model string) error {
-	if d, ok := r.selected[selection.ID]; ok && d.production != nil && d.production.openCode != nil {
-		if selection != d.selection() || d.install() != domain.InstallPresent || !d.production.openCode.allows(model) {
-			return domain.Unavailable
-		}
-		return nil
-	}
-	if base, ok := r.base.(domain.ModelAccountChecker); ok {
-		return base.CheckModelAccount(ctx, selection, model)
-	}
-	return domain.Unavailable
-}
-
 func (r *Registry) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
 	if _, ok := r.selected[req.ProviderID]; ok {
 		return domain.CompactionReceipt{State: domain.CompactionFailed, NativeSessionID: req.NativeSessionID, Reason: "所选传输不支持会话压缩"}, domain.Unavailable
@@ -291,24 +277,8 @@ func (r *Registry) GatesLaunch(id string) bool {
 	return ok && base.GatesLaunch(id)
 }
 
-func (r *Registry) SupportsNativeExecution(id string) bool {
-	if _, registered := r.selected[id]; registered {
-		return false
-	}
-	base, ok := r.base.(domain.NativeExecutionProvider)
-	return ok && base.SupportsNativeExecution(id)
-}
-
-func (r *Registry) SupportsWorktreeVolumeExecution(id string) bool {
-	if _, registered := r.selected[id]; registered {
-		return false
-	}
-	base, ok := r.base.(domain.WorktreeVolumeExecutionProvider)
-	return ok && base.SupportsWorktreeVolumeExecution(id)
-}
-
 func (r *Registry) InspectNativeWorker(ctx context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
-	if base, ok := r.base.(domain.NativeExecutionProvider); ok {
+	if base, ok := r.base.(domain.NativeWorkerInspector); ok {
 		return base.InspectNativeWorker(ctx, identity)
 	}
 	return "", domain.Unavailable
