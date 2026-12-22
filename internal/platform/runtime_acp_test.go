@@ -10,7 +10,7 @@ import (
 
 type acpCancelUnavailable struct{ domain.GatedLaunchProvider }
 
-func (acpCancelUnavailable) Cancel(context.Context, domain.ProcessIdentity, string) error {
+func (acpCancelUnavailable) Cancel(context.Context, string, domain.ProcessIdentity, string) error {
 	return domain.Unavailable
 }
 

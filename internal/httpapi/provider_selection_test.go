@@ -82,7 +82,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 	}
 	dirs = append(dirs, duplicate)
 	t.Setenv("PATH", strings.Join(dirs, string(os.PathListSeparator)))
-	noExecProbe := provider.New(map[string]string{"pi": filepath.Join(root, "missing", "pi")}, filepath.Join(root, "no-exec"))
+	noExecProbe := testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing", "pi")}, filepath.Join(root, "no-exec"))
 	discovered, err := noExecProbe.ProviderInstallations(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +97,7 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 			t.Fatalf("ProviderInstallations started %s: %v", marker, err)
 		}
 	}
-	foreign := provider.New(map[string]string{"pi": filepath.Join(root, "missing", "pi"), "codex": claude.Path}, filepath.Join(root, "foreign"))
+	foreign := testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing", "pi"), "codex": claude.Path}, filepath.Join(root, "foreign"))
 	foreignStatus, err := foreign.ProbeProvider(ctx, "codex")
 	if err != nil || foreignStatus.Install != domain.InstallIncompatible || foreignStatus.Path != "" {
 		t.Fatalf("配置成 Codex 的第三方程序未被拒绝：%+v，%v", foreignStatus, err)
@@ -106,14 +106,14 @@ func TestRESTProviderInstallationsAndSelection(t *testing.T) {
 		t.Fatalf("核对 Codex 身份时启动了 Claude Code：%v", err)
 	}
 	data := filepath.Join(root, "data")
-	var adapter *provider.Provider
+	var adapter *provider.DriverRegistry
 	open := func() (*http.Server, func()) {
 		t.Helper()
 		db, err := store.Open(filepath.Join(root, "workspace.db"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		adapter = provider.New(map[string]string{"pi": filepath.Join(root, "missing", "pi")}, filepath.Join(data, "providers"))
+		adapter = testBuiltinRegistry(t, map[string]string{"pi": filepath.Join(root, "missing", "pi")}, filepath.Join(data, "providers"))
 		s, err := platform.New(platform.Config{DataDir: data}, db, adapter)
 		if err != nil {
 			t.Fatal(err)

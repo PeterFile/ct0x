@@ -14,7 +14,7 @@ const modelOutcomes = {
   model_key_spend_limited: "密钥已达到消费上限", model_project_spend_limited: "服务商项目已达到消费上限",
   model_organization_spend_limited: "服务商组织已达到消费上限", model_gateway_spend_limited: "服务商网关已达到消费上限",
 };
-const capabilities = [
+const observedCapabilities = [
   ["resume", "继续会话"], ["append_input", "追加输入"], ["mcp", "MCP"],
   ["compact", "压缩"], ["usage", "用量"], ["sandbox", "沙箱"],
 ] as const;
@@ -115,7 +115,7 @@ export function ProviderSummary({ status, description, website }: {
 function Abilities({ status }: { status: ProviderStatus }) {
   return <div className="inspection-abilities">
     {[true, false].map(available => {
-      const items = capabilities.filter(([key]) => !!status.capabilities?.[key] === available);
+      const items = observedCapabilities.filter(([key]) => !!status.observed_capabilities?.[key] === available);
       const group = available ? "支持" : "未证实支持";
       return items.length > 0 && <div key={group}>
         <span>{group}</span>

@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"os"
@@ -79,7 +78,7 @@ func observeOpenCodeACP(ctx context.Context, cmd *exec.Cmd, binding *executableB
 	return init, initErr
 }
 
-func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
+func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection domain.ProviderSelection, binding *executableBinding, hostCfg openCodeHostConfig, req domain.RunRequest, event func(domain.ProviderEvent) error, probe *openCodeProbe) (domain.ExecutionReceipt, error) {
 	r := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	workDir := req.CWD
 	if probe != nil {
@@ -121,39 +120,8 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 			mcp = nil
 		}
 	}
-	execRun := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
-	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
-		id := *e.Process
-		p.runMu.Lock()
-		if p.closed {
-			p.runMu.Unlock()
-			return domain.Unavailable
-		}
-		r.Process = id
-		p.managedRuns[id] = execRun
-		p.runMu.Unlock()
-		if event != nil {
-			if err := event(domain.ProviderEvent{Process: &id, Selection: selection}); err != nil {
-				return err
-			}
-		}
-		if cancelRequested(execRun.cancel) {
-			return errAdapterCancelRequested
-		}
-		return binding.check()
-	}))
-	forgetRun := func() {
-		if r.Process.PID == 0 {
-			return
-		}
-		p.runMu.Lock()
-		if p.managedRuns[r.Process] == execRun {
-			delete(p.managedRuns, r.Process)
-		}
-		p.runMu.Unlock()
-	}
+	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
 	if err != nil {
-		forgetRun()
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
 			r.State, r.FinishedAt = domain.RunAborted, &now
@@ -190,7 +158,7 @@ func (p *Provider) runOpenCodePlatform(ctx context.Context, selection domain.Pro
 	}
 	exitCode, absent, frameErr := w.finish(onFrame)
 	if absent {
-		forgetRun()
+		p.forget(r.Process, execRun)
 	}
 	if ctx.Err() != nil {
 		r.State, r.Reason = domain.RunUnknown, "OpenCode 执行超时或上下文取消，等待对账"

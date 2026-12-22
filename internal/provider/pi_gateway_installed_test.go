@@ -175,13 +175,9 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if err := os.Chmod(filepath.Join(home, "models.json"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	p := New(map[string]string{"pi": canonicalPath(executable), "codex": filepath.Join(home, "missing-codex")}, state)
+	p := testRegistry(t, map[string]string{"pi": canonicalPath(executable), "codex": filepath.Join(home, "missing-codex")}, state)
 	defer p.Close()
-	r, err := NewRegistry(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
+	r := p
 	selected := domain.PiModel{Provider: "gateway", Model: "group/deepseek"}
 	status, err := p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.Account != domain.AccountLoggedIn || status.PiResolvedModel != selected || status.PiDefaultModel != selected || len(status.PiModels) != 3 || !status.PiModels[0].LocalHTTP || requests.Load() != 0 || handshakes.Load() != 0 {
@@ -214,14 +210,14 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if err != nil || proposal.Intent != routeproposal.Discuss || structured.Load() != 1 {
 		t.Fatalf("route=%s requests=%d err=%v", proposal.Intent, structured.Load(), err)
 	}
-	if result := r.PiRouteObservation(status); result == nil || result.Reason != "" || result.ObservedAt.IsZero() {
+	if result := r.ConnectionObservation(status); result == nil || result.Reason != "" || result.ObservedAt.IsZero() {
 		t.Fatal("missing verified route result")
 	}
 	rejectRoute.Store(true)
 	if _, err := router.ProposeMessageRoute(t.Context(), fixtureRouteRequest(t)); !errors.Is(err, routeproposal.ErrUnsupported) || structured.Load() != 2 {
 		t.Fatalf("unsupported route requests=%d err=%v", structured.Load(), err)
 	}
-	if result := r.PiRouteObservation(status); result == nil || result.Reason != piStructuredUnavailable.Message {
+	if result := r.ConnectionObservation(status); result == nil || result.Reason != piStructuredUnavailable.Message {
 		t.Fatalf("missing route rejection: %+v", result)
 	}
 	req.Model, req.SessionID = "gateway/group/second", "gateway-override"
@@ -310,7 +306,7 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	if handshakes.Load() != structured.Load() {
 		t.Fatalf("structured requests=%d handshake=%d", structured.Load(), handshakes.Load())
 	}
-	p.UsePiModel(domain.PiModel{Provider: "other", Model: "gateway/group/deepseek"})
+	p.ConfigureConnection("pi", domain.PiModel{Provider: "other", Model: "gateway/group/deepseek"})
 	status, err = p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.PiResolvedModel.Provider != "other" || status.PiDefaultModel != selected {
 		t.Fatal("ambiguous provider setup failed")

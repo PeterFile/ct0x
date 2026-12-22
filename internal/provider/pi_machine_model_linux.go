@@ -24,7 +24,7 @@ func piMachineSandboxAvailable() bool {
 }
 
 func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, current func() bool,
-	req protectedModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
+	req MachineModelRequest, options piMachineOptions) (_ routeLaunch, err error) {
 	if err := ctx.Err(); err != nil {
 		return routeLaunch{}, err
 	}
@@ -98,7 +98,7 @@ func preparePiMachineProcess(ctx, lifetime context.Context, plan piMachinePlan, 
 	}, nil
 }
 
-func prepareLinuxPiMachine(plan piMachinePlan, root, cwd string, req protectedModelRequest) (nativeControlPlan, error) {
+func prepareLinuxPiMachine(plan piMachinePlan, root, cwd string, req MachineModelRequest) (nativeControlPlan, error) {
 	launch := nativeControlPlan{Profile: nativePiProfile, ModelOnly: true, PiMachine: true}
 	if err := nativeControlPrivate(cwd, unix.S_IFDIR); err != nil {
 		return launch, err

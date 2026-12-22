@@ -80,7 +80,7 @@ func (s *ptyAgentStream) complete() bool {
 	return !s.full && len(s.buffer) == 0
 }
 
-func (r *Registry) runPTYAgent(ctx context.Context, d registeredAdapter, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	ctx, stop := context.WithTimeout(ctx, d.Timeout)
 	defer stop()
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
@@ -104,11 +104,11 @@ func (r *Registry) runPTYAgent(ctx context.Context, d registeredAdapter, req dom
 		return receipt, err
 	}
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
-	selection := d.selection()
+	selection := d.boundSelection()
 	stream := ptyAgentStream{update: make(chan struct{}, 1)}
 	marker := ""
 	forget := func() {
-		r.forget(receipt.Process)
+		d.forget(receipt.Process)
 		if marker != "" {
 			_ = os.Remove(marker)
 		}
@@ -139,14 +139,14 @@ func (r *Registry) runPTYAgent(ctx context.Context, d registeredAdapter, req dom
 			}
 			marker = sandboxProcessMarker(d.production.root, "pty", process)
 		}
-		r.mu.Lock()
-		if r.closed {
-			r.mu.Unlock()
+		d.mu.Lock()
+		if d.closed {
+			d.mu.Unlock()
 			forget()
 			return domain.Unavailable
 		}
-		receipt.Process, r.active[process] = process, run
-		r.mu.Unlock()
+		receipt.Process, d.active[process] = process, run
+		d.mu.Unlock()
 		if err := event(domain.ProviderEvent{Process: &process, Selection: selection}); err != nil {
 			return err
 		}
@@ -162,7 +162,7 @@ func (r *Registry) runPTYAgent(ctx context.Context, d registeredAdapter, req dom
 	if err != nil {
 		if receipt.Process.PID != 0 {
 			reconcile, stop := context.WithTimeout(context.Background(), 2*time.Second)
-			state, inspectErr := r.Inspect(reconcile, receipt.Process)
+			state, inspectErr := d.Inspect(reconcile, receipt.Process)
 			stop()
 			if inspectErr != nil || state != domain.ProcessAbsent {
 				return unknownPTYReceipt(receipt), err

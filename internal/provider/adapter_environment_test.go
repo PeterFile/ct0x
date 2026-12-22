@@ -50,10 +50,9 @@ func TestGenericAdapterEnvironment(t *testing.T) {
 				d := AdapterDescriptor{ID: "environment-fixture", Path: program, Transport: transport.id,
 					Args: []string{"-test.run=^TestGenericAdapterEnvironmentFixtureProcess$", "--", adapterEnvironmentFixture, string(transport.id), tc.mode},
 					Env:  tc.env, NoAccount: true, Timeout: 15 * time.Second}
-				p, err := NewRegistry(New(nil, dir), d)
-				if err != nil {
-					t.Fatal(err)
-				}
+				p := NewDriverRegistry()
+				addTestAdapter(t, p, d)
+				t.Cleanup(func() { _ = p.Close() })
 				req := domain.RunRequest{ProviderID: d.ID, SessionID: "platform-session", CWD: dir,
 					SystemPrompt: "trusted system instructions", Prompt: "fixture input", ClaimToken: fixtureClaim}
 
@@ -82,7 +81,7 @@ func TestGenericAdapterEnvironment(t *testing.T) {
 								done <- ctx.Err()
 								return
 							}
-							done <- p.Cancel(ctx, id, req.ClaimToken)
+							done <- p.Cancel(ctx, req.ProviderID, id, req.ClaimToken)
 						}(process)
 					}
 					return nil
@@ -109,7 +108,7 @@ func TestGenericAdapterEnvironment(t *testing.T) {
 				if process.PID <= 1 || got.Process != process || process.PGID != process.PID || process.BootID == "" || process.StartedAt == "" {
 					t.Fatalf("receipt process=%+v, want bound process=%+v", got.Process, process)
 				}
-				if state, err := p.Inspect(context.Background(), process); err != nil || state != domain.ProcessAbsent {
+				if state, err := p.Inspect(context.Background(), req.ProviderID, process); err != nil || state != domain.ProcessAbsent {
 					t.Fatalf("process state=%s err=%v, want absent", state, err)
 				}
 				if tc.state == domain.RunAborted {

@@ -2,103 +2,78 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 
 	"agentworkspace/internal/domain"
 )
 
-type machineModelReply struct {
-	observeRoute          func(error)
-	text, provider, model string
-	state                 domain.CompactionState
-	accounting            *domain.InferenceAccounting
-	process               domain.ProcessIdentity
+type MachineModelPurpose string
+
+const (
+	MachineModelRoute   MachineModelPurpose = "route"
+	MachineModelSummary MachineModelPurpose = "summary"
+)
+
+type MachineModelRequest struct {
+	Purpose                         MachineModelPurpose
+	Prompt, Instructions, Developer string
+	Schema                          json.RawMessage
+	MaxOutput                       int
+	Bind                            func(domain.ProviderEvent) error
 }
 
-type machineModelRun func(context.Context, protectedModelRequest) (machineModelReply, error)
+type MachineModelReply struct {
+	Text, Model  string
+	State        domain.CompactionState
+	Dispatched   bool
+	Accounting   *domain.InferenceAccounting
+	Process      domain.ProcessIdentity
+	ObserveRoute func(error)
+}
+
+type MachineModelRunner interface {
+	MachineModelPriority() int
+	RunMachineModel(context.Context, MachineModelRequest) (MachineModelReply, error)
+}
 
 type MachineModelGateway struct {
-	run   machineModelRun
-	route machineModelRun
+	registry *DriverRegistry
 }
 
-type piMachineOptions struct {
-	dial    nativeModelDial
-	modelCA []byte
+func (r *DriverRegistry) MachineModels() *MachineModelGateway {
+	return &MachineModelGateway{registry: r}
 }
 
-func (r *Registry) MachineModels() *MachineModelGateway {
-	return r.machineModels(piMachineOptions{})
-}
-
-func (r *Registry) machineModels(options piMachineOptions) *MachineModelGateway {
-	base, _ := r.base.(*Provider)
-	r.mu.Lock()
-	if r.protectedRoutes == nil && !r.closed && base != nil {
-		r.protectedRoutes = newProtectedRoutePool()
+func (g *MachineModelGateway) run(ctx context.Context, req MachineModelRequest) (MachineModelReply, string, error) {
+	var selected *registeredDriver
+	var priority int
+	drivers, err := g.registry.entries()
+	if err != nil {
+		return MachineModelReply{State: domain.CompactionFailed}, "", err
 	}
-	routes := r.protectedRoutes
-	r.mu.Unlock()
-	return &MachineModelGateway{
-		run: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-			if base == nil {
-				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
-			}
-			if choice := base.machinePiChoice(); choice.Valid() {
-				plan, current, err := base.selectPiMachinePlan(choice)
-				if err != nil {
-					return machineModelReply{state: domain.CompactionFailed}, err
-				}
-				return runPiMachineModel(ctx, plan, current, req, options)
-			}
-			return runCodexMachineModel(ctx, base.prepareProtectedModel, req)
-		},
-		route: func(ctx context.Context, req protectedModelRequest) (machineModelReply, error) {
-			if routes == nil {
-				return machineModelReply{state: domain.CompactionFailed}, domain.Unavailable
-			}
-			setup := codexProtectedRoute(base.prepareProtectedModel)
-			if choice := base.machinePiChoice(); choice.Valid() {
-				plan, current, err := base.selectPiMachinePlan(choice)
-				if err != nil {
-					base.recordPiRoute(plan.binding, err)
-					return machineModelReply{state: domain.CompactionFailed}, err
-				}
-				reply, err := routes.run(ctx, req, piProtectedRoute(plan, current, req, options))
-				reply.observeRoute = func(outcome error) { base.recordPiRoute(plan.binding, outcome) }
-				return reply, err
-			}
-			return routes.run(ctx, req, setup)
-		},
-	}
-}
-
-func runCodexMachineModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), req protectedModelRequest) (machineModelReply, error) {
-	text, turn, err := executeProtectedModel(ctx, prepare, req)
-	return codexMachineModelResult(text, turn, err)
-}
-
-func codexMachineModelResult(text string, turn protectedModelTurn, err error) (machineModelReply, error) {
-	reply := machineModelReply{text: text, accounting: turn.accounting(), state: domain.CompactionFailed, process: turn.process}
-	if turn.dispatched {
-		reply.provider = "codex"
-	}
-	if turn.id != "" && !turn.modelUnknown {
-		reply.model = turn.model
-	}
-	if err == nil {
-		reply.state = domain.CompactionCompleted
-		return reply, nil
-	}
-	if turn.exitUnverified && turn.dispatched && !turn.rejected {
-		reply.state = domain.CompactionRequested
-		return reply, err
-	}
-	switch turn.finalStatus() {
-	case "completed", "failed", "interrupted":
-	default:
-		if turn.dispatched && !turn.rejected {
-			reply.state = domain.CompactionRequested
+	for _, entry := range drivers {
+		if entry.machine == nil {
+			continue
+		}
+		if next := entry.machine.MachineModelPriority(); next > priority {
+			selected, priority = entry, next
 		}
 	}
-	return reply, err
+	if selected == nil {
+		return MachineModelReply{State: domain.CompactionFailed}, "", domain.Unavailable
+	}
+	if bind := req.Bind; bind != nil {
+		req.Bind = func(event domain.ProviderEvent) error {
+			event.Selection.ID = selected.spec.ID
+			return bind(event)
+		}
+	}
+	reply, err := selected.machine.RunMachineModel(ctx, req)
+	if err == nil && reply.State != domain.CompactionCompleted {
+		err = domain.Unavailable
+	}
+	if reply.Dispatched || reply.State == domain.CompactionCompleted || reply.State == domain.CompactionRequested {
+		return reply, selected.spec.ID, err
+	}
+	return reply, "", err
 }

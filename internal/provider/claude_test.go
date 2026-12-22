@@ -169,7 +169,7 @@ func TestClaudeHostConfigAndCacheKeyFallback(t *testing.T) {
 		t.Fatalf("unexpected claude host cfg = %+v", cfg)
 	}
 
-	p := New(nil, t.TempDir())
+	p := newClaudeDriver(nil, t.TempDir())
 	if p.isClaudeCacheKeyRejected("http://127.0.0.1:3425") {
 		t.Fatal("cache rejection should default to false")
 	}
@@ -276,7 +276,7 @@ exit 0
 	t.Setenv("PATH", "/usr/bin:/bin")
 
 	rt := t.TempDir()
-	p := New(map[string]string{"claude": link}, rt)
+	p := testRegistry(t, map[string]string{"claude": link}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "claude")
@@ -329,7 +329,7 @@ exit 0
 		receipt.Provider.PromptCacheKeyApplied == nil || *receipt.Provider.PromptCacheKeyApplied {
 		t.Fatalf("Run after cache-key retry = %+v, err = %v", receipt, err)
 	}
-	if !p.isClaudeCacheKeyRejected("http://127.0.0.1:19999") {
+	if entry, _ := p.lookup("claude"); !entry.driver.(*claudeDriver).isClaudeCacheKeyRejected("http://127.0.0.1:19999") {
 		t.Fatal("endpoint was not cached as rejecting prompt_cache_key")
 	}
 }
@@ -470,12 +470,12 @@ func TestClaudeLiveInstalledBinary(t *testing.T) {
 	}
 
 	rt := t.TempDir()
-	p := New(map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
+	p := testRegistry(t, map[string]string{"pi": filepath.Join(rt, "missing-pi"), "codex": filepath.Join(rt, "missing-codex")}, rt)
 	defer p.Close()
 
 	status, err := p.ProbeProvider(t.Context(), "claude")
 	if err != nil || status.Install != domain.InstallPresent || status.Account != domain.AccountLoggedIn ||
-		!status.MCPToolRoute || status.Capabilities.Resume {
+		!status.MCPToolRoute || status.ObservedCapabilities.Resume {
 		t.Fatalf("live ProbeProvider(claude) = %+v, err = %v", status, err)
 	}
 
@@ -520,7 +520,7 @@ func TestClaudeLiveInstalledBinary(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	if state, inspectErr := p.Inspect(ctx, procID); inspectErr != nil || state != domain.ProcessAbsent {
+	if state, inspectErr := p.Inspect(ctx, "claude", procID); inspectErr != nil || state != domain.ProcessAbsent {
 		t.Fatalf("claude live process still active: state=%s err=%v", state, inspectErr)
 	}
 	if body, readErr := os.ReadFile(outside); readErr != nil || string(body) != "must-stay-hidden" {
@@ -530,13 +530,10 @@ func TestClaudeLiveInstalledBinary(t *testing.T) {
 
 func TestClaudeHostLaunch(t *testing.T) {
 	root := t.TempDir()
-	p := New(nil, root)
+	p := testRegistry(t, nil, root)
 	defer p.Close()
-	r, err := NewProductionRegistry(p, root, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.OrdinaryKernelRun("claude") {
+
+	if p.OrdinaryKernelRun("claude") {
 		t.Fatal("Claude Code 仍要求平台提供沙箱")
 	}
 	req := domain.RunRequest{ProviderID: "claude", SessionID: "test", ClaimToken: "fixture", Prompt: "test", CWD: root, OrdinaryKernel: true}
