@@ -47,30 +47,20 @@ func policyExecutableFormat(file *os.File) bool {
 		(executable.Type == elf.ET_EXEC || executable.Type == elf.ET_DYN)
 }
 
-func policySandboxCommand(dir, privateDir, workDir, binary string, extraReadTrees, extraWriteTrees, _ []string, env []string, proxySock string, proxyPort uint16, envFile string) (*exec.Cmd, error) {
+func policySandboxCommand(c adapterSandbox) (*exec.Cmd, error) {
 	spec := localsandbox.Spec{
-		WorkingDir:    workDir,
-		PrivateDir:    privateDir,
-		ReadOnlyRoots: extraReadTrees,
-		WritableRoots: extraWriteTrees,
+		WorkingDir: c.work, PrivateDir: c.profile, ReadOnlyRoots: c.readOnly, WritableRoots: c.writable,
 	}
-	var cmd *exec.Cmd
-	var err error
-	if proxySock != "" && proxyPort != 0 {
-		cmd, err = localsandbox.CommandWithPrivateLoopback(binary, nil, spec, localsandbox.PrivateLoopback{
-			Socket:  proxySock,
-			Port:    proxyPort,
-			EnvFile: envFile,
-			Tunnel:  true,
+	if c.terminal != nil {
+		spec.Terminal = &localsandbox.TerminalSize{Rows: c.terminal.size.Rows, Cols: c.terminal.size.Cols}
+		spec.PolicyTerminal = c.scoped
+	}
+	if c.proxySock != "" && c.proxyPort != 0 {
+		return localsandbox.CommandWithPrivateLoopback(c.binary, c.args, spec, localsandbox.PrivateLoopback{
+			Socket: c.proxySock, Port: c.proxyPort, Tunnel: true,
 		})
-	} else {
-		cmd, err = localsandbox.Command(binary, nil, spec)
 	}
-	if err != nil {
-		return nil, err
-	}
-	cmd.Dir = workDir
-	return cmd, nil
+	return localsandbox.Command(c.binary, c.args, spec)
 }
 
 type sandboxFence struct {

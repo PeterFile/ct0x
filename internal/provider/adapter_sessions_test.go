@@ -14,7 +14,7 @@ import (
 )
 
 func TestAdapterSessionRegistration(t *testing.T) {
-	base := AdapterDescriptor{ID: "custom-session", Transport: TransportACP, Path: filepath.Join(t.TempDir(), "client"), Timeout: time.Second}
+	base := AdapterDescriptor{Capabilities: domain.DriverCapabilities{Direct: true}, ID: "custom-session", Transport: TransportACP, Path: filepath.Join(t.TempDir(), "client"), Timeout: time.Second}
 	for _, tc := range []struct {
 		method  string
 		compact bool

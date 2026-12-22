@@ -46,6 +46,7 @@ type launchPlan struct {
 	Relay                *loopbackPlan
 	Scratch              string
 	Terminal             *TerminalSize
+	PolicyTerminal       bool
 	WorktreeGit          *worktreeGitMounts
 }
 
@@ -112,7 +113,7 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		return nil, err
 	}
 	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath, Terminal: spec.Terminal,
-		IsolateCompanion: spec.IsolateCompanion}
+		IsolateCompanion: spec.IsolateCompanion, PolicyTerminal: spec.PolicyTerminal}
 	for system := range mounts {
 		if overlaps(system, private) {
 			return nil, fmt.Errorf("工作器私有目录与系统工具链重叠")

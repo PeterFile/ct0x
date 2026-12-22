@@ -326,15 +326,19 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	kernel, _ := node.Transport.(domain.OrdinaryKernelProvider)
 	ordinaryKernel := kernel != nil && kernel.OrdinaryKernelRun(session.ProviderID)
+	gated, _ := node.Transport.(domain.GatedLaunchProvider)
+	requireBinding := ordinaryKernel || gated != nil && gated.GatesLaunch(session.ProviderID)
 	var process domain.ProcessIdentity
 	var selection domain.ProviderSelection
 	var bind func(domain.ProviderEvent) error
-	if ordinaryKernel {
+	if requireBinding {
+		bootID := s.nodeLaunchBootID(node)
 		bind = func(event domain.ProviderEvent) error {
 			if event.Process == nil {
 				return nil
 			}
-			if process.PID != 0 || !event.Selection.Bound() || event.Selection.ID != session.ProviderID {
+			if process.PID != 0 || !event.Selection.Bound() || event.Selection.ID != session.ProviderID ||
+				bootID != "" && event.Process.BootID != bootID {
 				return domain.PreconditionFailed
 			}
 			if err := s.bindCompactionProcess(callCtx, session, node, event); err != nil {
@@ -353,6 +357,10 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, selection.ID, process) {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
 			"原生压缩进程退出未获证实，需对账")
+	}
+	if requireBinding && !matchesCompactionLaunch(receipt, process, selection) {
+		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
+			"原生压缩回执与已登记的进程不符，需对账")
 	}
 	if receipt.State == domain.CompactionFailed && receipt.NativeSessionID == session.NativeSessionID {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -377,18 +385,26 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	if receipt.Provider != nil {
 		evidence := *receipt.Provider
 		receipt.Provider = &evidence
-		if evidence.Trust == domain.OSKernelSandbox {
+		if ordinaryKernel {
+			receipt.Provider.Trust = domain.OSKernelSandbox
+		} else if evidence.Trust == domain.OSKernelSandbox {
 			receipt.Provider.Trust = domain.TrustedLocal
 		}
 	}
-	if ordinaryKernel {
-		if process.PID == 0 || receipt.Process != process || receipt.Provider == nil || receipt.Provider.Selection != selection {
-			return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionRequested, Mode: "native"},
-				"原生压缩进程退出未获证实，需对账")
-		}
-		receipt.Provider.Trust = domain.OSKernelSandbox
-	}
 	return s.completeNativeCompaction(ctx, session, receipt, prefix, nativePolicy, route.Model)
+}
+
+func matchesCompactionLaunch(receipt domain.CompactionReceipt, process domain.ProcessIdentity, selection domain.ProviderSelection) bool {
+	if receipt.State == domain.CompactionFailed && receipt.Process == (domain.ProcessIdentity{}) && receipt.Provider == nil {
+		return true
+	}
+	if process.PID == 0 || receipt.Process != process {
+		return false
+	}
+	if receipt.Provider == nil {
+		return receipt.State == domain.CompactionFailed
+	}
+	return receipt.Provider.Selection == selection
 }
 
 func (s *Service) completeNativeCompaction(ctx context.Context, session domain.Session, receipt domain.CompactionReceipt, prefix, policyRevision, model string) error {
