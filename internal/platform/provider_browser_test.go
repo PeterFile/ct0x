@@ -33,7 +33,7 @@ func (p *installationBrowserProvider) ProbeProvider(_ context.Context, id string
 	if p.current.Path != "" {
 		return domain.ProviderStatus{}, context.DeadlineExceeded
 	}
-	return installedProvider, nil
+	return p.selected.Load().(domain.ProviderStatus), nil
 }
 
 func (p *installationBrowserProvider) ProviderInstallations(context.Context) ([]domain.ProviderInstallations, error) {
@@ -59,7 +59,9 @@ func TestProviderChoiceBrowser(t *testing.T) {
 	p := &installationBrowserProvider{selectionTestProvider: &selectionTestProvider{
 		statusTestProvider: &statusTestProvider{testProvider: &testProvider{}},
 	}}
-	p.selected.Store(installedProvider)
+	status := installedProvider
+	status.Capabilities.BinarySelection = true
+	p.selected.Store(status)
 	service, _ := openProviderStatusService(t, t.TempDir(), p)
 	runChatBrowser(t, service, os.Getenv("AW_PROVIDER_CHOICE_EVIDENCE"), "provider-choice")
 	p.mu.Lock()

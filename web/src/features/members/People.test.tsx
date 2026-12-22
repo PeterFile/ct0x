@@ -197,9 +197,10 @@ it("成员操作按键盘顺序打开、取消移出并返回同一人，已退�
 
 const pi: ProviderStatus = {
   ...providerStatus, id: "pi", display_name: "Pi", install: "installed", account: "logged_in", transport: "rpc", checked_at: created_at,
-  pi_models: [{ provider: "gateway", model: "group/deepseek" }, { provider: "gateway", model: "group/second" }],
+  capabilities: { ...providerStatus.capabilities, connection_config: true },
+  connection: { candidates: [{ provider: "gateway", model: "group/deepseek" }, { provider: "gateway", model: "group/second" }] },
 };
-const codex = { ...pi, id: "codex", display_name: "Codex", transport: "app-server", pi_models: undefined };
+const codex = { ...pi, id: "codex", display_name: "Codex", transport: "app-server", capabilities: providerStatus.capabilities, connection: undefined };
 
 const pickerTrigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
 const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 Agent 和模型" });
@@ -767,7 +768,7 @@ it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提
     id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
     model: "atlas", thinking_level: "high", created_at, updated_at: created_at,
   };
-  const local = { ...pi, pi_models: [{provider: "local", model: "demo", local_http: true}] };
+  const local = { ...pi, connection: { candidates: [{ provider: "local", model: "demo", local_http: true }] } };
   render(<Profiles profiles={[profile]} providers={[{ ...codex, models }, local]} onMutation={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   expect(pickerTrigger()).toHaveTextContent("Atlas · 高");

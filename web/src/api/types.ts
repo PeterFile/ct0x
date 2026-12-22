@@ -712,16 +712,30 @@ type ProviderTrust = "trusted_local" | "provider_sandbox" | "os_kernel_sandbox";
 
 interface ProviderRunEvidence {
   selection: { id: string; path: string; version: string; transport: string; executable_identity?: string };
-  pi_model?: PiModel;
+  connection?: ConnectionEvidence;
   outcome?: ProviderModelOutcome;
   resets_at?: Timestamp;
   trust?: ProviderTrust;
   observed_at: Timestamp;
 }
 
-export interface PiModel {
+export interface ConnectionModel {
   provider: string;
   model: string;
+}
+
+interface ConnectionEvidence {
+  resolved_model?: ConnectionModel;
+  config_revision?: string;
+  account_provider?: string;
+}
+
+interface ConnectionStatus extends ConnectionEvidence {
+  selected_model?: ConnectionModel;
+  default_model?: ConnectionModel;
+  candidates?: (ConnectionModel & { local_http?: boolean })[];
+  last_run?: ProviderRunEvidence;
+  route?: { observed_at: Timestamp; reason?: string };
 }
 
 export interface ProviderModel {
@@ -776,13 +790,7 @@ export interface ProviderStatus extends DriverSpec {
   path?: string;
   version?: string;
   executable_identity?: string;
-  pi_model?: PiModel;
-  pi_resolved_model?: PiModel;
-  pi_models?: (PiModel & { local_http?: boolean })[];
-  pi_default_model?: PiModel;
-  pi_last_run?: ProviderRunEvidence;
-  pi_route?: { observed_at: Timestamp; reason?: string };
-  pi_account_provider?: string;
+  connection?: ConnectionStatus;
   install: "unchecked" | "missing" | "installed" | "incompatible";
   account: "unknown" | "logged_in" | "logged_out" | "not_required";
   connectivity: "unchecked" | "available" | "unavailable" | "limited";
@@ -1046,7 +1054,7 @@ export type REST = {
   "GET /api/v1/providers/discovered": Response<DiscoveredAgent[]>;
   "POST /api/v1/providers/reprobe": Command<null, ProviderStatus[]>;
   "POST /api/v1/providers/{provider}/selection": Command<ProviderBinary, ProviderBinary>;
-  "POST /api/v1/providers/pi/connection": Command<PiModel | Record<string, never>, PiModel>;
+  "POST /api/v1/providers/{provider}/configuration": Command<ConnectionModel | Record<string, never>, ConnectionModel>;
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;

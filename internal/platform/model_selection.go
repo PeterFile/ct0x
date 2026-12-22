@@ -69,7 +69,7 @@ func knownModel(status domain.ProviderStatus, model, level string) bool {
 	if len(status.Models) > 0 {
 		return true
 	}
-	return status.ID == "pi" && slices.ContainsFunc(status.PiModels, func(m domain.PiModelCandidate) bool {
+	return status.Capabilities.ConnectionConfig && slices.ContainsFunc(status.Connection.Candidates, func(m domain.ModelCandidate) bool {
 		return m.Provider+"/"+m.Model == model
 	})
 }

@@ -3,7 +3,7 @@ import { budgetsPath, type BudgetReport, type ModelSelection } from "../../api/b
 import { routingPath, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Data, Form, useRead, useWrite, type PanelContext } from "../operations/shared";
-import { piModelRef } from "../PiModelSelect";
+import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { money } from "./costs";
 
 type Props = {
@@ -61,7 +61,7 @@ function Choices({ member, provider, source, configured, report, context, onClos
   const write = useWrite(context.request, () => {});
   const models = source?.install !== "installed" ? [] : source.models?.length
     ? source.models.filter(m => !m.is_hidden).map(m => m.id)
-    : source.id === "pi" ? source.pi_models?.map(piModelRef) ?? [] : [];
+    : connectionCandidates(source).map(connectionModelRef);
   const allowsSubscription = provider === "codex" || provider === "claude";
   const price = (model: string) => report.rates.find(row => row.provider_id === provider && row.model === model);
   const valid = strategy === "fixed" || (options.length > 0 && options.every(row =>

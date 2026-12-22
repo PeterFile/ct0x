@@ -46,8 +46,8 @@ type BinarySelector interface {
 }
 
 type ConnectionConfigurer interface {
-	ConfigureConnection(domain.PiModel)
-	ConnectionObservation(domain.ProviderStatus) *domain.PiRouteObservation
+	ConfigureConnection(domain.ConnectionModel)
+	ConnectionObservation(domain.ProviderStatus) *domain.RouteObservation
 }
 
 type TerminalHost interface {

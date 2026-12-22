@@ -11,10 +11,13 @@ const base: ProviderStatus = {
   ...providerStatus,
   models: [{ id: "group/model-first", thinking_levels: ["off", "none", "high"], is_default: true, default_thinking_level: "none" }],
 };
-const pi: ProviderStatus = {
-  ...base, id: "pi", display_name: "Pi", transport: "rpc", models: undefined, install: "installed", version: "3.0",
-  pi_models: [{ provider: "group", model: "model", local_http: true }],
-  pi_resolved_model: { provider: "group", model: "model" },
+const orbit: ProviderStatus = {
+  ...base, id: "orbit", display_name: "Orbit", transport: "rpc", models: undefined, install: "installed", version: "3.0",
+  capabilities: { ...base.capabilities, connection_config: true },
+  connection: {
+    candidates: [{ provider: "group", model: "model", local_http: true }],
+    resolved_model: { provider: "group", model: "model" },
+  },
 };
 
 const trigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
@@ -24,7 +27,7 @@ const fields = () => Object.fromEntries(new FormData(screen.getByRole<HTMLFormEl
 
 it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都能看到明文传输提醒", () => {
   const submit = vi.fn();
-  render(<form aria-label="成员" onSubmit={submit}><ModelFields providers={[base, pi]}
+  render(<form aria-label="成员" onSubmit={submit}><ModelFields providers={[base, orbit]}
     initial={{ provider_id: "local", model: "group/model-first", thinking_level: "off" }} /></form>);
   const original = fields();
   fireEvent.click(trigger());
@@ -32,8 +35,8 @@ it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都
   expect(button("无 默认")).toHaveAttribute("aria-pressed", "false");
   expect(button("关闭")).toHaveAttribute("aria-pressed", "true");
   fireEvent.change(search(), { target: { value: "group/model" } });
-  expect(button("Pi")).toHaveAttribute("aria-pressed", "false");
-  expect(button("Pi")).toHaveAttribute("data-preview", "true");
+  expect(button("Orbit")).toHaveAttribute("aria-pressed", "false");
+  expect(button("Orbit")).toHaveAttribute("data-preview", "true");
   expect(screen.getByText("预览")).toBeVisible();
   expect(button("应用选择")).toBeDisabled();
   expect(button("沿用默认")).toHaveAccessibleDescription("选定型号后可调整");
@@ -42,11 +45,11 @@ it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都
   expect(fields()).toEqual(original);
   expect(search()).toHaveValue("group/model");
   fireEvent.keyDown(search(), { key: "Enter" });
-  expect(button("Pi")).toHaveAttribute("aria-pressed", "true");
+  expect(button("Orbit")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
   expect(fields()).toEqual(original);
   fireEvent.click(button("应用选择"));
-  expect(fields()).toEqual({ provider: "pi", model: "group/model", thinking: "", account: "" });
+  expect(fields()).toEqual({ provider: "orbit", model: "group/model", thinking: "", account: "" });
   expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
   expect(trigger()).toHaveFocus();
   expect(submit).not.toHaveBeenCalled();
@@ -92,9 +95,9 @@ it("目录未到、读取失败和搜索无匹配保留不同原因及查询，�
 });
 
 it("待确认 Agent 的默认型号也要警示，手动输入只在应用时去空白并重置推理", () => {
-  render(<form aria-label="成员"><ModelFields providers={[base, pi]} /></form>);
+  render(<form aria-label="成员"><ModelFields providers={[base, orbit]} /></form>);
   fireEvent.click(trigger());
-  fireEvent.click(button("Pi"));
+  fireEvent.click(button("Orbit"));
   expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
   expect(button(/沿用 Agent 默认模型/)).toHaveAttribute("aria-pressed", "true");
   expect(button("group/model 默认")).toHaveAttribute("aria-pressed", "false");
@@ -104,7 +107,7 @@ it("待确认 Agent 的默认型号也要警示，手动输入只在应用时去
   expect(button("沿用默认")).toBeDisabled();
   expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
   fireEvent.click(button("应用选择"));
-  expect(fields()).toMatchObject({ provider: "pi", model: "local/new/version", thinking: "" });
+  expect(fields()).toMatchObject({ provider: "orbit", model: "local/new/version", thinking: "" });
   fireEvent.click(trigger());
   expect(button(/local\/new\/version.*表单值.*不在当前目录/)).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/已保存/)).toBeNull();

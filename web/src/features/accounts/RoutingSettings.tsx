@@ -1,5 +1,5 @@
 import { useId, type ReactNode, type ChangeEvent } from "react";
-import { piModelRef } from "../PiModelSelect";
+import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { accountProviders, type ProviderAccount } from "../../api/accounts";
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
@@ -168,6 +168,7 @@ function ModelFields({ target, status, busy, onChange }: {
   target: ProviderFallback; status?: ProviderStatus; busy: boolean; onChange: (next: ProviderFallback) => void;
 }) {
   const list = useId();
+  const candidates = connectionCandidates(status);
   const models = status?.models?.filter(m => !m.is_hidden) ?? [];
   const levels = models.find(m => m.id === target.model)?.thinking_levels ?? [];
   const model = { value: target.model, disabled: busy, onChange: (e: ChangeEvent<HTMLSelectElement | HTMLInputElement>) =>
@@ -178,8 +179,8 @@ function ModelFields({ target, status, busy, onChange }: {
         <option value="">默认模型</option>
         {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} · 不可用</option>}
         {models.map(m => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-      </select> : <input {...model} list={status?.pi_models?.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
-      {!!status?.pi_models?.length && <datalist id={list}>{status.pi_models.map(m => <option key={piModelRef(m)} value={piModelRef(m)} />)}</datalist>}
+      </select> : <input {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
+      {!!candidates.length && <datalist id={list}>{candidates.map(m => <option key={connectionModelRef(m)} value={connectionModelRef(m)} />)}</datalist>}
     </label>
     {!modelAvailable(target, status) && <small>模型或推理等级已不可用，请重新选择。</small>}
     {(levels.length > 0 || target.thinking_level) && <label>推理等级
