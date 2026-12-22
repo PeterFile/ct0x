@@ -12,6 +12,12 @@ type Panel = { kind: "add"; provider: string } | { kind: "manage" | "remove"; ac
   { kind: "login"; account: string; warning?: string };
 type Patch = Partial<Pick<ProviderAccount, "label" | "priority" | "default" | "paused">> & { reauth?: true };
 
+function assignmentsLabel(items: NonNullable<ProviderAccount["assignments"]>) {
+  const members = items.filter(item => item.kind === "member").length;
+  const profiles = items.filter(item => item.kind === "profile").length;
+  return [members && `${members} 位成员`, profiles && `${profiles} 个模板`].filter(Boolean).join("、") + "使用此账号";
+}
+
 function Login({ account, hint, check, busy }: { account: ProviderAccount; hint?: string; check: () => void; busy: boolean }) {
   const [notice, setNotice] = useState("");
   async function copy() {
@@ -87,7 +93,8 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
     <Data {...catalog} label="服务商目录">
       {providers.some(p => p.capabilities.quota) && <QuotaSettings providers={providers} write={write} />}
       {supportsAccounts && <RoutingSettings context={context} accounts={accounts} providers={providers} write={write} view={routing} change={setRouting} />}
-      <div className="account-heading">
+      <div className="account-heading account-list-heading">
+        <span>账号列表{accounts.length > 0 && ` · ${accounts.length}`}</span>
         <button type="button" className="button-link" disabled={busy} onClick={() => {
           if (panel?.kind === "login") select({ kind: "login", account: panel.account });
           result.retry();
@@ -133,8 +140,8 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             <div className="account-heading">
               <div>
                 <h4>{account.label}{account.default && <span>默认</span>}</h4>
-                <small>{!spec ? "仅供查看" : account.paused ? "已暂停" : warning ? null :
-                  account.auth_present ? "已检测到凭据" : "未检测到凭据"}{(!warning || account.paused) && " · "}顺序 {account.priority}</small>
+                <small>{[!spec ? "仅供查看" : account.paused ? "已暂停" : warning ? "" :
+                  account.auth_present ? "已检测到凭据" : "未检测到凭据", `顺序 ${account.priority}`].filter(Boolean).join(" · ")}</small>
                 {warning && <small className="account-warning" role="status">{warning}</small>}
               </div>
               {spec && <div className="button-row">
@@ -184,13 +191,15 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                 if (!busy) select({ kind: "manage", account: account.id });
               }}>
               <p>确认从工作台移除“{account.label}”？本机登录文件会保留。{account.default && "将恢复本机默认配置。"}</p>
+              {account.assignments?.some(item => item.fixed) &&
+                <small className="account-warning">请先切换固定使用此账号的成员和模板。</small>}
               <div className="button-row">
                 <button type="button" disabled={busy} className="danger-solid" onClick={() => remove(account)}>确认移除</button>
                 <button type="button" autoFocus disabled={busy} onClick={() => select({ kind: "manage", account: account.id })}>取消</button>
               </div>
             </div>}
             {!!account.assignments?.length && <details className="account-assignments">
-              <summary>{account.assignments.filter(item => item.kind === "member").length} 位成员使用此账号</summary>
+              <summary>{assignmentsLabel(account.assignments)}</summary>
               {account.assignments.map(item => <div key={item.kind + item.owner_id}>
                 {item.kind === "profile" ? "模板" : item.channel} · {item.name} · {item.fixed ? "固定使用" : "跟随默认"}
                 {spec && item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}

@@ -167,3 +167,16 @@ it("移除前展示已保存的对象，取消和退出都还焦并保留未保�
   }
   expect(request).toHaveBeenCalledOnce();
 });
+
+it("只有模板使用时摘要仍可辨认，移除前提示固定使用的限制", async () => {
+  const request = vi.fn().mockResolvedValue([{ ...account, assignments: [
+    { kind: "profile", name: "编辑模板", owner_id: "editor", fixed: true },
+  ] }]);
+  await show(request);
+  fireEvent.click(await screen.findByText("1 个模板使用此账号"));
+  expect(screen.getByText("模板 · 编辑模板 · 固定使用")).toBeVisible();
+  await click("管理");
+  await click("移除账号");
+  expect(screen.getByText("请先切换固定使用此账号的成员和模板。")).toBeVisible();
+  expect(request).toHaveBeenCalledOnce();
+});

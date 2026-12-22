@@ -7,6 +7,7 @@
 .account-heading > :last-child { margin-inline-start: auto; flex: none; }
 .account-heading > div:first-of-type { min-width: 0; }
 .account-heading > div:first-of-type:last-child { flex: 1; margin-inline-start: 0; }
+.account-list-heading { font-size: var(--text-compact); color: var(--color-secondary); }
 .account-heading p, .account-group small {
   font-size: var(--text-compact);
   color: var(--color-secondary);
