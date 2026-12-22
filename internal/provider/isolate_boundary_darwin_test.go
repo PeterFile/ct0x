@@ -49,7 +49,7 @@ func TestDarwinPiProbeIsolatedCommandBlocksHostAndNetwork(t *testing.T) {
 	defer server.Close()
 
 	writtenFile := filepath.Join(probeDir, "probe-ok.txt")
-	cmd := piProbeIsolatedCommand("/bin/bash", []string{
+	cmd := piProbeIsolatedCommand(inspectExecutable("pi", canonicalPath("/bin/bash")), []string{
 		"-c", `
 if cat "$1" 2>/dev/null; then exit 61; fi
 if cat "$4" 2>/dev/null; then exit 69; fi
