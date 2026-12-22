@@ -109,6 +109,7 @@ it("整轮用量不生成调用点或推断模型调用，读写未知时保留�
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("未知");
   expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("36");
   expect(trace.getByText(/未拆分的缓存写入/)).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
   expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
   expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.0007");
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
@@ -138,6 +139,7 @@ it("未提供任何用量时不把首调和计划当成调用明细", async () =
     stats: { ...stats, usage, incomplete_usage_runs: 1 } }] }));
   fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
   const trace = within(await screen.findByRole("dialog"));
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
   for (const label of ["费用", "Token", "模型调用", "输入", "输出", "缓存读取", "缓存写入"]) {
     expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
   }
@@ -170,4 +172,71 @@ it("撤权刷新时立即隐去旧记录，并忽略上轮迟到的成功响应"
   await act(async () => finish(graph));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText(/atlas/)).toBeNull();
+});
+
+it("在本轮概览展开四项来源，完整零失败单独展开，搜索不改统计", async () => {
+  const { section, request } = await open(async () => graph);
+  fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  const overview = within(trace.getByLabelText("本轮用量"));
+  expect(overview.getByText("本轮耗时").nextElementSibling).toHaveTextContent("10 秒");
+  expect(overview.getByText("Token").nextElementSibling).toHaveTextContent("38");
+  const parts = overview.getByRole("button", { name: "用量构成" });
+  expect(parts).toHaveAttribute("aria-expanded", "false");
+  expect(trace.getByText("输入")).not.toBeVisible();
+  expect(trace.getByText("工具失败")).not.toBeVisible();
+  fireEvent.click(parts);
+  for (const [key, amount] of [["输入", "10"], ["输出", "6"], ["缓存读取", "20"], ["缓存写入", "2"]]) {
+    expect(trace.getByText(key)).toBeVisible();
+    expect(trace.getByText(key).nextElementSibling?.textContent).toBe(amount);
+  }
+  fireEvent.click(trace.getByText("未记录失败"));
+  for (const key of ["工具失败", "运行失败", "失败步骤"]) {
+    expect(trace.getByText(key)).toBeVisible();
+    expect(trace.getByText(key).nextElementSibling?.textContent).toBe("0");
+  }
+  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "没有匹配的词" } });
+  expect(overview.getByText("Token").nextElementSibling).toHaveTextContent("38");
+  expect(parts).toHaveAttribute("aria-expanded", "true");
+  expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
+});
+
+it("缺报、调用下限、计价冲突和部分覆盖分别说明，拆分不回填未知", async () => {
+  const usage = { ...stats.usage, cache_write: 1, unknown_cache_writes: 1, subscription_costs: 1, subscription_usd: 0.000000001,
+    turn_costs: { applied: 2, partial: 3, conflicts: 1, actual_usd: 0.01, estimated_usd: 0, subscription_usd: 0 } };
+  const partial = { ...sample, stats: { ...stats, incomplete_usage_runs: 1, incomplete_tool_runs: 1, usage } };
+  const { section } = await open(async () => ({ ...graph, runs: [partial] }));
+  fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("模型调用").nextElementSibling).toHaveAccessibleName("至少 2 次");
+  expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("运行失败")).toBeVisible();
+  expect(trace.queryByText("未记录失败")).toBeNull();
+  expect(trace.getByText(/用量缺报.*工具记录缺失/)).toBeVisible();
+  expect(trace.getByText(/未拆分的缓存写入/)).toBeVisible();
+  expect(trace.getByText("实报 $0.00")).toBeVisible();
+  expect(trace.getByText("订阅等价 < $0.00000001")).toBeVisible();
+  expect(trace.getByText(/已计入 2 轮差额/)).toBeVisible();
+  expect(trace.getByText(/3 轮仅部分覆盖/)).toBeVisible();
+  expect(trace.getByText(/1 轮费用冲突/)).toBeVisible();
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
+  expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("≥ 1");
+  expect(trace.getByText("缓存写入").nextElementSibling).toHaveAccessibleName("至少 1 Token");
+});
+
+it("无效读数不计入总量，逐次截断或未知失败数不汇成零失败", async () => {
+  const usage = { ...stats.usage, cache_read: -1, unknown_cache_writes: 1, cache_write: 0 };
+  const part = { ...sample, stats: { ...stats, failed_tools: -1, usage }, usage_calls_cropped: true };
+  const { section } = await open(async () => ({ ...graph, runs: [part] }));
+  fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
+  const trace = within(await screen.findByRole("dialog"));
+  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
+  expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
+  expect(trace.queryByText("未记录失败")).toBeNull();
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
+  expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.getByText("缓存读取").nextElementSibling).toHaveTextContent("未知");
 });

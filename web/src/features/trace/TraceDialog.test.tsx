@@ -46,8 +46,16 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
   const trace = within(dialog);
   expect(dialog).not.toHaveTextContent(/未公开|private-id|secret|计划查询|答复未用作步骤|commandExecution/);
   expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("943");
+  const parts = trace.getByRole("button", { name: "用量构成" });
+  expect(parts).toHaveAttribute("aria-expanded", "false");
+  expect(trace.getByText("缓存读取")).not.toBeVisible();
+  fireEvent.click(parts);
+  expect(trace.getByText("输入").nextElementSibling).toHaveTextContent("794");
+  expect(trace.getByText("输出").nextElementSibling).toHaveTextContent("83");
+  expect(trace.getByText("缓存读取")).toBeVisible();
   expect(trace.getByText("缓存读取").nextElementSibling).toHaveTextContent("49");
   expect(trace.getByText("缓存写入").nextElementSibling).toHaveTextContent("17");
+  fireEvent.click(parts);
   expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.003");
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("4");
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
@@ -185,7 +193,7 @@ it("不从阶段、更新时间或不可信回执推算调用次数、时长和�
   });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
   const trace = within(await screen.findByRole("dialog"));
-  for (const label of ["模型调用", "费用", "Token", "耗时"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
+  for (const label of ["模型调用", "费用", "Token", "本轮耗时"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
@@ -203,7 +211,8 @@ it("按顺序定位多处错误，不用无效的时间或用量证明完成", a
   } });
   fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
   const trace = within(await screen.findByRole("dialog"));
-  for (const label of ["耗时", "费用", "缓存写入", "模型调用"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
+  fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
+  for (const label of ["本轮耗时", "费用", "缓存写入", "模型调用"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
   const next = trace.getByRole("button", { name: "下一处错误" });
   fireEvent.click(next);
   expect(trace.getByRole("button", { name: /运行命令/ })).toHaveFocus();

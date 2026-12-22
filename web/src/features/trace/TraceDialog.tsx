@@ -6,8 +6,9 @@ import type { AgentRun } from "../../api/types";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
-import { callCost, hasRelations, matchesRun, measuredRun, publicModel, tokenCount, totalTokens, type RunTrace } from "./models";
+import { callCost, hasRelations, matchesRun, measuredRun, tokenCount, totalTokens, type RunTrace } from "./models";
 import { collaborationTrace, duration, runTrace, type TraceStep } from "./trace";
+import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
 type Row = ReturnType<typeof runTrace>["rows"][number];
@@ -207,7 +208,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
         {overview && <div className="trace-switch">
           {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
-            <option value="">协作全程 · {overview.choices.length} 轮</option>
+            <option value="">协作全程 · 已认领 {overview.choices.length} 轮</option>
             {overview.choices.map(item => <option value={item.id} key={item.id}>{item.label}</option>)}
           </select>
         </div>}
@@ -243,7 +244,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const selected = useRef<HTMLButtonElement>(null);
   const [showAll, setShowAll] = useState(false);
   const { rows, longest, errors, span, from } = trace;
-  const { clock, counts } = trace;
+  const { clock } = trace;
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
   const lead = overview || query.trim() ? undefined : trace.leadIn;
@@ -284,25 +285,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
 
   return <>
     <div className="trace-scroll">
-      <dl className="trace-metrics" aria-label={overview ? "协作全程用量" : "本轮用量"}>
-        {trace.metrics.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}
-      </dl>
-      {counts && <dl className="trace-billing">
-        <div><dt>费用</dt><dd>{counts.costs.map(cost => <span key={cost}>{cost}</span>)}</dd></div>
-        {overview && <>
-          <div><dt>成员</dt><dd>{trace.members}</dd></div>
-          <div><dt>已认领轮次</dt><dd>{trace.choices.length}</dd></div>
-        </>}
-        <div><dt>工具失败</dt><dd>{counts.failedTools}</dd></div>
-        <div><dt>{overview ? "失败轮次" : "运行失败"}</dt><dd>{counts.failedRuns}</dd></div>
-        {!overview && <div><dt>失败步骤</dt><dd>{errors.length}</dd></div>}
-      </dl>}
-      {!!counts?.stats.usage.aggregates && <p className="trace-note">{overview ?
-        "包含 " + counts.stats.usage.aggregates + " 条整轮汇总，未推算调用次数。" :
-        publicModel(measurement?.model) + " · 仅有整轮用量，未提供逐次调用记录。"}</p>}
-      {!!counts?.stats.usage.unknown_cache_writes && <p className="trace-note">未拆分的缓存写入已计入输入。</p>}
-      {measurement?.usage_calls_cropped && <p className="ui-callout trace-warning" data-tone="warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
-      {trace.partial && <p className="ui-callout trace-warning" data-tone="warning">记录不完整，统计仅含已记录的内容。</p>}
+      <TraceUsage trace={trace} run={run} />
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
       <div className="trace-toolbar">

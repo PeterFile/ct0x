@@ -78,7 +78,8 @@ export function tokenCount(value: number) {
 }
 
 export function totalTokens(value: UsageTokens) {
-  return tokenCount(tokenSum(value));
+  const parts = [value.input, value.output, value.cache_read, value.cache_write];
+  return parts.every(part => Number.isSafeInteger(part) && part >= 0) ? tokenCount(tokenSum(value)) : "未知";
 }
 
 function amount(basis: Basis, price: number) {
@@ -91,10 +92,10 @@ export function callCost(call: UsageCall) {
 
 function recorded(value: number, incomplete: boolean) {
   if (!incomplete) return tokenCount(value);
-  return value > 0 ? "≥ " + tokenCount(value) : "未知";
+  return value > 0 && Number.isSafeInteger(value) ? "≥ " + tokenCount(value) : "未知";
 }
 
-export function modelMetrics(stats: TraceStats, elapsed: string, label = "耗时") {
+export function modelMetrics(stats: TraceStats) {
   const { usage } = stats;
   const known = usage.calls + usage.aggregates > 0;
   const incomplete = stats.incomplete_usage_runs > 0;
@@ -110,17 +111,15 @@ export function modelMetrics(stats: TraceStats, elapsed: string, label = "耗时
   }
   return {
     stats,
-    metrics: [
-      [label, elapsed],
-      ["Token", known ? totalTokens(usage) : "未知"],
-      ["输入", known ? tokenCount(usage.input) : "未知"],
-      ["输出", known ? tokenCount(usage.output) : "未知"],
-      ["缓存读取", known ? tokenCount(usage.cache_read) : "未知"],
-      ["缓存写入", known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : "未知"],
-      ["模型调用", usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : "未知"],
-      ["工具调用", recorded(stats.tool_calls, stats.incomplete_tool_runs > 0)],
-    ],
-    costs: [...(costs.length ? costs : ["未知"]), ...turnCostNotes(usage.turn_costs)],
+    total: known ? totalTokens(usage) : "未知",
+    input: known ? tokenCount(usage.input) : "未知",
+    output: known ? tokenCount(usage.output) : "未知",
+    read: known ? tokenCount(usage.cache_read) : "未知",
+    write: known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : "未知",
+    calls: usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : "未知",
+    tools: recorded(stats.tool_calls, stats.incomplete_tool_runs > 0),
+    costs: costs.length ? costs : ["未知"],
+    notes: turnCostNotes(usage.turn_costs),
     failedTools: recorded(stats.failed_tools, stats.incomplete_tool_runs > 0),
     failedRuns: tokenCount(stats.failed_runs),
   };

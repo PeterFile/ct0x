@@ -32,13 +32,17 @@ async (page, checkAvatarFrames) => {
     if (text.includes("private-") || text.includes("表头一致") || text.includes("排查失败原因")) {
       throw new Error("追踪显示了内部标识或废弃回复");
     }
-    const values = await dialog.locator("dl > div").evaluateAll(items =>
+    const parts = dialog.getByRole("button", { name: "用量构成" });
+    await parts.click();
+    await dialog.locator(".trace-parts").waitFor();
+    const values = await dialog.locator(".trace-usage dl > div").evaluateAll(items =>
       Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
     if (values["Token"] !== (receipt.usage.input_tokens + receipt.usage.output_tokens).toLocaleString("zh-CN") ||
         values["缓存读取"] !== String(receipt.usage.cache_read_tokens) || values["缓存写入"] !== String(receipt.accounting.cache_write_tokens) ||
         values["工具调用"] !== String(receipt.tools.length) || values["失败步骤"] !== "1" || values["费用"] !== "估算 $" + receipt.accounting.cost.amount) {
       throw new Error("追踪统计与原始回执不一致");
     }
+    await parts.click();
     const sample = receipt.tools[0];
     const seconds = (Date.parse(sample.finished_at) - Date.parse(sample.started_at)) / 1000;
     const duration = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(seconds < 1 ? seconds * 1000 : seconds);
