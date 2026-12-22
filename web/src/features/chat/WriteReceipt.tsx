@@ -87,20 +87,22 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
   return <div className="write-receipt">
     {corrected && <strong>更正上一条消息的写入结果</strong>}
     <p className="write-outcome">
-      <strong>未写入，需核对</strong>{paths && <span>部分文件已写入</span>}{cropped && <span>问题清单已截断</span>}
+      <strong>未写入，需核对</strong>
+      {paths && <span>部分文件已写入{paths.endsWith("…") && " · 写入清单已截断"}</span>}
+      {cropped && <span>问题清单已截断</span>}
     </p>
     {scope && <p>{scope}</p>}
-    {!!reasons.length && <ul>{reasons.map((text, i) => <li key={i}>
-      <code>{issues[i]}</code> · {text}
-    </li>)}</ul>}
-    {last && <p>{last}</p>}
-    {paths && <FileList paths={paths} />}
     <details>
       <summary>已保留本轮文件 · 恢复位置</summary>
       <p>工作台数据目录下的 <code>{location}</code></p>
       <p><code>work</code>　成员版本</p>
       <p><code>recovery</code>　基线和写入记录</p>
     </details>
+    {!!reasons.length && <ul>{reasons.map((text, i) => <li key={i}>
+      <code>{issues[i]}</code> · {text}
+    </li>)}</ul>}
+    {last && <p>{last}</p>}
+    {paths && <FileList paths={paths} />}
     <details>
       <summary>原始回执</summary>
       <p>{message.content}</p>

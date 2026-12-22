@@ -69,6 +69,17 @@ it("按服务端字节上限保留已写入清单的截断位置，展开不推�
   expect(screen.queryByText(/\.txt/)).toBeNull();
 });
 
+it("问题和已写入文件并存时在清单之前提示保留结果和写入清单截断", () => {
+  const file = { ...added, path: "稿".repeat(1600) + ".md" };
+  const list = '"' + "稿".repeat(1365) + "…";
+  render(writeReceipt({ ...source, content: start + problem + "\n已写入 " + list + end }, [{ ...run, files: [original, file] }]));
+  expect(screen.getByText("部分文件已写入 · 写入清单已截断")).toBeVisible();
+  expect(screen.queryByText("问题清单已截断")).toBeNull();
+  expect(screen.getByText(/恢复位置/).compareDocumentPosition(screen.getByRole("list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText(list)).not.toBeVisible();
+  expect(screen.getByText("原始回执")).toBeVisible();
+});
+
 it("消息、执行、归属、路径或原文不符时保留普通消息，不自动生成写入结论", () => {
   const message = { ...source, content: start + problem + end };
   for (const other of [{ ...run, reply_message_id: "other" }, { ...run, member_id: "other" }, { ...run, run_id: "other" },
