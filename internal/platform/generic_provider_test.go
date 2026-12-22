@@ -385,6 +385,7 @@ func newGenericEvidenceRegistry(t *testing.T, descriptors ...provider.AdapterDes
 func registerTestAdapters(t *testing.T, r *provider.DriverRegistry, descriptors ...provider.AdapterDescriptor) {
 	t.Helper()
 	for _, desc := range descriptors {
+		desc.Capabilities.Direct = true
 		driver, err := provider.NewAdapterDriver(desc)
 		if err != nil {
 			t.Fatal(err)
