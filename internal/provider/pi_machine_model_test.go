@@ -36,12 +36,12 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 		return &executableBinding{
 			selection: domain.ProviderSelection{ID: "pi", Path: bin, Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
 			files:     []executableFile{file},
-			piAccount: piAccountBinding{
+			driver: &piBinding{account: piAccountBinding{
 				model:   domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"},
 				source:  dir,
 				api:     api,
 				baseURL: baseURL,
-			},
+			}},
 			accountReady: true,
 		}
 	}
@@ -121,11 +121,11 @@ func TestExchangePiMachineModelContentBlocks(t *testing.T) {
 	makePlan := func() (piMachinePlan, *executableBinding) {
 		b := &executableBinding{
 			selection: domain.ProviderSelection{ID: "pi", Path: "/tmp/pi", Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
-			piAccount: piAccountBinding{model: domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"}},
+			driver:    &piBinding{account: piAccountBinding{model: domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"}}},
 		}
 		plan := piMachinePlan{
 			binding:  b,
-			model:    b.piAccount.model,
+			model:    b.pi().account.model,
 			settings: piMachineSettings{API: "vendor-responses", BaseURL: "https://api.vendor.example/v1"},
 		}
 		return plan, b
@@ -223,7 +223,7 @@ func TestPiMachinePlanBindsConfiguredLocalIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binding := &executableBinding{selection: domain.ProviderSelection{ID: "pi", Version: "1.5.2", Path: bin, Transport: "rpc", ExecutableIdentity: "test"}, files: []executableFile{file}, piAccount: account, accountReady: true}
+	binding := &executableBinding{selection: domain.ProviderSelection{ID: "pi", Version: "1.5.2", Path: bin, Transport: "rpc", ExecutableIdentity: "test"}, files: []executableFile{file}, driver: &piBinding{account: account}, accountReady: true}
 	plan, err := bindPiMachinePlan(binding)
 	if err != nil || plan.local == nil || plan.destination != "" || !plan.current() {
 		t.Fatalf("local plan not confined: %v", err)
@@ -269,7 +269,7 @@ func TestPiMachineModelPicksObservedLocalModelWithoutExplicitSelection(t *testin
 	status := domain.ProviderStatus{DriverSpec: entry.spec}
 	status.Connection.ResolvedModel = account.model
 	status.Connection.ConfigRevision = account.revision()
-	pi.rememberExecutable(&executableBinding{selection: status.Selection(), piAccount: account})
+	pi.rememberExecutable(&executableBinding{selection: status.Selection(), driver: &piBinding{account: account}})
 	if _, _, err := models.run(t.Context(), MachineModelRequest{Purpose: MachineModelSummary, Prompt: "synthetic"}); !errors.Is(err, piAccountUnavailable) {
 		t.Fatalf("local model did not handle summary: %v", err)
 	}

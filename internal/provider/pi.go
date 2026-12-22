@@ -48,8 +48,8 @@ type piAccountBinding struct {
 	config              executableFile
 }
 
-func (b *executableBinding) qualifiedPiModel(ref string) domain.ConnectionModel {
-	for _, candidate := range b.piModels {
+func (p *piBinding) qualifiedModel(ref string) domain.ConnectionModel {
+	for _, candidate := range p.models {
 		if ref == candidate.Provider+"/"+candidate.Model {
 			return candidate.ConnectionModel
 		}
@@ -57,10 +57,10 @@ func (b *executableBinding) qualifiedPiModel(ref string) domain.ConnectionModel 
 	return domain.ConnectionModel{}
 }
 
-func (b *executableBinding) alternateModel(ref string) domain.ConnectionModel {
+func (p *piBinding) alternateModel(ref string) domain.ConnectionModel {
 	vendor, model, qualified := strings.Cut(ref, "/")
 	alternate := domain.ConnectionModel{Provider: vendor, Model: model}
-	if !qualified || !alternate.Valid() || b.piAccount.defaultModel.MatchesReference(ref, b.piModels) {
+	if !qualified || !alternate.Valid() || p.account.defaultModel.MatchesReference(ref, p.models) {
 		return domain.ConnectionModel{}
 	}
 	return alternate
@@ -71,18 +71,20 @@ func (p *piDriver) AlternateModelCandidate(selection domain.ProviderSelection) f
 		return nil
 	}
 	binding, _ := p.observedExecutable()
-	if binding == nil || binding.selection != selection || binding.piAccount.source == "" {
+	if binding == nil || binding.selection != selection || binding.pi().account.source == "" {
 		return nil
 	}
-	return func(ref string) bool { return binding.alternateModel(ref).Valid() }
+	pi := binding.pi()
+	return func(ref string) bool { return pi.alternateModel(ref).Valid() }
 }
 
 func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (domain.ConnectionModel, error) {
-	account := b.piAccount
-	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, b.piModels)) {
+	pi := b.pi()
+	account := pi.account
+	if b.accountReady && (ref == "" || account.model.MatchesReference(ref, pi.models)) {
 		return account.model, nil
 	}
-	model := b.alternateModel(ref)
+	model := pi.alternateModel(ref)
 	if b.accountReady && !strings.Contains(ref, "/") {
 		model = domain.ConnectionModel{Provider: account.model.Provider, Model: ref}
 	}
@@ -96,7 +98,7 @@ func (b *executableBinding) piAccountModel(ctx context.Context, ref string) (dom
 	if err != nil {
 		return domain.ConnectionModel{}, err
 	}
-	if !model.Valid() || !model.MatchesReference(ref, b.piModels) {
+	if !model.Valid() || !model.MatchesReference(ref, pi.models) {
 		return domain.ConnectionModel{}, piModelMismatch
 	}
 	return model, nil
@@ -246,7 +248,7 @@ func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 		}
 		args = append(args, "--append-system-prompt", system)
 	}
-	if req.Model != "" && !account.model.MatchesReference(req.Model, run.scope.binding.piModels) {
+	if req.Model != "" && !account.model.MatchesReference(req.Model, run.scope.binding.pi().models) {
 		args = append(args, "--model", req.Model)
 	} else {
 		args = append(args, "--provider", account.model.Provider, "--model", account.model.Model)
