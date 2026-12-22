@@ -156,6 +156,45 @@ it("区分未认领的重试、委派和已恢复轮次，不推算等待终点"
   expect(trace.getByRole("button", { name: /委派.*未见认领/ })).toHaveTextContent("耗时未知");
 });
 
+it("选择器承接范围和成员，搜索只筛步骤，无记录与无匹配分别提示", async () => {
+  const { request } = panel(graph);
+  const trace = await openTrace();
+  const dialog = screen.getByRole("dialog", { name: "追踪" });
+  const choice = trace.getByLabelText("切换追踪轮次");
+  const input = trace.getByRole<HTMLInputElement>("searchbox", { name: "搜索步骤" });
+  expect(trace.getByText("实际步骤 · 6")).toBeVisible();
+  expect(dialog.querySelector(".trace-toolbar")).not.toHaveTextContent("协作全程");
+  expect(trace.getByRole("button", { name: "关闭追踪" })).toHaveAttribute("data-tip", "关闭追踪 · Esc");
+  fireEvent.change(input, { target: { value: "记录之外的步骤" } });
+  expect(trace.getByText("匹配 0 / 6 · 仅筛选步骤")).toBeVisible();
+  expect(trace.getByText("没有匹配的步骤")).toBeVisible();
+  expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("10 秒");
+  choice.focus();
+  fireEvent.keyDown(choice, { key: "f", ctrlKey: true, isComposing: true });
+  expect(choice).toHaveFocus();
+  fireEvent.keyDown(choice, { key: "f", metaKey: true });
+  expect(input).toHaveFocus();
+  expect(input.selectionEnd).toBe(input.value.length);
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(input).toHaveValue("记录之外的步骤");
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(input).toHaveValue("");
+  expect(trace.getByText("实际步骤 · 6")).toBeVisible();
+  fireEvent.change(input, { target: { value: "委派" } });
+  fireEvent.click(trace.getByRole("button", { name: "清空步骤搜索" }));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("");
+  fireEvent.change(input, { target: { value: "范围外" } });
+  fireEvent.change(choice, { target: { value: "root" } });
+  expect(input).toHaveValue("");
+  expect(trace.getByText("本轮没有公开步骤")).toBeVisible();
+  expect(trace.queryByText("没有匹配的步骤")).toBeNull();
+  expect(trace.queryByRole("button", { name: "定位错误" })).toBeNull();
+  expect(dialog.querySelector(".trace-switch .avatar-art")).toBeInTheDocument();
+  expect(dialog.querySelector(".trace-toolbar")).not.toHaveTextContent("小林");
+  expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/me/session-logs", path + "/root", path + "/root/trace"]);
+});
+
 it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限变化后撤下关联", async () => {
   let deliver!: (result: unknown) => void;
   const waiting = new Promise(resolve => { deliver = resolve; });
@@ -165,6 +204,9 @@ it("切换轮次丢弃迟到的成功响应，跨频道详情不可用，权限�
   const choice = trace.getByLabelText("切换追踪轮次");
   fireEvent.change(choice, { target: { value: peer.id } });
   expect(trace.getByRole("status")).toHaveTextContent("正在读取本轮步骤");
+  expect(trace.getByRole("searchbox")).toBeDisabled();
+  expect(trace.queryByRole("slider")).toBeNull();
+  expect(trace.queryByLabelText("协作全程用量")).toBeNull();
   fireEvent.change(choice, { target: { value: continuation.id } });
   expect(await trace.findByRole("alert")).toHaveTextContent("无法查看");
   await act(async () => deliver({ ...peer, active_tools: [{ index: 1, kind: "read", source: "native", state: "succeeded", summary: "迟到.txt", finished_at: at(1) }] }));
@@ -198,6 +240,8 @@ it("从独立消息的追踪按钮进入时保留单轮步骤，并能用键盘�
     render(<TraceDialog run={detail as unknown as AgentRun} memberLabel="范围核对" onClose={() => {}} />);
     const trace = within(await screen.findByRole("dialog"));
     expect(await trace.findByRole("button", { name: /周末.csv/ })).toBeVisible();
+    expect(trace.getByText("范围核对")).toBeVisible();
+    expect(trace.queryByRole("button", { name: "定位错误" })).toBeNull();
     const choice = await trace.findByLabelText("切换追踪轮次");
     expect(choice).toHaveValue("root");
     fireEvent.click(trace.getByRole("button", { name: "协作全程" }));
