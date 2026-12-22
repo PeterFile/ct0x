@@ -21,6 +21,7 @@ export type TraceStep = {
   targets?: { id: string; label: string; ordinal: string }[];
   name: string;
   toolKind?: LiveTool["kind"];
+  queued?: boolean;
   group?: string;
   auxiliary?: boolean;
   state: string;
@@ -123,7 +124,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
     if (pending !== undefined && raw.state !== "pending") {
       steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source: source + " · 第 " + tool.index + " 次", detail,
-        auxiliary: elapsed(pending, start) !== undefined,
+        queued: true, auxiliary: elapsed(pending, start) !== undefined,
         state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
     }
     const end = timestamp(raw.finished_at);
@@ -134,7 +135,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
       ? [tool.source, tool.kind, tool.name, name, tool.kind === "command" ? detail : ""].join(":") : undefined;
     steps.push({
       id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
-      toolKind: tool.kind, group, detail,
+      toolKind: tool.kind, queued: tool.state === "pending", group, detail,
       source: [source, tool.name !== name && tool.name, "第 " + tool.index + " 次"].filter(Boolean).join(" · "),
       state: raw.uncertain ? "结果待核对" : states[tool.state],
       start: tool.state === "pending" ? pending : start, end, failed: tool.state === "failed",
