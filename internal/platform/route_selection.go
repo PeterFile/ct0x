@@ -77,12 +77,31 @@ func (s *Service) usableRoute(r domain.Reader, node *executionNode, member domai
 	if member.ProviderID != route.ProviderID {
 		prior := s.nodeProviderStatus(node, member.ProviderID)
 		if !routeModelSupported(status, route.Model, route.ThinkingLevel) ||
-			(len(member.Tools) > 0 || s.supportsMCPTools(prior)) && !s.supportsMCPTools(status) ||
-			prior.Trust.Sandboxed() && !status.Trust.Sandboxed() {
+			(len(member.Tools) > 0 || s.supportsMCPTools(prior)) && !s.supportsMCPTools(status) {
 			return a, false, nil
+		}
+		sandboxed, err := sandboxedRoute(r, prior)
+		if err != nil {
+			return a, false, err
+		}
+		if sandboxed {
+			allowed, err := sandboxedRoute(r, status)
+			return a, allowed, err
 		}
 	}
 	return a, true, nil
+}
+
+func sandboxedRoute(r domain.Reader, status domain.ProviderStatus) (bool, error) {
+	if status.Capabilities.OrdinaryKernel {
+		return true, nil
+	}
+	if status.Selection().Bound() {
+		if err := mergeProviderSnapshots(r, &status); err != nil {
+			return false, err
+		}
+	}
+	return status.TrustObservedAt != nil && status.Trust.Sandboxed(), nil
 }
 
 func (s *Service) routeUnavailable(r domain.Reader, route domain.ExecutionRoute, wake domain.ID, at time.Time, backup bool) (bool, error) {

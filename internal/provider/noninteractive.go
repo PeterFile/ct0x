@@ -14,19 +14,61 @@ import (
 
 const nonInteractiveVersion = 1
 
+type adapterMCP struct {
+	URL   string `json:"url"`
+	Token string `json:"token"`
+}
+
 type nonInteractiveInput struct {
-	Version        int    `json:"version"`
-	Prompt         string `json:"prompt"`
-	SystemPrompt   string `json:"system_prompt,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ThinkingLevel  string `json:"thinking_level,omitempty"`
-	PromptCacheKey string `json:"prompt_cache_key,omitempty"`
+	Version         int         `json:"version"`
+	Prompt          string      `json:"prompt"`
+	SystemPrompt    string      `json:"system_prompt,omitempty"`
+	Model           string      `json:"model,omitempty"`
+	ThinkingLevel   string      `json:"thinking_level,omitempty"`
+	PromptCacheKey  string      `json:"prompt_cache_key,omitempty"`
+	NativeSessionID string      `json:"native_session_id,omitempty"`
+	Operation       string      `json:"operation,omitempty"`
+	MCP             *adapterMCP `json:"mcp,omitempty"`
+}
+
+func adapterInput(req domain.RunRequest) nonInteractiveInput {
+	input := nonInteractiveInput{
+		Version:         nonInteractiveVersion,
+		Prompt:          req.Prompt,
+		SystemPrompt:    req.SystemPrompt,
+		Model:           req.Model,
+		ThinkingLevel:   req.ThinkingLevel,
+		PromptCacheKey:  req.PromptCacheKey,
+		NativeSessionID: req.NativeSessionID,
+	}
+	if req.Prompt == "" && req.NativeSessionID != "" {
+		input.Operation = "compact"
+	}
+	if req.MCPURL != "" && req.MCPToken != "" {
+		input.MCP = &adapterMCP{URL: req.MCPURL, Token: req.MCPToken}
+	}
+	return input
+}
+
+func adapterSessionID(raw json.RawMessage, req domain.RunRequest) (string, error) {
+	if raw == nil && req.NativeSessionID == "" {
+		return "", nil
+	}
+	var id string
+	if json.Unmarshal(raw, &id) != nil || !nativeID.MatchString(id) ||
+		req.NativeSessionID != "" && id != req.NativeSessionID ||
+		req.ClaimToken != "" && strings.Contains(id, req.ClaimToken) ||
+		req.MCPToken != "" && strings.Contains(id, req.MCPToken) {
+		return "", protocolError
+	}
+	return id, nil
 }
 
 type nonInteractiveReceipt struct {
 	Version               int
 	Status                string
 	Text                  string
+	NativeSessionID       json.RawMessage
 	Model                 *string
 	Usage                 json.RawMessage
 	ContextWindow         json.RawMessage
@@ -103,6 +145,7 @@ func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, er
 		"version":                  &receipt.Version,
 		"status":                   &receipt.Status,
 		"text":                     &receipt.Text,
+		"native_session_id":        &receipt.NativeSessionID,
 		"model":                    &receipt.Model,
 		"usage":                    &receipt.Usage,
 		"context_window":           &receipt.ContextWindow,
@@ -115,23 +158,22 @@ func decodeNonInteractiveReceipt(raw json.RawMessage) (nonInteractiveReceipt, er
 }
 
 func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, activity *activitySink) (adapterResult, error) {
+	input := adapterInput(req)
+	compact := input.Operation == "compact"
 	inputSent := false
 	if !cancelRequested(cancel) {
-		input := nonInteractiveInput{
-			Version:        nonInteractiveVersion,
-			Prompt:         req.Prompt,
-			SystemPrompt:   req.SystemPrompt,
-			Model:          req.Model,
-			ThinkingLevel:  req.ThinkingLevel,
-			PromptCacheKey: req.PromptCacheKey,
-		}
 		if err := w.send(input); err != nil {
+			if compact {
+				return adapterResult{state: domain.RunNotStarted}, err
+			}
 			return adapterResult{}, err
 		}
 		inputSent = true
+	} else if compact {
+		return adapterResult{state: domain.RunNotStarted}, errAdapterCancelRequested
 	}
 	_ = w.input.Close()
-	if inputSent {
+	if inputSent && !compact {
 		if err := activity.emit(domain.ProviderActivity{Phase: domain.LiveAwaitingReceipt}); err != nil {
 			return adapterResult{}, err
 		}
@@ -159,6 +201,15 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if err != nil {
 		return adapterResult{}, err
 	}
+	var sessionID string
+	if inputSent {
+		sessionID, err = adapterSessionID(receipt.NativeSessionID, req)
+		if err != nil {
+			return adapterResult{}, err
+		}
+	} else if receipt.NativeSessionID != nil {
+		return adapterResult{}, protocolError
+	}
 	var modelName string
 	if receipt.Model != nil {
 		modelName = *receipt.Model
@@ -167,7 +218,7 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if err != nil {
 		return adapterResult{}, err
 	}
-	if inputSent {
+	if inputSent && !compact {
 		if err := activity.emit(domain.ProviderActivity{Phase: domain.LiveCheckingReceipt}); err != nil {
 			return adapterResult{}, err
 		}
@@ -175,9 +226,16 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 	if _, err := read(); !errors.Is(err, io.EOF) {
 		return adapterResult{}, protocolError
 	}
+	if compact {
+		if receipt.Status != "compacted" {
+			return adapterResult{}, protocolError
+		}
+		return adapterResult{state: domain.RunSucceeded, nativeSessionID: sessionID}, nil
+	}
 	out := adapterResult{
 		accepted:              inputSent,
-		text:                  receipt.Text,
+		nativeSessionID:       sessionID,
+		text:                  redactDriverText(receipt.Text, req.MCPToken),
 		usage:                 usage,
 		promptCacheKeyApplied: receipt.PromptCacheKeyApplied,
 	}
@@ -187,6 +245,9 @@ func runNonInteractive(w *wire, req domain.RunRequest, cancel <-chan struct{}, a
 			return adapterResult{}, protocolError
 		}
 		out.state, out.exitCode = domain.RunSucceeded, 0
+		if contextWindow != nil {
+			contextWindow.NativeSessionID = sessionID
+		}
 		out.contextWindow = contextWindow
 	case "failed":
 		out.state, out.exitCode, out.reason = domain.RunFailed, 1, "提供方报告执行失败"

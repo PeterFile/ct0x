@@ -19,6 +19,7 @@ import (
 )
 
 type adapterProxyConfig struct {
+	modelHandler      http.Handler
 	mcpURL            string
 	mcpToken          string
 	allowPublicEgress bool
@@ -130,6 +131,10 @@ func (p *adapterProxy) Close() error {
 func (p *adapterProxy) handle(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r)
+		return
+	}
+	if p.cfg.modelHandler != nil && r.RequestURI == openCodeModelRoute {
+		p.cfg.modelHandler.ServeHTTP(w, r)
 		return
 	}
 	if p.mcpEndpoint != nil && r.RequestURI == domain.MemberMCPPath {

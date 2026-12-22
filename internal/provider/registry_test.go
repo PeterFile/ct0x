@@ -29,6 +29,7 @@ func testRegistry(t testing.TB, paths map[string]string, dir string) *DriverRegi
 
 func addTestAdapter(t testing.TB, r *DriverRegistry, d AdapterDescriptor) {
 	t.Helper()
+	d.Capabilities.Direct = true
 	driver, err := NewAdapterDriver(d)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +48,7 @@ func TestRegistryRejectsDuplicateProviderIDsWithoutProbing(t *testing.T) {
 	}
 	r := testRegistry(t, nil, root)
 	for _, spec := range r.Specs() {
-		driver, err := NewAdapterDriver(AdapterDescriptor{ID: spec.ID, Path: path, Transport: TransportACP, Timeout: time.Second})
+		driver, err := NewAdapterDriver(AdapterDescriptor{Capabilities: domain.DriverCapabilities{Direct: true}, ID: spec.ID, Path: path, Transport: TransportACP, Timeout: time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -65,7 +66,7 @@ func TestRegistryRejectsDuplicateProviderIDsWithoutProbing(t *testing.T) {
 
 func TestDriverRegistryRejectsInvalidExecutablePath(t *testing.T) {
 	for _, path := range []string{"", "relative", "/bin/bad\x00name"} {
-		if _, err := NewAdapterDriver(AdapterDescriptor{ID: "other", Path: path, Transport: TransportACP, Timeout: time.Second}); !errors.Is(err, domain.Invalid) {
+		if _, err := NewAdapterDriver(AdapterDescriptor{Capabilities: domain.DriverCapabilities{Direct: true}, ID: "other", Path: path, Transport: TransportACP, Timeout: time.Second}); !errors.Is(err, domain.Invalid) {
 			t.Fatalf("accepted malformed executable path %q: %v", path, err)
 		}
 	}

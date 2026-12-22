@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -52,7 +53,7 @@ func parseOpenCodeLocalModel(endpoint, id string) (*openCodeLocalModel, error) {
 	return &openCodeLocalModel{httpModelEndpoint: target, id: id}, nil
 }
 
-func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*http.Server, *http.Transport) {
+func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool, protected ...string) (*http.Server, *http.Transport) {
 	transport := &http.Transport{
 		DialContext:            model.dial,
 		DisableCompression:     true,
@@ -62,6 +63,7 @@ func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*
 		MaxResponseHeaderBytes: 32 << 10,
 	}
 	slots := make(chan struct{}, 2)
+	secrets := append([]string{token}, protected...)
 	handler := http.HandlerFunc(func(out http.ResponseWriter, in *http.Request) {
 		if in.Method != http.MethodPost {
 			http.Error(out, "请求方法不受支持", http.StatusMethodNotAllowed)
@@ -85,12 +87,19 @@ func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*
 			http.Error(out, "模型请求超出长度限制", http.StatusBadRequest)
 			return
 		}
+		for _, secret := range secrets {
+			if secret != "" && bytes.Contains(data, []byte(secret)) {
+				http.Error(out, "模型请求包含本轮凭据", http.StatusForbidden)
+				return
+			}
+		}
 		var id string
 		var stream bool
 		if decodeExactJSONObject(data, map[string]any{"model": &id, "stream": &stream}, true) != nil || id != model.id || !stream {
 			http.Error(out, "模型或流式设置与登记不匹配", http.StatusBadRequest)
 			return
 		}
+		delivered.Store(false)
 		ctx, cancel := context.WithTimeout(in.Context(), openCodeModelTimeout)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, model.String()+"/chat/completions", bytes.NewReader(data))
@@ -118,24 +127,32 @@ func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*
 		if err := controller.Flush(); err != nil {
 			return
 		}
+		reader := bufio.NewReader(io.LimitReader(response.Body, openCodeMaxResponse+1))
 		var sent int
-		buffer := make([]byte, 16<<10)
+		var dataLine, terminal, complete bool
 		for {
-			n, err := response.Body.Read(buffer)
-			sent += n
+			line, err := reader.ReadBytes('\n')
+			sent += len(line)
 			if sent > openCodeMaxResponse {
 				panic(http.ErrAbortHandler)
 			}
-			if n > 0 {
-				if _, err := out.Write(buffer[:n]); err != nil || controller.Flush() != nil {
+			if len(line) > 0 {
+				if _, err := out.Write(line); err != nil || controller.Flush() != nil {
 					return
+				}
+				field := bytes.TrimRight(line, "\r\n")
+				if len(field) == 0 && dataLine {
+					complete, dataLine = terminal, false
+				} else if value, ok := bytes.CutPrefix(field, []byte("data:")); ok {
+					terminal = !dataLine && bytes.Equal(bytes.TrimSpace(value), []byte("[DONE]"))
+					dataLine, complete = true, false
 				}
 			}
 			if err != nil {
 				if !errors.Is(err, io.EOF) || sent == 0 {
 					panic(http.ErrAbortHandler)
 				}
-				delivered.Store(true)
+				delivered.Store(complete)
 				return
 			}
 		}
@@ -144,13 +161,27 @@ func (model *openCodeLocalModel) broker(token string, delivered *atomic.Bool) (*
 		WriteTimeout: openCodeModelTimeout + 5*time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 32 << 10}, transport
 }
 
-func openCodeModelConfig(model string, port uint16, questions bool) []byte {
+type openCodeTools struct {
+	questions, workspace, network, member bool
+	configuredMCP                         *acpMCPServer
+}
+
+func openCodeModelConfig(model string, port uint16, tools openCodeTools) []byte {
 	base := netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port)
-	permission := json.RawMessage(`{"*":"deny","read":"allow"}`)
-	if questions {
-		permission = json.RawMessage(`{"*":"deny","read":"allow","question":"allow"}`)
+	permission := map[string]string{"*": "deny", "read": "allow"}
+	if tools.questions {
+		permission["question"] = "allow"
 	}
-	encoded, _ := json.Marshal(map[string]any{
+	if tools.workspace {
+		permission["glob"], permission["grep"], permission["edit"] = "allow", "allow", "allow"
+	}
+	if tools.network {
+		permission["webfetch"] = "allow"
+	}
+	if tools.member {
+		permission[domain.MemberMCPName+"_*"] = "allow"
+	}
+	config := map[string]any{
 		"model":      openCodeModelPrefix + model,
 		"autoupdate": false,
 		"share":      "disabled",
@@ -168,6 +199,10 @@ func openCodeModelConfig(model string, port uint16, questions bool) []byte {
 				"capabilities": map[string]bool{"toolCall": true},
 			}},
 		}},
-	})
+	}
+	if tools.configuredMCP != nil {
+		config["mcp"] = openCodeMCPConfig(tools.configuredMCP)
+	}
+	encoded, _ := json.Marshal(config)
 	return encoded
 }
