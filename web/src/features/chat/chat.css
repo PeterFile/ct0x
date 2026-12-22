@@ -171,7 +171,8 @@
 .message-brief .message-task strong { color: var(--color-accent); }
 .message-brief .button-link { min-height: 24px; padding-inline: 0; font-size: var(--text-small); }
 @media (pointer: coarse) {
-  .message-brief :is(.button-link, .message-task) { min-height: 44px; }
+  .message-brief .button-link, .message-body .message-task,
+  .message-body .chat-references li.reference-linked .message-task { min-height: 44px; }
 }
 .notice-details {
   margin-top: 3px;
