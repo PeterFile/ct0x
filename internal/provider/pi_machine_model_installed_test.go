@@ -90,7 +90,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 		t.Fatal("could not bind the installed executable")
 	}
 	binding.selection.Transport, binding.selection.ExecutableIdentity = "rpc", binding.identity("")
-	binding.piAccount = piAccountBinding{model: selected, source: root}
+	binding.driver = &piBinding{account: piAccountBinding{model: selected, source: root}}
 	binding.accountReady = true
 	base.rememberExecutable(binding)
 	const firstRouteSource = "fixture-first-routing-source"

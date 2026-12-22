@@ -29,7 +29,7 @@ type codexSteerCall struct {
 }
 
 func newCodexSteering(binding *executableBinding, req domain.RunRequest, compact bool) *codexSteering {
-	if binding == nil || !binding.codexSteer || binding.selection.Transport != "app-server" ||
+	if binding == nil || !binding.capabilities.AppendInput || binding.selection.Transport != "app-server" ||
 		!binding.selection.Bound() ||
 		compact || req.SingleUse || req.ClaimToken == "" {
 		return nil

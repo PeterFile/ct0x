@@ -126,7 +126,7 @@ func (p *piDriver) ConnectionObservation(status domain.ProviderStatus) *domain.R
 	defer p.bindingMu.Unlock()
 	b := p.observed
 	if b == nil || p.piRouteBinding != b || b.selection != status.Selection() ||
-		b.piAccount.model != status.Connection.ResolvedModel || b.piAccount.revision() != status.Connection.ConfigRevision {
+		b.pi().account.model != status.Connection.ResolvedModel || b.pi().account.revision() != status.Connection.ConfigRevision {
 		return nil
 	}
 	return p.piRoute
@@ -160,8 +160,8 @@ func (p *piDriver) recordPiRoute(b *executableBinding, err error) {
 func (p *piDriver) machinePiChoice() domain.ConnectionModel {
 	p.bindingMu.Lock()
 	defer p.bindingMu.Unlock()
-	if b := p.observed; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.piAccount.baseURL, "http://") {
-		return b.piAccount.model
+	if b := p.observed; !p.piModel.Valid() && b != nil && strings.HasPrefix(b.pi().account.baseURL, "http://") {
+		return b.pi().account.model
 	}
 	return p.piModel
 }
@@ -171,7 +171,7 @@ func (p *piDriver) selectPiMachinePlan(choice domain.ConnectionModel) (piMachine
 	if binding == nil || !binding.accountReady {
 		return piMachinePlan{binding: binding}, nil, piAccountUnavailable
 	}
-	if binding.piAccount.model != choice {
+	if binding.pi().account.model != choice {
 		return piMachinePlan{binding: binding}, nil, piModelMismatch
 	}
 	if !piMachineSandboxAvailable() {
@@ -247,12 +247,12 @@ func piProtectedRoute(plan piMachinePlan, current func() bool, req MachineModelR
 }
 
 func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
-	plan := piMachinePlan{binding: binding, model: binding.piAccount.model}
+	account := binding.pi().account
+	plan := piMachinePlan{binding: binding, model: account.model}
 	if !binding.selection.Bound() || !binding.current() || !plan.model.Valid() ||
-		!filepath.IsAbs(binding.piAccount.source) || len(binding.files) == 0 {
+		!filepath.IsAbs(account.source) || len(binding.files) == 0 {
 		return plan, domain.Unavailable
 	}
-	account := binding.piAccount
 	catalog, err := readPiCatalog(account.source)
 	if err != nil {
 		return plan, domain.Unavailable
@@ -297,7 +297,7 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 			return plan, domain.Unavailable
 		}
 	}
-	auth, err := filepath.EvalSymlinks(filepath.Join(binding.piAccount.source, "auth.json"))
+	auth, err := filepath.EvalSymlinks(filepath.Join(account.source, "auth.json"))
 	if os.IsNotExist(err) && plan.local != nil && plan.settings.APIKey != "" && plan.current() {
 		return plan, nil
 	}
@@ -315,10 +315,11 @@ func bindPiMachinePlan(binding *executableBinding) (piMachinePlan, error) {
 }
 
 func (plan piMachinePlan) current() bool {
-	if !plan.binding.current() || (plan.binding.piAccount.profile != (piProfile{}) && !plan.binding.piAccount.current()) {
+	account := plan.binding.pi().account
+	if !plan.binding.current() || (account.profile != (piProfile{}) && !account.current()) {
 		return false
 	}
-	source := plan.binding.piAccount.source
+	source := account.source
 	if !plan.builtinCatalog {
 		configPath, err := filepath.EvalSymlinks(filepath.Join(source, "models.json"))
 		if err != nil || configPath != plan.config.path {
