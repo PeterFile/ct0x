@@ -87,16 +87,34 @@ func nodeBehaviorRun(ctx context.Context, s *platform.Service, request domain.Ru
 	return s.AuthenticateMember(ctx, request.MCPToken)
 }
 
-func awaitNodeBehaviorUnknown(t *testing.T, f fixture, started <-chan domain.ExecutionIdentity) domain.ExecutionIdentity {
+func awaitNodeBehaviorUnknown(t *testing.T, f fixture, events <-chan domain.Event, started <-chan domain.ExecutionIdentity) domain.ExecutionIdentity {
 	t.Helper()
+	var claimed domain.ID
+	deadline := time.After(4 * time.Second)
+	for claimed == "" {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				t.Fatal("执行认领前事件流已关闭")
+			}
+			if event.Type == domain.EventTurn {
+				claimed = event.EntityID
+			}
+		case <-deadline:
+			t.Fatal("未收到本频道的执行认领事件")
+		}
+	}
 	var id domain.ExecutionIdentity
 	select {
 	case id = <-started:
 	case <-time.After(4 * time.Second):
 		t.Fatal("execution node did not receive the authorized work")
 	}
+	if claimed != id.TurnID {
+		t.Fatal("节点的执行身份与已认领的轮次不一致")
+	}
 	if id.ProjectID != f.scope.ProjectID || id.ChannelID != f.scope.ChannelID || id.AttemptID == "" {
-		t.Fatalf("node received execution for a different scope: %+v, want %+v", id, f.scope)
+		t.Fatalf("节点收到的范围 %+v 或执行记录 %s 不符，预期范围 %+v", id.Scope, id.AttemptID, f.scope)
 	}
 	waitFor(t, func() bool {
 		run, err := f.s.AgentRun(f.ctx, id.TurnID)
@@ -214,20 +232,23 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	eventsA := consoleEvents(t, a, a.scope)
 	_, sourceA := a.startCodingTask(t, memberA)
 	if sourceA.NodeID != nodeA || sourceA.ResolvedRoot != "/repo" || sourceA.ResourceKey != nodeBehaviorResourceKey {
 		t.Fatalf("node A source: %+v", sourceA)
 	}
-	idA := awaitNodeBehaviorUnknown(t, a, startedA)
+	idA := awaitNodeBehaviorUnknown(t, a, eventsA, startedA)
+	aliasEvents := consoleEvents(t, alias, alias.scope)
 	aliasTask, aliasSource := alias.startCodingTask(t, memberAlias)
 	sharedTask, _ := shared.startCodingTask(t, memberShared)
+	eventsB := consoleEvents(t, b, b.scope)
 	_, sourceB := b.startCodingTask(t, memberB)
 	if aliasSource.ResolvedRoot != sourceA.ResolvedRoot || aliasSource.NodeID != sourceA.NodeID ||
 		aliasSource.ResourceKey != sourceA.ResourceKey || sourceB.NodeID != nodeB || sourceB.ResolvedRoot != sourceA.ResolvedRoot ||
 		sourceB.ResourceKey != sourceA.ResourceKey {
 		t.Fatalf("expected scoped aliases and matching cross-node resource keys: A=%+v alias=%+v B=%+v", sourceA, aliasSource, sourceB)
 	}
-	idB := awaitNodeBehaviorUnknown(t, b, startedB)
+	idB := awaitNodeBehaviorUnknown(t, b, eventsB, startedB)
 	assertNodeBehaviorClaim(t, a, idA, nodeA)
 	assertNodeBehaviorClaim(t, b, idB, nodeB)
 	queuedAlias, err := s.Task(ctx, alias.scope, aliasTask.ID)
@@ -263,7 +284,7 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	if claims := nodeBehaviorClaims(t, a, idA.TurnID); len(claims) != 0 {
 		t.Fatalf("node A's reconciled run still owns claims: %+v", claims)
 	}
-	idAlias := awaitNodeBehaviorUnknown(t, alias, startedA)
+	idAlias := awaitNodeBehaviorUnknown(t, alias, aliasEvents, startedA)
 	assertNodeBehaviorClaim(t, alias, idAlias, nodeA)
 	assertNodeBehaviorClaim(t, b, idB, nodeB)
 }
