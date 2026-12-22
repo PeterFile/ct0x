@@ -76,6 +76,27 @@ it("状态或起点不同保留会话值，缺少回执状态不补写，已有�
   expect(detail.getByText("运行说明").nextElementSibling).toHaveTextContent("运行中断");
 });
 
+it("收起后重开同一轮，等新回执再显示原因和核验操作", async () => {
+  let reads = 0;
+  const api = vi.fn(async (url: string) => {
+    if (url.startsWith("/api/v1/me/session-logs")) return { items: [run] };
+    if (url !== "/api/v1/me/agent-runs/one") return { items: [] };
+    if (++reads === 1) return { ...run, state: "unknown", reason: "原执行方式已停用，无法确认进程退出" };
+    return new Promise(() => {});
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={api as ApiRequest} />);
+  const list = within(await screen.findByRole("region", { name: "运行列表" }));
+  const pick = await list.findByRole("button", { name: /已完成/ });
+  fireEvent.click(pick);
+  await screen.findByText("原执行方式已停用，无法确认原进程已退出。");
+  fireEvent.click(screen.getByRole("button", { name: "收起详情" }));
+  fireEvent.click(pick);
+  expect(screen.getByText("正在读取运行详情…")).toBeVisible();
+  expect(screen.queryByText(/原执行方式/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /核验进程/ })).toBeNull();
+  expect(reads).toBe(2);
+});
+
 const process = { pid: 11, pgid: 11, started_at: at, boot_id: "boot" };
 const execution = { ...run, trust: "trusted_local" as const, process, delivery_id: "d", wakeup_id: "w", updated_at: finish, skills: [] };
 
