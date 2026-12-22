@@ -118,7 +118,7 @@ function useStepHeading(id: string) {
 function StepDetail({ row, inspect, heading }: { row: Row; inspect: (id: string) => void; heading: string }) {
   const title = useStepHeading(heading);
   const statusShown = title !== "hidden" && (stepBadge(row) === row.state || row.kind === "result");
-  const detailShown = title === "full" && !row.detail?.endsWith("…");
+  const detailShown = title === "full" && !row.detail?.endsWith("…") && !row.detail?.endsWith("...");
   return <dl className="trace-detail" aria-label="步骤详情" aria-describedby={heading}>
     <div><dt>来源</dt><dd>{row.source}</dd></div>
     {!statusShown && <div><dt>状态</dt><dd><span className="trace-state" data-tone={traceStateTone(row.state, row.failed)}>{row.state}</span></dd></div>}
