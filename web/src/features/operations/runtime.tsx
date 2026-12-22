@@ -1,7 +1,8 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
-import { PiModelSelect, piModelRef } from "../PiModelSelect";
+import { piModelRef } from "../PiModelSelect";
+import { PiConnection, piPath, type PiDraft } from "./PiConnection";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
@@ -10,8 +11,8 @@ import type {
   ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt, Usage,
 } from "../../api/types";
 import {
-  badgeTone, Check, Data, Facts, failure, Field, Form, id, projectPath, query, RecordView, scopedQuery,
-  Submit, TechnicalFacts, timestamp, usePage, useRead, value, type PanelContext, type Write,
+  badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
+  Submit, TechnicalFacts, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
@@ -137,6 +138,7 @@ export function Providers({ context, write }: ViewProps) {
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
   const discovered = useRead<DiscoveredAgent[]>(context, "/api/v1/providers/discovered");
   const [selected, setSelected] = useState<string>();
+  const [piDraft, setPiDraft] = useState<PiDraft>();
   const [keyword, setKeyword] = useState("");
   const indexRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -251,13 +253,16 @@ export function Providers({ context, write }: ViewProps) {
   </div>);
 
   if (picked) {
+    const status = picked.group.status;
+    const connection = status?.id === "pi" && (status.pi_model || status.install === "installed") &&
+      <PiConnection status={status} write={write} draft={piDraft} onChange={setPiDraft} notice={write.path === piPath && write.feedback} />;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {write.feedback}
-      <ProviderDetail key={picked.key} {...picked.group} ambiguous={!!picked.identifier} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
+      {(write.path !== piPath || status?.id === "pi" && !connection) && write.feedback}
+      <ProviderDetail connection={connection} key={picked.key} {...picked.group} ambiguous={!!picked.identifier} write={write} loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -295,9 +300,10 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ installation, status, discovered, write, loading, unavailable, ambiguous }: {
+function ProviderDetail({ connection, installation, status, discovered, write, loading, unavailable, ambiguous }: {
   ambiguous: boolean;
   loading: boolean; unavailable: boolean;
+  connection: ReactNode;
   installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent; write: Write;
 }) {
   const name = installation?.name || status?.name || discovered?.name || installation?.id || status?.id || discovered?.id;
@@ -325,7 +331,7 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
         ]} />
       </div>
       <Facts rows={[
-        ["Pi 默认模型", piModelRef(status.pi_default_model)],
+        ["Pi 默认模型", connection ? undefined : piModelRef(status.pi_default_model)],
         ["最近实际模型", piModelRef(last?.pi_model)], ["最近模型回执", timestamp(last?.observed_at)],
         ["后台结构化选人", status.id === "pi" ? (status.pi_route ? status.pi_route.reason || "已验证" : "未验证") : undefined],
         ["选人核验时间", timestamp(status.pi_route?.observed_at)],
@@ -345,40 +351,11 @@ function ProviderDetail({ installation, status, discovered, write, loading, unav
         ]} />
       </details>
     </> : !installation?.discovery_only && !unavailable && <p>{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
-    {status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-      <PiConnection key={JSON.stringify(status.pi_model)} status={status} write={write} />}
+    {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
       installation && <ProviderSelector key={JSON.stringify(installation.choice)} group={installation} write={write} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
-}
-
-function PiConnection({ status, write }: { status: ProviderStatus; write: Write }) {
-  const path = "/api/v1/providers/pi/connection";
-  const choice = status.pi_model;
-  const disabled = write.busy || status.install !== "installed";
-  return <Form onSubmit={data => {
-    if (data.has("selection") && !value(data, "selection")) {
-      if (!disabled) return write.send(path, "POST", {}, choice ? "已恢复 Pi 自动选择。" : "已重新检测 Pi 默认模型。");
-      return;
-    }
-    const selected = status.pi_models?.find(item => piModelRef(item) === value(data, "selection"));
-    const provider = selected?.provider ?? value(data, "provider"), model = selected?.model ?? value(data, "model");
-    if (disabled || !provider || !model) return;
-    return write.send(path, "POST", { provider, model }, "已保存 Pi 模型选择。请查看账户状态。");
-  }}>
-    <p className="muted">检测只核对本地配置和账户。模型响应与后台选人分别在实际使用后核验。</p>
-    <PiModelSelect models={status.pi_models} initial={piModelRef(choice)} name="selection" label="Pi 模型选择"
-      automatic="自动选择 · 沿用 Pi 默认模型" inherited={piModelRef(status.pi_default_model)} disabled={disabled}>
-      <Field label="Pi 厂商" name="provider" initial={choice?.provider} required disabled={disabled} />
-      <Field label="Pi 模型 ID" name="model" initial={choice?.model} required disabled={disabled} />
-    </PiModelSelect>
-    <div className="ops-actions">
-      {choice && <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
-        void write.send(path, "POST", {}, "已恢复 Pi 自动选择。")}>恢复自动选择</button>}
-      <Submit label="检测并连接 Pi" busy={disabled} primary />
-    </div>
-  </Form>;
 }
 
 function ProviderSelector({ group, write }: { group: ProviderInstallations; write: Write }) {

@@ -56,6 +56,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    write.path === "/api/v1/providers/pi/connection" && "Pi",
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
@@ -72,7 +73,12 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (skill) {
+  if (write.path === "/api/v1/providers/pi/connection") {
+    const model = field("model"), provider = field("provider");
+    action = model && provider ? "保存 Pi 模型选择" : "使用 Pi 默认模型";
+    summary = model && provider ? provider + "/" + model : "重试将清除指定模型并重检默认配置。";
+    if (!!model !== !!provider) blocked = "厂商或模型 ID 缺失，请返回服务商核对。";
+  } else if (skill) {
     const origin = field("promote_from");
     action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";
     scope = field("name");

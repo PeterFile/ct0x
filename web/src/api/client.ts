@@ -1,6 +1,6 @@
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
-  ExperienceInput, ProjectExperience, RetireExperienceInput, Scope,
+  ExperienceInput, PiModel, ProjectExperience, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -130,6 +130,15 @@ export function uploadAttachment(path: string, file: File, key: string) {
 
 export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {
   return fetchJSON<void>(path, { method, body, signal });
+}
+
+function checkPiReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || write.path !== api + "/providers/pi/connection") return;
+  const choice = write.body as Partial<PiModel> | undefined;
+  const model = result as PiModel | undefined;
+  if (!choice || !model || model.provider !== (choice.provider ?? "") || model.model !== (choice.model ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "Pi 回执与提交的厂商或模型不符，请在「写入待确认」核对原请求。" });
+  }
 }
 
 function checkReprobeReceipt(write: Write, result: unknown) {
@@ -353,6 +362,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
     checkReprobeReceipt(write, value);
+    checkPiReceipt(write, value);
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
