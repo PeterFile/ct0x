@@ -447,15 +447,13 @@ func (s ProviderSelection) Bound() bool {
 }
 
 type ProviderRunEvidence struct {
-	Selection             ProviderSelection `json:"selection"`
-	PiModel               PiModel           `json:"pi_model,omitzero"`
-	PiConfigRevision      string            `json:"pi_config_revision,omitempty"`
-	PiAccountProvider     string            `json:"pi_account_provider,omitempty"`
-	Outcome               ModelOutcome      `json:"outcome,omitempty"`
-	ResetsAt              *time.Time        `json:"resets_at,omitempty"`
-	Trust                 TrustLevel        `json:"trust,omitempty"`
-	ObservedAt            time.Time         `json:"observed_at"`
-	PromptCacheKeyApplied *bool             `json:"prompt_cache_key_applied,omitempty"`
+	Selection             ProviderSelection  `json:"selection"`
+	Connection            ConnectionEvidence `json:"connection,omitzero"`
+	Outcome               ModelOutcome       `json:"outcome,omitempty"`
+	ResetsAt              *time.Time         `json:"resets_at,omitempty"`
+	Trust                 TrustLevel         `json:"trust,omitempty"`
+	ObservedAt            time.Time          `json:"observed_at"`
+	PromptCacheKeyApplied *bool              `json:"prompt_cache_key_applied,omitempty"`
 }
 
 type ProviderConnectivityEvidence struct {
@@ -474,7 +472,22 @@ type NativeCapabilityPreparer interface {
 	PrepareNativeCapability(context.Context, ProviderSelection) (*NativeExecutionReadiness, error)
 }
 
-type PiRouteObservation struct {
+type ConnectionEvidence struct {
+	ResolvedModel   ConnectionModel `json:"resolved_model,omitzero"`
+	ConfigRevision  string          `json:"config_revision,omitempty"`
+	AccountProvider string          `json:"account_provider,omitempty"`
+}
+
+type ProviderConnection struct {
+	ConnectionEvidence
+	SelectedModel ConnectionModel      `json:"selected_model,omitzero"`
+	DefaultModel  ConnectionModel      `json:"default_model,omitzero"`
+	Candidates    []ModelCandidate     `json:"candidates,omitempty"`
+	LastRun       *ProviderRunEvidence `json:"last_run,omitempty"`
+	Route         *RouteObservation    `json:"route,omitempty"`
+}
+
+type RouteObservation struct {
 	ObservedAt time.Time `json:"observed_at"`
 	Reason     string    `json:"reason,omitempty"`
 }
@@ -491,17 +504,10 @@ type ProviderModel struct {
 type ProviderStatus struct {
 	DriverSpec
 	Models               []ProviderModel               `json:"models,omitempty"`
-	PiRoute              *PiRouteObservation           `json:"pi_route,omitempty"`
+	Connection           ProviderConnection            `json:"connection,omitzero"`
 	Path                 string                        `json:"path,omitempty"`
 	Version              string                        `json:"version,omitempty"`
 	ExecutableIdentity   string                        `json:"executable_identity,omitempty"`
-	PiModel              PiModel                       `json:"pi_model,omitzero"`
-	PiDefaultModel       PiModel                       `json:"pi_default_model,omitzero"`
-	PiModels             []PiModelCandidate            `json:"pi_models,omitempty"`
-	PiConfigRevision     string                        `json:"pi_config_revision,omitempty"`
-	PiLastRun            *ProviderRunEvidence          `json:"pi_last_run,omitempty"`
-	PiResolvedModel      PiModel                       `json:"pi_resolved_model,omitzero"`
-	PiAccountProvider    string                        `json:"pi_account_provider,omitempty"`
 	Install              InstallState                  `json:"install"`
 	Account              AccountState                  `json:"account"`
 	Connectivity         ConnectivityState             `json:"connectivity"`
@@ -523,17 +529,17 @@ func (s ProviderStatus) Selection() ProviderSelection {
 	return ProviderSelection{ID: s.ID, Path: s.Path, Version: s.Version, Transport: s.Transport, ExecutableIdentity: s.ExecutableIdentity}
 }
 
-type PiModelCandidate struct {
-	PiModel
+type ModelCandidate struct {
+	ConnectionModel
 	LocalHTTP bool `json:"local_http,omitempty"`
 }
 
-type PiModel struct {
+type ConnectionModel struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 }
 
-func (m PiModel) MatchesReference(ref string, candidates []PiModelCandidate) bool {
+func (m ConnectionModel) MatchesReference(ref string, candidates []ModelCandidate) bool {
 	if ref == m.Provider+"/"+m.Model {
 		return true
 	}
@@ -548,7 +554,7 @@ func (m PiModel) MatchesReference(ref string, candidates []PiModelCandidate) boo
 	return true
 }
 
-func (m PiModel) Valid() bool {
+func (m ConnectionModel) Valid() bool {
 	if strings.Contains(m.Provider, "/") {
 		return false
 	}

@@ -37,7 +37,7 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 			selection: domain.ProviderSelection{ID: "pi", Path: bin, Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
 			files:     []executableFile{file},
 			piAccount: piAccountBinding{
-				model:   domain.PiModel{Provider: "oauth-vendor", Model: "model-x"},
+				model:   domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"},
 				source:  dir,
 				api:     api,
 				baseURL: baseURL,
@@ -99,7 +99,7 @@ func TestPiMachinePlanDynamicOAuthCatalog(t *testing.T) {
 }
 
 func TestVerifyPiMachineAccountAcceptsOAuthAndAPIKey(t *testing.T) {
-	model := domain.PiModel{Provider: "oauth-vendor", Model: "model-x"}
+	model := domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"}
 	for _, tc := range []struct {
 		payload string
 		wantErr bool
@@ -121,7 +121,7 @@ func TestExchangePiMachineModelContentBlocks(t *testing.T) {
 	makePlan := func() (piMachinePlan, *executableBinding) {
 		b := &executableBinding{
 			selection: domain.ProviderSelection{ID: "pi", Path: "/tmp/pi", Version: "1.5.2", Transport: "rpc", ExecutableIdentity: "id-1"},
-			piAccount: piAccountBinding{model: domain.PiModel{Provider: "oauth-vendor", Model: "model-x"}},
+			piAccount: piAccountBinding{model: domain.ConnectionModel{Provider: "oauth-vendor", Model: "model-x"}},
 		}
 		plan := piMachinePlan{
 			binding:  b,
@@ -250,7 +250,7 @@ func TestPiMachineModelDoesNotReplaceExplicitUnavailableSelection(t *testing.T) 
 	entry, _ := r.lookup("pi")
 	pi := entry.driver.(*piDriver)
 	models := r.MachineModels()
-	pi.ConfigureConnection(domain.PiModel{Provider: "configured", Model: "group/model"})
+	pi.ConfigureConnection(domain.ConnectionModel{Provider: "configured", Model: "group/model"})
 	for _, purpose := range []MachineModelPurpose{MachineModelRoute, MachineModelSummary} {
 		var issue domain.Problem
 		_, providerID, err := models.run(t.Context(), MachineModelRequest{Purpose: purpose, Prompt: "synthetic"})
@@ -266,7 +266,9 @@ func TestPiMachineModelPicksObservedLocalModelWithoutExplicitSelection(t *testin
 	pi := entry.driver.(*piDriver)
 	models := r.MachineModels()
 	account := configuredPiFixture(t, "http://127.0.0.1:11434/v1")
-	status := domain.ProviderStatus{DriverSpec: entry.spec, PiResolvedModel: account.model, PiConfigRevision: account.revision()}
+	status := domain.ProviderStatus{DriverSpec: entry.spec}
+	status.Connection.ResolvedModel = account.model
+	status.Connection.ConfigRevision = account.revision()
 	pi.rememberExecutable(&executableBinding{selection: status.Selection(), piAccount: account})
 	if _, _, err := models.run(t.Context(), MachineModelRequest{Purpose: MachineModelSummary, Prompt: "synthetic"}); !errors.Is(err, piAccountUnavailable) {
 		t.Fatalf("local model did not handle summary: %v", err)
@@ -279,7 +281,7 @@ func TestPiMachineModelPicksObservedLocalModelWithoutExplicitSelection(t *testin
 	if !errors.Is(err, domain.Unavailable) || observation == nil || observation.Reason != piAccountUnavailable.Message || observation.ObservedAt.IsZero() {
 		t.Fatalf("local model did not record its route failure: %+v, %v", observation, err)
 	}
-	status.PiConfigRevision = "stale"
+	status.Connection.ConfigRevision = "stale"
 	if pi.ConnectionObservation(status) != nil {
 		t.Fatal("route observation survived a configuration mismatch")
 	}

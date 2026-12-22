@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
 
 	"agentworkspace/internal/domain"
 )
@@ -13,25 +12,6 @@ const acpVersion = 1
 const acpJSONRPC = "2.0"
 
 var errACPRejected = errors.New("ACP 提供方拒绝请求")
-
-type acpConnection struct {
-	blocked         bool
-	w               *wire
-	cancel          <-chan struct{}
-	session         string
-	model           string
-	generation      string
-	contextWindow   *domain.ContextWindowObservation
-	promptUsage     json.RawMessage
-	id              int
-	text            strings.Builder
-	accept          func() error
-	accepted        bool
-	activity        *activitySink
-	openCodeModel   string
-	expectedVersion string
-	questions       acpQuestions
-}
 
 type acpRequest struct {
 	JSONRPC string `json:"jsonrpc"`
@@ -87,9 +67,22 @@ type acpInitialization struct {
 	protocolVersion int
 	name, version   string
 	httpMCP         bool
+	loadSession     bool
+	resume          *struct{}
 }
 
-func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
+func (init acpInitialization) resumeMethod() string {
+	switch {
+	case init.resume != nil:
+		return "session/resume"
+	case init.loadSession:
+		return "session/load"
+	default:
+		return ""
+	}
+}
+
+func (a *acpDriver) initialize(agentInfo bool) (acpInitialization, error) {
 	params := struct {
 		ProtocolVersion    int            `json:"protocolVersion"`
 		ClientCapabilities map[string]any `json:"clientCapabilities"`
@@ -101,7 +94,9 @@ func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
 	init := acpFields{
 		"protocolVersion": &result.protocolVersion,
 		"agentCapabilities": &acpFields{
-			"mcpCapabilities": &acpFields{"http": &result.httpMCP},
+			"mcpCapabilities":     &acpFields{"http": &result.httpMCP},
+			"loadSession":         &result.loadSession,
+			"sessionCapabilities": &acpFields{"resume": &result.resume},
 		},
 	}
 	if agentInfo {
@@ -111,55 +106,22 @@ func (a *acpConnection) initialize(agentInfo bool) (acpInitialization, error) {
 	return result, err
 }
 
-func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult, error) {
-	a.generation = req.ContextGeneration
-	if req.OpenQuestion != nil {
-		a.questions = acpQuestions{open: req.OpenQuestion, claim: req.ClaimToken, token: req.MCPToken}
-		defer a.questions.close()
+func acpSessionID(raw json.RawMessage, fallback string) (string, error) {
+	var id json.RawMessage
+	if decodeExactJSONObject(raw, acpFields{"sessionId": &id}, true) != nil {
+		return "", protocolError
 	}
-	init, err := a.initialize(a.openCodeModel != "")
-	if err != nil {
-		return acpSetupError(err)
+	if id == nil {
+		return fallback, nil
 	}
-	if init.protocolVersion == 0 {
-		return adapterResult{}, protocolError
+	var value string
+	if json.Unmarshal(id, &value) != nil || !nativeID.MatchString(value) {
+		return "", protocolError
 	}
-	if init.protocolVersion != acpVersion {
-		return adapterResult{state: domain.RunNotStarted, reason: "ACP 协议版本不兼容"}, domain.Unavailable
-	}
-	if a.openCodeModel != "" && (init.name != openCodeAdapterName || a.expectedVersion == "" || init.version != a.expectedVersion) {
-		return acpConfigError("身份或版本与登记的 OpenCode 不一致")
-	}
-	setup := struct {
-		CWD        string         `json:"cwd"`
-		MCPServers []acpMCPServer `json:"mcpServers"`
-	}{CWD: req.CWD, MCPServers: []acpMCPServer{}}
-	if mcp != nil {
-		if !init.httpMCP {
-			return adapterResult{state: domain.RunNotStarted, reason: "ACP 提供方未声明 HTTP MCP 能力"}, domain.Unavailable
-		}
-		setup.MCPServers = append(setup.MCPServers, *mcp)
-	}
-	var session json.RawMessage
-	if err := a.call("session/new", setup, &session); err != nil {
-		return acpSetupError(err)
-	}
-	if err := (acpFields{"sessionId": &a.session}).UnmarshalJSON(session); err != nil || a.session == "" {
-		return adapterResult{}, protocolError
-	}
-	if a.openCodeModel != "" {
-		options, err := readACPConfig(session, true)
-		if err != nil || selectACPConfig(options, "model").current != a.openCodeModel {
-			return acpConfigError("没有选中登记的本地模型")
-		}
-		a.model = a.openCodeModel
-	} else if req.Model != "" || req.ThinkingLevel != "" {
-		if result, err := a.configure(req, session); result.state != "" || err != nil {
-			return result, err
-		}
-	} else if a.generation != "" {
-		a.observeModelConfig(session)
-	}
+	return value, nil
+}
+
+func (a *acpDriver) prompt(req domain.RunRequest) (adapterResult, error) {
 	prompt := struct {
 		SessionID string    `json:"sessionId"`
 		Prompt    []acpText `json:"prompt"`
@@ -170,7 +132,7 @@ func (a *acpConnection) run(req domain.RunRequest, mcp *acpMCPServer) (adapterRe
 	prompt.Prompt = append(prompt.Prompt, acpText{Type: "text", Text: req.Prompt})
 	var stopReason string
 	var promptMeta json.RawMessage
-	err = a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta, "usage": &a.promptUsage})
+	err := a.call("session/prompt", prompt, acpFields{"stopReason": &stopReason, "_meta": &promptMeta, "usage": &a.promptUsage})
 	if errors.Is(err, errAdapterCancelRequested) {
 		return adapterResult{state: domain.RunAborted}, nil
 	}
@@ -234,9 +196,15 @@ func acpSetupError(err error) (adapterResult, error) {
 	}
 }
 
-func (a *acpConnection) call(method string, params any, result json.Unmarshaler) error {
+func (a *acpDriver) call(method string, params any, result json.Unmarshaler) error {
 	if cancelRequested(a.cancel) {
 		return errAdapterCancelRequested
+	}
+	if method == a.spec.CompactMethod {
+		if err := a.w.ctx.Err(); err != nil {
+			return err
+		}
+		a.compactionAttempted = true
 	}
 	a.id++
 	if err := a.w.send(acpRequest{JSONRPC: acpJSONRPC, ID: a.id, Method: method, Params: params}); err != nil {
@@ -295,6 +263,12 @@ func (a *acpConnection) call(method string, params any, result json.Unmarshaler)
 		if frame.Result == nil {
 			return protocolError
 		}
+		if a.session != "" {
+			id, err := acpSessionID(frame.Result, a.session)
+			if err != nil || id != a.session {
+				return protocolError
+			}
+		}
 		return result.UnmarshalJSON(frame.Result)
 	}
 }
@@ -317,7 +291,7 @@ func decodeACPFrame(raw json.RawMessage) (acpFrame, error) {
 	return frame, nil
 }
 
-func (a *acpConnection) trailingFrame(raw json.RawMessage) error {
+func (a *acpDriver) trailingFrame(raw json.RawMessage) error {
 	frame, err := decodeACPFrame(raw)
 	if err != nil {
 		return err
@@ -328,7 +302,7 @@ func (a *acpConnection) trailingFrame(raw json.RawMessage) error {
 	return a.applyUpdate(frame, false)
 }
 
-func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
+func (a *acpDriver) applyUpdate(frame acpFrame, live bool) error {
 	if frame.Method != "session/update" || frame.ID != nil || a.session == "" {
 		return nil
 	}
@@ -398,11 +372,8 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	if chunk == nil || a.text.Len()+len(*chunk) > maxWireFrame {
 		return protocolError
 	}
-	if !a.accepted {
-		if err := a.accept(); err != nil {
-			return err
-		}
-		a.accepted = true
+	if err := a.accept(); err != nil {
+		return err
 	}
 	a.text.WriteString(*chunk)
 	if live && *chunk != "" {
@@ -416,7 +387,7 @@ func (a *acpConnection) applyUpdate(frame acpFrame, live bool) error {
 	return nil
 }
 
-func (a *acpConnection) publishTool(updateKind string, rawID, rawName, rawKind, rawStatus, rawLocations, rawInput json.RawMessage) error {
+func (a *acpDriver) publishTool(updateKind string, rawID, rawName, rawKind, rawStatus, rawLocations, rawInput json.RawMessage) error {
 	var id, kind, status string
 	if json.Unmarshal(rawID, &id) != nil || (rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil) {
 		return nil
@@ -473,7 +444,7 @@ func (a *acpConnection) publishTool(updateKind string, rawID, rawName, rawKind, 
 	return a.activity.tool(id, tool, state, details)
 }
 
-func (a *acpConnection) replyToRequest(frame acpFrame) error {
+func (a *acpDriver) replyToRequest(frame acpFrame) error {
 	reply := map[string]any{"jsonrpc": acpJSONRPC, "id": frame.ID}
 	reply["error"] = map[string]any{"code": -32601, "message": "ACP 客户端请求未获授权"}
 	return a.w.send(reply)

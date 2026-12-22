@@ -1,0 +1,33 @@
+.ops .ops-provider .provider-connection form {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.provider-connection dl, .connection-actions {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  font-size: var(--text-compact);
+}
+.provider-connection dl { margin: 0; }
+.provider-connection dt, .connection-reset > span { color: var(--color-muted); }
+.provider-connection dd { overflow-wrap: anywhere; }
+.provider-connection .connection-limit, .connection-actions, .provider-connection .ui-callout[data-tone=success] { color: var(--color-secondary); }
+.provider-connection .connection-limit, .provider-connection .connection-risk { font-size: var(--text-compact); }
+.provider-connection .connection-risk, .provider-connection small { color: var(--color-warning); }
+.provider-connection label small { font-size: var(--text-meta); margin-inline-start: var(--space-2); }
+.connection-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: var(--space-2);
+}
+.connection-actions { align-items: center; justify-content: flex-end; }
+.provider-connection .ui-callout { max-height: 25dvh; overflow: auto; }
+.provider-connection .ui-callout[data-tone=success] { background: transparent; padding: 0; border: 0; text-align: end; }
+.provider-connection .ui-callout[data-tone=success] .ops-write-target { display: none; }
+@container operations (width < 28rem) {
+  .connection-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  .ops .provider-connection :is(select, input, button) { min-height: 44px; }
+}

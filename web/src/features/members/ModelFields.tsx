@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { Icon } from "../../Icon";
-import { piModelRef } from "../PiModelSelect";
+import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import "./model-picker.css";
 
 const custom = "@custom";
@@ -20,12 +20,11 @@ type Agent = { id: string; name: string; detail?: string; models: ProviderModel[
 
 function agentOptions(providers: ProviderStatus[], selection: Selection) {
   const agents: Agent[] = providers.filter(provider => provider.transport !== "pty" || provider.pty_agent).map(provider => {
-    const pi = provider.id === "pi" ? provider : undefined;
     const models: ProviderModel[] = provider.models?.length ? provider.models :
-      pi?.pi_models?.map(entry => ({ id: piModelRef(entry)! })) ?? [];
+      connectionCandidates(provider).map(entry => ({ id: connectionModelRef(entry) }));
     return {
       id: provider.id, name: provider.display_name || provider.id, models,
-      inherited: models.find(entry => entry.is_default)?.id ?? piModelRef(pi?.pi_resolved_model),
+      inherited: models.find(entry => entry.is_default)?.id ?? connectionModelRef(provider.connection?.resolved_model),
       detail: provider.install === "missing" ? "未安装" : provider.install === "incompatible" ? "不兼容" : provider.version,
     };
   });
@@ -49,11 +48,10 @@ function describe(selection: Selection, agent?: Agent) {
 }
 
 function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent) {
-  if (value.agent !== "pi") return false;
   const model = value.model || agent?.inherited;
   const manual = value.model && !agent?.models.some(item => item.id === value.model);
-  return providers.find(provider => provider.id === "pi")?.pi_models?.some(entry =>
-    entry.local_http && (manual || piModelRef(entry) === model));
+  return connectionCandidates(providers.find(provider => provider.id === value.agent)).some(entry =>
+    entry.local_http && (manual || connectionModelRef(entry) === model));
 }
 
 const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
@@ -88,7 +86,8 @@ export function ModelFields({ providers, initial, owner, invalid, onApply }: {
       <Icon name="down" size={16} />
     </button>
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
-    <AccountField key={value.agent} provider={value.agent} owner={owner} changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
+    <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
+      changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {

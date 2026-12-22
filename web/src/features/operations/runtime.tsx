@@ -1,7 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
-import { PiConnection, piPath, type PiDraft } from "./PiConnection";
+import { configurationPath, ProviderConnection, type ConnectionDraft } from "./ProviderConnection";
 import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
@@ -9,7 +9,7 @@ import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
-  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, RunActivity, UnknownAttempt,
+  ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,
 } from "../../api/types";
 import {
   badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
@@ -24,7 +24,7 @@ import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } f
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
-import { publicTool } from "../../api/liveActivity";
+import { RunTimeline } from "./RunTimeline";
 import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -60,7 +60,7 @@ function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
       const state = status.account === "unknown" ? "账户未知" : account[status.account];
-      if (status.pi_account_provider) return `${status.pi_account_provider} · ${state}`;
+      if (status.connection?.account_provider) return `${status.connection.account_provider} · ${state}`;
       if (status.version) return `${state} · ${status.version}`;
       return state;
     }
@@ -125,7 +125,7 @@ export function Providers({ context, write }: ViewProps) {
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
   const discovered = useRead<DiscoveredAgent[]>(context, "/api/v1/providers/discovered");
   const [selected, setSelected] = useState<string>();
-  const [piDraft, setPiDraft] = useState<PiDraft>();
+  const [connectionDrafts, setConnectionDrafts] = useState(() => new Map<string, ConnectionDraft>());
   const [keyword, setKeyword] = useState("");
   const indexRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -133,6 +133,15 @@ export function Providers({ context, write }: ViewProps) {
   const lastPicked = useRef<string | undefined>(undefined);
   const listTop = useRef(0);
   const [drafts] = useState(() => new Map<string, ProviderBinary>());
+
+  function updateConnection(provider: string, draft?: ConnectionDraft) {
+    setConnectionDrafts(current => {
+      const next = new Map(current);
+      if (draft) next.set(provider, draft);
+      else next.delete(provider);
+      return next;
+    });
+  }
 
   function pick(key: string) {
     listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
@@ -171,7 +180,7 @@ export function Providers({ context, write }: ViewProps) {
       badge,
       searchText: [
         name, providerId, group.status?.search_aliases?.join(" "), group.installation?.name, group.discovered?.name,
-        group.discovered?.description, group.status?.transport, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label,
+        group.discovered?.description, group.status?.transport, group.status?.connection?.account_provider, group.status?.version, subtitle, badge?.label,
       ].filter(Boolean).join(" ").toLowerCase(),
       group,
     };
@@ -244,17 +253,21 @@ export function Providers({ context, write }: ViewProps) {
   if (picked) {
     const { installation, status, discovered } = picked.group;
     const target = installation?.id || status?.id || discovered?.id;
-    const displaced = target && (!installation || installation.discovery_only) && write.path === selectionPath(target);
-    const connection = status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-      <PiConnection status={status} write={write} draft={piDraft} onChange={setPiDraft} notice={write.path === piPath && write.feedback} />;
+    const selector = installation && !installation.discovery_only && (!status || status.capabilities?.binary_selection) &&
+      <ProviderSelector group={installation} name={picked.name} write={write} drafts={drafts} />;
+    const connection = status?.capabilities?.connection_config &&
+      <ProviderConnection status={status} write={write} draft={connectionDrafts.get(status.id)}
+        onChange={draft => updateConnection(status.id, draft)} />;
+    const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
+      write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && write.feedback}
-      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} row={picked}
-        write={write} loading={statuses.loading} unavailable={!!statuses.error} />
+      {showFeedback && write.feedback}
+      <ProviderDetail connection={connection} selector={selector} key={picked.key} row={picked}
+        loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -292,12 +305,11 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, row, write, loading, unavailable, drafts }: {
-  drafts: Map<string, ProviderBinary>;
+function ProviderDetail({ connection, row, loading, unavailable, selector }: {
+  selector: ReactNode;
   row: ProviderRow;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
-  write: Write;
 }) {
   const { installation, status, discovered } = row.group;
   const website = safeExternalURL(discovered?.website);
@@ -315,8 +327,7 @@ function ProviderDetail({ connection, row, write, loading, unavailable, drafts }
       website={website && <ProviderWebsite href={website} />} /> :
       !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
-    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
-      installation && <ProviderSelector group={installation} name={row.name} write={write} drafts={drafts} />}
+    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> : selector}
     {status && <ProviderReport status={status} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;
@@ -461,86 +472,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
     ]} />
-    <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
-    {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
-    {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
-    <RunTimeline run={run} context={context} />
+    <RunTimeline run={run} context={context} heading={timeline} />
     <RunUsage run={run} heading={usage} />
-  </>;
-}
-
-type TimelineEntry = { id: string; title: string; at?: string; state?: string; stateKey?: string; content?: ReactNode; evidence?: ReactNode };
-
-function timelineTime(at?: string) {
-  if (!at) return "\uffff";
-  const [seconds, fraction = ""] = at.slice(0, -1).split(".");
-  return `${seconds}.${fraction.padEnd(9, "0")}`;
-}
-
-const nativeActions = { read: "读取文件", write: "写入文件", edit: "编辑文件", command: "运行命令", connector: "调用连接器", tool: "调用工具" };
-const toolStates = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
-
-function RunTimeline({ run, context }: { run: AgentRun; context: PanelContext }) {
-  const [cursors, setCursors] = useState<string[]>([]);
-  const before = cursors.at(-1);
-  const earlier = useRead<RunActivity>(context, before ? query(`${runsPath}/${id(run.id)}/activity`, { before, limit: "200" }) : undefined);
-  const activity = before ? earlier.data : run;
-  const next = activity?.activity_next_cursor;
-  const entries: TimelineEntry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
-  if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
-  if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接受输入", at: run.accepted_at });
-  if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
-  for (const message of [...(activity?.messages ?? [])].reverse()) {
-    entries.push({ id: message.id, title: "成员发言", at: message.created_at, content: message.content });
-  }
-  for (const raw of run.receipt?.tools ?? run.active_tools ?? []) {
-    const tool = publicTool(raw);
-    const platform = tool.source === "platform";
-    const title = platform ? tool.name : nativeActions[tool.kind];
-    entries.push({ id: "tool-" + tool.index, title: title ?? "调用工具", at: raw.pending_at ?? raw.started_at ?? raw.finished_at,
-      state: raw.uncertain ? "结果待核对" : toolStates[tool.state],
-      stateKey: raw.uncertain ? "uncertain" : tool.state,
-      content: tool.summary,
-      evidence: <Facts rows={[
-        ["来源", platform ? "平台协作" : "原生工具"], ["调用序号", tool.index], ["工具标识", <code>{platform ? tool.operation : raw.name}</code>],
-      ]} /> });
-  }
-  if (run.public_explanation) entries.push({ id: "explanation", title: "可公开说明", at: run.public_explanation_at, content: run.public_explanation });
-  if (run.reply) entries.push({ id: "reply", title: "已发送答复", at: run.reply.created_at, content: run.reply.content });
-  if (run.receipt) entries.push({ id: "receipt", title: "执行回执", at: run.receipt.finished_at,
-    state: runStates[run.receipt.state], stateKey: run.receipt.state,
-    content: run.receipt.text && run.receipt.text !== run.reply?.content ? <pre>{run.receipt.text}</pre> : undefined });
-  if (run.reconciliation) {
-    const modeLabel = run.reconciliation.mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对原生执行变更" : "一级对账 · 核验进程";
-    entries.push({
-      id: "reconciled", title: "执行对账", at: run.reconciliation.created_at, state: runStates[run.state], stateKey: run.state, content: run.reason,
-      evidence: <Facts rows={[
-        ["审计 ID", <code>{run.reconciliation.audit_id}</code>], ["对账方式", modeLabel],
-        ["PID", run.reconciliation.process.pid], ["PGID", run.reconciliation.process.pgid],
-        ["Boot ID", <code>{run.reconciliation.process.boot_id}</code>],
-      ]} />,
-    });
-  } else if (run.state === "aborted_after_crash") {
-    entries.push({ id: "recovery", title: "重启恢复（未启动）", at: run.updated_at, state: runStates[run.state], stateKey: run.state, content: run.reason });
-  }
-  entries.sort((a, b) => timelineTime(a.at).localeCompare(timelineTime(b.at)));
-  return <>
-    {(before || next) && <div className="button-row">
-      {before && <button type="button" onClick={() => setCursors(previous => previous.slice(0, -1))}>较新的活动</button>}
-      {next && <button type="button" onClick={() => setCursors(previous => [...previous, next])}>更早的活动</button>}
-    </div>}
-    <Data data={activity} error={earlier.error}>
-      <ol aria-label="运行时间线" className="ops-timeline">
-        {entries.map(entry => <li key={entry.id}>
-          <div className="ops-timeline-meta">
-            {entry.at && Number.isFinite(Date.parse(entry.at)) ? timestamp(entry.at, "未记录时间") : <small>未记录时间</small>}
-            {entry.state && <small className="ui-badge" data-state={entry.stateKey} data-tone={badgeTone(entry.stateKey)}>{entry.state}</small>}
-          </div>
-          {entry.evidence ? <details><summary>{entry.title}</summary>{entry.evidence}</details> : <strong>{entry.title}</strong>}
-          {typeof entry.content === "string" ? <p>{entry.content}</p> : entry.content}
-        </li>)}
-      </ol>
-    </Data>
   </>;
 }
 

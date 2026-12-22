@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"errors"
 	"slices"
 	"time"
 
@@ -51,7 +50,7 @@ func (s *Service) checkSelections(r domain.Reader, c, previous domain.BudgetConf
 			}
 			seen[candidate.Model] = true
 			if candidate.Subscription {
-				if policy.ProviderID != "codex" && policy.ProviderID != "claude" {
+				if !s.registeredSpec(policy.ProviderID).Capabilities.SubscriptionModels {
 					return domain.Problem{Code: domain.Invalid, Message: "此服务商无法确认订阅额度"}
 				}
 			} else if _, err := EstimateBudget(domain.BudgetReport{Rates: c.Rates}, policy.ProviderID, candidate.Model); err != nil {
@@ -69,7 +68,7 @@ func knownModel(status domain.ProviderStatus, model, level string) bool {
 	if len(status.Models) > 0 {
 		return true
 	}
-	return status.ID == "pi" && slices.ContainsFunc(status.PiModels, func(m domain.PiModelCandidate) bool {
+	return status.Capabilities.ConnectionConfig && slices.ContainsFunc(status.Connection.Candidates, func(m domain.ModelCandidate) bool {
 		return m.Provider+"/"+m.Model == model
 	})
 }
@@ -120,11 +119,15 @@ func (s *Service) applyModelPolicy(r domain.Reader, node *executionNode, w domai
 	if !enabled {
 		return d, nil
 	}
-	q, err := r.AccountQuota(d.route.ProviderID, d.route.AccountID, d.route.AccountRevision)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return d, err
+	subscription := false
+	if s.registeredSpec(d.route.ProviderID).Capabilities.SubscriptionModels {
+		q, err := s.quotaSnapshot(r, d.route.ProviderID, d.route.AccountID, d.route.AccountRevision)
+		if err != nil {
+			return d, err
+		}
+		subscription = subscriptionAvailable(q, at)
 	}
-	rate, err := chooseModel(policy, report, s.nodeProviderStatus(node, d.route.ProviderID), d.route.ThinkingLevel, subscriptionAvailable(q, at))
+	rate, err := chooseModel(policy, report, s.nodeProviderStatus(node, d.route.ProviderID), d.route.ThinkingLevel, subscription)
 	if err != nil {
 		d.blocked = err
 		return d, nil

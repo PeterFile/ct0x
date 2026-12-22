@@ -55,7 +55,7 @@ func readPiCatalog(source string) (piCatalog, error) {
 	return catalog, nil
 }
 
-func (c piCatalog) resolve(model domain.PiModel) (piMachineEntry, error) {
+func (c piCatalog) resolve(model domain.ConnectionModel) (piMachineEntry, error) {
 	provider := c.Providers[model.Provider]
 	var selected piMachineEntry
 	for _, entry := range provider.Models {
@@ -72,13 +72,13 @@ func (c piCatalog) resolve(model domain.PiModel) (piMachineEntry, error) {
 	return selected, nil
 }
 
-func (c piCatalog) candidates(defaults ...domain.PiModel) []domain.PiModelCandidate {
-	local := make(map[domain.PiModel]bool)
-	counts := make(map[domain.PiModel]int)
+func (c piCatalog) candidates(defaults ...domain.ConnectionModel) []domain.ModelCandidate {
+	local := make(map[domain.ConnectionModel]bool)
+	counts := make(map[domain.ConnectionModel]int)
 	if c.file.path != "" {
 		for provider, settings := range c.Providers {
 			for _, entry := range settings.Models {
-				candidate := domain.PiModel{Provider: provider, Model: entry.ID}
+				candidate := domain.ConnectionModel{Provider: provider, Model: entry.ID}
 				counts[candidate]++
 				local[candidate] = strings.HasPrefix(cmp.Or(entry.BaseURL, settings.BaseURL), "http://")
 			}
@@ -89,13 +89,13 @@ func (c piCatalog) candidates(defaults ...domain.PiModel) []domain.PiModelCandid
 			counts[model] = 1
 		}
 	}
-	var models []domain.PiModelCandidate
+	var models []domain.ModelCandidate
 	for model, count := range counts {
 		if count == 1 && model.Valid() && !strings.Contains(model.Provider, "/") && !strings.ContainsAny(model.Provider+model.Model, "?#@") && !strings.Contains(model.Model, "://") {
-			models = append(models, domain.PiModelCandidate{PiModel: model, LocalHTTP: local[model]})
+			models = append(models, domain.ModelCandidate{ConnectionModel: model, LocalHTTP: local[model]})
 		}
 	}
-	slices.SortFunc(models, func(a, b domain.PiModelCandidate) int {
+	slices.SortFunc(models, func(a, b domain.ModelCandidate) int {
 		return cmp.Or(strings.Compare(a.Provider, b.Provider), strings.Compare(a.Model, b.Model))
 	})
 	return models

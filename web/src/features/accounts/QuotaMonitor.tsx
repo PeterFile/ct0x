@@ -1,15 +1,18 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { accountProviders } from "../../api/accounts";
+import { providerName } from "../../api/accounts";
 import { quotasPath, type QuotaReport, type QuotaWindow } from "../../api/quotas";
 import { useQuery } from "../../api/queries";
+import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
 import "./quota.css";
 
-export const Quotas = createContext<{ data?: QuotaReport; error?: string; reload: () => void } | null>(null);
+export const Quotas = createContext<{ data?: QuotaReport; providers?: DriverSpec[]; error?: string; reload: () => void } | null>(null);
 
 export function QuotaMonitor({ revision, children }: { revision: number; children: ReactNode }) {
   const [tick, setTick] = useState(0);
   const { data, error } = useQuery<QuotaReport>(quotasPath, revision + tick);
+  const showNames = data?.monitoring && data.items?.some(item => item.default && !item.paused && item.status === "ok" && !item.stale);
+  const providers = useQuery<DriverSpec[]>(showNames ? "/api/v1/providers" : "", revision);
   const reload = () => setTick(n => n + 1);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) reload(); };
@@ -20,7 +23,7 @@ export function QuotaMonitor({ revision, children }: { revision: number; childre
       document.removeEventListener("visibilitychange", refresh);
     };
   }, []);
-  return <Quotas.Provider value={{ data, error, reload }}>{children}</Quotas.Provider>;
+  return <Quotas.Provider value={{ data, providers: providers.data, error, reload }}>{children}</Quotas.Provider>;
 }
 
 export function percent(value: number) {
@@ -43,7 +46,7 @@ export function QuotaShortcut({ open }: { open: () => void }) {
       const short = item.windows?.find(w => w.key === "five_hour");
       const week = item.windows?.find(w => w.key === "seven_day");
       if (!short && !week) return [];
-      const label = item.provider_id === "claude" ? "Claude" : accountProviders[item.provider_id];
+      const label = providerName(state.providers, item.provider_id);
       return [<span key={item.provider_id}>{label}{short && " 5h " + remaining(short)}{week && " 周 " + remaining(week)}</span>];
     });
   return <button type="button" className="quota-shortcut" data-warning={alerts.length > 0}

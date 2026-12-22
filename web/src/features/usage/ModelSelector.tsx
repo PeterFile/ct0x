@@ -3,7 +3,7 @@ import { budgetsPath, type BudgetReport, type ModelSelection } from "../../api/b
 import { routingPath, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Data, Form, useRead, useWrite, type PanelContext } from "../operations/shared";
-import { piModelRef } from "../PiModelSelect";
+import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { money } from "./costs";
 
 type Props = {
@@ -61,8 +61,8 @@ function Choices({ member, provider, source, configured, report, context, onClos
   const write = useWrite(context.request, () => {});
   const models = source?.install !== "installed" ? [] : source.models?.length
     ? source.models.filter(m => !m.is_hidden).map(m => m.id)
-    : source.id === "pi" ? source.pi_models?.map(piModelRef) ?? [] : [];
-  const allowsSubscription = provider === "codex" || provider === "claude";
+    : connectionCandidates(source).map(connectionModelRef);
+  const allowsSubscription = source?.capabilities?.subscription_models;
   const price = (model: string) => report.rates.find(row => row.provider_id === provider && row.model === model);
   const valid = strategy === "fixed" || (options.length > 0 && options.every(row =>
     models.includes(row.model) && (row.subscription ? allowsSubscription : price(row.model))));
@@ -89,7 +89,7 @@ function Choices({ member, provider, source, configured, report, context, onClos
           return <div className="budget-wide budget-row" key={row.model}>
             <div>
               <strong>{index + 1}. {row.model}</strong>
-              <p>{!models.includes(row.model) ? "模型不可用" : row.subscription ? "按订阅额度选用" : rate
+              <p>{!models.includes(row.model) ? "模型不可用" : row.subscription ? allowsSubscription ? "按订阅额度选用" : "不支持订阅额度，请移除此候选" : rate
                 ? "每轮预计 " + money(Math.ceil(rate.input_tokens * rate.input_usd_per_million + rate.output_tokens * rate.output_usd_per_million) / 1e6)
                 : "请先设置模型价格"}</p>
             </div>

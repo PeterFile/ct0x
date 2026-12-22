@@ -29,6 +29,17 @@ func (p testQuotaProvider) ReadQuota(_ context.Context, id, home string) (domain
 	return p.read(home)
 }
 
+func quotaItem(t *testing.T, report domain.QuotaReport, providerID string, accountID domain.ID) domain.QuotaItem {
+	t.Helper()
+	for _, item := range report.Items {
+		if item.ProviderID == providerID && item.AccountID == accountID {
+			return item
+		}
+	}
+	t.Fatalf("missing quota for %s / %s", providerID, accountID)
+	return domain.QuotaItem{}
+}
+
 func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 	dir := t.TempDir()
 	ad := testQuotaProvider{DriverRegistry: testBuiltinRegistry(t, nil, filepath.Join(dir, "providers"))}
@@ -99,17 +110,18 @@ func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 	if w := callHTTP(t, server, "GET", "/api/v1/me/quotas", "", blocked); w.Code != http.StatusForbidden {
 		t.Fatal("quota report was not restricted to the local user")
 	}
-	if r := get(); count != 0 || len(r.Items) != 3 || !r.Monitoring || r.Threshold != 80 || r.Alerts == nil || r.Items[2].Status != "unsupported" {
+	if r := get(); count != 0 || len(r.Items) != 3 || !r.Monitoring || r.Threshold != 80 || r.Alerts == nil || quotaItem(t, r, "pi", "").Status != "unsupported" {
 		t.Fatalf("initial report: %+v", r)
 	}
 	api("PUT", "quotas", `{"monitoring":true,"threshold":95}`, "invalid", 400)
 	api("POST", "quotas/refresh", `{"provider_id":"bad"}`, "bad", 400)
 	used = 79.5
-	if r := refresh(""); len(r.Alerts) != 0 || len(r.Items[0].Windows) != 2 || r.Items[0].Balance == nil || r.Items[0].Stale || !r.Items[0].Default {
+	r := refresh("")
+	if initial := quotaItem(t, r, "codex", ""); len(r.Alerts) != 0 || len(initial.Windows) != 2 || initial.Balance == nil || initial.Stale || !initial.Default {
 		t.Fatalf("initial usage: %+v", r)
 	}
 	used = 80
-	r := refresh("")
+	r = refresh("")
 	if len(r.Alerts) != 1 || r.Alerts[0].Threshold != 80 || !reset.Equal(*r.Alerts[0].ResetsAt) {
 		t.Fatalf("crossing: %+v", r)
 	}
@@ -134,8 +146,9 @@ func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 		t.Fatalf("exhaustion: %+v", r)
 	}
 	unavailable = true
-	prior := r.Items[0]
-	if r = refresh(""); !r.Items[0].Stale || r.Items[0].Status != "unknown" || !r.Items[0].UpdatedAt.Equal(prior.UpdatedAt) || len(r.Items[0].Windows) != 2 || len(r.Alerts) != 0 {
+	prior := quotaItem(t, r, "codex", "")
+	r = refresh("")
+	if stale := quotaItem(t, r, "codex", ""); !stale.Stale || stale.Status != "unknown" || !stale.UpdatedAt.Equal(prior.UpdatedAt) || len(stale.Windows) != 2 || len(r.Alerts) != 0 {
 		t.Fatalf("stale report: %+v", r)
 	}
 	unavailable = false
@@ -146,7 +159,7 @@ func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 	if err := json.Unmarshal(api("POST", "accounts", `{"provider_id":"codex","label":"独立账号"}`, "add", 201), &a); err != nil {
 		t.Fatal(err)
 	}
-	if r = refresh(a.ID); r.Items[0].Status != "login" || !r.Items[0].UpdatedAt.IsZero() {
+	if named := quotaItem(t, refresh(a.ID), a.ProviderID, a.ID); named.Status != "login" || !named.UpdatedAt.IsZero() {
 		t.Fatal("missing named credentials were not isolated")
 	}
 	home := domain.AccountHome(dir, a.ID)
@@ -158,12 +171,12 @@ func TestQuotaReportRefreshAndAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 	used = 71
-	if r = refresh(a.ID); lastHome != physical || len(r.Alerts) != 0 || r.Items[0].Status != "ok" {
+	if r = refresh(a.ID); lastHome != physical || len(r.Alerts) != 0 || quotaItem(t, r, a.ProviderID, a.ID).Status != "ok" {
 		t.Fatalf("named account: %+v", r)
 	}
 	api("POST", "quotas/refresh", `{"provider_id":"claude","account_id":"`+string(a.ID)+`"}`, "mismatch", 400)
 	api("PATCH", "accounts/"+string(a.ID), `{"revision":1,"reauth":true}`, "reauth", 200)
-	if r = get(); r.Items[0].AuthRevision != 2 || len(r.Items[0].Windows) != 0 {
+	if named := quotaItem(t, get(), a.ProviderID, a.ID); named.AuthRevision != 2 || len(named.Windows) != 0 {
 		t.Fatal("old credential quota reused")
 	}
 	read("PUT", "quotas", `{"monitoring":true,"threshold":70}`, "enable")
