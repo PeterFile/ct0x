@@ -3,7 +3,7 @@ import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } f
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
-import { inlineDecisionKind } from "./inboxData";
+import { inlineDecisionKind, questionTitle } from "./inboxData";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
 import "./question-card.css";
@@ -27,13 +27,6 @@ export type QuestionDraft = {
 };
 
 const recommendedLabel = /(?:\(Recommended\)|（推荐）|\(推荐\))$/u;
-
-export function questionTitle(question: DecisionQuestion, index = 0) {
-  const items = question.items;
-  const generic = question.text === "请确认以下问题" || question.text === "请回答以下问题";
-  if (question.action !== "native_reply" || question.permission || !generic || !items?.[index] || items.length < 2) return question.text;
-  return items[index].text;
-}
 
 export function restoreQuestionDraft(question: DecisionQuestion, draft?: QuestionDraft): QuestionDraft {
   const saved = Array.isArray(draft?.answers) ? draft.answers : [];

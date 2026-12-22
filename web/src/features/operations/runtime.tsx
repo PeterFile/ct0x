@@ -1,5 +1,5 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { OpenTrace } from "../trace/OpenTrace";
 import { runTrace } from "../trace/trace";
 import { configurationPath, ProviderConnection, type ConnectionDraft } from "./ProviderConnection";
 import { RunSummary } from "./RunSummary";
@@ -341,7 +341,6 @@ function ProviderDetail({ connection, row, loading, unavailable, selector, inlin
 
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runsPath = "/api/v1/me/agent-runs";
-const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
@@ -473,13 +472,12 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
-    {tracing && (verified ? <Suspense fallback={<p className="trace-loading" role="status">正在读取追踪…</p>}>
-      {createPortal(<TraceDialog run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
+    {tracing && (verified ?
+      <OpenTrace run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });
-        }} />, document.body)}
-    </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
+        }} /> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
       <p className="trace-loading" role="status">正在读取追踪…</p>)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],

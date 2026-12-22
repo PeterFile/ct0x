@@ -1,6 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Member } from "../../api/types";
+import type { Decision, Member } from "../../api/types";
+import { MemberActivity } from "./MemberActivity";
 import { MemberWork, MemberWorkPanel } from "./MemberWork";
 
 const member: Member = {
@@ -9,6 +10,27 @@ const member: Member = {
 };
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("原生多题按可见题意区分来源，同名问题仍定位自己的事项和版本", async () => {
+  const question: Decision["question"] = { text: "请回答以下问题", action: "native_reply",
+    items: ["保留原格式吗？", "选择哪些列？"].map((text, index) => ({ id: String(index), text, kind: "single", options: [{ id: "original", label: "原格式" }] })) };
+  const original: Decision = { project_id: "p", channel_id: "c", id: "first", version: 1, kind: "decision", author_member_id: "m",
+    relay: "origin_channel", source_message_id: "from", status: "open", question, created_at: "2026-01-02T08:00:00Z" };
+  const later = { ...original, id: "second", version: 2, source_message_id: "next", question: { ...question, text: "请确认以下问题" } };
+  const onQuestion = vi.fn();
+  vi.stubGlobal("fetch", async () => Response.json({ items: [] }));
+  await act(async () => {
+    render(<MemberActivity runs={new Map()} fresh offline={false} decisions={[original, later]}>
+      <MemberWork value={{ revision: 0, readOnly: false, questionSource: () => "讨论", onQuestion,
+        onRun: vi.fn(), onRuns: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
+        <MemberWorkPanel member={member} onClose={vi.fn()} />
+      </MemberWork>
+    </MemberActivity>);
+  });
+  expect(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 · 1/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 · 2/ }));
+  expect(onQuestion).toHaveBeenCalledExactlyOnceWith(later);
+});
 
 it("旧页读取失败显示原因，原位重试和返回最新各只请求一次，焦点不落在日志动作上", async () => {
   const requests: string[] = [];
