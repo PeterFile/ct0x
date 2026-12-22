@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import { formatDateTime } from "../../ui/format";
@@ -79,10 +79,82 @@ it("运行时间线显示失败回执和更早的进度", async () => {
   const receipt = within(timeline.getByText("执行回执").closest("li")!);
   expect(receipt.getByText("失败")).toBeVisible();
   expect(timeline.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 5].map(at));
-  fireEvent.click(screen.getByRole("button", { name: "更早的活动" }));
+  fireEvent.click(screen.getByRole("button", { name: "更早的成员发言" }));
   expect(await screen.findByText("核对样本文件")).toBeVisible();
   const earlier = within(screen.getByRole("list", { name: "运行时间线" }));
   expect(earlier.getAllByRole("listitem").map(item => item.querySelector("time")?.dateTime)).toEqual([2, 3, 5].map(at));
+});
+
+it("历史发言读取和恢复仅影响发言，固定节点、公开证据和焦点保留", async () => {
+  const detail = { ...run, activity_next_cursor: "last", active_tools_cropped: true, active_tools: [
+    { index: 7, kind: "command", source: "native", name: "bash", summary: "go test", started_at: at(3), state: "succeeded" },
+  ] };
+  const path = runPath + "/turn/activity?before=last&limit=200";
+  let deny!: (reason: unknown) => void;
+  const first = new Promise((_, reject) => { deny = reject; });
+  const routes: Record<string, unknown> = {
+    ["GET " + logs]: page(run), ["GET " + runPath + "/turn"]: detail, ["GET " + path]: first,
+  };
+  const request = api(routes);
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const inspect = await screen.findByRole("button", { name: "运行测试" });
+  fireEvent.click(inspect);
+  fireEvent.click(screen.getByRole("button", { name: "更早的成员发言" }));
+  expect(screen.getByRole("heading", { name: "运行时间线" })).toHaveFocus();
+  expect(screen.getByText("正在读取较早的成员发言…")).toBeVisible();
+  expect(screen.getByText("操作记录仅保留前 1 项。")).toBeVisible();
+  expect(screen.getByText("操作状态截至上次读取。")).toBeVisible();
+  expect(screen.getByText("bash")).toBeVisible();
+  await act(async () => deny({ status: 503, problem: { message: "暂时不可读取" } }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("成员发言读取失败：暂时不可读取");
+  expect(screen.getByText("运行已登记")).toBeVisible();
+  routes["GET " + path] = { messages: [{ id: "old", content: "早期记录", created_at: at(1) }] };
+  fireEvent.click(screen.getByRole("button", { name: "重新读取成员发言" }));
+  expect(await screen.findByText("早期记录")).toBeVisible();
+  expect(inspect).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("bash")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "较新的成员发言" }));
+  expect(screen.queryByText("早期记录")).toBeNull();
+  expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
+  expect(request.mock.calls.filter(([url]) => url === runPath + "/turn")).toHaveLength(1);
+});
+
+it("同日同秒按时区和小数精度排序，换日重示日期，缺时刻不补造", async () => {
+  const early = "2026-12-02T08:00:02.000100+08:00";
+  const late = "2026-12-02T00:00:02.000900Z";
+  const tomorrow = "2026-12-03T00:00:02Z";
+  const detail = { ...run, created_at: late, trigger: { content: "相同文字", created_at: early },
+    messages: [{ id: "created", content: "相同文字", created_at: tomorrow }],
+    public_explanation: "说明没有时间", public_explanation_at: "0001-01-01T00:00:00Z" };
+  const request = api({ ["GET " + logs]: page(run), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  const events = timeline.getAllByRole("listitem");
+  expect(events.map(node => node.querySelector("time")?.dateTime)).toEqual([early, late, tomorrow, undefined]);
+  expect(events[0].querySelector("time")).toHaveTextContent(formatDateTime(early));
+  expect(events[1].querySelector("time")).toHaveTextContent(/^\d\d:\d\d:\d\d$/);
+  expect(events[1].querySelector("button")).toHaveAccessibleName("发生于 " + formatDateTime(late));
+  expect(events[1].querySelector("button")).toHaveAttribute("data-tip", late);
+  expect(events[2].querySelector("time")).toHaveTextContent(formatDateTime(tomorrow));
+  expect(events[3]).toHaveTextContent("未记录时间");
+  expect(timeline.getAllByText("相同文字")).toHaveLength(2);
+});
+
+it("独立成功回执可展开，异常内容仍直接可见", async () => {
+  const detail = { ...run, reply: { content: "原答复", created_at: at(4) },
+    receipt: { state: "succeeded", text: "另有一行\n核验记录", finished_at: at(5) } };
+  const request = api({ ["GET " + logs]: page(run), ["GET " + runPath + "/turn"]: detail });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
+  const timeline = within(await screen.findByRole("list", { name: "运行时间线" }));
+  const control = timeline.getByRole("button", { name: "执行回执" });
+  expect(timeline.getByText("原答复")).toBeVisible();
+  expect(timeline.getByText(/另有一行/)).not.toBeVisible();
+  fireEvent.click(control);
+  expect(timeline.getByText(/另有一行/)).toBeVisible();
+  expect(timeline.getByText(/另有一行/).textContent).toBe(detail.receipt.text);
 });
 
 it("第 201 条成员发言可沿同一运行时间线回看", async () => {
@@ -98,14 +170,14 @@ it("第 201 条成员发言可沿同一运行时间线回看", async () => {
   fireEvent.click(await screen.findByRole("button", { name: /运行中/ }));
   const current = within(await screen.findByRole("list", { name: "运行时间线" }));
   expect(current.getAllByText("成员发言")).toHaveLength(200);
-  const older = screen.getByRole("button", { name: "更早的活动" });
+  const older = screen.getByRole("button", { name: "更早的成员发言" });
   expect(current.getAllByRole("listitem").map(entry => entry.querySelector("p")?.textContent).slice(1))
     .toEqual(messages.slice(0, 200).reverse().map(message => message.content));
   fireEvent.click(older);
   expect(await screen.findByText("本轮记录 1")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "更早的活动" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "更早的成员发言" })).toBeNull();
   expect(within(screen.getByRole("list", { name: "运行时间线" })).getAllByText("成员发言")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("button", { name: "较新的活动" }));
+  fireEvent.click(screen.getByRole("button", { name: "较新的成员发言" }));
   expect(await screen.findByText("本轮记录 201")).toBeVisible();
 });
 

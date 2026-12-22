@@ -17,7 +17,7 @@ func TestMemberAccountSelection(t *testing.T) {
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := platform.New(f.serviceConfig, f.db, accountRunProvider{testProvider: f.p})
+	s, err := platform.New(f.serviceConfig, f.db, accountRunProvider{testProvider: f.p, accountTestCatalog: testBuiltinRegistry(t, nil, t.TempDir())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestMemberAccountSelection(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err = os.WriteFile(filepath.Join(f.serviceConfig.DataDir, "accounts", string(a.ID), "auth.json"), []byte("{}"), 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(f.serviceConfig.DataDir, "accounts", string(a.ID), "auth.json"), []byte(`{"fixture":true}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 		return a

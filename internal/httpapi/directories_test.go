@@ -12,6 +12,11 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
+	"agentworkspace/internal/provider"
+	"agentworkspace/internal/store"
 )
 
 const directoryEndpoint = "/api/v1/fs/directories"
@@ -266,12 +271,25 @@ func TestDirectoryBrowserBoundsResponseAndScan(t *testing.T) {
 	})
 }
 
+type directoryDriver struct{ provider.AgentDriver }
+
+func (directoryDriver) Spec() domain.DriverSpec {
+	return domain.DriverSpec{
+		ID: "fifth", DisplayName: "Fifth", Transport: "fixture",
+		ProtectedHomeEnvVars: []string{"FIFTH_HOME", "FIFTH_CONFIG", "FIFTH_UNUSED"},
+	}
+}
+
+func (directoryDriver) Close() error { return nil }
+
 func TestDirectoryBrowserProtectsConfiguredPrivateRoots(t *testing.T) {
 	base := directoryFixture(t)
 	parent := makeDirectory(t, filepath.Join(base, "parent"))
 	data := makeDirectory(t, filepath.Join(parent, "workspace-data", "private-child"))
 	codex := makeDirectory(t, filepath.Join(parent, "codex-home", "private-child"))
 	pi := makeDirectory(t, filepath.Join(parent, "pi-config", "private-child"))
+	claude := makeDirectory(t, filepath.Join(parent, "claude-config", "private-child"))
+	fifth := makeDirectory(t, filepath.Join(parent, "fifth-home", "private-child"))
 	visible := makeDirectory(t, filepath.Join(parent, "workspace-data-project"))
 	alias := filepath.Join(base, "runtime-alias")
 	if err := os.Symlink(filepath.Dir(data), alias); err != nil {
@@ -279,12 +297,41 @@ func TestDirectoryBrowserProtectsConfiguredPrivateRoots(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", filepath.Dir(codex))
 	t.Setenv("PI_CODING_AGENT_DIR", filepath.Dir(pi))
-	server, err := NewServerWithConfig(Config{Address: DefaultAddress, DataDir: alias, ExecutionNodeID: "fixture-node"}, nil, nil)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Dir(claude))
+	homeAlias := filepath.Join(base, "fifth-alias")
+	if err := os.Symlink(filepath.Dir(fifth), homeAlias); err != nil {
+		t.Fatal(err)
+	}
+	parentAlias := filepath.Join(base, "parent-alias")
+	if err := os.Symlink(parent, parentAlias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FIFTH_HOME", homeAlias)
+	t.Setenv("FIFTH_CONFIG", filepath.Join(parentAlias, "later"))
+	t.Setenv("FIFTH_UNUSED", "")
+	t.Setenv("UNDECLARED_HOME", visible)
+	registry := testBuiltinRegistry(t, nil, filepath.Join(base, "providers"))
+	if err := registry.Register(directoryDriver{}); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(filepath.Join(base, "workspace.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
+	service, err := platform.New(platform.Config{DataDir: alias}, db, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	server, err := NewServerWithConfig(Config{Address: DefaultAddress, DataDir: alias}, service, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := makeDirectory(t, filepath.Join(parent, "later", "private-child"))
 	for _, tc := range []struct{ name, path string }{
 		{"workspace data", data}, {"Pi configuration", pi}, {"Codex configuration", codex},
+		{"Claude configuration", claude}, {"driver home alias", fifth}, {"directory created after startup", later},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if w := callHTTP(t, server, "GET", directoryURL(tc.path), "", nil); w.Code != 403 || strings.Contains(w.Body.String(), "private-child") {

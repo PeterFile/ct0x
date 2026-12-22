@@ -13,12 +13,25 @@ import (
 	"agentworkspace/internal/store"
 )
 
+type catalogSkillDriver struct {
+	fixtureAgentDriver
+	dir string
+}
+
+func (d catalogSkillDriver) Spec() domain.DriverSpec {
+	spec := d.fixtureAgentDriver.Spec()
+	spec.NativeSkillDir = d.dir
+	return spec
+}
+
 func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 	const name = "draft-removal"
 	ctx := context.Background()
 	root := t.TempDir()
 	t.Setenv("HOME", root)
 	dataDir := filepath.Join(root, "data")
+	const nativePath = ".fixture/skills"
+	declaredPath := nativePath
 	open := func() (fixture, func()) {
 		t.Helper()
 		db, err := store.Open(filepath.Join(root, "workspace.db"))
@@ -26,7 +39,11 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := &testProvider{runs: make(chan domain.RunRequest, 1)}
-		s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: dataDir, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, p)
+		registry := newGenericEvidenceRegistry(t)
+		if err := registry.Register(catalogSkillDriver{fixtureAgentDriver{p}, declaredPath}); err != nil {
+			t.Fatal(err)
+		}
+		s, err := platform.New(platform.Config{MessageRouter: testMessageRouter(fixtureDiscussion), DataDir: dataDir, MCPURL: "http://127.0.0.1:7310" + domain.MemberMCPPath}, db, registry)
 		if err != nil {
 			_ = db.Close()
 			t.Fatal(err)
@@ -90,7 +107,7 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	const nativeName = "uninstalled-native"
-	nativeDir := filepath.Join(root, ".codex", "skills")
+	nativeDir := filepath.Join(root, nativePath)
 	nativeTargetPath := filepath.Join(".installed", nativeName)
 	nativeTargetDir := filepath.Join(nativeDir, nativeTargetPath)
 	nativeFile := filepath.Join(nativeTargetDir, "SKILL.md")
@@ -220,6 +237,10 @@ func TestProjectSkillCatalogAfterDraftRemoval(t *testing.T) {
 			t.Errorf("restored native skill did not reactivate its existing snapshot: %+v", restored)
 		}
 	}
+	restart(checkNativeCurrent)
+	declaredPath = ""
+	restart(func(f fixture) { checkNativeMissing(f, "撤销原生技能目录声明后") })
+	declaredPath = nativePath
 	restart(checkNativeCurrent)
 	entryBackup := filepath.Join(root, "saved-native-entry")
 	if err := os.Rename(nativeTargetDir, entryBackup); err != nil {
