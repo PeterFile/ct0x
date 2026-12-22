@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { configurationPath, ProviderConnection, type ConnectionDraft } from "./ProviderConnection";
@@ -431,11 +431,15 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView?.({ block: "center" });
   }, [target]);
-  const [tracing, setTracing] = useState(() => target === "timeline" &&
-    runTrace(run).rows.some(row => row.kind !== "result" && row.at !== undefined));
+  const entry = useRef<HTMLButtonElement>(null);
+  const [requested, setRequested] = useState<boolean>();
+  const direct = requested === undefined && target === "timeline";
   const hasSteps = run.receipt?.tools?.length || run.active_tools?.length || run.receipt?.phases?.length || run.active_phases?.length;
-  const trace = useRead<RunTrace>(context, run.channel_id && (tracing || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
+  const trace = useRead<RunTrace>(context, run.channel_id && (requested || direct || !hasSteps) ? runsPath + "/" + id(run.id) + "/trace" : undefined, true);
   const measurement = measuredRun(run, trace.data);
+  const timed = useMemo(() => direct && runTrace(run, measurement).rows.some(row => row.kind !== "result" && row.at !== undefined),
+    [direct, run, measurement]);
+  const tracing = requested ?? timed;
   const files = useRunFiles(context, run);
   const verified = !run.channel_id || !!measurement;
   const related = !!measurement && hasRelations(trace.data);
@@ -446,8 +450,9 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const accepted = cancellation?.id === execution.id && cancellation.project_id === run.project_id ? cancellation : undefined;
   return <>
     <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
-      {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
-        <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
+      {(local || related || tracing) && <button type="button" className="trace-open" ref={entry}
+        aria-haspopup="dialog" aria-expanded={tracing} onClick={() => setRequested(!tracing)}>
+        <Icon name="runs" size={16} />{tracing ? "收起追踪" : "查看追踪"}
       </button>}
     </RunSummary>
     {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
@@ -463,11 +468,14 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
-    {tracing && (verified ? createPortal(<Suspense fallback={<p role="status">正在读取追踪…</p>}>
-      <TraceDialog run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
-        memberLabel={memberLabel} onClose={() => setTracing(false)} />
-    </Suspense>, document.body) : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
-      <p role="status">正在读取追踪…</p>)}
+    {tracing && (verified ? <Suspense fallback={<p className="trace-loading" role="status">正在读取追踪…</p>}>
+      {createPortal(<TraceDialog run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
+        memberLabel={memberLabel} onClose={() => {
+          setRequested(false);
+          (direct ? timeline : entry).current?.focus({ preventScroll: true });
+        }} />, document.body)}
+    </Suspense> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
+      <p className="trace-loading" role="status">正在读取追踪…</p>)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],

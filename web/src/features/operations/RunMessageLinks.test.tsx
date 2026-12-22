@@ -43,6 +43,32 @@ it("日志仅在点击后核对触发消息和本轮身份，回到发言所在�
   expect(jump).toHaveBeenCalledTimes(1);
 });
 
+it("按实际显示位置分别定位主频道触发和子区回复，不用任务标识代替子区", async () => {
+  const { jump, read } = await open({
+    trigger: { ...trigger, task_id: "task" },
+    reply: { ...reply, task_id: "task", subarea_id: "area" },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "定位触发消息" }));
+  await waitFor(() => expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: trigger.id }));
+  fireEvent.click(screen.getByRole("button", { name: "查看追踪" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "追踪" }));
+  fireEvent.click(dialog.getByRole("button", { name: "定位成员回复" }));
+  expect(jump).toHaveBeenLastCalledWith({ ...scope, subarea_id: "area", message_id: reply.id });
+  expect(jump).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("触发消息与最近发言各自携带核实过的子区", async () => {
+  const { jump } = await open({ trigger: { ...trigger, subarea_id: "first" }, reply: undefined, reply_message_id: undefined,
+    messages: [{ ...reply, subarea_id: "second" }, { ...reply, id: "older" }] },
+    async () => ({ ...graph, runs: [{ ...measurement, reply_message_id: undefined }] }));
+  fireEvent.click(await screen.findByRole("button", { name: "定位最近发言" }));
+  await waitFor(() => expect(jump).toHaveBeenCalledWith({ ...scope, message_id: reply.id, subarea_id: "second" }));
+  fireEvent.click(screen.getByRole("button", { name: "定位触发消息" }));
+  await waitFor(() => expect(jump).toHaveBeenLastCalledWith({ ...scope, message_id: trigger.id, subarea_id: "first" }));
+  expect(jump).toHaveBeenCalledTimes(2);
+});
+
 it("追踪内复用公开记录，优先定位已发送答复而非工具发言或回执", async () => {
   const { jump, read } = await open({ messages: [{ ...reply, id: "tool" }] });
   fireEvent.click(await screen.findByRole("button", { name: "查看追踪" }));
@@ -80,6 +106,37 @@ it.each([
   const { jump } = await open({}, async () => ({ ...graph, ...mismatch }));
   fireEvent.click(await screen.findByRole("button", { name: "定位成员回复" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("无法定位");
+  expect(jump).not.toHaveBeenCalled();
+});
+
+it("收起追踪中止本次查看，拒绝或迟到时不打开，复查成功后回到原按钮", async () => {
+  let finish!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const { jump, read } = await open({}, vi.fn().mockReturnValueOnce(pending)
+    .mockRejectedValueOnce({ status: 403 }).mockResolvedValueOnce(graph));
+  const openTrace = await screen.findByRole("button", { name: "查看追踪" });
+  fireEvent.click(openTrace);
+  expect(openTrace).toHaveAccessibleName("收起追踪");
+  expect(screen.getByText("正在读取追踪…")).toHaveAttribute("role", "status");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(openTrace);
+  await act(async () => finish(graph));
+  expect(openTrace).toHaveAccessibleName("查看追踪");
+  expect(screen.queryByText("正在读取追踪…")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(openTrace);
+  expect(await screen.findByRole("alert")).toHaveTextContent("本轮追踪不可用，无法核对来源或查看权限。");
+  expect(screen.getByRole("list", { name: "运行时间线" })).toBeVisible();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(openTrace).toHaveAccessibleName("收起追踪");
+  fireEvent.click(openTrace);
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(openTrace);
+  const dialog = await screen.findByRole("dialog", { name: "追踪" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  expect(openTrace).toHaveFocus();
+  expect(openTrace).toHaveAttribute("aria-expanded", "false");
+  expect(read).toHaveBeenCalledTimes(3);
   expect(jump).not.toHaveBeenCalled();
 });
 
