@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
 import { PiConnection, piPath, type PiDraft } from "./PiConnection";
 import { RunSummary } from "./RunSummary";
+import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
 import type { StatusTone } from "../../ui/format";
@@ -329,6 +330,7 @@ const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ 
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
   const [receipts, setReceipts] = useState(() => new Map<string, ReconcileResult>());
+  const [cancellations, setCancellations] = useState(() => new Map<string, Attempt>());
   const [selected, setSelected] = useState<{ id: string; log?: SessionLog; focus?: PanelContext["focusedRun"] } | undefined>(
     initial?.id ? { id: initial.id, focus: initial } : undefined,
   );
@@ -349,6 +351,7 @@ export function Runs({ context, write }: ViewProps) {
   const listed = selected?.log && (page?.items.find(item => item.id === selected.id || (item.first_run_id && item.first_run_id === selected.log?.first_run_id)) ?? selected.log);
   const run = detail.data;
   const settled = selected && receipts.get(selected.id);
+  const cancellation = selected && cancellations.get(selected.id);
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
@@ -392,14 +395,18 @@ export function Runs({ context, write }: ViewProps) {
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
     {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
+    {cancellation && !settled && (!run || mismatch) && <CancelReceipt receipt={cancellation} identify />}
     <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
+        cancellation={cancellation}
+        onCancel={result => setCancellations(previous => new Map(previous).set(run.id, result))}
         onSettled={receipt => setReceipts(previous => new Map(previous).set(run.id, receipt))} />}</Data>
   </RecordView>;
 }
 
-function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onSettled }: {
+function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onSettled, cancellation, onCancel }: {
+  cancellation?: Attempt; onCancel: (result: Attempt) => void;
   settled?: ReconcileResult; onSettled: (result: ReconcileResult) => void;
   run: AgentRun; context: PanelContext; write: Write; memberLabel?: string; focusedRun?: PanelContext["focusedRun"];
 }) {
@@ -422,13 +429,26 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const verified = !run.channel_id || !!measurement;
   const related = !!measurement && hasRelations(trace.data);
   const local = !!hasSteps || !!measurement?.usage_calls?.length;
-  const cancelPath = projectPath(run) + "/attempts/" + id(run.attempt?.id ?? run.id) + "/cancel";
+  const execution = run.attempt ?? run;
+  const needsAction = reconcilable(run.state) || run.state === "running" || run.state === "starting";
+  const inconsistent = !matchesExecution(run) || (reconcilable(run.state) && run.state !== execution.state);
+  const accepted = cancellation?.id === execution.id && cancellation.project_id === run.project_id ? cancellation : undefined;
   return <>
-    <RunSummary run={run} memberLabel={memberLabel}>
+    <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
       {(local || related || tracing) && <button type="button" className="trace-open" onClick={() => setTracing(!tracing)}>
         <Icon name="runs" size={16} />{tracing && !verified ? "收起追踪" : "查看追踪"}
       </button>}
     </RunSummary>
+    {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
+      <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</span> :
+      <>
+        {(needsAction || write.path?.endsWith("/cancel")) &&
+          <RunCancel key={execution.id} run={run} write={write} memberLabel={memberLabel} feedbackSlot={context.feedbackSlot}
+            receipt={accepted} onCancel={onCancel} />}
+        {reconcilable(run.state) && <ReconcileControls key={execution.id} onSettled={onSettled}
+          attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
+          focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
+      </>}
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
@@ -441,15 +461,6 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
     ]} />
-    {(run.state === "running" || run.state === "starting") && <details><summary className="danger">取消运行</summary>
-      <Form onSubmit={() => write.send<Attempt>(cancelPath, "POST", null, "取消请求已提交，等待执行终态回执。")}>
-        <Submit label="确认请求取消" busy={write.busy} tone="danger-solid" />
-      </Form>
-    </details>}
-    {settled ? <ReconcileReceipt receipt={settled} /> : reconcilable(run.state) &&
-      <ReconcileControls key={run.attempt?.id ?? run.id} onSettled={onSettled}
-        attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
-        focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
     <h4 ref={timeline} tabIndex={-1}>运行时间线</h4>
     {!!run.active_tools?.length && <p>操作状态截至最近一次读取运行详情时。</p>}
     {run.receipt?.tools_cropped && <p>操作较多，仅保留前 {run.receipt.tools?.length} 项记录。</p>}
@@ -632,7 +643,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
 
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <p>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</p>;
+    return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</span>;
   }
 
   return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
