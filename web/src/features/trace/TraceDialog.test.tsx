@@ -17,6 +17,11 @@ async function open(detail: object) {
   return within(await screen.findByRole("region", { name: "运行详情" }));
 }
 
+async function showTrace(detail: ReturnType<typeof within>) {
+  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await act(() => vi.dynamicImportSettled());
+}
+
 const receipt = {
   state: "succeeded", text: "答复未用作步骤", finished_at: at(10),
   phases: [
@@ -41,7 +46,7 @@ it("只按实际回执定位步骤、搜索和查看详情，保留并行和缺�
     ] },
     public_explanation: "计划查询所有余额",
   });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
   const trace = within(dialog);
   expect(dialog).not.toHaveTextContent(/未公开|private-id|secret|计划查询|答复未用作步骤|commandExecution/);
@@ -88,7 +93,7 @@ it("首条公开记录前单列耗时，分段只看接收回执，不计入步�
     finished_at: at(10), phases: [receipt.phases[1]],
     tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
   } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getByText("实际步骤 · 2")).toBeVisible();
   const lead = trace.getByRole("button", { name: /首条记录前/ });
@@ -109,7 +114,7 @@ it("准备占满首段时只写一次总时长，展开仍能核对零秒和首�
   const detail = await open({ accepted_at: at(7), receipt: {
     finished_at: at(10), tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
   } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const lead = trace.getByRole("button", { name: /首条记录前.*全部用于准备/ });
   expect(lead.textContent?.match(/7 秒/g)).toHaveLength(1);
@@ -128,7 +133,7 @@ it("首段接收只差一毫秒仍按部分准备展示", async () => {
   const detail = await open({ accepted_at: new Date(Date.parse(at(7)) - 1).toISOString(), receipt: {
     finished_at: at(10), tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
   } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const lead = trace.getByRole("button", { name: /首条记录前/ });
   expect(lead).not.toHaveTextContent("全部用于准备");
@@ -142,7 +147,7 @@ it("零值时间不占用时间范围，不能以空时间推出准备耗时", a
   const detail = await open({ created_at: empty, receipt: {
     finished_at: empty, tools: [{ index: 1, kind: "read", state: "succeeded", started_at: at(7), finished_at: at(9) }],
   } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.queryByText("首条记录前")).toBeNull();
   expect(trace.getByText("按已记录的时间范围")).toBeVisible();
@@ -151,13 +156,13 @@ it("零值时间不占用时间范围，不能以空时间推出准备耗时", a
 
 it("首条记录与运行同时开始时不添加耗时条", async () => {
   const detail = await open({ receipt });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   expect(within(await screen.findByRole("dialog")).queryByText("首条记录前")).toBeNull();
 });
 
 it("按观测时间回放，支持暂停、拖动、重播和调速", async () => {
   const detail = await open({ receipt });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const slider = trace.getByRole("slider", { name: "回放位置" });
   const rows = screen.getByRole("dialog").querySelector<HTMLOListElement>(".trace-rows")!;
@@ -220,7 +225,7 @@ it("不从阶段、更新时间或不可信回执推算调用次数、时长和�
     active_phases: [{ phase: "thinking", started_at: at(2), sequence: 2 }],
     active_tools: [{ index: 1, kind: "read", state: "running", started_at: "invalid" }],
   });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   for (const label of ["模型调用", "费用", "Token", "本轮耗时"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
   expect(trace.getByText("工具调用").nextElementSibling).toHaveTextContent("≥ 1");
@@ -243,7 +248,7 @@ it("按顺序定位多处错误，不用无效的时间或用量证明完成", a
     ],
     accounting: { cost: { amount: "-1", currency: "USD", basis: "cli_estimate" }, cache_write_tokens: 900 },
   } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   fireEvent.click(trace.getByRole("button", { name: "用量构成" }));
   for (const label of ["本轮耗时", "费用", "缓存写入", "模型调用"]) expect(trace.getByText(label).nextElementSibling).toHaveTextContent("未知");
@@ -267,7 +272,7 @@ it("连续命令在一行保留各自时间，搜索和定位直达原操作", a
     { ...command, index: 5, summary: "rg", finished_at: at(9) },
     { ...command, index: 6, uncertain: true, started_at: at(9), finished_at: at(10) },
   ] } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   const group = trace.getByRole("button", { name: /运行命令.*bash.*2 次/ });
   expect(group).toHaveAttribute("aria-expanded", "false");
@@ -299,7 +304,7 @@ it("相邻文件和同一平台操作分组，保留每个文件名和独立发�
     { ...tool, index: 4, started_at: at(5), finished_at: at(6) },
     { ...tool, index: 5, operation: "send_message", started_at: at(6), finished_at: at(7) },
   ] } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getByRole("button", { name: /读取文件.*2 次/ })).toBeVisible();
   expect(trace.getByRole("button", { name: /检索与回读历史.*2 次/ })).toBeVisible();
@@ -317,7 +322,7 @@ it("按公开摘要区分同一 shell 的不同命令，只归纳完整且单一
     { phase: "working", sequence: 1, started_at: at(0), finished_at: at(2) },
     { phase: "working", sequence: 4, started_at: at(2), finished_at: at(10) },
   ] } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.queryByText(/执行工作/)).toBeNull();
   expect(trace.getByRole("button", { name: /^查看目录.*ls.*2 次/ })).toBeVisible();
@@ -345,7 +350,7 @@ it("归并时只略过有对应工具的工作和排队，保留独立等待、�
     { ...read, index: 3, summary: "todo.md", state: "failed", pending_at: at(6), finished_at: at(7) },
     { ...read, index: 4, summary: "spec.md", state: "pending", pending_at: at(8) },
   ] } });
-  fireEvent.click(await detail.findByRole("button", { name: "查看追踪" }));
+  await showTrace(detail);
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getByRole("button", { name: /执行工作/ })).toHaveTextContent("1 秒");
   expect(trace.getByRole("button", { name: /读取文件.*go.mod、package.json.*2 次/ })).toBeVisible();

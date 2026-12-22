@@ -12,7 +12,7 @@ func startDarwinAdapterProxy(ctx context.Context, cfg adapterProxyConfig) (*adap
 	if err != nil {
 		return nil, "", err
 	}
-	proxy, err := newAdapterProxyOnListener(context.WithoutCancel(ctx), listener, cfg)
+	proxy, err := newAdapterProxyOnListener(ctx, listener, cfg)
 	if err != nil {
 		return nil, "", err
 	}

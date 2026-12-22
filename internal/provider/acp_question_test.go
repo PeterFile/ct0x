@@ -348,7 +348,7 @@ func TestACPFormConsecutive(t *testing.T) {
 func TestACPQuestionPermissionConfig(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		var config struct{ Permission map[string]string }
-		if json.Unmarshal(openCodeModelConfig("test", 1234, enabled), &config) != nil {
+		if json.Unmarshal(openCodeModelConfig("test", 1234, openCodeTools{questions: enabled}), &config) != nil {
 			t.Fatal("无法读取隔离策略")
 		}
 		count := 2

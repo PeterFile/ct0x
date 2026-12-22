@@ -139,6 +139,12 @@ jobs:
             TestNativeModelEgressRejectsNonPublicResolution TestNativeModelEgressRejectsUnknownAuthorities \
             TestNativeModelEgressTunnelsTLSAndClosesActiveConnection TestNativeWorkerInspectionWithoutLauncher \
             TestPiNativeInstalledLinuxMachineRouteAndSummary \
+            TestProductionAdapterAccountSessions/direct=true/HOME TestProductionAdapterAccountSessions/direct=false/HOME \
+            TestProductionAdapterAccountSessions/direct=true/AW_ACCOUNT_DIR TestProductionAdapterAccountSessions/direct=false/AW_ACCOUNT_DIR \
+            TestProductionAdapterUnblockedRuntimeBindingAndPolicy TestProductionACPContinuesAndCompactsExistingSession \
+            TestNonInteractiveResumesAndCompacts TestNonInteractiveMemberMCP TestNonInteractiveResumeCancellation \
+            TestDirectTerminalDriver TestPTYAgentCapabilities/direct=true TestPTYAgentCapabilities/direct=false \
+            TestOpenCodeDirectLaunch TestAdapterProxyRevokedWithExecution TestAdapterCapabilityRegistration TestProductionAdapterRejectsInvalidCapabilities \
             TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
             TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
@@ -146,7 +152,8 @@ jobs:
             TestNativeExecutionScopeRejectsStaleAuthorization TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree \
             TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
-            TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup
+            TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
+            TestFifthDriverEndToEnd
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
             TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
             TestNativeInventoryRejectsReplacedRootsAndLimits

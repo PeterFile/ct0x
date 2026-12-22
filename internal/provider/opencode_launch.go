@@ -7,39 +7,43 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/localsandbox"
+	"agentworkspace/internal/proc"
 )
 
 const openCodeRelayPort = 31843
 const openCodeModelSocket = "model.sock"
 
 type openCodeLaunch struct {
-	command   *exec.Cmd
-	work      string
-	root      string
-	dir       string
-	fence     *localsandbox.Attestation
-	broker    func()
-	marker    string
-	delivered atomic.Bool
+	command       *exec.Cmd
+	work          string
+	root          string
+	dir           string
+	fence         *localsandbox.Attestation
+	broker        func()
+	marker        string
+	delivered     atomic.Bool
+	configuredMCP bool
 }
 
-func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, questions bool) (*openCodeLaunch, error) {
+func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, req domain.RunRequest) (*openCodeLaunch, domain.RunRequest, error) {
 	p := d.production
 	if err := os.MkdirAll(p.root, 0700); err != nil {
-		return nil, err
+		return nil, req, err
 	}
 	dir, err := os.MkdirTemp(p.root, "opencode-")
 	if err != nil {
-		return nil, err
+		return nil, req, err
 	}
 	launch := &openCodeLaunch{dir: dir, root: p.root}
 	ready := false
@@ -51,80 +55,175 @@ func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, questions bool
 	}()
 	dir, err = filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, err
+		return nil, req, err
 	}
 	launch.dir = dir
 	profile := filepath.Join(dir, "profile")
 	work := filepath.Join(dir, "work")
 	for _, path := range []string{profile, work} {
 		if err := os.Mkdir(path, 0700); err != nil {
-			return nil, err
+			return nil, req, err
+		}
+	}
+	launch.work, err = d.launchDirectory(req, work)
+	if err != nil {
+		return nil, req, err
+	}
+	req.CWD = launch.work
+	caps := d.Capabilities
+	data := profile
+	roots := []string{launch.work}
+	if req.AccountHome != "" {
+		roots = append(roots, req.AccountHome)
+	}
+	if caps.Resume || caps.Compact {
+		data, err = adapterSessionDirectory(filepath.Dir(dir), d.ID, req)
+		if err != nil {
+			return nil, req, err
+		}
+		roots = append(roots, data)
+	}
+	binary := d.Path
+	direct := d.direct()
+	if !direct {
+		binary = filepath.Join(dir, "opencode")
+		if err := p.stageExecutable(ctx, d.Path, binary); err != nil {
+			return nil, req, err
+		}
+	}
+	tools := openCodeTools{questions: req.OpenQuestion != nil, workspace: caps.Workspace}
+	tools.member, tools.network = d.relay(req)
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return nil, req, err
+	}
+	token := hex.EncodeToString(secret[:])
+	port, err := launch.startModel(ctx, d, token, tools, req)
+	if err != nil {
+		return nil, req, err
+	}
+	localURL := "http://127.0.0.1:" + strconv.Itoa(int(port))
+	if tools.member {
+		if !direct {
+			req.MCPURL = localURL + domain.MemberMCPPath
+		}
+		if supported(d.Version, [3]int{2, 5, 1}) {
+			tools.configuredMCP, err = acpLoopbackMCP(req)
+			if err != nil {
+				return nil, req, err
+			}
+			launch.configuredMCP = true
 		}
 	}
 	config := filepath.Join(profile, "opencode.json")
-	if err := os.WriteFile(config, openCodeModelConfig(p.openCode.id, openCodeRelayPort, questions), 0400); err != nil {
-		return nil, err
+	if err := os.WriteFile(config, openCodeModelConfig(p.openCode.id, port, tools), 0400); err != nil {
+		return nil, req, err
 	}
-	binary := filepath.Join(dir, "opencode")
-	if err := p.stageExecutable(ctx, d.Path, binary); err != nil {
-		return nil, err
+	args := append([]string{"acp"}, d.Args...)
+	var env []string
+	if direct {
+		env = append(env, "PATH="+proc.UserPath(), "TMPDIR="+profile)
 	}
-	socket := filepath.Join(dir, openCodeModelSocket)
-	listener, err := listenOpenCodeModelSocket(dir)
+	for _, entry := range d.Env {
+		key, _, _ := strings.Cut(entry, "=")
+		switch key {
+		case "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_PERMISSION", "OPENCODE_DB":
+			continue
+		}
+		env = append(env, entry)
+	}
+	env = append(env, "HOME="+profile, "XDG_CONFIG_HOME="+profile, "XDG_CACHE_HOME="+profile, "XDG_DATA_HOME="+data, "XDG_STATE_HOME="+profile)
+	env = append(env, d.accountEnvironment(req)...)
+	if data != profile {
+		env = append(env, "AW_SESSION_DIR="+data)
+		if req.AccountHome != "" && d.AccountSpec != nil && d.AccountSpec.HomeEnvVar == "XDG_DATA_HOME" {
+			env = append(env, "OPENCODE_DB="+filepath.Join(data, "opencode.db"))
+		}
+	}
+	env = append(env, "OPENCODE_CONFIG="+config, "AW_OPENCODE_RUN_CAPABILITY="+token,
+		"NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1",
+		"OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true",
+		"DO_NOT_TRACK=1", "CI=true")
+	if direct {
+		launch.command = exec.Command(binary, args...)
+		launch.command.Dir, launch.command.Env = launch.work, env
+		ready = true
+		return launch, req, nil
+	}
+	if tools.network {
+		env = append(env, "HTTP_PROXY="+localURL, "HTTPS_PROXY="+localURL, "http_proxy="+localURL, "https_proxy="+localURL)
+	}
+	contents, err := json.Marshal(env)
+	if err != nil {
+		return nil, req, err
+	}
+	envFile := filepath.Join(profile, "relay-env.json")
+	if err := os.WriteFile(envFile, contents, 0400); err != nil {
+		return nil, req, err
+	}
+	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, args, localsandbox.Spec{
+		WorkingDir: launch.work, PrivateDir: profile, WritableRoots: roots,
+	}, localsandbox.PrivateLoopback{Socket: filepath.Join(dir, openCodeModelSocket), Port: port, EnvFile: envFile, Tunnel: tools.network || tools.member})
+	if err != nil {
+		return nil, req, err
+	}
+	launch.fence, err = localsandbox.Attach(launch.command)
+	if err != nil {
+		return nil, req, err
+	}
+	ready = true
+	return launch, req, nil
+}
+
+func (l *openCodeLaunch) startModel(ctx context.Context, d *adapterDriver, token string, tools openCodeTools, req domain.RunRequest) (uint16, error) {
+	direct := d.direct()
+	var listener net.Listener
+	var err error
+	port := uint16(openCodeRelayPort)
+	if direct {
+		listener, err = net.Listen("tcp4", "127.0.0.1:0")
+		if err == nil {
+			port = uint16(listener.Addr().(*net.TCPAddr).Port)
+		}
+	} else {
+		listener, err = listenOpenCodeModelSocket(l.dir)
+		if err == nil {
+			if err = os.Chmod(filepath.Join(l.dir, openCodeModelSocket), 0600); err != nil {
+				_ = listener.Close()
+			}
+		}
+	}
 	if err != nil {
 		problem := domain.Problem{Code: domain.Unavailable, Message: "无法创建 OpenCode 私有模型通道"}
-		return nil, errors.Join(problem, err)
+		return 0, errors.Join(problem, err)
 	}
-	defer func() {
-		if !ready {
-			_ = listener.Close()
+	server, transport := d.production.openCode.broker(token, &l.delivered, req.ClaimToken, req.MCPToken)
+	if !direct && (tools.member || tools.network) {
+		cfg := adapterProxyConfig{modelHandler: server.Handler, allowPublicEgress: tools.network}
+		if tools.member {
+			cfg.mcpURL, cfg.mcpToken = req.MCPURL, req.MCPToken
 		}
-	}()
-	if err := os.Chmod(socket, 0600); err != nil {
-		return nil, err
+		proxy, err := newAdapterProxyOnListener(ctx, listener, cfg)
+		if err != nil {
+			return 0, err
+		}
+		l.broker = func() {
+			_ = proxy.Close()
+			transport.CloseIdleConnections()
+		}
+		return port, nil
 	}
-	var secret [32]byte
-	if _, err := rand.Read(secret[:]); err != nil {
-		return nil, err
-	}
-	token := hex.EncodeToString(secret[:])
-	server, transport := p.openCode.broker(token, &launch.delivered)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = server.Serve(listener)
 	}()
-	launch.broker = func() {
+	l.broker = func() {
 		_ = server.Close()
 		transport.CloseIdleConnections()
 		<-done
 	}
-	env, err := json.Marshal([]string{
-		"XDG_CONFIG_HOME=" + profile, "XDG_CACHE_HOME=" + profile, "XDG_DATA_HOME=" + profile, "XDG_STATE_HOME=" + profile,
-		"OPENCODE_CONFIG=" + config, "AW_OPENCODE_RUN_CAPABILITY=" + token,
-		"OPENCODE_DISABLE_AUTOUPDATE=true", "OPENCODE_DISABLE_MODELS_FETCH=true", "OPENCODE_DISABLE_DEFAULT_PLUGINS=true",
-		"DO_NOT_TRACK=1", "CI=true",
-	})
-	if err != nil {
-		return nil, err
-	}
-	envFile := filepath.Join(profile, "relay-env.json")
-	if err := os.WriteFile(envFile, env, 0400); err != nil {
-		return nil, err
-	}
-	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, []string{"acp"}, localsandbox.Spec{
-		WorkingDir: work, PrivateDir: profile, WritableRoots: []string{work},
-	}, localsandbox.PrivateLoopback{Socket: socket, Port: openCodeRelayPort, EnvFile: envFile})
-	if err != nil {
-		return nil, err
-	}
-	launch.fence, err = localsandbox.Attach(launch.command)
-	if err != nil {
-		return nil, err
-	}
-	launch.work = work
-	ready = true
-	return launch, nil
+	return port, nil
 }
 
 func (l *openCodeLaunch) stage(process domain.ProcessIdentity) error {
