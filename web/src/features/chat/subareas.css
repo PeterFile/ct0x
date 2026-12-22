@@ -395,7 +395,7 @@
   .subarea-dialog .subarea-questions { padding-inline: 2px; }
 }
 @media (pointer: coarse) {
-  .subarea-dialog .subarea-row button, .message-subarea .subarea-row button { min-height: 36px; }
+  .subarea-dialog .subarea-row button, .message-subarea .subarea-row button { min-height: 44px; }
 }
 @media (max-width: 390px) {
   .subarea-name { flex-wrap: wrap; }
