@@ -48,7 +48,7 @@ func (p *codexDriver) messageRouteHost(ctx context.Context) (routeHost, error) {
 	if choice.Path != "" {
 		binding, _ = p.observedExecutable()
 		if binding == nil || binding.selection.Path != path || binding.contentSHA256 != choice.ContentSHA256 ||
-			binding.version() != choice.Version {
+			binding.version != choice.Version {
 			return routeHost{}, domain.Unavailable
 		}
 	}
