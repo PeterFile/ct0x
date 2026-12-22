@@ -142,6 +142,10 @@ var _ domain.NativeExecutionProvider = (*Registry)(nil)
 
 var errAdapterCancelRequested = errors.New("已请求取消提供方执行")
 
+func ValidID(id string) bool {
+	return nativeID.MatchString(id)
+}
+
 func NewRegistry(base domain.Provider, selected ...AdapterDescriptor) (*Registry, error) {
 	return newRegistry(base, false, selected...)
 }
@@ -157,7 +161,7 @@ func newRegistry(base domain.Provider, terminal bool, selected ...AdapterDescrip
 	}
 	r := &Registry{base: base, selection: selection, selected: make(map[string]registeredAdapter, len(selected)), active: make(map[domain.ProcessIdentity]*adapterExecution)}
 	for _, d := range selected {
-		if !nativeID.MatchString(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
+		if !ValidID(d.ID) || !filepath.IsAbs(d.Path) || d.Timeout <= 0 {
 			return nil, domain.Invalid
 		}
 		_, exists := r.selected[d.ID]

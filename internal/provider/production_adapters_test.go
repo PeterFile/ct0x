@@ -79,7 +79,7 @@ func TestProductionOfflineAdapters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			base := struct{ domain.Provider }{New("", "", dir)}
+			base := struct{ domain.Provider }{New(nil, dir)}
 			registry, err := NewProductionRegistry(base, dir, string(config))
 			if err != nil {
 				t.Fatal(err)
@@ -126,7 +126,7 @@ func TestProductionOfflineAdapters(t *testing.T) {
 
 func TestProductionAdapterConfigIsClosed(t *testing.T) {
 	dir := t.TempDir()
-	base := struct{ domain.Provider }{New("", "", dir)}
+	base := struct{ domain.Provider }{New(nil, dir)}
 	sha := strings.Repeat("1", 64)
 	good := fmt.Sprintf(`{"id":"local-test","path":"/missing-program","transport":"acp","version":"1.0.0","sha256":"%s"}`, sha)
 	for _, raw := range []string{
@@ -168,13 +168,14 @@ func TestProductionAdapterDigestRejectsChangedExecutable(t *testing.T) {
 	makeRegistry := func(sha [32]byte) *Registry {
 		t.Helper()
 		raw, err := json.Marshal([]map[string]any{{
-			"id": "pinned-offline", "path": source, "transport": "acp", "version": "1.0.0",
+			"id": "pinned-offline", "path": filepath.Join(dir, "missing"), "transport": "acp", "version": "1.0.0",
 			"sha256": hex.EncodeToString(sha[:]),
 		}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := NewProductionRegistry(struct{ domain.Provider }{New("", "", dir)}, dir, string(raw))
+		base := New(map[string]string{"pinned-offline": source}, dir)
+		r, err := NewProductionRegistry(base, dir, string(raw))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -373,7 +374,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := NewProductionRegistry(struct{ domain.Provider }{New("", "", dir)}, dir, string(cfg))
+	registry, err := NewProductionRegistry(struct{ domain.Provider }{New(nil, dir)}, dir, string(cfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -414,7 +415,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policyReg, err := NewProductionRegistry(struct{ domain.Provider }{New("", "", policyDir)}, policyDir, string(policyCfg))
+	policyReg, err := NewProductionRegistry(struct{ domain.Provider }{New(nil, policyDir)}, policyDir, string(policyCfg))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -465,7 +466,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 
 func TestProductionRegistryPreservesNativeExecution(t *testing.T) {
 	dir := t.TempDir()
-	base := &fixtureRegistryNativeBase{Provider: New("", "", dir)}
+	base := &fixtureRegistryNativeBase{Provider: New(nil, dir)}
 	raw := fmt.Sprintf(`[{"id":"offline","path":"/missing-offline-adapter","transport":"acp","version":"1","sha256":%q}]`, strings.Repeat("1", 64))
 	r, err := NewProductionRegistry(base, dir, raw)
 	if err != nil {

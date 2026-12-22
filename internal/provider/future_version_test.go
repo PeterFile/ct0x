@@ -161,9 +161,10 @@ func TestFutureVersionsAndCustomProvidersDoNotPinCodex(t *testing.T) {
 	t.Setenv("CODEX_HOME", codexHost)
 	t.Setenv("PI_CODING_AGENT_DIR", piHost)
 
-	codexPath := futurePackageFixture(t, "codex", futureVersion)
-	piPath := futurePackageFixture(t, "pi", futureVersion)
-	p := New(piPath, codexPath, t.TempDir())
+	p := New(map[string]string{
+		"codex": futurePackageFixture(t, "codex", futureVersion),
+		"pi":    futurePackageFixture(t, "pi", futureVersion),
+	}, t.TempDir())
 	t.Cleanup(func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)

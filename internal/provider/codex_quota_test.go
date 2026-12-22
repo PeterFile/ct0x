@@ -46,7 +46,7 @@ func setupCodexQuota(t *testing.T) (*Provider, string) {
 	t.Setenv("OPENAI_API_KEY", "host")
 	t.Setenv("CODEX_API_KEY", "host")
 	path := packageFixture(t, "codex", codexQuotaFixture)
-	p := New("", path, t.TempDir())
+	p := New(map[string]string{"codex": path}, t.TempDir())
 	t.Cleanup(func() { _ = p.Close() })
 	status, err := p.ProbeProvider(t.Context(), "codex")
 	if err != nil || !status.Selection().Bound() {
@@ -135,7 +135,7 @@ func TestCodexQuotaInstalledLoggedOut(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(routeControlConfig), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p := New("", path, t.TempDir())
+	p := New(map[string]string{"codex": path}, t.TempDir())
 	defer p.Close()
 	if status, err := p.ProbeProvider(t.Context(), "codex"); err != nil || !status.Selection().Bound() {
 		t.Fatalf("probe: %+v %v", status, err)

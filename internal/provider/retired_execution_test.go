@@ -9,7 +9,7 @@ import (
 
 func TestRetiredNativeExecutionRejectsVerifierAddress(t *testing.T) {
 	dir := t.TempDir()
-	p := New("/missing/pi", "/missing/codex", dir)
+	p := New(map[string]string{"pi": "/missing/pi", "codex": "/missing/codex"}, dir)
 	for _, id := range []string{"codex", "pi"} {
 		req := domain.RunRequest{ProviderID: id, CWD: dir, SessionID: "fixture", MCPURL: "http://127.0.0.1:7310" + retiredMCPPath,
 			MCPToken: "fixture", NativeScope: &domain.NativeExecutionScope{WorkingDir: dir, Roots: []domain.NativeExecutionRoot{{Path: dir}}}}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if !filepath.IsAbs(cfg.dataDir) || filepath.Base(cfg.dataDir) != "agent-workspace" {
 		t.Fatalf("unexpected default dataDir %q", cfg.dataDir)
 	}
-	if cfg.webDir != "" || cfg.devOrigin != "" || cfg.piPath != "" || cfg.codexPath != "" {
+	if cfg.webDir != "" || cfg.devOrigin != "" || len(cfg.providerPaths) != 0 {
 		t.Fatalf("unexpected non-empty optional defaults: %+v", cfg)
 	}
 }
@@ -42,7 +43,7 @@ func TestParseConfigValidOverridesAndHelp(t *testing.T) {
 		t.Fatalf("expected ErrHelp, got %v", err)
 	}
 	help := helpOut.String()
-	for _, required := range []string{"--listen", "--data-dir", "--web-dir", "--dev-origin", "--max-active", "--sqlite-sync", "--pi-path", "--codex-path"} {
+	for _, required := range []string{"--listen", "--data-dir", "--web-dir", "--dev-origin", "--max-active", "--sqlite-sync", "--provider-path <id>=<path>"} {
 		if !strings.Contains(help, required) {
 			t.Fatalf("help missing %s: %s", required, help)
 		}
@@ -56,14 +57,18 @@ func TestParseConfigValidOverridesAndHelp(t *testing.T) {
 		"--dev-origin", "http://localhost:5173",
 		"--max-active", "8",
 		"--sqlite-sync", "normal",
-		"--pi-path", filepath.Join(tmp, "pi"),
-		"--codex-path", filepath.Join(tmp, "codex"),
+		"--provider-path", "pi=" + filepath.Join(tmp, "pi"),
+		"--provider-path=codex=" + filepath.Join(tmp, "codex"),
+		"--provider-path", "custom-agent=" + filepath.Join(tmp, "CLI v=2"),
 	}, &bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("valid overrides failed: %v", err)
 	}
 	if cfg.listen != "127.0.0.1:0" || cfg.maxActive != 8 || cfg.sqliteSync != store.SyncNormal {
 		t.Fatalf("unexpected parsed config: %+v", cfg)
+	}
+	if !maps.Equal(cfg.providerPaths, map[string]string{"pi": filepath.Join(tmp, "pi"), "codex": filepath.Join(tmp, "codex"), "custom-agent": filepath.Join(tmp, "CLI v=2")}) {
+		t.Fatalf("unexpected provider paths: %v", cfg.providerPaths)
 	}
 }
 
@@ -107,8 +112,15 @@ func TestParseConfigRejectsRemovedFlagsAndInvalidInputs(t *testing.T) {
 		{"dev-origin path", []string{"--dev-origin", "http://127.0.0.1:5173/path"}},
 		{"dev-origin non-loopback", []string{"--dev-origin", "http://10.0.0.1:5173"}},
 		{"dev-origin zero port", []string{"--dev-origin", "http://localhost:0"}},
-		{"relative pi-path", []string{"--pi-path", "pi"}},
-		{"duplicate codex-path", []string{"--codex-path", filepath.Join(abs, "a"), "--codex-path", filepath.Join(abs, "b")}},
+		{"removed pi-path", []string{"--pi-path", filepath.Join(abs, "pi")}},
+		{"removed codex-path", []string{"--codex-path", filepath.Join(abs, "codex")}},
+		{"missing assignment", []string{"--provider-path", abs}},
+		{"missing provider", []string{"--provider-path", "=" + abs}},
+		{"invalid provider", []string{"--provider-path", "bad/id=" + abs}},
+		{"missing executable", []string{"--provider-path", "agent="}},
+		{"relative executable", []string{"--provider-path", "agent=bin/agent"}},
+		{"control character", []string{"--provider-path", "agent=" + abs + "\x00"}},
+		{"duplicate provider", []string{"--provider-path", "agent=" + filepath.Join(abs, "a"), "--provider-path", "agent=" + filepath.Join(abs, "b")}},
 		{"blank data-dir", []string{"--data-dir", "   "}},
 	}
 

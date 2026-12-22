@@ -42,9 +42,9 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 			} else if err := os.Symlink(installed, alias); err != nil {
 				t.Fatal(err)
 			}
-			p := New("", filepath.Join(root, "missing-codex"), t.TempDir())
+			p := New(map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 			if id == "codex" {
-				p = New(filepath.Join(root, "missing-pi"), "", t.TempDir())
+				p = New(map[string]string{"pi": filepath.Join(root, "missing-pi")}, t.TempDir())
 			}
 			ctx := context.Background()
 			groups, err := p.ProviderInstallations(ctx)
@@ -81,7 +81,7 @@ func TestProviderDiscoverySkipsUnownedNativeExecutables(t *testing.T) {
 				if err := os.Chmod(installed, 0600); err != nil {
 					t.Fatal(err)
 				}
-				configured := New(filepath.Join(root, "missing-pi"), alias, t.TempDir())
+				configured := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": alias}, t.TempDir())
 				choice := bindFixtureChoice(t, configured, id, domain.ProviderBinary{Path: alias, Version: "0.172.0"})
 				p.UseProviderChoices(map[string]domain.ProviderChoice{id: choice})
 				status, err := p.ProbeProvider(ctx, id)
@@ -114,7 +114,7 @@ func TestProviderSelectsPiStandaloneAlternative(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := New("", filepath.Join(root, "missing-codex"), t.TempDir())
+	p := New(map[string]string{"codex": filepath.Join(root, "missing-codex")}, t.TempDir())
 	groups, err := p.ProviderInstallations(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestProviderExplicitRenamedCodexBindsCompatibleExecutable(t *testing.T) {
 	root := discoveryHome(t)
 	path := filepath.Join(root, "bin", "codex-0.173.0")
 	copyDiscoveryExecutable(t, path)
-	p := New(filepath.Join(root, "missing-pi"), path, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
 	ctx := context.Background()
 	req := domain.RunRequest{ProviderID: "codex", SessionID: "renamed", CWD: root, Prompt: "only new input"}
 	if receipt, err := p.Run(ctx, req, nil); !errors.Is(err, domain.Unavailable) || receipt.State != domain.RunNotStarted || receipt.Process.PID != 0 {
@@ -189,10 +189,9 @@ func TestProviderStartupPathCanProbeNativeVersion(t *testing.T) {
 	for _, id := range []string{"pi", "codex"} {
 		t.Run(id, func(t *testing.T) {
 			root := discoveryHome(t)
-			piPath, codexPath := filepath.Join(root, "pi"), filepath.Join(root, "codex")
 			path := filepath.Join(root, id)
 			copyDiscoveryExecutable(t, path)
-			p := New(piPath, codexPath, t.TempDir())
+			p := New(map[string]string{id: path}, t.TempDir())
 			status, err := p.ProbeProvider(context.Background(), id)
 			if err != nil || status.Install != domain.InstallIncompatible || status.Path != path {
 				t.Fatalf("startup path probe = %+v, %v", status, err)
@@ -208,7 +207,7 @@ func TestProviderExplicitVersionWithoutHandshakeDoesNotBind(t *testing.T) {
 	root := discoveryHome(t)
 	path := filepath.Join(root, "bin", "codex-invalid-handshake")
 	copyDiscoveryExecutable(t, path)
-	p := New(filepath.Join(root, "missing-pi"), path, t.TempDir())
+	p := New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": path}, t.TempDir())
 	ctx := context.Background()
 	status, err := p.ProbeProvider(ctx, "codex")
 	if err != nil || status.Install != domain.InstallIncompatible || status.Version != "codex-cli 0.173.0" || status.Capabilities.Resume || status.Account != domain.AccountUnknown {

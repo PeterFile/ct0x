@@ -25,7 +25,7 @@ func BenchmarkSkillCatalogRefresh(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.Cleanup(func() { _ = db.Close() })
-			service, err := New(Config{DataDir: dir}, db, provider.New("", "", filepath.Join(dir, "providers")))
+			service, err := New(Config{DataDir: dir}, db, provider.New(nil, filepath.Join(dir, "providers")))
 			if err != nil {
 				b.Fatal(err)
 			}

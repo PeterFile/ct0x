@@ -76,7 +76,7 @@ func testProductMacOSVolumeWorktree(t *testing.T, scenario string) {
 	busy := scenario == "busy"
 	backfill := scenario == "backfill"
 	f := newFixture(t)
-	kernel := provider.New("", "", t.TempDir())
+	kernel := provider.New(nil, t.TempDir())
 	adapter := &volumeFixtureProvider{testProvider: f.p, kernel: kernel}
 	if scenario == "readiness-changed" {
 		var observed atomic.Bool

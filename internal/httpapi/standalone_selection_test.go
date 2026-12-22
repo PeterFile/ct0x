@@ -118,7 +118,7 @@ func testRESTCodexSelectionAcrossRestart(t *testing.T, withMetadata bool) {
 			t.Fatal(err)
 		}
 		data := filepath.Join(root, "data")
-		native := provider.New(filepath.Join(root, "missing-pi"), configured, filepath.Join(data, "providers"))
+		native := provider.New(map[string]string{"pi": filepath.Join(root, "missing-pi"), "codex": configured}, filepath.Join(data, "providers"))
 		adapter, err := provider.NewRegistry(native)
 		if err != nil {
 			t.Fatal(err)

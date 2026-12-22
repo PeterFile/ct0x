@@ -444,7 +444,7 @@ func TestProviderDiscoveryZeroPaidProbesAndHostAuthUnmodified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	out, err := p.Probe(context.Background())
 	if err != nil || len(out) != 2 {
 		t.Fatalf("unexpected probe %#v: %v", out, err)
@@ -467,7 +467,7 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(fixture(t, "pi", "invalid"), fixture(t, "codex", "invalid"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "invalid"), "codex": fixture(t, "codex", "invalid")}, t.TempDir())
 	out, err := p.Probe(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -483,7 +483,7 @@ func TestProviderCapabilitiesDefaultFalseWithoutProbeEvidence(t *testing.T) {
 func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex"} {
 		t.Run(id, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir(),
@@ -519,7 +519,7 @@ func TestProviderNativeSessionResumeAndReceipt(t *testing.T) {
 
 func TestProviderRejectsInvalidMemberMCPBeforeLaunch(t *testing.T) {
 	discoveryHome(t)
-	p := New(fixture(t, "pi", "ok"), fixture(t, "codex", "ok"), t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "ok"), "codex": fixture(t, "codex", "ok")}, t.TempDir())
 	for _, id := range []string{"pi", "codex", "claude", "opencode"} {
 		t.Run(id, func(t *testing.T) {
 			req := domain.RunRequest{ProviderID: id, SessionID: "member", CWD: t.TempDir(), Prompt: "only new input", ClaimToken: fixtureClaim}
@@ -541,7 +541,7 @@ func TestProviderRejectsInvalidMemberMCPBeforeLaunch(t *testing.T) {
 
 func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
-	p := New("", fixture(t, "codex", "lost"), t.TempDir())
+	p := New(map[string]string{"codex": fixture(t, "codex", "lost")}, t.TempDir())
 	r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: "codex", SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir()}, nil)
 	if err == nil || r.State != domain.RunUnknown || r.AcceptedAt == nil || r.FinishedAt != nil || r.Process.PID <= 1 {
 		t.Fatalf("receipt %#v: %v", r, err)
@@ -550,7 +550,7 @@ func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 
 func TestPiRejectedCompactionIsTerminal(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir())
-	p := New(fixture(t, "pi", "compact-rejected"), "", t.TempDir())
+	p := New(map[string]string{"pi": fixture(t, "pi", "compact-rejected")}, t.TempDir())
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "pi-short", Prompt: "only new input", CWD: t.TempDir()}
 	run, err := p.Run(context.Background(), req, nil)
 	if err != nil || run.State != domain.RunSucceeded {
@@ -566,7 +566,7 @@ func TestPiRejectedCompactionIsTerminal(t *testing.T) {
 func TestProviderInspectAndCancelByIdentity(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	cmd := exec.Command("/bin/sleep", "60")
 	w, err := startWire(ctx, cmd, nil)
 	if err != nil {
@@ -637,7 +637,7 @@ func TestCodexSessionClaimRotationAndShutdown(t *testing.T) {
 				received = append(received, expected+" "+body.Text())
 			}))
 			defer srv.Close()
-			p := New("", fixture(t, "codex", mode), t.TempDir())
+			p := New(map[string]string{"codex": fixture(t, "codex", mode)}, t.TempDir())
 			t.Cleanup(func() {
 				if err := p.Close(); err != nil {
 					t.Error(err)

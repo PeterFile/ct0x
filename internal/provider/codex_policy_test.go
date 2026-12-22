@@ -13,7 +13,7 @@ import (
 )
 
 func TestProviderSupportsNativeExecutionAndDarwinInspect(t *testing.T) {
-	p := New("", "", t.TempDir())
+	p := New(nil, t.TempDir())
 	for _, id := range []string{"codex", "pi", "claude", "opencode"} {
 		if p.SupportsNativeExecution(id) {
 			t.Errorf("%s 不应启动平台沙箱进程", id)
