@@ -12,9 +12,9 @@ import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice
 import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
 import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
 import { projectMarks } from "../workspace/ProjectTree";
-import { groupInbox, inboxReadBody, inlineDecisionKind, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
+import { groupInbox, inboxReadBody, inlineDecisionKind, questionTitle, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
-import { QuestionCard, questionTitle, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
+import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./QuestionCard";
 import { useAnswerPlace, type AnswerPlace } from "./AnswerWorkspace";
 import "./inbox.css";
 

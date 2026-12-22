@@ -6,6 +6,7 @@ import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
 import { Data, usePage } from "../operations/shared";
+import { questionPreview } from "./inboxData";
 
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
 const time = new Intl.DateTimeFormat("zh-CN", { timeStyle: "short", hour12: false });
@@ -40,7 +41,7 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
               onClick={() => onJump(scope, quote)}>
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}
-            <MessageContent content={message.content} path={path} onPreview={setPreview} />
+            <MessageContent content={questionPreview(message, decision) ?? message.content} path={path} onPreview={setPreview} />
             {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision)}>在收件箱查看问题</button>}
             <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>
               {scope.subarea_id ? "到子区看原消息" : "到频道看原消息"}

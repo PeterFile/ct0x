@@ -1194,6 +1194,10 @@ it("刷新后有失败的回复只显示步骤、失败数和本轮用时，点�
   fireEvent.click(summary);
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
   expect(await within(dialog).findByText("工具调用")).toBeVisible();
+  expect(dialog.parentElement).toBe(document.body);
+  expect(screen.queryByText("正在打开追踪…")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
+  expect(summary).toHaveFocus();
   expect(read.mock.calls.slice(1).map(([url]) => url)).toEqual(["/api/v1/me/agent-runs/done", "/api/v1/me/agent-runs/done/trace"]);
 });
 
