@@ -13,8 +13,8 @@ export type ConnectionDraft = {
   fields: ConnectionModel;
 };
 
-export function ProviderConnection({ status, write, draft, onChange }: {
-  status: ProviderStatus; write: Write; draft?: ConnectionDraft; onChange: (draft?: ConnectionDraft) => void;
+export function ProviderConnection({ status, write, draft, onChange, unchecked }: {
+  status: ProviderStatus; write: Write; draft?: ConnectionDraft; onChange: (draft?: ConnectionDraft) => void; unchecked?: boolean;
 }) {
   const effectId = useId(), riskId = useId(), resetId = useId();
   const name = status.display_name || status.id;
@@ -94,7 +94,8 @@ export function ProviderConnection({ status, write, draft, onChange }: {
           {setup ? `保存 ${name} 配置` : `检测并连接 ${name}`}
         </button>
       </div>
-      {notice}
+      {unchecked && !changed && (!notice || write.confirmed) ?
+        <p className="connection-limit" role="status">{name} 模型选择已保存，检测尚未完成。</p> : notice}
       {saved && <div className="connection-actions connection-reset">
         <span id={resetId}>立即提交，清除指定模型</span>
         <button type="button" className="button-secondary" disabled={write.busy}
