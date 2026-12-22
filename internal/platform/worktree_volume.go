@@ -21,8 +21,13 @@ func (s *Service) worktreeVolumesDir() string {
 	return filepath.Join(s.cfg.DataDir, "worktree-volumes")
 }
 
+type volumeTransport interface {
+	domain.GatedLaunchProvider
+	SupportsWorktreeVolumeExecution(string) bool
+}
+
 func supportsWorktreeVolume(transport domain.Provider, providerID string) bool {
-	provider, ok := transport.(domain.WorktreeVolumeExecutionProvider)
+	provider, ok := transport.(volumeTransport)
 	return runtime.GOOS == "darwin" && ok && provider.SupportsWorktreeVolumeExecution(providerID) && provider.GatesLaunch(providerID)
 }
 

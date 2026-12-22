@@ -215,8 +215,6 @@ type fixtureRegistryNativeBase struct {
 	worker domain.NativeWorkerIdentity
 }
 
-func (*fixtureRegistryNativeBase) SupportsNativeExecution(string) bool { return true }
-
 func (b *fixtureRegistryNativeBase) InspectNativeWorker(_ context.Context, identity domain.NativeWorkerIdentity) (domain.ProcessState, error) {
 	b.worker = identity
 	return domain.ProcessAbsent, nil
@@ -463,7 +461,7 @@ func TestProductionAdapterUnblockedRuntimeBindingAndPolicy(t *testing.T) {
 	}
 }
 
-func TestProductionRegistryPreservesNativeExecution(t *testing.T) {
+func TestNativeWorkerInspectionWithoutLauncher(t *testing.T) {
 	dir := t.TempDir()
 	base := &fixtureRegistryNativeBase{Provider: New("", "", dir)}
 	raw := fmt.Sprintf(`[{"id":"offline","path":"/missing-offline-adapter","transport":"acp","version":"1","sha256":%q}]`, strings.Repeat("1", 64))
@@ -472,11 +470,8 @@ func TestProductionRegistryPreservesNativeExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
-	if !r.SupportsNativeExecution("codex") || r.SupportsNativeExecution("offline") {
-		t.Fatal("registry lost base native execution support or advertised an offline adapter as native")
-	}
 	worker := domain.NativeWorkerIdentity{PID: 42, StartedAt: "fixture"}
-	if state, err := r.InspectNativeWorker(t.Context(), worker); err != nil || state != domain.ProcessAbsent || base.worker != worker {
+	if state, err := r.InspectTerminal(t.Context(), domain.TerminalLease{Worker: worker}); err != nil || state != domain.ProcessAbsent || base.worker != worker {
 		t.Fatalf("native worker inspection was not forwarded: %s, %v, %+v", state, err, base.worker)
 	}
 }

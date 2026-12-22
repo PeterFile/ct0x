@@ -110,9 +110,7 @@ type Provider interface {
 	Probe(context.Context) ([]ProviderStatus, error)
 }
 
-type NativeExecutionProvider interface {
-	Provider
-	SupportsNativeExecution(providerID string) bool
+type NativeWorkerInspector interface {
 	InspectNativeWorker(context.Context, NativeWorkerIdentity) (ProcessState, error)
 }
 
@@ -128,10 +126,6 @@ type GatedLaunchProvider interface {
 
 type ModelAccountProvider interface {
 	AlternateModelCandidate(ProviderSelection) func(model string) bool
-}
-
-type ModelAccountChecker interface {
-	CheckModelAccount(context.Context, ProviderSelection, string) error
 }
 
 type Service interface {

@@ -55,16 +55,18 @@ func TestPiQualifiedOverrideVerifiedByExecution(t *testing.T) {
 	}
 	p := New(fixture(t, "pi", "pi-override"), "", t.TempDir())
 	defer p.Close()
+	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
+	p.UsePiModel(want)
+	if status, err := p.ProbeProvider(t.Context(), "pi"); err != nil || status.Account != domain.AccountUnknown || status.PiResolvedModel.Valid() {
+		t.Fatalf("standalone probe of unavailable model: model=%+v account=%s err=%v", status.PiResolvedModel, status.Account, err)
+	}
+	p.UsePiModel(domain.PiModel{})
 	status, err := p.ProbeProvider(t.Context(), "pi")
 	if err != nil || status.Account != domain.AccountLoggedIn {
 		t.Fatalf("probe account=%s: %v", status.Account, err)
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "override", CWD: t.TempDir(), Prompt: "only new input", Model: "openai-codex/group/known"}
-	if err := p.CheckModelAccount(t.Context(), status.Selection(), req.Model); err == nil {
-		t.Fatal("standalone check accepted an unavailable read-only model probe")
-	}
 	r, err := p.Run(t.Context(), req, nil)
-	want := domain.PiModel{Provider: "openai-codex", Model: "group/known"}
 	if err != nil || r.State != domain.RunSucceeded || r.Provider == nil || r.Provider.PiModel != want || r.Text != "答复" {
 		t.Fatalf("qualified model state=%s provider=%+v: %v", r.State, r.Provider, err)
 	}

@@ -31,11 +31,8 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	if (state.volume != nil) != useVolume {
 		return nil, worktreeContinuationBlocked
 	}
-	if state.turn.Receipt.NativeWorker != nil {
-		provider, ok := job.node.Transport.(domain.NativeExecutionProvider)
-		if !ok || !provider.SupportsNativeExecution(job.member.ProviderID) {
-			return nil, worktreeContinuationBlocked
-		}
+	if state.turn.Receipt.NativeWorker != nil && !supportsNativeScope(job.node.Transport, job.member.ProviderID) {
+		return nil, worktreeContinuationBlocked
 	}
 	var reason string
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {

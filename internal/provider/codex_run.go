@@ -88,10 +88,6 @@ func (p *Provider) executeCodex(ctx context.Context, binary domain.ProviderSelec
 	return r, err
 }
 
-func (*Provider) SupportsWorktreeVolumeExecution(string) bool { return false }
-
-func (*Provider) SupportsNativeExecution(string) bool { return false }
-
 func (p *Provider) closeCodex(id domain.ID, run *codexRun) bool {
 	if run.protocol.w != nil {
 		run.protocol.w.close()
