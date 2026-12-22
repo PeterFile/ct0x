@@ -1,4 +1,4 @@
-import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar, MemberNameTrigger } from "../members/MemberAvatar";
@@ -17,9 +17,9 @@ import { toolAction } from "../toolAction";
 import { recipientNames } from "./mentions";
 import { useDecisionExpiry } from "../inbox/Inbox";
 import { duration } from "../trace/trace";
+import { OpenTrace } from "../trace/OpenTrace";
 import "./live.css";
 
-const TraceDialog = lazy(() => import("../trace/TraceDialog").then(module => ({ default: module.TraceDialog })));
 const icons = { read: "file", write: "write", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
 const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
 
@@ -168,10 +168,8 @@ function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry }: 
   if (!run && (error || data)) return <p role="alert">
     无法核对本轮步骤。<button type="button" className="button-link" aria-label="重试读取追踪" onClick={onRetry}>重试</button>
   </p>;
-  const loading = <p role="status">正在读取追踪…</p>;
-  return run ? <Suspense fallback={loading}>
-    {createPortal(<TraceDialog run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} />, document.body)}
-  </Suspense> : loading;
+  return run ? <OpenTrace run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> :
+    <p role="status">正在读取追踪…</p>;
 }
 
 function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {
