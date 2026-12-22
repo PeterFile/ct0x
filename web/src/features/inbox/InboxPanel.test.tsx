@@ -1,11 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
-import type { Decision, InboxChannel } from "../../api/types";
+import type { Decision, InboxChannel, InboxMessage } from "../../api/types";
 import { AnswerWorkspace } from "./AnswerWorkspace";
 import { stubDialogMethods } from "../../test/dialog";
 import { ChannelReceipts, Inbox } from "./Inbox";
-import { summarizeInbox } from "./inboxData";
+import { questionPreview, summarizeInbox } from "./inboxData";
+import { InboxMessages } from "./InboxMessages";
 
 stubDialogMethods();
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
@@ -13,6 +14,48 @@ afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 const first = { project_id: "p1", project_name: "支付", channel_id: "c1", channel_name: "日常", unread: 1, mentions: 0, through_message_id: "a" };
 const other = { ...first, project_id: "p2", project_name: "结算", through_message_id: "b" };
 const button = (name: string) => screen.getByRole("button", { name });
+
+it("未读只摘录来源吻合的开放问题，另一位同文成员仍独立展示原话和时间", async () => {
+  const source: InboxMessage = { ...first, id: "m", sequence: 3, sender_id: "a", sender_name: "小林", source_kind: "member",
+    task_id: "t", created_at: "2026-12-01T04:01:00Z", content: "请确认以下问题\n\n第一天出发吗？\n- 是\n- 否\n\n集合地点\n- 车站\n- 广场" };
+  const second = { ...source, id: "m2", sequence: 4, sender_id: "b", sender_name: "阿清", created_at: "2026-12-01T04:04:00Z" };
+  const decision: Decision = { ...first, id: "d", task_id: "t", version: 2, kind: "decision", status: "open", relay: "task_owner",
+    author_member_id: "a", source_message_id: source.id, created_at: source.created_at, question: { text: "请确认以下问题", action: "native_reply",
+      items: [
+        { id: "start", text: "第一天出发吗？", kind: "yes_no", options: [{ id: "y", label: "是" }, { id: "n", label: "否" }] },
+        { id: "place", text: "集合地点", kind: "single", options: [{ id: "s", label: "车站" }, { id: "p", label: "广场" }] },
+      ] } };
+  const open = vi.fn();
+  const jump = vi.fn();
+  const read = vi.fn(async () => Response.json({ items: [source, second] }));
+  vi.stubGlobal("fetch", read);
+  render(<InboxMessages scope={first} mentions={false} revision={1} decisions={[decision]} onDecision={open} onJump={jump} />);
+  const rows = await screen.findAllByRole("article");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent("第一天出发吗？ · 共 2 题");
+  expect(rows[0]).not.toHaveTextContent("广场");
+  expect(rows[1]).toHaveTextContent("阿清");
+  expect(rows[1]).toHaveTextContent("广场");
+  expect(rows[1].querySelector("time")).toHaveAttribute("datetime", second.created_at);
+  fireEvent.click(button("在收件箱查看问题"));
+  expect(open).toHaveBeenCalledExactlyOnceWith(decision);
+  fireEvent.click(screen.getAllByRole("button", { name: "到频道看原消息" })[1]);
+  expect(jump).toHaveBeenCalledExactlyOnceWith(first, second.id);
+  expect(read).toHaveBeenCalledOnce();
+  for (const patch of [{ channel_id: "other" }, { subarea_id: "t" }, { task_id: "new" }, { sender_id: "b" },
+    { project_id: "other" }, { content: source.content + "。" }, { source_kind: "platform" as const }]) {
+    expect(questionPreview({ ...source, ...patch }, decision)).toBeUndefined();
+  }
+  expect(questionPreview(source, { ...decision, status: "answered" })).toBeUndefined();
+  expect(questionPreview(source, { ...decision, expires_at: source.created_at })).toBeUndefined();
+  expect(questionPreview(source, { ...decision, question: { ...decision.question, permission: true } })).toBeUndefined();
+  for (const [text, summary] of [["请回答以下问题", "第一天出发吗？"], ["出行方式", "出行方式"]]) {
+    const updated = { ...decision, question: { ...decision.question, text } };
+    const content = source.content.replace(decision.question.text, text);
+    expect(questionPreview({ ...source, content }, updated)).toBe(summary + " · 共 2 题");
+    expect(questionPreview(source, updated)).toBeUndefined();
+  }
+});
 
 it("本频道回执只在展开后读取，隔离其他频道和未答事项，两个来源各自定位", async () => {
   const item = { ...first, id: "receipt", kind: "decision", status: "answered", version: 2, relay: "origin_channel",

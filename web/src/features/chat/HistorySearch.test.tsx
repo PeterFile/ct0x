@@ -1,11 +1,41 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { Member, Message } from "../../api/types";
+import type { Decision, Member, Message } from "../../api/types";
 import { HistorySearch, type HistorySession } from "./HistorySearch";
 
 afterEach(() => vi.unstubAllGlobals());
 
 const wait = (ms: number) => act(() => new Promise<void>(resolve => setTimeout(resolve, ms)));
+
+it("按题意检索只展示问题，匹配选项时保留命中上下文，跳转取原始消息", async () => {
+  const scope = { project_id: "p", channel_id: "c", created_at: "2026-12-01T00:00:00Z" };
+  const message: Message = { ...scope, id: "m", sequence: 2, source_kind: "member", sender_id: "a", content: "保留哪列？（可多选）\n- 金额，保留小数（推荐，便于对账）\n- 姓名" };
+  const decision: Decision = { ...scope, id: "d", author_member_id: "a", source_message_id: "m", status: "open",
+    version: 2, relay: "origin_channel", kind: "decision", question: { text: "保留哪列？", items: [
+      { id: "fields", text: "保留哪列？", kind: "multiple", options: [
+        { id: "amount", label: "金额", impact: "保留小数", recommended_reason: "便于对账" }, { id: "name", label: "姓名" },
+      ] },
+    ] } };
+  const load = vi.fn(async () => Response.json({ items: [message] }));
+  vi.stubGlobal("fetch", load);
+  const locate = vi.fn();
+  render(<HistorySearch path="/channel" decisions={[decision]} revision={1} onJump={vi.fn()} onLocate={locate} />);
+  const input = screen.getByRole("searchbox");
+  const search = (value: string) => {
+    fireEvent.change(input, { target: { value } });
+    fireEvent.submit(input.closest("form")!);
+  };
+  search("哪列");
+  expect(await screen.findByText("哪列", { selector: "mark" })).toBeVisible();
+  const hit = screen.getByRole("button", { name: /跳转到原消息/ });
+  expect(hit).not.toHaveTextContent("金额");
+  fireEvent.click(hit);
+  expect(locate).toHaveBeenCalledExactlyOnceWith(message);
+  search("对账");
+  expect(await screen.findByText("对账", { selector: "mark" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /跳转到原消息/ })).toHaveTextContent("金额，保留小数");
+  expect(load).toHaveBeenCalledTimes(2);
+});
 
 it("输入后经防抖自动模糊搜索，保留大小写、隐藏附件地址并跳到原消息", async () => {
   const scope = { project_id: "p1", channel_id: "c1", created_at: "2026-12-01T00:00:00Z" };
