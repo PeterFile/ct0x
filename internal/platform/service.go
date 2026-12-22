@@ -103,6 +103,14 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 
 func (s *Service) Events() domain.EventBus { return s.events }
 
+func (s *Service) DriverSpecs() ([]domain.DriverSpec, bool) {
+	catalog, ok := s.provider.(domain.DriverCatalog)
+	if !ok {
+		return nil, false
+	}
+	return catalog.Specs(), true
+}
+
 func newID() domain.ID {
 	var b [16]byte
 	rand.Read(b[:])
