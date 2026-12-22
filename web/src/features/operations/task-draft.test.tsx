@@ -77,6 +77,7 @@ async function start() {
 it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用，跳回已有任务时不覆盖草稿", async () => {
   const { writes } = await start();
   const pane = screen.getByRole("complementary", { name: "频道详情" });
+  const taskPanel = () => pane.querySelector<HTMLElement>(".task-panel > .ops")!;
   const field = screen.getByLabelText<HTMLInputElement>("任务目标");
   field.setSelectionRange(2, 4);
   fireEvent.blur(field);
@@ -84,23 +85,28 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   const search = screen.getByRole("combobox", { name: "搜索负责成员" });
   fireEvent.change(search, { target: { value: "林" } });
   fireEvent.keyDown(search, { key: "Escape" });
-  fireEvent.scroll(pane, { target: { scrollTop: 160 } });
+  const before = taskPanel();
+  fireEvent.scroll(before, { target: { scrollTop: 160 } });
   click("频道管理");
-  pane.scrollTop = 0;
+  before.scrollTop = 0;
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
-  expect(pane.scrollTop).toBe(160);
+  expect(taskPanel()).not.toBe(before);
+  expect(taskPanel().scrollTop).toBe(160);
+  expect(pane.scrollTop).toBe(0);
   const restored = screen.getByLabelText<HTMLInputElement>("任务目标");
   expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 4]);
   fireEvent.focus(screen.getByRole("searchbox", { name: "搜索历史" }));
   click("查看最近消息");
   click("频道侧栏");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
+  expect(taskPanel().scrollTop).toBe(160);
   click("设计评审");
   click("频道侧栏");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   click("新建任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue("");
+  expect(taskPanel().scrollTop).toBe(0);
   change("任务目标", "另一份草稿");
   click("小满");
   await screen.findByRole("button", { name: "产品讨论" });
@@ -118,6 +124,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
+  expect(taskPanel().scrollTop).toBe(160);
   expect(writes).toHaveLength(0);
   click("丢弃草稿");
   click("继续编辑");
