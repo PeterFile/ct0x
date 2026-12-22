@@ -77,7 +77,7 @@ it("状态或起点不同保留会话值，缺少回执状态不补写，已有�
 });
 
 const process = { pid: 11, pgid: 11, started_at: at, boot_id: "boot" };
-const execution = { ...run, trust: "trusted_local" as const, process, delivery_id: "d", wakeup_id: "w", updated_at: finish };
+const execution = { ...run, trust: "trusted_local" as const, process, delivery_id: "d", wakeup_id: "w", updated_at: finish, skills: [] };
 
 it.each([
   ["执行回执落盘失败，等待对账", "执行回执保存失败，等待对账。"],
