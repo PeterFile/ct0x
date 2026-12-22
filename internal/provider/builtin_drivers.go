@@ -60,9 +60,9 @@ type piDriver struct {
 	cliBinary
 	routes         *protectedRoutePool
 	machineOptions piMachineOptions
-	piModel        domain.PiModel
+	piModel        domain.ConnectionModel
 	piRouteBinding *executableBinding
-	piRoute        *domain.PiRouteObservation
+	piRoute        *domain.RouteObservation
 	runMu          sync.Mutex
 	piRuns         map[domain.ID]*piRun
 	closed         bool

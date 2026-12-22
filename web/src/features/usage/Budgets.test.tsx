@@ -135,3 +135,35 @@ it("备用服务商使用独立候选集，隐藏及其他服务商的模型不�
   expect(screen.queryByRole("button", { name: "标记为订阅内" })).toBeNull();
   expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
 });
+
+it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", async () => {
+  const model = "vendor/family/large";
+  const config = { ...report, rates: [{ ...rate, provider_id: "orbit", model }] };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("routing")) return { items: [{ member_id: "m", name: "小宇", provider_id: "orbit", providers: [] }] };
+    if (path.endsWith("providers")) return [{
+      id: "orbit", display_name: "Orbit", install: "installed", capabilities: { connection_config: true },
+      connection: { candidates: [{ provider: "vendor", model: "family/large" }] },
+    }];
+    return config;
+  });
+  await open(request);
+  press("添加价格");
+  await screen.findByRole("option", { name: "Orbit" });
+  enter("服务商", "orbit");
+  expect(screen.getByLabelText<HTMLInputElement>("模型 ID").list?.options[0].value).toBe(model);
+  press("取消");
+  press("设置选模策略");
+  await screen.findByText(/小宇/);
+  enter("选择成员", "m");
+  await screen.findByLabelText("选模策略");
+  enter("选模策略", "cost");
+  expect(screen.getByRole("option", { name: model })).toBeVisible();
+  enter("添加候选模型", model);
+  press("保存选模策略");
+  await screen.findByText("选模策略已保存，下一轮生效。");
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [limit], rates: config.rates,
+    selections: [{ member_id: "m", provider_id: "orbit", strategy: "cost", options: [{ model }] }],
+  } });
+});

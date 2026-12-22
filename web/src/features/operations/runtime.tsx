@@ -1,7 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { runTrace } from "../trace/trace";
-import { PiConnection, piPath, type PiDraft } from "./PiConnection";
+import { configurationPath, ProviderConnection, type ConnectionDraft } from "./ProviderConnection";
 import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
@@ -60,7 +60,7 @@ function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
       const state = status.account === "unknown" ? "账户未知" : account[status.account];
-      if (status.pi_account_provider) return `${status.pi_account_provider} · ${state}`;
+      if (status.connection?.account_provider) return `${status.connection.account_provider} · ${state}`;
       if (status.version) return `${state} · ${status.version}`;
       return state;
     }
@@ -125,7 +125,7 @@ export function Providers({ context, write }: ViewProps) {
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
   const discovered = useRead<DiscoveredAgent[]>(context, "/api/v1/providers/discovered");
   const [selected, setSelected] = useState<string>();
-  const [piDraft, setPiDraft] = useState<PiDraft>();
+  const [connectionDrafts, setConnectionDrafts] = useState(() => new Map<string, ConnectionDraft>());
   const [keyword, setKeyword] = useState("");
   const indexRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -133,6 +133,15 @@ export function Providers({ context, write }: ViewProps) {
   const lastPicked = useRef<string | undefined>(undefined);
   const listTop = useRef(0);
   const [drafts] = useState(() => new Map<string, ProviderBinary>());
+
+  function updateConnection(provider: string, draft?: ConnectionDraft) {
+    setConnectionDrafts(current => {
+      const next = new Map(current);
+      if (draft) next.set(provider, draft);
+      else next.delete(provider);
+      return next;
+    });
+  }
 
   function pick(key: string) {
     listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
@@ -171,7 +180,7 @@ export function Providers({ context, write }: ViewProps) {
       badge,
       searchText: [
         name, providerId, group.status?.search_aliases?.join(" "), group.installation?.name, group.discovered?.name,
-        group.discovered?.description, group.status?.transport, group.status?.pi_account_provider, group.status?.version, subtitle, badge?.label,
+        group.discovered?.description, group.status?.transport, group.status?.connection?.account_provider, group.status?.version, subtitle, badge?.label,
       ].filter(Boolean).join(" ").toLowerCase(),
       group,
     };
@@ -244,20 +253,24 @@ export function Providers({ context, write }: ViewProps) {
   if (picked) {
     const { installation, status, discovered } = picked.group;
     const target = installation?.id || status?.id || discovered?.id;
-    const displaced = target && (!installation || installation.discovery_only) && write.path === selectionPath(target);
     const pending = pendingInspection(status);
-    const sameChoice = pending === "pi" ? write.path === piPath : pending === "binary" && target && write.path === selectionPath(target);
+    const sameChoice = target && pending && write.path === (pending === "model" ? configurationPath(target) : selectionPath(target));
     const current = write.confirmed && sameChoice ? { ...write, feedback: null } : write;
-    const connection = status?.id === "pi" && (status.pi_model || status.install === "installed") &&
-      <PiConnection status={status} write={current} draft={piDraft} onChange={setPiDraft} notice={current.path === piPath && current.feedback} />;
+    const selector = installation && !installation.discovery_only && (!status || status.capabilities?.binary_selection) &&
+      <ProviderSelector group={installation} name={picked.name} write={current} drafts={drafts} />;
+    const connection = status?.capabilities?.connection_config &&
+      <ProviderConnection status={status} write={current} draft={connectionDrafts.get(status.id)}
+        onChange={draft => updateConnection(status.id, draft)} />;
+    const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
+      write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
       <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
       </button>
       {warnings}
-      {(write.path === piPath ? target === "pi" && !connection : !write.path?.endsWith("/selection") || displaced) && current.feedback}
-      <ProviderDetail connection={connection} drafts={drafts} key={picked.key} row={picked}
-        write={current} loading={statuses.loading} unavailable={!!statuses.error} />
+      {showFeedback && current.feedback}
+      <ProviderDetail connection={connection} selector={selector} key={picked.key} row={picked}
+        loading={statuses.loading} unavailable={!!statuses.error} />
     </section>;
   }
 
@@ -295,12 +308,11 @@ export function Providers({ context, write }: ViewProps) {
   </section>;
 }
 
-function ProviderDetail({ connection, row, write, loading, unavailable, drafts }: {
-  drafts: Map<string, ProviderBinary>;
+function ProviderDetail({ connection, row, loading, unavailable, selector }: {
+  selector: ReactNode;
   row: ProviderRow;
   loading: boolean; unavailable: boolean;
   connection: ReactNode;
-  write: Write;
 }) {
   const { installation, status, discovered } = row.group;
   const website = safeExternalURL(discovered?.website);
@@ -318,8 +330,7 @@ function ProviderDetail({ connection, row, write, loading, unavailable, drafts }
       website={website && <ProviderWebsite href={website} />} /> :
       !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
     {connection}
-    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> :
-      installation && <ProviderSelector group={installation} name={row.name} write={write} drafts={drafts} />}
+    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> : selector}
     {status && <ProviderReport status={status} />}
     {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
   </article>;

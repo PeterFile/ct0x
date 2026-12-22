@@ -19,7 +19,7 @@ const resources: Record<string, string> = {
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
-  share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", connection: "连接", selection: "程序选择",
+  share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
 };
 
@@ -56,8 +56,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
-    kind === "selection" && segments[0] === "providers" && decode(segments[1]),
-    write.path === "/api/v1/providers/pi/connection" && "Pi",
+    (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
@@ -80,11 +79,13 @@ export function writeDetails(write: Write, context: JournalContext) {
     summary = path ? [field("version"), path].filter(Boolean).join(" · ") : "清除指定路径，下次使用启动参数或自动查找。";
     warning = "重试会按原选择更改该 Agent 下次执行所用的运行器。";
     if (!segments[1] || typeof input.path !== "string") blocked = "运行器或路径信息缺失，请返回服务商核对。";
-  } else if (write.path === "/api/v1/providers/pi/connection") {
+  } else if (kind === "configuration" && segments[0] === "providers") {
     const model = field("model"), provider = field("provider");
-    action = model && provider ? "保存 Pi 模型选择" : "使用 Pi 默认模型";
+    action = model && provider ? "保存模型选择" : "使用默认模型";
     summary = model && provider ? provider + "/" + model : "重试将清除指定模型并重检默认配置。";
-    if (!!model !== !!provider) blocked = "厂商或模型 ID 缺失，请返回服务商核对。";
+    if (!segments[1] || !write.body || (!!Object.keys(input).length && (!model || !provider))) {
+      blocked = "服务商、厂商或模型 ID 缺失，请返回服务商核对。";
+    }
   } else if (skill) {
     const origin = field("promote_from");
     action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";

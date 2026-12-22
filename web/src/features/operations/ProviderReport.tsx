@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { ProviderStatus } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
-import { piModelRef } from "../PiModelSelect";
+import { connectionModelRef } from "../ConnectionModelSelect";
 import { badgeTone, Facts } from "./shared";
 import "./provider-report.css";
 
@@ -68,21 +68,21 @@ function earlyEvidence(status: ProviderStatus) {
 
 function savedChoice(status: ProviderStatus) {
   if (status.evidence === "提供方选择已保存，尚未完成检测") return "binary";
-  if (status.id === "pi" && status.evidence === "Pi 模型选择已保存，尚未完成检测") return "pi";
+  if (status.evidence === "模型选择已保存，尚未完成检测") return "model";
 }
 
 export function pendingInspection(status?: ProviderStatus) {
   if (!status || status.account !== "unknown" || status.connectivity !== "unchecked" || status.connectivity_evidence ||
-      new Date(status.checked_at).getUTCFullYear() > 1) return;
+      new Date(status.checked_at).getUTCFullYear() !== 1) return;
   return savedChoice(status);
 }
 
 export function ProviderSummary({ status, description, website }: {
   status: ProviderStatus; description?: string; website?: ReactNode;
 }) {
-  const last = status.pi_last_run;
-  const resolved = status.pi_resolved_model;
-  const route = status.pi_route;
+  const { last_run: last, resolved_model: resolved, route, account_provider: vendor } = status.connection ?? {};
+  const verified = route && new Date(route.observed_at).getUTCFullYear() > 1;
+  const routing = route?.reason || (verified ? "已验证" : status.capabilities?.machine_model ? "未验证" : undefined);
   const warning = containsWarning(description);
   const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
   const manual = status.transport === "pty" && !status.pty_agent;
@@ -100,7 +100,7 @@ export function ProviderSummary({ status, description, website }: {
       <dl>
         <div><dt>安装</dt><dd>{statusWord(status.install, install[status.install])}</dd></div>
         <div><dt>账户</dt><dd>{statusWord(status.account, account[status.account])}</dd>
-          {status.pi_account_provider && <><dt className="sr-only">账户厂商</dt><dd>{status.pi_account_provider}</dd></>}
+          {vendor && <><dt className="sr-only">账户厂商</dt><dd>{vendor}</dd></>}
         </div>
         <div><dt>连通性</dt><dd>{statusWord(status.connectivity, connectivity[status.connectivity])}</dd></div>
       </dl>
@@ -112,15 +112,14 @@ export function ProviderSummary({ status, description, website }: {
       </p>}
       {evidence && status.evidence && <Facts rows={[["本地检测证据", status.evidence]]} />}
       {activeObservation(status) && <ModelObservation status={status} />}
-      {status.id === "pi" && <Facts rows={[
-        ["后台结构化选人", route?.reason || (route && new Date(route.observed_at).getUTCFullYear() > 1 ? "已验证" : "未验证")],
-        ["选人核验时间", recorded(route?.observed_at)],
-        ["当前模型", piModelRef(resolved)],
-        ["最近实际模型", piModelRef(last?.pi_model)],
+      {status.capabilities?.connection_config && <Facts rows={[
+        ["后台结构化选人", routing],
+        ["选人核验时间", routing && recorded(route?.observed_at)],
+        ["当前模型", connectionModelRef(resolved)],
+        ["最近实际模型", connectionModelRef(last?.connection?.resolved_model)],
         ["最近模型回执", recorded(last?.observed_at)],
-        ["Pi 默认模型", status.pi_model || status.install === "installed" ? undefined : piModelRef(status.pi_default_model)],
       ]} />}
-      {pending && <p role="status">{pending === "pi" ? "Pi 模型选择已保存，检测尚未完成。" : "服务商选择已保存，检测尚未完成。"}</p>}
+      {pending && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
     </div>
   </>;
 }
@@ -148,6 +147,9 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
       ["本次检测路径", status.path && <code>{status.path}</code>],
       ["本次检测版本", status.version],
       ["传输协议", transport],
+      ["当前配置版本", status.connection?.config_revision],
+      ["最近运行配置版本", status.connection?.last_run?.connection?.config_revision],
+      ["最近运行账户厂商", status.connection?.last_run?.connection?.account_provider],
       ["本地检测证据", !savedChoice(status) && (!earlyEvidence(status) || status.evidence === status.native_execution?.reason) ? status.evidence : undefined],
       ["本地检测时间", recorded(status.checked_at)],
     ]} />

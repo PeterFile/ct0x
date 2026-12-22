@@ -68,7 +68,7 @@ func testInstalledPiMachineRouteAndSummary(t *testing.T, executable string) {
 	r := testRegistry(t, map[string]string{"pi": resolved, "codex": filepath.Join(root, "absent-codex")}, root)
 	entry, _ := r.lookup("pi")
 	base := entry.driver.(*piDriver)
-	selected := domain.PiModel{Provider: "fixture-machine", Model: "fixture-structured"}
+	selected := domain.ConnectionModel{Provider: "fixture-machine", Model: "fixture-structured"}
 	auth := []byte(`{"fixture-machine":{"type":"api_key","key":"synthetic-pi-machine-key"}}`)
 	authPath := filepath.Join(root, "auth.json")
 	if err := os.WriteFile(authPath, auth, 0600); err != nil {

@@ -129,7 +129,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 	}
 
 	p := testRegistry(t, map[string]string{"pi": executable}, filepath.Join(root, "runtime"))
-	p.ConfigureConnection("pi", domain.PiModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
+	p.ConfigureConnection("pi", domain.ConnectionModel{Provider: piPromptCacheFixtureProvider, Model: models[0].ID})
 	defer func() {
 		if err := p.Close(); err != nil {
 			t.Error(err)
@@ -138,7 +138,7 @@ func TestPiInstalledPromptCache(t *testing.T) {
 	probeCtx, cancelProbe := context.WithTimeout(t.Context(), 30*time.Second)
 	status, err := p.ProbeProvider(probeCtx, "pi")
 	cancelProbe()
-	if err != nil || status.Version != "1.5.2" || status.Account != domain.AccountLoggedIn || status.PiResolvedModel.Provider != piPromptCacheFixtureProvider {
+	if err != nil || status.Version != "1.5.2" || status.Account != domain.AccountLoggedIn || status.Connection.ResolvedModel.Provider != piPromptCacheFixtureProvider {
 		t.Fatalf("Pi synthetic binding unavailable: version=%q account=%q evidence=%q err=%v", status.Version, status.Account, status.Evidence, err)
 	}
 	cases := []struct {
