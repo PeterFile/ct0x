@@ -49,7 +49,8 @@ func (s *Service) refreshQuota(ctx context.Context, target domain.QuotaTarget, b
 	}
 	if background {
 		status := s.providerStatus(target.ProviderID)
-		if status.Install != domain.InstallPresent || target.AccountID == "" && status.Account != domain.AccountLoggedIn && status.Account != domain.AccountNotRequired {
+		hostReady := status.Account == domain.AccountLoggedIn || status.Account == domain.AccountNotRequired && !status.Capabilities.Accounts
+		if status.Install != domain.InstallPresent || target.AccountID == "" && !hostReady {
 			return nil
 		}
 	}

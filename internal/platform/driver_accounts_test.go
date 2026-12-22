@@ -163,13 +163,14 @@ func TestRegisteredQuotaMonitoringAndSubscriptionRoute(t *testing.T) {
 	}}
 	backup := subscriptionDriver{namedAccountDriver(f.p, "orbit"), func(home string) domain.AccountQuota {
 		if home == "" {
+			t.Error("queried an account driver without a signed-in host")
 			return domain.AccountQuota{Status: "unknown"}
 		}
 		return domain.AccountQuota{Status: "ok", Windows: []domain.QuotaWindow{{Key: "seven_day", UsedPercent: 12}}}
 	}}
 	backup.spec.Capabilities.Quota = true
 	backup.spec.Capabilities.SubscriptionModels = true
-	f = withAccountDrivers(t, f, primary, backup)
+	f = withAccountDrivers(t, f, backup, primary)
 	ctx, s := f.ctx, f.s
 	if err := s.Start(ctx); err != nil {
 		t.Fatal(err)
