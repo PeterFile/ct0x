@@ -54,14 +54,21 @@ func (s *Service) refreshSkills(ctx context.Context, state skillScanState) {
 }
 
 func (s *Service) scanSkillCatalog(ctx context.Context, state skillScanState) error {
+	specs, known := s.DriverSpecs()
+	var native []skills.Root
+	for _, spec := range specs {
+		if spec.NativeSkillDir != "" {
+			native = append(native, skills.Root{ID: spec.ID, Path: spec.NativeSkillDir, Source: domain.NativeSkill})
+		}
+	}
+	if known && len(state) == 0 {
+		if err := s.reconcileNativeSkillRoots(ctx, native); err != nil {
+			return err
+		}
+	}
 	roots := []skills.Root{
 		{ID: "builtin", Path: filepath.Join(s.cfg.DataDir, "builtin-skills"), Source: domain.BuiltinSkill},
 		{ID: "user", Path: filepath.Join(s.cfg.DataDir, "skills"), Source: domain.UserSkill},
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		roots = append(roots,
-			skills.Root{ID: "codex", Path: filepath.Join(home, ".codex", "skills"), Source: domain.NativeSkill},
-			skills.Root{ID: "pi", Path: filepath.Join(home, ".pi", "agent", "skills"), Source: domain.NativeSkill})
 	}
 	var scanErr error
 	for _, root := range roots {
@@ -71,7 +78,65 @@ func (s *Service) scanSkillCatalog(ctx context.Context, state skillScanState) er
 		info, err := os.Stat(root.Path)
 		scanErr = errors.Join(scanErr, s.scanSkillRoot(ctx, state, root, info, err))
 	}
-	return errors.Join(scanErr, s.scanProjectSkills(ctx, state))
+	return errors.Join(scanErr, s.scanNativeSkills(ctx, state, native), s.scanProjectSkills(ctx, state))
+}
+
+func (s *Service) reconcileNativeSkillRoots(ctx context.Context, roots []skills.Root) error {
+	declared := make([]string, len(roots))
+	for i, root := range roots {
+		declared[i] = root.ID
+	}
+	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		ids, err := tx.MarkUndeclaredNativeSkillsMissing(declared)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			emit(events, domain.EventSkill, domain.Scope{}, id)
+		}
+		return nil
+	})
+}
+
+func (s *Service) scanNativeSkills(ctx context.Context, state skillScanState, roots []skills.Root) error {
+	if len(roots) == 0 {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return nil
+	}
+	home, err = filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	anchor, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer anchor.Close()
+	var scanErr error
+	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(scanErr, err)
+		}
+		root.Path = filepath.Join(home, root.Path)
+		info, err := nativeSkillRootInfo(anchor, root.Path)
+		scanErr = errors.Join(scanErr, s.scanSkillRoot(ctx, state, root, info, err))
+	}
+	return scanErr
+}
+
+func nativeSkillRootInfo(home *os.Root, path string) (os.FileInfo, error) {
+	target, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	relative, err := filepath.Rel(home.Name(), target)
+	if err != nil || !filepath.IsLocal(relative) || relative == "." {
+		return nil, domain.Invalid
+	}
+	return home.Stat(relative)
 }
 
 func (s *Service) scanProjectSkills(ctx context.Context, state skillScanState) error {

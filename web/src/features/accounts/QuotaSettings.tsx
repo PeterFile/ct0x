@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from "react";
-import { accountProviders, type AccountProvider, type ProviderAccount } from "../../api/accounts";
+import { providerName, type ProviderAccount } from "../../api/accounts";
 import { quotasPath, type QuotaAlert, type QuotaReport, type AccountQuota } from "../../api/quotas";
+import type { DriverSpec } from "../../api/types";
 import { Data, Form, type Write } from "../operations/shared";
 import { percent, Quotas, remaining } from "./QuotaMonitor";
 
@@ -42,10 +43,10 @@ function details(item: AccountQuota) {
   return parts.filter(Boolean).join(" · ");
 }
 
-function AlertRow({ alert, report, write }: { alert: QuotaAlert; report: QuotaReport; write: Write }) {
+function AlertRow({ alert, report, providers, write }: { alert: QuotaAlert; report: QuotaReport; providers: DriverSpec[]; write: Write }) {
   const state = useContext(Quotas);
   const item = report.items?.find(q => q.provider_id === alert.provider_id && q.account_id === alert.account_id);
-  const label = accountProviders[alert.provider_id] + " · " + (item?.label || "本机配置") + " · " + windowName(alert.key);
+  const label = providerName(providers, alert.provider_id) + " · " + (item?.label || "本机配置") + " · " + windowName(alert.key);
   return <div className="quota-alert" data-spent={alert.threshold === 100}>
     <span>{label}已用 {percent(alert.used_percent)}，{alert.threshold === 100 ? "额度已耗尽" : "达到 " + alert.threshold + "% 提醒线"}</span>
     <button type="button" className="button-link" aria-label={"关闭" + label + "提醒"} disabled={write.busy}
@@ -55,7 +56,7 @@ function AlertRow({ alert, report, write }: { alert: QuotaAlert; report: QuotaRe
   </div>;
 }
 
-export function QuotaSettings({ write }: { write: Write }) {
+export function QuotaSettings({ providers, write }: { providers: DriverSpec[]; write: Write }) {
   const state = useContext(Quotas);
   if (!state) return null;
   const { data, error, reload } = state;
@@ -70,17 +71,17 @@ export function QuotaSettings({ write }: { write: Write }) {
         <button type="submit" disabled={write.busy}>保存设置</button>
       </Form>
       <small>{data.monitoring ? "同一周期达到提醒线、95% 和 100% 时各提醒一次。" : "监控已关闭，暂停自动刷新和提醒，仍可手动刷新。"}</small>
-      {data.monitoring && data.alerts?.map(alert => <AlertRow key={alert.id} alert={alert} report={data} write={write} />)}
+      {data.monitoring && data.alerts?.map(alert => <AlertRow key={alert.id} alert={alert} report={data} providers={providers} write={write} />)}
     </section>}
   </Data>;
 }
 
 const statuses = { ok: "", unknown: "暂未取得额度", login: "请重新登录", unsupported: "暂不支持查询额度" };
 
-export function AccountUsage({ provider, account, write }: { provider: AccountProvider; account?: ProviderAccount; write: Write }) {
+export function AccountUsage({ provider, account, write }: { provider: DriverSpec; account?: ProviderAccount; write: Write }) {
   const state = useContext(Quotas);
   const [now, setNow] = useState(Date.now);
-  const item = state?.data?.items?.find(q => q.provider_id === provider && q.account_id === (account?.id ?? "")
+  const item = state?.data?.items?.find(q => q.provider_id === provider.id && q.account_id === (account?.id ?? "")
     && (!account || q.auth_revision === account.auth_revision));
   const hasReset = item?.windows?.some(w => w.resets_at);
   useEffect(() => {
@@ -90,7 +91,7 @@ export function AccountUsage({ provider, account, write }: { provider: AccountPr
     return () => window.clearInterval(timer);
   }, [hasReset]);
   if (!state?.data || !item) return null;
-  const label = accountProviders[provider] + " · " + (account?.label || "本机配置");
+  const label = (provider.display_name || provider.id) + " · " + (account?.label || "本机配置");
   const stale = item.stale || state.error;
   const info = details(item);
   const threshold = state.data.threshold;
@@ -101,14 +102,14 @@ export function AccountUsage({ provider, account, write }: { provider: AccountPr
     item.updated_at && new Date(item.updated_at).toLocaleString("zh-CN"),
   ].filter(Boolean).join(" · ");
   async function refresh() {
-    const target = { provider_id: provider, account_id: account?.id ?? "" };
+    const target = { provider_id: provider.id, account_id: account?.id ?? "" };
     const result = await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, "已检查" + label + "的额度。");
     if (result) state?.reload();
   }
   return <div className={"quota-details" + (account ? "" : " quota-host")} role="group" aria-label={label + "额度"}>
     <div className="quota-caption">
       <small>{summary}</small>
-      {provider !== "pi" && <button className="button-link" type="button" onClick={refresh}
+      {provider.capabilities.quota && <button className="button-link" type="button" onClick={refresh}
         disabled={write.busy} aria-label={"刷新" + label + "额度"}>刷新额度</button>}
     </div>
     {item.ordinary_usage_allowed === false && <span className="quota-unavailable">普通额度不可用</span>}

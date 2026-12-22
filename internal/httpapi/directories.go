@@ -46,11 +46,21 @@ type directoryBrowser struct {
 	protectedRoots []string
 }
 
-func directoryRoute(dataDir string, node domain.ExecutionNodeID) Route {
+type driverSpecSource interface {
+	DriverSpecs() ([]domain.DriverSpec, bool)
+}
+
+func directoryRoute(dataDir string, node domain.ExecutionNodeID, specs []domain.DriverSpec) Route {
 	home, _ := os.UserHomeDir()
 	config, _ := os.UserConfigDir()
 	browser := directoryBrowser{node: node, home: resolveDirectorySetting(home), protectedRoots: append([]string{}, systemDirectories...)}
-	for _, path := range []string{dataDir, config, os.Getenv("CODEX_HOME"), os.Getenv("PI_CODING_AGENT_DIR")} {
+	paths := []string{dataDir, config}
+	for _, spec := range specs {
+		for _, name := range spec.ProtectedHomeEnvVars {
+			paths = append(paths, os.Getenv(name))
+		}
+	}
+	for _, path := range paths {
 		if root := resolveDirectorySetting(path); root != "" {
 			browser.protectedRoots = append(browser.protectedRoots, strings.ToLower(root))
 		}
@@ -85,8 +95,15 @@ func resolveDirectorySetting(path string) string {
 	if err != nil {
 		return ""
 	}
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		path = resolved
+	for parent := path; ; parent = filepath.Dir(parent) {
+		resolved, err := filepath.EvalSymlinks(parent)
+		if err == nil {
+			path = filepath.Join(resolved, strings.TrimPrefix(path, parent))
+			break
+		}
+		if !errors.Is(err, os.ErrNotExist) || parent == "/" {
+			break
+		}
 	}
 	if path != "/" {
 		if dir, err := openDirectory(path); err == nil {

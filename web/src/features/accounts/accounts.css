@@ -6,6 +6,7 @@
 }
 .account-heading > :last-child { margin-inline-start: auto; flex: none; }
 .account-heading > div:first-of-type { min-width: 0; }
+.account-heading > div:first-of-type:last-child { flex: 1; margin-inline-start: 0; }
 .account-heading p, .account-group small {
   font-size: var(--text-compact);
   color: var(--color-secondary);
@@ -14,7 +15,7 @@
   padding-block: var(--space-4) var(--space-2);
   border-block-start: var(--border-rule);
 }
-.account-group :is(h3, h4) { margin-block-end: 3px; }
+.account-group :is(h3, h4) { margin-block-end: 3px; overflow-wrap: anywhere; }
 .account-group h4 span {
   margin-inline-start: var(--space-2);
   font-size: var(--text-meta);
@@ -33,6 +34,7 @@
 .account-editor code {
   padding: var(--space-2);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: all;
 }
 .account-editor label {

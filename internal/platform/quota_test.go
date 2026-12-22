@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/provider"
 	"agentworkspace/internal/store"
 )
 
@@ -38,7 +39,7 @@ func TestQuotaAlertsResetIndependently(t *testing.T) {
 }
 
 type controlledQuota struct {
-	domain.Provider
+	*provider.DriverRegistry
 	probe func(context.Context, string) (domain.AccountQuota, error)
 }
 
@@ -55,7 +56,12 @@ func TestQuotaDiscardLateRefresh(t *testing.T) {
 	defer db.Close()
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	probe := controlledQuota{probe: func(ctx context.Context, home string) (domain.AccountQuota, error) {
+	registry, err := provider.NewProductionRegistry(nil, t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	probe := controlledQuota{DriverRegistry: registry, probe: func(ctx context.Context, home string) (domain.AccountQuota, error) {
 		close(entered)
 		select {
 		case <-ctx.Done():
