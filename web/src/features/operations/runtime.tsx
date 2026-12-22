@@ -438,7 +438,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       </button>}
     </RunSummary>
     {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
-      <div role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</div> :
+      <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</span> :
       <>
         {(needsAction || write.path?.endsWith("/cancel")) &&
           <RunCancel key={execution.id} run={run} write={write} memberLabel={memberLabel} feedbackSlot={context.feedbackSlot}
@@ -660,7 +660,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
 
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <div ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</div>;
+    return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</span>;
   }
 
   return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
