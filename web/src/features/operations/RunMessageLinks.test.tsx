@@ -137,6 +137,8 @@ it("收起追踪中止本次查看，拒绝或迟到时不打开，复查成功�
   fireEvent.click(openTrace);
   expect(screen.queryByRole("alert")).toBeNull();
   const dialog = await traceDialog(openTrace);
+  expect(dialog.getByRole("button", { name: "关闭追踪" }).closest("dialog")?.parentElement).toBe(document.body);
+  expect(screen.queryByText("正在打开追踪…")).toBeNull();
   fireEvent.click(dialog.getByRole("button", { name: "关闭追踪" }));
   expect(openTrace).toHaveFocus();
   expect(openTrace).toHaveAttribute("aria-expanded", "false");

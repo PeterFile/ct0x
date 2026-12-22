@@ -45,6 +45,9 @@ it("任务受阻和待答先于并行工作，按实际负责人显示，不挪�
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 任务受阻 · 缺少资料，如何继续？");
   rerender(display(running, [decision, { ...decision, id: "other", kind: "decision", question: { text: "选择哪种格式？" } }]));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等你回答 · 选择哪种格式？");
+  rerender(display(running, [{ ...decision, kind: "decision", question: { action: "native_reply", text: "请回答以下问题",
+    items: ["采用哪种格式？", "保留日期吗？"].map((text, index) => ({ id: String(index), text, kind: "single", options: [{ id: "keep", label: "保留" }] })) } }]));
+  expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 等你回答 · 采用哪种格式？ · 共 2 题");
   rerender(display(running, [{ ...decision, owner_member_id: "helper" }]));
   expect(screen.getByRole("img")).toHaveAccessibleName("周一 · 正在准备");
   const unknown = receive(running, { sequence: 2, closed: true, state: "unknown" });
