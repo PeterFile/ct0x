@@ -1,3 +1,4 @@
+import type { AvatarMood } from "../../Avatar";
 import type { Task, TaskStatus } from "../../api/types";
 
 export const taskStates: Record<TaskStatus, string> = {
@@ -15,4 +16,22 @@ export function taskStatusLabel(task: Task) {
   if (task.pause_state === "requested") return "已请求暂停";
   if (task.pause_state === "paused") return "已暂停";
   return taskStates[task.status];
+}
+
+const taskMoods: Record<ReturnType<typeof taskStatusState>, AvatarMood> = {
+  queued: "waiting",
+  running: "working",
+  waiting_answer: "question",
+  blocked: "blocked",
+  partial: "waiting",
+  awaiting_review: "waiting",
+  completed: "completed",
+  stopped: "unknown",
+  failed: "blocked",
+  paused: "unknown",
+  pause_requested: "waiting",
+};
+
+export function taskStatusMood(task: Task): AvatarMood {
+  return taskMoods[taskStatusState(task)];
 }

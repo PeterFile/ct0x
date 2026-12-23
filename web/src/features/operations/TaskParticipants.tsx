@@ -7,6 +7,7 @@ import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import type { PanelContext } from "./shared";
 import { StatusMark, type MarkState } from "./StatusMark";
+import { taskStatusMood } from "./task-status";
 import type { taskActivity } from "./TaskTimeline";
 import "./task-participants.css";
 
@@ -151,6 +152,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
 
   if (!entries.length) return null;
 
+  const mood = taskStatusMood(task);
   const visible = entries.slice(0, MAX_VISIBLE);
   const overflow = entries.length - visible.length;
 
@@ -177,7 +179,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
             key={entry.id}
             className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
           >
-            <Avatar id={entry.id} size={22} kind={entry.member ? "member" : "system"} />
+            <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} />
           </span>
         ))}
         {overflow > 0 && <span className="participant-stack-overflow">+{overflow}</span>}
