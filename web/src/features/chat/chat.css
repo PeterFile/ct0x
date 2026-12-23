@@ -542,7 +542,7 @@
 @media (hover: hover) and (pointer: fine) {
   .message > .message-body > header { min-height: 25px; }
   .message:not(:has(> .message-actions > .reply-progress)) > .message-body > header,
-  .message[data-grouped=true]:not(:has(> .message-actions > .reply-progress)) > .message-body { padding-inline-end: 98px; }
+  .message[data-grouped=true]:not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)) > .message-body { padding-inline-end: 98px; }
   .message-actions:not(:has(> .reply-progress)) { grid-row: 2; margin-top: -3px; }
   .member-notice > .message-body::before {
     content: "";
@@ -550,7 +550,7 @@
     width: 98px;
     height: 25px;
   }
-  .message[data-grouped=true]:not(:has(> .message-actions > .reply-progress)) >
+  .message[data-grouped=true]:not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)) >
     .message-body:has(> .chat-markdown > p:first-child):has(> .message-route, > .message-decision) {
     padding-inline-end: 0;
     &::before {
@@ -578,6 +578,109 @@
 }
 .message[data-menu-open=true] .message-actions { pointer-events: none; }
 .message[data-menu-open=true] .message-actions :is(.icon-button, .reply-trace) { opacity: 0; }
+.message[data-outgoing="true"] {
+  grid-template-columns: minmax(0, 1fr) auto fit-content(min(78%, calc(100% - 10rem), 38rem));
+  column-gap: 6px;
+}
+.message[data-outgoing="true"][data-located="true"] {
+  box-shadow: inset -3px 0 var(--color-indicator);
+}
+.message[data-outgoing="true"] > .message-quote {
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+.message[data-outgoing="true"] > .message-quote::before { display: none; }
+.message[data-outgoing="true"] > time {
+  grid-area: 2 / 2;
+  align-self: end;
+  margin-bottom: 4px;
+}
+.message[data-outgoing="true"] > .message-body {
+  grid-area: 2 / 3;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.message[data-outgoing="true"] > .message-body > * { max-width: 100%; }
+.message[data-outgoing="true"] > .message-body > .message-route {
+  justify-content: flex-end;
+  text-align: end;
+}
+.message[data-outgoing="true"] > .message-body > .chat-references {
+  justify-content: flex-end;
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown {
+  padding: 8px 13px;
+  border-radius: 18px 18px 5px 18px;
+  background: var(--color-brand);
+  color: var(--color-heading);
+}
+.message[data-outgoing="true"]:not([data-grouped="true"]):has(+ .message[data-outgoing="true"][data-grouped="true"]) > .message-body > .chat-markdown {
+  border-radius: 18px 18px 6px 18px;
+}
+.message[data-outgoing="true"][data-grouped="true"]:has(+ .message[data-outgoing="true"][data-grouped="true"]) > .message-body > .chat-markdown {
+  border-radius: 18px 6px 6px 18px;
+}
+.message[data-outgoing="true"][data-grouped="true"]:not(:has(+ .message[data-outgoing="true"][data-grouped="true"])) > .message-body > .chat-markdown {
+  border-radius: 18px 6px 5px 18px;
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown a {
+  color: var(--color-heading);
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown :not(pre) > code {
+  background: var(--color-hover-strong);
+  border-color: var(--color-rule-strong);
+  color: var(--color-heading);
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown :is(.message-mention, .chat-preview-link:not(:has(img))) {
+  color: var(--color-heading);
+  background: var(--color-hover-strong);
+  border-color: var(--color-rule-strong);
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown .chat-preview-link:not(:has(img)):hover:not(:disabled) {
+  background: var(--color-field-stroke);
+  border-color: var(--color-field-stroke-hover);
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown .chat-preview-link > svg {
+  color: var(--color-heading);
+}
+.message[data-outgoing="true"] > .message-body > .chat-markdown blockquote {
+  color: var(--color-heading);
+  border-inline-start-color: var(--color-field-stroke-hover);
+}
+.message[data-outgoing="true"] > .message-actions {
+  grid-area: 2 / 1;
+  align-self: center;
+  flex-wrap: nowrap;
+  margin-top: 0;
+}
+.message[data-outgoing="true"] > .message-actions:has([role=status], [role=alert]) {
+  grid-area: 3 / 1 / auto / -1;
+  justify-self: end;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+@container chat (max-width: 30rem) {
+  .message[data-outgoing="true"] {
+    grid-template-columns: minmax(0, 1fr) auto fit-content(min(86%, 38rem));
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .message[data-outgoing="true"] > .message-actions:not(:has([role=status], [role=alert])) {
+      position: absolute;
+      grid-area: auto;
+      inset-block-start: -14px;
+      inset-inline-end: 8px;
+      padding: 1px;
+      background: var(--color-floating);
+      border: var(--border-rule);
+      border-radius: var(--radius-control);
+      box-shadow: var(--overlay-shadow);
+    }
+    .message[data-outgoing="true"][data-menu-open="true"] > .message-actions:not(:has([role=status], [role=alert])) {
+      opacity: 0;
+    }
+  }
+}
 .message-actions .icon-button { width: 28px; height: 28px; border-radius: var(--radius-sm); }
 .message-actions .icon-button:focus-visible { outline-offset: -2px; }
 .message-actions .icon-button:hover:not(:disabled) { background: var(--color-hover-strong); color: var(--color-heading); }
@@ -1401,6 +1504,12 @@
   .message-actions .reply-trace { min-height: 44px; }
   .message > time { opacity: 1; }
   .message[data-grouped="true"] > .message-rail::after { opacity: 0; }
+  .message[data-outgoing="true"] > .message-actions {
+    grid-area: 3 / 1 / auto / -1;
+    justify-self: end;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
 }
 
 @container chat (max-width: 360px) {

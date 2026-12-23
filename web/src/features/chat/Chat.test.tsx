@@ -759,6 +759,82 @@ it("建频道的管理员通知以纯文本展示成员名称且无悬停提示"
   expect(name).not.toHaveAttribute("data-tip");
 });
 
+it("本人消息以无头像、无可见署名、无引导线的气泡展示并支持连续归组，成员消息保持不变", async () => {
+  const firstMine: Message = { ...message, id: "u1", sender_id: "local-user", source_kind: "local_user_chat", sequence: 2, content: "请先核对导出格式" };
+  const secondMine: Message = { ...message, id: "u2", sender_id: "local-user", source_kind: "local_user_chat", sequence: 3, content: "顺便检查编码" };
+  const policyMine: Message = { ...message, id: "u3", sender_id: "local-user", source_kind: "local_user_policy", sequence: 4, content: "按当前方案执行" };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(policyMine, secondMine, firstMine, message)));
+  render(chat([member]));
+  const [theirs, ownFirst, ownGrouped, ownPolicy] = await screen.findAllByRole("article");
+
+  expect(theirs).toHaveAttribute("data-outgoing", "false");
+  expect(within(theirs).getByRole("button", { name: "成员头像 林青" })).toBeEnabled();
+  expect(theirs.querySelector(".message-rail")).not.toBeNull();
+  expect(theirs.querySelector("header")).toHaveTextContent("林青");
+
+  for (const [row, item, isGrouped] of [
+    [ownFirst, firstMine, "false"],
+    [ownGrouped, secondMine, "true"],
+    [ownPolicy, policyMine, "false"],
+  ] as const) {
+    expect(row).toHaveAttribute("data-outgoing", "true");
+    expect(row).toHaveAttribute("data-grouped", isGrouped);
+    expect(row.querySelector(".avatar-art, .member-avatar")).toBeNull();
+    expect(row.querySelector(".message-rail")).toBeNull();
+    expect(row.querySelector("header")).toBeNull();
+    expect(row.querySelector(".sr-only")).toHaveTextContent("你");
+    expect(within(row).getByRole("button", { name: /^发送于 / })).toBeInTheDocument();
+    expect(within(row).getByText(item.content).closest(".chat-markdown")?.parentElement).toHaveClass("message-body");
+  }
+});
+
+it("带内联问题卡或决断回执的用户消息不渲染为气泡，且不与相邻本人气泡归组", async () => {
+  const beforeMsg: Message = { ...message, id: "u-before", sender_id: "local-user", source_kind: "local_user_chat", sequence: 1, content: "先发一条普通消息" };
+  const questionMsg: Message = { ...message, id: "u-question", sender_id: "local-user", source_kind: "local_user_chat", sequence: 2, content: "确认是否发布" };
+  const afterMsg: Message = { ...message, id: "u-after", sender_id: "local-user", source_kind: "local_user_chat", sequence: 3, content: "再补充一条普通消息" };
+  const groupedAfterMsg: Message = { ...message, id: "u-after-grouped", sender_id: "local-user", source_kind: "local_user_chat", sequence: 4, content: "继续补充" };
+  const receiptMsg: Message = { ...message, id: "u-receipt", sender_id: "local-user", source_kind: "local_user_policy", sequence: 5, content: "同意方案 A" };
+  const receiptDecision: Decision = {
+    ...scope, id: "d-receipt", version: 1, source_message_id: receiptMsg.id, author_member_id: member.id,
+    owner_member_id: member.id, kind: "decision", relay: "origin_channel", status: "answered",
+    question: { text: "选择发布方案？" },
+    answer_text: "同意方案 A",
+    answered_at: scope.created_at,
+  };
+  const inlineDecision: Decision = {
+    ...scope, id: "d-inline", version: 1, source_message_id: questionMsg.id, author_member_id: member.id,
+    owner_member_id: member.id, kind: "decision", relay: "origin_channel", status: "open",
+    question: { text: "确认是否发布？" },
+  };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) :
+    page(receiptMsg, groupedAfterMsg, afterMsg, questionMsg, beforeMsg)));
+  render(<Chat {...chat([member]).props}
+    answersByMessage={new Map([[receiptMsg.id, receiptDecision]])}
+    decisionsByMessage={new Map([[questionMsg.id, inlineDecision]])}
+    onAnswer={vi.fn()} />);
+  const [beforeRow, questionRow, afterRow, groupedAfterRow, receiptRow] = await screen.findAllByRole("article");
+
+  expect(beforeRow).toHaveAttribute("data-outgoing", "true");
+  expect(beforeRow).toHaveAttribute("data-grouped", "false");
+
+  for (const row of [questionRow, receiptRow]) {
+    expect(row).toHaveAttribute("data-outgoing", "false");
+    expect(row).toHaveAttribute("data-grouped", "false");
+    expect(row.querySelector(".avatar-art")).not.toBeNull();
+    expect(row.querySelector(".message-rail")).not.toBeNull();
+    expect(row.querySelector("header")).toHaveTextContent("你");
+  }
+
+  expect(afterRow).toHaveAttribute("data-outgoing", "true");
+  expect(afterRow).toHaveAttribute("data-grouped", "false");
+  expect(afterRow.querySelector(".avatar-art, .member-avatar")).toBeNull();
+  expect(afterRow.querySelector(".message-rail")).toBeNull();
+  expect(afterRow.querySelector("header")).toBeNull();
+
+  expect(groupedAfterRow).toHaveAttribute("data-outgoing", "true");
+  expect(groupedAfterRow).toHaveAttribute("data-grouped", "true");
+});
+
 it("同名同职责且短标识相撞时姓名、头像和通知分别区分，仅头像保留资料卡入口", async () => {
   const creator = { ...member, id: "creator-suffix", role: "开发" };
   const created = { ...member, id: "created-suffix", role: "开发", creator_id: creator.id };
@@ -2033,15 +2109,16 @@ it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普�
   expect(rows[2].querySelector("header strong")).not.toHaveAttribute("style");
 });
 
-it("普通消息和分组连续消息渲染连接头像的垂直引导线，黑色和用户消息回退默认色，成员通知不渲染引导线", async () => {
+it("普通消息和分组连续消息渲染连接头像的垂直引导线，黑色和系统消息回退默认色，成员通知与本人气泡不渲染引导线", async () => {
   const darkMember: Member = { ...member, id: "dark-member", name: "墨染" };
   saveAppearance(darkMember.id, { shape: shapes[0], tint: tints[0] });
   const notice: Message = { ...scope, id: "n1", sender_id: member.id, source_kind: "platform", sequence: 1, content: "林青 已加入频道" };
   const head: Message = { ...message, id: "m1", sequence: 2, content: "第一段说明" };
   const grouped: Message = { ...message, id: "m2", sequence: 3, content: "紧接补充" };
   const darkMsg: Message = { ...message, id: "m3", sender_id: darkMember.id, sequence: 4, content: "黑色头像成员消息" };
-  const userMsg: Message = { ...scope, id: "m4", sender_id: "me", source_kind: "local_user_chat", sequence: 5, content: "用户消息" };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, head, grouped, darkMsg, userMsg)));
+  const systemMsg: Message = { ...scope, id: "m4", sender_id: "platform", source_kind: "platform", sequence: 5, content: "系统消息" };
+  const userMsg: Message = { ...scope, id: "m5", sender_id: "me", source_kind: "local_user_chat", sequence: 6, content: "用户消息" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, head, grouped, darkMsg, systemMsg, userMsg)));
   render(<MemberIdentities members={[member, darkMember]}>
     {chat([member, darkMember])}
   </MemberIdentities>);
@@ -2064,7 +2141,10 @@ it("普通消息和分组连续消息渲染连接头像的垂直引导线，黑�
   expect(darkRail).not.toHaveAttribute("data-tinted");
   expect(darkRail.style.getPropertyValue("--speaker-tint")).toBe("");
 
-  const userRail = rows[4].querySelector<HTMLElement>(".message-rail")!;
-  expect(userRail).not.toHaveAttribute("data-tinted");
-  expect(userRail.style.getPropertyValue("--speaker-tint")).toBe("");
+  const systemRail = rows[4].querySelector<HTMLElement>(".message-rail")!;
+  expect(systemRail).not.toHaveAttribute("data-tinted");
+  expect(systemRail.style.getPropertyValue("--speaker-tint")).toBe("");
+
+  expect(rows[5]).toHaveAttribute("data-outgoing", "true");
+  expect(rows[5].querySelector(".message-rail")).toBeNull();
 });
