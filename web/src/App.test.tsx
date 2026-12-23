@@ -1619,6 +1619,89 @@ it("频道读取失败时从单栏拉宽保留重试焦点，重读仅发往原�
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("窄屏隐藏项目树且打开频道详情面板时仍展示项目与频道错误并可独立重试", async () => {
+  const { writes } = setup();
+  const media = new EventTarget();
+  let width = 1440;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  const fallback = globalThis.fetch;
+  let rejectProjects = false;
+  let rejectChannels = false;
+  let projectReads = 0;
+  let channelReads = 0;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+    const path = url.split("?")[0];
+    if (path === base + "/projects") {
+      projectReads += 1;
+      if (rejectProjects) {
+        return Promise.resolve(Response.json({ error: { code: "unavailable", message: "项目目录暂时不可用。" } }, { status: 503 }));
+      }
+    }
+    if (path === base + "/projects/p1/channels") {
+      channelReads += 1;
+      if (rejectChannels) {
+        return Promise.resolve(Response.json({ error: { code: "unavailable", message: "频道目录暂时不可用。" } }, { status: 503 }));
+      }
+    }
+    return fallback(url, init);
+  });
+  try {
+    const { container } = render(<App />);
+    const input = await openChannel();
+    await screen.findByText(message.content);
+    fireEvent.change(input, { target: { value: "窄屏切换保留草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    const context = container.querySelector<HTMLElement>("#channel-context")!;
+    await within(context).findByRole("button", { name: "新建任务" });
+
+    rejectProjects = true;
+    rejectChannels = true;
+    const events = FakeSource.instances.at(-1)!;
+    act(() => {
+      events.send("project", "p-fail", { project_id: "p1" });
+      events.send("channel", "c-fail", { project_id: "p1" });
+    });
+    await screen.findByRole("button", { name: "重新读取项目" });
+    await screen.findByRole("button", { name: "重新读取频道" });
+    expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
+    expect(container.querySelector("#project-list .tree-alerts")).not.toBeNull();
+
+    act(() => { width = 900; media.dispatchEvent(new Event("change")); });
+    expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
+    expect(container.querySelector("#channel-chat .tree-alerts")).not.toBeNull();
+
+    act(() => { width = 390; media.dispatchEvent(new Event("change")); });
+    expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
+    const contextAlerts = container.querySelector<HTMLElement>("#channel-context .tree-alerts")!;
+    expect(contextAlerts).not.toBeNull();
+    expect(within(contextAlerts).getAllByRole("alert")).toHaveLength(2);
+    expect(within(contextAlerts).getByRole("button", { name: "重新读取项目" })).toBeVisible();
+    expect(within(contextAlerts).getByRole("button", { name: "重新读取频道" })).toBeVisible();
+
+    rejectProjects = false;
+    const beforeProjects = projectReads;
+    fireEvent.click(within(contextAlerts).getByRole("button", { name: "重新读取项目" }));
+    await waitFor(() => expect(within(contextAlerts).queryByRole("button", { name: "重新读取项目" })).toBeNull());
+    expect(projectReads - beforeProjects).toBe(1);
+    expect(within(contextAlerts).getAllByRole("alert")).toHaveLength(1);
+    expect(within(contextAlerts).getByRole("button", { name: "重新读取频道" })).toBeVisible();
+
+    rejectChannels = false;
+    const beforeChannels = channelReads;
+    fireEvent.click(within(contextAlerts).getByRole("button", { name: "重新读取频道" }));
+    await waitFor(() => expect(container.querySelector(".tree-alerts")).toBeNull());
+    expect(channelReads - beforeChannels).toBe(1);
+
+    fireEvent.click(within(context).getByRole("button", { name: "返回聊天" }));
+    expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("窄屏切换保留草稿");
+    expect(writes).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("按项目和频道标记待决及本地草稿，清空后及时移除", async () => {
   const { items } = setup();
   items.push({ ...decision("p1", "d3"), status: "withdrawn" }, decision("p1", "d4"));

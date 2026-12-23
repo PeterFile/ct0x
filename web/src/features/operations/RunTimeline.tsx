@@ -16,11 +16,41 @@ type Entry = {
   state?: string;
   stateKey?: string;
   content?: string;
+  preview?: string;
   summary?: string;
   evidence?: ReactNode;
 };
 
 const toolStates = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
+
+const firstReview = "整体交付尚未确认。请对照用户原始需求和已有报告，补派或接手遗漏的工作，集成并验证。已完成的部分无需重做。交回完整结果或说明阻塞原因。";
+const reviewTasks = "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。";
+
+function triggerPreview(run: AgentRun, source: NonNullable<AgentRun["trigger"]>) {
+  if (!run.task_id || source.task_id !== run.task_id || source.project_id !== run.project_id ||
+      source.channel_id !== run.channel_id || !source.content) return;
+  if (source.source_kind === "member") {
+    const text = Array.from(source.content);
+    return text.length > 100 ? text.slice(0, 100).join("") + "…" : undefined;
+  }
+  if (source.source_kind !== "platform" || source.sender_id !== "platform" || source.subarea_id !== run.task_id) return;
+  if (source.content === firstReview && /^delivery-followup:[^:]+:[1-9]\d*$/.test(run.wakeup_id)) {
+    return "整体交付未确认，已发起首次核对。";
+  }
+  if (!/^delegation-batch-.+$/.test(run.wakeup_id)) return;
+  const match = source.content.match(/^委派结果已汇总，已交回 (0|[1-9]\d*) 项，共 ([1-9]\d*) 项。(至少一项执行失败。)?(有执行结束后缺少正式交回。)?([\s\S]*)$/);
+  if (!match) return;
+  const [, count, total, failed, missing, next] = match;
+  if (!Number.isSafeInteger(Number(total)) || Number(count) > Number(total)) return;
+  const summary = "本批委派已交回 " + count + " 项，共 " + total + " 项。";
+  if (!failed && !missing) return !next && total === count ? summary : undefined;
+  if (!next.startsWith(reviewTasks)) return;
+  const questions = next.slice(reviewTasks.length);
+  const marker = "\n尚未交回：";
+  if (questions && (!questions.startsWith(marker) || questions.split(marker).length - 1 !== Number(total) - Number(count))) return;
+  return summary + (failed ? "\n" + failed : "") + (missing ? "\n有分工已结束，尚未正式交回报告。" : "") +
+    questions.replaceAll(marker, "\n尚未交回 · ");
+}
 
 function timed(entry: Entry) {
   const at = entry.at;
@@ -37,7 +67,12 @@ function timed(entry: Entry) {
 
 function records(run: AgentRun, page?: RunActivity) {
   const entries: Entry[] = [{ id: "created", title: "运行已登记", at: run.created_at }];
-  if (run.trigger) entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, content: run.trigger.content });
+  if (run.trigger) {
+    const preview = triggerPreview(run, run.trigger);
+    entries.push({ id: "trigger", title: "触发消息", at: run.trigger.created_at, preview,
+      content: preview ? undefined : run.trigger.content,
+      evidence: preview && <p className="ops-prose">{run.trigger.content}</p> });
+  }
   if (run.accepted_at) entries.push({ id: "accepted", title: "执行器已接收输入", at: run.accepted_at });
   if (run.cancel_requested_at) entries.push({ id: "cancel", title: "已请求取消", at: run.cancel_requested_at });
   for (const message of [...(page?.messages ?? [])].reverse()) {
@@ -105,6 +140,7 @@ function EventRow({ entry, showDay }: { entry: ReturnType<typeof timed>; showDay
       {entry.summary && <span className="run-tool-summary">{entry.summary}</span>}
     </div>
     {entry.evidence && <div id={evidence} className="run-evidence-body" hidden={!open}>{entry.evidence}</div>}
+    {entry.preview && !open && <p className="ops-prose run-trigger-preview">{entry.preview}</p>}
     {content && (content.length > 100 || content.split("\n", 7).length > 6 ?
       <RecordText text={content} /> : <p className="ops-prose">{content}</p>)}
   </li>;

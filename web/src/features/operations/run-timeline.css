@@ -73,6 +73,7 @@
   line-height: var(--leading-body);
 }
 .run-evidence-body pre { max-height: 42dvh; overflow: auto; margin: 0; }
+.ops-timeline .run-trigger-preview { font-size: var(--text-small); text-wrap: balance; }
 .ops-timeline .button-link { font-size: var(--text-compact); }
 @container operations (width < 36rem) {
   .run-evidence-body .ops-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }

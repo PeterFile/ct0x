@@ -349,9 +349,20 @@ export function Check({ name, label, initial, required }: {
   return <label className="ops-check"><input type="checkbox" name={name} defaultChecked={initial} required={required} />{label}</label>;
 }
 
-export function Facts({ rows }: { rows: ReadonlyArray<readonly [string, ReactNode]> }) {
-  return <dl className="ops-facts">{rows.filter(([, item]) => item !== undefined && item !== null && item !== "").map(([label, item]) =>
-    <div key={label}><dt>{label}</dt><dd>{item}</dd></div>)}</dl>;
+type FactRows = ReadonlyArray<readonly [string, ReactNode]>;
+
+function factList(rows: FactRows, technical = false) {
+  const visible = rows.filter(([, item]) => item != null && typeof item !== "boolean" &&
+    (typeof item !== "string" || item.trim().length > 0) && (!Array.isArray(item) || item.length > 0));
+  if (!visible.length) return null;
+  return <dl className="ops-facts">{visible.map(([label, item]) =>
+    <div key={label}><dt>{label}</dt><dd>
+      {technical && (typeof item === "string" || typeof item === "number") ? <code>{item}</code> : item}
+    </dd></div>)}</dl>;
+}
+
+export function Facts({ rows }: { rows: FactRows }) {
+  return factList(rows);
 }
 
 export const badgeTone = statusTone;
@@ -365,12 +376,10 @@ export function timestamp(iso?: string | null, empty = "未检测"): ReactNode |
   return <time dateTime={iso} title={iso}>{formatDateTime(iso, empty)}</time>;
 }
 
-export function TechnicalFacts({ rows, label = "查看技术标识", description }: Parameters<typeof Facts>[0] & { label?: string; description?: string }) {
-  return <details className="technical-facts"><summary aria-description={description}>{label}</summary>
-    <Facts rows={rows.map(([label, item]) => [
-      label,
-      (typeof item === "string" && item !== "") || typeof item === "number" ? <code>{item}</code> : item,
-    ])} />
+export function TechnicalFacts({ rows, label = "查看技术标识", description }: { rows: FactRows; label?: string; description?: string }) {
+  const list = factList(rows, true);
+  return list && <details className="technical-facts"><summary aria-description={description}>{label}</summary>
+    {list}
   </details>;
 }
 

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "./Chat";
-import { MessageReferences, ReferenceDialog, SyncMessage } from "./References";
+import { MessageReferences, ReferenceDialog, ReferenceList, SyncMessage } from "./References";
 import { recipientNames } from "./mentions";
 import type { Message, Task } from "../../api/types";
 
@@ -63,7 +63,9 @@ it("同一任务和引用只保留一个入口，同名异号、异版标题或�
   expect(shared).toHaveTextContent("引用及关联 · 核对统计口径");
   expect(shared).toHaveTextContent("部分完成 · 待审阅");
   expect(shared).toHaveTextContent("林青 · 已离开");
-  expect(links.getByText("项目原目录 · docs/说明.md").closest("button")).toBeNull();
+  const sourceFile = links.getByText("docs/说明.md", { selector: "code" });
+  expect(sourceFile.parentElement).toHaveTextContent("项目原目录 · docs/说明.md");
+  expect(sourceFile.closest("button")).toBeNull();
   fireEvent.click(shared);
   fireEvent.click(links.getByRole("button", { name: "任务 · 核对统计口径" }));
   expect(open.mock.calls).toEqual([["same"], ["other"]]);
@@ -106,10 +108,31 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   fireEvent.click(button("发送"));
   const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
   const row = within((await timeline.findByText("只讨论背景")).closest("article")!);
-  expect(row.getByText("项目原目录 · docs/说明.md")).toBeVisible();
+  const sent = row.getByText("docs/说明.md", { selector: "code" });
+  expect(sent).toBeVisible();
+  expect(sent.parentElement).toHaveTextContent("项目原目录 · docs/说明.md");
   expect(posted).toHaveLength(1);
   expect(posted[0].body).toEqual({ content: "只讨论背景", references: [file, { kind: "task", task_id: "old", title: "旧版导出", revision: 2 }] });
   expect(input).toHaveValue("");
+});
+
+it("长路径保留副本和可区分的文件名，展开和移除互不代替", () => {
+  const prefix = "资料/原件/".repeat(14);
+  const first = { ...file, kind: "file" as const, path: prefix + "第一轮/原始/访谈.md" };
+  const second = { ...first, path: prefix + "第二轮/原始/访谈.md" };
+  const tree = { ...first, copy_id: "w", copy_name: "子区工作树 · 访谈 · 9af0d765" };
+  const remove = vi.fn();
+  render(<ReferenceList items={[first, second, tree]} onRemove={remove} />);
+  expect(screen.getByText("…/第一轮/原始/访谈.md")).toBeVisible();
+  expect(screen.getByText("…/第二轮/原始/访谈.md")).toBeVisible();
+  const trigger = screen.getByText("…/原始/访谈.md").closest("summary")!;
+  expect(trigger).toHaveAccessibleName(tree.copy_name + " · " + tree.path);
+  fireEvent.click(trigger);
+  expect(trigger.nextElementSibling).toHaveTextContent(tree.path);
+  expect(trigger.nextElementSibling).toBeVisible();
+  expect(remove).not.toHaveBeenCalled();
+  fireEvent.click(button("移除引用 " + tree.copy_name + " · " + tree.path));
+  expect(remove).toHaveBeenCalledExactlyOnceWith(tree);
 });
 
 it("同步到指定的活跃子区，断线后使用同一请求重试", async () => {

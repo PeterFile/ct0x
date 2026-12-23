@@ -28,3 +28,21 @@ export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, waiting = 
   if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
   return run.state ? statuses[run.state] : "正在同步进度";
 }
+
+const endings = {
+  not_started: ["未能启动", "提供方未能启动，请查看运行日志。"],
+  failed: ["执行失败", "提供方报告执行失败，请查看运行日志。"],
+  truncated: ["回复中断", "提供方未完成本轮回复，请查看运行日志。"],
+} as const;
+
+export function liveReceipt(run: LiveRunActivity, reason?: string) {
+  const state = run.state;
+  if (state === "unknown" && reason === "请核对原运行。在确认前，执行锁会保留。") {
+    return { label: "结果未知，核实前保留执行锁。", reason: undefined };
+  }
+  if (state === "not_started" || state === "failed" || state === "truncated") {
+    const [label, fallback] = endings[state];
+    return { label, reason: !reason?.trim() || reason === fallback || reason === label ? "请查看运行日志" : reason };
+  }
+  return { label: liveStatusLabel(run, true), reason };
+}

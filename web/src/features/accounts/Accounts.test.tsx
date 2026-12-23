@@ -121,3 +121,64 @@ it("列表读取失败可重试，创建失败保留别名", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("账号别名已存在");
   expect(screen.getByLabelText("账号别名")).toHaveValue("研发");
 });
+
+it.each([
+  [{ auth_present: false }, "暂未检测到凭据，请检查登录结果。"],
+  [{ id: "wrong" }, "检查结果与当前账号不符，请刷新列表核对。"],
+  [{ provider_id: "other" }, "检查结果与当前账号不符，请刷新列表核对。"],
+] as const)("检查未确认时留在当前账号，不显示绿色成功提示 %s", async (result, text) => {
+  const original = { ...account, auth_present: false };
+  const request = vi.fn().mockResolvedValueOnce([original]).mockResolvedValueOnce({ ...account, ...result })
+    .mockResolvedValueOnce([original]).mockResolvedValueOnce(account).mockResolvedValue([account]);
+  await show(request);
+  await click("登录");
+  await click("已登录，检查凭据");
+  const row = await screen.findByRole("article", { name: account.label });
+  const notice = await within(row).findByText(text);
+  expect(notice).toHaveAttribute("role", "status");
+  expect(document.querySelector('.ui-callout[data-tone="success"]')).toBeNull();
+  expect(screen.getByText(account.login_command)).toBeVisible();
+  await click("已登录，检查凭据");
+  expect(await screen.findByText("已检测到凭据，登录配置已更新。")).toBeVisible();
+  await click("管理");
+  expect(screen.queryByText("已检测到凭据，登录配置已更新。")).toBeNull();
+  expect(screen.queryByText(text)).toBeNull();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "PATCH")).toHaveLength(2);
+});
+
+it("移除前展示已保存的对象，取消和退出都还焦并保留未保存的别名、顺序", async () => {
+  const other = { ...account, id: "other", priority: 2, label: "协作账号" };
+  const request = vi.fn().mockResolvedValue([{ ...account, default: true }, other]);
+  await show(request);
+  const row = within(await screen.findByRole("article", { name: account.label }));
+  fireEvent.click(row.getByRole("button", { name: "管理" }));
+  fireEvent.change(row.getByLabelText("账号别名"), { target: { value: "新名称" } });
+  fireEvent.change(row.getByLabelText("备用顺序"), { target: { value: "2" } });
+  const trigger = row.getByRole("button", { name: "移除账号" });
+  for (const method of ["keyboard", "button"]) {
+    fireEvent.click(trigger);
+    expect(row.getByText(/本机登录文件会保留/)).toHaveTextContent(/工作账号.*恢复本机默认配置/);
+    expect(row.queryByRole("button", { name: "保存" })).toBeNull();
+    const cancel = row.getByRole("button", { name: "取消" });
+    expect(cancel).toHaveFocus();
+    if (method === "keyboard") fireEvent.keyDown(cancel, { key: "Escape" });
+    else fireEvent.click(cancel);
+    expect(trigger).toHaveFocus();
+    expect(row.getByLabelText("账号别名")).toHaveValue("新名称");
+    expect(row.getByLabelText("备用顺序")).toHaveValue("2");
+  }
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it("只有模板使用时摘要仍可辨认，移除前提示固定使用的限制", async () => {
+  const request = vi.fn().mockResolvedValue([{ ...account, assignments: [
+    { kind: "profile", name: "编辑模板", owner_id: "editor", fixed: true },
+  ] }]);
+  await show(request);
+  fireEvent.click(await screen.findByText("1 个模板使用此账号"));
+  expect(screen.getByText("模板 · 编辑模板 · 固定使用")).toBeVisible();
+  await click("管理");
+  await click("移除账号");
+  expect(screen.getByText("请先切换固定使用此账号的成员和模板。")).toBeVisible();
+  expect(request).toHaveBeenCalledOnce();
+});

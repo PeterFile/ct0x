@@ -34,6 +34,50 @@
   min-height: 22px;
 }
 .message-body > .chat-references li[data-kind=file] > svg { margin-top: 2px; }
+.message-body > .chat-references li[data-kind=file]:has(details) { padding-block: 0; }
+.message-body > .chat-references li[data-kind=file]:has(details:not([open])) { align-items: center; }
+.message-body > .chat-references li[data-kind=file]:has(details:not([open])) > svg { margin-top: 0; }
+.chat-references li[data-kind=file]:has(details[open]) { align-items: flex-start; }
+.chat-references li[data-kind=file]:has(details[open]) > svg { margin-top: 4px; }
+.chat-references .reference-file {
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+.reference-file code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-mono);
+  font-size: inherit;
+  white-space: pre-wrap;
+}
+.reference-file summary {
+  position: relative;
+  align-content: center;
+  padding-inline-end: 17px;
+  cursor: pointer;
+  list-style: none;
+  min-height: 24px;
+}
+.reference-file summary code {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+.reference-file summary::-webkit-details-marker { display: none; }
+.reference-file summary:hover { color: var(--color-text); }
+.reference-file summary svg {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 50%;
+  translate: 0 -50%;
+}
+.reference-file[open] summary svg { transform: rotate(180deg); }
+.reference-file[open] summary > span { display: none; }
+.reference-file[open] > code { display: block; user-select: text; }
 .chat-references li > button {
   min-height: 0;
   padding: 0;
@@ -52,10 +96,16 @@
   text-decoration: underline;
 }
 .chat-references li > .icon-button {
-  width: 18px;
-  height: 18px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   border-radius: var(--radius-xs);
   color: var(--color-muted);
+}
+@media (pointer: coarse) {
+  .chat-references li > .icon-button { width: 44px; height: 44px; }
+  .chat-references li > button, .reference-file summary { min-height: 44px; }
+  .chat-references li[data-kind=file]:has(details[open]) > svg { margin-top: 14px; }
 }
 .chat-references li > .icon-button:hover:not(:disabled) {
   background: var(--color-hover-strong);

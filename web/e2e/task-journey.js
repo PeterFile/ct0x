@@ -86,7 +86,7 @@ async page => {
     const chat = other.getByRole("region", { name: "消息时间线" });
     await chat.getByText("已补上日期列。", { exact: true }).waitFor();
     await events.getByText("执行失败", { exact: true }).waitFor();
-    if (await chat.getByText("运行失败", { exact: true }).count()) throw Error("续做完成后旧失败被当作最新结果");
+    if (await chat.getByText(/^(运行失败|执行失败)$/).count()) throw Error("续做完成后旧失败被当作最新结果");
     await page.screenshot({ path: "main.png" });
     return "task-journey-e2e passed";
   } catch (error) {

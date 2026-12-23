@@ -146,6 +146,7 @@
   border-block-start: var(--border-rule);
 }
 .ops :where(section, article, form, summary, button, label) { scroll-margin-block-start: 100px; }
+.task-panel > .ops .ops-header button { scroll-margin-block-start: 0; }
 .ops :where(pre):not(.worktree-review-patch):not(:is(.decision-card, .trace-dialog, .worktree-review, .worktree-discard) *) {
   margin: 0;
   padding: 12px;
@@ -699,6 +700,7 @@
   min-width: 0;
 }
 .task-list-search {
+  --task-clear-size: 28px;
   position: relative;
   display: flex;
   align-items: center;
@@ -712,14 +714,26 @@
 }
 .task-filter-scope {
   position: absolute;
-  inset-inline-end: 10px;
+  inset-inline-end: calc(var(--task-clear-size) + 4px);
   font-size: var(--text-micro);
   color: var(--color-secondary);
   pointer-events: none;
 }
-.ops[data-section="tasks"] .task-list-search:has(.task-filter-scope) input { padding-inline-end: 40px; }
+.task-list-search input::-webkit-search-cancel-button { display: none; }
+.task-list-search .icon-button {
+  position: absolute;
+  inset-inline-end: 0;
+  width: var(--task-clear-size);
+  height: var(--task-clear-size);
+}
+@media (pointer: coarse) {
+  .task-list-search { --task-clear-size: 44px; }
+}
+.ops[data-section="tasks"] .task-list-search:has(.task-filter-scope) input {
+  padding-inline-end: calc(var(--task-clear-size) + 34px);
+}
 .ops[data-section="tasks"] .task-list-search input {
-  min-height: var(--control-height-sm);
+  min-height: max(var(--control-height-sm), var(--task-clear-size));
   padding: 4px 10px 4px 30px;
   font-size: var(--text-compact);
   border: 1px solid var(--color-field-stroke);
@@ -746,10 +760,6 @@
   color: var(--color-heading);
 }
 .task-empty-filter {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
   padding-inline: var(--space-2);
   font-size: var(--text-compact);
 }

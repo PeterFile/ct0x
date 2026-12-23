@@ -10,7 +10,7 @@ export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
-  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, notice, layout,
+  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
   onNavigate, onList, onChat, onUseChat, onCloseSubarea,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
@@ -253,6 +253,7 @@ export function AppShell({
         onFocusCapture={event => { if (event.currentTarget !== event.target) onUseChat?.(); }}
         onClickCapture={event => { captureOrigin(event.target); onUseChat?.(); }}>
         {status === "offline" && chatVisible && !pageId && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {!projectsVisible && chatVisible && alerts}
         {chat}
       </section>
       {subareaVisible && <PaneDivider pane="subarea" />}
@@ -260,6 +261,7 @@ export function AppShell({
       {contextVisible && !narrow && <PaneDivider pane="context" />}
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {status === "offline" && narrow && contextVisible && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {!projectsVisible && narrow && contextVisible && alerts}
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>
     </main>
