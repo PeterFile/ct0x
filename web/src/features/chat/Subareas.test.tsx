@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext } from "./Subareas";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -581,4 +583,31 @@ it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消�
 
   fireEvent.click(crowdedStack);
   expect(onOpen).toHaveBeenCalledExactlyOnceWith("a");
+
+  const meta = crowdedRow.querySelector(".subarea-meta")!;
+  const previewWrap = meta.querySelector(".subarea-preview")!;
+  expect(previewWrap.querySelector(".subarea-sender-avatar .avatar-art")).toHaveAttribute("width", "18");
+  expect(previewWrap.querySelector(".subarea-excerpt")).toHaveTextContent("成员m：附件");
+  expect(previewWrap.querySelector(":scope > time")).not.toBeNull();
+  expect(previewWrap.contains(crowdedStack)).toBe(false);
+  expect(meta.children[0]).toBe(previewWrap);
+  expect(meta.children[1]).toBe(crowdedStack);
+
+  const css = readFileSync(resolve(import.meta.dirname, "subareas.css"), "utf8");
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+    expect(match, `missing rule ${selector}`).not.toBeNull();
+    return match![1];
+  };
+
+  expect(rule(".subarea-dialog.ui-dialog")).toContain("background: var(--color-raised);");
+  expect(rule(".subarea-dialog .subarea-entry + .subarea-entry")).toContain("margin-top: 8px;");
+  expect(rule(".subarea-dialog .subarea-activity")).toContain("background: var(--color-floating);");
+  expect(rule(".subarea-dialog .subarea-activity")).toContain("border: var(--border-rule);");
+  expect(rule(".subarea-dialog .subarea-activity")).toContain("padding: 0;");
+  expect(rule(".subarea-dialog .subarea-activity:hover")).toContain("background: var(--color-floating);");
+  expect(rule(".subarea-dialog .subarea-activity .subarea-open:hover:not(:disabled),\n.subarea-dialog .subarea-activity .subarea-open:focus-visible,\n.subarea-dialog .subarea-activity .subarea-open:enabled:active")).toContain("background: transparent;");
+  expect(rule(".subarea-meta")).toContain("gap: 20px;");
+  expect(rule(".subarea-preview > time::before")).toContain('content: "·";');
 });

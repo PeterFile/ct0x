@@ -26,7 +26,7 @@
   max-height: min(720px, 100dvh - var(--trigger-y) - 12px);
   padding: 0;
   overscroll-behavior: contain;
-  background: var(--color-floating);
+  background: var(--color-raised);
   border: var(--border-strong);
   border-radius: var(--radius-overlay);
   box-shadow: var(--overlay-shadow);
@@ -39,7 +39,7 @@
   justify-content: flex-start;
   gap: 6px;
   padding: 10px 12px 10px 16px;
-  background: var(--color-floating);
+  background: var(--color-raised);
   border-bottom: var(--border-rule);
 }
 .subarea-dialog .ui-dialog-body {
@@ -72,7 +72,7 @@
 .subarea-destination { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-secondary); }
 .subarea-destination span { color: var(--color-warning); }
 .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
-.subarea-dialog h2, .subarea-search, .subarea-meta, .subarea-name {
+.subarea-dialog h2, .subarea-search, .subarea-name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -134,7 +134,7 @@
   font-size: var(--text-meta);
   font-weight: var(--weight-normal);
 }
-.subarea-dialog .subarea-entry + .subarea-entry { border-top: var(--border-rule); }
+.subarea-dialog .subarea-entry + .subarea-entry { margin-top: 8px; }
 .subarea-dialog .subarea-activity {
   --subarea-avatar-ring: var(--color-floating);
   display: grid;
@@ -143,31 +143,101 @@
   grid-auto-columns: auto;
   align-items: center;
   gap: 6px;
-  padding: 4px 0;
+  padding: 0;
+  background: var(--color-floating);
+  border: var(--border-rule);
+  border-radius: var(--radius-control);
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
 }
-.subarea-dialog .subarea-activity:hover,
-.subarea-dialog .subarea-activity:has([aria-current=true]) {
+.subarea-dialog .subarea-activity:hover {
+  background: var(--color-floating);
+}
+.subarea-dialog .subarea-activity:has(> .subarea-open:hover:not(:disabled)),
+.subarea-dialog .subarea-activity:has(> .subarea-open[aria-current=true]) {
   --subarea-avatar-ring: var(--color-selected);
+  background: var(--color-selected);
+  border-color: var(--color-rule-strong);
 }
-.subarea-dialog .subarea-activity .subarea-open:hover:not(:disabled),
-.subarea-dialog .subarea-activity .subarea-open:focus-visible {
+.subarea-dialog .subarea-activity:has(> .subarea-open:focus-visible) {
   --subarea-avatar-ring: var(--color-selected-strong);
+  background: var(--color-selected-strong);
+  border-color: var(--color-field-stroke-hover);
 }
 .subarea-dialog .subarea-open {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  row-gap: 5px;
+  row-gap: 6px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 11px 14px;
+  border-radius: inherit;
   text-align: left;
 }
-.subarea-dialog .subarea-questions { justify-self: end; }
+.subarea-dialog .subarea-activity .subarea-open:hover:not(:disabled),
+.subarea-dialog .subarea-activity .subarea-open:focus-visible,
+.subarea-dialog .subarea-activity .subarea-open:enabled:active {
+  background: transparent;
+}
+.subarea-dialog .subarea-questions {
+  justify-self: end;
+  margin-inline-end: 8px;
+}
 .subarea-row button[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .subarea-name, .subarea-meta { min-width: 0; }
-.subarea-meta { line-height: 18px; gap: 4px; }
-.subarea-meta b { color: var(--color-text); font-weight: var(--weight-medium); }
-.subarea-meta > span:not(.subarea-avatar-stack) { overflow: hidden; text-overflow: ellipsis; }
-.subarea-meta > time { flex: none; font-size: var(--text-meta); color: var(--color-muted); margin-left: 3px; }
+.subarea-name {
+  gap: 8px;
+  line-height: 20px;
+}
+.subarea-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  line-height: 20px;
+}
+.subarea-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.subarea-sender-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  overflow: hidden;
+}
+.subarea-sender-avatar .avatar-art {
+  display: block;
+}
+.subarea-preview b { color: var(--color-text); font-weight: var(--weight-medium); }
+.subarea-excerpt {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+.subarea-preview > time {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  font-size: var(--text-meta);
+  line-height: 20px;
+  color: var(--color-muted);
+}
+.subarea-preview > time::before {
+  content: "·";
+  color: var(--color-muted);
+}
 .subarea-avatar-stack {
   display: inline-flex;
   align-items: center;
@@ -283,7 +353,7 @@
   background: var(--color-brand-soft);
   box-shadow: inset 3px 0 var(--color-indicator);
 }
-.subarea-entry .decision-card { margin: 6px; }
+.subarea-entry .decision-card { margin: 8px 0 0; }
 .message-subarea .decision-card { margin: 8px 0 0; }
 .subarea-bar { min-width: 0; flex: 1; flex-wrap: wrap; gap: 8px; font-size: var(--text-compact); color: var(--color-muted); }
 .subarea-bar .subarea-parent {
@@ -382,8 +452,8 @@
   .subarea-dialog h2 svg { display: none; }
   .subarea-search { padding-left: 0; margin-inline: 2px auto; border: 0; }
   .subarea-search svg { left: 9px; }
-  .subarea-dialog .subarea-row .subarea-open { padding-inline: 4px; gap: 6px; }
-  .subarea-dialog .subarea-questions { padding-inline: 2px; }
+  .subarea-dialog .subarea-row .subarea-open { padding: 10px 12px; }
+  .subarea-dialog .subarea-questions { margin-inline-end: 6px; padding-inline: 4px; }
 }
 @media (pointer: coarse) {
   .subarea-dialog .subarea-row button, .message-subarea .subarea-row button { min-height: 44px; }
@@ -393,7 +463,7 @@
   .subarea-name { flex-wrap: wrap; }
   .subarea-name strong { flex-basis: 100%; }
   .subarea-dialog .subarea-questions { flex-wrap: wrap; max-width: 7rem; justify-content: flex-end; }
-  .subarea-meta { flex-wrap: wrap; }
-  .subarea-meta > span:not(.subarea-avatar-stack) { flex: 1; min-width: 4rem; }
-  .subarea-meta time { margin-left: 0; }
+  .subarea-meta { flex-wrap: wrap; gap: 8px 12px; }
+  .subarea-preview { flex: 1 1 100%; }
+  .subarea-preview > time { gap: 4px; }
 }
