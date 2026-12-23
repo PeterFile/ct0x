@@ -1,12 +1,17 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import type { Member } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
-import { MemberAvatar, MemberProfileTrigger } from "./MemberAvatar";
+import { ActiveAvatar, MemberAvatar, MemberProfileTrigger } from "./MemberAvatar";
 import { MemberWork } from "./MemberWork";
-import { MemberIdentities } from "../../Avatar";
+import { Avatar, MemberIdentities } from "../../Avatar";
 
 stubDialogMethods();
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const member: Member = {
   project_id: "p", channel_id: "c", id: "profile-avatar", name: "小林", status: "active",
@@ -125,4 +130,54 @@ it.each([
   fireEvent.click(screen.getByRole("button", { name: "查看成员 小林" }));
   const menu = screen.getByRole("menu", { name: "小林" });
   expect(within(menu).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
+});
+
+it("头像按钮不弹出悬浮提示，悬停静态消息头像时激活动效并在离开后退回静态，触屏不激活", async () => {
+  const pending = new Map<number, FrameRequestCallback>();
+  let handle = 0;
+  vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: false }));
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    pending.set(++handle, callback);
+    return handle;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => pending.delete(id));
+
+  const { container, unmount } = render(
+    <MemberIdentities members={[member]}>
+      <MemberWork value={work}>
+        <div className="live-progress"><Avatar id={member.id} mood="working" /></div>
+        <div className="message"><MemberAvatar member={member} size={36} onRecipient={vi.fn()} /></div>
+        <ActiveAvatar member={member} id={member.id} name="小林" size={22} />
+      </MemberWork>
+    </MemberIdentities>,
+  );
+
+  const button = within(container.querySelector<HTMLElement>(".message")!).getByRole("button", { name: "成员头像 小林" });
+  expect(button).not.toHaveAttribute("data-tip");
+  expect(container.querySelector(".active-avatar")).not.toHaveAttribute("data-tip");
+  expect(container.querySelector(".active-avatar")).toHaveAttribute("data-action", expect.stringContaining("小林"));
+
+  const art = button.querySelector(".avatar-art")!;
+  const progressArt = container.querySelector(".live-progress .avatar-art")!;
+  await waitFor(() => expect(progressArt.querySelector(":scope > svg")).toBeInTheDocument());
+  expect(art).not.toHaveAttribute("data-mood");
+  expect(art.querySelector(":scope > svg")).toBeNull();
+
+  fireEvent.pointerEnter(button, { pointerType: "touch", clientX: 20, clientY: 20 });
+  fireEvent.pointerMove(button, { pointerType: "touch", clientX: 24, clientY: 20 });
+  expect(art).not.toHaveAttribute("data-mood");
+  expect(art.querySelector(":scope > svg")).toBeNull();
+
+  fireEvent.pointerEnter(button, { pointerType: "mouse", clientX: 28, clientY: 16 });
+  expect(art).toHaveAttribute("data-mood", "idle");
+  await waitFor(() => expect(art.querySelector(":scope > svg")).toBeInTheDocument());
+  expect(progressArt.querySelector(":scope > svg")).toBeNull();
+
+  fireEvent.pointerLeave(button, { pointerType: "mouse" });
+  expect(art).not.toHaveAttribute("data-mood");
+  expect(art.querySelector(":scope > svg")).toBeNull();
+  await waitFor(() => expect(progressArt.querySelector(":scope > svg")).toBeInTheDocument());
+
+  unmount();
+  expect(pending.size).toBe(0);
 });

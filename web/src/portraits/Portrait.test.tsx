@@ -463,3 +463,26 @@ it("离屏让出播放，移除后不再影响同名标识的另一工作区", a
   unmount();
   expect([...entries.values()].every(calls => calls.size === 0)).toBe(true);
 });
+
+it("带初始悬停坐标挂载时立即朝向指针，离开后停止跟随", async () => {
+  const clock = frameClock();
+  const { container } = render(<Avatar id="a" size={36} mood="idle" pointer={{ x: 37, y: 29 }} />);
+  const host = container.querySelector(".avatar-art")!;
+  vi.spyOn(host, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 20, 36, 36));
+  await waitFor(() => expect(container.querySelector(".avatar-art > svg")).toBeInTheDocument());
+  const reference = document.createElement("div");
+  const driver = createAvatar(reference, {
+    id: host.querySelector("svg")!.id, seed: "a", shape: "wedge", color: "blue", size: 36, state: "idle",
+  });
+  driver.update({ isFollowingPointer: true });
+  driver.gaze(Object.assign([.125, .125], { x: .125, y: .125 }));
+  clock.advance(18);
+  expect(host.innerHTML).toBe(reference.innerHTML);
+
+  fireEvent.pointerLeave(host);
+  driver.update({ isFollowingPointer: false });
+  fireEvent.pointerMove(window, { clientX: 100, clientY: 100 });
+  clock.advance(18);
+  expect(host.innerHTML).toBe(reference.innerHTML);
+  driver.destroy();
+});

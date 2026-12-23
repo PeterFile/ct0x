@@ -144,9 +144,9 @@ function useEngine(enabled: boolean) {
   return engine;
 }
 
-type PortraitProps = { appearance: Appearance; size: number; mood?: AvatarMood; seed?: string };
+type PortraitProps = { appearance: Appearance; size: number; mood?: AvatarMood; seed?: string; pointer?: { x: number; y: number } | null };
 
-export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
+export function Portrait({ appearance, size, mood, seed, pointer }: PortraitProps) {
   const { shape, tint } = resolveAppearance(appearance);
   const id = useId();
   const host = useRef<SVGSVGElement>(null);
@@ -154,7 +154,7 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
   const symbol = mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
   const action = mood === "working" || mood === "responding" ? mood : symbol;
   const angles = usePose(action && shape.id);
-  const playing = usePlayback(host, mood && seed);
+  const playing = usePlayback(host, mood && seed, !!pointer);
   const engine = useEngine(!!mood && playing);
   const live = !!engine && !!mood && playing;
   const motionSeed = seed || shape.id;
@@ -168,7 +168,7 @@ export function Portrait({ appearance, size, mood, seed }: PortraitProps) {
     if (!live || !host.current) return;
     const options = { shape: shape.id, color: tint.color, size, state: states[mood] };
     if (controller.current) controller.current.update(options);
-    else controller.current = engine.animate(host.current, id, motionSeed, options);
+    else controller.current = engine.animate(host.current, id, motionSeed, options, pointer);
   }, [live, engine, id, motionSeed, size, shape.id, tint.color, mood]);
 
   const view = !live && shape.id === "blob" && !spheres[size] ? 40 : size;

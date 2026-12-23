@@ -5,7 +5,7 @@ import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
 import { Chat } from "./Chat";
-import { MemberIdentities } from "../../Avatar";
+import { defaultAppearance, MemberIdentities, saveAppearance, shapes, tints } from "../../Avatar";
 import { MemberWork } from "../members/MemberWork";
 
 stubDialogMethods();
@@ -2031,4 +2031,40 @@ it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普�
   expect(within(rows[1]).getByText("管理员")).toBeVisible();
   expect(within(rows[2]).queryByText("应用")).toBeNull();
   expect(rows[2].querySelector("header strong")).not.toHaveAttribute("style");
+});
+
+it("普通消息和分组连续消息渲染连接头像的垂直引导线，黑色和用户消息回退默认色，成员通知不渲染引导线", async () => {
+  const darkMember: Member = { ...member, id: "dark-member", name: "墨染" };
+  saveAppearance(darkMember.id, { shape: shapes[0], tint: tints[0] });
+  const notice: Message = { ...scope, id: "n1", sender_id: member.id, source_kind: "platform", sequence: 1, content: "林青 已加入频道" };
+  const head: Message = { ...message, id: "m1", sequence: 2, content: "第一段说明" };
+  const grouped: Message = { ...message, id: "m2", sequence: 3, content: "紧接补充" };
+  const darkMsg: Message = { ...message, id: "m3", sender_id: darkMember.id, sequence: 4, content: "黑色头像成员消息" };
+  const userMsg: Message = { ...scope, id: "m4", sender_id: "me", source_kind: "local_user_chat", sequence: 5, content: "用户消息" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, head, grouped, darkMsg, userMsg)));
+  render(<MemberIdentities members={[member, darkMember]}>
+    {chat([member, darkMember])}
+  </MemberIdentities>);
+  await screen.findByText("用户消息");
+  const rows = screen.getAllByRole("article");
+  expect(rows[0].querySelector(".message-rail")).toBeNull();
+
+  const headRail = rows[1].querySelector<HTMLElement>(".message-rail")!;
+  const groupedRail = rows[2].querySelector<HTMLElement>(".message-rail")!;
+  const expectedTint = defaultAppearance(member.id).tint.color;
+  expect(rows[1]).toHaveAttribute("data-grouped", "false");
+  expect(rows[2]).toHaveAttribute("data-grouped", "true");
+  expect(headRail).toHaveAttribute("aria-hidden", "true");
+  expect(headRail).toHaveAttribute("data-tinted", "true");
+  expect(headRail.style.getPropertyValue("--speaker-tint")).toBe(expectedTint);
+  expect(groupedRail).toHaveAttribute("data-tinted", "true");
+  expect(groupedRail.style.getPropertyValue("--speaker-tint")).toBe(expectedTint);
+
+  const darkRail = rows[3].querySelector<HTMLElement>(".message-rail")!;
+  expect(darkRail).not.toHaveAttribute("data-tinted");
+  expect(darkRail.style.getPropertyValue("--speaker-tint")).toBe("");
+
+  const userRail = rows[4].querySelector<HTMLElement>(".message-rail")!;
+  expect(userRail).not.toHaveAttribute("data-tinted");
+  expect(userRail.style.getPropertyValue("--speaker-tint")).toBe("");
 });

@@ -6,7 +6,7 @@ import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJou
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, Task } from "../../api/types";
-import { Avatar, MemberName } from "../../Avatar";
+import { Avatar, MemberName, MessageRail } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
@@ -793,6 +793,7 @@ export function Chat({
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
+                <MessageRail id={message.sender_id} kind={avatarKind(message.source_kind)} />
                 {grouped ? timestamp : sender ? <MemberAvatar member={sender} size={36} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">

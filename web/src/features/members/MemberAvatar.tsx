@@ -23,7 +23,7 @@ export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
   const tip = name + " · 整体活动 · " + (action.detail ?? action.label);
   if (member && member.id === id && work) return <MemberMenu member={member} activity={quiet ? undefined : action}
     live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
-  return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-tip={tip} data-action={hint} tabIndex={0}>
+  return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-action={hint} tabIndex={0}>
     <Avatar id={id} mood={quiet ? undefined : action.mood} size={size} />
   </span>;
 }
@@ -62,15 +62,21 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const work = useContext(MemberWork);
   const isName = nameTrigger !== undefined;
   const [open, setOpen] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   const { identifier } = useIdentity(member.id);
   const name = displayName || (member.name?.trim() || "成员") + (identifier ? " · " + identifier : "");
   const identity = member.role ? `${name} · ${member.role}` : name;
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
   const canMention = member.status === "active" && !work?.readOnly && !member.task_id;
+  const hoverable = !isName && !activity?.mood && member.status === "active";
+  const hoverActive = hoverable && hovered;
+  const mood = activity?.mood ?? (hoverActive ? "idle" : undefined);
+  const hoverPointer = hoverActive ? pointer.current : undefined;
 
   function close() {
     setOpen(false);
@@ -145,9 +151,29 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
-      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} data-tip={!isName && !open && !contextMenu ? hint ?? identity : undefined}
+      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
+      onPointerEnter={!isName ? event => {
+        if (event.pointerType === "touch" || !hoverable) return;
+        pointer.current = { x: event.clientX, y: event.clientY };
+        setHovered(true);
+      } : undefined}
+      onPointerMove={!isName ? event => {
+        if (event.pointerType === "touch" || !hoverable) return;
+        pointer.current = { x: event.clientX, y: event.clientY };
+        if (!hovered) setHovered(true);
+      } : undefined}
+      onPointerLeave={!isName ? event => {
+        if (event.pointerType === "touch") return;
+        pointer.current = null;
+        if (hovered) setHovered(false);
+      } : undefined}
+      onPointerCancel={!isName ? event => {
+        if (event.pointerType === "touch") return;
+        pointer.current = null;
+        if (hovered) setHovered(false);
+      } : undefined}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}
       onContextMenu={event => {
         event.preventDefault();
@@ -174,8 +200,8 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
             setOpen(true);
           }
         }
-      }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={activity?.mood} size={live.size} /></span>
-        : <Avatar id={member.id} mood={activity?.mood} size={size} />}</button>
+      }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={mood} size={live.size} pointer={hoverPointer} /></span>
+        : <Avatar id={member.id} mood={mood} size={size} pointer={hoverPointer} />}</button>
     {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} onKeyDown={event => {
       if (inSubmenu(event.target)) return;
       if (event.key === "Escape" || event.key === "Tab") {

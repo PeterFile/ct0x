@@ -111,7 +111,11 @@ it("keeps a readable fragment without claiming it is still being generated while
   const send = liveRun();
   const view = render(<LiveActivity {...props} activity={send(1, { text: "材料", phase: "working" })} />);
   expect(screen.getByText("生成中")).toBeVisible();
-  expect(screen.getAllByRole("img", { name: /导出开发/ })[0].closest(".active-avatar")?.getAttribute("data-tip")).toContain("整体活动");
+  const activeAvatar = screen.getAllByRole("img", { name: /导出开发/ })[0].closest(".active-avatar");
+  expect(activeAvatar).not.toHaveAttribute("data-tip");
+  expect(activeAvatar).toHaveAttribute("aria-label", expect.stringContaining("导出开发"));
+  expect(activeAvatar).toHaveAttribute("data-action", expect.stringContaining("导出开发"));
+  expect(screen.getByRole("article").querySelector(".message-rail")).toBeInTheDocument();
   for (const [index, phase] of ["awaiting_receipt", "checking_receipt"].entries()) {
     view.rerender(<LiveActivity {...props} activity={send(index + 2, { phase })} />);
     expect(screen.getByText("材料")).toBeVisible();
