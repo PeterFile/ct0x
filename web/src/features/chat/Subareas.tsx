@@ -1,10 +1,10 @@
-import { StatusMark, TaskMark } from "../operations/StatusMark";
+import { TaskMark } from "../operations/StatusMark";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
-import { activityAt, owner, SubareaEntry } from "./SubareaEntry";
+import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
@@ -190,11 +190,6 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         setOpen(true);
       }}>
       <Icon name="thread" size={16} />
-      {issue ? <StatusMark state="failed" /> :
-        count ? <span className="subarea-count" aria-hidden="true">待答 {count}</span> :
-        active?.length === 1 ? <TaskMark task={active[0]} /> :
-        active?.length ? <span className="notification-count" data-active aria-hidden="true">{active.length}</span> :
-        context.tasks?.length ? <StatusMark state="completed" /> : null}
     </button>
     {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
       onClose={event => {
@@ -255,8 +250,8 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
       <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
     {task ? <>
+      <SubareaStatusIcon task={task} />
       <strong tabIndex={0}>{task.title}</strong>
-      <SubareaStatus task={task} context={context} />
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
@@ -274,12 +269,9 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   </section>;
 }
 
-function SubareaStatus({ task, context }: { task: Task; context: SubareaContext }) {
-  const name = owner(task, context);
-  const label = taskStatusLabel(task);
-  return <span className="subarea-current" tabIndex={0} data-state={taskStatusState(task)}>
-    <span className="subarea-current-owner"><span className="sr-only">负责人 </span>{name}</span>
-    <TaskMark task={task} />{label}
+function SubareaStatusIcon({ task }: { task: Task }) {
+  return <span className="subarea-status-icon" role="img" aria-label={taskStatusLabel(task)} data-state={taskStatusState(task)}>
+    <TaskMark task={task} />
   </span>;
 }
 
@@ -329,8 +321,8 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
     <header className="im-subarea-split-header">
       <div className="subarea-split-heading">
         {task ? <>
-          <strong tabIndex={0}><span>子区 · </span>{task.title}</strong>
-          <SubareaStatus task={task} context={context} />
+          <SubareaStatusIcon task={task} />
+          <strong tabIndex={0}>{task.title}</strong>
         </> : <strong role={context.error ? "alert" : "status"}>{subareaFallback(context)}</strong>}
       </div>
       <div className="subarea-split-actions">

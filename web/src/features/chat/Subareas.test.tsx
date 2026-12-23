@@ -82,24 +82,37 @@ beforeEach(() => {
   });
 });
 
-it("顶栏用角标区分活跃数、单项状态、完成和读取失败", () => {
-  const trigger = (items: Task[], error?: string) => <Subareas onBrowse={vi.fn()} context={{
-    path, tasks: items, error, readOnly: false, members: [], questions: [], receipts: [], unread: new Map(),
+it("顶栏子区入口只显示图标，不渲染状态标记或计数角标", () => {
+  const trigger = (items: Task[], error?: string, questions: SubareaContext["questions"] = []) => <Subareas onBrowse={vi.fn()} context={{
+    path, tasks: items, error, readOnly: false, members: [], questions, receipts: [], unread: new Map(),
     onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
   }} />;
+  const assertCleanTrigger = () => {
+    const el = button("子区");
+    expect(el).toHaveTextContent(/^$/);
+    expect(el.children).toHaveLength(1);
+    expect(el.querySelector(".lucide-message-square-text")).toBeInTheDocument();
+    expect(el.querySelector(".status-mark")).toBeNull();
+    expect(el.querySelector(".subarea-count")).toBeNull();
+    expect(el.querySelector(".notification-count")).toBeNull();
+  };
   const { rerender } = render(trigger(tasks as Task[]));
-  expect(button("子区")).toHaveTextContent(/^2$/);
+  assertCleanTrigger();
   expect(button("子区")).toHaveAccessibleDescription("2 个活跃");
   rerender(trigger([{ ...task, status: "running" }]));
-  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "running");
+  assertCleanTrigger();
+  expect(button("子区")).toHaveAccessibleDescription("进行中");
   rerender(trigger([{ ...task, status: "completed" }]));
-  expect(button("子区")).toHaveTextContent(/^$/);
+  assertCleanTrigger();
   expect(button("子区")).toHaveAccessibleDescription("全部完成");
-  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "completed");
   rerender(trigger([], "读取失败"));
-  expect(button("子区").querySelector(".status-mark")).toHaveAttribute("data-state", "failed");
+  assertCleanTrigger();
+  expect(button("子区")).toHaveAccessibleDescription("读取失败");
+  rerender(trigger([task as Task], undefined, [decision as SubareaContext["questions"][number]]));
+  assertCleanTrigger();
+  expect(button("子区")).toHaveAccessibleDescription("1 项待答");
   rerender(trigger([]));
-  expect(button("子区").querySelector(".status-mark")).toBeNull();
+  assertCleanTrigger();
 });
 
 it("读取子区失败不误报为空，重试不触发其他数据刷新", () => {
@@ -117,14 +130,15 @@ it("读取子区失败不误报为空，重试不触发其他数据刷新", () =
   expect(onRefresh).not.toHaveBeenCalled();
 });
 
-it("首屏没有任务消息时顶栏仍显示子区和待答状态", async () => {
+it("首屏没有任务消息时顶栏仍保留子区无障碍状态并只显示图标", async () => {
   const fetch = globalThis.fetch;
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.includes("/messages")
     ? Promise.resolve(Response.json({ items: [main] })) : fetch(url, init));
   render(<App />);
   await screen.findByText(main.content);
   await waitFor(() => expect(button("子区")).toHaveAccessibleDescription("1 项待答"));
-  expect(button("子区")).toHaveTextContent(/^待答 1$/);
+  expect(button("子区")).toHaveTextContent(/^$/);
+  expect(button("子区").querySelector(".subarea-count")).toBeNull();
   expect(reads.some(url => url.includes("/tasks"))).toBe(true);
   fireEvent.click(button("子区"));
   expect(await screen.findByText(task.title)).toBeVisible();
@@ -241,7 +255,8 @@ it("同文预览没有消息编号时仍可打开最近消息，未确认与未�
     onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
   };
   const view = render(<Subareas context={context} onBrowse={vi.fn()} />);
-  expect(button("子区")).toHaveTextContent("待答 1");
+  expect(button("子区")).toHaveTextContent(/^$/);
+  expect(button("子区").querySelector(".subarea-count")).toBeNull();
   expect(button("子区")).toHaveAccessibleDescription("1 项待答，其中 1 项待确认");
   fireEvent.click(button("子区"));
   expect(screen.getByText(/本频道子区共 1 项待答/)).toBeVisible();
@@ -419,10 +434,12 @@ it("暂停和恢复以执行回执为准，已请求暂停期间不允许继续"
   await waitFor(() => expect(onRefresh).toHaveBeenCalledOnce());
   expect(writes).toEqual([{ url: path + "/tasks/a/pause", body: {} }]);
   view.rerender(bar("requested"));
-  expect(screen.getByText(/已请求暂停/)).toBeVisible();
+  expect(screen.getByRole("img", { name: "已请求暂停" })).toHaveAttribute("data-state", "pause_requested");
+  expect(screen.queryByText(/已请求暂停/)).toBeNull();
   expect(screen.queryByRole("button", { name: /请求暂停|继续工作/ })).toBeNull();
   view.rerender(bar("paused", true));
-  expect(screen.getByText(/已暂停/)).toBeVisible();
+  expect(screen.getByRole("img", { name: "已暂停" })).toHaveAttribute("data-state", "paused");
+  expect(screen.queryByText(/已暂停/)).toBeNull();
   expect(screen.queryByRole("button", { name: "继续工作" })).toBeNull();
   view.rerender(bar("paused"));
   fireEvent.click(button("继续工作"));
@@ -453,15 +470,26 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   const bar = render(<SubareaBar task={running} context={context} channelName="编辑" onDetails={onDetails} />);
   expect(button("详情").querySelector(".lucide-list-checks")).toBeInTheDocument();
   expect(button("切换为右侧分栏").querySelector(".lucide-panel-right")).toBeInTheDocument();
-  expect(screen.getByText("小林")).toBeVisible();
-  expect(screen.getByText(/进行中/)).toBeVisible();
+  expect(screen.getByText(running.title)).toBeVisible();
+  const barStatus = screen.getByRole("img", { name: "进行中" });
+  expect(barStatus).toHaveAttribute("data-state", "running");
+  expect(barStatus.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
+  expect(barStatus.compareDocumentPosition(screen.getByText(running.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText("小林")).toBeNull();
+  expect(screen.queryByText(/进行中/)).toBeNull();
   fireEvent.click(button("切换为右侧分栏"));
   expect(onViewChange).toHaveBeenCalledWith("split");
   bar.unmount();
 
   const header = render(<SubareaSplitHeader task={running} context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   expect(screen.getByText(running.title)).toBeVisible();
-  expect(screen.getByText("子区 ·")).toBeVisible();
+  const splitStatus = screen.getByRole("img", { name: "进行中" });
+  expect(splitStatus).toHaveAttribute("data-state", "running");
+  expect(splitStatus.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
+  expect(splitStatus.compareDocumentPosition(screen.getByText(running.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByText(/子区 ·/)).toBeNull();
+  expect(screen.queryByText("小林")).toBeNull();
+  expect(screen.queryByText(/进行中/)).toBeNull();
   expect(button("关闭子区")).toHaveAttribute("aria-keyshortcuts", "Escape");
   fireEvent.click(button("切换为整页浏览"));
   expect(onViewChange).toHaveBeenCalledWith("full");
