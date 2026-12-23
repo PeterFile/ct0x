@@ -106,3 +106,57 @@ it("归档任务保留目标展示，不展示停止任务入口", async () => {
   expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务"]);
   expect(within(menu).queryByRole("menuitem", { name: "停止任务" })).toBeNull();
 });
+
+it("停止失败时在弹窗内展示唯一错误提示并保留原因，关闭后清除错误，重试成功后在顶栏展示回执", async () => {
+  let attempts = 0;
+  let stopped = false;
+  const request = vi.fn(async (url: string) => {
+    if (url === path + "/cancel") {
+      attempts++;
+      if (attempts <= 2) throw { status: 409, problem: { message: "任务状态已变化" } };
+      stopped = true;
+      return { ...initial, status: "stopped" };
+    }
+    if (url === path) return { ...initial, status: stopped ? "stopped" : "running" };
+    return { items: [] };
+  });
+  const { container } = render(
+    <OperationsPanel section="tasks" scope={scope} members={[]} focusedTask={initial.id} revision={1} request={request as ApiRequest} />,
+  );
+  const trigger = await screen.findByRole("button", { name: "更多任务操作" });
+  const openStopDialog = () => {
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "停止任务" }));
+    return screen.getByRole("dialog", { name: "停止任务" });
+  };
+
+  let modal = openStopDialog();
+  let area = within(modal);
+  fireEvent.change(area.getByLabelText("停止原因 · 选填"), { target: { value: "需求变更" } });
+  fireEvent.click(area.getByRole("button", { name: "确认停止任务" }));
+
+  expect(await area.findByRole("alert")).toHaveTextContent("任务状态已变化");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(modal).toBeVisible();
+  expect(container.querySelector(".ops-header [role=alert]")).toBeNull();
+  expect(area.getByLabelText("停止原因 · 选填")).toHaveValue("需求变更");
+
+  fireEvent.click(area.getByRole("button", { name: "取消" }));
+  expect(screen.queryByRole("dialog", { name: "停止任务" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(container.querySelector(".ops-header [role=alert]")).toBeNull();
+
+  modal = openStopDialog();
+  area = within(modal);
+  expect(area.getByLabelText("停止原因 · 选填")).toHaveValue("需求变更");
+  fireEvent.click(area.getByRole("button", { name: "确认停止任务" }));
+  expect(await area.findByRole("alert")).toHaveTextContent("任务状态已变化");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+  fireEvent.click(area.getByRole("button", { name: "确认停止任务" }));
+  const receipt = await screen.findByText("任务状态：已停止。执行资源以各轮终态回执为准。");
+  expect(receipt).toBeVisible();
+  expect(container.querySelector(".ops-header")?.contains(receipt)).toBe(true);
+  expect(screen.queryByRole("dialog", { name: "停止任务" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});

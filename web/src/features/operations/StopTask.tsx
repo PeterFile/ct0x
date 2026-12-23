@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { Task } from "../../api/types";
-import type { Write } from "./shared";
+import type { PanelContext, Write } from "./shared";
 import { taskStates } from "./task-status";
 
 type Props = {
@@ -12,30 +12,46 @@ type Props = {
   path: string;
   write: Write;
   refreshing: boolean;
+  feedbackSlot?: PanelContext["feedbackSlot"];
   returnFocusRef?: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 };
 
-export function StopTaskDialog({ open, task, path, write, refreshing, returnFocusRef, onClose }: Props) {
+export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSlot, returnFocusRef, onClose }: Props) {
   const [reason, setReason] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const slotRef = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
   const closed = useRef(true);
+  const succeeded = useRef(false);
   const endpoint = path + "/cancel";
   const pending = () => pendingWrites().some(entry => entry.path === endpoint && entry.method === "POST");
   const unknown = useSyncExternalStore(subscribeJournal, pending);
+  const showFeedback = open && write.path === endpoint && !!write.feedback;
 
   useLayoutEffect(() => {
     if (!open) return;
     closed.current = false;
+    succeeded.current = false;
     const element = dialog.current;
     if (element && !element.open) element.showModal();
   }, [open]);
+
+  useLayoutEffect(() => {
+    if (!feedbackSlot || !showFeedback) return;
+    const node = slotRef.current;
+    if (!node) return;
+    feedbackSlot(node);
+    return () => feedbackSlot(null);
+  }, [feedbackSlot, showFeedback]);
 
   function handleClose() {
     if (closed.current) return;
     closed.current = true;
     composing.current = false;
+    if (!succeeded.current && write.path === endpoint && !write.busy && !write.confirmed) {
+      write.dismiss();
+    }
     onClose();
     returnFocusRef?.current?.focus({ preventScroll: true });
   }
@@ -52,6 +68,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, returnFocu
     const receipt = await write.send<Task>(endpoint, "POST", message ? { reason: message } : {},
       result => `任务状态：${taskStates[result.status]}。执行资源以各轮终态回执为准。`);
     if (receipt) {
+      succeeded.current = true;
       setReason("");
       close();
     }
@@ -100,6 +117,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, returnFocu
             onCompositionEnd={() => { composing.current = false; }}
             onChange={event => setReason(event.target.value)} />
         </label>
+        {showFeedback && <div ref={slotRef} className="task-stop-feedback">{!feedbackSlot && write.feedback}</div>}
         {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
       </div>
       <footer className="ui-dialog-footer">

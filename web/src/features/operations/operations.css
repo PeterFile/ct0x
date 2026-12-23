@@ -1099,7 +1099,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .task-stop strong { font-size: var(--text-body); color: var(--color-heading); }
-.task-stop p { color: var(--color-secondary); }
+.task-stop > p { color: var(--color-secondary); }
 .task-stop label {
   display: grid;
   gap: 6px;

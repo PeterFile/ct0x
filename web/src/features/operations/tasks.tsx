@@ -368,6 +368,6 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
       <TaskTimeline activity={activity} context={context} task={task} />
     </div>
     <StopTaskDialog open={stopOpen && canStop} task={task} path={path} write={write} refreshing={refreshing}
-      returnFocusRef={moreTriggerRef} onClose={() => setStopOpen(false)} />
+      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setStopOpen(false)} />
   </>;
 }
