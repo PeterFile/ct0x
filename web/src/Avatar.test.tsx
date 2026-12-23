@@ -1,5 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import * as AvatarModule from "./Avatar";
 import { Avatar, defaultAppearance, MemberIdentities, readAppearance, saveAppearance } from "./Avatar";
 
 const id = "avatar-test";
@@ -73,4 +74,20 @@ it("同页保存、其他页面改色或清空时同步所有尺寸的头像", (
   localStorage.removeItem(key);
   act(() => { window.dispatchEvent(new StorageEvent("storage")); });
   check("cloud", "#1084FE");
+});
+
+it("默认以 40px 渲染成员、用户与系统头像且不渲染或导出消息引导线", () => {
+  expect("MessageRail" in AvatarModule).toBe(false);
+  const { container } = render(<MemberIdentities members={[]}>
+    <Avatar id={id} />
+    <Avatar id="me" kind="user" />
+    <Avatar id="platform" kind="system" />
+  </MemberIdentities>);
+  const svgs = container.querySelectorAll("svg.avatar-art");
+  expect(svgs).toHaveLength(3);
+  for (const svg of svgs) {
+    expect(svg).toHaveAttribute("width", "40");
+    expect(svg).toHaveAttribute("height", "40");
+  }
+  expect(container.querySelector(".message-rail")).toBeNull();
 });

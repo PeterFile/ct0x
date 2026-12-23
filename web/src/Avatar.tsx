@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
-import { avatarKey, readAppearance, resolveAppearance, type Appearance } from "./portraits/appearance";
+import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
@@ -45,14 +45,6 @@ export function MemberName({ id, children, distinguish }: { id?: string; childre
   return <strong>
     {children}{distinguish && identity.suffix && ` · ${identity.suffix}`}
   </strong>;
-}
-
-export function MessageRail({ id, kind = "member" }: { id: string; kind?: "member" | "user" | "system" }) {
-  const identity = useIdentity(id);
-  const tint = kind === "member" ? resolveAppearance(identity).tint : undefined;
-  const color = tint && tint.id !== "black" ? tint.color : undefined;
-  return <span className="message-rail" aria-hidden="true" data-tinted={color ? "true" : undefined}
-    style={color ? { "--speaker-tint": color } as CSSProperties : undefined} />;
 }
 
 export function Avatar({ id, size = 40, kind = "member", mood, pointer }: {

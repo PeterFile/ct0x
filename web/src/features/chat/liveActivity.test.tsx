@@ -111,11 +111,15 @@ it("keeps a readable fragment without claiming it is still being generated while
   const send = liveRun();
   const view = render(<LiveActivity {...props} activity={send(1, { text: "材料", phase: "working" })} />);
   expect(screen.getByText("生成中")).toBeVisible();
+  const article = screen.getByRole("article");
   const activeAvatar = screen.getAllByRole("img", { name: /导出开发/ })[0].closest(".active-avatar");
   expect(activeAvatar).not.toHaveAttribute("data-tip");
   expect(activeAvatar).toHaveAttribute("aria-label", expect.stringContaining("导出开发"));
   expect(activeAvatar).toHaveAttribute("data-action", expect.stringContaining("导出开发"));
-  expect(screen.getByRole("article").querySelector(".message-rail")).toBeInTheDocument();
+  expect(article.querySelector(".message-rail")).toBeNull();
+  const avatarArt = article.querySelector(".active-avatar .avatar-art");
+  expect(avatarArt).toHaveAttribute("width", "40");
+  expect(avatarArt).toHaveAttribute("height", "40");
   for (const [index, phase] of ["awaiting_receipt", "checking_receipt"].entries()) {
     view.rerender(<LiveActivity {...props} activity={send(index + 2, { phase })} />);
     expect(screen.getByText("材料")).toBeVisible();
@@ -675,4 +679,36 @@ it("子区的待核对回执直接定位到原成员与原轮次，不自动确�
   expect(onRun).toHaveBeenCalledWith(props.names.get("m1"), "t1", "reconcile");
   rerender(view(true));
   expect(screen.queryByRole("button", { name: "核对原运行" })).toBeNull();
+});
+
+it("实时回复不渲染垂直引导线，成员头像与已结束片段头像均按 40px 展示且保留交互入口", () => {
+  const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const send = liveRun();
+  const active = send(1, { text: "正在整理结果", phase: "working" });
+  const view = render(<MemberWork value={work}>
+    <LiveActivity {...props} activity={active} />
+  </MemberWork>);
+  const article = screen.getByRole("article");
+  expect(article.querySelector(".message-rail")).toBeNull();
+  const avatarButton = within(article).getByRole("button", { name: /成员头像 导出开发/ });
+  expect(avatarButton).toHaveClass("active-avatar");
+  expect(avatarButton).not.toHaveAttribute("data-tip");
+  const avatarArt = avatarButton.querySelector(".avatar-art")!;
+  expect(avatarArt).toHaveAttribute("width", "40");
+  expect(avatarArt).toHaveAttribute("height", "40");
+  fireEvent.click(avatarButton);
+  const menu = screen.getByRole("menu", { name: "导出开发" });
+  expect(menu).toBeVisible();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  const closedRun = { ...active.get("t1")!, closed: true };
+  view.rerender(<MemberWork value={work}>
+    <LiveActivity {...props} activity={new Map([["t1", closedRun]])} />
+  </MemberWork>);
+  const closedArticle = screen.getByRole("article");
+  expect(closedArticle.querySelector(".message-rail")).toBeNull();
+  const closedArt = closedArticle.querySelector(":scope > .avatar-art")!;
+  expect(closedArt).toHaveAttribute("width", "40");
+  expect(closedArt).toHaveAttribute("height", "40");
 });

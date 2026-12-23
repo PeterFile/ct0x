@@ -5,7 +5,7 @@ import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
 import { Chat } from "./Chat";
-import { defaultAppearance, MemberIdentities, saveAppearance, shapes, tints } from "../../Avatar";
+import { MemberIdentities } from "../../Avatar";
 import { MemberWork } from "../members/MemberWork";
 
 stubDialogMethods();
@@ -769,7 +769,9 @@ it("本人消息以无头像、无可见署名、无引导线的气泡展示并�
 
   expect(theirs).toHaveAttribute("data-outgoing", "false");
   expect(within(theirs).getByRole("button", { name: "成员头像 林青" })).toBeEnabled();
-  expect(theirs.querySelector(".message-rail")).not.toBeNull();
+  expect(theirs.querySelector(".message-rail")).toBeNull();
+  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("width", "40");
+  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("height", "40");
   expect(theirs.querySelector("header")).toHaveTextContent("林青");
 
   for (const [row, item, isGrouped] of [
@@ -820,8 +822,10 @@ it("带内联问题卡或决断回执的用户消息不渲染为气泡，且不�
   for (const row of [questionRow, receiptRow]) {
     expect(row).toHaveAttribute("data-outgoing", "false");
     expect(row).toHaveAttribute("data-grouped", "false");
-    expect(row.querySelector(".avatar-art")).not.toBeNull();
-    expect(row.querySelector(".message-rail")).not.toBeNull();
+    const avatar = row.querySelector(".avatar-art");
+    expect(avatar).toHaveAttribute("width", "40");
+    expect(avatar).toHaveAttribute("height", "40");
+    expect(row.querySelector(".message-rail")).toBeNull();
     expect(row.querySelector("header")).toHaveTextContent("你");
   }
 
@@ -2109,42 +2113,40 @@ it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普�
   expect(rows[2].querySelector("header strong")).not.toHaveAttribute("style");
 });
 
-it("普通消息和分组连续消息渲染连接头像的垂直引导线，黑色和系统消息回退默认色，成员通知与本人气泡不渲染引导线", async () => {
-  const darkMember: Member = { ...member, id: "dark-member", name: "墨染" };
-  saveAppearance(darkMember.id, { shape: shapes[0], tint: tints[0] });
+it("聊天消息不渲染垂直引导线，头像按 40px 渲染并保留悬停动效与右对齐本人气泡", async () => {
   const notice: Message = { ...scope, id: "n1", sender_id: member.id, source_kind: "platform", sequence: 1, content: "林青 已加入频道" };
   const head: Message = { ...message, id: "m1", sequence: 2, content: "第一段说明" };
   const grouped: Message = { ...message, id: "m2", sequence: 3, content: "紧接补充" };
-  const darkMsg: Message = { ...message, id: "m3", sender_id: darkMember.id, sequence: 4, content: "黑色头像成员消息" };
-  const systemMsg: Message = { ...scope, id: "m4", sender_id: "platform", source_kind: "platform", sequence: 5, content: "系统消息" };
-  const userMsg: Message = { ...scope, id: "m5", sender_id: "me", source_kind: "local_user_chat", sequence: 6, content: "用户消息" };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, head, grouped, darkMsg, systemMsg, userMsg)));
-  render(<MemberIdentities members={[member, darkMember]}>
-    {chat([member, darkMember])}
+  const systemMsg: Message = { ...scope, id: "m3", sender_id: "platform", source_kind: "platform", sequence: 4, content: "系统消息" };
+  const userMsg: Message = { ...scope, id: "m4", sender_id: "me", source_kind: "local_user_chat", sequence: 5, content: "用户消息" };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(notice, head, grouped, systemMsg, userMsg)));
+  render(<MemberIdentities members={[member]}>
+    {chat([member])}
   </MemberIdentities>);
   await screen.findByText("用户消息");
   const rows = screen.getAllByRole("article");
-  expect(rows[0].querySelector(".message-rail")).toBeNull();
+  for (const row of rows) {
+    expect(row.querySelector(".message-rail")).toBeNull();
+  }
 
-  const headRail = rows[1].querySelector<HTMLElement>(".message-rail")!;
-  const groupedRail = rows[2].querySelector<HTMLElement>(".message-rail")!;
-  const expectedTint = defaultAppearance(member.id).tint.color;
   expect(rows[1]).toHaveAttribute("data-grouped", "false");
+  const avatarButton = within(rows[1]).getByRole("button", { name: "成员头像 林青" });
+  const memberArt = avatarButton.querySelector(".avatar-art")!;
+  expect(memberArt).toHaveAttribute("width", "40");
+  expect(memberArt).toHaveAttribute("height", "40");
+  expect(memberArt).not.toHaveAttribute("data-mood");
+  fireEvent.pointerEnter(avatarButton, { pointerType: "mouse", clientX: 20, clientY: 20 });
+  expect(memberArt).toHaveAttribute("data-mood", "idle");
+  fireEvent.pointerLeave(avatarButton, { pointerType: "mouse" });
+  expect(memberArt).not.toHaveAttribute("data-mood");
+
   expect(rows[2]).toHaveAttribute("data-grouped", "true");
-  expect(headRail).toHaveAttribute("aria-hidden", "true");
-  expect(headRail).toHaveAttribute("data-tinted", "true");
-  expect(headRail.style.getPropertyValue("--speaker-tint")).toBe(expectedTint);
-  expect(groupedRail).toHaveAttribute("data-tinted", "true");
-  expect(groupedRail.style.getPropertyValue("--speaker-tint")).toBe(expectedTint);
+  expect(rows[2].querySelector(".avatar-art, .member-avatar")).toBeNull();
 
-  const darkRail = rows[3].querySelector<HTMLElement>(".message-rail")!;
-  expect(darkRail).not.toHaveAttribute("data-tinted");
-  expect(darkRail.style.getPropertyValue("--speaker-tint")).toBe("");
+  const systemArt = rows[3].querySelector(":scope > .avatar-art");
+  expect(systemArt).toHaveAttribute("width", "40");
+  expect(systemArt).toHaveAttribute("height", "40");
 
-  const systemRail = rows[4].querySelector<HTMLElement>(".message-rail")!;
-  expect(systemRail).not.toHaveAttribute("data-tinted");
-  expect(systemRail.style.getPropertyValue("--speaker-tint")).toBe("");
-
-  expect(rows[5]).toHaveAttribute("data-outgoing", "true");
-  expect(rows[5].querySelector(".message-rail")).toBeNull();
+  expect(rows[4]).toHaveAttribute("data-outgoing", "true");
+  expect(rows[4].querySelector(".avatar-art, .member-avatar")).toBeNull();
 });
