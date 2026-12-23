@@ -971,20 +971,15 @@
 .task-byline {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 10px;
+  gap: 4px 12px;
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.task-owner, .task-owner .member-name-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.task-owner { max-width: 100%; white-space: nowrap; }
-.task-owner .member-name-trigger strong { color: var(--color-heading); }
-.task-owner svg { flex: none; }
 .task-byline .task-created {
+  margin-inline-start: auto;
+  margin-inline-end: -4px;
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
   color: var(--color-muted);

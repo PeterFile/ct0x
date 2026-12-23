@@ -5,9 +5,9 @@
 .participant-stack-trigger {
   display: inline-flex;
   align-items: center;
-  min-height: 28px;
-  padding: 2px 3px;
-  margin-inline-start: -3px;
+  min-height: 40px;
+  padding: 2px 4px;
+  margin-inline-start: -4px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -29,14 +29,14 @@
   align-items: center;
 }
 .participant-stack > :not(:first-child) {
-  margin-inline-start: -7px;
+  margin-inline-start: -9px;
 }
 .participant-stack-avatar {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 36px;
+  height: 36px;
   border-radius: var(--radius-pill);
   background: var(--color-surface);
   border: 2px solid var(--color-aside);
@@ -52,14 +52,14 @@
   display: inline-grid;
   place-items: center;
   flex: none;
-  min-width: 26px;
-  height: 26px;
-  padding-inline: 4px;
+  min-width: 36px;
+  height: 36px;
+  padding-inline: 6px;
   border-radius: var(--radius-pill);
   background: var(--color-raised);
   border: 2px solid var(--color-aside);
   color: var(--color-heading);
-  font-size: var(--text-micro);
+  font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 1;

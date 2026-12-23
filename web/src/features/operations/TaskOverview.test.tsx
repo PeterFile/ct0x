@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Member, TaskDetails, TaskStatus } from "../../api/types";
@@ -31,19 +33,20 @@ describe("TaskOverview", () => {
     state: string;
     tone: string;
     label: string;
+    mood: string;
   }>([
-    { status: "blocked", state: "blocked", tone: "danger", label: "已受阻" },
-    { status: "failed", state: "failed", tone: "danger", label: "执行失败" },
-    { status: "completed", state: "completed", tone: "success", label: "已完成" },
-    { status: "partial", state: "partial", tone: "warning", label: "部分完成" },
-    { status: "awaiting_review", state: "awaiting_review", tone: "warning", label: "部分完成 · 待审阅" },
-    { status: "waiting_answer", state: "waiting_answer", tone: "warning", label: "等待你" },
-    { status: "running", pause_state: "requested", state: "pause_requested", tone: "warning", label: "已请求暂停" },
-    { status: "running", pause_state: "paused", state: "paused", tone: "warning", label: "已暂停" },
-    { status: "running", state: "running", tone: "brand", label: "进行中" },
-    { status: "queued", state: "queued", tone: "brand", label: "待开始" },
-    { status: "stopped", state: "stopped", tone: "neutral", label: "已停止" },
-  ])("状态 $state 渲染为 tone=$tone 的胶囊徽章，与负责人和创建时间区分", ({ status, pause_state, state, tone, label }) => {
+    { status: "blocked", state: "blocked", tone: "danger", label: "已受阻", mood: "blocked" },
+    { status: "failed", state: "failed", tone: "danger", label: "执行失败", mood: "blocked" },
+    { status: "completed", state: "completed", tone: "success", label: "已完成", mood: "completed" },
+    { status: "partial", state: "partial", tone: "warning", label: "部分完成", mood: "waiting" },
+    { status: "awaiting_review", state: "awaiting_review", tone: "warning", label: "部分完成 · 待审阅", mood: "waiting" },
+    { status: "waiting_answer", state: "waiting_answer", tone: "warning", label: "等待你", mood: "question" },
+    { status: "running", pause_state: "requested", state: "pause_requested", tone: "warning", label: "已请求暂停", mood: "waiting" },
+    { status: "running", pause_state: "paused", state: "paused", tone: "warning", label: "已暂停", mood: "unknown" },
+    { status: "running", state: "running", tone: "brand", label: "进行中", mood: "working" },
+    { status: "queued", state: "queued", tone: "brand", label: "待开始", mood: "waiting" },
+    { status: "stopped", state: "stopped", tone: "neutral", label: "已停止", mood: "unknown" },
+  ])("状态 $state 渲染为 tone=$tone 的胶囊徽章，移除负责人项并右对齐创建时间，头像组匹配神情 $mood", ({ status, pause_state, state, tone, label, mood }) => {
     const task: TaskDetails = { ...baseTask, status, pause_state };
     const activity = taskActivity(task);
     const { container } = render(
@@ -64,14 +67,23 @@ describe("TaskOverview", () => {
     expect(badge).toHaveTextContent(label);
     expect(badge.querySelector("svg.status-mark")).toHaveAttribute("data-state", state);
 
-    const owner = byline.querySelector(".task-owner")!;
-    expect(owner).toBeTruthy();
-    expect(owner).toHaveTextContent(/负责人.*林青/);
-    expect(badge.contains(owner)).toBe(false);
+    expect(byline.querySelector(".task-owner")).toBeNull();
+    expect(byline).not.toHaveTextContent(/负责人|待分派/);
 
     const created = within(byline as HTMLElement).getByRole("button", { name: /^创建于 / });
     expect(created).toHaveClass("task-created");
     expect(badge.contains(created)).toBe(false);
+
+    const group = screen.getByRole("group", { name: "参与成员" });
+    const avatar = group.querySelector(".participant-stack-avatar .avatar-art");
+    expect(avatar).toHaveAttribute("width", "32");
+    expect(avatar).toHaveAttribute("height", "32");
+    expect(avatar).toHaveAttribute("data-mood", mood);
+
+    const css = readFileSync(resolve(import.meta.dirname, "operations.css"), "utf8");
+    expect(css).not.toContain(".task-owner");
+    expect(css).toContain("justify-content: space-between;");
+    expect(css).toContain("margin-inline-start: auto;");
   });
 
   it("纯图标更多按钮打开任务操作菜单，仅包含引用与停止项，支持再次点击关闭和 Esc 恢复焦点", () => {

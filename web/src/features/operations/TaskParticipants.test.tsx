@@ -144,8 +144,12 @@ it("6 名参与成员仅显示 4 个叠放头像与 +2 溢出角标，浮层展�
   const trigger = screen.getByRole("button", { name: "查看参与成员，共 6 人" });
   const avatars = trigger.querySelectorAll(".participant-stack-avatar");
   expect(avatars).toHaveLength(4);
+  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("width", "32");
+  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("height", "32");
+  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("data-mood", "working");
   expect(avatars[1]).toHaveClass("participant-stack-avatar-missing");
   expect(avatars[1].querySelector(".avatar-art")).toBeTruthy();
+  expect(avatars[1].querySelector(".avatar-art")).not.toHaveAttribute("data-mood");
   const overflow = trigger.querySelector(".participant-stack-overflow");
   expect(overflow).toHaveTextContent("+2");
 
@@ -249,5 +253,35 @@ it("浮层按触发按钮位置定位并限制在视口内，缩放、外部滚�
   } finally {
     Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+  }
+});
+
+it.each([
+  [{ status: "queued" as const }, "waiting"],
+  [{ status: "running" as const }, "working"],
+  [{ status: "waiting_answer" as const }, "question"],
+  [{ status: "blocked" as const }, "blocked"],
+  [{ status: "failed" as const }, "blocked"],
+  [{ status: "completed" as const }, "completed"],
+  [{ status: "partial" as const }, "waiting"],
+  [{ status: "awaiting_review" as const }, "waiting"],
+  [{ status: "stopped" as const }, "unknown"],
+  [{ status: "running" as const, pause_state: "requested" as const }, "waiting"],
+  [{ status: "running" as const, pause_state: "paused" as const }, "unknown"],
+])("头像组按任务状态 %o 渲染 32px 头像与神情 %s", (patch, expectedMood) => {
+  const members = makeMembers(2);
+  const task: TaskDetails = { ...baseTask, ...patch };
+  const activity = taskActivity({
+    ...task,
+    activity: [event("delegated", "m1", { target: "m2" })],
+  });
+  render(<TaskParticipants task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
+
+  const arts = screen.getByRole("button", { name: "查看参与成员，共 2 人" }).querySelectorAll(".participant-stack-avatar .avatar-art");
+  expect(arts).toHaveLength(2);
+  for (const art of arts) {
+    expect(art).toHaveAttribute("width", "32");
+    expect(art).toHaveAttribute("height", "32");
+    expect(art).toHaveAttribute("data-mood", expectedMood);
   }
 });

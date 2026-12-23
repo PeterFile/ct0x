@@ -33,7 +33,7 @@ async page => {
   const check = async (owner, state, stage) => {
     await main.filter({ hasText: owner }).filter({ hasText: state }).waitFor();
     await area.filter({ hasText: owner }).filter({ hasText: state }).waitFor();
-    await detail.locator(".task-byline").filter({ hasText: owner }).filter({ hasText: state }).waitFor();
+    await detail.locator(".task-byline").filter({ hasText: state }).waitFor();
     if (state === "已完成") await checkLatest();
     await other.screenshot({ path: stage + ".png" });
   };

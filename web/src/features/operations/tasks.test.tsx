@@ -363,7 +363,7 @@ it("暂停请求与失败进入待处理，长列表可展开全部结束记录"
   expect(screen.getByText("完结4")).toBeVisible();
 });
 
-it("概览只合并没有独立状态的唯一负责人，约束和日期仍可单独查看", async () => {
+it("概览移除负责人行并始终展示参与成员头像组，约束和日期仍可单独查看", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const task = {
     ...scope, id: "t", title: "核验清单", requirement: "不要删除旧版本",
@@ -374,21 +374,24 @@ it("概览只合并没有独立状态的唯一负责人，约束和日期仍可�
   const request = vi.fn(async (path: string) => path.endsWith("/tasks/t") ? { ...task, activity } : { items: [] });
   const props = { scope, focusedTask: "t", members, request: request as ApiRequest };
   const { rerender } = render(<OperationsPanel section="tasks" revision={0} {...props} />);
-  const owner = await screen.findByRole("button", { name: "负责人 小林" });
-  expect(owner.querySelector(".avatar-art")).toBeTruthy();
-  expect(screen.queryByRole("group", { name: "参与成员" })).toBeNull();
+  const participants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
+  expect(screen.queryByRole("button", { name: "负责人 小林" })).toBeNull();
+  expect(participants.querySelector(".avatar-art")).toHaveAttribute("data-mood", "working");
   expect(screen.getByRole("button", { name: /^创建于/ })).toHaveAttribute("data-tip-on-click");
   expect(screen.getByText("约束")).toBeVisible();
   expect(screen.getByText(task.requirement)).toBeVisible();
+  fireEvent.click(participants);
+  const owner = within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林" });
   fireEvent.keyDown(owner, { key: "ArrowDown" });
   expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(owner).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
   activity = [{ kind: "unknown", actor: "a", at: task.created_at }];
   rerender(<OperationsPanel section="tasks" revision={1} {...props} />);
-  const participants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
+  const updatedParticipants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
   expect(screen.getByRole("group", { name: "参与成员" })).toBeVisible();
-  fireEvent.click(participants);
+  fireEvent.click(updatedParticipants);
   expect(within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 · 待核对" })).toBeVisible();
 });
 
@@ -404,7 +407,7 @@ it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后�
   fireEvent.click(retry);
   expect(await screen.findByRole("heading", { name: task.title })).toBeVisible();
   expect(screen.getByText("未检测")).toBeVisible();
-  expect(screen.getByText(/待分派/)).toBeVisible();
+  expect(screen.queryByRole("group", { name: "参与成员" })).toBeNull();
   expect(reads).toBe(2);
 });
 

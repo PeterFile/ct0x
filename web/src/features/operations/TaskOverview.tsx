@@ -1,11 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { Avatar, MemberName } from "../../Avatar";
 import type { TaskDetails } from "../../api/types";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { Icon } from "../../Icon";
-import { recipientNames } from "../chat/mentions";
-import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { badgeTone, type PanelContext } from "./shared";
 import { TaskMark } from "./StatusMark";
 import { taskStatusLabel, taskStatusState } from "./task-status";
@@ -85,10 +82,7 @@ type Props = {
 
 export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest }: Props) {
   const state = taskStatusState(task);
-  const owner = context.members.find(member => member.id === task.assignee_member_id);
-  const name = owner && recipientNames(context.members).get(owner.id)?.recipient;
   const created = new Date(task.created_at).getUTCFullYear() > 1 ? "创建于 " + formatDateTime(task.created_at) : "";
-  const merged = !!task.assignee_member_id && activity.members.size === 1 && activity.members.get(task.assignee_member_id) === "负责人";
   const internalMoreRef = useRef<HTMLButtonElement>(null);
   const more = moreTriggerRef ?? internalMoreRef;
   const closingMenu = useRef(false);
@@ -155,15 +149,11 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
       </div>
       <div className="task-byline">
         <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
-        <span className="task-owner">负责人 {owner ? <MemberProfileTrigger member={owner} label={`负责人 ${name}`}>
-          {merged && <Avatar id={owner.id} size={18} />}
-          <MemberName id={owner.id}>{name}</MemberName>
-        </MemberProfileTrigger> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
         {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
           <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
         </button>}
       </div>
-      {!merged && <TaskParticipants activity={activity} context={context} task={task} />}
+      <TaskParticipants activity={activity} context={context} task={task} />
     </div>
     {menu && hasMore && <ContextMenu x={menu.x} y={menu.y} label="任务操作" groups={groups} onClose={reason => {
       setMenu(null);
