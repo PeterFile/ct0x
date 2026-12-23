@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { MemberWork } from "../members/MemberWork";
-import { taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
+import { buildTimelineEntries, taskActivity, TaskParticipants, TaskTimeline } from "./TaskTimeline";
 import { taskStatusLabel } from "./task-status";
 
 const scope = { project_id: "p", channel_id: "c" };
@@ -37,198 +37,367 @@ it("成员失败、再次委派和回报与任务状态分开，交接与续做�
   ]);
 });
 
-it("成员就地打开资料，报告按需展开，常规事件不提供跳转", () => {
-  const members = [{ id: "a", name: "小林", status: "active" }, { id: "b", name: "小陈", status: "left" }] as Member[];
+it("11 条原始活动收敛为 6 条业务时间轴节点，移除筛选排序与初始化折叠组", () => {
+  const members = [
+    { id: "owner", name: "产品经理", status: "active" },
+    { id: "dev", name: "游戏开发", status: "active" },
+    { id: "art", name: "视觉设计", status: "active" },
+  ] as Member[];
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
+  const activity = taskActivity({
+    ...task,
+    assignee_member_id: "owner",
+    activity: [
+      event("created", "user", { at: "2026-12-22T08:46:01Z" }),
+      event("assigned", "owner", { at: "2026-12-22T08:46:02Z" }),
+      event("started", "owner", { run: "r-owner-1", at: "2026-12-22T08:46:05Z" }),
+      event("delegated", "owner", { target: "dev", body: "冲浪小游戏玩法与物理系统\n请补全触控跳跃", at: "2026-12-22T08:46:10Z" }),
+      event("started", "dev", { run: "r-dev-1", at: "2026-12-22T08:46:12Z" }),
+      event("delegated", "owner", { target: "art", body: "像素风视觉素材与浪花动效\n保持高对比度", at: "2026-12-22T08:46:15Z" }),
+      event("started", "art", { run: "r-art-1", at: "2026-12-22T08:46:18Z" }),
+      event("started", "owner", { run: "r-owner-dup", at: "2026-12-22T08:46:20Z" }),
+      event("unknown", "dev", { run: "r-dev-1", body: "已完成触控物理与计分板（含 2 份文件变更）", at: "2026-12-22T08:49:00Z" }),
+      event("unknown", "art", { run: "r-art-1", body: "本轮已产生 3 份文件变更，等待核对终态", at: "2026-12-22T08:50:00Z" }),
+      event("failed_reconciled", "owner", { run: "r-owner-1", body: "浏览器验收未通过：移动端触控跳跃事件无响应", at: "2026-12-22T08:52:00Z" }),
+    ],
+  });
+
+  render(<MemberWork value={work}>
+    <TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />
+  </MemberWork>);
+
+  const region = screen.getByRole("region", { name: "任务活动" });
+  expect(within(region).queryByRole("group", { name: "活动筛选" })).toBeNull();
+  expect(within(region).queryByRole("button", { name: "全部" })).toBeNull();
+  expect(within(region).queryByRole("button", { name: /关键/ })).toBeNull();
+  expect(within(region).queryByRole("button", { name: /最新优先|最早优先/ })).toBeNull();
+  expect(within(region).queryByRole("button", { name: /^(展开|收起) \d+ 条$/ })).toBeNull();
+  expect(within(region).queryByText("创建了任务")).toBeNull();
+  expect(within(region).queryByText("成为负责人")).toBeNull();
+  expect(within(region).getByRole("heading", { level: 4 })).toHaveTextContent("活动 6");
+
+  const items = within(region).getAllByRole("listitem");
+  expect(items).toHaveLength(6);
+  expect(items.map(item => item.getAttribute("data-entry"))).toEqual([
+    "trigger", "trigger", "trigger", "card", "card", "card",
+  ]);
+  expect(items.map(item => item.getAttribute("data-kind"))).toEqual([
+    "started", "delegated", "delegated", "unknown", "unknown", "failed_reconciled",
+  ]);
+
+  expect(items[0]).toHaveTextContent(/产品经理.*开始执行/);
+  expect(items[0].querySelector(".task-trigger-mark")).toBeTruthy();
+  expect(items[0].querySelector(".avatar-art")).toBeNull();
+
+  expect(items[1]).toHaveTextContent(/产品经理.*委派并启动.*游戏开发.*冲浪小游戏玩法与物理系统/);
+  expect(items[1]).not.toHaveTextContent("请补全触控跳跃");
+  expect(items[1].querySelector(".avatar-art")).toBeNull();
+
+  expect(items[2]).toHaveTextContent(/产品经理.*委派并启动.*视觉设计.*像素风视觉素材与浪花动效/);
+
+  for (const [index, runId, member, body] of [
+    [3, "r-dev-1", members[1], "已完成触控物理与计分板（含 2 份文件变更）"],
+    [4, "r-art-1", members[2], "本轮已产生 3 份文件变更，等待核对终态"],
+  ] as const) {
+    const li = items[index];
+    expect(li.querySelector(".task-event-mark")).toBeNull();
+    const card = li.querySelector(".task-timeline-card") as HTMLElement;
+    expect(card).toHaveAttribute("data-card-tone", "warning");
+    expect(card.querySelector(".task-timeline-card-identity .avatar-art")).toBeTruthy();
+    expect(within(card).getByText("待核对")).toHaveAttribute("data-tone", "warning");
+    expect(within(card).getByText(body)).toBeVisible();
+    fireEvent.click(within(card).getByRole("button", { name: "核对" }));
+    expect(work.onRun).toHaveBeenCalledWith(member, runId, "reconcile");
+    fireEvent.click(within(card).getByRole("button", { name: "查看记录" }));
+    expect(work.onRun).toHaveBeenCalledWith(member, runId, "timeline");
+  }
+
+  const failLi = items[5];
+  expect(failLi.querySelector(".task-event-mark")).toBeNull();
+  const failCard = failLi.querySelector(".task-timeline-card") as HTMLElement;
+  expect(failCard).toHaveAttribute("data-card-tone", "danger");
+  expect(failCard.querySelector(".task-timeline-card-identity .avatar-art")).toBeTruthy();
+  expect(within(failCard).getByText("执行失败")).toHaveAttribute("data-tone", "danger");
+  expect(failCard.querySelector(".ui-badge .status-mark[data-state=failed]")).toBeTruthy();
+  expect(within(failCard).getByText("浏览器验收未通过：移动端触控跳跃事件无响应")).toBeVisible();
+  fireEvent.click(within(failCard).getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenCalledWith(members[0], "r-owner-1", "timeline");
+});
+
+it("失败与异常事件以最高权重危险卡片展示并区分查看失败详情与查看记录", () => {
+  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
+  const activity = taskActivity({
+    ...task,
+    activity: [
+      event("failed", "a", { run: "r1", body: "单元测试断言失败", at: "2026-12-22T09:00:00Z" }),
+      event("failed_reconciled", "a", { run: "r2", body: "执行超时", at: "2026-12-22T09:05:00Z" }),
+      event("not_started", "a", { run: "r3", body: "执行权限不足", at: "2026-12-22T09:10:00Z" }),
+      event("aborted_after_crash", "a", { run: "r4", body: "本轮中断前已修改 2 份文件", at: "2026-12-22T09:15:00Z" }),
+      event("truncated", "a", { run: "r5", body: "日志超过长度限制", at: "2026-12-22T09:20:00Z" }),
+    ],
+  });
+  render(<MemberWork value={work}>
+    <TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />
+  </MemberWork>);
+
+  const cards = Array.from(document.querySelectorAll<HTMLElement>(".task-timeline-card"));
+  expect(cards).toHaveLength(5);
+  for (const card of cards) {
+    expect(card).toHaveAttribute("data-card-tone", "danger");
+  }
+  expect(within(cards[0]).getByText("执行失败")).toBeVisible();
+  expect(within(cards[0]).getByText("单元测试断言失败")).toBeVisible();
+  fireEvent.click(within(cards[0]).getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenNthCalledWith(1, members[0], "r1", "timeline");
+
+  expect(within(cards[1]).getByText("执行失败")).toBeVisible();
+  expect(within(cards[1]).getByText("执行超时")).toBeVisible();
+  fireEvent.click(within(cards[1]).getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenNthCalledWith(2, members[0], "r2", "timeline");
+
+  expect(within(cards[2]).getByText("未能启动")).toBeVisible();
+  expect(within(cards[2]).getByText("执行权限不足")).toBeVisible();
+  fireEvent.click(within(cards[2]).getByRole("button", { name: "查看失败详情" }));
+  expect(work.onRun).toHaveBeenNthCalledWith(3, members[0], "r3", "timeline");
+
+  expect(within(cards[3]).getByText("执行中断")).toBeVisible();
+  expect(within(cards[3]).queryByRole("button", { name: "查看失败详情" })).toBeNull();
+  fireEvent.click(within(cards[3]).getByRole("button", { name: "查看记录" }));
+  expect(work.onRun).toHaveBeenNthCalledWith(4, members[0], "r4", "timeline");
+
+  expect(within(cards[4]).getByText("输出截断")).toBeVisible();
+  fireEvent.click(within(cards[4]).getByRole("button", { name: "查看记录" }));
+  expect(work.onRun).toHaveBeenNthCalledWith(5, members[0], "r5", "timeline");
+});
+
+it("人工决策卡片采用 brand 卡片样式，答复与交接决定引用前序问题或请求", () => {
+  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
+  const activity = taskActivity({
+    ...task,
+    activity: [
+      event("question", "a", { body: "是否允许移动端使用震动反馈？", at: "2026-12-22T10:00:00Z" }),
+      event("answer", "user", { body: "先默认关闭，留一个开关即可。", at: "2026-12-22T10:02:00Z" }),
+      event("handover_request", "a", { body: "需要美术接手精修浪花动画", at: "2026-12-22T10:05:00Z" }),
+      event("handover_response", "user", { body: "同意转交给视觉设计继续。", at: "2026-12-22T10:06:00Z" }),
+      event("input", "user", { body: "请补充深色主题配色兼容。", at: "2026-12-22T10:08:00Z" }),
+      event("task_reopened", "user", { body: "再补一轮 iOS Safari 触控验收。", at: "2026-12-22T10:10:00Z" }),
+    ],
+  });
+  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
+
+  const items = screen.getAllByRole("listitem");
+  expect(items.map(item => item.getAttribute("data-kind"))).toEqual([
+    "question", "answer", "handover_request", "handover_response", "input", "task_reopened",
+  ]);
+
+  const answerCard = items[1].querySelector(".task-timeline-card") as HTMLElement;
+  expect(answerCard).toHaveAttribute("data-card-tone", "brand");
+  expect(within(answerCard).getByText("你的答复")).toHaveAttribute("data-tone", "brand");
+  expect(within(answerCard).getByText("你")).toBeVisible();
+  expect(answerCard.querySelector(".task-timeline-card-identity .avatar-art")).toBeTruthy();
+  const answerQuote = answerCard.querySelector(".task-timeline-quote") as HTMLElement;
+  expect(answerQuote).toHaveTextContent("小林：是否允许移动端使用震动反馈？");
+  expect(within(answerCard).getByText("先默认关闭，留一个开关即可。")).toBeVisible();
+
+  const handoverReq = items[2];
+  expect(handoverReq).toHaveAttribute("data-entry", "trigger");
+  expect(handoverReq).toHaveAttribute("data-tone", "warning");
+  expect(handoverReq).toHaveTextContent(/小林.*发起了交接请求.*需要美术接手精修浪花动画/);
+
+  const handoverRespCard = items[3].querySelector(".task-timeline-card") as HTMLElement;
+  expect(handoverRespCard).toHaveAttribute("data-card-tone", "brand");
+  expect(within(handoverRespCard).getByText("交接决定")).toHaveAttribute("data-tone", "brand");
+  expect(handoverRespCard.querySelector(".task-timeline-quote")).toHaveTextContent("小林：需要美术接手精修浪花动画");
+  expect(within(handoverRespCard).getByText("同意转交给视觉设计继续。")).toBeVisible();
+
+  const inputCard = items[4].querySelector(".task-timeline-card") as HTMLElement;
+  expect(inputCard).toHaveAttribute("data-card-tone", "brand");
+  expect(within(inputCard).getByText("补充要求")).toBeVisible();
+
+  const reopenCard = items[5].querySelector(".task-timeline-card") as HTMLElement;
+  expect(reopenCard).toHaveAttribute("data-card-tone", "brand");
+  expect(within(reopenCard).getByText("继续工作")).toBeVisible();
+});
+
+it("严格按时间正序分组展示日期分割线，超过 30 条收敛活动时在顶部提供查看更早的活动", () => {
+  const members = [
+    { id: "a", name: "小林", status: "active" },
+    { id: "b", name: "小陈", status: "active" },
+  ] as Member[];
+  const dated = taskActivity({
+    ...task,
+    activity: [
+      event("created", "user", { at: "2025-12-22T08:05:00Z" }),
+      event("input", "user", { body: "跨年早期要求", at: "2025-12-22T08:10:00Z" }),
+      event("assigned", "a", { at: "2026-12-21T09:10:00Z" }),
+      event("started", "a", { at: "2026-12-21T09:15:00Z" }),
+      event("delegated", "a", { target: "b", body: "核对边界条件", at: "2026-12-22T10:20:00Z" }),
+      event("assigned", "b", { at: "2026-12-22T10:25:00Z" }),
+      event("failed", "b", { at: "2026-12-22T10:30:00Z", body: "脚本失败" }),
+    ],
+  });
+  const view = render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={dated} />);
+  const headings = screen.getAllByRole("heading", { level: 5 });
+  expect(headings.map(heading => heading.textContent)).toEqual(["2025/12/22", "12/21", "12/22"]);
+
+  const rows = screen.getAllByRole("listitem");
+  expect(rows.map(row => row.getAttribute("data-kind"))).toEqual(["input", "started", "delegated", "assigned", "failed"]);
+  const times = screen.getAllByRole("button", { name: /^发生于 / });
+  expect(times).toHaveLength(5);
+  for (const button of times) {
+    expect(button.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/);
+    expect(button).toHaveAttribute("data-tip-on-click");
+    expect(button.getAttribute("data-tip")).toMatch(/\d{4}\/\d{2}\/\d{2}/);
+  }
+  view.unmount();
+
+  const paged = taskActivity({
+    ...task,
+    activity: Array.from({ length: 37 }, (_, index) =>
+      event("input", "user", { body: "补充 " + index, message: String(index), at: `2026-12-22T08:${String(index).padStart(2, "0")}:00Z` })),
+  });
+  render(<TaskTimeline context={{ members: [], request: vi.fn(), revision: 1 }} task={task} activity={paged} />);
+  const initialRows = screen.getAllByRole("listitem");
+  expect(initialRows).toHaveLength(30);
+  expect(initialRows[0]).toHaveTextContent("补充 7");
+  expect(initialRows.at(-1)).toHaveTextContent("补充 36");
+  expect(screen.queryByText("补充 0")).toBeNull();
+  const moreTop = screen.getByRole("button", { name: "查看更早的活动" });
+  expect(moreTop.compareDocumentPosition(initialRows[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+  fireEvent.click(moreTop);
+  const allRows = screen.getAllByRole("listitem");
+  expect(allRows).toHaveLength(37);
+  expect(allRows[0]).toHaveTextContent("补充 0");
+  expect(allRows.at(-1)).toHaveTextContent("补充 36");
+  expect(screen.queryByRole("button", { name: "查看更早的活动" })).toBeNull();
+});
+
+it("卡片内成员资料弹窗、报告展开收起与交接流转及参与成员状态保持准确", () => {
+  const members = [
+    { id: "a", name: "小林", status: "active" },
+    { id: "b", name: "小陈", status: "left" },
+  ] as Member[];
   const context = { members, request: vi.fn(), revision: 1, onMessageJump: vi.fn() };
   const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
-  const activity = taskActivity({ ...task, activity: [
-    event("created", "user"), event("question", "a", { body: "允许共享吗？", message: "question" }),
-    event("answer", "user", { body: "可以" }), event("failed", "b", { run: "test" }),
-    event("delivered", "b", { body: "登录验证通过" }), event("tool", "b", { body: "工具参数" }),
-  ] });
+  const activity = taskActivity({
+    ...task,
+    assignee_member_id: "b",
+    activity: [
+      event("created", "user"),
+      event("assigned", "a"),
+      event("started", "a"),
+      event("question", "a", { body: "允许共享吗？", message: "question" }),
+      event("answer", "user", { body: "可以" }),
+      event("failed", "b", { run: "test", body: "第一行\n第二行\n第三行" }),
+      event("delivered", "b", { run: "rep-1", body: "登录验证通过" }),
+      event("succeeded", "b", { run: "rep-1", body: "登录验证通过" }),
+      event("assigned", "b"),
+      event("succeeded", "a", { run: "disc-1", body: "已同步接口字段说明" }),
+      event("tool", "b", { body: "工具参数" }),
+    ],
+  });
+  const current = { ...task, assignee_member_id: "b" };
   render(<MemberWork value={work}>
-    <TaskParticipants context={context} task={task} activity={activity} />
-    <TaskTimeline context={context} task={task} activity={activity} />
+    <TaskParticipants context={context} task={current} activity={activity} />
+    <TaskTimeline context={context} task={current} activity={activity} />
   </MemberWork>);
+
   fireEvent.click(within(screen.getByRole("group", { name: "参与成员" })).getByRole("button", { name: "查看参与成员，共 2 人" }));
-  const participantsPopover = screen.getByRole("dialog", { name: "参与成员" });
-  fireEvent.click(within(participantsPopover).getByText("小陈"));
+  const popover = screen.getByRole("dialog", { name: "参与成员" });
+  expect(within(popover).getByText("小林").closest("button")?.querySelector(".status-mark")).toHaveAttribute("data-state", "transferred");
+  fireEvent.click(within(popover).getByText("小陈"));
   expect(screen.getByRole("menu", { name: "小陈" })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  fireEvent.keyDown(participantsPopover, { key: "Escape" });
-  const events = within(screen.getByRole("region", { name: "任务活动" }));
-  fireEvent.click(events.getByText("小林"));
+  fireEvent.keyDown(popover, { key: "Escape" });
+
+  const region = within(screen.getByRole("region", { name: "任务活动" }));
+  expect(region.queryByText("工具参数")).toBeNull();
+  expect(region.getAllByText("登录验证通过")).toHaveLength(1);
+  expect(region.getByText("已同步接口字段说明")).toBeVisible();
+  expect(region.getByText("阶段产出")).toBeVisible();
+  expect(region.getByText(/负责人交接/)).toHaveTextContent(/小林.*→.*小陈/);
+
+  const questionCard = region.getByText("待确认").closest(".task-timeline-card") as HTMLElement;
+  expect(within(questionCard).getByText("允许共享吗？")).toBeVisible();
+  fireEvent.click(within(questionCard).getByRole("button", { name: "查看成员 小林" }));
   expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-  expect(work.onHistory).not.toHaveBeenCalled();
-  const preview = events.getByText("登录验证通过");
-  expect(preview).toHaveClass("task-event-preview");
-  expect(preview).toHaveAttribute("data-expanded", "false");
-  const reportBtn = screen.getByRole("button", { name: "查看报告" });
-  expect(reportBtn).toHaveClass("task-event-action");
-  expect(preview.compareDocumentPosition(reportBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(events.queryByRole("button", { name: "查看本次执行" })).toBeNull();
-  expect(screen.queryByText("工具参数")).toBeNull();
+
+  const answerCard = region.getByText("你的答复").closest(".task-timeline-card") as HTMLElement;
+  expect(answerCard.querySelector(".task-timeline-quote")).toHaveTextContent("小林：允许共享吗？");
+
+  const reportBody = region.getByText("登录验证通过");
+  expect(reportBody).toHaveAttribute("data-clamped", "true");
+  const reportBtn = region.getByRole("button", { name: "查看报告" });
   fireEvent.click(reportBtn);
-  const fullBody = screen.getByText("登录验证通过");
-  expect(fullBody).toHaveClass("task-event-full");
-  expect(fullBody).toHaveAttribute("data-expanded", "true");
-  const report = fullBody.closest("li")!;
-  expect(report.querySelector("time")).toHaveTextContent(/2026\/12\/18 .*:00:00/);
-  expect(report.querySelectorAll("time")).toHaveLength(1);
-  expect(screen.queryByText(/报告正文/)).toBeNull();
-  expect(within(report).getByRole("button", { name: "收起" })).toHaveAccessibleDescription(/小陈.*交回了报告/);
-  const failedBtn = screen.getByRole("button", { name: "查看失败详情" });
-  expect(failedBtn).toHaveClass("task-event-action");
-  fireEvent.click(failedBtn);
+  expect(reportBody).toHaveAttribute("data-clamped", "false");
+  const reportCard = reportBody.closest(".task-timeline-card") as HTMLElement;
+  expect(within(reportCard).getByRole("button", { name: "收起" })).toHaveAccessibleDescription(/小陈.*已回报/);
+  fireEvent.click(within(reportCard).getByRole("button", { name: "查看记录" }));
+  expect(work.onRun).toHaveBeenCalledWith(members[1], "rep-1", "timeline");
+
+  const failBody = region.getByText(/第一行/);
+  expect(failBody).toHaveAttribute("data-clamped", "true");
+  const expandBtn = region.getByRole("button", { name: "展开全文", expanded: false });
+  fireEvent.click(expandBtn);
+  expect(failBody).toHaveAttribute("data-clamped", "false");
+  expect(expandBtn).toHaveTextContent("收起");
+  fireEvent.click(region.getByRole("button", { name: "查看失败详情" }));
   expect(work.onRun).toHaveBeenCalledWith(members[1], "test", "timeline");
-  expect(events.queryByRole("button", { name: "查看原文" })).toBeNull();
 });
 
-it("头像和姓名共用一个操作，重名的委派双方与缺人记录分别展示", () => {
+it("重名成员在委派与缺人卡片中可区分展示，仅含头部冗余事件时不渲染时间轴", () => {
   const members = [
     { id: "a", name: "林", role: "审校", status: "active" },
     { id: "b", name: "林", role: "校对", status: "left" },
   ] as Member[];
-  const activity = taskActivity({ ...task, activity: [
-    event("delegated", "a", { target: "b", body: "请核对" }),
-    event("not_started", "gone", { run: "old", body: "权限不足" }),
-  ] });
-  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
-  const sender = screen.getByRole("button", { name: "查看成员 林 · 审校" });
-  expect(sender.querySelector(".avatar-art")).toBeTruthy();
-  expect(sender).toHaveTextContent("林 · 审校");
+  const activity = taskActivity({
+    ...task,
+    activity: [
+      event("delegated", "a", { target: "b", body: "请核对" }),
+      event("not_started", "gone", { run: "old", body: "权限不足" }),
+    ],
+  });
+  const view = render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
+  expect(screen.getByRole("button", { name: "查看成员 林 · 审校" })).toHaveTextContent("林 · 审校");
   expect(screen.getByRole("button", { name: "查看成员 林 · 校对" })).toHaveTextContent("林 · 校对");
-  expect(screen.getAllByRole("button", { name: /^查看成员/ })).toHaveLength(2);
   expect(screen.getByText("请核对")).toBeVisible();
-  expect(screen.getByText("未能启动").closest("li")).toHaveTextContent("成员不可见");
+  const missingCard = screen.getByText("未能启动").closest(".task-timeline-card") as HTMLElement;
+  expect(missingCard).toHaveTextContent("成员不可见");
+  expect(missingCard.querySelector(".avatar-art")).toBeTruthy();
   expect(screen.queryByText("查看失败详情")).toBeNull();
+
+  const headerOnly = taskActivity({
+    ...task,
+    activity: [event("created", "user"), event("assigned", "a")],
+  });
+  view.rerender(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={headerOnly} />);
+  expect(screen.queryByRole("region", { name: "任务活动" })).toBeNull();
 });
 
-it("同一刻的阻碍与结果分别保留原文、展开状态和时间，失败无需先展开", () => {
-  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
-  const activity = taskActivity({ ...task, activity: [
-    event("blocked", "a", { body: "未授权" }), event("outcome_blocked", "a", { body: "未授权" }),
-    event("failed", "a", { body: "第一行\n第二行", run: "run" }),
-  ] });
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
-    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
-  render(<MemberWork value={work}>
-    <TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />
-  </MemberWork>);
-  expect(screen.getAllByText("报告了阻碍")).toHaveLength(2);
-  const blockedBodies = screen.getAllByText("未授权");
-  expect(blockedBodies).toHaveLength(2);
-  expect(blockedBodies.some(el => el.classList.contains("task-event-preview") && el.getAttribute("data-expanded") === "false")).toBe(true);
-  expect(blockedBodies.some(el => el.classList.contains("task-event-full") && !el.hasAttribute("data-expanded"))).toBe(true);
-  const report = screen.getByRole("button", { name: "查看报告" });
-  fireEvent.click(report);
-  expect(screen.getAllByText("未授权").every(el => el.classList.contains("task-event-full"))).toBe(true);
-  expect(screen.queryByText("查看本次执行")).toBeNull();
-  const plainPreview = screen.getByText(/第一行/);
-  expect(plainPreview).toHaveClass("task-event-preview");
-  expect(plainPreview).toHaveAttribute("data-expanded", "false");
-  const plain = screen.getByRole("button", { name: "展开全文", expanded: false });
-  expect(plain).toHaveClass("task-event-action");
-  expect(plainPreview.compareDocumentPosition(plain) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "查看失败详情" }));
-  expect(work.onRun).toHaveBeenCalledExactlyOnceWith(members[0], "run", "timeline");
-  fireEvent.click(plain);
-  const expandedPlain = screen.getByText(/第一行/);
-  expect(expandedPlain).toHaveClass("task-event-full");
-  expect(expandedPlain).toHaveAttribute("data-expanded", "true");
-  expect(expandedPlain.textContent).toBe("第一行\n第二行");
-  fireEvent.click(report);
-  expect(plain).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getAllByRole("button", { name: /^发生于/ })).toHaveLength(3);
-});
-
-it("长任务默认倒序展示最近三十项，支持切换正序并按方向加载更早活动", () => {
-  const context = { members: [], request: vi.fn(), revision: 1 };
-  const activity = taskActivity({ ...task, activity: Array.from({ length: 37 }, (_, index) =>
-    event("input", "user", { body: "补充 " + index, message: String(index) })) });
-  render(<TaskTimeline context={context} task={task} activity={activity} />);
-  const initialRows = screen.getAllByRole("listitem");
-  expect(initialRows).toHaveLength(30);
-  expect(initialRows[0]).toHaveTextContent("补充 36");
-  expect(initialRows.at(-1)).toHaveTextContent("补充 7");
-  expect(screen.queryByText("补充 0")).toBeNull();
-  const moreDesc = screen.getByRole("button", { name: "查看更早的活动" });
-  expect(initialRows.at(-1)!.compareDocumentPosition(moreDesc) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-  const sortBtn = screen.getByRole("button", { name: /最新优先/ });
-  expect(sortBtn).toHaveTextContent("最新优先");
-  fireEvent.click(sortBtn);
-  expect(sortBtn).toHaveTextContent("最早优先");
-  const ascRows = screen.getAllByRole("listitem");
-  expect(ascRows[0]).toHaveTextContent("补充 7");
-  expect(ascRows.at(-1)).toHaveTextContent("补充 36");
-  const moreAsc = screen.getByRole("button", { name: "查看更早的活动" });
-  expect(moreAsc.compareDocumentPosition(ascRows[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-  fireEvent.click(moreAsc);
-  const allAsc = screen.getAllByRole("listitem");
-  expect(allAsc).toHaveLength(37);
-  expect(allAsc[0]).toHaveTextContent("补充 0");
-  expect(allAsc.at(-1)).toHaveTextContent("补充 36");
-
-  fireEvent.click(sortBtn);
-  const allDesc = screen.getAllByRole("listitem");
-  expect(allDesc[0]).toHaveTextContent("补充 36");
-  expect(allDesc.at(-1)).toHaveTextContent("补充 0");
-});
-
-it("发起或回复交接不改变负责人，收到新分派后才标记交接", () => {
-  const activity = [event("assigned", "a"), event("handover_request", "user"), event("handover_response", "user")];
-  const pending = taskActivity({ ...task, activity });
-  expect(pending.rows.map(row => row.kind)).toEqual(["assigned", "handover_request", "handover_response"]);
-  expect(pending.members.get("a")).toBe("已接手");
-  const accepted = taskActivity({ ...task, assignee_member_id: "b", activity: [
-    ...activity, event("assigned", "b"), event("succeeded", "a"),
-  ] });
-  expect(accepted.members.get("a")).toBe("已交接");
-  expect(accepted.rows.at(-1)?.previous).toBe("a");
-  const members = [{ id: "a", name: "小林", status: "active" }, { id: "b", name: "小陈", status: "left" }] as Member[];
-  const context = { members, request: vi.fn(), revision: 1 };
-  const current = { ...task, assignee_member_id: "b" };
-  render(<>
-    <TaskParticipants context={context} task={current} activity={accepted} />
-    <TaskTimeline context={context} task={current} activity={accepted} />
-  </>);
-  const people = within(screen.getByRole("group", { name: "参与成员" }));
-  fireEvent.click(people.getByRole("button", { name: "查看参与成员，共 2 人" }));
-  const popover = within(screen.getByRole("dialog", { name: "参与成员" }));
-  expect(popover.getByText("小林").closest("button")?.querySelector(".status-mark")).toHaveAttribute("data-state", "transferred");
-  expect(screen.getByText(/负责人交接/)).toHaveTextContent(/小林.*→.*小陈/);
-  expect(screen.getAllByText(/交接请求/)).toHaveLength(2);
-});
-
-it("执行中的负责人显示任务环，历史关键节点头像保持静止且常规启动弱化为圆点", () => {
-  const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
-  const context = { members, request: vi.fn(), revision: 1 };
-  const activity = taskActivity({ ...task, activity: [
-    event("started", "a"),
-    event("question", "a", { body: "需要确认细节" }),
-  ] });
-  render(<>
-    <TaskParticipants context={context} task={task} activity={activity} />
-    <TaskTimeline context={context} task={task} activity={activity} />
-  </>);
-  fireEvent.click(screen.getByRole("button", { name: "查看参与成员，共 1 人" }));
-  const owner = within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 · 执行中" });
-  expect(owner.querySelector(".status-mark[data-state=running] circle")).toHaveAttribute("stroke-dasharray");
-  const history = screen.getByRole("region", { name: "任务活动" });
-  const startedRow = within(history).getByText("开始执行").closest("li")!;
-  expect(startedRow).toHaveAttribute("data-weight", "process");
-  expect(startedRow.querySelector(".task-event-dot")).toBeTruthy();
-  expect(startedRow.querySelector(".avatar-art")).toBeNull();
-  const questionRow = within(history).getByText("提出了问题").closest("li")!;
-  expect(questionRow).toHaveAttribute("data-weight", "key");
-  const portrait = questionRow.querySelector(".avatar-art");
-  expect(portrait).toHaveAttribute("data-shape", owner.querySelector(".avatar-art")!.getAttribute("data-shape"));
-  expect(portrait).not.toHaveAttribute("data-mood");
-  expect(history.querySelector(".status-mark")).toBeNull();
+it("最终产出后的完成收敛为轻量触发行，无前序交付的完成渲染为成功卡片", () => {
+  const withDelivery = buildTimelineEntries(taskActivity({
+    ...task,
+    activity: [
+      event("delivery", "a", { body: "已合并 PR 并通过回归" }),
+      event("completed"),
+      event("task_reopened", "user", { body: "补充移动端适配" }),
+      event("completed"),
+    ],
+  }).rows);
+  expect(withDelivery.map(entry => [entry.kind, entry.sourceKind])).toEqual([
+    ["card", "delivery"],
+    ["trigger", "completed"],
+    ["card", "task_reopened"],
+    ["card", "completed"],
+  ]);
+  expect(withDelivery[1]).toMatchObject({ kind: "trigger", actionLabel: "任务已完成", tone: "success" });
+  expect(withDelivery[3]).toMatchObject({ kind: "card", badge: "已完成", title: "任务已完成", tone: "success" });
 });
 
 it("成功退出不覆盖已交付，其他参与者不可见时保留其流转状态", () => {
@@ -242,212 +411,4 @@ it("成功退出不覆盖已交付，其他参与者不可见时保留其流转�
   expect(popover.getByRole("button", { name: "负责人 小林 · 已交付" })).toBeVisible();
   expect(popover.getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
   expect(popover.getAllByRole("button", { name: /^(负责人|协作成员)/ })).toHaveLength(1);
-});
-
-it("同分钟初始化事件自动折叠并支持展开收起，交接与跨分钟事件不被误折叠", () => {
-  const members = [
-    { id: "a", name: "负责人甲", status: "active" },
-    { id: "b", name: "开发乙", status: "active" },
-    { id: "c", name: "视觉丙", status: "active" },
-  ] as Member[];
-  const burstTime = "2026-12-22T08:46:10Z";
-  const activity = taskActivity({
-    ...task,
-    activity: [
-      event("created", "user", { at: burstTime }),
-      event("assigned", "a", { at: "2026-12-22T08:46:12Z" }),
-      event("started", "a", { at: "2026-12-22T08:46:15Z" }),
-      event("delegated", "a", { target: "b", at: "2026-12-22T08:46:20Z" }),
-      event("started", "b", { at: "2026-12-22T08:46:22Z" }),
-      event("delegated", "a", { target: "c", at: "2026-12-22T08:46:25Z" }),
-      event("started", "c", { at: "2026-12-22T08:46:28Z" }),
-      event("delegated", "a", { target: "b", at: "2026-12-22T08:46:35Z" }),
-      event("failed", "b", { at: "2026-12-22T08:50:00Z", body: "编译报错" }),
-    ],
-  });
-  const view = render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
-  const rows = screen.getAllByRole("listitem");
-  expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveTextContent("编译报错");
-  expect(rows[1]).toHaveTextContent("系统已完成初始化并委派 2 位成员");
-  const toggle = screen.getByRole("button", { name: "展开 8 条" });
-  expect(toggle).toHaveClass("task-event-action");
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-
-  fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("收起 8 条");
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  const expandedRows = screen.getAllByRole("listitem");
-  expect(expandedRows).toHaveLength(10);
-  expect(expandedRows[2]).toHaveAttribute("data-init-child", "true");
-  expect(expandedRows[2]).toHaveTextContent("委派了");
-  expect(expandedRows[9]).toHaveTextContent("创建了任务");
-
-  fireEvent.click(screen.getByRole("button", { name: /最新优先/ }));
-  const ascRows = screen.getAllByRole("listitem");
-  expect(ascRows[1]).toHaveTextContent("创建了任务");
-  expect(ascRows[8]).toHaveTextContent("委派了");
-  expect(ascRows[9]).toHaveTextContent("编译报错");
-
-  fireEvent.click(toggle);
-  expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  view.unmount();
-
-  const simpleInit = taskActivity({
-    ...task,
-    activity: [
-      event("created", "user", { at: burstTime }),
-      event("assigned", "a", { at: burstTime }),
-      event("started", "a", { at: burstTime }),
-      event("assigned", "b", { at: burstTime }),
-    ],
-  });
-  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={simpleInit} />);
-  const simpleRows = screen.getAllByRole("listitem");
-  expect(simpleRows).toHaveLength(2);
-  expect(simpleRows[0]).toHaveTextContent(/负责人交接.*负责人甲.*开发乙/);
-  expect(simpleRows[1]).toHaveTextContent("已完成初始化并启动执行");
-  expect(screen.getByRole("button", { name: "展开 3 条" })).toBeVisible();
-});
-
-it("筛选切换仅看关键节点时隐藏过程节点、保留委派与关键节点，无关键节点时显示提示", () => {
-  const members = [
-    { id: "a", name: "小林", status: "active" },
-    { id: "b", name: "小陈", status: "active" },
-  ] as Member[];
-  const t = "2026-12-22T08:46:00Z";
-  const activity = taskActivity({
-    ...task,
-    activity: [
-      event("created", "user", { at: t }),
-      event("assigned", "a", { at: t }),
-      event("started", "a", { at: t }),
-      event("delegated", "a", { target: "b", at: t }),
-      event("progress", "b", { at: "2026-12-22T08:48:00Z", body: "进行到一半" }),
-      event("unknown", "b", { at: "2026-12-22T08:50:00Z" }),
-      event("failed", "a", { at: "2026-12-22T08:52:00Z", body: "依赖缺失" }),
-    ],
-  });
-  const view = render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
-  const filterGroup = screen.getByRole("group", { name: "活动筛选" });
-  const allBtn = within(filterGroup).getByRole("button", { name: "全部" });
-  const keyBtn = within(filterGroup).getByRole("button", { name: "仅看关键节点" });
-  expect(allBtn).toHaveAttribute("aria-pressed", "true");
-  expect(keyBtn).toHaveAttribute("aria-pressed", "false");
-  expect(keyBtn).toHaveTextContent("关键");
-
-  fireEvent.click(keyBtn);
-  expect(allBtn).toHaveAttribute("aria-pressed", "false");
-  expect(keyBtn).toHaveAttribute("aria-pressed", "true");
-  const keyRows = screen.getAllByRole("listitem");
-  expect(keyRows).toHaveLength(3);
-  expect(keyRows.map(row => row.getAttribute("data-kind"))).toEqual(["failed", "unknown", "delegated"]);
-  expect(screen.queryByText("进行到一半")).toBeNull();
-  expect(screen.queryByText(/初始化/)).toBeNull();
-  view.unmount();
-
-  const processOnly = taskActivity({
-    ...task,
-    activity: [event("created", "user", { at: t }), event("started", "a", { at: "2026-12-22T08:47:00Z" })],
-  });
-  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={processOnly} />);
-  fireEvent.click(screen.getByRole("button", { name: "仅看关键节点" }));
-  expect(screen.queryAllByRole("listitem")).toHaveLength(0);
-  expect(screen.getByText("暂无关键节点，可切换查看全部活动")).toBeVisible();
-});
-
-it("按节点权重区分圆点与头像，按日期分组展示并去噪为仅时分", () => {
-  const members = [
-    { id: "a", name: "小林", status: "active" },
-    { id: "b", name: "小陈", status: "active" },
-  ] as Member[];
-  const activity = taskActivity({
-    ...task,
-    activity: [
-      event("created", "user", { at: "2025-12-22T08:05:00Z" }),
-      event("assigned", "a", { at: "2026-12-21T09:10:00Z" }),
-      event("started", "a", { at: "2026-12-21T09:15:00Z" }),
-      event("delegated", "a", { target: "b", at: "2026-12-22T10:20:00Z" }),
-      event("assigned", "b", { at: "2026-12-22T10:25:00Z" }),
-      event("failed", "b", { at: "2026-12-22T10:30:00Z", body: "脚本失败" }),
-    ],
-  });
-  render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
-  const headings = screen.getAllByRole("heading", { level: 5 });
-  expect(headings.map(heading => heading.textContent)).toEqual(["12/22", "12/21", "2025/12/22"]);
-
-  const assignedRow = screen.getByText("成为负责人").closest("li")!;
-  expect(assignedRow).toHaveAttribute("data-weight", "process");
-  expect(assignedRow.querySelector(".task-event-dot")).toBeTruthy();
-  expect(assignedRow.querySelector(".avatar-art")).toBeNull();
-  fireEvent.click(within(assignedRow).getByRole("button", { name: "查看成员 小林" }));
-  expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
-
-  const handoverRow = screen.getByText(/负责人交接/).closest("li")!;
-  expect(handoverRow).toHaveAttribute("data-weight", "key");
-  expect(handoverRow.querySelector(".avatar-art")).toBeTruthy();
-
-  const failedRow = screen.getByText("执行失败").closest("li")!;
-  expect(failedRow).toHaveAttribute("data-weight", "key");
-  expect(failedRow).toHaveAttribute("data-failed", "true");
-  expect(failedRow.querySelector(".avatar-art")).toBeTruthy();
-
-  const times = screen.getAllByRole("button", { name: /^发生于 / });
-  expect(times).toHaveLength(6);
-  for (const button of times) {
-    expect(button.querySelector("time")?.textContent).toMatch(/^\d{2}:\d{2}$/);
-    expect(button).toHaveAttribute("data-tip-on-click");
-    expect(button.getAttribute("data-tip")).toMatch(/\d{4}\/\d{2}\/\d{2}/);
-  }
-});
-
-it("待核对事件以时间轴内联卡片展示并直达核对与运行记录，无活动时不渲染时间轴", () => {
-  const members = [{ id: "a", name: "游戏开发", status: "active" }] as Member[];
-  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
-    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
-  const withUnknown = taskActivity({
-    ...task,
-    activity: [event("unknown", "a", { run: "run-9", at: "2026-12-22T09:00:00Z" })],
-  });
-  const view = render(
-    <MemberWork value={work}>
-      <TaskTimeline
-        context={{ members, request: vi.fn(), revision: 1 }}
-        task={task}
-        activity={withUnknown}
-      />
-    </MemberWork>,
-  );
-  const region = screen.getByRole("region", { name: "任务活动" });
-  const cards = region.querySelectorAll(".task-timeline-card");
-  expect(cards).toHaveLength(1);
-  expect(region.querySelector(".task-timeline-notice")).toBeNull();
-  const card = cards[0] as HTMLElement;
-  expect(card).toHaveAttribute("data-card-tone", "warning");
-  expect(card.closest("li")).toHaveAttribute("data-card", "review");
-  expect(card.closest("li")?.querySelector(".avatar-art")).toBeTruthy();
-  expect(within(card).getByText("待核对")).toHaveAttribute("data-tone", "warning");
-  expect(within(card).getByText("执行结果尚未确认，请核对本轮执行记录。")).toBeVisible();
-  const checkRunBtn = within(card).getByRole("button", { name: "核对本次执行" });
-  const viewRunBtn = within(card).getByRole("button", { name: "查看运行记录" });
-  expect(within(card).queryByRole("button", { name: "查看执行记录" })).toBeNull();
-  expect(checkRunBtn).toHaveClass("task-event-action");
-  expect(viewRunBtn).toHaveClass("task-event-action");
-  fireEvent.click(checkRunBtn);
-  expect(work.onRun).toHaveBeenNthCalledWith(1, members[0], "run-9", "reconcile");
-  fireEvent.click(viewRunBtn);
-  expect(work.onRun).toHaveBeenNthCalledWith(2, members[0], "run-9", "timeline");
-
-  const emptyActivity = taskActivity({ ...task, activity: [] });
-  view.rerender(
-    <MemberWork value={work}>
-      <TaskTimeline
-        context={{ members, request: vi.fn(), revision: 1 }}
-        task={task}
-        activity={emptyActivity}
-      />
-    </MemberWork>,
-  );
-  expect(screen.queryByRole("region", { name: "任务活动" })).toBeNull();
 });

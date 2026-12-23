@@ -19,7 +19,7 @@ import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { hasTaskContent, useTaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
-import { taskActivity, TaskTimeline } from "./TaskTimeline";
+import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
 
 export const runStates = {
   starting: "正在启动",
@@ -292,31 +292,48 @@ export function Tasks({ context, write }: ViewProps) {
   />}</>;
 }
 
-function useActivityScroll(hasActivity: boolean, question: string | undefined) {
+function useActivityScroll(timelineCount: number, question: string | undefined, taskId: string) {
   const body = useRef<HTMLDivElement>(null);
+  const anchored = useRef<string | null>(null);
   const [behind, setBehind] = useState(false);
   function showLatest() {
     const panel = body.current;
     if (!panel) return;
-    panel.scrollTop = 0;
+    panel.scrollTop = panel.scrollHeight;
     setBehind(false);
   }
   function onScroll() {
-    if (question || !hasActivity || !body.current) {
+    const panel = body.current;
+    if (question || timelineCount === 0 || !panel) {
       setBehind(false);
       return;
     }
-    setBehind(body.current.scrollTop > 24);
+    const distanceToBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight;
+    setBehind(distanceToBottom > 48);
   }
   useLayoutEffect(() => {
     const panel = body.current;
     if (!panel) return;
     const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select, button, summary");
-    if (question && !editing()) {
-      panel.scrollTop = 0;
-      setBehind(false);
+    if (question) {
+      if (!editing()) {
+        panel.scrollTop = 0;
+        setBehind(false);
+      }
+      return;
     }
-  }, [question]);
+    if (timelineCount === 0) {
+      setBehind(false);
+      return;
+    }
+    if (anchored.current !== taskId) {
+      anchored.current = taskId;
+      if (!editing()) {
+        panel.scrollTop = panel.scrollHeight;
+        setBehind(false);
+      }
+    }
+  }, [question, taskId, timelineCount]);
   return { body, showLatest, onScroll, behind };
 }
 
@@ -339,8 +356,9 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
   const activity = useMemo(() => taskActivity(task), [task]);
+  const timelineCount = useMemo(() => buildTimelineEntries(activity.rows).length, [activity.rows]);
   const question = [...decisions.values()].find(item => item.status === "open");
-  const { body, showLatest, onScroll, behind } = useActivityScroll(activity.rows.length > 0, question?.id);
+  const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
   const moreActions: TaskMoreActions | undefined = (context.onDiscussTask || canStop) ? {
     ...(context.onDiscussTask ? {
       quote: {

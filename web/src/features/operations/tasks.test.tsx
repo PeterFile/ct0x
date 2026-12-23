@@ -408,7 +408,7 @@ it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后�
   expect(reads).toBe(2);
 });
 
-it("待核对任务内联展示核对卡片并直接跳转核对或运行记录，滚动到底下后点击最新活动回到顶部", async () => {
+it("待核对任务按正序展示时间轴卡片并直达核对或记录，向上回看后点击最新活动滚回底部", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const members: Member[] = [
     { ...scope, id: "m1", name: "游戏开发", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-20T00:00:00Z" },
@@ -433,33 +433,43 @@ it("待核对任务内联展示核对卡片并直接跳转核对或运行记录�
     if (path.endsWith("/tasks/t-blocked")) return task;
     return { items: [] };
   });
-  const { container } = render(
-    <MemberWork value={work}>
-      <OperationsPanel section="tasks" focusedTask="t-blocked" revision={0} scope={scope} members={members} request={request as ApiRequest} />
-    </MemberWork>,
-  );
-  const timeline = await screen.findByRole("region", { name: "任务活动" });
-  expect(container.querySelector(".task-attempt-warning")).toBeNull();
-  expect(timeline.querySelector(".task-timeline-notice")).toBeNull();
-  expect(request.mock.calls.some(([path]) => path.endsWith("/attempts"))).toBe(false);
-  const rows = within(timeline).getAllByRole("listitem");
-  expect(rows[0]).toHaveAttribute("data-kind", "failed");
-  expect(rows[1]).toHaveAttribute("data-kind", "unknown");
-  expect(rows[1].querySelector(".task-timeline-card")).toBeTruthy();
+  const scrollHeightSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(900);
+  const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(300);
+  try {
+    const { container } = render(
+      <MemberWork value={work}>
+        <OperationsPanel section="tasks" focusedTask="t-blocked" revision={0} scope={scope} members={members} request={request as ApiRequest} />
+      </MemberWork>,
+    );
+    const timeline = await screen.findByRole("region", { name: "任务活动" });
+    expect(container.querySelector(".task-attempt-warning")).toBeNull();
+    expect(timeline.querySelector(".task-timeline-notice")).toBeNull();
+    expect(request.mock.calls.some(([path]) => path.endsWith("/attempts"))).toBe(false);
+    const rows = within(timeline).getAllByRole("listitem");
+    expect(rows[0]).toHaveAttribute("data-kind", "unknown");
+    expect(rows[1]).toHaveAttribute("data-kind", "failed");
+    expect(rows[0].querySelector(".task-timeline-card")).toBeTruthy();
+    expect(rows[1].querySelector(".task-timeline-card")).toHaveAttribute("data-card-tone", "danger");
 
-  const taskBody = container.querySelector(".task-body") as HTMLDivElement;
-  expect(taskBody.scrollTop).toBe(0);
-  expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+    const taskBody = container.querySelector(".task-body") as HTMLDivElement;
+    expect(taskBody.scrollTop).toBe(900);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
 
-  taskBody.scrollTop = 120;
-  fireEvent.scroll(taskBody);
-  const latestBtn = screen.getByRole("button", { name: "最新活动" });
-  fireEvent.click(latestBtn);
-  expect(taskBody.scrollTop).toBe(0);
-  expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+    taskBody.scrollTop = 100;
+    fireEvent.scroll(taskBody);
+    const latestBtn = screen.getByRole("button", { name: "最新活动" });
+    fireEvent.click(latestBtn);
+    expect(taskBody.scrollTop).toBe(900);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
 
-  fireEvent.click(within(rows[1]).getByRole("button", { name: "核对本次执行" }));
-  expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "reconcile");
-  fireEvent.click(within(rows[1]).getByRole("button", { name: "查看运行记录" }));
-  expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "timeline");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "核对" }));
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "reconcile");
+    fireEvent.click(within(rows[0]).getByRole("button", { name: "查看记录" }));
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "timeline");
+    fireEvent.click(within(rows[1]).getByRole("button", { name: "查看失败详情" }));
+    expect(work.onRun).toHaveBeenCalledWith(members[0], "r2", "timeline");
+  } finally {
+    scrollHeightSpy.mockRestore();
+    clientHeightSpy.mockRestore();
+  }
 });
