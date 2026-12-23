@@ -146,6 +146,7 @@
   border-block-start: var(--border-rule);
 }
 .ops :where(section, article, form, summary, button, label) { scroll-margin-block-start: 100px; }
+.task-panel > .ops .ops-header button { scroll-margin-block-start: 0; }
 .ops :where(pre):not(.worktree-review-patch):not(:is(.decision-card, .trace-dialog, .worktree-review, .worktree-discard) *) {
   margin: 0;
   padding: 12px;
