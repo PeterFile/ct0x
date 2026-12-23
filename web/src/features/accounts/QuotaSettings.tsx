@@ -115,14 +115,14 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     {item.ordinary_usage_allowed === false && <span className="quota-unavailable">普通额度不可用</span>}
     {item.windows?.map(w => {
       const title = windowName(w.key);
-      return <div className="quota-window" title={"已用 " + percent(w.used_percent)} key={w.key} data-low={w.used_percent >= threshold} data-spent={w.used_percent >= 100}>
+      return <div className="quota-window" key={w.key} data-low={w.used_percent >= threshold} data-spent={w.used_percent >= 100}>
         <span>{title}</span>
         <span role="meter" aria-label={title + "剩余额度"} aria-valuemin={0} aria-valuemax={100}
           aria-valuenow={Math.max(0, 100 - w.used_percent)} aria-valuetext={"已用 " + percent(w.used_percent) + "，剩余 " + remaining(w)}>
           <span style={{ width: Math.max(0, 100 - w.used_percent) + "%" }} />
         </span>
         <span>剩余 {remaining(w)}</span>
-        {w.resets_at ? <time dateTime={w.resets_at} title={new Date(w.resets_at).toLocaleString("zh-CN")}>
+        {w.resets_at ? <time dateTime={w.resets_at}>
           {resetLabel(w.resets_at, now)}
         </time> : <small>重置时间未知</small>}
       </div>;

@@ -50,7 +50,7 @@ export function LogTime({ value }: { value: string }) {
 function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
   return <span className="log-activity">
     {!hideState && <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>}
-    {showDate && <time dateTime={log.created_at} title={log.created_at}>{formatDateTime(log.created_at)}</time>}
+    {showDate && <time dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>}
     {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
     {log.failed_tools && <span data-tone="danger">有操作失败</span>}
   </span>;
@@ -60,7 +60,7 @@ function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boole
   return <span className="log-row">
     <span className="log-copy">
       {inDirectory && <Activity log={log} showDate />}
-      <strong title={subject(log)}>{subject(log)}</strong>
+      <strong>{subject(log)}</strong>
       {inDirectory && <span className="log-source">
         <span>{log.project_name || log.project_id}</span> / <span>#{log.channel_name || log.channel_id}</span>
       </span>}
@@ -71,7 +71,7 @@ function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boole
     </span>
     {!inDirectory && <span className="log-end">
       <Activity log={log} />
-      <time dateTime={log.created_at} title={formatDateTime(log.created_at)}>{formatShortDateTime(log.created_at)}</time>
+      <time dateTime={log.created_at}>{formatShortDateTime(log.created_at)}</time>
     </span>}
   </span>;
 }

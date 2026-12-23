@@ -258,7 +258,7 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
             {reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{target || "目标分支"}</code>
           </p>}
         </div>
-        <button type="button" className="icon-button" aria-label="关闭审阅" data-tip="关闭审阅" onClick={() => dialog.current?.close()}>
+        <button type="button" className="icon-button" aria-label="关闭审阅" onClick={() => dialog.current?.close()}>
           <Icon name="close" size={16} />
         </button>
       </header>
@@ -337,8 +337,7 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
         </div>
         <div className="worktree-review-actions">
           <div className="worktree-read-actions">
-            <button type="button" className="button-ghost" onClick={reload} disabled={write.busy || preview.refreshing}
-              data-tip={merge ? "从文件首页重读变更并重新预览三方合并" : undefined}>重新读取变更</button>
+            <button type="button" className="button-ghost" onClick={reload} disabled={write.busy || preview.refreshing}>重新读取变更</button>
             {patchURL && <WorktreePatchActions key={patchURL} url={patchURL} />}
           </div>
           {reconcileRevision && <button type="button" className="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
@@ -346,8 +345,7 @@ export default function WorktreeReviewDialog({ taskTitle, endpoint, running, con
           </button>}
           {active ? <div className="worktree-write-actions">
             {missing.length > 0 && <small>请填写{missing.join("、")}</small>}
-            <button type="button" className="button-secondary" onClick={back} disabled={write.busy}
-              data-tip="退出确认，填写内容保留到关窗">返回审阅</button>
+            <button type="button" className="button-secondary" onClick={back} disabled={write.busy}>返回审阅</button>
             <button type="button" className="primary" onClick={() => void apply("confirm")} disabled={write.busy || !validConfirmation}>
               {write.busy ? "正在合回…" : "确认合回"}
             </button>

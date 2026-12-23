@@ -44,7 +44,7 @@ function MemberIdentity({ member, template, avatar, onChange, busy, invalid }: {
     collapse();
   }}>
     <button type="button" className="bot-avatar" ref={trigger} disabled={busy} aria-expanded={open}
-      aria-label="选择头像" data-tip="选择头像" aria-describedby={description} onClick={() => setOpen(!open)}>
+      aria-label="选择头像" data-tip="换头像" aria-describedby={description} onClick={() => setOpen(!open)}>
       <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
       <Icon name="edit" size={12} />
     </button>
@@ -443,7 +443,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 
   const anchor = adding?.getBoundingClientRect();
   const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
-  const add = <button type="button" className={empty ? "button-link member-add" : "icon-button"} data-tip={blocked || "添加成员"}
+  const add = <button type="button" className={empty ? "button-link member-add" : "icon-button"} data-tip={empty ? undefined : "添加"}
     aria-label="添加成员" aria-description={blocked}
     aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
     onClick={event => { actionTrigger.current = event.currentTarget; setAdding(adding ? undefined : event.currentTarget); }}>
@@ -512,12 +512,12 @@ export function Members({ actions: actionHost, path, channelName, members, profi
         </div>
         {member.status === "active" && !readOnly && <div className="roster-actions">
           <button type="button" className="icon-button" aria-haspopup="dialog" aria-label={`设置 ${member.name || "成员"} 的 Agent`}
-            data-tip={`设置 ${labels.get(member.id)?.recipient} 的 Agent`} disabled={busy}
+            data-tip="设置" disabled={busy}
             onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
             <Icon name="settings" size={15} />
           </button>
           <button type="button" className="icon-button" aria-haspopup="menu" aria-expanded={menu?.id === member.id}
-            aria-label={`成员操作 ${labels.get(member.id)?.recipient}`} data-tip="更多操作" disabled={busy}
+            aria-label={`成员操作 ${labels.get(member.id)?.recipient}`} data-tip="更多" disabled={busy}
             aria-disabled={!!action} onClick={event => {
               if (action) return;
               if (menu?.id === member.id) return setMenu(undefined);
@@ -663,9 +663,9 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
         </div>
         {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
           <button className="icon-button" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
-            data-tip={"编辑模板「" + profile.name + "」"} disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
+            data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
           <button className="icon-button" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
-            data-tip={"归档模板「" + profile.name + "」"} disabled={busy} onClick={event => {
+            data-tip="归档" disabled={busy} onClick={event => {
               if (archiving === profile.id) return dismissArchive();
               source.current = event.currentTarget;
               setFailure("");

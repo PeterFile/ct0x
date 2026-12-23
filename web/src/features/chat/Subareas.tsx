@@ -156,7 +156,6 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
   const summary = issue || (count ? count + " 项待答" + (waiting ? `，其中 ${waiting} 项待确认` : "") :
     active?.length === 1 ? taskStatusLabel(active[0]) : active?.length ? active.length + " 个活跃" :
     context.tasks?.length ? "全部完成" : "");
-  const hint = !issue && !count && active && active.length > 1 ? "（含暂停、停止和失败）" : "";
   useLayoutEffect(() => {
     if (!open) return;
     const position = () => {
@@ -183,7 +182,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip={summary ? "子区 · " + summary + hint : "子区"} aria-haspopup="dialog" aria-expanded={open}
+    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip="子区" aria-haspopup="dialog" aria-expanded={open}
       aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
@@ -213,7 +212,6 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         {!creating && context.onViewChange && <button type="button" className="subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
-          data-tip={context.view === "split" ? "当前右侧分栏，切换为整页" : "当前整页，切换为右侧分栏"}
           onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
           <span>{context.view === "split" ? "当前分栏" : "当前整页"}</span>
           <Icon name={context.view === "split" ? "expand" : "panelRight"} size={15} />
@@ -221,7 +219,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         </button>}
         {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
         <button type="button" className="icon-button" aria-label="关闭子区" aria-description={creating ? "关闭创建子区表单" : "关闭子区列表"}
-          data-tip={creating ? "关闭创建子区表单" : "关闭子区列表"} onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+          onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
       <div className="ui-dialog-body">
         {creating ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
@@ -253,22 +251,22 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   const write = useWrite(request, context.onRefresh);
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
-    <button type="button" className="subarea-parent" aria-label="返回主频道" data-tip={channelName ? "返回主频道 · " + channelName : "返回主频道"} onClick={() => context.onOpen()}>
+    <button type="button" className="subarea-parent" aria-label="返回主频道" onClick={() => context.onOpen()}>
       <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
     {task ? <>
-      <strong tabIndex={0} data-tip={task.title}>{task.title}</strong>
+      <strong tabIndex={0}>{task.title}</strong>
       <SubareaStatus task={task} context={context} />
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
         )}><Icon name={action} size={14} />{action === "resume" ? "继续工作" : "请求暂停"}</button>}
-      <button type="button" className="icon-button" aria-label="详情" data-tip="任务详情" onClick={() => onDetails(task.id)}>
+      <button type="button" className="icon-button" aria-label="详情" data-tip="详情" onClick={() => onDetails(task.id)}>
         <Icon name="tasks" size={16} />
       </button>
     </> : <span role={context.error ? "alert" : "status"}>{subareaFallback(context)}</span>}
     {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
-      aria-label="切换为右侧分栏" data-tip="切换为右侧分栏"
+      aria-label="切换为右侧分栏" data-tip="分栏"
       onClick={() => context.onViewChange?.("split")}>
       <Icon name="panelRight" size={16} />
     </button>}
@@ -279,8 +277,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
 function SubareaStatus({ task, context }: { task: Task; context: SubareaContext }) {
   const name = owner(task, context);
   const label = taskStatusLabel(task);
-  return <span className="subarea-current" tabIndex={0} data-state={taskStatusState(task)}
-    data-tip={`负责人 ${name} · ${label}`}>
+  return <span className="subarea-current" tabIndex={0} data-state={taskStatusState(task)}>
     <span className="subarea-current-owner"><span className="sr-only">负责人 </span>{name}</span>
     <TaskMark task={task} />{label}
   </span>;
@@ -332,22 +329,22 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
     <header className="im-subarea-split-header">
       <div className="subarea-split-heading">
         {task ? <>
-          <strong tabIndex={0} data-tip={task.title}><span>子区 · </span>{task.title}</strong>
+          <strong tabIndex={0}><span>子区 · </span>{task.title}</strong>
           <SubareaStatus task={task} context={context} />
         </> : <strong role={context.error ? "alert" : "status"}>{subareaFallback(context)}</strong>}
       </div>
       <div className="subarea-split-actions">
         {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
-          aria-label="切换为整页浏览" data-tip="切换为整页浏览"
+          aria-label="切换为整页浏览" data-tip="整页"
           onClick={() => context.onViewChange?.("full")}>
           <Icon name="expand" size={16} />
         </button>}
         {task && <button ref={more} type="button" className="icon-button"
-          aria-label="更多子区操作" data-tip="更多子区操作" aria-haspopup="menu" aria-expanded={!!menu}
+          aria-label="更多子区操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
           onClick={toggleMenu}>
           <Icon name="more" size={18} />
         </button>}
-        <button type="button" className="icon-button" aria-label="关闭子区" aria-keyshortcuts="Escape" data-tip="关闭子区 · Esc" onClick={onClose}>
+        <button type="button" className="icon-button" aria-label="关闭子区" aria-keyshortcuts="Escape" onClick={onClose}>
           <Icon name="close" size={18} />
         </button>
       </div>

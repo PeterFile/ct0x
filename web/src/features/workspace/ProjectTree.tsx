@@ -247,7 +247,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         }}
       >
         <button type="button" className="tree-channel" aria-current={selected ? "page" : undefined}
-          aria-label={channel.name} aria-description={description || undefined} data-tip={description ? `${channel.name} · ${description}` : channel.name}
+          aria-label={channel.name} aria-description={description || undefined}
           onKeyDown={event => {
             if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
             event.preventDefault();
@@ -260,13 +260,13 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {unread > 0 && <small className="inbox-unread">未读 {unread}</small>}
           {count > 0 && <small className="notification-count">待答 {count}</small>}
         </button>
-        <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="频道设置"
+        <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="设置"
           onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
           <Icon name="settings" size={16} />
         </button>
       </div>
       {child && <button type="button" className="tree-subarea" aria-current="page" onClick={child.onSelect}
-        title={child.title} aria-label={`子区 ${child.title}`}><span>{child.title}</span></button>}
+        aria-label={`子区 ${child.title}`}><span>{child.title}</span></button>}
     </Fragment>;
   }
 
@@ -292,7 +292,6 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           data-unread={!!unread || undefined}
           aria-description={unread ? `${unread} 条未读` : undefined}
           aria-current={active ? "page" : undefined}
-          title={project.name}
           onClick={() => {
             setFolded(false);
             onProject(project.id);
@@ -302,10 +301,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {!!unread && !allSourcesShown && <small className="inbox-unread">未读 {unread}</small>}
         </button>
         {active && <div className="tree-project-actions">
-          {!archived && !firstChannel && <button type="button" className="icon-button" aria-label={`在「${project.name}」中新建频道`} data-tip={`在「${project.name}」中新建频道`} onClick={() => show("channel")}>
+          {!archived && !firstChannel && <button type="button" className="icon-button" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={() => show("channel")}>
             <Icon name="plus" size={15} />
           </button>}
-          <button type="button" className="icon-button" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip={`项目设置 · ${project.name}`}
+          <button type="button" className="icon-button" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="设置"
             onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>
             <Icon name="settings" size={15} />
           </button>
@@ -332,10 +331,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   return <>
     <div className="sidebar-frame">
       <div className="sidebar-header">
-        <h1 tabIndex={0} data-tip={workspace ?? "协作工作台"}>{workspace ?? "协作工作台"}</h1>
+        <h1 tabIndex={0}>{workspace ?? "协作工作台"}</h1>
         {!emptyProjects && <div className="sidebar-header-actions">
-          <button type="button" className="icon-button" aria-label="新建项目" data-tip="新建项目" onClick={() => show("project")}><Icon name="plus" size={16} /></button>
-          <button type="button" className="icon-button" aria-label="打开已有文件夹" data-tip="从文件夹新建项目" onClick={() => show("folder")}><Icon name="folder" size={16} /></button>
+          <button type="button" className="icon-button" aria-label="新建项目" data-tip="新项目" onClick={() => show("project")}><Icon name="plus" size={16} /></button>
+          <button type="button" className="icon-button" aria-label="打开已有文件夹" data-tip="文件夹" onClick={() => show("folder")}><Icon name="folder" size={16} /></button>
         </div>}
       </div>
       {notifications}
@@ -425,7 +424,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       {form && <form className="tree-modal-form" key={form} onSubmit={create}>
         <header className="ui-dialog-header">
           <h2 id="tree-title">{modalTitle}</h2>
-          {!discard && <button type="button" className="icon-button tree-create-close" disabled={busy} aria-label="关闭弹窗" data-tip="关闭" onClick={closeModal}>
+          {!discard && <button type="button" className="icon-button tree-create-close" disabled={busy} aria-label="关闭弹窗" onClick={closeModal}>
             <Icon name="close" size={16} /><span>取消</span>
           </button>}
         </header>

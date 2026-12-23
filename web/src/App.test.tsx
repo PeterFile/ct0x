@@ -588,10 +588,11 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
-    const tabTips: Record<string, string> = { 任务: "任务 · 1 项可答", 频道管理: "成员与频道管理", 会话: "会话" };
+    const tabTips: Record<string, string | undefined> = { 任务: "任务", 频道管理: undefined, 会话: "会话" };
     for (const name of ["任务", "频道管理", "会话"]) {
       const tab = tabs.getByRole("button", { name });
-      expect(tab).toHaveAttribute("data-tip", tabTips[name]);
+      if (tabTips[name]) expect(tab).toHaveAttribute("data-tip", tabTips[name]);
+      else expect(tab).not.toHaveAttribute("data-tip");
       expect(tab).toHaveTextContent(name === "任务" ? /^可答 1$/ : name === "频道管理" ? /^频道管理$/ : /^$/);
     }
     const actions = screen.getByRole("button", { name: "频道设置" }).closest("header")!;
@@ -1715,7 +1716,7 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
   expect(row("告警")).toHaveAccessibleDescription("2 项待决");
   expect(row("规划")).toHaveAccessibleName("规划");
   expect(row("规划")).not.toHaveAccessibleDescription();
-  expect(row("规划")).toHaveAttribute("data-tip", "规划");
+  expect(row("规划")).not.toHaveAttribute("data-tip");
   fireEvent.change(input, { target: { value: "核对草稿" } });
   expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
   fireEvent.click(row("规划"));
@@ -2008,9 +2009,9 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   const search = tools.getByRole("searchbox");
   expect(search.compareDocumentPosition(tools.getByRole("button", { name: "子区" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   const projectRegion = within(tools.getByRole("region", { name: "项目资料" }));
-  for (const label of ["项目变更", "项目经验", "项目技能"]) {
+  for (const [label, tip] of [["项目变更", "变更"], ["项目经验", "经验"], ["项目技能", "技能"]] as const) {
     const tool = projectRegion.getByRole("button", { name: "查看" + label });
-    expect(tool).toHaveAttribute("data-tip", label);
+    expect(tool).toHaveAttribute("data-tip", tip);
     expect(tool).toHaveTextContent(/^$/);
   }
   const inboxButton = screen.getByRole("button", { name: "收件箱" });
@@ -2059,7 +2060,7 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   const utility = within(screen.getByRole("navigation", { name: "工作区工具" }));
   const settings = utility.getByRole("button", { name: "工作区设置" });
   expect(settings).toHaveTextContent(/^$/);
-  expect(settings).toHaveAttribute("data-tip", "工作区设置");
+  expect(settings).toHaveAttribute("data-tip", "设置");
   for (const name of ["工作区用量", "Agent 运行日志", "预设模板"]) {
     expect(utility.queryByRole("button", { name })).toBeNull();
   }

@@ -3,7 +3,6 @@ import { channelPath, query, request } from "../../api/client";
 import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
-import { formatDateTime } from "../../ui/format";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
 import { Data, usePage } from "../operations/shared";
 import { questionPreview } from "./inboxData";
@@ -33,11 +32,11 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
           <div>
             <header>
               <MemberName id={platform ? undefined : message.sender_id} distinguish>{platform ? "平台" : message.sender_name || "频道成员"}</MemberName>
-              <time dateTime={message.created_at} tabIndex={0} data-tip={formatDateTime(message.created_at)}>
+              <time dateTime={message.created_at} tabIndex={0}>
                 {items.length === 1 && day + " "}{time.format(created)}
               </time>
             </header>
-            {quote && <button type="button" className="inbox-quote" data-tip="跳转到被引用的消息" aria-description="跳转到被引用的消息"
+            {quote && <button type="button" className="inbox-quote" aria-description="跳转到被引用的消息"
               onClick={() => onJump(scope, quote)}>
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}

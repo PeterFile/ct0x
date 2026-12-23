@@ -36,7 +36,7 @@ export function ProjectTools({ compact, labels, current, select }: {
   return <section className="project-tools" aria-label="项目资料">
     <button type="button" className="icon-button project-tools-toggle" ref={trigger}
       aria-label="项目资料" aria-haspopup="menu" aria-expanded={!!menu} data-current={!!active || undefined}
-      aria-description={active ? "当前为" + labels[active] : undefined} data-tip={active ? "项目资料 · " + labels[active] : "项目资料"}
+      aria-description={active ? "当前为" + labels[active] : undefined}
       onClick={event => {
         const rect = event.currentTarget.getBoundingClientRect();
         setMenu(menu ? undefined : { x: rect.left, y: rect.bottom + 5 });
@@ -46,7 +46,7 @@ export function ProjectTools({ compact, labels, current, select }: {
       <Icon name="down" size={12} />
     </button>
     {projectPages.map(id => <button key={id} type="button" className="icon-button"
-      aria-label={"查看" + labels[id]} data-tip={labels[id]} aria-controls="channel-context"
+      aria-label={"查看" + labels[id]} data-tip={id === "changes" ? "变更" : id === "experiences" ? "经验" : "技能"} aria-controls="channel-context"
       aria-expanded={id === current} onClick={() => select(id)}>
       <Icon name={id} size={16} />
     </button>)}

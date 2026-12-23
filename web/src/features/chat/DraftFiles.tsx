@@ -24,7 +24,7 @@ export function DraftFiles({ path, draft, uploads, retryAnswer, onRemove, onPrev
         return <li key={content}>
           <MessageContent content={content} path={path} onPreview={onPreview} />
           <button type="button" className="icon-button remove-attachment" aria-label={`移除附件 ${name}`}
-            data-tip={`移除附件 ${name}`} onClick={() => onRemove(index)}>
+            onClick={() => onRemove(index)}>
             <Icon name="close" size={14} />
           </button>
         </li>;

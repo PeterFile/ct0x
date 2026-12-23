@@ -540,7 +540,7 @@ export function Reconcile({ context, write }: ViewProps) {
 function ProcessStart({ value }: { value: string }) {
   const [raw, setRaw] = useState(false);
   return <button type="button" className="button-link process-start" aria-expanded={raw}
-    data-tip={raw ? "查看当地时间" : value} onClick={() => setRaw(!raw)}>
+    onClick={() => setRaw(!raw)}>
     {raw ? value : timestamp(value, value)}
   </button>;
 }
@@ -614,7 +614,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
       {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
       <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
       <div className="button-row">
-        <button type="button" className="button-secondary" aria-description="返回后需重新核验进程" data-tip="返回后需重新核验进程"
+        <button type="button" className="button-secondary" aria-description="返回后需重新核验进程"
           disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
         <Submit label="确认二级对账" busy={write.busy} primary />
       </div>

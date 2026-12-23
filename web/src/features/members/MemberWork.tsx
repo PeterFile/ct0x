@@ -118,7 +118,7 @@ function ProfileAvatarButton({ id, name, children }: { id: string; name: string;
 
   return <>
     <button ref={trigger} type="button" role="menuitem" tabIndex={-1} className="profile-avatar-edit"
-      aria-label="更换头像" data-tip="更换头像" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      aria-label="更换头像" data-tip="换头像" aria-haspopup="dialog" onClick={() => setOpen(true)}>
       {children}
       <Icon name="edit" size={22} className="profile-avatar-pencil" />
     </button>
@@ -127,7 +127,7 @@ function ProfileAvatarButton({ id, name, children }: { id: string; name: string;
       onClick={event => { if (event.target === event.currentTarget) close(); }}>
       <header className="ui-dialog-header">
         <h2>更换头像 <span>{name}</span></h2>
-        <button type="button" className="icon-button" aria-label="关闭头像编辑器" data-tip="关闭头像编辑器" onClick={close}>
+        <button type="button" className="icon-button" aria-label="关闭头像编辑器" onClick={close}>
           <Icon name="close" />
         </button>
       </header>
@@ -140,7 +140,7 @@ function ProfileValue({ label, value }: { label: string; value: string }) {
   const [expanded, setExpanded] = useState(false);
   if (value.length <= 18) return <span>{label} <code>{value}</code></span>;
   return <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded}
-    aria-label={label + " " + value} data-tip={value} onClick={() => setExpanded(current => !current)}>
+    aria-label={label + " " + value} onClick={() => setExpanded(current => !current)}>
     {label}<code>{value}</code><Icon name="down" size={13} />
   </button>;
 }
@@ -244,7 +244,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
     <div className="profile-header" role="presentation">
       <div className="profile-header-actions" role="presentation">
         {context && <button ref={moreButton} type="button" role="menuitem" tabIndex={-1}
-          className="icon-button" aria-label="更多操作" data-tip="成员工作记录和 Agent 运行日志"
+          className="icon-button" aria-label="更多操作" data-tip="更多"
           aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}
           onKeyDown={event => {
             if (event.key === "Escape" && moreOpen) {
@@ -256,7 +256,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
           <Icon name="more" size={16} />
         </button>}
         <button type="button" role="menuitem" tabIndex={-1}
-          className="icon-button work-close" aria-label="关闭成员资料" data-tip="关闭成员资料" onClick={close}>
+          className="icon-button work-close" aria-label="关闭成员资料" onClick={close}>
           <Icon name="close" size={16} />
         </button>
       </div>
@@ -291,7 +291,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
     </div>
     {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
       {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
-        data-tip="修改角色及 Agent" onClick={() => choose(() => context.onEdit?.(member.id))}>
+        onClick={() => choose(() => context.onEdit?.(member.id))}>
         <Icon name="settings" size={16} />Agent 设置
       </button>}
       {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
@@ -325,7 +325,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       <button type="button" role="menuitem" tabIndex={-1} aria-label="Agent 运行日志" aria-description="在工作区设置按成员筛选" onClick={() => {
         setMoreOpen(false);
         choose(() => context.onRuns(member));
-      }} data-tip="按此成员筛选"><Icon name="runs" size={16} />Agent 运行日志<small>工作区设置</small></button>
+      }}><Icon name="runs" size={16} />Agent 运行日志<small>工作区设置</small></button>
     </div>, document.body)}
   </>;
 }

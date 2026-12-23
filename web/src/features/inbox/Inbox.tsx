@@ -51,7 +51,7 @@ export function useDecisionExpiry(deadline: number) {
 function DecisionTime({ value }: { value: string }) {
   const [expanded, setExpanded] = useState(false);
   return <button type="button" className="button-link decision-time" aria-expanded={expanded}
-    aria-label={`创建于 ${formatDateTime(value)}`} data-tip={formatDateTime(value)} onClick={() => setExpanded(!expanded)}>
+    aria-label={`创建于 ${formatDateTime(value)}`} onClick={() => setExpanded(!expanded)}>
     <time dateTime={value}>{expanded ? formatDateTime(value) : formatShortDateTime(value)}</time>
   </button>;
 }
@@ -248,7 +248,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
   }
   const source = (origin || onOrigin || onOriginal) && <header className="decision-origin">
     {reminder && <strong className="inbox-reminder">本次提醒</strong>}
-    {list ? <span title={origin}>{location}</span> :
+    {list ? <span>{location}</span> :
       inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
     {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
@@ -271,7 +271,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       {!inline && !list && source}
       <div className="decision-compact-row">
         {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
-        {list && <span className="decision-location" title={origin}>{location}</span>}
+        {list && <span className="decision-location">{location}</span>}
         {(question.permission || handover) && <span className="decision-risk">{question.permission ? "单次操作确认" : "任务交接"}</span>}
         {chooseTitle ? <button type="button" className="decision-title" aria-description={list ? "展开并在侧栏作答" : "展开并在收件箱作答"}
           disabled={busy} onClick={edit}>{prompt}<Icon name="down" size={14} /></button> :
@@ -507,7 +507,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
     row.waiting ? `${row.count} 项可答，${row.waiting} 项待确认` : `${row.count} 项`;
   return <div className="inbox-channel" ref={container}>
     <div className="inbox-row">
-      <button type="button" className="inbox-expand" aria-label={label} data-tip={label} aria-expanded={open}
+      <button type="button" className="inbox-expand" aria-label={label} aria-expanded={open}
         aria-description={detail} onClick={() => { reveal.current = !open; setOpen(!open); }}>
         <Icon name="down" size={14} />
         <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " · " + area}</strong>
@@ -590,7 +590,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         <h1>收件箱</h1>
         {tab === "unread" && summary.unread > 0 && !failure && <button type="button" className="inbox-all" disabled={write.busy}
           onClick={() => markRead(summary.channels)}><Icon name="check" size={14} />全部标为已读</button>}
-        <button type="button" className="icon-button" aria-label="关闭收件箱" data-tip="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
+        <button type="button" className="icon-button" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
       <div className="inbox-tabs" role="group" aria-label="收件箱分类">
         {(Object.keys(tabs) as InboxTab[]).map(value => <button type="button" key={value} aria-label={tabs[value]}
@@ -617,7 +617,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
               <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
                 {marks.get(project)?.text ?? section.name.slice(0, 2)}
               </span>
-              <strong data-tip={section.name} tabIndex={0}>{section.name}</strong>
+              <strong tabIndex={0}>{section.name}</strong>
               {section.waiting > 0 ? <span>可答 {section.count} · 答复待确认 {section.waiting}</span> :
                 sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" && "本页 "}{section.count}</span>}
             </h2>

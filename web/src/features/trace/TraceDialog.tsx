@@ -181,7 +181,7 @@ function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOL
       if (position >= span) setPosition(0);
       setPlaying(!playing);
     }}>{playing ? "暂停" : "回放"}</button>
-    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" data-tip="回到起点" onClick={() => seek(0)}>
+    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" onClick={() => seek(0)}>
       <Icon name="back" size={16} />
     </button>
     <select aria-label="回放速度" value={speed} disabled={!span} onChange={event => setSpeed(Number(event.target.value))}>
@@ -293,10 +293,10 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
           <input ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
             placeholder="搜索步骤" value={query} disabled={!trace}
             onChange={event => { setQuery(event.target.value); setOpened(undefined); }} />
-          {query && <button type="button" className="icon-button" aria-label="清空步骤搜索" data-tip="清空步骤搜索"
+          {query && <button type="button" className="icon-button" aria-label="清空步骤搜索"
             onClick={clearSearch}><Icon name="close" size={14} /></button>}
         </div>
-        <button type="button" className="icon-button" aria-label="关闭追踪" data-tip="关闭追踪 · Esc"
+        <button type="button" className="icon-button" aria-label="关闭追踪"
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
@@ -401,7 +401,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
         {!!intervals.length && <li role="presentation">
-          <button type="button" className="trace-row" data-tip="查看阶段和排队明细"
+          <button type="button" className="trace-row"
             onClick={() => locate(longest?.auxiliary ? longest : intervals[0])}>
             <span className="trace-name"><Icon name="runs" size={16} />阶段概览<Icon name="expand" size={14} />
               <span className="sr-only">查看阶段和排队明细，共 {intervals.length} 段</span>
@@ -440,7 +440,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
           const label = stepTitle(bars);
           const badge = stepBadge(step);
           const caption = <>
-            <span className="trace-caption" title={label}>{roundLabel(label, step.ordinal)}</span>
+            <span className="trace-caption">{roundLabel(label, step.ordinal)}</span>
             {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
           </>;
           return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>

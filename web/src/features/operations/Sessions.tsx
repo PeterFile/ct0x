@@ -333,8 +333,8 @@ function SessionPage({ context, write, path, items }: {
         onClick={() => setChoosing(!choosing)}>{heading}</button> : <div className="session-current">{heading}</div>}
       {open && <div className="session-options" id={pickerId} role="group" aria-label="选择会话">
         {items.map(item => <button key={item.id} type="button" aria-pressed={current.id === item.id}
-          ref={current.id === item.id ? option : undefined} data-tip-on-focus
-          data-tip={"更新于 " + formatDateTime(item.updated_at)} aria-description={"更新于 " + formatDateTime(item.updated_at)}
+          ref={current.id === item.id ? option : undefined}
+          aria-description={"更新于 " + formatDateTime(item.updated_at)}
           onClick={() => { setSelected(item.id); closePicker(); }}>
           {identity(item)}
           <small className="session-generation">第 {item.generation} 代{item.archived_at && <span>已归档</span>}

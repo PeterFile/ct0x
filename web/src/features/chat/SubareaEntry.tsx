@@ -91,7 +91,7 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
     button.current?.focus();
   }}>
     <button type="button" className="subarea-open" ref={summary} aria-current={context.current === task.id || undefined}
-      onClick={() => context.onOpen(task.id)} data-tip={task.title}>
+      onClick={() => context.onOpen(task.id)}>
       <span className="subarea-name">{children}</span>
       <span className="subarea-meta">
         {sender && <Avatar id={sender} kind={kind(sender)} size={16} />}
@@ -103,7 +103,6 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
     <button type="button" className="button-link subarea-people" ref={button}
       aria-expanded={open} aria-label={task.title + "，" + (matching ? senders.length ? "最近消息与发言人" : "最近消息与负责人" : subject)}
       aria-description={description}
-      data-tip={open ? undefined : description}
       onClick={() => setOpen(!open)}>{label}<Icon name="down" size={12} /></button>
     {open && <div className="subarea-activity-detail">
       {clipped.title && <strong>{task.title}</strong>}
@@ -153,9 +152,9 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       {title}
     </Activity> : <div className="subarea-row">
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
-        onClick={() => context.onOpen(task.id)} data-tip={task.title + " · " + (name ? "负责人 " + name : "") + state}>{title}</button>
+        onClick={() => context.onOpen(task.id)}>{title}</button>
       {context.onDetails && <button type="button" className="subarea-details"
-        aria-label="查看任务详情" aria-description={task.title} data-tip={task.title + " · 查看任务详情"} onClick={() => context.onDetails?.(task.id)}>
+        aria-label="查看任务详情" aria-description={task.title} onClick={() => context.onDetails?.(task.id)}>
         <Icon name="panelRight" size={16} />
       </button>}
       {toggle}

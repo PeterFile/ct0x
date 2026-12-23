@@ -292,7 +292,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       onClose();
     }}>
     <header className="history-header">
-      <h2>{title || "搜索结果"}{queryLabel && <span data-tip={queryLabel} tabIndex={0}> · {queryLabel}</span>}</h2>
+      <h2>{title || "搜索结果"}{queryLabel && <span tabIndex={0}> · {queryLabel}</span>}</h2>
       {summary && <p role="status">{summary}</p>}
       {onClose && <button type="button" className="icon-button" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
         onClick={onClose}><Icon name="close" size={16} /></button>}
@@ -348,7 +348,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
             const preview = questionPreview(message, questions.get(message.id));
             const excerpt = preview && (!search || plainMessageExcerpt(preview).toLowerCase().includes(search.toLowerCase()))
               ? preview : message.content;
-            return <button key={message.id} className="history-hit" data-tip="跳转到原消息" aria-current={restored?.selected === message.id || undefined}
+            return <button key={message.id} className="history-hit" aria-current={restored?.selected === message.id || undefined}
               onClick={() => {
                 remember({ selected: message.id, scrollTop: results.current?.scrollTop, revealSelected: true });
                 if (onLocate) onLocate(message);

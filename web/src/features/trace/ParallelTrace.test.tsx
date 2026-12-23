@@ -179,7 +179,7 @@ it("选择器承接范围和成员，搜索只筛步骤，无记录与无匹配�
   const input = trace.getByRole<HTMLInputElement>("searchbox", { name: "搜索步骤" });
   expect(trace.getByText("实际步骤 · 6")).toBeVisible();
   expect(dialog.querySelector(".trace-toolbar")).not.toHaveTextContent("协作全程");
-  expect(trace.getByRole("button", { name: "关闭追踪" })).toHaveAttribute("data-tip", "关闭追踪 · Esc");
+  expect(trace.getByRole("button", { name: "关闭追踪" })).not.toHaveAttribute("data-tip");
   fireEvent.change(input, { target: { value: "记录之外的步骤" } });
   expect(trace.getByText("匹配 0 / 6 · 仅筛选步骤")).toBeVisible();
   expect(trace.getByText("没有匹配的步骤")).toBeVisible();

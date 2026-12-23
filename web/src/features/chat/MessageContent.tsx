@@ -80,7 +80,7 @@ function PreviewButton({ url, name, onPreview }: PreviewReference & { onPreview:
     };
   }, [url, name]);
 
-  return <button ref={button} type="button" className="chat-preview-link" aria-label={name} data-tip={name} onClick={event => {
+  return <button ref={button} type="button" className="chat-preview-link" aria-label={name} onClick={event => {
     event.currentTarget.focus({ preventScroll: true });
     onPreview({ url, name });
   }}>
@@ -234,7 +234,7 @@ export function FilePreview({ reference, onClose }: {
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
       <h2 ref={title} tabIndex={-1}>{reference.name}</h2>
-      <button type="button" className="icon-button" aria-label="关闭预览" data-tip="关闭预览" onClick={() => dialog.current?.close()}>
+      <button type="button" className="icon-button" aria-label="关闭预览" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
       </button>
     </header>

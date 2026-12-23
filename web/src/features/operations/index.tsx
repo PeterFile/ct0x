@@ -51,10 +51,10 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
         {navigation ?? <>
           <Icon name={section} />
           <h2>{pageName}</h2>
-          {context.terminalLocation && <span className="muted" title={context.terminalLocation}>{context.terminalLocation}</span>}
+          {context.terminalLocation && <span className="muted">{context.terminalLocation}</span>}
         </>}
         {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
-          aria-description={resource ? pageName : undefined} data-tip={resource ? "关闭" + pageName : close}><Icon name="close" /></button>}
+          aria-description={resource ? pageName : undefined}><Icon name="close" /></button>}
       </div>
       {section !== "reconcile" && section !== "providers" &&
         (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}

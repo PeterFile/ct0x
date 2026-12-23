@@ -51,7 +51,6 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   return <div ref={handle} className="pane-divider" data-pane={pane} role="separator" tabIndex={0}
     aria-label={label} aria-controls={id} aria-orientation="vertical" aria-valuemin={288}
     aria-description="左右方向键每次调整 16 像素，按 Enter 或双击复位"
-    data-tip={label + " · 左右方向键调宽，Enter 或双击复位"}
     onDoubleClick={() => { resize(); remember(true); }}
     onPointerDown={event => {
       const target = document.getElementById(id);

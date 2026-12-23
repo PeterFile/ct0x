@@ -304,7 +304,7 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   pick("gateway/group/second");
   pick("应用选择");
   const trigger = screen.getByRole("button", { name: "选择头像" });
-  expect(trigger).toHaveAttribute("data-tip", "选择头像");
+  expect(trigger).toHaveAttribute("data-tip", "换头像");
   expect(trigger).toHaveAccessibleDescription("自动头像示例，保存成员后自动分配");
   expect(name).toBeRequired();
   expect(screen.getByText("名称")).toBeVisible();

@@ -215,7 +215,7 @@ it("简报区分进入子区和查看任务详情，姓名被截短后仍保留�
   const entry = (assignee?: string) => <SubareaEntry task={{ ...task, assignee_member_id: assignee } as Task} context={context} />;
   const { rerender } = render(entry("m"));
   const open = button(/整理目录.*不可用/);
-  expect(open).toHaveAttribute("data-tip", "整理目录 · 负责人 " + name + "（不可用）");
+  expect(open).not.toHaveAttribute("data-tip");
   expect(within(open).getByText(name)).toBeVisible();
   expect(within(open).getByText("（不可用）")).toBeVisible();
   const detail = button("查看任务详情");
