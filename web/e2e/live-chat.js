@@ -300,13 +300,16 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "task-origin-mobile.png" });
   await input.fill("请回复，本轮模拟故障");
   await input.press("Enter");
-  await page.getByText("运行失败", { exact: true }).waitFor();
+  await timeline.getByText("执行失败", { exact: true }).waitFor();
   await timeline.getByText("合成验证工具失败", { exact: true }).waitFor();
   await page.screenshot({ path: "failure-mobile.png" });
 
   await input.fill("请回复，本轮模拟故障，隐藏技术诊断");
   await input.press("Enter");
-  await timeline.getByText("提供方报告执行失败，请查看运行日志。", { exact: true }).waitFor();
+  const hidden = timeline.getByRole("article").filter({ hasText: "请查看运行日志" });
+  await hidden.getByText("执行失败", { exact: true }).waitFor();
+  await hidden.getByText("请查看运行日志", { exact: true }).waitFor();
+  if (await hidden.count() !== 1 || (await hidden.innerText()).includes("提供方报告执行失败")) throw new Error("重复提示了执行失败");
   if (await timeline.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar, MemberNameTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
-import { liveStatusLabel, phases, statuses } from "./liveStatus";
+import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
 import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
 import { Icon } from "../../Icon";
 import { formatShortTime } from "../../ui/format";
@@ -335,6 +335,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     const record = names.get(run.member_id);
     const member = labels.get(run.member_id)?.recipient ?? "成员";
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
+    const result = receipt && liveReceipt(run, receipt.reason);
     const generating = fresh && !run.closed && run.state === "running" && typeof stops.get(run.turn_id) !== "string"
       && run.phase !== "awaiting_receipt" && run.phase !== "checking_receipt";
     const failed = tools.filter(tool => tool.state === "failed").length;
@@ -355,13 +356,13 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
         {text && <MessageContent content={text} path={path} onPreview={onPreview} />}
         {tools.length > 0 && <Tools tools={tools} onLog={record && work && !work.readOnly ?
           () => work.onRun(record, run.turn_id, "timeline") : undefined} />}
-        {receipt && <div className="live-progress">
-          <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : liveStatusLabel(run, true)}</span>
+        {result && <div className="live-progress live-receipt">
+          <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : result.label}</span>
+          {result.reason && <span className="live-reason">{result.reason}</span>}
           {run.state === "unknown" && record && work && !work.readOnly &&
             <button type="button" className="button-link live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
               核对原运行
             </button>}
-          {receipt.reason && <p>{receipt.reason}</p>}
         </div>}
       </div>
     </article>;

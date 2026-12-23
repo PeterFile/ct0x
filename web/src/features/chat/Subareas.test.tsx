@@ -1,4 +1,4 @@
-import { clearSentSubarea, SubareaBar, Subareas, SubareaSplitHeader, type SubareaContext } from "./Subareas";
+import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext } from "./Subareas";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
@@ -204,6 +204,33 @@ it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答�
     url: expect.stringMatching(/\/answer$/), body: { version: 2, answers: [{ question_id: "q", option_ids: ["yes"] }] },
   }]));
   expect(await entry.findByText(/工作已恢复/)).toBeVisible();
+});
+
+it("简报区分进入子区和查看任务详情，姓名被截短后仍保留负责人状态", () => {
+  const name = "负责核对文档和依赖关系的同事";
+  const context: SubareaContext = {
+    path, readOnly: false, members: [{ ...scope, id: "m", name, status: "left" } as SubareaContext["members"][number]],
+    questions: [], receipts: [], unread: new Map(), onDetails: vi.fn(), onOpen: vi.fn(), onAnswer: vi.fn(), onRefresh: vi.fn(),
+  };
+  const entry = (assignee?: string) => <SubareaEntry task={{ ...task, assignee_member_id: assignee } as Task} context={context} />;
+  const { rerender } = render(entry("m"));
+  const open = button(/整理目录.*不可用/);
+  expect(open).toHaveAttribute("data-tip", "整理目录 · 负责人 " + name + "（不可用）");
+  expect(within(open).getByText(name)).toBeVisible();
+  expect(within(open).getByText("（不可用）")).toBeVisible();
+  const detail = button("查看任务详情");
+  expect(detail).toHaveAccessibleDescription(task.title);
+  fireEvent.click(detail);
+  expect(context.onDetails).toHaveBeenCalledExactlyOnceWith(task.id);
+  expect(context.onOpen).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  expect(context.onOpen).toHaveBeenCalledExactlyOnceWith(task.id);
+  rerender(entry("unknown"));
+  expect(open).toHaveTextContent("负责人不可用");
+  expect(open).not.toHaveTextContent(name);
+  rerender(entry());
+  expect(open).toHaveTextContent("待分派");
+  expect(open).not.toHaveTextContent("不可用");
 });
 
 it("同文预览没有消息编号时仍可打开最近消息，未确认与未读各按自身范围显示", () => {
