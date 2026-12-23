@@ -26,7 +26,7 @@
 }
 .live-controls .live-progress { min-height: 28px; flex-wrap: nowrap; }
 .live-controls .live-progress:has([role=alert]) { flex-wrap: wrap; }
-.live-controls .live-progress > :is(strong, .member-name-menu) {
+.live-controls .live-progress > strong {
   flex: none;
   max-width: 25%;
   overflow: hidden;

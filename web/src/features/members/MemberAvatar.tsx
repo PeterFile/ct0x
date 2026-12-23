@@ -145,7 +145,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
-      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} title={isName && !hint ? identity : undefined} data-tip={!isName && !open && !contextMenu ? hint ?? identity : undefined}
+      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)} data-tip={!isName && !open && !contextMenu ? hint ?? identity : undefined}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onClick={() => { setContextMenu(null); setOpen(value => !value); }}

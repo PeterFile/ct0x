@@ -36,15 +36,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.message-body > header .member-name-trigger strong {
-  font-size: var(--text-body);
-  line-height: 22px;
-  font-weight: var(--weight-semibold);
-}
-.live-controls .live-progress > .member-name-menu {
-  flex: none;
-  max-width: 25%;
-}
 .member-popup {
   position: fixed;
   z-index: var(--layer-popover);
