@@ -92,4 +92,32 @@ describe("scrollbar stability and main chat auto-hide styles", () => {
     expect(ruleBody(chat, ".im-context:has(> section > .task-panel)")).toMatch(/scrollbar-gutter:\s*auto/);
     expect(ruleBody(chat, ".task-panel > .ops")).toMatch(/scrollbar-gutter:\s*stable/);
   });
+
+  it("reserves stable scrollbar gutters for task detail scroll panes and hands off outer gutters", () => {
+    const operations = readCss("features/operations/operations.css");
+
+    for (const selector of [".im-context:has(.task-overview)", ".task-panel > .ops:has(.task-overview)"]) {
+      const container = ruleBody(operations, selector);
+      expect(container).toMatch(/overflow-y:\s*hidden/);
+      expect(container).toMatch(/scrollbar-gutter:\s*auto/);
+    }
+
+    const detailPanes = [
+      ".task-body",
+      ".task-overview",
+      ".im-context .ops-split:has(.task-overview) .ops-index",
+    ];
+    for (const selector of detailPanes) {
+      const pane = ruleBody(operations, selector);
+      expect(pane).toMatch(/overflow-y:\s*auto/);
+      expect(pane).toMatch(/overflow-x:\s*hidden/);
+      expect(pane).toMatch(/scrollbar-gutter:\s*stable/);
+    }
+
+    const narrow = operations.match(/@media\s*\(width\s*<\s*44rem\)\s*\{[\s\S]*?\n\}/);
+    expect(narrow, "missing narrow viewport @media (width < 44rem) rule").not.toBeNull();
+    for (const selector of detailPanes) {
+      expect(ruleBody(narrow![0], selector)).toMatch(/scrollbar-gutter:\s*auto/);
+    }
+  });
 });
