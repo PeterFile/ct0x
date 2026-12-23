@@ -7,8 +7,9 @@ import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
-import { StatusMark, type MarkState } from "./StatusMark";
 import "./task-timeline.css";
+
+export { TaskParticipants } from "./TaskParticipants";
 
 const actions: Record<string, string> = {
   created: "创建了任务", assigned: "成为负责人", started: "开始执行", retry: "重新开始执行",
@@ -68,36 +69,6 @@ export function taskActivity(task: TaskDetails) {
 }
 
 type Props = { task: TaskDetails; context: PanelContext; activity: ReturnType<typeof taskActivity> };
-
-const participantStates: Partial<Record<string, MarkState>> = {
-  执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
-  已回报: "completed", 已交付: "completed", 已回交: "transferred", 受阻: "blocked", 待核对: "awaiting_review",
-  已终止: "stopped", 已中断: "stopped", 未启动: "queued", 输出截断: "partial", 取消中: "stopped",
-};
-
-export function TaskParticipants({ activity, context, task }: Props) {
-  if (!activity.members.size) return null;
-  const names = recipientNames(context.members);
-  return <div className="task-participants" role="group" aria-label="参与成员">
-    {Array.from(activity.members, ([id, status]) => {
-      const member = context.members.find(item => item.id === id);
-      const role = id === task.assignee_member_id ? "负责人" : "协作成员";
-      const mark = participantStates[status];
-      const detail = status === role ? "" : " · " + status;
-      if (!member) return <span key={id} className="task-member-missing">{role} 成员不可见{detail}</span>;
-      const name = names.get(id)?.recipient;
-      return <MemberProfileTrigger key={id} member={member} label={role + " " + name + detail}>
-        <span className="participant-avatar">
-          <Avatar id={id} size={19} />
-          {mark && <StatusMark state={mark} />}
-        </span>
-        <MemberName id={id}>{name}</MemberName>
-        <span>{role}</span>
-        {detail && <span>{status}</span>}
-      </MemberProfileTrigger>;
-    })}
-  </div>;
-}
 
 function EventRow({ row, roster, names }: {
   row: ActivityRow; roster: Map<string, Member>; names: ReturnType<typeof recipientNames>;

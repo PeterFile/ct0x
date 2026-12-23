@@ -392,8 +392,10 @@ it("概览只合并没有独立状态的唯一负责人，约束和日期仍可�
   fireEvent.click(screen.getByRole("button", { name: "收起管理", expanded: true }));
   activity = [{ kind: "unknown", actor: "a", at: task.created_at }];
   rerender(<OperationsPanel section="tasks" revision={1} {...props} />);
-  expect(await screen.findByRole("button", { name: "负责人 小林 · 待核对" })).toBeVisible();
+  const participants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
   expect(screen.getByRole("group", { name: "参与成员" })).toBeVisible();
+  fireEvent.click(participants);
+  expect(within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 · 待核对" })).toBeVisible();
 });
 
 it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后恢复", async () => {

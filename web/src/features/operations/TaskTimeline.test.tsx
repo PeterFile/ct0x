@@ -51,9 +51,12 @@ it("成员就地打开资料，报告按需展开，常规事件不提供跳转"
     <TaskParticipants context={context} task={task} activity={activity} />
     <TaskTimeline context={context} task={task} activity={activity} />
   </MemberWork>);
-  fireEvent.click(within(screen.getByRole("group", { name: "参与成员" })).getByText("小陈"));
+  fireEvent.click(within(screen.getByRole("group", { name: "参与成员" })).getByRole("button", { name: "查看参与成员，共 2 人" }));
+  const participantsPopover = screen.getByRole("dialog", { name: "参与成员" });
+  fireEvent.click(within(participantsPopover).getByText("小陈"));
   expect(screen.getByRole("menu", { name: "小陈" })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  fireEvent.keyDown(participantsPopover, { key: "Escape" });
   const events = within(screen.getByRole("region", { name: "任务活动" }));
   fireEvent.click(events.getByText("小林"));
   expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
@@ -151,7 +154,9 @@ it("发起或回复交接不改变负责人，收到新分派后才标记交接"
     <TaskTimeline context={context} task={current} activity={accepted} />
   </>);
   const people = within(screen.getByRole("group", { name: "参与成员" }));
-  expect(people.getByText("小林").closest("button")?.querySelector(".status-mark")).toHaveAttribute("data-state", "transferred");
+  fireEvent.click(people.getByRole("button", { name: "查看参与成员，共 2 人" }));
+  const popover = within(screen.getByRole("dialog", { name: "参与成员" }));
+  expect(popover.getByText("小林").closest("button")?.querySelector(".status-mark")).toHaveAttribute("data-state", "transferred");
   expect(screen.getByText(/负责人交接/)).toHaveTextContent(/小林.*→.*小陈/);
   expect(screen.getAllByText(/交接请求/)).toHaveLength(2);
 });
@@ -164,7 +169,8 @@ it("执行中的负责人显示任务环，同一成员的历史头像保持静�
     <TaskParticipants context={context} task={task} activity={activity} />
     <TaskTimeline context={context} task={task} activity={activity} />
   </>);
-  const owner = screen.getByRole("button", { name: "负责人 小林 · 执行中" });
+  fireEvent.click(screen.getByRole("button", { name: "查看参与成员，共 1 人" }));
+  const owner = within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 · 执行中" });
   expect(owner.querySelector(".status-mark[data-state=running] circle")).toHaveAttribute("stroke-dasharray");
   const history = screen.getByRole("region", { name: "任务活动" });
   const portrait = history.querySelector(".avatar-art");
@@ -179,7 +185,9 @@ it("成功退出不覆盖已交付，其他参与者不可见时保留其流转�
   ] });
   const members = [{ id: "a", name: "小林", status: "active" }] as Member[];
   render(<TaskParticipants task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
-  expect(screen.getByRole("button", { name: "负责人 小林 · 已交付" })).toBeVisible();
-  expect(screen.getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
-  expect(screen.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "查看参与成员，共 2 人" }));
+  const popover = within(screen.getByRole("dialog", { name: "参与成员" }));
+  expect(popover.getByRole("button", { name: "负责人 小林 · 已交付" })).toBeVisible();
+  expect(popover.getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
+  expect(popover.getAllByRole("button", { name: /^(负责人|协作成员)/ })).toHaveLength(1);
 });
