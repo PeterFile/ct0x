@@ -900,6 +900,14 @@
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
+.im-context:has(.task-overview) {
+  overflow-y: hidden;
+  scrollbar-gutter: auto;
+}
+.task-panel > .ops:has(.task-overview) {
+  overflow-y: hidden;
+  scrollbar-gutter: auto;
+}
 .im-context > section:has(> .ops .task-overview) { height: 100%; }
 .im-context .ops:has(.task-overview),
 .im-context .ops-body:has(.task-overview),
@@ -915,7 +923,12 @@
   flex: 1;
   grid-template-rows: minmax(0, 1fr);
 }
-.im-context .ops-split:has(.task-overview) .ops-index { overflow-y: auto; padding-inline: 12px; }
+.im-context .ops-split:has(.task-overview) .ops-index {
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  padding-inline: 12px;
+}
 .im-context .ops .ops-detail:has(.task-overview) { gap: 6px; }
 .im-context .ops[data-section="tasks"] .ops-detail:has(.task-overview) > .ops-return {
   align-self: flex-start;
@@ -932,6 +945,8 @@
   border-bottom: var(--border-rule);
   max-height: 38dvh;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   container-type: inline-size;
 }
@@ -1033,6 +1048,8 @@
   padding: 8px 16px 20px;
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 .ops .task-body .task-requirements {
@@ -1247,3 +1264,8 @@
   color: var(--color-muted);
 }
 .task-create-options-body > small { font-size: var(--text-compact); }
+@media (width < 44rem) {
+  .im-context .ops-split:has(.task-overview) .ops-index { scrollbar-gutter: auto; }
+  .task-overview { scrollbar-gutter: auto; }
+  .task-body { scrollbar-gutter: auto; }
+}
