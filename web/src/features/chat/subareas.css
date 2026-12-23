@@ -72,7 +72,7 @@
 .subarea-destination { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-secondary); }
 .subarea-destination span { color: var(--color-warning); }
 .subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
-.subarea-dialog h2, .subarea-search, .subarea-meta, .subarea-name, .subarea-view-switch {
+.subarea-dialog h2, .subarea-search, .subarea-meta, .subarea-name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -106,26 +106,21 @@
   font-size: var(--text-small);
   background: var(--color-field-bg);
 }
-.subarea-view-switch {
-  min-height: 32px;
+.subarea-dialog .ui-dialog-header .icon-button,
+.subarea-view-switch,
+.subarea-create-trigger {
+  width: 32px;
   height: 32px;
-  padding: 0 10px;
-  gap: 5px;
-  border: var(--border-rule);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-secondary);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
 }
-.subarea-view-switch:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  border-color: var(--color-rule-strong);
-  color: var(--color-heading);
+.subarea-create-trigger {
+  color: var(--color-secondary);
 }
 .subarea-view-switch[aria-pressed="true"] {
   background: var(--color-selected);
   color: var(--color-heading);
+}
+.subarea-view-switch[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--color-selected-strong);
 }
 .subarea-dialog h3 {
   font-size: var(--text-compact);
@@ -133,22 +128,32 @@
   margin: 0 0 8px;
 }
 .subarea-dialog section + section { margin-top: 16px; }
-.subarea-dialog h3 small, .subarea-view-switch > span {
-  margin-right: 4px;
+.subarea-dialog h3 small {
+  margin-left: 8px;
   color: var(--color-muted);
   font-size: var(--text-meta);
   font-weight: var(--weight-normal);
 }
-.subarea-dialog h3 small { margin-left: 8px; }
 .subarea-dialog .subarea-entry + .subarea-entry { border-top: var(--border-rule); }
 .subarea-dialog .subarea-activity {
+  --subarea-avatar-ring: var(--color-floating);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 6px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  align-items: center;
+  gap: 6px;
   padding: 4px 0;
 }
+.subarea-dialog .subarea-activity:hover,
+.subarea-dialog .subarea-activity:has([aria-current=true]) {
+  --subarea-avatar-ring: var(--color-selected);
+}
+.subarea-dialog .subarea-activity .subarea-open:hover:not(:disabled),
+.subarea-dialog .subarea-activity .subarea-open:focus-visible {
+  --subarea-avatar-ring: var(--color-selected-strong);
+}
 .subarea-dialog .subarea-open {
-  grid-area: 1 / 1 / 3;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   row-gap: 5px;
@@ -156,40 +161,54 @@
   padding: 6px 8px;
   text-align: left;
 }
-.subarea-dialog .subarea-questions { grid-area: 1 / 2; justify-self: end; }
-.subarea-dialog .subarea-people {
-  grid-area: 2 / 2;
-  justify-self: end;
-  gap: 3px;
-  color: var(--color-secondary);
-  font-size: var(--text-meta);
-  text-decoration: none;
-}
+.subarea-dialog .subarea-questions { justify-self: end; }
 .subarea-row button[aria-expanded="true"] > svg { transform: rotate(180deg); }
 .subarea-name, .subarea-meta { min-width: 0; }
 .subarea-meta { line-height: 18px; gap: 4px; }
 .subarea-meta b { color: var(--color-text); font-weight: var(--weight-medium); }
-.subarea-meta > span { overflow: hidden; text-overflow: ellipsis; }
+.subarea-meta > span:not(.subarea-avatar-stack) { overflow: hidden; text-overflow: ellipsis; }
 .subarea-meta > time { flex: none; font-size: var(--text-meta); color: var(--color-muted); margin-left: 3px; }
-.subarea-activity-detail {
-  grid-column: 1 / -1;
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-  padding: 8px;
-  overflow-wrap: anywhere;
-  color: var(--color-secondary);
+.subarea-avatar-stack {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-inline-start: auto;
 }
-.subarea-activity-detail strong, .subarea-activity-detail p { margin: 0; color: var(--color-text); }
-.subarea-people-list, .subarea-people-list > span {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+.subarea-avatar-stack > :not(:first-child) {
+  margin-inline-start: -7px;
 }
-.subarea-people-list { flex-wrap: wrap; }
-.subarea-people-list > span { min-width: 0; max-width: 100%; }
-.subarea-people-list :is(.avatar-art, small) { flex: none; }
-.subarea-people-list small { line-height: 20px; }
+.subarea-avatar-stack-item {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface);
+  border: 2px solid var(--subarea-avatar-ring, var(--color-floating));
+  overflow: hidden;
+  transition: border-color var(--motion-fast) var(--motion-ease);
+}
+.subarea-avatar-stack-item .avatar-art {
+  display: block;
+}
+.subarea-avatar-stack-overflow {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  border: 2px solid var(--subarea-avatar-ring, var(--color-floating));
+  color: var(--color-heading);
+  font-size: var(--text-micro);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  transition: border-color var(--motion-fast) var(--motion-ease);
+}
 .subarea-open [data-state] { display: inline-flex; align-items: center; gap: 4px; }
 .subarea-draft { color: var(--color-secondary); font-size: var(--text-meta); }
 .subarea-waiting { margin: 4px 6px; color: var(--color-warning); font-size: var(--text-compact); }
@@ -375,6 +394,6 @@
   .subarea-name strong { flex-basis: 100%; }
   .subarea-dialog .subarea-questions { flex-wrap: wrap; max-width: 7rem; justify-content: flex-end; }
   .subarea-meta { flex-wrap: wrap; }
-  .subarea-meta > span { flex: 1; min-width: 4rem; }
+  .subarea-meta > span:not(.subarea-avatar-stack) { flex: 1; min-width: 4rem; }
   .subarea-meta time { margin-left: 0; }
 }
