@@ -785,6 +785,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       setPane("chat");
     }} /> : null;
   const shell = <AppShell pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+    alerts={treeAlerts}
     onUseChat={!mobile && path && pane === "list" ? () => setPane("chat") : undefined}
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
@@ -918,7 +919,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </nav>}
     </header>}
     chat={<>
-      {!treeVisible && !(mobile && contextId) && treeAlerts}
       {path ? renderChat(primarySubareaId, true) : !treeFailed &&
         <div className="channel-empty">
           <p role="status">{project ? channels.data ? "此项目暂无频道" : "正在读取频道…" :
@@ -954,7 +954,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <button className="icon-button" aria-label={mobile ? "返回聊天" : "关闭详情"}
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></button>
       </header>
-      {mobile && !treeVisible && contextId && treeAlerts}
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
         {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name}
             members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
