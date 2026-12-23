@@ -921,8 +921,8 @@ describe("原生工作台", () => {
     expect(screen.getByRole("button", { name: "频道侧栏" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
-    fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
-    fireEvent.click(screen.getByRole("button", { name: "引用到“告警”草稿" }));
+    fireEvent.click(await screen.findByRole("button", { name: "更多任务操作" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "引用到“告警”草稿" }));
     expect(screen.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" })).toBeVisible();
     fireEvent.change(input, { target: { value: "修到哪了" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));

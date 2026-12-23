@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import type { TaskDetails } from "../../api/types";
+import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { Icon } from "../../Icon";
 import { recipientNames } from "../chat/mentions";
@@ -68,41 +69,105 @@ export function TaskRequirements({ task }: { task: TaskDetails }) {
   </>;
 }
 
+export type TaskMoreActions = {
+  quote?: { label: string; onSelect: () => void };
+  stop?: { onSelect: () => void };
+};
+
 type Props = {
   task: TaskDetails;
   activity: ReturnType<typeof taskActivity>;
   context: PanelContext;
-  tools: boolean;
-  toggleTools: () => void;
+  moreActions?: TaskMoreActions;
+  moreTriggerRef?: RefObject<HTMLButtonElement | null>;
   showLatest?: () => void;
 };
 
-export function TaskOverview({ task, activity, context, tools, toggleTools, showLatest }: Props) {
+export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest }: Props) {
   const state = taskStatusState(task);
   const owner = context.members.find(member => member.id === task.assignee_member_id);
   const name = owner && recipientNames(context.members).get(owner.id)?.recipient;
   const created = new Date(task.created_at).getUTCFullYear() > 1 ? "创建于 " + formatDateTime(task.created_at) : "";
   const merged = !!task.assignee_member_id && activity.members.size === 1 && activity.members.get(task.assignee_member_id) === "负责人";
-  return <div className="task-overview">
-    <div className="task-activity-title">
-      <Title key={task.title} title={task.title} />
-      {showLatest && <button type="button" className="button-link" onClick={showLatest}>
-        最新活动<Icon name="down" size={14} />
-      </button>}
-      <button type="button" className="button-ghost task-tools-toggle" aria-expanded={tools} onClick={toggleTools}>
-        {tools ? "收起管理" : "任务管理"}<Icon name="down" size={14} />
-      </button>
+  const internalMoreRef = useRef<HTMLButtonElement>(null);
+  const more = moreTriggerRef ?? internalMoreRef;
+  const closingMenu = useRef(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const hasMore = !!(moreActions?.quote || moreActions?.stop);
+
+  useEffect(() => {
+    if (!hasMore) setMenu(null);
+  }, [hasMore]);
+
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      closingMenu.current = !!more.current && event.target instanceof Node && more.current.contains(event.target) &&
+        more.current.getAttribute("aria-expanded") === "true";
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+  }, [more]);
+
+  const groups: ContextMenuGroup[] = [];
+  if (moreActions?.quote) {
+    groups.push([{
+      id: "quote",
+      label: moreActions.quote.label,
+      icon: "reply",
+      onSelect: moreActions.quote.onSelect,
+    }]);
+  }
+  if (moreActions?.stop) {
+    groups.push([{
+      id: "stop",
+      label: "停止任务",
+      icon: "stop",
+      danger: true,
+      onSelect: moreActions.stop.onSelect,
+    }]);
+  }
+
+  function toggleMenu() {
+    if (closingMenu.current) {
+      closingMenu.current = false;
+      return;
+    }
+    if (menu) {
+      setMenu(null);
+      return;
+    }
+    const rect = more.current?.getBoundingClientRect();
+    setMenu(rect ? { x: rect.right, y: rect.bottom + 4 } : { x: 0, y: 0 });
+  }
+
+  return <>
+    <div className="task-overview">
+      <div className="task-activity-title">
+        <Title key={task.title} title={task.title} />
+        {showLatest && <button type="button" className="button-link" onClick={showLatest}>
+          最新活动<Icon name="down" size={14} />
+        </button>}
+        {hasMore && <button ref={more} type="button" className="icon-button task-more-trigger"
+          aria-label="更多任务操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
+          onClick={toggleMenu}>
+          <Icon name="more" size={16} />
+        </button>}
+      </div>
+      <div className="task-byline">
+        <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
+        <span className="task-owner">负责人 {owner ? <MemberProfileTrigger member={owner} label={`负责人 ${name}`}>
+          {merged && <Avatar id={owner.id} size={18} />}
+          <MemberName id={owner.id}>{name}</MemberName>
+        </MemberProfileTrigger> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
+        {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
+          <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
+        </button>}
+      </div>
+      {!merged && <TaskParticipants activity={activity} context={context} task={task} />}
     </div>
-    <div className="task-byline">
-      <span className="ui-badge" data-state={state} data-tone={badgeTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
-      <span className="task-owner">负责人 {owner ? <MemberProfileTrigger member={owner} label={`负责人 ${name}`}>
-        {merged && <Avatar id={owner.id} size={18} />}
-        <MemberName id={owner.id}>{name}</MemberName>
-      </MemberProfileTrigger> : task.assignee_member_id ? "成员不可见" : "待分派"}</span>
-      {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
-        <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
-      </button>}
-    </div>
-    {!merged && <TaskParticipants activity={activity} context={context} task={task} />}
-  </div>;
+    {menu && hasMore && <ContextMenu x={menu.x} y={menu.y} label="任务操作" groups={groups} onClose={reason => {
+      setMenu(null);
+      if (reason === "escape") more.current?.focus({ preventScroll: true });
+    }} />}
+  </>;
 }

@@ -2,7 +2,7 @@ import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
-import { formatDateTime, formatShortTime, type StatusTone } from "../../ui/format";
+import { formatDateTime, formatShortTime } from "../../ui/format";
 import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
@@ -156,13 +156,6 @@ export function groupEntriesByDate(entries: TimelineEntry[], now = new Date()): 
   return groups;
 }
 
-function noticeSpec(warning: string): { tone: StatusTone; badge: string; body: string } {
-  if (warning === "有执行待核对") return { tone: "warning", badge: "待核对", body: "执行结果尚未确认，请核对本轮执行记录。" };
-  if (warning === "有执行取消中") return { tone: "warning", badge: "取消中", body: "取消请求已发出，正在等待执行终态回执。" };
-  if (warning === "执行记录读取失败") return { tone: "danger", badge: "读取失败", body: "暂时无法读取执行记录，请打开执行记录重试。" };
-  return { tone: "warning", badge: "待核对", body: warning };
-}
-
 export function taskActivity(task: TaskDetails) {
   const members = new Map<string, string>();
   const rows: ActivityRow[] = [];
@@ -200,9 +193,6 @@ type Props = {
   task: TaskDetails;
   context: PanelContext;
   activity: ReturnType<typeof taskActivity>;
-  attemptWarning?: string;
-  onOpenAttempts?: () => void;
-  toolsOpen?: boolean;
 };
 
 function TimeButton({ at, full }: { at: string; full?: boolean }) {
@@ -215,11 +205,10 @@ function TimeButton({ at, full }: { at: string; full?: boolean }) {
   </button>;
 }
 
-function EventRow({ row, roster, names, onOpenAttempts, initChild }: {
+function EventRow({ row, roster, names, initChild }: {
   row: ActivityRow;
   roster: Map<string, Member>;
   names: ReturnType<typeof recipientNames>;
-  onOpenAttempts?: () => void;
   initChild?: boolean;
 }) {
   const work = useContext(MemberWork);
@@ -229,6 +218,7 @@ function EventRow({ row, roster, names, onOpenAttempts, initChild }: {
   const weight = eventWeight(row);
   const member = actor ? roster.get(actor) : undefined;
   const openRun = run && member && work ? () => work.onRun(member, run, "timeline") : undefined;
+  const reconcileRun = run && member && work ? () => work.onRun(member, run, "reconcile") : undefined;
   const failed = execution[kind] === "执行失败" || kind === "not_started";
   const report = ["delivered", "handback", "delivery"].includes(kind) || kind.startsWith("outcome_");
   const toggle = report || (!!body && (body.length > 42 || body.includes("\n")));
@@ -260,13 +250,13 @@ function EventRow({ row, roster, names, onOpenAttempts, initChild }: {
             <TimeButton at={at} />
           </div>
           <p className="task-timeline-card-body">{body || "执行结果尚未确认，请核对本轮执行记录。"}</p>
-          {(openRun || onOpenAttempts) && <div className="task-timeline-card-actions">
-            {openRun && <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={openRun}>
+          {reconcileRun && openRun && <div className="task-timeline-card-actions">
+            <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={reconcileRun}>
               核对本次执行
-            </button>}
-            {onOpenAttempts && <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={onOpenAttempts}>
-              查看执行记录
-            </button>}
+            </button>
+            <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={openRun}>
+              查看运行记录
+            </button>
           </div>}
         </div>
       </div>
@@ -340,7 +330,7 @@ function InitGroupRow({ entry, expanded, onToggle }: {
   </li>;
 }
 
-export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts, toolsOpen }: Props) {
+export function TaskTimeline({ activity, context }: Props) {
   const [filter, setFilter] = useState<TimelineFilter>("all");
   const [order, setOrder] = useState<TimelineOrder>("desc");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
@@ -354,11 +344,9 @@ export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts
     if (saved?.row.isConnected) saved.panel.scrollTop += saved.row.getBoundingClientRect().top - saved.y;
   }, [visibleCount]);
 
-  const hasUnknownRow = activity.rows.some(row => row.kind === "unknown");
-  const showStandaloneNotice = !!attemptWarning && !toolsOpen && !(attemptWarning === "有执行待核对" && hasUnknownRow);
   const entries = useMemo(() => buildTimelineEntries(activity.rows, filter, order), [activity.rows, filter, order]);
 
-  if (!activity.rows.length && !showStandaloneNotice) return null;
+  if (!activity.rows.length) return null;
 
   const roster = new Map(context.members.map(member => [member.id, member]));
   const names = recipientNames(context.members);
@@ -367,7 +355,6 @@ export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts
     ? entries.slice(0, visibleCount)
     : entries.slice(Math.max(0, entries.length - visibleCount));
   const groups = groupEntriesByDate(visibleEntries);
-  const notice = showStandaloneNotice && attemptWarning ? noticeSpec(attemptWarning) : undefined;
 
   function loadMore(preserveScroll: boolean) {
     if (preserveScroll) {
@@ -388,7 +375,7 @@ export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts
   }
 
   return <div ref={container} className="task-timeline" role="region" aria-label="任务活动">
-    {activity.rows.length > 0 && <div className="task-timeline-header">
+    <div className="task-timeline-header">
       <h4 className="task-activity-heading">活动 <span>{activity.rows.length}</span></h4>
       <div className="task-timeline-controls">
         <div className="task-timeline-filter" role="group" aria-label="活动筛选">
@@ -401,25 +388,10 @@ export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts
           {order === "desc" ? "最新优先" : "最早优先"}
         </button>
       </div>
-    </div>}
-    {notice && attemptWarning && <div className="task-timeline-card task-timeline-notice" data-card-tone={notice.tone}>
-      <div className="task-timeline-card-head">
-        <div className="task-timeline-card-identity">
-          <strong className="task-timeline-card-title">{attemptWarning}</strong>
-          <span className="ui-badge" data-tone={notice.tone}>{notice.badge}</span>
-        </div>
-      </div>
-      <p className="task-timeline-card-body">{notice.body}</p>
-      {onOpenAttempts && <div className="task-timeline-card-actions">
-        <button type="button" className="button-link task-event-action"
-          aria-label={`${attemptWarning} · 查看执行记录`} onClick={onOpenAttempts}>
-          查看执行记录
-        </button>
-      </div>}
-    </div>}
+    </div>
     {order === "asc" && hasMore && <button type="button" className="button-link task-timeline-more"
       onClick={() => loadMore(true)}>查看更早的活动</button>}
-    {activity.rows.length > 0 && !groups.length && <p className="task-timeline-empty muted">暂无关键节点，可切换查看全部活动</p>}
+    {!groups.length && <p className="task-timeline-empty muted">暂无关键节点，可切换查看全部活动</p>}
     {groups.map(group => <div key={group.dateKey} className="task-timeline-day">
       <div className="task-timeline-date" role="heading" aria-level={5}>
         <span>{group.label}</span>
@@ -427,14 +399,14 @@ export function TaskTimeline({ activity, context, attemptWarning, onOpenAttempts
       <ol className="task-timeline-list">
         {group.entries.map(entry => {
           if (entry.kind === "event") {
-            return <EventRow key={entry.id} row={entry.item.row} roster={roster} names={names} onOpenAttempts={onOpenAttempts} />;
+            return <EventRow key={entry.id} row={entry.item.row} roster={roster} names={names} />;
           }
           const open = expandedGroups.has(entry.id);
           const children = open ? (order === "desc" ? [...entry.items].reverse() : entry.items) : [];
           return <Fragment key={entry.id}>
             <InitGroupRow entry={entry} expanded={open} onToggle={() => toggleGroup(entry.id)} />
             {children.map(child => <EventRow key={child.key} row={child.row} roster={roster} names={names}
-              onOpenAttempts={onOpenAttempts} initChild />)}
+              initChild />)}
           </Fragment>;
         })}
       </ol>

@@ -2,9 +2,10 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import type { Decision, Member } from "../../api/types";
+import { MemberWork } from "../members/MemberWork";
 import type { ApiRequest } from "./shared";
 
-it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保留执行记录、工作树和继续讨论的入口，返回列表时恢复焦点", async (status, label) => {
+it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更多菜单中只保留引用入口，隐藏停止任务，返回列表时恢复焦点", async (status, label) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const path = "/api/v1/projects/project/channels/channel/tasks";
   const task = { ...scope, id: "report", title: "核对样例", status, revision: 2, startable: false,
@@ -12,9 +13,6 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
   const request = vi.fn(async (endpoint: string) => {
     if (endpoint === path) return { items: [task] };
     if (endpoint === path + "/report") return task;
-    if (endpoint === path + "/report/attempts") return { items: [{
-      ...scope, id: "last", task_id: task.id, state: status === "completed" ? "succeeded" : "aborted", worktree: { state: "active" },
-    }] };
     return { items: [] };
   });
   const discuss = vi.fn();
@@ -27,18 +25,16 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
   const page = within(detail);
   expect(await page.findByText(label)).toBeVisible();
   expect(page.getByText(status === "completed" ? "完成时间" : "已暂停需求")).toBeVisible();
-  expect(page.queryByText(/修复来源|依赖与版本钉选|提交与验收|人工验收|提交任务结果|停止任务/)).toBeNull();
-  fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
-  fireEvent.click(page.getByText("任务内协作"));
-  expect(await page.findByText("本页没有委派记录")).toBeVisible();
-  expect(page.queryByText(/独立验证|等待负责人开始执行/)).toBeNull();
-  fireEvent.click(page.getByText("执行记录与工作树"));
-  expect(await page.findByRole("button", { name: "查看本轮变更" })).toBeEnabled();
-  expect(page.queryByRole("button", { name: /启动任务执行|重试执行/ })).toBeNull();
-  fireEvent.click(page.getByText("工作输入与约束版本"));
-  expect(page.queryByLabelText("补充输入")).toBeNull();
-  expect(request.mock.calls.some(([endpoint]) => /\/(verifica|submissions|reviews)/.test(endpoint))).toBe(false);
-  fireEvent.click(page.getByRole("button", { name: "在频道引用任务" }));
+  expect(page.queryByText(/任务管理|任务变更|任务内协作|执行记录与工作树|工作输入与约束版本|查看开工原话|负责人运行日志/)).toBeNull();
+  const more = page.getByRole("button", { name: "更多任务操作" });
+  expect(more).toHaveAttribute("data-tip", "更多");
+  expect(more.textContent).toBe("");
+  fireEvent.click(more);
+  const menu = screen.getByRole("menu", { name: "任务操作" });
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务"]);
+  expect(within(menu).queryByRole("menuitem", { name: "停止任务" })).toBeNull();
+  expect(request.mock.calls.some(([endpoint]) => /\/(attempts|verifica|submissions|reviews)/.test(endpoint))).toBe(false);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
   expect(discuss).toHaveBeenCalledWith({ id: task.id, title: task.title });
   fireEvent.click(screen.getByRole("button", { name: "返回任务列表" }));
   expect(trigger).toHaveFocus();
@@ -46,32 +42,27 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s只保�
 });
 
 it.each([
-  ["queued", "待开始", true, "启动任务执行"],
-  ["queued", "待开始", false, ""],
-  ["running", "进行中", false, ""],
-  ["waiting_answer", "等待你", false, ""],
-  ["blocked", "已受阻", false, ""],
-  ["failed", "执行失败", false, ""],
-  ["failed", "执行失败", true, "重试执行"],
-] as const)("任务 %s 显示为%s，允许启动 %s", async (status, label, startable, command) => {
+  ["queued", "待开始"],
+  ["running", "进行中"],
+  ["waiting_answer", "等待你"],
+  ["blocked", "已受阻"],
+  ["failed", "执行失败"],
+] as const)("进行类任务 %s 显示为%s并在更多菜单提供停止入口", async (status, label) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = { ...scope, id: "report", title: "核对样例", status, revision: 2 };
   const request = vi.fn(async (path: string) => {
     if (path.endsWith("/tasks")) return { items: [task] };
-    if (path.endsWith("/tasks/report")) return { ...task, startable };
+    if (path.endsWith("/tasks/report")) return task;
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "核对样例 · " + label }));
   const pane = within(screen.getByRole("region", { name: "任务详情" }));
   expect(await pane.findByText(label)).toBeVisible();
-  fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
-  expect(pane.getByText("停止任务")).toBeVisible();
-  fireEvent.click(pane.getByText("执行记录与工作树"));
-  await pane.findByText("没有执行记录。");
-  const action = pane.queryByRole("button", { name: /启动任务执行|重试执行/ });
-  if (command) expect(action).toHaveTextContent(command);
-  else expect(action).toBeNull();
+  expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
+  fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
+  const menu = screen.getByRole("menu", { name: "任务操作" });
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["停止任务"]);
 });
 
 it("交接只显示当前任务当前修订的问题，过期后不允许作答", async () => {
@@ -99,12 +90,7 @@ it("交接只显示当前任务当前修订的问题，过期后不允许作答"
   expect(pane.queryByText(/旧修订问题|并行任务问题/)).toBeNull();
   expect(pane.getByText("等待指定接手成员")).toBeVisible();
   expect(pane.getByRole("button", { name: "提交答复" })).toBeDisabled();
-  fireEvent.click(await screen.findByRole("button", { name: "任务管理" }));
-  fireEvent.click(pane.getByText("工作输入与约束版本"));
-  expect(pane.queryByLabelText("补充输入")).toBeNull();
-  fireEvent.click(pane.getByText("任务内协作"));
-  expect(await pane.findByText("本页没有委派记录")).toBeVisible();
-  expect(pane.queryByText("等待负责人开始执行。")).toBeNull();
+  expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
   rerender(renderPanel({ ...handover, expires_at: "2000-01-01T00:00:00Z" }));
   expect(await pane.findByText("问题已过期，无法作答。")).toBeVisible();
   expect(pane.queryByRole("button", { name: "提交答复" })).toBeNull();
@@ -184,9 +170,9 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
 });
 
-it("任务详情直接展示目标，管理入口收纳变更和原话，不展示内部编号", async () => {
+it("任务详情直接展示目标，纯图标更多菜单仅包含引用与停止，无可用操作时隐藏按钮", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
-  const task = {
+  let task = {
     ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段\n目标摘要：修复导出排序", requirement: "按旧版模板顺序",
     status: "queued", revision: 3, startable: true,
     mandate: { id: "m1", status: "active", origin_message_id: "msg-origin" },
@@ -196,25 +182,35 @@ it("任务详情直接展示目标，管理入口收纳变更和原话，不展�
     if (path.endsWith("/tasks/t1")) return task;
     return { items: [] };
   });
-  const jump = vi.fn();
-  render(<OperationsPanel section="tasks" scope={scope} focusedTask="t1" revision={0} members={[]}
-    request={request as ApiRequest} onMessageJump={jump} />);
+  const discuss = vi.fn();
+  const { rerender } = render(<OperationsPanel section="tasks" scope={scope} focusedTask="t1" revision={0} members={[]}
+    request={request as ApiRequest} onDiscussTask={discuss} />);
   const detail = await screen.findByRole("region", { name: "任务详情" });
   const pane = within(detail);
-  const tools = await pane.findByRole("button", { name: "任务管理" });
-  expect(tools).toHaveAttribute("aria-expanded", "false");
-  expect(pane.getByText("任务变更")).not.toBeVisible();
+  const more = await pane.findByRole("button", { name: "更多任务操作" });
+  expect(more).toHaveClass("icon-button", "task-more-trigger");
+  expect(more).toHaveAttribute("data-tip", "更多");
+  expect(more).toHaveAttribute("aria-expanded", "false");
+  expect(more.textContent).toBe("");
   expect(pane.getByText("按旧版模板顺序导出所有字段")).toBeVisible();
-  expect(pane.queryByRole("button", { name: "查看开工原话" })).toBeNull();
+  expect(pane.queryByText(/任务管理|任务变更|任务内协作|执行记录与工作树|工作输入与约束版本|查看开工原话|负责人运行日志/)).toBeNull();
   expect(pane.queryByText("最新活动")).toBeNull();
   expect(pane.queryByText(/目标摘要：/)).toBeNull();
   expect(pane.queryByText("按旧版模板顺序")).toBeNull();
-  fireEvent.click(tools);
   expect(pane.queryByText("任务版本")).toBeNull();
-  fireEvent.click(pane.getByText("任务变更"));
-  expect(pane.getByText("任务变更").closest("details")).toHaveAttribute("open");
-  fireEvent.click(pane.getByRole("button", { name: "查看开工原话" }));
-  expect(jump).toHaveBeenCalledExactlyOnceWith({ ...scope, message_id: "msg-origin" });
+
+  fireEvent.click(more);
+  const menu = screen.getByRole("menu", { name: "任务操作" });
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "停止任务"]);
+  expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
+  expect(discuss).toHaveBeenCalledExactlyOnceWith({ id: "t1", title: "修复导出排序" });
+
+  task = { ...task, status: "completed" };
+  rerender(<OperationsPanel section="tasks" scope={scope} focusedTask="t1" revision={1} members={[]}
+    request={request as ApiRequest} />);
+  expect(await pane.findByText("已完成")).toBeVisible();
+  expect(pane.queryByRole("button", { name: "更多任务操作" })).toBeNull();
 });
 
 it("任务列表支持右键与键盘上下文菜单，可引用、定位原话、查看详情并在按 Esc 时恢复焦点", async () => {
@@ -388,8 +384,6 @@ it("概览只合并没有独立状态的唯一负责人，约束和日期仍可�
   expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(owner).toHaveFocus();
-  fireEvent.click(screen.getByRole("button", { name: "任务管理" }));
-  fireEvent.click(screen.getByRole("button", { name: "收起管理", expanded: true }));
   activity = [{ kind: "unknown", actor: "a", at: task.created_at }];
   rerender(<OperationsPanel section="tasks" revision={1} {...props} />);
   const participants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
@@ -406,7 +400,7 @@ it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后�
     { ...task, channel_id: ++reads === 1 ? "other" : "c" } : { items: [] });
   render(<OperationsPanel section="tasks" focusedTask="t" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
   const retry = await screen.findByRole("button", { name: "重新读取任务详情" });
-  expect(screen.queryByRole("button", { name: "任务管理" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "更多任务操作" })).toBeNull();
   fireEvent.click(retry);
   expect(await screen.findByRole("heading", { name: task.title })).toBeVisible();
   expect(screen.getByText("未检测")).toBeVisible();
@@ -414,7 +408,7 @@ it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后�
   expect(reads).toBe(2);
 });
 
-it("待核对任务移除顶部冲突横幅并内联展示核对卡片，滚动到底下后点击最新活动回到顶部", async () => {
+it("待核对任务内联展示核对卡片并直接跳转核对或运行记录，滚动到底下后点击最新活动回到顶部", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const members: Member[] = [
     { ...scope, id: "m1", name: "游戏开发", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-20T00:00:00Z" },
@@ -433,17 +427,21 @@ it("待核对任务移除顶部冲突横幅并内联展示核对卡片，滚动�
       { kind: "failed", actor: "m1", run: "r2", at: "2026-12-22T09:10:00Z", body: "渲染断言失败" },
     ],
   };
+  const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
+    onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
   const request = vi.fn(async (path: string) => {
     if (path.endsWith("/tasks/t-blocked")) return task;
-    if (path.endsWith("/tasks/t-blocked/attempts")) return { items: [{ id: "a1", state: "unknown" }] };
     return { items: [] };
   });
   const { container } = render(
-    <OperationsPanel section="tasks" focusedTask="t-blocked" revision={0} scope={scope} members={members} request={request as ApiRequest} />,
+    <MemberWork value={work}>
+      <OperationsPanel section="tasks" focusedTask="t-blocked" revision={0} scope={scope} members={members} request={request as ApiRequest} />
+    </MemberWork>,
   );
   const timeline = await screen.findByRole("region", { name: "任务活动" });
   expect(container.querySelector(".task-attempt-warning")).toBeNull();
   expect(timeline.querySelector(".task-timeline-notice")).toBeNull();
+  expect(request.mock.calls.some(([path]) => path.endsWith("/attempts"))).toBe(false);
   const rows = within(timeline).getAllByRole("listitem");
   expect(rows[0]).toHaveAttribute("data-kind", "failed");
   expect(rows[1]).toHaveAttribute("data-kind", "unknown");
@@ -460,6 +458,8 @@ it("待核对任务移除顶部冲突横幅并内联展示核对卡片，滚动�
   expect(taskBody.scrollTop).toBe(0);
   expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
 
-  fireEvent.click(within(rows[1]).getByRole("button", { name: "查看执行记录" }));
-  expect(screen.getByText("有执行待核对").closest("details")).toHaveAttribute("open");
+  fireEvent.click(within(rows[1]).getByRole("button", { name: "核对本次执行" }));
+  expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "reconcile");
+  fireEvent.click(within(rows[1]).getByRole("button", { name: "查看运行记录" }));
+  expect(work.onRun).toHaveBeenCalledWith(members[0], "r1", "timeline");
 });

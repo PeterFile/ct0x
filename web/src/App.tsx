@@ -136,7 +136,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
   const [detailArea, setDetailArea] = useState<string>();
   const [detailFooter, setDetailFooter] = useState<HTMLDivElement | null>(null);
-  const [focusedTask, setFocusedTask] = useState<{ id: string; ticket: number; input?: PanelContext["returnInput"] }>();
+  const [focusedTask, setFocusedTask] = useState<{ id: string; ticket: number }>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
@@ -149,7 +149,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [origins, setOrigins] = useState<{
     selection: Selection; pane: typeof pane; panel?: ActivePanel; page?: GlobalPage; path: string;
     focusedMember?: { path: string; member: Member };
-    workInput?: PanelContext["returnInput"];
     prior: Element | null; restorePosition: () => void;
   }[]>([]);
   const [restoredChat, setRestoredChat] = useState(0);
@@ -417,11 +416,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(origin.panel === "member" && origin.focusedMember?.path !== origin.path ? undefined : origin.panel);
     setFocusedMember(origin.panel === "member" ? origin.focusedMember : undefined);
     setJump(undefined);
-    if (origin.workInput) {
-      setFocusedTask({ id: origin.workInput.task, ticket: ++ticket.current, input: origin.workInput });
-    } else {
-      returnFocus.current = { path: origin.path, composer: !!origin.prior?.matches(".composer-line textarea") };
-    }
+    returnFocus.current = { path: origin.path, composer: !!origin.prior?.matches(".composer-line textarea") };
     setRestoredChat(++ticket.current);
     setOrigins(origins.slice(0, -1));
   }
@@ -656,7 +651,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     members={page ? emptyMembers : members.data ?? emptyMembers}
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
-    returnInput={operations === "tasks" ? focusedTask?.input : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
       ...(decisions.error ? [] : channelItems), ...(answers ?? []),
@@ -685,14 +679,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : operationScope), sessionRevision)}
     request={request} closeLabel={scopedPage ? mobile ? "返回聊天" : "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
-    onMessageJump={origin => {
-      if (origin.workInput) {
-        history.pushState({ workInput: true }, "");
-        setOrigins([...origins, { selection, pane, panel, page, path, workInput: origin.workInput,
-          prior: document.activeElement, restorePosition: captureReadingPosition(location) }]);
-      }
-      navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
-    }} /> : null;
+    onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
 
   const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>
     <p role="alert">{answerIssue}</p>
@@ -762,7 +749,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const treeVisible = layout === "full" || (mobile && visiblePane === "list");
   const previous = origins.at(-1);
   const inboxBack = previous && !page && <button type="button" className="notification-button inbox-back" onClick={() => history.back()}>
-    <Icon name="back" size={16} />{previous.workInput ? "返回工作输入" : previous.path ? "返回原频道" : "返回项目列表"}
+    <Icon name="back" size={16} />{previous.path ? "返回原频道" : "返回项目列表"}
   </button>;
   const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
     {treeVisible && inboxBack}

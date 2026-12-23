@@ -1,32 +1,25 @@
 import { StatusMark } from "./StatusMark";
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
-import { deferredDialog } from "../../ui/deferredView";
-import { pendingWrites, subscribeJournal } from "../../api/client";
-import { AttemptRecord } from "./AttemptRecord";
-import { StopTask } from "./StopTask";
-import { TaskOverview, TaskRequirements } from "./TaskOverview";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { StopTaskDialog } from "./StopTask";
+import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
-  Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
+  ChannelTodo, Decision, Member, Scope,
   Task, TaskDetails,
 } from "../../api/types";
 import {
   channelPath, Data, id,
-  projectPath, RecordView, timestamp, usePage, useRead, type PanelContext, type Write,
+  RecordView, timestamp, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
-import { hasTaskContent, useTaskDrafts, type TaskDrafts } from "./task-draft";
+import { hasTaskContent, useTaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
 import { taskActivity, TaskTimeline } from "./TaskTimeline";
-import { WorkInputs } from "./WorkInputs";
-import { TaskCollaboration } from "./task-collaboration";
-import { MemberWork } from "../members/MemberWork";
-import { TaskChanges } from "../changes/ChangeHistory";
 
 export const runStates = {
   starting: "正在启动",
@@ -281,7 +274,7 @@ export function Tasks({ context, write }: ViewProps) {
       <button type="button" className="button-link" disabled={detail.loading} onClick={detail.retry}>重新读取任务详情</button>
     </div> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
-        drafts={drafts} tasks={tasks} refreshing={detail.loading} />}
+        refreshing={detail.loading} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
@@ -299,7 +292,7 @@ export function Tasks({ context, write }: ViewProps) {
   />}</>;
 }
 
-function useActivityScroll(hasActivity: boolean, question: string | undefined, tools: boolean) {
+function useActivityScroll(hasActivity: boolean, question: string | undefined) {
   const body = useRef<HTMLDivElement>(null);
   const [behind, setBehind] = useState(false);
   function showLatest() {
@@ -309,7 +302,7 @@ function useActivityScroll(hasActivity: boolean, question: string | undefined, t
     setBehind(false);
   }
   function onScroll() {
-    if (tools || question || !hasActivity || !body.current) {
+    if (question || !hasActivity || !body.current) {
       setBehind(false);
       return;
     }
@@ -317,68 +310,53 @@ function useActivityScroll(hasActivity: boolean, question: string | undefined, t
   }
   useLayoutEffect(() => {
     const panel = body.current;
-    if (!panel || tools) return;
+    if (!panel) return;
     const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select, button, summary");
     if (question && !editing()) {
       panel.scrollTop = 0;
       setBehind(false);
     }
-  }, [question, tools]);
+  }, [question]);
   return { body, showLatest, onScroll, behind };
 }
 
-function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[]; refreshing: boolean }) {
-  const { task, path, context } = props;
+function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps & { refreshing: boolean }) {
   useLayoutEffect(() => {
     context.onTaskVisible?.(task.id);
     return () => context.onTaskVisible?.();
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
-  const assigned = !done && !task.handover_pending && task.mandate?.status === "active" &&
-    task.assignment?.status === "active" && task.assignment.mandate_id === task.mandate.id;
+  const canStop = !done && !context.readOnly;
+  const [stopOpen, setStopOpen] = useState(false);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!canStop) setStopOpen(false);
+  }, [canStop]);
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
     if (item.task_id === task.id && item.task_revision === task.revision &&
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
-  const originMessage = task.origin_message_id || task.mandate?.origin_message_id;
-  const work = useContext(MemberWork);
   const activity = useMemo(() => taskActivity(task), [task]);
-  const owner = context.members.find(member => member.id === task.assignee_member_id);
-  const { ownerRun } = activity;
-  const attempts = useRef<HTMLDetailsElement>(null);
-  const records = usePage<Attempt>(context, path + "/attempts", undefined, false, "下一页执行", "回到执行首页");
-  const warning = records.data?.items.some(item => item.state === "unknown") ? "有执行待核对" :
-    records.data?.items.some(item => item.state === "cancel_requested") ? "有执行取消中" :
-    records.error ? "执行记录读取失败" : undefined;
-  const [tools, setTools] = useState(context.returnInput?.task === task.id);
   const question = [...decisions.values()].find(item => item.status === "open");
-  const { body, showLatest, onScroll, behind } = useActivityScroll(activity.rows.length > 0, question?.id, tools);
-  const savedTop = useRef(0);
-  function toggleTools() {
-    if (body.current) {
-      if (!tools) savedTop.current = body.current.scrollTop;
-      body.current.scrollTop = tools ? savedTop.current : 0;
-    }
-    setTools(!tools);
-  }
-  function openAttempts() {
-    if (!tools) {
-      if (body.current) {
-        savedTop.current = body.current.scrollTop;
-        body.current.scrollTop = 0;
-      }
-      setTools(true);
-    } else if (body.current) {
-      body.current.scrollTop = 0;
-    }
-    if (attempts.current) attempts.current.open = true;
-    requestAnimationFrame(() => attempts.current?.querySelector("summary")?.focus());
-  }
+  const { body, showLatest, onScroll, behind } = useActivityScroll(activity.rows.length > 0, question?.id);
+  const moreActions: TaskMoreActions | undefined = (context.onDiscussTask || canStop) ? {
+    ...(context.onDiscussTask ? {
+      quote: {
+        label: quoteLabel(context),
+        onSelect: () => context.onDiscussTask?.({ id: task.id, title: task.title }),
+      },
+    } : {}),
+    ...(canStop ? {
+      stop: {
+        onSelect: () => setStopOpen(true),
+      },
+    } : {}),
+  } : undefined;
   return <>
-    <TaskOverview task={task} activity={activity} context={context} tools={tools} toggleTools={toggleTools}
-      showLatest={behind && !tools && !question ? showLatest : undefined} />
+    <TaskOverview task={task} activity={activity} context={context} moreActions={moreActions} moreTriggerRef={moreTriggerRef}
+      showLatest={behind && !question ? showLatest : undefined} />
     <div className="task-body" ref={body} onScroll={onScroll}>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
       {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
@@ -387,96 +365,9 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
       <TaskRequirements task={task} />
-      <section className="task-tools" hidden={!tools} aria-label="任务管理">
-        <div className="button-row task-quick-actions">
-          {context.onDiscussTask && <button type="button" className="button-link" onClick={() => context.onDiscussTask?.({ id: task.id, title: task.title })}>
-            <Icon name="reply" size={14} /> {quoteLabel(context)}
-          </button>}
-          {originMessage && context.onMessageJump && <button type="button" className="button-link" onClick={() => context.onMessageJump?.({
-            project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage,
-          })}><Icon name="thread" size={14} /> 查看开工原话</button>}
-          {owner && work && <button type="button" className="button-link" onClick={() => {
-            if (ownerRun) work.onRun(owner, ownerRun, "timeline");
-            else work.onRuns(owner);
-          }}><Icon name="runs" size={14} />负责人运行日志{ownerRun && " · 最近一次"}</button>}
-        </div>
-        <div className="ops-disclosures">
-          <TaskChanges context={context} taskId={task.id} />
-          <TaskCollaboration {...props} assigned={assigned} />
-          <Attempts {...props} attempts={records} warning={warning} ref={attempts} onStarted={() => {
-            setTools(false);
-            if (attempts.current) attempts.current.open = false;
-            if (body.current) body.current.scrollTop = 0;
-          }} />
-          <WorkInputs {...props} assigned={assigned} />
-          {!done && !context.readOnly && <StopTask {...props} />}
-        </div>
-      </section>
-      <TaskTimeline activity={activity} context={context} task={task}
-        attemptWarning={warning} onOpenAttempts={openAttempts} toolsOpen={tools} />
+      <TaskTimeline activity={activity} context={context} task={task} />
     </div>
+    <StopTaskDialog open={stopOpen && canStop} task={task} path={path} write={write} refreshing={refreshing}
+      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setStopOpen(false)} />
   </>;
-}
-
-const activeAttemptStates = ["starting", "running", "cancel_requested", "unknown"];
-const WorktreeReviewDialog = deferredDialog("差异", () => import("./WorktreeReviewDialog"));
-const WorktreeDiscardDialog = deferredDialog("丢弃确认", () => import("./WorktreeDiscardDialog"));
-
-type OpenWorktreeDialog = { attempt: string; kind: "review" | "discard" };
-
-function Attempts({ context, write, path, task, ref, onStarted, attempts, warning }: TaskProps & {
-  ref: React.Ref<HTMLDetailsElement>; onStarted: () => void;
-  attempts: ReturnType<typeof usePage<Attempt>>; warning?: string;
-}) {
-  const endpoint = path + "/attempts";
-  const [worktreeDialog, setWorktreeDialog] = useState<OpenWorktreeDialog>();
-  const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().some(item => item.path === endpoint && item.method === "POST"));
-  const records = attempts.data?.items ?? [];
-  const canStart = !context.readOnly && task.startable && !task.handover_pending && (task.status === "queued" || task.status === "failed");
-  function identifier(item: Attempt) {
-    const same = records.filter(other => item.task_revision === other.task_revision);
-    if (same.length < 2) return;
-    const short = item.id.slice(-6);
-    return same.some(other => other !== item && other.id.slice(-6) === short) ? item.id : short;
-  }
-
-  async function start() {
-    if (!canStart || pending || write.busy) return;
-    const body: AttemptInput = {};
-    const receipt = await write.send<Attempt>(endpoint, "POST", body, () => `“${task.title}”已发起新一轮执行。`);
-    if (receipt) {
-      attempts.first();
-      onStarted();
-    }
-  }
-
-  return <details ref={ref} className="task-attempts"><summary><Icon name="runs" size={16} /><span>执行记录与工作树</span>
-    {warning && <span className="task-disclosure-note">{warning}</span>}
-  </summary>
-    <section>
-      <Data {...attempts} label="执行记录">
-        {records.length ? records.map(attempt => <AttemptRecord key={attempt.id} attempt={attempt} identifier={identifier(attempt)}
-          label={runStates[attempt.state]} running={activeAttemptStates.includes(attempt.state)} write={write}
-          readOnly={context.readOnly || !!attempts.error} open={kind => setWorktreeDialog({ kind, attempt: attempt.id })}
-          review={attempt.worktree?.state === "active" && worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "review" &&
-            <WorktreeReviewDialog taskTitle={task.title} endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id)}
-              running={activeAttemptStates.includes(attempt.state)} context={context} write={write}
-              onClose={() => setWorktreeDialog(undefined)} />}
-          discard={!context.readOnly && attempt.worktree?.state === "active" && !activeAttemptStates.includes(attempt.state) &&
-            worktreeDialog?.attempt === attempt.id && worktreeDialog.kind === "discard" &&
-            <WorktreeDiscardDialog taskTitle={task.title} attempt={attempt} identifier={identifier(attempt)}
-              endpoint={projectPath(attempt) + "/attempts/" + id(attempt.id) + "/worktree/discard"}
-              context={context} write={write} onClose={() => setWorktreeDialog(undefined)} />} />) :
-          <p className="muted">{attempts.before ? "本页没有执行记录。" : "没有执行记录。"}</p>}
-        {attempts.controls}
-      </Data>
-      {canStart && <div className="attempt-start">
-        <button type="button" className="primary" disabled={pending || write.busy} onClick={() => void start()}>
-          {task.status === "failed" ? "重试执行" : "启动任务执行"}
-        </button>
-        {task.status === "failed" && <small>将发起新一轮执行</small>}
-      </div>}
-      {pending && !write.busy && <p role="status">请在「写入待确认」核对原执行请求。</p>}
-    </section>
-  </details>;
 }
