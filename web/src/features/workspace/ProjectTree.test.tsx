@@ -458,7 +458,7 @@ it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬�
   expect(rule(".tree-scope-row .channel-settings:hover:not(:disabled)")).toContain("background: var(--color-hover);");
 });
 
-it("活跃频道不渲染井号图标，归档频道保留归档图标，并维持项目-频道-子区三层缩进与引导线", () => {
+it("活跃频道不渲染井号图标，归档频道保留归档图标，且以缩进错位和文字层级替代竖线引导", () => {
   const mixedProjects: Project[] = [
     ...projects,
     { id: "p3", workspace_id: "w1", node_id: "n1", name: "历史项目", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
@@ -516,14 +516,18 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，并维�
     return match![1];
   };
 
-  expect(rule(".tree-project")).toContain("margin-bottom: 4px;");
+  expect(rule(".tree-project")).toContain("margin-bottom: 6px;");
   expect(rule(".tree-project-toggle")).toContain("width: 8px;");
+  expect(rule(".tree-project-button")).toContain("font-size: var(--text-small);");
   expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("color: var(--color-heading);");
   expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("font-weight: var(--weight-semibold);");
-  expect(rule(".tree-project-children")).toContain("margin-inline-start: 15px;");
-  expect(rule(".tree-project-children")).toContain("padding: 2px 0 4px 12px;");
-  expect(rule(".tree-project-children")).toContain("border-inline-start: var(--border-rule);");
+  expect(rule(".tree-project-children")).toContain("padding: 2px 0 4px 20px;");
+  expect(rule(".tree-project-children")).not.toContain("border-inline-start");
   expect(rule(".tree-project-children:empty")).toContain("display: none;");
-  expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 20px;");
-  expect(rule(".tree-subarea::before")).toContain("border: solid var(--color-field-stroke);");
+  expect(rule(".tree-channel")).toContain("font-size: var(--text-compact);");
+  expect(rule(".tree-channel")).toContain("font-weight: var(--weight-normal);");
+  expect(rule(".tree-scope-row[data-selected=true] .tree-channel")).toContain("font-weight: var(--weight-medium);");
+  expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 14px;");
+  expect(rule(".tree-subarea")).toContain("font-size: var(--text-meta);");
+  expect(css).not.toContain(".tree-subarea::before");
 });
