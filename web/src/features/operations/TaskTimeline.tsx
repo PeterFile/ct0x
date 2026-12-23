@@ -1,57 +1,52 @@
-import { Fragment, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar, MemberName } from "../../Avatar";
-import { Icon } from "../../Icon";
+import { Icon, type IconName } from "../../Icon";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { formatDateTime, formatShortTime } from "../../ui/format";
 import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import type { PanelContext } from "./shared";
+import { StatusMark } from "./StatusMark";
 import "./task-timeline.css";
 
 export { TaskParticipants } from "./TaskParticipants";
 
-export type TimelineWeight = "key" | "process";
-export type TimelineFilter = "all" | "key";
-export type TimelineOrder = "desc" | "asc";
+export type TimelineTone = "neutral" | "brand" | "warning" | "danger" | "success";
 
-const actions: Record<string, string> = {
-  created: "创建了任务", assigned: "成为负责人", started: "开始执行", retry: "重新开始执行",
-  handover_request: "发起了交接请求", handover_response: "回应了交接请求",
-  delegated: "委派了", input: "补充了需求", question: "提出了问题", answer: "回答了问题",
-  failed: "执行失败", failed_reconciled: "确认执行失败", aborted: "已终止执行", aborted_after_crash: "执行中断",
-  truncated: "输出被截断", unknown: "执行结果待核对", not_started: "未能启动", cancel_requested: "收到取消请求",
-  progress: "更新了进度", blocked: "报告了阻碍", delivered: "交回了报告", handback: "交回了工作",
-  outcome_completed: "提交了完成报告", outcome_partial: "提交了阶段报告", outcome_blocked: "报告了阻碍",
-  outcome_awaiting_review: "交回了阶段结果", delivery: "提交了最终结果", completed: "任务已完成", stopped: "任务已停止",
-  task_reopened: "要求继续工作", pause_requested: "请求暂停", resumed: "恢复了任务",
+export type TimelineTriggerEntry = {
+  kind: "trigger";
+  id: string;
+  at: string;
+  sourceKind: string;
+  icon: IconName;
+  actor?: string;
+  target?: string;
+  previous?: string;
+  actionLabel: string;
+  subject?: string;
+  body?: string;
+  tone?: TimelineTone;
 };
 
-const execution: Record<string, string> = {
-  started: "执行中", failed: "执行失败", aborted: "已终止", aborted_after_crash: "已中断", failed_reconciled: "执行失败",
-  truncated: "输出截断", unknown: "待核对", not_started: "未启动", cancel_requested: "取消中", succeeded: "执行结束",
-  delivered: "已回报", handback: "已回交", delivery: "已交付", blocked: "受阻",
+export type TimelineCardEntry = {
+  kind: "card";
+  id: string;
+  at: string;
+  sourceKind: string;
+  actor?: string;
+  tone: TimelineTone;
+  badge: string;
+  title?: string;
+  body: string;
+  replyQuote?: { actor?: string; text: string };
+  run?: string;
+  reconcilable?: boolean;
+  failed?: boolean;
+  report?: boolean;
 };
 
-const PROCESS_KINDS = new Set(["created", "assigned", "started", "retry", "progress"]);
-const INIT_NOISE_KINDS = new Set(["created", "assigned", "started", "retry", "delegated"]);
-const PAGE_SIZE = 30;
-
-function isMember(id?: string): id is string {
-  return !!id && id !== "user" && id !== "platform";
-}
-
-function actorKind(id: string) {
-  return id === "user" ? "user" : isMember(id) ? "member" : "system";
-}
-
-type ActivityRow = TaskEvent & { previous?: string };
-
-export type IndexedRow = { row: ActivityRow; key: string };
-
-export type TimelineEntry =
-  | { kind: "event"; id: string; item: IndexedRow; at: string; weight: TimelineWeight }
-  | { kind: "init_group"; id: string; items: IndexedRow[]; at: string; delegatedTargets: ReadonlySet<string> };
+export type TimelineEntry = TimelineTriggerEntry | TimelineCardEntry;
 
 export type TimelineDateGroup = {
   dateKey: string;
@@ -59,10 +54,68 @@ export type TimelineDateGroup = {
   entries: TimelineEntry[];
 };
 
-export function eventWeight(row: ActivityRow): TimelineWeight {
-  if (row.kind === "assigned" && row.previous) return "key";
-  return PROCESS_KINDS.has(row.kind) ? "process" : "key";
+const KNOWN_EVENT_KINDS = new Set([
+  "created", "assigned", "started", "retry",
+  "handover_request", "handover_response",
+  "delegated", "input", "question", "answer",
+  "failed", "failed_reconciled", "aborted", "aborted_after_crash",
+  "truncated", "unknown", "not_started", "cancel_requested",
+  "progress", "blocked", "delivered", "handback",
+  "outcome_completed", "outcome_partial", "outcome_blocked",
+  "outcome_awaiting_review", "delivery", "completed", "stopped",
+  "task_reopened", "pause_requested", "resumed",
+]);
+
+const execution: Record<string, string> = {
+  started: "执行中", failed: "执行失败", aborted: "已终止", aborted_after_crash: "已中断", failed_reconciled: "执行失败",
+  truncated: "输出截断", unknown: "待核对", not_started: "未启动", cancel_requested: "取消中", succeeded: "执行结束",
+  delivered: "已回报", handback: "已回交", delivery: "已交付", blocked: "受阻",
+};
+
+const REPORT_BADGES: Record<string, string> = {
+  delivered: "已回报",
+  handback: "已回交",
+  outcome_partial: "阶段报告",
+  outcome_awaiting_review: "待审阅",
+};
+
+const CARD_SOURCE_KINDS = new Set([
+  "failed", "failed_reconciled", "not_started", "aborted", "aborted_after_crash", "truncated",
+  "unknown", "blocked", "outcome_blocked", "question",
+  "delivery", "outcome_completed", "delivered", "handback", "outcome_partial", "outcome_awaiting_review",
+  "answer", "handover_response", "input", "task_reopened", "stopped",
+]);
+
+const PAGE_SIZE = 30;
+const QUOTE_MAX_CHARS = 120;
+
+function isMember(id?: string): id is string {
+  return !!id && id !== "user" && id !== "platform";
 }
+
+function isReportOrDeliveryKind(kind: string) {
+  return kind === "delivery" || kind === "delivered" || kind === "handback" || kind.startsWith("outcome_");
+}
+
+function firstLineSummary(text?: string): string | undefined {
+  if (!text) return undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
+function truncateQuote(text?: string, max = QUOTE_MAX_CHARS): string | undefined {
+  const trimmed = text?.trim();
+  if (!trimmed) return undefined;
+  const singleLine = trimmed.replace(/\s+/g, " ");
+  const chars = Array.from(singleLine);
+  if (chars.length <= max) return singleLine;
+  return chars.slice(0, max).join("") + "…";
+}
+
+export type ActivityRow = TaskEvent & { previous?: string };
 
 function validDate(iso?: string): Date | undefined {
   if (!iso) return undefined;
@@ -82,12 +135,6 @@ export function localDateKey(iso?: string): string {
   return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
 }
 
-export function localMinuteKey(iso?: string): string {
-  const date = validDate(iso);
-  if (!date) return "";
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-}
-
 export function formatDateDivider(iso?: string, now = new Date()): string {
   const date = validDate(iso);
   if (!date) return "时间未检测";
@@ -95,54 +142,452 @@ export function formatDateDivider(iso?: string, now = new Date()): string {
   return date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}/${monthDay}`;
 }
 
-function isInitNoise(row: ActivityRow) {
-  return INIT_NOISE_KINDS.has(row.kind) && !(row.kind === "assigned" && row.previous);
-}
+export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
+  const reportedRuns = new Set<string>();
+  for (const row of rows) {
+    if (isReportOrDeliveryKind(row.kind) && row.run) reportedRuns.add(row.run);
+  }
 
-export function buildTimelineEntries(rows: ActivityRow[], filter: TimelineFilter, order: TimelineOrder): TimelineEntry[] {
-  const indexed: IndexedRow[] = rows.map((row, index) => ({
-    row,
-    key: [row.at, row.kind, row.actor ?? "", row.target ?? "", row.run ?? "", row.message ?? "", index].join("/"),
-  }));
+  function isSkippedSucceeded(index: number) {
+    const row = rows[index];
+    if (row.kind !== "succeeded") return false;
+    const trimmed = row.body?.trim();
+    if (!trimmed) return true;
+    if (row.run && reportedRuns.has(row.run)) return true;
+    const prev = rows[index - 1];
+    if (prev && isReportOrDeliveryKind(prev.kind) && prev.actor === row.actor && prev.body?.trim() === trimmed) return true;
+    const next = rows[index + 1];
+    if (next && isReportOrDeliveryKind(next.kind) && next.actor === row.actor && next.body?.trim() === trimmed) return true;
+    return false;
+  }
+
+  function isCardProducingRow(row: ActivityRow, index: number) {
+    if (row.kind === "succeeded") return !isSkippedSucceeded(index);
+    return CARD_SOURCE_KINDS.has(row.kind);
+  }
+
   const entries: TimelineEntry[] = [];
-  if (filter === "key") {
-    for (const item of indexed) {
-      if (eventWeight(item.row) === "key") {
-        entries.push({ kind: "event", id: item.key, item, at: item.row.at, weight: "key" });
-      }
-    }
-  } else {
-    let i = 0;
-    while (i < indexed.length) {
-      const current = indexed[i];
-      if (isInitNoise(current.row)) {
-        const minute = localMinuteKey(current.row.at);
-        if (minute) {
-          let j = i + 1;
-          while (j < indexed.length && isInitNoise(indexed[j].row) && localMinuteKey(indexed[j].row.at) === minute) j++;
-          if (j - i >= 3) {
-            const run = indexed.slice(i, j);
-            const delegatedTargets = new Set<string>();
-            for (const member of run) {
-              if (member.row.kind === "delegated" && member.row.target) delegatedTargets.add(member.row.target);
+  const consumed = new Set<number>();
+  const activeStartedByActor = new Set<string>();
+  let hasDeliverySinceReopen = false;
+  let lastQuestion: { actor?: string; text: string } | undefined;
+  let lastHandoverRequest: { actor?: string; text: string } | undefined;
+
+  function clearActor(actor?: string) {
+    if (actor) activeStartedByActor.delete(actor);
+  }
+
+  for (let i = 0; i < rows.length; i++) {
+    if (consumed.has(i)) continue;
+    const row = rows[i];
+    const id = [row.at, row.kind, row.actor ?? "", row.target ?? "", row.run ?? "", row.message ?? "", i].join("/");
+    const body = row.body?.trim() ?? "";
+
+    switch (row.kind) {
+      case "created":
+        continue;
+      case "assigned":
+        if (!row.previous) continue;
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "assigned",
+          icon: "reconcile",
+          tone: "brand",
+          previous: row.previous,
+          actor: row.actor,
+          actionLabel: "负责人交接",
+        });
+        break;
+      case "delegated": {
+        let matchedIndex = -1;
+        if (row.target) {
+          for (let j = i + 1; j < rows.length; j++) {
+            if (consumed.has(j)) continue;
+            const candidate = rows[j];
+            if (candidate.actor !== row.target) continue;
+            if (candidate.kind === "started") {
+              matchedIndex = j;
+              break;
             }
-            entries.push({
-              kind: "init_group",
-              id: `init:${run[0].key}:${run.length}`,
-              items: run,
-              at: run[0].row.at,
-              delegatedTargets,
-            });
-            i = j;
-            continue;
+            if (isCardProducingRow(candidate, j)) break;
           }
         }
+        if (matchedIndex >= 0) {
+          consumed.add(matchedIndex);
+          if (row.target) activeStartedByActor.add(row.target);
+        }
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "delegated",
+          icon: "send",
+          actor: row.actor,
+          target: row.target,
+          actionLabel: matchedIndex >= 0 ? "委派并启动" : "委派",
+          subject: firstLineSummary(row.body),
+        });
+        break;
       }
-      entries.push({ kind: "event", id: current.key, item: current, at: current.row.at, weight: eventWeight(current.row) });
-      i++;
+      case "started":
+        if (row.actor && activeStartedByActor.has(row.actor)) continue;
+        if (row.actor) activeStartedByActor.add(row.actor);
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "started",
+          icon: "resume",
+          actor: row.actor,
+          actionLabel: "开始执行",
+        });
+        break;
+      case "retry":
+        if (row.actor) activeStartedByActor.add(row.actor);
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "retry",
+          icon: "resume",
+          actor: row.actor,
+          actionLabel: "重新开始执行",
+        });
+        break;
+      case "progress":
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "progress",
+          icon: "runs",
+          actor: row.actor,
+          actionLabel: "更新了进度",
+          subject: firstLineSummary(row.body),
+        });
+        break;
+      case "pause_requested":
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "pause_requested",
+          icon: "pause",
+          actor: row.actor,
+          actionLabel: "请求暂停",
+        });
+        break;
+      case "resumed":
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "resumed",
+          icon: "resume",
+          actor: row.actor,
+          actionLabel: "恢复了任务",
+        });
+        break;
+      case "cancel_requested":
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "cancel_requested",
+          icon: "stop",
+          actor: row.actor,
+          actionLabel: "收到取消请求",
+          subject: firstLineSummary(row.body),
+          tone: "warning",
+        });
+        break;
+      case "handover_request": {
+        const quoteText = truncateQuote(row.body);
+        if (quoteText) lastHandoverRequest = { actor: row.actor, text: quoteText };
+        entries.push({
+          kind: "trigger",
+          id,
+          at: row.at,
+          sourceKind: "handover_request",
+          icon: "reconcile",
+          actor: row.actor,
+          actionLabel: "发起了交接请求",
+          subject: firstLineSummary(row.body),
+          tone: "warning",
+        });
+        break;
+      }
+      case "completed":
+        if (hasDeliverySinceReopen) {
+          entries.push({
+            kind: "trigger",
+            id,
+            at: row.at,
+            sourceKind: "completed",
+            icon: "check",
+            actor: row.actor,
+            actionLabel: "任务已完成",
+            tone: "success",
+          });
+        } else {
+          entries.push({
+            kind: "card",
+            id,
+            at: row.at,
+            sourceKind: "completed",
+            actor: row.actor,
+            tone: "success",
+            badge: "已完成",
+            title: "任务已完成",
+            body: body || "本轮任务已全部完成。",
+          });
+        }
+        break;
+      case "failed":
+      case "failed_reconciled":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: row.kind,
+          actor: row.actor,
+          tone: "danger",
+          badge: "执行失败",
+          body: body || (row.kind === "failed_reconciled" ? "已确认本轮执行失败。" : "本轮执行失败。"),
+          run: row.run,
+          failed: true,
+        });
+        break;
+      case "not_started":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "not_started",
+          actor: row.actor,
+          tone: "danger",
+          badge: "未能启动",
+          body: body || "本轮未能启动执行。",
+          run: row.run,
+          failed: true,
+        });
+        break;
+      case "aborted":
+      case "aborted_after_crash":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: row.kind,
+          actor: row.actor,
+          tone: "danger",
+          badge: "执行中断",
+          body: body || "本轮执行已中断。",
+          run: row.run,
+        });
+        break;
+      case "truncated":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "truncated",
+          actor: row.actor,
+          tone: "danger",
+          badge: "输出截断",
+          body: body || "本轮输出被截断。",
+          run: row.run,
+        });
+        break;
+      case "unknown":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "unknown",
+          actor: row.actor,
+          tone: "warning",
+          badge: "待核对",
+          body: body || "本轮未返回终态回执，待人工核对。",
+          run: row.run,
+          reconcilable: true,
+        });
+        break;
+      case "blocked":
+      case "outcome_blocked":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: row.kind,
+          actor: row.actor,
+          tone: "warning",
+          badge: "已受阻",
+          body: body || "执行受阻，需要介入处理。",
+          run: row.run,
+          report: row.kind === "outcome_blocked",
+        });
+        break;
+      case "question": {
+        clearActor(row.actor);
+        const quoteText = truncateQuote(row.body);
+        if (quoteText) lastQuestion = { actor: row.actor, text: quoteText };
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "question",
+          actor: row.actor,
+          tone: "warning",
+          badge: "待确认",
+          body: body || "提出了待确认问题。",
+          run: row.run,
+        });
+        break;
+      }
+      case "delivery":
+      case "outcome_completed":
+        clearActor(row.actor);
+        hasDeliverySinceReopen = true;
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: row.kind,
+          actor: row.actor,
+          tone: "success",
+          badge: row.kind === "delivery" ? "最终产出" : "完成报告",
+          body: body || "已提交本轮交付结果。",
+          run: row.run,
+          report: true,
+        });
+        break;
+      case "delivered":
+      case "handback":
+      case "outcome_partial":
+      case "outcome_awaiting_review":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: row.kind,
+          actor: row.actor,
+          tone: "neutral",
+          badge: REPORT_BADGES[row.kind],
+          body: body || "已提交阶段产出。",
+          run: row.run,
+          report: true,
+        });
+        break;
+      case "succeeded": {
+        if (isSkippedSucceeded(i)) continue;
+        const prevEntry = entries.at(-1);
+        if (prevEntry?.kind === "card" && prevEntry.report && prevEntry.actor === row.actor && prevEntry.body.trim() === body) {
+          continue;
+        }
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "succeeded",
+          actor: row.actor,
+          tone: "neutral",
+          badge: "阶段产出",
+          body,
+          run: row.run,
+          report: false,
+        });
+        break;
+      }
+      case "answer": {
+        clearActor(row.actor);
+        const replyQuote = lastQuestion;
+        lastQuestion = undefined;
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "answer",
+          actor: row.actor,
+          tone: "brand",
+          badge: row.actor === "user" ? "你的答复" : "已答复",
+          body: body || "已回复确认。",
+          replyQuote,
+        });
+        break;
+      }
+      case "handover_response": {
+        clearActor(row.actor);
+        const replyQuote = lastHandoverRequest;
+        lastHandoverRequest = undefined;
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "handover_response",
+          actor: row.actor,
+          tone: "brand",
+          badge: "交接决定",
+          body: body || "已回应交接请求。",
+          replyQuote,
+        });
+        break;
+      }
+      case "input":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "input",
+          actor: row.actor,
+          tone: "brand",
+          badge: "补充要求",
+          body: body || "补充了任务要求。",
+        });
+        break;
+      case "task_reopened":
+        hasDeliverySinceReopen = false;
+        activeStartedByActor.clear();
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "task_reopened",
+          actor: row.actor,
+          tone: "brand",
+          badge: "继续工作",
+          body: body || "要求继续推进任务。",
+        });
+        break;
+      case "stopped":
+        clearActor(row.actor);
+        entries.push({
+          kind: "card",
+          id,
+          at: row.at,
+          sourceKind: "stopped",
+          actor: row.actor,
+          tone: "danger",
+          badge: "已停止",
+          title: !row.actor ? "任务已停止" : undefined,
+          body: body || "任务已手动停止。",
+        });
+        break;
     }
   }
-  return order === "desc" ? entries.reverse() : entries;
+
+  return entries;
 }
 
 export function groupEntriesByDate(entries: TimelineEntry[], now = new Date()): TimelineDateGroup[] {
@@ -184,7 +629,9 @@ export function taskActivity(task: TaskDetails) {
         members.set(actor, execution[kind]);
       }
     }
-    if (Object.hasOwn(actions, row.kind)) rows.push(row);
+    if (KNOWN_EVENT_KINDS.has(row.kind) || (row.kind === "succeeded" && !!row.body?.trim())) {
+      rows.push(row);
+    }
   }
   return { members, rows, ownerRun };
 }
@@ -195,146 +642,160 @@ type Props = {
   activity: ReturnType<typeof taskActivity>;
 };
 
-function TimeButton({ at, full }: { at: string; full?: boolean }) {
+function TimeButton({ at }: { at: string }) {
   const when = validDate(at);
   const stamp = when ? formatDateTime(at) : "";
   const short = when ? formatShortTime(at) : "";
   if (!stamp) return <small className="task-event-time-missing">时间未检测</small>;
   return <button type="button" className="task-event-time" aria-label={`发生于 ${stamp}`} data-tip={stamp} data-tip-on-click>
-    <time dateTime={at}>{full ? stamp : short}</time>
+    <time dateTime={at}>{short}</time>
   </button>;
 }
 
-function EventRow({ row, roster, names, initChild }: {
-  row: ActivityRow;
+function TriggerRow({ entry, roster, names }: {
+  entry: TimelineTriggerEntry;
   roster: Map<string, Member>;
   names: ReturnType<typeof recipientNames>;
-  initChild?: boolean;
 }) {
-  const work = useContext(MemberWork);
-  const [expanded, setExpanded] = useState(false);
-  const description = useId();
-  const { actor, kind, run, body, at } = row;
-  const weight = eventWeight(row);
-  const member = actor ? roster.get(actor) : undefined;
-  const openRun = run && member && work ? () => work.onRun(member, run, "timeline") : undefined;
-  const reconcileRun = run && member && work ? () => work.onRun(member, run, "reconcile") : undefined;
-  const failed = execution[kind] === "执行失败" || kind === "not_started";
-  const report = ["delivered", "handback", "delivery"].includes(kind) || kind.startsWith("outcome_");
-  const toggle = report || (!!body && (body.length > 42 || body.includes("\n")));
-  const full = report && expanded;
-
-  function person(id: string, showActor = false) {
-    if (!isMember(id)) return id === "user" ? "你" : "系统";
+  function inlinePerson(id: string) {
+    if (!isMember(id)) return <span className="task-trigger-actor">{id === "user" ? "你" : "系统"}</span>;
     const person = roster.get(id);
-    if (!person) return "成员不可见";
+    if (!person) return <span className="task-trigger-actor">成员不可见</span>;
     const name = names.get(id)?.recipient;
     return <MemberProfileTrigger member={person} label={`查看成员 ${name}`}>
-      {showActor && <span className="task-event-mark"><Avatar id={id} size={20} /></span>}
       <MemberName id={id}>{name}</MemberName>
     </MemberProfileTrigger>;
   }
 
-  if (kind === "unknown") {
-    return <li data-kind={kind} data-weight="key" data-card="review">
-      {!member && <div className="task-event-mark">
-        {actor ? <Avatar id={actor} size={20} kind={actorKind(actor)} /> : <Icon name="tasks" size={16} />}
-      </div>}
-      <div className="task-event-main">
-        <div className="task-timeline-card" data-card-tone="warning">
-          <div className="task-timeline-card-head">
-            <div className="task-timeline-card-identity" id={description}>
-              {actor ? person(actor, true) : <strong className="task-timeline-card-title">执行结果待核对</strong>}
-              <span className="ui-badge" data-tone="warning">待核对</span>
-            </div>
-            <TimeButton at={at} />
-          </div>
-          <p className="task-timeline-card-body">{body || "执行结果尚未确认，请核对本轮执行记录。"}</p>
-          {reconcileRun && openRun && <div className="task-timeline-card-actions">
-            <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={reconcileRun}>
-              核对本次执行
-            </button>
-            <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={openRun}>
-              查看运行记录
-            </button>
-          </div>}
-        </div>
-      </div>
-    </li>;
-  }
-
-  const showAvatar = weight === "key";
-  const showActions = (!!body && toggle) || (failed && !!openRun);
-
-  return <li data-kind={kind} data-weight={weight} data-failed={failed} data-init-child={initChild || undefined}>
-    {showAvatar ? (!member && <div className="task-event-mark">
-      {actor ? <Avatar id={actor} size={20} kind={actorKind(actor)} /> : <Icon name="tasks" size={16} />}
-    </div>) : <div className="task-event-mark task-event-mark-process" aria-hidden="true">
-      <span className="task-event-dot" />
-    </div>}
-    <div className="task-event-main">
-      <div className="task-event-line">
-        <div id={description}>{row.previous && actor ? <span className="owner-transfer">
-            负责人交接 {person(row.previous)} <span aria-hidden="true">→</span><span className="sr-only">交给</span> {person(actor, showAvatar)}
-          </span> : <>{actor && person(actor, showAvatar)}
-            <span>{actions[kind]}</span>
+  return <li data-entry="trigger" data-kind={entry.sourceKind} data-tone={entry.tone}>
+    <div className="task-trigger-mark" aria-hidden="true">
+      <Icon name={entry.icon} size={13} />
+    </div>
+    <div className="task-trigger-main">
+      <div className="task-trigger-line">
+        <div className="task-trigger-copy">
+          {entry.previous && entry.actor ? <span className="owner-transfer">
+            负责人交接 {inlinePerson(entry.previous)} <span aria-hidden="true">→</span><span className="sr-only">交给</span> {inlinePerson(entry.actor)}
+          </span> : <>
+            {entry.actor && inlinePerson(entry.actor)}
+            <span className="task-trigger-action">{entry.actionLabel}</span>
+            {entry.target && inlinePerson(entry.target)}
+            {entry.subject && <>
+              <span className="task-trigger-sep" aria-hidden="true">·</span>
+              <span className="task-trigger-subject">{entry.subject}</span>
+            </>}
           </>}
-          {row.target && person(row.target)}
         </div>
-        <TimeButton at={at} full={full} />
+        <TimeButton at={entry.at} />
       </div>
-      {body && <div className="task-event-body">
-        {toggle && !expanded ? <p className="task-event-preview" data-expanded="false">{body}</p>
-          : <p className="task-event-full" data-expanded={toggle ? "true" : undefined}>{body}</p>}
-      </div>}
-      {showActions && <div className="task-event-actions">
-        {body && toggle && <button type="button" className="button-link task-event-action" aria-expanded={expanded}
-          aria-describedby={description} onClick={() => setExpanded(!expanded)}>
-          {expanded ? "收起" : report ? "查看报告" : "展开全文"}
-        </button>}
-        {full && openRun && <button type="button" className="button-link task-event-action" onClick={openRun}
-          aria-description="切换到这次执行的运行日志">查看本次执行<Icon name="runs" size={13} /></button>}
-        {failed && openRun && <button type="button" className="button-link task-event-action"
-          aria-describedby={description} onClick={openRun}>查看失败详情</button>}
-      </div>}
     </div>
   </li>;
 }
 
-function InitGroupRow({ entry, expanded, onToggle }: {
-  entry: Extract<TimelineEntry, { kind: "init_group" }>;
-  expanded: boolean;
-  onToggle: () => void;
+function CardRow({ entry, roster, names }: {
+  entry: TimelineCardEntry;
+  roster: Map<string, Member>;
+  names: ReturnType<typeof recipientNames>;
 }) {
+  const work = useContext(MemberWork);
+  const [expanded, setExpanded] = useState(false);
   const description = useId();
-  const count = entry.items.length;
-  const summary = entry.delegatedTargets.size > 0
-    ? `系统已完成初始化并委派 ${entry.delegatedTargets.size} 位成员`
-    : "已完成初始化并启动执行";
-  return <li data-kind="init_group" data-weight="process">
-    <div className="task-event-mark task-event-mark-process" aria-hidden="true">
-      <span className="task-event-dot-group" />
-    </div>
-    <div className="task-event-main">
-      <div className="task-event-line">
-        <div id={description}><span>{summary}</span></div>
+  const { actor, run } = entry;
+  const member = actor ? roster.get(actor) : undefined;
+  const openRun = run && member && work ? () => work.onRun(member, run, "timeline") : undefined;
+  const reconcileRun = run && member && work ? () => work.onRun(member, run, "reconcile") : undefined;
+  const toggleable = !!entry.report || entry.body.length > 100 || entry.body.split("\n").length > 2;
+  const showAbnormalRecord = !entry.reconcilable && !entry.failed && (
+    entry.sourceKind === "aborted" || entry.sourceKind === "aborted_after_crash" || entry.sourceKind === "truncated"
+  );
+  const hasActions = toggleable
+    || (!!entry.reconcilable && !!reconcileRun && !!openRun)
+    || (!!entry.failed && !!openRun)
+    || (showAbnormalRecord && !!openRun)
+    || (!!entry.report && expanded && !!openRun);
+
+  function actorText(id: string) {
+    if (id === "user") return "你";
+    if (!isMember(id)) return "系统";
+    return names.get(id)?.recipient ?? "成员不可见";
+  }
+
+  function cardIdentity() {
+    if (isMember(actor)) {
+      if (member) {
+        const name = names.get(actor)?.recipient;
+        return <MemberProfileTrigger member={member} label={`查看成员 ${name}`}>
+          <Avatar id={actor} size={20} />
+          <MemberName id={actor}>{name}</MemberName>
+        </MemberProfileTrigger>;
+      }
+      return <span className="task-timeline-card-actor">
+        <Avatar id={actor} size={20} kind="system" />
+        <strong className="task-timeline-card-title">成员不可见</strong>
+      </span>;
+    }
+    if (actor === "user") {
+      return <span className="task-timeline-card-actor">
+        <Avatar id="user" size={20} kind="user" />
+        <strong className="task-timeline-card-title">你</strong>
+      </span>;
+    }
+    const iconName: IconName = entry.sourceKind === "completed" ? "check"
+      : entry.sourceKind === "stopped" ? "stop" : "tasks";
+    return <span className="task-timeline-card-actor">
+      <span className="task-timeline-card-icon" aria-hidden="true">
+        <Icon name={iconName} size={15} />
+      </span>
+      <strong className="task-timeline-card-title">{entry.title ?? "系统"}</strong>
+    </span>;
+  }
+
+  return <li data-entry="card" data-kind={entry.sourceKind} data-failed={entry.failed || undefined}
+    data-card={entry.reconcilable ? "review" : undefined}>
+    <div className="task-timeline-card" data-card-tone={entry.tone}>
+      <div className="task-timeline-card-head">
+        <div className="task-timeline-card-identity" id={description}>
+          {cardIdentity()}
+          <span className="ui-badge" data-tone={entry.tone === "neutral" ? undefined : entry.tone}>
+            {entry.tone === "danger" && <StatusMark state={entry.sourceKind === "stopped" ? "stopped" : "failed"} />}
+            {entry.badge}
+          </span>
+        </div>
         <TimeButton at={entry.at} />
       </div>
-      <div className="task-event-actions">
-        <button type="button" className="button-link task-event-action" aria-expanded={expanded}
-          aria-describedby={description} onClick={onToggle}>
-          {expanded ? `收起 ${count} 条` : `展开 ${count} 条`}
-        </button>
-      </div>
+      {entry.replyQuote && <blockquote className="task-timeline-quote">
+        {entry.replyQuote.actor && <span className="task-timeline-quote-actor">{actorText(entry.replyQuote.actor)}：</span>}
+        <span>{entry.replyQuote.text}</span>
+      </blockquote>}
+      <p className="task-timeline-card-body" data-clamped={toggleable ? String(!expanded) : undefined}>
+        {entry.body}
+      </p>
+      {hasActions && <div className="task-timeline-card-actions">
+        {toggleable && <button type="button" className="button-link task-event-action" aria-expanded={expanded}
+          aria-describedby={description} onClick={() => setExpanded(current => !current)}>
+          {expanded ? "收起" : entry.report ? "查看报告" : "展开全文"}
+        </button>}
+        {entry.reconcilable && reconcileRun && openRun && <>
+          <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={reconcileRun}>
+            核对
+          </button>
+          <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={openRun}>
+            查看记录
+          </button>
+        </>}
+        {entry.failed && openRun && <button type="button" className="button-link task-event-action"
+          aria-describedby={description} onClick={openRun}>查看失败详情</button>}
+        {showAbnormalRecord && openRun && <button type="button" className="button-link task-event-action"
+          aria-describedby={description} onClick={openRun}>查看记录</button>}
+        {entry.report && expanded && openRun && <button type="button" className="button-link task-event-action"
+          aria-describedby={description} onClick={openRun}>查看记录</button>}
+      </div>}
     </div>
   </li>;
 }
 
 export function TaskTimeline({ activity, context }: Props) {
-  const [filter, setFilter] = useState<TimelineFilter>("all");
-  const [order, setOrder] = useState<TimelineOrder>("desc");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
-  const [expandedGroups, setExpandedGroups] = useState<ReadonlySet<string>>(() => new Set());
   const container = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ row: Element; y: number; panel: Element } | null>(null);
 
@@ -344,74 +805,39 @@ export function TaskTimeline({ activity, context }: Props) {
     if (saved?.row.isConnected) saved.panel.scrollTop += saved.row.getBoundingClientRect().top - saved.y;
   }, [visibleCount]);
 
-  const entries = useMemo(() => buildTimelineEntries(activity.rows, filter, order), [activity.rows, filter, order]);
+  const entries = useMemo(() => buildTimelineEntries(activity.rows), [activity.rows]);
 
-  if (!activity.rows.length) return null;
+  if (!entries.length) return null;
 
   const roster = new Map(context.members.map(member => [member.id, member]));
   const names = recipientNames(context.members);
   const hasMore = entries.length > visibleCount;
-  const visibleEntries = order === "desc"
-    ? entries.slice(0, visibleCount)
-    : entries.slice(Math.max(0, entries.length - visibleCount));
+  const visibleEntries = entries.slice(Math.max(0, entries.length - visibleCount));
   const groups = groupEntriesByDate(visibleEntries);
 
-  function loadMore(preserveScroll: boolean) {
-    if (preserveScroll) {
-      const panel = container.current?.closest(".task-body");
-      const row = container.current?.querySelector(".task-timeline-list > li");
-      if (panel && row) anchor.current = { row, panel, y: row.getBoundingClientRect().top };
-    }
+  function loadMore() {
+    const panel = container.current?.closest(".task-body");
+    const row = container.current?.querySelector(".task-timeline-list > li");
+    if (panel && row) anchor.current = { row, panel, y: row.getBoundingClientRect().top };
     setVisibleCount(count => count + PAGE_SIZE);
-  }
-
-  function toggleGroup(id: string) {
-    setExpandedGroups(current => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   }
 
   return <div ref={container} className="task-timeline" role="region" aria-label="任务活动">
     <div className="task-timeline-header">
-      <h4 className="task-activity-heading">活动 <span>{activity.rows.length}</span></h4>
-      <div className="task-timeline-controls">
-        <div className="task-timeline-filter" role="group" aria-label="活动筛选">
-          <button type="button" aria-pressed={filter === "all"} onClick={() => setFilter("all")}>全部</button>
-          <button type="button" aria-label="仅看关键节点" aria-pressed={filter === "key"} onClick={() => setFilter("key")}>关键</button>
-        </div>
-        <button type="button" className="task-timeline-sort"
-          aria-label={order === "desc" ? "当前最新优先，点击切换为最早优先" : "当前最早优先，点击切换为最新优先"}
-          onClick={() => setOrder(current => current === "desc" ? "asc" : "desc")}>
-          {order === "desc" ? "最新优先" : "最早优先"}
-        </button>
-      </div>
+      <h4 className="task-activity-heading">活动 <span>{entries.length}</span></h4>
     </div>
-    {order === "asc" && hasMore && <button type="button" className="button-link task-timeline-more"
-      onClick={() => loadMore(true)}>查看更早的活动</button>}
-    {!groups.length && <p className="task-timeline-empty muted">暂无关键节点，可切换查看全部活动</p>}
+    {hasMore && <button type="button" className="button-link task-timeline-more" onClick={loadMore}>
+      查看更早的活动
+    </button>}
     {groups.map(group => <div key={group.dateKey} className="task-timeline-day">
       <div className="task-timeline-date" role="heading" aria-level={5}>
         <span>{group.label}</span>
       </div>
       <ol className="task-timeline-list">
-        {group.entries.map(entry => {
-          if (entry.kind === "event") {
-            return <EventRow key={entry.id} row={entry.item.row} roster={roster} names={names} />;
-          }
-          const open = expandedGroups.has(entry.id);
-          const children = open ? (order === "desc" ? [...entry.items].reverse() : entry.items) : [];
-          return <Fragment key={entry.id}>
-            <InitGroupRow entry={entry} expanded={open} onToggle={() => toggleGroup(entry.id)} />
-            {children.map(child => <EventRow key={child.key} row={child.row} roster={roster} names={names}
-              initChild />)}
-          </Fragment>;
-        })}
+        {group.entries.map(entry => entry.kind === "trigger"
+          ? <TriggerRow key={entry.id} entry={entry} roster={roster} names={names} />
+          : <CardRow key={entry.id} entry={entry} roster={roster} names={names} />)}
       </ol>
     </div>)}
-    {order === "desc" && hasMore && <button type="button" className="button-link task-timeline-more"
-      onClick={() => loadMore(false)}>查看更早的活动</button>}
   </div>;
 }
