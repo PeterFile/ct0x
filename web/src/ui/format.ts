@@ -120,6 +120,5 @@ const tones: Readonly<Record<string, StatusTone>> = {
 };
 
 export function statusTone(state?: string | null): StatusTone {
-  if (!state) return "neutral";
-  return tones[state] ?? "neutral";
+  return state && Object.hasOwn(tones, state) ? tones[state] : "neutral";
 }
