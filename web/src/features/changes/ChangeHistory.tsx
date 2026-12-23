@@ -56,7 +56,7 @@ function History({ context, taskId }: Props & { taskId?: string }) {
             <MemberName id={member_id} distinguish={!!name && !suffix}>
               {name ? member_name : member_id}{suffix ? " · " + suffix : ""}
             </MemberName>
-            <time dateTime={run.created_at} title={run.created_at}>{formatDateTime(run.created_at)}</time>
+            <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
           </header>
           {taskId ? <p className="change-history-path">{run.files[0].path}
             {run.files.length > 1 && <span>另有 {run.files.length - 1} 个文件</span>}</p> :

@@ -191,7 +191,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     <form className="tree-modal-form" onSubmit={save}>
       <header className="ui-dialog-header">
         <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</h2>
-        <button type="button" className="icon-button" disabled={busy || !!leaving} aria-label="关闭弹窗" data-tip="关闭"
+        <button type="button" className="icon-button" disabled={busy || !!leaving} aria-label="关闭弹窗"
           onClick={() => leave("close")}><Icon name="close" size={16} /></button>
       </header>
       <div className="ui-dialog-body ws-form" inert={!!leaving}>

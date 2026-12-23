@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import "./icon-tips.css";
 
-const selector = "[data-tip], .icon-button[aria-label]";
+const selector = "[data-tip]";
 
 export function useIconTips() {
   useEffect(() => {
@@ -26,7 +26,7 @@ export function useIconTips() {
 
     function show(button: HTMLElement, keyboard = false) {
       if (!button.isConnected || button.closest("dialog:not([open])")) return;
-      const text = button.dataset.tip || button.getAttribute("aria-label");
+      const text = button.dataset.tip;
       if (!text) return;
       if (button.innerText?.trim() === text && button.scrollWidth <= button.clientWidth &&
           !Array.from(button.querySelectorAll("span")).some(label => label.scrollWidth > label.clientWidth)) return;
@@ -53,8 +53,7 @@ export function useIconTips() {
       if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
       if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
       const button = event.target.closest<HTMLElement>(selector);
-      if (event.type === "pointerover" && button?.hasAttribute("data-tip-on-focus")) return;
-      if (!button || button === anchor) return;
+      if (!button || button === anchor || button.hasAttribute("data-tip-on-click")) return;
       hide();
       anchor = button;
       timer = window.setTimeout(() => show(button), 250);

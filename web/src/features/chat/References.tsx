@@ -74,7 +74,7 @@ export function MessageReferences({ message, latest, task, subareaId, names, onO
   const action = <button type="button" className="message-task" aria-label="查看关联任务" aria-description={description} onClick={() => onOpenTask(latest)}>
     <Icon name="tasks" size={15} />
     {compact ? "查看关联任务" : <>
-      <strong title={task.title}>{shared && "引用及关联 · "}{task.title}</strong>
+      <strong>{shared && "引用及关联 · "}{task.title}</strong>
       <span><TaskMark task={task} />{taskStatusLabel(task)}</span>
       <span>{responsible}</span>
     </>}
@@ -147,7 +147,7 @@ function TaskChoices({ path, names, selected, choose }: {
           const prefix = task.id.slice(0, 8);
           const number = showIds || (prefixes.get(prefix) ?? 0) > 1 ? task.id : prefix;
           return <button key={task.id} type="button" disabled={chosen} onClick={() => choose(task)}
-            aria-description={`${activeOnly ? "选择即发送原话。" : ""}任务编号 ${task.id}`} data-tip={showIds ? undefined : `任务编号 ${task.id}`}>
+            aria-description={`${activeOnly ? "选择即发送原话。" : ""}任务编号 ${task.id}`}>
             <span className="reference-title">{task.title}
               {(showIds || duplicate) && <code aria-hidden="true">{number}</code>}
             </span>
@@ -229,7 +229,7 @@ export function ReferencePicker(props: PickerProps) {
   }, [open]);
   const title = "引用文件或任务";
   return <>
-    <button ref={trigger} type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : title}
+    <button ref={trigger} type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : "引用"}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </button>

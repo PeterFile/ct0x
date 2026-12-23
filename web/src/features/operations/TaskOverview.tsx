@@ -33,7 +33,6 @@ function Title({ title }: { title: string }) {
     <span ref={ref} className="task-title-text" data-expanded={expanded}
       role={clipped ? "button" : undefined} tabIndex={clipped ? 0 : undefined}
       aria-expanded={clipped ? expanded : undefined}
-      title={clipped && !expanded ? title : undefined}
       onFocus={event => {
         if (clipped && !expanded && event.currentTarget.matches(":focus-visible")) toggle();
       }}

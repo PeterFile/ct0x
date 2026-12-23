@@ -213,14 +213,14 @@ export function Tasks({ context, write }: ViewProps) {
           {created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>}
         </span>;
         return <li className="task-row" key={key}>{taskId ?
-          <button type="button" aria-label={label} aria-description={kind ? `${kind} · ${info}` : info} data-tip={info}
+          <button type="button" aria-label={label} aria-description={kind ? `${kind} · ${info}` : info}
             aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
             onClick={() => setSelected(taskId)}
             onContextMenu={task && (event => openTaskContextMenu(task, event))}
             onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
-          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 · ${info}`} data-tip={info}>{content}</div>}
+          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 · ${info}`}>{content}</div>}
           {task && <button type="button" className="task-row-menu icon-button" aria-label={`任务操作 ${task.title}`}
-            data-tip="任务操作" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
+            data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
             onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></button>}
         </li>;
       })}
@@ -240,7 +240,7 @@ export function Tasks({ context, write }: ViewProps) {
             onChange={event => setKeyword(event.currentTarget.value)} />
           {keyword && <>
             <span className="task-filter-scope" aria-hidden="true">本页</span>
-            <button type="button" className="icon-button" aria-label="清空筛选" data-tip="清空筛选"
+            <button type="button" className="icon-button" aria-label="清空筛选"
               onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></button>
           </>}
         </div>

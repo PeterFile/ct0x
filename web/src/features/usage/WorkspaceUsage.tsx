@@ -121,7 +121,7 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
     <div>
       <h3>Token 排行</h3>
       {hasID && <button type="button" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
-        data-tip={showIDs ? "收起完整标识" : "显示完整标识"} onClick={() => setShowIDs(current => !current)}>ID</button>}
+        onClick={() => setShowIDs(current => !current)}>ID</button>}
       <select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}>
         {dimensions.map(key => <option key={key} value={key}>{labels[key]}</option>)}
       </select>
@@ -135,7 +135,7 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
         const label = [multiple && `第 ${index + 1} 名`, name, source, count(tokens) + " Token"].filter(Boolean).join("，");
         return <li key={row.id}>
           <button type="button" aria-current={selected === row.id || undefined} aria-label={label} aria-description={row.id || undefined}
-            title={row.id || undefined} onClick={() => onSelect(row)}>
+            onClick={() => onSelect(row)}>
             {multiple && <span className="ranking-place">{index + 1}</span>}
             <span>{name}{source && <small>{source}</small>}</span>
             <strong data-long={count(tokens).length > 12 || undefined}>{count(tokens)}</strong>

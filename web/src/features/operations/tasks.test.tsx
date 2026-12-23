@@ -141,8 +141,8 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
   expect(list.queryByText("v2")).toBeNull();
   const row = list.getByRole("button", { name: "修复导出排序 · 进行中" });
-  expect(row).toHaveAttribute("data-tip", expect.stringMatching(/^修复导出排序 · 进行中 · 负责人 林青 · 创建于 /));
-  expect(row).toHaveAccessibleDescription(row.dataset.tip);
+  expect(row).not.toHaveAttribute("data-tip");
+  expect(row).toHaveAccessibleDescription(/^修复导出排序 · 进行中 · 负责人 林青 · 创建于 /);
   expect(row.querySelector("time")).toHaveAttribute("datetime", items[0].created_at);
   const group = list.getByText("待你处理").closest("details");
   expect(group).toHaveAttribute("open");

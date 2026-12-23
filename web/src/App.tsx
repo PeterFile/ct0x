@@ -612,8 +612,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} · ` : "";
-      const tip = key === "members" ? "成员与频道管理" : key === "tasks" && pendingLabel ? `任务 · ${pendingLabel}` : channelPanels[key];
-      return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={scopeLabel ? scopeLabel + "查看频道资料" : tip} aria-pressed={sidebarPage === key}
+      return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : "会话"} aria-pressed={sidebarPage === key}
         aria-haspopup={scopeLabel ? "dialog" : undefined} aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) showSidebar(key);
           else if (scopeLabel) setInfo({ path, source: event.currentTarget });
@@ -697,7 +696,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>
     <p role="alert">{answerIssue}</p>
-    <button type="button" className="icon-button" aria-label="关闭答复提示" data-tip="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
+    <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
   const subareas: SubareaContext = {
     channelName: channel?.name,
@@ -772,7 +771,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
-      data-tip={journalHint} aria-description={`${journalHint}，${journalItem.reminder} 项`}
+      aria-description={`${journalHint}，${journalItem.reminder} 项`}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
       <Icon name="journal" size={15} />
       <span className="inbox-trigger-label">{journalItem.label}</span>
@@ -816,19 +815,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onClick={() => openInbox(reminder.items[0])}>查看 {reminder.items.length} 项新待决</button>
       </div>
       <button type="button" className="icon-button" aria-label="关闭待决提醒" aria-description="只收起本批提醒，事项仍可在收件箱处理"
-        data-tip="关闭本批待决提醒" onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
+        onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></button>
     </section> : null)}
     </>}
     header={<header className="im-chat-header" ref={measure}>
-      {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回项目列表" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
+      {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
       <div className="im-chat-summary">
         {channel ? <h2 aria-label={channel.name}>
           <button type="button" className="channel-name" aria-haspopup="dialog"
-            data-tip={`${project?.name ?? "当前项目"} · ${channel.name}`} aria-label={`查看频道资料，${channel.name}`}
+            aria-label={`查看频道资料，${channel.name}`}
             onClick={event => setInfo({ path, source: event.currentTarget })}>
             <Icon name="hash" size={16} /><span>{channel.name}</span><Icon name="down" size={12} />
           </button>
-        </h2> : <h2 title={project?.name}>{project?.name ?? "项目"}</h2>}
+        </h2> : <h2>{project?.name ?? "项目"}</h2>}
         {scopeArchived && <span className="archive-label">已归档</span>}
       </div>
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
@@ -876,8 +875,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
                 if (!searchComposing.current) scheduleSearch(path, next);
               }} />
             {searchInput || panel === "history" ?
-              <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" data-tip="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
-              <button key="submit" type="submit" className="channel-search-action" aria-label="查看最近消息" data-tip="查看最近消息"><Icon name="search" size={14} /></button>}
+              <button key="clear" type="button" className="channel-search-action" aria-label="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></button> :
+              <button key="submit" type="submit" className="channel-search-action" aria-label="查看最近消息"><Icon name="search" size={14} /></button>}
           </form>
           {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
             {trimmedSearch ? <button type="button" aria-label={`立即搜索 ${trimmedSearch}`} aria-description="本频道，含子区"
@@ -889,7 +888,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
               </button>
             }
             {savedSearch && <button type="button" aria-label={`返回上次结果，${savedSearch.search || "最近消息"}`}
-              data-tip={savedSearch.search && savedSearch.search !== trimmedSearch ? savedSearch.search : undefined}
               onMouseDown={event => event.preventDefault()} onClick={() => {
               cancelSearch();
               setSearchFocused(false);
@@ -902,7 +900,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <p className="channel-search-hint">输入自动模糊匹配　Esc 退出</p>
           </div>}
         </div>}
-        <button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索历史"
+        <button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索"
           className="icon-button channel-search-trigger" aria-expanded={panel === "history"}
           onClick={() => {
             if (panel === "history") historyInput.current?.focus({ preventScroll: true });
@@ -910,7 +908,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           }}><Icon name="search" size={16} /></button>
         {projectTools}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
-        {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip={pendingLabel ? `任务与频道侧栏 · ${pendingLabel}` : "打开任务与频道侧栏"}
+        {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip="侧栏"
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
           onClick={() => showSidebar("tasks")}>
           <Icon name="panelRight" size={16} />
@@ -948,7 +946,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           <h2>{contextPanels[contextPanel]}</h2>
         </>}
         {memberPanel && <div className="member-actions" ref={setMemberActions}>
-          {channel && <button className="icon-button" type="button" data-tip="频道设置" aria-label="频道设置"
+          {channel && <button className="icon-button" type="button" data-tip="设置" aria-label="频道设置"
             onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></button>}
         </div>}
         <button className="icon-button" aria-label={mobile ? "返回聊天" : "关闭详情"}

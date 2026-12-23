@@ -833,7 +833,7 @@ export function Chat({
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {canDecision && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}
-                    aria-description={action && "到侧栏查看待决事项"} data-tip={action}>
+                    aria-description={action && "到侧栏查看待决事项"}>
                     <Icon name="decisions" size={16} /><span>{action || "到侧栏查看待决事项"}</span>
                   </button>}
                 </div>
@@ -915,7 +915,7 @@ export function Chat({
             <header>
               <span>选择收件人</span>
               {selected < 0 && <span className="picker-hint">↑↓ 选择，回车确认</span>}
-              <button type="button" className="icon-button" aria-label="关闭成员选择" data-tip="关闭成员选择" onClick={closePicker}>
+              <button type="button" className="icon-button" aria-label="关闭成员选择" onClick={closePicker}>
                 <Icon name="close" size={16} />
               </button>
             </header>
@@ -932,7 +932,7 @@ export function Chat({
           </div> : taskPicker && <div className="recipient-picker" role="group" aria-label="选择要引用的任务">
             <header>
               <span>引用任务</span>
-              <button type="button" className="icon-button" aria-label="关闭任务选择" data-tip="关闭任务选择" onClick={closePicker}>
+              <button type="button" className="icon-button" aria-label="关闭任务选择" onClick={closePicker}>
                 <Icon name="close" size={16} />
               </button>
             </header>
@@ -961,7 +961,7 @@ export function Chat({
                 textarea.current?.focus();
               }}>作为普通消息</button>}
               <button type="button" className="icon-button" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
-                data-tip="取消引用" onClick={() => {
+                onClick={() => {
                   storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
                   textarea.current?.focus();
                 }}>
@@ -1016,7 +1016,7 @@ export function Chat({
             <div className="original-content" tabIndex={0}>
               {original.steer_turn_id && <p>原运行 · {original.steer_turn_id}</p>}
               {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
-              {original.reply_to_message_id && <p className="original-reply" title={originalQuote ? originalQuote.content : undefined}>
+              {original.reply_to_message_id && <p className="original-reply">
                 原回复对象 · {originalQuote ? label(originalQuote) + " · " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
               </p>}
               {!!original.references?.length && <div role="group" aria-label="原引用，只读">
@@ -1032,7 +1032,7 @@ export function Chat({
               if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
             }}>
               <button ref={fileButton} type="button" className="icon-button" aria-label="添加附件或引用文件、任务"
-                data-tip="添加附件或引用文件、任务" aria-haspopup="menu" aria-expanded={fileMenuOpen}
+                data-tip="附件" aria-haspopup="menu" aria-expanded={fileMenuOpen}
                 onKeyDown={event => {
                   if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
                 }} onClick={() => setFileMenuOpen(open => !open)}>
@@ -1090,7 +1090,7 @@ export function Chat({
             {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
               {retryAnswer ? "在此核对" : "在此作答"}
             </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
-              aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={`${actionLabel} · Enter 提交，Shift+Enter 换行`}>
+              aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
               {pending || writing || answering ? actionLabel : <>
                 <span className="send-new-label" aria-hidden="true">发新消息</span>
                 <Icon name="up" size={16} />
@@ -1134,7 +1134,7 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
   const { data } = useQuery<{ items: Message[] }>(!quoted && source === "member" ? path + "/history?message_id=" + encodeURIComponent(id) : "", 0);
   const original = quoted ?? data?.items?.find(item => item.id === id && item.source_kind === source && channelPath(item) === path);
   return <button className="message-quote" aria-label={excerpt} aria-description={original ? `跳转到${label(original)}的原消息` : "跳转到原消息"}
-    title="跳转到原消息" onClick={() => locate(id)}>
+    onClick={() => locate(id)}>
     {original ? <>
       <Avatar id={original.sender_id} kind={avatarKind(original.source_kind)} size={16} />
       <MemberName id={original.source_kind === "member" ? original.sender_id : undefined}>@{label(original)}</MemberName>
@@ -1152,10 +1152,10 @@ function MessageActions({ feedback, onCopy, onReply, onMenu, expanded }: {
     {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" data-tip="回复">
       <Icon name="reply" size={16} />
     </button>}
-    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" data-tip="复制消息">
+    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" data-tip="复制">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
     </button>
-    <button type="button" className="icon-button message-menu-trigger" onClick={onMenu} aria-label="消息操作" data-tip="消息操作"
+    <button type="button" className="icon-button message-menu-trigger" onClick={onMenu} aria-label="消息操作" data-tip="更多"
       aria-haspopup="menu" aria-expanded={expanded} onKeyDown={event => { if (event.key === "ArrowDown") onMenu(event); }}>
       <Icon name="more" size={16} />
     </button>

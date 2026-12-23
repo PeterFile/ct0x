@@ -252,8 +252,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
       {unavailable ? directory.loading && <p role="status">正在读取 Agent 目录…</p> : agent ? <div className="picker-columns">
         <div className="picker-column picker-agents" role="group" aria-label="Agent">
           {filtered.map(item => <button type="button" key={item.id} aria-label={item.name}
-            title={[item.name, item.detail].filter(Boolean).join(" · ")} aria-description={item.detail}
-            data-tip={[item.name, item.detail].filter(Boolean).join(" · ")} data-tip-on-focus
+            aria-description={item.detail}
             aria-pressed={item.id === draft.agent} data-preview={item.id === agent.id}
             onClick={() => pickAgent(item.id)}>
             {providerBrands.has(`agent:${item.id}`) ? <ProviderIcon identity={`agent:${item.id}`} fallback="terminal" /> :
@@ -267,7 +266,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
           {!searchingModels && <button type="button" aria-pressed={selected && !model && customID === undefined} onClick={() => pickModel("")}>
             <span>沿用 Agent 默认模型{agent.inherited && <small> {agent.inherited}</small>}</span>
           </button>}
-          {visible.map(item => <button type="button" key={item.id} title={item.id}
+          {visible.map(item => <button type="button" key={item.id}
             aria-label={[item.name || item.id, item.name && item.name.toLowerCase() !== item.id.toLowerCase() && item.id,
               item.id === agent.inherited && "默认"].filter(Boolean).join(" ")}
             aria-pressed={item.id === model && customID === undefined} onClick={() => pickModel(item)}>

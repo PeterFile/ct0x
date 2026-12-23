@@ -10,7 +10,7 @@ export function ProfileSummary({ profile, providers, showId }: { profile: AgentP
   const provider = showId && name && name.toLowerCase() !== profile.provider_id.toLowerCase()
     ? name + " (" + profile.provider_id + ")" : name || profile.provider_id;
   const label = [provider, model, strength].join(" · ");
-  return <span className="profile-summary" title={label}>
+  return <span className="profile-summary">
     <ProviderIcon identity={`agent:${profile.provider_id}`} fallback="terminal" />
     <span>{label}</span>
   </span>;

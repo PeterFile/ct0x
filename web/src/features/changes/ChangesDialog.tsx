@@ -70,7 +70,7 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
         <div>
           <h2>本次变更 <span id={countId}>{counts}</span></h2>
           <div className="change-context" ref={context}>
-            <p>执行者 <strong title={run.member_id}>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at} title={run.created_at}>
+            <p>执行者 <strong>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
               {date.getUTCFullYear() > 1 ? formatDateTime(run.created_at) : "执行时间未知"}</time> · {scope}</p>
             <p ref={origin}>{source}{run.worktree_state === "released" && " · 工作树已释放"}</p>
             {run.continuation && <p>这里显示本轮差异。续办时可能已修改或删除本轮内容。</p>}

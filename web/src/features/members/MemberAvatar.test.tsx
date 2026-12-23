@@ -71,7 +71,7 @@ it("资料卡可用方向键选中头像，编辑时保留单选和 Tab 导航�
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const menu = screen.getByRole("menu", { name: "小林" });
   const avatar = within(menu).getByRole("menuitem", { name: "更换头像" });
-  expect(avatar).toHaveAttribute("data-tip", "更换头像");
+  expect(avatar).toHaveAttribute("data-tip", "换头像");
   expect(avatar).toHaveAttribute("aria-haspopup", "dialog");
   fireEvent.keyDown(menu, { key: "ArrowUp" });
   fireEvent.keyDown(menu, { key: "ArrowUp" });

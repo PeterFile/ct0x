@@ -222,7 +222,7 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
   }, [open]);
 
   return <>
-    <button type="button" ref={source} className="live-step" aria-haspopup="dialog" title={"查看" + title}
+    <button type="button" ref={source} className="live-step" aria-haspopup="dialog"
       aria-label={[title, action?.name, action?.detail, label, warning].filter(Boolean).join(" · ")}
       disabled={!fresh} onClick={() => setOpen(true)}>
       <span role="status" className="live-status" data-state={current?.state}>
@@ -291,7 +291,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
         other.attempt_id?.slice(-4) === assignment.slice(-4));
       const scope = assignment ? "任务 " + (assignment.length > 6 && !ambiguous ? "…" + assignment.slice(-4) : assignment) : "聊天";
       const identity = <MemberName id={run.member_id}>{parallel ?
-        <><span>{member}</span><span className="live-scope" data-tip={target} data-full={ambiguous}>{scope}</span></> : member}</MemberName>;
+        <><span>{member}</span><span className="live-scope" data-full={ambiguous}>{scope}</span></> : member}</MemberName>;
       const stopping = stops.get(run.turn_id);
       const stopLabel = stopping === "pending" ? "正在请求停止…" : "停止运行";
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
@@ -300,7 +300,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
         {identity}
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
-          <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} aria-description={target}
+          <button type="button" aria-label={stopLabel} aria-description={target}
             aria-busy={stopping === "pending"} disabled={stopping === "pending" || !fresh}
             onClick={() => void stop(run)}>
             <Icon name="stop" size={15} /><span className="live-action-full">{stopLabel}</span>
@@ -308,7 +308,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
           </button>
           {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
             <button type="button" className="live-steer" aria-label={`补充到${target}的当前回复`}
-              data-tip={`将下方草稿补充到${target}的当前回复`} disabled={!steerEnabled || stopping === "pending"}
+              disabled={!steerEnabled || stopping === "pending"}
               onClick={() => onSteer(run)}>
               <span className="live-action-full">补充到{target}的当前回复</span>
               <span className="live-action-short">补充本轮</span>
@@ -346,7 +346,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>
           {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
-          <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
+          <time dateTime={new Date(first.at).toISOString()}>{formatShortTime(new Date(first.at).toISOString())}</time>
           {text && generating && <small className="live-generating">生成中</small>}
           {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
         </header>

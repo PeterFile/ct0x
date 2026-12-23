@@ -183,7 +183,7 @@ export function AppShell({
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
-        <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="工作区设置" onClick={() => onNavigate("providers")}>
+        <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="设置" onClick={() => onNavigate("providers")}>
           <Icon name="settings" size={16} />
         </button>
         <QuotaShortcut open={() => onNavigate("accounts")} />

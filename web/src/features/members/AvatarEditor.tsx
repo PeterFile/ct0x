@@ -8,7 +8,7 @@ export function AvatarOptions({ draft, automatic, disabled, onChange }: {
   return <>
     <fieldset disabled={disabled} data-tint={tint.id}>
       <legend>造型</legend>
-      <div>{shapes.map(item => <label key={item.id} data-tip={item.name}>
+      <div>{shapes.map(item => <label key={item.id}>
         <input type="radio" name="shape" autoFocus={automatic ? item === shapes[0] : shape === item} aria-label={item.name}
           checked={!automatic && shape === item} onChange={() => onChange({ shape: item, tint })} />
         <Portrait appearance={{ shape: item, tint }} size={32} />
@@ -16,7 +16,7 @@ export function AvatarOptions({ draft, automatic, disabled, onChange }: {
     </fieldset>
     {shape.id !== "pumpkin" && <fieldset className="avatar-tints" disabled={disabled}>
       <legend>颜色</legend>
-      <div>{tints.map(item => <label key={item.id} data-tip={item.name}>
+      <div>{tints.map(item => <label key={item.id}>
         <input type="radio" name="tint" aria-label={item.name}
           checked={!automatic && tint === item} onChange={() => onChange({ shape, tint: item })} />
         <span data-tint={item.id} style={{ backgroundColor: item.color }} />

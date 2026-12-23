@@ -374,7 +374,7 @@ export function timestamp(iso?: string | null, empty = "未检测"): ReactNode |
   if (Number.isFinite(parsed) && new Date(parsed).getUTCFullYear() <= 1) {
     return <span className="muted">{empty}</span>;
   }
-  return <time dateTime={iso} title={iso}>{formatDateTime(iso, empty)}</time>;
+  return <time dateTime={iso}>{formatDateTime(iso, empty)}</time>;
 }
 
 export function TechnicalFacts({ rows, label = "查看技术标识", description }: { rows: FactRows; label?: string; description?: string }) {
@@ -423,7 +423,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       }}>
       {(toolbar !== false || createLabel) && <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip={createLabel} disabled={createDisabled} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
         </button> : <button ref={create} type="button" className="primary" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
