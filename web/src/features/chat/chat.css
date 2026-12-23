@@ -209,7 +209,7 @@
   font-weight: var(--weight-medium);
 }
 .message[data-grouped="true"] { margin-top: 0; padding-block: 3px; }
-.message:hover, .message:focus-within, .message[data-menu-open="true"] { background: var(--color-message-hover); }
+.message:not([data-outgoing="true"]):is(:hover, :focus-within, [data-menu-open="true"]) { background: var(--color-message-hover); }
 .message[data-replying=true] { background: var(--color-message-hover); }
 .message[data-located=true] {
   background: var(--color-brand-soft);
