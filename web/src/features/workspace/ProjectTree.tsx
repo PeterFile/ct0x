@@ -255,7 +255,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
             openMenu(event.currentTarget, rect.left + 16, rect.bottom);
           }}
           onClick={() => onChannel(channel.project_id, channel.id)}>
-          <Icon name={archived ? "archive" : "hash"} size={14} /><span>{channel.name}</span>
+          {archived && <Icon name="archive" size={13} />}<span>{channel.name}</span>
           {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
           {unread > 0 && <small className="inbox-unread">未读 {unread}</small>}
           {count > 0 && <small className="notification-count">待答 {count}</small>}
@@ -286,7 +286,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
             if (active) setFolded(value => !value);
             else { setFolded(false); onProject(project.id); }
           }}>
-          {!expanded && <Icon name="down" size={11} className="tree-chevron" />}
+          {!expanded && <Icon name="down" size={10} className="tree-chevron" />}
         </button>
         <button type="button" className="tree-project-button" aria-label={project.name}
           data-unread={!!unread || undefined}
