@@ -56,9 +56,12 @@ it.each(["  ", " 校对来源 "])("停止全任务要明确确认，保留原因
 it("归档保留目标和异常提示，不展示停止全任务入口", async () => {
   const request = vi.fn(async (url: string) => url === path ? initial :
     url === path + "/attempts" ? { items: [{ id: "a", state: "unknown" }] } : { items: [] });
-  render(<OperationsPanel section="tasks" scope={scope} members={[]} focusedTask={initial.id} revision={1}
+  const { container } = render(<OperationsPanel section="tasks" scope={scope} members={[]} focusedTask={initial.id} revision={1}
     request={request as ApiRequest} readOnly />);
-  fireEvent.click(await screen.findByRole("button", { name: "有执行待核对 · 查看执行记录" }));
+  const trigger = await screen.findByRole("button", { name: "有执行待核对 · 查看执行记录" });
+  expect(container.querySelector(".task-attempt-warning")).toBeNull();
+  expect(trigger.closest(".task-timeline-card")).toBeTruthy();
+  fireEvent.click(trigger);
   expect(screen.getByText("有执行待核对").closest("details")).toHaveAttribute("open");
   expect(screen.queryByText("停止任务")).toBeNull();
   expect(screen.getByText("保留每行")).toBeVisible();
