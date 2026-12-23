@@ -157,15 +157,26 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.queryByText("待开始")).toBeNull();
 
   const search = list.getByRole("searchbox", { name: "筛选任务" });
+  const reads = request.mock.calls.length;
+  expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
   fireEvent.change(search, { target: { value: "林青" } });
   expect(list.getByText("修复导出排序")).toBeVisible();
   expect(list.queryByText("待你处理")).toBeNull();
-  fireEvent.change(search, { target: { value: "无匹配" } });
-  expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
-  expect(search).toHaveValue("无匹配");
-  fireEvent.click(list.getByRole("button", { name: "查看全部" }));
+  fireEvent.click(list.getByRole("button", { name: "清空筛选" }));
   expect(search).toHaveFocus();
   expect(search).toHaveValue("");
+  expect(list.getByText("待你处理")).toBeVisible();
+  fireEvent.change(search, { target: { value: "无匹配" } });
+  expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
+  expect(list.getByRole("status")).toHaveTextContent("本页任务与待办无匹配");
+  expect(search).toHaveValue("无匹配");
+  expect(list.queryByRole("button", { name: "查看全部" })).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "清空筛选" }));
+  expect(search).toHaveFocus();
+  expect(search).toHaveValue("");
+  expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
+  expect(list.queryByText("本页任务与待办无匹配")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(reads);
   expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "旧版 CSV" } });
