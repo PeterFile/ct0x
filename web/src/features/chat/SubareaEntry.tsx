@@ -89,9 +89,15 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
       onClick={() => context.onOpen(task.id)}>
       <span className="subarea-name">{children}</span>
       <span className="subarea-meta">
-        {sender && <Avatar id={sender} kind={speakerKind(sender)} size={16} />}
-        <span>{preview && sender ? <><b>{speakerName(sender, names)}</b>{!matching && <>：{excerpt || "附件"}</>}</> : "暂无消息"}</span>
-        <time dateTime={at}>{!preview && "创建于 "}{elapsed(new Date(at))}</time>
+        <span className="subarea-preview">
+          {sender && <span className="subarea-sender-avatar" aria-hidden="true">
+            <Avatar id={sender} kind={speakerKind(sender)} size={18} />
+          </span>}
+          <span className="subarea-excerpt">
+            {preview && sender ? <><b>{speakerName(sender, names)}</b>{!matching && <>：{excerpt || "附件"}</>}</> : "暂无消息"}
+          </span>
+          <time dateTime={at}>{!preview && "创建于 "}{elapsed(new Date(at))}</time>
+        </span>
         {visible.length > 0 && <span className="subarea-avatar-stack" role="group" aria-label={speakersLabel}>
           {visible.map(speaker => (
             <span key={speaker.id} className="subarea-avatar-stack-item" aria-hidden="true">
