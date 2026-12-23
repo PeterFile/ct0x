@@ -35,7 +35,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const summary = [draft.description?.trim() && "已填说明", draft.kind === "coding" && "编码", missing && unavailable].filter(Boolean).join(" · ");
 
   useLayoutEffect(() => {
-    const panel = form.current?.closest<HTMLElement>("#channel-context");
+    const panel = form.current?.closest<HTMLElement>(".task-panel > .ops, #channel-context");
     if (!panel) return;
     const saved = drafts.items.get(path);
     const cursor = saved?.cursor;
