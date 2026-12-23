@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Avatar, MemberName, MessageRail } from "../../Avatar";
+import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
@@ -340,9 +340,8 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     const failed = tools.filter(tool => tool.state === "failed").length;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
-      {text && <MessageRail id={run.member_id} />}
-      {text && (run.closed ? <Avatar id={run.member_id} size={36} /> :
-        <ActiveAvatar member={record} id={run.member_id} name={member} size={36} bodyTurn={progressKey(run)} />)}
+      {text && (run.closed ? <Avatar id={run.member_id} size={40} /> :
+        <ActiveAvatar member={record} id={run.member_id} name={member} size={40} bodyTurn={progressKey(run)} />)}
       <div>
         <header>
           <MemberName id={run.member_id}>{member}</MemberName>
