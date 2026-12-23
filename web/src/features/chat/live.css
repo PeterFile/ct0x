@@ -1,6 +1,6 @@
 .live-run {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
+  grid-template-columns: 48px minmax(0, 1fr);
   column-gap: var(--speaker-gap);
   row-gap: 4px;
   margin-top: 8px;
@@ -56,55 +56,50 @@
 .live-actions button + button { gap: 0; }
 .live-run:is(:hover, :focus-within) { background: var(--color-message-hover); }
 .live-run > .avatar-art {
-  margin-top: 2px;
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
-  padding: 2px;
-  border: var(--border-rule);
-  border-radius: 12px;
-  background: var(--color-surface);
+  margin-top: 0;
+  width: 48px;
+  height: 48px;
 }
 .live-run > :is(.avatar-art, .active-avatar, .member-avatar-menu) {
   grid-area: 1 / 1;
   align-self: start;
 }
 .live-run .active-avatar {
-  width: 44px;
-  height: 44px;
-  box-sizing: border-box;
+  width: 48px;
+  height: 48px;
   min-height: 0;
-  padding: 2px;
-  border: var(--border-rule);
-  border-radius: 12px;
-  background: var(--color-surface);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
   display: grid;
   place-items: center;
   place-content: center;
   line-height: 0;
-  transition:
-    background-color var(--motion-fast) var(--motion-ease),
-    border-color var(--motion-fast) var(--motion-ease);
+  transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .live-run .member-avatar-menu .active-avatar:not(:disabled) { cursor: pointer; }
 .live-run .active-avatar:hover:not(:disabled),
 .live-run .member-avatar-menu .active-avatar:enabled:active,
 .live-run .member-avatar-menu .active-avatar[aria-expanded="true"] {
-  background: var(--color-raised);
-  border-color: var(--color-rule-strong);
+  background: transparent;
+  border-color: transparent;
 }
 .live-run .active-avatar:focus-visible {
   background: var(--color-selected-strong);
-  border-color: var(--color-focus);
 }
 .live-run > div:not(.member-avatar-menu) { grid-area: 1 / 2; }
 .live-run:has(> .member-avatar-menu .active-avatar:hover:not(:disabled)) header time { color: var(--color-secondary); }
 .live-run header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
   flex-wrap: wrap;
   row-gap: 2px;
+  min-height: 24px;
+}
+.live-run:not([data-compact="true"]) header {
+  margin-bottom: 6px;
 }
 .live-progress, .live-actions, .live-actions button, .live-status, .live-successes > summary {
   display: flex;
@@ -121,7 +116,8 @@
 }
 .live-run time, .live-run header .live-status { font-size: var(--text-meta); }
 .live-run time {
-  margin-inline-start: 2px;
+  margin-inline-start: auto;
+  flex: none;
   color: var(--color-muted);
   font-variant-numeric: tabular-nums;
   transition: color var(--motion-fast) var(--motion-ease);

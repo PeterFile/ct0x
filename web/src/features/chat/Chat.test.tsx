@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Member, Message, Task } from "../../api/types";
@@ -770,8 +772,8 @@ it("本人消息以无头像、无可见署名、无引导线的气泡展示并�
   expect(theirs).toHaveAttribute("data-outgoing", "false");
   expect(within(theirs).getByRole("button", { name: "成员头像 林青" })).toBeEnabled();
   expect(theirs.querySelector(".message-rail")).toBeNull();
-  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("width", "40");
-  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("height", "40");
+  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("width", "48");
+  expect(theirs.querySelector(".member-avatar .avatar-art")).toHaveAttribute("height", "48");
   expect(theirs.querySelector("header")).toHaveTextContent("林青");
 
   for (const [row, item, isGrouped] of [
@@ -823,8 +825,8 @@ it("带内联问题卡或决断回执的用户消息不渲染为气泡，且不�
     expect(row).toHaveAttribute("data-outgoing", "false");
     expect(row).toHaveAttribute("data-grouped", "false");
     const avatar = row.querySelector(".avatar-art");
-    expect(avatar).toHaveAttribute("width", "40");
-    expect(avatar).toHaveAttribute("height", "40");
+    expect(avatar).toHaveAttribute("width", "48");
+    expect(avatar).toHaveAttribute("height", "48");
     expect(row.querySelector(".message-rail")).toBeNull();
     expect(row.querySelector("header")).toHaveTextContent("你");
   }
@@ -2113,7 +2115,7 @@ it("有消息时不显示占位欢迎横幅，系统通知无色块徽章，普�
   expect(rows[2].querySelector("header strong")).not.toHaveAttribute("style");
 });
 
-it("聊天消息不渲染垂直引导线，头像按 40px 渲染并保留悬停动效与右对齐本人气泡", async () => {
+it("聊天消息不渲染垂直引导线，头像按 48px 无框顶对齐渲染，时间位于右上角与悬停操作共用槽位", async () => {
   const notice: Message = { ...scope, id: "n1", sender_id: member.id, source_kind: "platform", sequence: 1, content: "林青 已加入频道" };
   const head: Message = { ...message, id: "m1", sequence: 2, content: "第一段说明" };
   const grouped: Message = { ...message, id: "m2", sequence: 3, content: "紧接补充" };
@@ -2132,21 +2134,47 @@ it("聊天消息不渲染垂直引导线，头像按 40px 渲染并保留悬停�
   expect(rows[1]).toHaveAttribute("data-grouped", "false");
   const avatarButton = within(rows[1]).getByRole("button", { name: "成员头像 林青" });
   const memberArt = avatarButton.querySelector(".avatar-art")!;
-  expect(memberArt).toHaveAttribute("width", "40");
-  expect(memberArt).toHaveAttribute("height", "40");
+  expect(memberArt).toHaveAttribute("width", "48");
+  expect(memberArt).toHaveAttribute("height", "48");
   expect(memberArt).not.toHaveAttribute("data-mood");
   fireEvent.pointerEnter(avatarButton, { pointerType: "mouse", clientX: 20, clientY: 20 });
   expect(memberArt).toHaveAttribute("data-mood", "idle");
   fireEvent.pointerLeave(avatarButton, { pointerType: "mouse" });
   expect(memberArt).not.toHaveAttribute("data-mood");
 
+  const header = rows[1].querySelector(".message-body > header")!;
+  expect(header.children).toHaveLength(2);
+  expect(header.children[0]).toHaveClass("message-heading");
+  expect(header.children[0]).toHaveTextContent("林青");
+  expect(header.children[1].tagName).toBe("TIME");
+
   expect(rows[2]).toHaveAttribute("data-grouped", "true");
   expect(rows[2].querySelector(".avatar-art, .member-avatar")).toBeNull();
 
   const systemArt = rows[3].querySelector(":scope > .avatar-art");
-  expect(systemArt).toHaveAttribute("width", "40");
-  expect(systemArt).toHaveAttribute("height", "40");
+  expect(systemArt).toHaveAttribute("width", "48");
+  expect(systemArt).toHaveAttribute("height", "48");
 
   expect(rows[4]).toHaveAttribute("data-outgoing", "true");
   expect(rows[4].querySelector(".avatar-art, .member-avatar")).toBeNull();
+
+  const css = readFileSync(resolve(import.meta.dirname, "chat.css"), "utf8");
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+    expect(match, `missing rule ${selector}`).not.toBeNull();
+    return match![1];
+  };
+
+  expect(rule(".message")).toContain("grid-template-columns: 48px minmax(0, 1fr);");
+  expect(rule(".message > .avatar-art, .message > .member-avatar-menu")).toContain("margin-top: 0;");
+  expect(rule(".message .member-avatar")).toContain("padding: 0;");
+  expect(rule(".message .member-avatar")).toContain("border: 0;");
+  expect(rule(".message .member-avatar")).toContain("background: transparent;");
+  expect(rule(".message > .avatar-art")).not.toContain("border:");
+  expect(rule(".message-body > header")).toContain("margin-bottom: 6px;");
+  expect(rule(".message-body > header > time")).toContain("margin-inline-start: auto;");
+  expect(rule(".message-body > header > time")).toContain("opacity var(--motion-fast) var(--motion-ease)");
+  expect(rule(".message-actions")).toContain("transition: opacity var(--motion-fast) var(--motion-ease);");
+  expect(css).toContain("> .message-body > header > time {\n    opacity: 0;\n    pointer-events: none;\n  }");
 });
