@@ -295,28 +295,52 @@ export function Tasks({ context, write }: ViewProps) {
 function useActivityScroll(timelineCount: number, question: string | undefined, taskId: string) {
   const body = useRef<HTMLDivElement>(null);
   const anchored = useRef<string | null>(null);
+  const stickToBottom = useRef(true);
+  const lastLayout = useRef({ clientHeight: 0, scrollHeight: 0 });
   const [behind, setBehind] = useState(false);
+
+  function editing(panel: HTMLDivElement) {
+    return panel.contains(document.activeElement)
+      && !!document.activeElement?.matches("input, textarea, select, button, summary");
+  }
+
+  function anchorBottom(panel: HTMLDivElement) {
+    panel.scrollTop = panel.scrollHeight;
+    lastLayout.current = { clientHeight: panel.clientHeight, scrollHeight: panel.scrollHeight };
+    setBehind(false);
+  }
+
   function showLatest() {
     const panel = body.current;
     if (!panel) return;
-    panel.scrollTop = panel.scrollHeight;
-    setBehind(false);
+    stickToBottom.current = true;
+    anchorBottom(panel);
   }
+
   function onScroll() {
     const panel = body.current;
     if (question || timelineCount === 0 || !panel) {
       setBehind(false);
       return;
     }
+    const resized = panel.clientHeight !== lastLayout.current.clientHeight
+      || panel.scrollHeight !== lastLayout.current.scrollHeight;
+    if (stickToBottom.current && resized && !editing(panel)) {
+      anchorBottom(panel);
+      return;
+    }
+    lastLayout.current = { clientHeight: panel.clientHeight, scrollHeight: panel.scrollHeight };
     const distanceToBottom = panel.scrollHeight - panel.scrollTop - panel.clientHeight;
+    stickToBottom.current = distanceToBottom <= 48;
     setBehind(distanceToBottom > 48);
   }
+
   useLayoutEffect(() => {
     const panel = body.current;
     if (!panel) return;
-    const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select, button, summary");
     if (question) {
-      if (!editing()) {
+      stickToBottom.current = false;
+      if (!editing(panel)) {
         panel.scrollTop = 0;
         setBehind(false);
       }
@@ -328,12 +352,19 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
     }
     if (anchored.current !== taskId) {
       anchored.current = taskId;
-      if (!editing()) {
-        panel.scrollTop = panel.scrollHeight;
-        setBehind(false);
-      }
+      stickToBottom.current = true;
+      if (!editing(panel)) anchorBottom(panel);
+    } else if (stickToBottom.current && !editing(panel)) {
+      anchorBottom(panel);
     }
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(() => {
+      if (stickToBottom.current && !editing(panel)) anchorBottom(panel);
+    });
+    resize.observe(panel);
+    return () => resize.disconnect();
   }, [question, taskId, timelineCount]);
+
   return { body, showLatest, onScroll, behind };
 }
 

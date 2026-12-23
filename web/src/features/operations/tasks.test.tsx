@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import type { Decision, Member } from "../../api/types";
@@ -469,6 +469,106 @@ it("待核对任务按正序展示时间轴卡片并直达核对或记录，向�
     fireEvent.click(within(rows[1]).getByRole("button", { name: "查看失败详情" }));
     expect(work.onRun).toHaveBeenCalledWith(members[0], "r2", "timeline");
   } finally {
+    scrollHeightSpy.mockRestore();
+    clientHeightSpy.mockRestore();
+  }
+});
+
+it("详情容器在异步底栏挂载收缩后保持锚定底部，用户主动上滚后不被容器尺寸变化抢回底部", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const members: Member[] = [
+    { ...scope, id: "m1", name: "游戏开发", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-20T00:00:00Z" },
+  ];
+  const task = {
+    ...scope,
+    id: "t-shrink",
+    title: "冲浪小游戏验收",
+    status: "blocked",
+    assignee_member_id: "m1",
+    created_at: "2026-12-22T08:00:00Z",
+    revision: 1,
+    activity: [
+      { kind: "unknown", actor: "m1", run: "r1", at: "2026-12-22T09:00:00Z" },
+      { kind: "failed", actor: "m1", run: "r2", at: "2026-12-22T09:10:00Z", body: "渲染断言失败" },
+    ],
+  };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks/t-shrink")) return task;
+    return { items: [] };
+  });
+  const onTaskVisible = vi.fn();
+  const observed: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = [];
+  class MockResizeObserver {
+    callback: ResizeObserverCallback;
+    targets = new Set<Element>();
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+      observed.push(this);
+    }
+    observe(target: Element) {
+      this.targets.add(target);
+    }
+    unobserve(target: Element) {
+      this.targets.delete(target);
+    }
+    disconnect() {
+      this.targets.clear();
+    }
+  }
+
+  let currentClientHeight = 698;
+  const scrollHeightSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(936);
+  const clientHeightSpy = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => currentClientHeight);
+  vi.stubGlobal("ResizeObserver", MockResizeObserver);
+
+  try {
+    const { container } = render(
+      <OperationsPanel section="tasks" focusedTask="t-shrink" revision={0} scope={scope} members={members}
+        request={request as ApiRequest} onTaskVisible={onTaskVisible} />,
+    );
+    await screen.findByRole("region", { name: "任务活动" });
+    expect(onTaskVisible).toHaveBeenCalledWith("t-shrink");
+
+    const taskBody = container.querySelector(".task-body") as HTMLDivElement;
+    expect(taskBody.scrollTop).toBe(936);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+
+    taskBody.scrollTop = 238;
+    currentClientHeight = 627;
+    fireEvent.scroll(taskBody);
+    expect(taskBody.scrollTop).toBe(936);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+
+    taskBody.scrollTop = 309;
+    currentClientHeight = 580;
+    const bodyObservers = observed.filter(entry => entry.targets.has(taskBody));
+    expect(bodyObservers.length).toBeGreaterThan(0);
+    act(() => {
+      for (const observer of bodyObservers) {
+        observer.callback([] as ResizeObserverEntry[], observer as unknown as ResizeObserver);
+      }
+    });
+    expect(taskBody.scrollTop).toBe(936);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+
+    taskBody.scrollTop = 100;
+    fireEvent.scroll(taskBody);
+    const latestBtn = screen.getByRole("button", { name: "最新活动" });
+    expect(latestBtn).toBeVisible();
+
+    act(() => {
+      for (const observer of bodyObservers) {
+        observer.callback([] as ResizeObserverEntry[], observer as unknown as ResizeObserver);
+      }
+    });
+    expect(taskBody.scrollTop).toBe(100);
+    expect(screen.getByRole("button", { name: "最新活动" })).toBeVisible();
+
+    fireEvent.click(latestBtn);
+    expect(taskBody.scrollTop).toBe(936);
+    expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
     scrollHeightSpy.mockRestore();
     clientHeightSpy.mockRestore();
   }
