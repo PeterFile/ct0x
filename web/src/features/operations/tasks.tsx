@@ -299,52 +299,32 @@ export function Tasks({ context, write }: ViewProps) {
   />}</>;
 }
 
-function useActivityScroll(last: string | undefined, question: string | undefined, tools: boolean) {
+function useActivityScroll(hasActivity: boolean, question: string | undefined, tools: boolean) {
   const body = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLOListElement>(null);
-  const following = useRef(true);
   const [behind, setBehind] = useState(false);
-  const positioned = useRef<number | undefined>(undefined);
   function showLatest() {
     const panel = body.current;
-    const event = list.current?.lastElementChild;
-    if (!panel || !event) return;
-    following.current = true;
+    if (!panel) return;
+    panel.scrollTop = 0;
     setBehind(false);
-    panel.scrollTop += event.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom;
-    positioned.current = panel.scrollTop;
   }
   function onScroll() {
-    if (tools || question || !body.current || !list.current || positioned.current === body.current.scrollTop) return;
-    positioned.current = undefined;
-    const distance = list.current.getBoundingClientRect().bottom - body.current.getBoundingClientRect().bottom;
-    setBehind(distance > 24);
-    following.current = distance <= 24;
+    if (tools || question || !hasActivity || !body.current) {
+      setBehind(false);
+      return;
+    }
+    setBehind(body.current.scrollTop > 24);
   }
   useLayoutEffect(() => {
     const panel = body.current;
-    if (!panel) return;
+    if (!panel || tools) return;
     const editing = () => panel.contains(document.activeElement) && document.activeElement?.matches("input, textarea, select, button, summary");
-    if (tools) return;
-    if (question) {
-      if (!editing()) {
-        following.current = true;
-        panel.scrollTop = 0;
-        positioned.current = panel.scrollTop;
-      }
-      return;
+    if (question && !editing()) {
+      panel.scrollTop = 0;
+      setBehind(false);
     }
-    const follow = () => {
-      if (following.current && !editing()) showLatest();
-    };
-    follow();
-    if (typeof ResizeObserver === "undefined") return;
-    const resize = new ResizeObserver(follow);
-    resize.observe(panel);
-    for (const child of panel.children) resize.observe(child);
-    return () => resize.disconnect();
-  }, [last, question, tools]);
-  return { body, list, showLatest, onScroll, behind };
+  }, [question, tools]);
+  return { body, showLatest, onScroll, behind };
 }
 
 function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[]; refreshing: boolean }) {
@@ -374,8 +354,7 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
     records.error ? "执行记录读取失败" : undefined;
   const [tools, setTools] = useState(context.returnInput?.task === task.id);
   const question = [...decisions.values()].find(item => item.status === "open");
-  const last = activity.rows.at(-1);
-  const { body, list, showLatest, onScroll, behind } = useActivityScroll(last && last.at + last.kind, question?.id, tools);
+  const { body, showLatest, onScroll, behind } = useActivityScroll(activity.rows.length > 0, question?.id, tools);
   const savedTop = useRef(0);
   function toggleTools() {
     if (body.current) {
@@ -384,14 +363,22 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
     }
     setTools(!tools);
   }
+  function openAttempts() {
+    if (!tools) {
+      if (body.current) {
+        savedTop.current = body.current.scrollTop;
+        body.current.scrollTop = 0;
+      }
+      setTools(true);
+    } else if (body.current) {
+      body.current.scrollTop = 0;
+    }
+    if (attempts.current) attempts.current.open = true;
+    requestAnimationFrame(() => attempts.current?.querySelector("summary")?.focus());
+  }
   return <>
     <TaskOverview task={task} activity={activity} context={context} tools={tools} toggleTools={toggleTools}
       showLatest={behind && !tools && !question ? showLatest : undefined} />
-    {warning && !tools && <button type="button" className="button-link task-attempt-warning" onClick={() => {
-      toggleTools();
-      if (attempts.current) attempts.current.open = true;
-      requestAnimationFrame(() => attempts.current?.querySelector("summary")?.focus());
-    }}>{warning} · 查看执行记录</button>}
     <div className="task-body" ref={body} onScroll={onScroll}>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
       {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
@@ -425,7 +412,8 @@ function TaskDetailsView(props: TaskProps & { drafts: TaskDrafts; tasks: Task[];
           {!done && !context.readOnly && <StopTask {...props} />}
         </div>
       </section>
-      <TaskTimeline list={list} activity={activity} context={context} task={task} />
+      <TaskTimeline activity={activity} context={context} task={task}
+        attemptWarning={warning} onOpenAttempts={openAttempts} toolsOpen={tools} />
     </div>
   </>;
 }

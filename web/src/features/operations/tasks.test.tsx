@@ -413,3 +413,53 @@ it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后�
   expect(screen.getByText(/待分派/)).toBeVisible();
   expect(reads).toBe(2);
 });
+
+it("待核对任务移除顶部冲突横幅并内联展示核对卡片，滚动到底下后点击最新活动回到顶部", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const members: Member[] = [
+    { ...scope, id: "m1", name: "游戏开发", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-20T00:00:00Z" },
+  ];
+  const task = {
+    ...scope,
+    id: "t-blocked",
+    title: "核心渲染循环验证",
+    description: "验证帧率稳定在 60fps",
+    status: "blocked",
+    assignee_member_id: "m1",
+    created_at: "2026-12-22T08:00:00Z",
+    revision: 1,
+    activity: [
+      { kind: "unknown", actor: "m1", run: "r1", at: "2026-12-22T09:00:00Z" },
+      { kind: "failed", actor: "m1", run: "r2", at: "2026-12-22T09:10:00Z", body: "渲染断言失败" },
+    ],
+  };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/tasks/t-blocked")) return task;
+    if (path.endsWith("/tasks/t-blocked/attempts")) return { items: [{ id: "a1", state: "unknown" }] };
+    return { items: [] };
+  });
+  const { container } = render(
+    <OperationsPanel section="tasks" focusedTask="t-blocked" revision={0} scope={scope} members={members} request={request as ApiRequest} />,
+  );
+  const timeline = await screen.findByRole("region", { name: "任务活动" });
+  expect(container.querySelector(".task-attempt-warning")).toBeNull();
+  expect(timeline.querySelector(".task-timeline-notice")).toBeNull();
+  const rows = within(timeline).getAllByRole("listitem");
+  expect(rows[0]).toHaveAttribute("data-kind", "failed");
+  expect(rows[1]).toHaveAttribute("data-kind", "unknown");
+  expect(rows[1].querySelector(".task-timeline-card")).toBeTruthy();
+
+  const taskBody = container.querySelector(".task-body") as HTMLDivElement;
+  expect(taskBody.scrollTop).toBe(0);
+  expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+
+  taskBody.scrollTop = 120;
+  fireEvent.scroll(taskBody);
+  const latestBtn = screen.getByRole("button", { name: "最新活动" });
+  fireEvent.click(latestBtn);
+  expect(taskBody.scrollTop).toBe(0);
+  expect(screen.queryByRole("button", { name: "最新活动" })).toBeNull();
+
+  fireEvent.click(within(rows[1]).getByRole("button", { name: "查看执行记录" }));
+  expect(screen.getByText("有执行待核对").closest("details")).toHaveAttribute("open");
+});
