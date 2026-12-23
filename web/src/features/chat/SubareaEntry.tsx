@@ -12,10 +12,15 @@ import { plainMessageExcerpt } from "./MessageContent";
 import { recipientNames } from "./mentions";
 import type { SubareaContext } from "./Subareas";
 
-export function owner(task: Task, context: SubareaContext) {
+function assignment(task: Task, context: SubareaContext) {
   const member = context.members.find(item => item.id === task.assignee_member_id);
-  if (!member) return task.assignee_member_id ? "负责人不可用" : "待分派";
-  return (member.name || "未命名成员") + (member.status === "active" ? "" : "（不可用）");
+  if (!member) return { name: "", state: task.assignee_member_id ? "负责人不可用" : "待分派" };
+  return { name: member.name || "未命名成员", state: member.status === "active" ? "" : "（不可用）" };
+}
+
+export function owner(task: Task, context: SubareaContext) {
+  const { name, state } = assignment(task, context);
+  return name + state;
 }
 
 export function activityAt(task: Task) {
@@ -126,9 +131,12 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
   const waiting = count - editable.length;
   const action = count ? count + " 项待答" : "已答回执";
   const unread = context.unread.get(streamKey(context.path, task.id))?.unread;
+  const { name, state } = assignment(task, context);
   const title = <>
     <strong>{task.title}</strong>
-    {!preview && <span className="subarea-owner">{owner(task, context)}</span>}
+    {!preview && <span className="subarea-owner" data-state-label={!!state || undefined}>
+      {name && <span>{name}</span>}{state}
+    </span>}
     <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
     {context.readOnly && <span className="subarea-readonly">只读</span>}
     {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>未读 {unread}</span>}
@@ -145,9 +153,9 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       {title}
     </Activity> : <div className="subarea-row">
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
-        onClick={() => context.onOpen(task.id)} data-tip={task.title}>{title}</button>
+        onClick={() => context.onOpen(task.id)} data-tip={task.title + " · " + (name ? "负责人 " + name : "") + state}>{title}</button>
       {context.onDetails && <button type="button" className="subarea-details"
-        aria-label="查看任务详情" data-tip={task.title + " · 查看任务详情"} onClick={() => context.onDetails?.(task.id)}>
+        aria-label="查看任务详情" aria-description={task.title} data-tip={task.title + " · 查看任务详情"} onClick={() => context.onDetails?.(task.id)}>
         <Icon name="panelRight" size={16} />
       </button>}
       {toggle}
