@@ -29,7 +29,7 @@ async page => {
     await detail.locator(".task-byline").filter({ hasText: "进行中" }).waitFor();
     const first = detail.getByRole("article").filter({ has: other.getByText("检查共享权限", { exact: true }) });
     await first.getByText("执行失败", { exact: true }).waitFor();
-    if (await other.getByRole("region", { name: "消息时间线" }).getByText("运行失败", { exact: true }).count()) {
+    if (await other.getByRole("region", { name: "消息时间线" }).getByText(/^(运行失败|执行失败)$/).count()) {
       throw Error("委派失败被误显示为聊天失败");
     }
     await other.screenshot({ path: name + ".png" });

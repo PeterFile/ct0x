@@ -26,6 +26,24 @@ async page => {
   await page.getByText("说明、类型和负责人", { exact: true }).click();
   const owner = page.getByRole("combobox", { name: "负责成员", exact: true });
   await owner.selectOption({ label: "小周" });
+  await page.setViewportSize({ width: 1440, height: 405 });
+  const panel = page.locator(".task-panel > .ops");
+  await title.focus();
+  await title.evaluate(el => el.setSelectionRange(1, 3));
+  await title.press("Tab");
+  await panel.hover();
+  await page.mouse.wheel(0, 165);
+  await page.waitForFunction(() => document.querySelector(".task-panel > .ops").scrollTop > 40);
+  const position = await panel.evaluate(el => el.scrollTop);
+  await button("频道管理").focus();
+  if (await panel.evaluate(el => el.scrollTop) !== position) throw Error("固定标题栏获取焦点时改变了表单滚动");
+  await page.keyboard.press("Enter");
+  await button("任务").click();
+  await title.waitFor();
+  if (await panel.evaluate(el => el.scrollTop) !== position || !await title.evaluate(el => el.selectionStart === 1 && el.selectionEnd === 3)) {
+    throw Error("切回任务未恢复表单滚动和选区");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await button("返回任务列表").click();
   await button("新建任务").click();
   if (await title.inputValue() !== " 核对周报 " || await owner.locator("option:checked").innerText() !== "小周") throw Error("重开后未恢复负责人和目标");

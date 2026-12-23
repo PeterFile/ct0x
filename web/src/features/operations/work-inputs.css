@@ -23,6 +23,7 @@
   margin-inline-start: auto;
 }
 
+.work-inputs .input-links:empty { display: none; }
 .work-inputs .input-links:has(details[open]) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -36,6 +37,11 @@
   min-height: 26px;
   width: fit-content;
   font-size: var(--text-compact);
+}
+
+@media (pointer: coarse) {
+  .ops[data-section="tasks"] .work-inputs .technical-facts > summary,
+  .work-inputs .input-links .button-link { min-height: 44px; }
 }
 
 .work-inputs .input-constraint,
