@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Member, Message, Task } from "../../api/types";
@@ -788,6 +790,10 @@ it("本人消息以无头像、无可见署名、无引导线的气泡展示并�
     expect(within(row).getByRole("button", { name: /^发送于 / })).toBeInTheDocument();
     expect(within(row).getByText(item.content).closest(".chat-markdown")?.parentElement).toHaveClass("message-body");
   }
+
+  const css = readFileSync(resolve(import.meta.dirname, "chat.css"), "utf8");
+  expect(css).toContain('.message:not([data-outgoing="true"]):is(:hover, :focus-within, [data-menu-open="true"]) { background: var(--color-message-hover); }');
+  expect(css).not.toMatch(/^\.message:hover,\s*\.message:focus-within/m);
 });
 
 it("带内联问题卡或决断回执的用户消息不渲染为气泡，且不与相邻本人气泡归组", async () => {
