@@ -88,14 +88,15 @@ export function scopedQuery(path: string, scope?: Scope) {
   return query(path, { project_id: scope?.project_id, channel_id: scope?.channel_id });
 }
 
-export function useRead<T>(context: PanelContext, path?: string, fresh = false) {
+export function useRead<T>(context: PanelContext, path?: string, policy: boolean | "onOpen" = false) {
+  const fresh = policy === true;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; revision: number; attempt: number; data: T }>();
   const [error, setError] = useState<{ path: string; revision: number; attempt: number; text: string; status?: number }>();
   const { request, revision } = context;
   useEffect(() => {
     if (!path) {
-      if (fresh) {
+      if (policy) {
         setResult(undefined);
         setError(undefined);
       }
@@ -115,7 +116,7 @@ export function useRead<T>(context: PanelContext, path?: string, fresh = false) 
       },
     );
     return () => controller.abort();
-  }, [path, request, revision, fresh, attempt]);
+  }, [path, request, revision, policy, attempt]);
   const failed = error?.path === path && (!fresh || error?.revision === revision) ? error : undefined;
   const settled = failed ?? result;
   const loading = !!path && !(settled?.path === path && settled.revision === revision && settled.attempt === attempt);

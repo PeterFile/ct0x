@@ -17,6 +17,37 @@ function Moment({ label, at }: { label: string; at: string }) {
   return <div><dt>{label}</dt><dd><LogTime value={at} /></dd></div>;
 }
 
+const pendingReasons = new Map([
+  ["执行回执落盘失败，等待对账", "执行回执保存失败，结果待核对。"],
+  ["进程回执与原执行不符，等待核对", "进程回执与原执行不符，等待核对。"],
+  ["未核实本轮输入接收回执，等待对账", "未确认本轮输入已接收，等待对账。"],
+  ["执行终态未确认，等待对账", "执行结果尚未确认，等待对账。"],
+  ["普通会话未取得匹配的内核停止回执，需对账", "普通会话未取得匹配的内核停止回执，需对账。"],
+  ["执行端未取得内核停止回执，保留写入锁等待对账", "原生执行端未取得内核停止回执，写入锁仍保留，等待对账。"],
+  ["工作树卷写入能力或执行端终态未确认，保留写入锁等待对账", "工作树写入能力或执行端终态尚未确认，写入锁仍保留，等待对账。"],
+  ["服务重启，等待执行对账", "服务重启，执行结果待核对。"],
+  ["原执行方式已停用，无法确认进程退出", "原执行方式已停用，无法确认原进程已退出。"],
+]);
+
+function reasonText(run: AgentRun, reason: string) {
+  if (reason === "执行未完成，查看运行状态或对账") return "执行未完成，请查看运行状态或对账。";
+  if (run.state === "unknown") return pendingReasons.get(reason) ?? reason;
+  if (run.state === "aborted_after_crash" && !run.reconciliation && reason === "已取消，提供方未启动") {
+    return "提供方未启动，已取消。";
+  }
+  return reason;
+}
+
+function RunReasons({ run }: { run: AgentRun }) {
+  const receipt = run.receipt?.reason?.trim() ? run.receipt.reason : undefined;
+  const reason = run.reason?.trim() && (!receipt || (run.state !== "succeeded" && receipt !== run.reason)) ? run.reason : undefined;
+  if (!reason && !receipt) return null;
+  return <dl className="run-reason">
+    {reason && <div><dt>运行说明</dt><dd>{reasonText(run, reason)}</dd></div>}
+    {receipt && <div><dt>回执说明</dt><dd>{reason ? receipt : reasonText(run, receipt)}</dd></div>}
+  </dl>;
+}
+
 export function RunSummary({ run, memberLabel, children, previous }: {
   run: AgentRun; memberLabel?: string; children?: ReactNode; previous?: boolean;
 }) {
@@ -24,7 +55,6 @@ export function RunSummary({ run, memberLabel, children, previous }: {
   const different = receipt?.state && receipt.state !== run.state;
   const observation = receipt?.provider;
   const connection = observation?.connection;
-  const reason = receipt?.reason?.trim() ? receipt.reason : run.reason;
   return <div className="run-summary">
     <div className="run-heading">
       <h3><Avatar id={run.member_id} size={24} /><span>{memberLabel || run.member_name || "成员不可见"}</span></h3>
@@ -40,7 +70,7 @@ export function RunSummary({ run, memberLabel, children, previous }: {
       {receipt.finished_at && <Moment label="终态回执时间" at={receipt.finished_at} />}
       {different && <div><dt className="sr-only">核对结果</dt><dd>与本轮状态不一致</dd></div>}
     </dl>}
-    {reason && <dl className="run-reason"><div><dt>{receipt?.reason?.trim() ? "回执说明" : "运行说明"}</dt><dd>{reason}</dd></div></dl>}
+    <RunReasons run={run} />
     <dl>
       <div><dt>信任边界</dt><dd>{trustLabels[run.trust] || "未确认"}</dd></div>
       <div><dt>工作位置</dt><dd>{run.workspace_access?.trim() ? run.workspace_access : "未确认"}</dd></div>

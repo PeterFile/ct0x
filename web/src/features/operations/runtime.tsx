@@ -358,7 +358,7 @@ export function Runs({ context, write }: ViewProps) {
     filterControl.current?.focus({ preventScroll: true });
   }, [filter]);
   const runs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, member_id: filter?.member }));
-  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined);
+  const detail = useRead<AgentRun>(context, selected ? runsPath + "/" + id(selected.id) : undefined, "onOpen");
   const wrongPage = runs.data?.items.some(item => !item.id || !item.member_id || (filter && item.member_id !== filter.member) ||
     (context.scope?.project_id && item.project_id !== context.scope.project_id) ||
     (context.scope?.channel_id && item.channel_id !== context.scope.channel_id));
