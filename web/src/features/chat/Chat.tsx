@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, Task } from "../../api/types";
+import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, RunChanges, Task } from "../../api/types";
 import { Avatar, MemberName, MessageRail } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -59,27 +59,62 @@ function avatarKind(source: Message["source_kind"]) {
   return source === "local_user_chat" || source === "local_user_policy" ? "user" : "system";
 }
 
-function groupMessages(items: Message[], unread?: string) {
+type RowMetaContext = {
+  readOnly: boolean;
+  subareaId?: string;
+  hasExperience: boolean;
+  experienceShares?: ReadonlyMap<string, ExperienceShare>;
+  answersByMessage?: ReadonlyMap<string, Decision>;
+  decisionsByMessage?: ReadonlyMap<string, Decision>;
+  hasAnswer: boolean;
+  constraints: ReturnType<typeof useConstraintNotices>;
+  tasksById?: ReadonlyMap<string, Task>;
+  changesByMessage: ReadonlyMap<string, RunChanges[]>;
+};
+
+function resolveRowMeta(message: Message, ctx: RowMetaContext) {
+  const share = !ctx.readOnly && !ctx.subareaId && ctx.hasExperience
+    ? verifiedShare(message, ctx.experienceShares?.get(message.id))
+    : undefined;
+  const files = ctx.changesByMessage.get(message.id);
+  const answered = ctx.answersByMessage?.get(message.id);
+  const decision = answered ?? ctx.decisionsByMessage?.get(message.id);
+  const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
+  const hasQuestionCard = Boolean(!ctx.readOnly && decision && cardKind && ctx.hasAnswer);
+  const linkedTask = message.task_id ? ctx.tasksById?.get(message.task_id) : undefined;
+  const notice = !decision ? messageNotice(message, linkedTask) : undefined;
+  const constraint = !decision ? ctx.constraints.get(message.id) : undefined;
+  const receipt = !decision && !notice && !constraint && !share ? writeReceipt(message, files) : undefined;
+  const outgoing = avatarKind(message.source_kind) === "user" && !hasQuestionCard && !constraint &&
+    !share && !(notice?.area && linkedTask) && !receipt;
+  return { share, files, decision, hasQuestionCard, linkedTask, notice, constraint, receipt, outgoing };
+}
+
+function groupMessages(items: Message[], unread: string | undefined, ctx: RowMetaContext) {
   const messages = new Map(items.map(message => [message.id, message]));
   let day = "";
   let previousTime = 0;
+  let previousOutgoing = false;
   return items.map((message, index) => {
     const previous = items[index - 1];
     const date = new Date(message.created_at);
     const nextDay = dayFormat.format(date);
     const divider = nextDay !== day ? nextDay : "";
+    const meta = resolveRowMeta(message, ctx);
     const grouped = !divider && unread !== message.id && !message.reply_to_message_id &&
       (message.source_kind === "member" || message.source_kind === "local_user_chat") &&
       previous?.sender_id === message.sender_id && previous.source_kind === message.source_kind &&
+      previousOutgoing === meta.outgoing &&
       date.getTime() >= previousTime && date.getTime() - previousTime < 7 * 60_000;
     day = nextDay;
     previousTime = date.getTime();
+    previousOutgoing = meta.outgoing;
     const quoted = message.reply_to_message_id ? messages.get(message.reply_to_message_id) : undefined;
     const sameSource = message.subarea_id && message.subarea_id === message.task_id &&
       message.source_kind === "local_user_chat" && message.quoted_source_kind === "local_user_chat" &&
       message.quote_excerpt && message.quote_excerpt === message.content && !quoted;
     return {
-      message, divider, grouped, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
+      message, divider, grouped, ...meta, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
       excerpt: sameSource ? "查看来源消息" : (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || "查看原消息",
       quoted,
     };
@@ -258,7 +293,15 @@ export function Chat({
   const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
     subareaId ? tasksById?.get(subareaId) : undefined);
   const control = useRunStops(path, replies.controls);
-  const rows = useMemo(() => groupMessages(replies.items, timeline.unread), [replies.items, timeline.unread]);
+  const hasExperience = Boolean(onOpenExperience);
+  const hasAnswer = Boolean(onAnswer);
+  const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
+    readOnly, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
+    hasAnswer, constraints, tasksById, changesByMessage: changed.byMessage,
+  }), [
+    replies.items, timeline.unread, readOnly, subareaId, hasExperience, experienceShares,
+    answersByMessage, decisionsByMessage, hasAnswer, constraints, tasksById, changed.byMessage,
+  ]);
   const seen = timeline.reading && inbox && rows.some(row => row.message.id === inbox.through_message_id);
   useEffect(() => {
     if (seen && inbox) onRead?.(inbox);
@@ -664,7 +707,7 @@ export function Chat({
           <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
-          {({ message, divider, grouped: consecutive, time, stamp, quoted, excerpt }, interrupted) => {
+          {({ message, divider, grouped: consecutive, share, files, decision, hasQuestionCard, linkedTask, notice, constraint, receipt, outgoing, time, stamp, quoted, excerpt }, interrupted) => {
             const entry = message.subarea_entry && message.task_id && renderSubarea?.(message.task_id);
             const gap = feed.gaps.get(message.sequence);
             const separators = <>
@@ -682,18 +725,13 @@ export function Chat({
               <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}
                 aria-current={timeline.located === message.id ? "location" : undefined}>{entry}</div>
             </Fragment>;
-            const share = !readOnly && !subareaId && onOpenExperience && verifiedShare(message, experienceShares?.get(message.id));
             const grouped = !share && consecutive && !gap && !interrupted;
             const steps = replies.attached.get(message.id) ?? message.reply_steps;
-            const files = changed.byMessage.get(message.id);
             const sender = message.source_kind === "member" ? memberById.get(message.sender_id) : undefined;
-            const answered = answersByMessage?.get(message.id);
-            const decision = answered ?? decisionsByMessage?.get(message.id);
-            const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
             const waiting = steps && replies.waitingFor(message, steps);
             const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
-            const questionCard = !readOnly && decision && cardKind && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
+            const questionCard = hasQuestionCard && decision && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
               <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
@@ -708,14 +746,10 @@ export function Chat({
             };
             const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
               ? () => setSync({ path, message }) : undefined;
-            const linkedTask = message.task_id && tasksById?.get(message.task_id);
-            const notice = !decision && messageNotice(message, linkedTask || undefined);
-            const constraint = !decision && constraints.get(message.id);
             const taskId = message.task_id && latestTaskMessages.get(message.task_id) === message.id ? message.task_id : undefined;
-            const references = <MessageReferences message={message} latest={taskId} task={linkedTask || undefined}
+            const references = <MessageReferences message={message} latest={taskId} task={linkedTask}
               subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
             const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
-            const receipt = !decision && !notice && !constraint && !share && writeReceipt(message, files);
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
               recipients={message.recipient_member_ids} names={names}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
@@ -789,15 +823,15 @@ export function Chat({
               {separators}
               <article className="message" data-message={message.id} data-located={timeline.located === message.id}
                 aria-current={timeline.located === message.id ? "location" : undefined}
-                data-grouped={grouped} data-replying={draft.quote?.id === message.id}
+                data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                <MessageRail id={message.sender_id} kind={avatarKind(message.source_kind)} />
-                {grouped ? timestamp : sender ? <MemberAvatar member={sender} size={36} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
+                {!outgoing && <MessageRail id={message.sender_id} kind={avatarKind(message.source_kind)} />}
+                {grouped || outgoing ? timestamp : sender ? <MemberAvatar member={sender} size={36} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
-                  {grouped ? <span className="sr-only">{label(message)}</span> : <header>
+                  {grouped || outgoing ? <span className="sr-only">{label(message)}</span> : <header>
                     {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
                       {sender.name && (sender.role?.length ?? 0) > 36 ?
                         <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :
