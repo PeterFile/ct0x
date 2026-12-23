@@ -281,12 +281,12 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     const toggle = !active ? "切换并展开项目" : expanded ? channelId ? "折叠其他频道" : "折叠频道" : "展开频道";
     return <div key={project.id} className="tree-project" data-active={active || undefined}>
       <div className="tree-project-row" data-active={active || undefined}>
-        <button type="button" className="icon-button tree-project-toggle" aria-label={`${toggle} ${project.name}`}
+        <button type="button" className="tree-project-toggle" aria-label={`${toggle} ${project.name}`}
           aria-expanded={expanded} onClick={() => {
             if (active) setFolded(value => !value);
             else { setFolded(false); onProject(project.id); }
           }}>
-          <Icon name="down" size={14} className="tree-chevron" />
+          {!expanded && <Icon name="down" size={11} className="tree-chevron" />}
         </button>
         <button type="button" className="tree-project-button" aria-label={project.name}
           data-unread={!!unread || undefined}

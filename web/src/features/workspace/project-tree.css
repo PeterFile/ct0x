@@ -72,17 +72,25 @@
   border-radius: var(--radius-sm);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.tree-project-row:hover {
-  background: var(--color-hover);
+.tree-project-row:hover:not(:has(.tree-project-actions :hover)) {
+  background: var(--color-message-hover);
 }
 .tree-project-toggle {
-  width: 22px;
+  width: 16px;
   height: 28px;
+  min-height: 0;
   margin-inline-start: 2px;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--color-muted);
+  flex: none;
 }
-.tree-project-toggle .tree-chevron {
-  transition: transform var(--motion-duration) var(--motion-ease);
+.tree-project-toggle[aria-expanded="false"]:hover:not(:disabled) {
+  color: var(--color-heading);
 }
 .tree-project-toggle[aria-expanded="false"] .tree-chevron {
   transform: rotate(-90deg);
@@ -95,7 +103,7 @@
   flex: 1;
   min-width: 0;
   min-height: 28px;
-  padding: 0 6px 0 2px;
+  padding: 0 6px 0 0;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -105,7 +113,6 @@
   text-align: left;
 }
 .tree-project-button:hover:not(:disabled) {
-  background: transparent;
   color: var(--color-heading);
 }
 .tree-project-row[data-active="true"] .tree-project-button {
@@ -135,6 +142,11 @@
 .tree-project-actions .icon-button {
   width: 24px;
   height: 24px;
+  border-radius: var(--radius-pill);
+}
+.tree-project-actions .icon-button:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-heading);
 }
 .tree-project-children {
   padding: 2px 0 4px 14px;
@@ -162,7 +174,9 @@
   align-items: center;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.tree-scope-row:is(:hover, [data-menu-open="true"]) { background-color: var(--color-hover); }
+.tree-scope-row:not([data-selected=true]):is(:hover:not(:has(.channel-settings:hover)), [data-menu-open="true"]) {
+  background-color: var(--color-message-hover);
+}
 .tree-archive summary, .archived-projects summary {
   min-height: 26px;
   font-size: var(--text-meta);
@@ -199,7 +213,11 @@
   text-align: left;
   font-size: var(--text-compact);
   font-weight: var(--weight-semibold);
-  background: var(--color-hover);
+  color: var(--color-heading);
+  background: var(--color-selected);
+}
+.tree-subarea:hover:not(:disabled) {
+  background: var(--color-selected-strong);
 }
 .tree-subarea::before {
   content: "";
@@ -250,10 +268,15 @@
   width: 24px;
   height: 24px;
   margin-inline-end: 4px;
+  border-radius: var(--radius-pill);
   transition:
     opacity var(--motion-fast) var(--motion-ease),
     background-color var(--motion-fast) var(--motion-ease),
     color var(--motion-fast) var(--motion-ease);
+}
+.tree-scope-row .channel-settings:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-heading);
 }
 .tree-archive { margin-top: 8px; }
 .archived-projects { margin-top: 12px; padding-top: 8px; border-top: var(--border-rule); }

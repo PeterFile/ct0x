@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Channel, Project } from "../../api/types";
@@ -395,4 +397,63 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   await vi.waitFor(() => expect(onDelete).toHaveBeenCalledWith({ project_id: "p1", channel_id: "c1" }));
   expect(send.mock.calls).toHaveLength(2);
   expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
+});
+
+it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬停与选中子区样式", () => {
+  render(<ProjectTree
+    projects={projects}
+    channels={channels}
+    projectId="p1"
+    channelId="c1"
+    currentSubarea={{ title: "需求讨论", onSelect: vi.fn() }}
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={vi.fn()}
+    onDeleted={vi.fn()}
+  />);
+
+  const expandedToggle = screen.getByRole("button", { name: "折叠其他频道 核心平台" });
+  expect(expandedToggle).toHaveAttribute("aria-expanded", "true");
+  expect(expandedToggle).not.toHaveClass("icon-button");
+  expect(expandedToggle.querySelector("svg")).toBeNull();
+
+  const collapsedToggle = screen.getByRole("button", { name: "切换并展开项目 计费中心" });
+  expect(collapsedToggle).toHaveAttribute("aria-expanded", "false");
+  expect(collapsedToggle).not.toHaveClass("icon-button");
+  expect(collapsedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
+
+  fireEvent.click(expandedToggle);
+  const foldedToggle = screen.getByRole("button", { name: "展开频道 核心平台" });
+  expect(foldedToggle).toHaveAttribute("aria-expanded", "false");
+  expect(foldedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
+
+  fireEvent.click(foldedToggle);
+  const reopenedToggle = screen.getByRole("button", { name: "折叠其他频道 核心平台" });
+  expect(reopenedToggle).toHaveAttribute("aria-expanded", "true");
+  expect(reopenedToggle.querySelector("svg")).toBeNull();
+
+  const subarea = screen.getByRole("button", { name: "子区 需求讨论" });
+  expect(subarea).toHaveClass("tree-subarea");
+  expect(subarea).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "架构评审" }).closest(".tree-scope-row")).toHaveAttribute("data-selected", "false");
+
+  const css = readFileSync(resolve(import.meta.dirname, "project-tree.css"), "utf8");
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+    expect(match, `missing rule ${selector}`).not.toBeNull();
+    return match![1];
+  };
+
+  expect(rule(".tree-project-toggle")).toContain("background: transparent;");
+  expect(css).not.toMatch(/^\.tree-project-toggle\[aria-expanded="?true"?\]/m);
+  expect(rule(".tree-project-row:hover:not(:has(.tree-project-actions :hover))")).toContain("background: var(--color-message-hover);");
+  expect(rule('.tree-scope-row:not([data-selected=true]):is(:hover:not(:has(.channel-settings:hover)), [data-menu-open="true"])')).toContain("background-color: var(--color-message-hover);");
+  expect(rule(".tree-subarea")).toContain("background: var(--color-selected);");
+  expect(rule(".tree-subarea")).toContain("color: var(--color-heading);");
+  expect(rule(".tree-subarea:hover:not(:disabled)")).toContain("background: var(--color-selected-strong);");
+  expect(rule(".tree-project-actions .icon-button")).toContain("border-radius: var(--radius-pill);");
+  expect(rule(".tree-project-actions .icon-button:hover:not(:disabled)")).toContain("background: var(--color-hover);");
+  expect(rule(".tree-scope-row .channel-settings")).toContain("border-radius: var(--radius-pill);");
+  expect(rule(".tree-scope-row .channel-settings:hover:not(:disabled)")).toContain("background: var(--color-hover);");
 });
