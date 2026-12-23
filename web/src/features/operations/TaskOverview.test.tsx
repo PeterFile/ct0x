@@ -1,0 +1,186 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Member, TaskDetails, TaskStatus } from "../../api/types";
+import { TaskOverview, TaskRequirements } from "./TaskOverview";
+import { taskActivity } from "./TaskTimeline";
+
+const scope = { project_id: "p", channel_id: "c" };
+const baseTask: TaskDetails = {
+  ...scope,
+  id: "t1",
+  title: "排查构建失败",
+  status: "running",
+  assignee_member_id: "m1",
+  created_at: "2026-12-20T09:15:00Z",
+  revision: 1,
+  impacts: [],
+  startable: false,
+};
+const members: Member[] = [
+  { ...scope, id: "m1", name: "林青", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" },
+];
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("TaskOverview", () => {
+  it.each<{
+    status: TaskStatus;
+    pause_state?: "requested" | "paused";
+    state: string;
+    tone: string;
+    label: string;
+  }>([
+    { status: "blocked", state: "blocked", tone: "danger", label: "已受阻" },
+    { status: "failed", state: "failed", tone: "danger", label: "执行失败" },
+    { status: "completed", state: "completed", tone: "success", label: "已完成" },
+    { status: "partial", state: "partial", tone: "warning", label: "部分完成" },
+    { status: "awaiting_review", state: "awaiting_review", tone: "warning", label: "部分完成 · 待审阅" },
+    { status: "waiting_answer", state: "waiting_answer", tone: "warning", label: "等待你" },
+    { status: "running", pause_state: "requested", state: "pause_requested", tone: "warning", label: "已请求暂停" },
+    { status: "running", pause_state: "paused", state: "paused", tone: "warning", label: "已暂停" },
+    { status: "running", state: "running", tone: "brand", label: "进行中" },
+    { status: "queued", state: "queued", tone: "brand", label: "待开始" },
+    { status: "stopped", state: "stopped", tone: "neutral", label: "已停止" },
+  ])("状态 $state 渲染为 tone=$tone 的胶囊徽章，与负责人和创建时间区分", ({ status, pause_state, state, tone, label }) => {
+    const task: TaskDetails = { ...baseTask, status, pause_state };
+    const activity = taskActivity(task);
+    const { container } = render(
+      <TaskOverview
+        task={task}
+        activity={activity}
+        context={{ members, request: vi.fn(), revision: 1 }}
+        tools={false}
+        toggleTools={vi.fn()}
+      />,
+    );
+
+    const byline = container.querySelector(".task-byline")!;
+    expect(byline).toBeTruthy();
+    const badge = byline.querySelector(".ui-badge")!;
+    expect(badge).toBeTruthy();
+    expect(byline.firstElementChild).toBe(badge);
+    expect(badge).toHaveAttribute("data-state", state);
+    expect(badge).toHaveAttribute("data-tone", tone);
+    expect(badge).toHaveTextContent(label);
+    expect(badge.querySelector("svg.status-mark")).toHaveAttribute("data-state", state);
+
+    const owner = byline.querySelector(".task-owner")!;
+    expect(owner).toBeTruthy();
+    expect(owner).toHaveTextContent(/负责人.*林青/);
+    expect(badge.contains(owner)).toBe(false);
+
+    const created = within(byline as HTMLElement).getByRole("button", { name: /^创建于 / });
+    expect(created).toHaveClass("task-created");
+    expect(badge.contains(created)).toBe(false);
+  });
+});
+
+describe("TaskRequirements", () => {
+  it("以独立纵向卡片渲染目标与约束，并保留去重和兜底逻辑", () => {
+    const { rerender } = render(
+      <TaskRequirements
+        task={{
+          ...baseTask,
+          description: "目标摘要：排查构建失败\n先复现 CI 环境下的编译错误并定位根因",
+          requirement: "不得修改公共协议字段",
+        }}
+      />,
+    );
+
+    const goalSection = screen.getByRole("region", { name: "目标" });
+    expect(goalSection.tagName).toBe("SECTION");
+    expect(goalSection).toHaveClass("task-requirements");
+    expect(goalSection.querySelector(".task-requirements-label")).toHaveTextContent("目标");
+    expect(goalSection.querySelector(".task-requirements-content .ops-prose")).toHaveTextContent(
+      "先复现 CI 环境下的编译错误并定位根因",
+    );
+    expect(goalSection).not.toHaveTextContent("目标摘要：");
+
+    const constraintSection = screen.getByRole("region", { name: "约束" });
+    expect(constraintSection.tagName).toBe("SECTION");
+    expect(constraintSection).toHaveClass("task-requirements");
+    expect(constraintSection.querySelector(".task-requirements-label")).toHaveTextContent("约束");
+    expect(constraintSection.querySelector(".task-requirements-content .ops-prose")).toHaveTextContent(
+      "不得修改公共协议字段",
+    );
+
+    rerender(
+      <TaskRequirements
+        task={{
+          ...baseTask,
+          description: "保证兼容旧配置并输出诊断报告",
+          requirement: "兼容旧配置",
+        }}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "目标" })).toBeVisible();
+    expect(screen.queryByRole("region", { name: "约束" })).toBeNull();
+
+    rerender(
+      <TaskRequirements
+        task={{
+          ...baseTask,
+          description: baseTask.title,
+          requirement: baseTask.title,
+        }}
+      />,
+    );
+    expect(screen.queryByRole("region", { name: "目标" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "约束" })).toBeNull();
+
+    rerender(
+      <TaskRequirements
+        task={{
+          ...baseTask,
+          description: "",
+          mandate: {
+            ...scope,
+            id: "md1",
+            task_id: baseTask.id,
+            task_revision: 1,
+            authority_generation: 1,
+            objective: "补齐发布前校验清单",
+            status: "active",
+            created_at: baseTask.created_at,
+          },
+        }}
+      />,
+    );
+    expect(screen.getByRole("region", { name: "目标" }).querySelector(".task-requirements-content")).toHaveTextContent(
+      "补齐发布前校验清单",
+    );
+  });
+
+  it("长目标被截断时支持展开与收起全文", () => {
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(220);
+
+    render(
+      <TaskRequirements
+        task={{
+          ...baseTask,
+          description: "这是一段较长的目标说明，用于在卡片内触发四行截断后的展开与收起交互。",
+        }}
+      />,
+    );
+
+    const goalSection = screen.getByRole("region", { name: "目标" });
+    const prose = goalSection.querySelector(".ops-prose")!;
+    expect(prose).toHaveAttribute("data-expanded", "false");
+
+    const toggle = within(goalSection).getByRole("button", { name: "展开目标全文" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(toggle);
+    expect(prose).toHaveAttribute("data-expanded", "true");
+    expect(toggle).toHaveTextContent("收起目标全文");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.click(toggle);
+    expect(prose).toHaveAttribute("data-expanded", "false");
+    expect(toggle).toHaveTextContent("展开目标全文");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+  });
+});

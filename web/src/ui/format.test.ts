@@ -25,13 +25,18 @@ describe("format", () => {
     expect(statusTone("queued")).toBe("brand");
     expect(statusTone("starting")).toBe("brand");
     expect(statusTone("paused")).toBe("warning");
+    expect(statusTone("pause_requested")).toBe("warning");
     expect(statusTone("waiting_answer")).toBe("warning");
+    expect(statusTone("partial")).toBe("warning");
+    expect(statusTone("awaiting_review")).toBe("warning");
     expect(statusTone("uncertain")).toBe("warning");
     expect(statusTone("cancel_requested")).toBe("warning");
     expect(statusTone("logged_out")).toBe("warning");
     expect(statusTone("limited")).toBe("warning");
     expect(statusTone("unchecked")).toBe("warning");
     expect(statusTone("truncated")).toBe("warning");
+    expect(statusTone("blocked")).toBe("danger");
+    expect(statusTone("failed")).toBe("danger");
     expect(statusTone("missing")).toBe("danger");
     expect(statusTone("aborted")).toBe("danger");
     expect(statusTone("incompatible")).toBe("danger");

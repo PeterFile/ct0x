@@ -47,15 +47,15 @@ function Title({ title }: { title: string }) {
 
 function Requirement({ label, text }: { label: string; text: string }) {
   const { ref, expanded, clipped, toggle } = useClampedText(text);
-  return <div className="task-requirements">
-    <span>{label}</span>
-    <div>
+  return <section className="task-requirements" aria-label={label}>
+    <span className="task-requirements-label">{label}</span>
+    <div className="task-requirements-content">
       <span ref={ref} className="ops-prose" data-expanded={expanded}>{text}</span>
       {clipped && <button type="button" className="button-link" aria-expanded={expanded} onClick={toggle}>
         {expanded ? "收起" : "展开"}{label}全文
       </button>}
     </div>
-  </div>;
+  </section>;
 }
 
 export function TaskRequirements({ task }: { task: TaskDetails }) {
