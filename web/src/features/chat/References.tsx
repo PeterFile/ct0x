@@ -18,6 +18,28 @@ function label(item: MessageReference) {
   return item.kind === "file" ? item.copy_name + " · " + item.path : "任务 · " + item.title;
 }
 
+type FileItem = Extract<MessageReference, { kind: "file" }>;
+
+function shortPath(item: FileItem, items: MessageReference[]) {
+  if (item.path.length <= 60) return;
+  const parts = item.path.split("/");
+  for (let count = 2; count < parts.length; count++) {
+    const tail = parts.slice(-count).join("/");
+    if (item.path.length - tail.length < 24) return;
+    if (!items.some(other => other.kind === "file" && other.copy_id === item.copy_id && other.path !== item.path &&
+      (other.path === tail || other.path.endsWith("/" + tail)))) return "…/" + tail;
+  }
+}
+
+function FileReference({ item, items }: { item: FileItem; items: MessageReference[] }) {
+  const tail = shortPath(item, items);
+  if (!tail) return <span className="reference-file">{item.copy_name} · <code>{item.path}</code></span>;
+  return <details className="reference-file">
+    <summary aria-label={label(item)}>{item.copy_name}<span> · <code>{tail}</code></span><Icon name="down" size={13} /></summary>
+    <code>{item.path}</code>
+  </details>;
+}
+
 export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
   items?: MessageReference[];
   onRemove?: (item: MessageReference) => void;
@@ -28,7 +50,7 @@ export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
   return <ul className="chat-references" aria-label="引用来源">{items.map(item => linked?.reference === item ?
     <li key={refKey(item)} className="reference-linked">{linked.action}</li> : <li key={refKey(item)} data-kind={item.kind}>
     <Icon size={15} name={item.kind === "file" ? "file" : "tasks"} />
-    {item.kind === "task" && onOpenTask ?
+    {item.kind === "file" ? <FileReference item={item} items={items} /> : onOpenTask ?
       <button type="button" onClick={() => onOpenTask(item.task_id)}>{label(item)}</button> :
       <span>{label(item)}</span>}
     {onRemove && <button type="button" className="icon-button" aria-label={"移除引用 " + label(item)} onClick={() => onRemove(item)}>
