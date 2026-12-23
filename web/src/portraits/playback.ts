@@ -10,13 +10,13 @@ export function createPlayback() {
   const members = new Map<string, Set<Candidate>>();
   let order = 2;
 
-  return (member: string, host: SVGSVGElement, setPlaying: Candidate["setPlaying"]) => {
+  return (member: string, host: SVGSVGElement, setPlaying: Candidate["setPlaying"], active = false) => {
     const group = members.get(member) ?? new Set<Candidate>();
     members.set(member, group);
     const region = host.closest<HTMLElement>(".member-work, .member-work-summary, .live-progress, .member-row, .live-run");
     const target = region ?? host.closest("button") ?? host;
     const priority = region?.matches(".member-work") ? Infinity : region?.matches(".live-progress") ? 2 : 1;
-    let pointed = 0;
+    let pointed = active || target.matches(":hover") ? ++order : 0;
     let focused = target.contains(document.activeElement) ? ++order : 0;
     const candidate = { visible: true, rank: () => Math.max(priority, pointed, focused), setPlaying };
     group.add(candidate);
@@ -69,11 +69,12 @@ export function createPlayback() {
 
 export const Playback = createContext<ReturnType<typeof createPlayback> | null>(null);
 
-export function usePlayback(host: RefObject<SVGSVGElement | null>, member?: string) {
+export function usePlayback(host: RefObject<SVGSVGElement | null>, member?: string, active = false) {
   const register = useContext(Playback);
   const [playing, setPlaying] = useState(false);
   useLayoutEffect(() => {
-    if (register && member && host.current) return register(member, host.current, setPlaying);
-  }, [register, host, member]);
+    if (register && member && host.current) return register(member, host.current, setPlaying, active);
+    setPlaying(false);
+  }, [register, host, member, active]);
   return !register || !member || playing;
 }

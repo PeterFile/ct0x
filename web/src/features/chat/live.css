@@ -56,6 +56,35 @@
 .live-actions button + button { gap: 0; }
 .live-run:is(:hover, :focus-within) { background: var(--color-message-hover); }
 .live-run > .avatar-art { margin-top: 2px; }
+.live-run > :is(.avatar-art, .active-avatar, .member-avatar-menu) {
+  grid-area: 1 / 1;
+  align-self: start;
+}
+.live-run > div:not(.member-avatar-menu) { grid-area: 1 / 2; }
+.live-run > .message-rail {
+  --speaker-tint: var(--color-spine);
+  grid-area: 1 / 1;
+  align-self: stretch;
+  position: relative;
+  pointer-events: none;
+}
+.live-run > .message-rail::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  top: 45px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--speaker-tint);
+  opacity: 0.45;
+  transition: opacity var(--motion-fast) var(--motion-ease);
+}
+.live-run > .message-rail[data-tinted="true"]::after { opacity: 0.36; }
+.live-run:is(:hover, :focus-within) > .message-rail::after { opacity: 0.65; }
+.live-run:has(> .member-avatar-menu .active-avatar:hover:not(:disabled)) > .message-rail::after { opacity: 0.85; }
+.live-run:has(> .member-avatar-menu .active-avatar:hover:not(:disabled)) header time { color: var(--color-secondary); }
 .live-run header {
   display: flex;
   align-items: baseline;
@@ -77,7 +106,12 @@
   .live-progress .live-review { min-height: 44px; }
 }
 .live-run time, .live-run header .live-status { font-size: var(--text-meta); }
-.live-run time { margin-inline-start: 2px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+.live-run time {
+  margin-inline-start: 2px;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  transition: color var(--motion-fast) var(--motion-ease);
+}
 .live-actions { flex-wrap: wrap; gap: 2px; }
 .live-actions button {
   color: var(--color-muted);

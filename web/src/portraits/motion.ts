@@ -13,7 +13,7 @@ declare module "@ronglecat/avatar-engine" {
 type Options = { shape: AvatarShape; color: string; state: string; size: number };
 const pointerEvents = ["pointerenter", "pointermove", "pointerleave", "pointercancel"] as const;
 
-export function animate(host: SVGSVGElement, id: string, seed: string, options: Options) {
+export function animate(host: SVGSVGElement, id: string, seed: string, options: Options, pointer?: { x: number; y: number } | null) {
   const driver = client.eo({ body: bodyFor(options.shape) });
   let transition: ReturnType<typeof shapeTransition> | undefined;
   const machine = client.go(driver, options.state, {
@@ -85,6 +85,13 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
   }
 
   for (const type of pointerEvents) host.addEventListener(type, trackHover);
+  if (pointer || host.matches(":hover")) {
+    hovered = true;
+    setFollowing(options.state === "idle");
+    if (pointer && options.state === "idle") {
+      driver.setGaze(client.fa(host.getBoundingClientRect(), pointer, 2));
+    }
+  }
   const observer = typeof IntersectionObserver === "undefined" ? null :
     new IntersectionObserver(entries => setVisible(entries.at(-1)?.isIntersecting ?? true));
   observer?.observe(host);

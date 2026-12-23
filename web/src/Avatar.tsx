@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useState, type CSSProperties, type ReactNode } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
-import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
+import { avatarKey, readAppearance, resolveAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
@@ -47,9 +47,19 @@ export function MemberName({ id, children, distinguish }: { id?: string; childre
   </strong>;
 }
 
-export function Avatar({ id, size = 40, kind = "member", mood }: { id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood }) {
+export function MessageRail({ id, kind = "member" }: { id: string; kind?: "member" | "user" | "system" }) {
   const identity = useIdentity(id);
-  if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} seed={id} />;
+  const tint = kind === "member" ? resolveAppearance(identity).tint : undefined;
+  const color = tint && tint.id !== "black" ? tint.color : undefined;
+  return <span className="message-rail" aria-hidden="true" data-tinted={color ? "true" : undefined}
+    style={color ? { "--speaker-tint": color } as CSSProperties : undefined} />;
+}
+
+export function Avatar({ id, size = 40, kind = "member", mood, pointer }: {
+  id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood; pointer?: { x: number; y: number } | null;
+}) {
+  const identity = useIdentity(id);
+  if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} seed={id} pointer={pointer} />;
   const color = kind === "user" ? "#6571ef" : "#596379";
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art">
     <circle cx="20" cy="20" r="20" fill={color} />
