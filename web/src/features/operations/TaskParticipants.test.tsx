@@ -1,0 +1,253 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import type { Member, TaskDetails, TaskEvent } from "../../api/types";
+import { MemberWork } from "../members/MemberWork";
+import { buildParticipants, TaskParticipants } from "./TaskParticipants";
+import { taskActivity } from "./TaskTimeline";
+
+const scope = { project_id: "p", channel_id: "c" };
+const baseTask: TaskDetails = {
+  ...scope,
+  id: "t1",
+  title: "核对共享权限",
+  status: "running",
+  assignee_member_id: "m1",
+  created_at: "2026-12-18T01:00:00Z",
+  revision: 1,
+  impacts: [],
+  startable: false,
+};
+
+const event = (kind: string, actor?: string, fields?: Partial<TaskEvent>): TaskEvent =>
+  ({ at: baseTask.created_at, kind, actor, ...fields });
+
+function makeMembers(count: number): Member[] {
+  return Array.from({ length: count }, (_, index) => ({
+    ...scope,
+    id: `m${index + 1}`,
+    name: `成员${index + 1}`,
+    status: "active",
+    join_kind: "manual",
+    created_at: baseTask.created_at,
+  }));
+}
+
+function makeWork() {
+  return {
+    revision: 1,
+    readOnly: false,
+    onHistory: vi.fn(),
+    onRun: vi.fn(),
+    onRuns: vi.fn(),
+    onQuestion: vi.fn(),
+    onMention: vi.fn(),
+    onTask: vi.fn(),
+  };
+}
+
+it("无参与成员时不渲染任何内容", () => {
+  const task: TaskDetails = { ...baseTask, assignee_member_id: undefined, activity: [] };
+  const activity = taskActivity(task);
+  const { container } = render(
+    <TaskParticipants task={task} activity={activity} context={{ members: [], request: vi.fn(), revision: 1 }} />,
+  );
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("将当前负责人排在首位并保留其余协作成员的活动顺序", () => {
+  const members = makeMembers(3);
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = {
+    members: new Map([
+      ["m2", "执行中"],
+      ["m3", "已回报"],
+      ["m1", "待核对"],
+    ]),
+    rows: [],
+    ownerRun: undefined,
+  };
+  const entries = buildParticipants(activity, context, baseTask);
+  expect(entries.map(entry => [entry.id, entry.role, entry.status, entry.mark])).toEqual([
+    ["m1", "负责人", "待核对", "awaiting_review"],
+    ["m2", "协作成员", "执行中", "running"],
+    ["m3", "协作成员", "已回报", "completed"],
+  ]);
+});
+
+it("2-4 名参与成员仅内联展示重叠头像且无文字或溢出角标，点击打开完整浮层", () => {
+  const members = makeMembers(3);
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = taskActivity({
+    ...baseTask,
+    activity: [
+      event("delegated", "m1", { target: "m2" }),
+      event("started", "m2"),
+      event("delegated", "m1", { target: "m3" }),
+      event("failed", "m3"),
+    ],
+  });
+
+  render(<TaskParticipants task={baseTask} activity={activity} context={context} />);
+
+  const group = screen.getByRole("group", { name: "参与成员" });
+  const trigger = within(group).getByRole("button", { name: "查看参与成员，共 3 人" });
+  expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger.querySelectorAll(".participant-stack-avatar")).toHaveLength(3);
+  expect(trigger.querySelector(".participant-stack-overflow")).toBeNull();
+  expect(group).not.toHaveTextContent(/成员1|成员2|成员3|负责人|协作成员|执行中|执行失败/);
+  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const popover = screen.getByRole("dialog", { name: "参与成员" });
+  expect(popover.parentElement).toBe(document.body);
+  expect(within(popover).getByText("参与成员")).toBeVisible();
+  expect(within(popover).getByText("3")).toBeVisible();
+
+  const ownerRow = within(popover).getByRole("button", { name: "负责人 成员1" });
+  expect(ownerRow).toHaveTextContent("成员1");
+  expect(ownerRow).toHaveTextContent("负责人");
+  expect(ownerRow.querySelector(".participant-popover-status")).toBeNull();
+
+  const runningRow = within(popover).getByRole("button", { name: "协作成员 成员2 · 执行中" });
+  expect(runningRow).toHaveTextContent("执行中");
+  expect(runningRow.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
+
+  const failedRow = within(popover).getByRole("button", { name: "协作成员 成员3 · 执行失败" });
+  expect(failedRow).toHaveTextContent("执行失败");
+  expect(failedRow.querySelector(".status-mark")).toHaveAttribute("data-state", "failed");
+});
+
+it("6 名参与成员仅显示 4 个叠放头像与 +2 溢出角标，浮层展示全部成员及不可见成员", () => {
+  const members = makeMembers(5);
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = taskActivity({
+    ...baseTask,
+    activity: [
+      event("started", "m1"),
+      event("delegated", "m1", { target: "gone" }),
+      event("delegated", "m1", { target: "m2" }),
+      event("delivered", "m2"),
+      event("delegated", "m1", { target: "m3" }),
+      event("blocked", "m3"),
+      event("delegated", "m1", { target: "m4" }),
+      event("unknown", "m4"),
+      event("delegated", "m1", { target: "m5" }),
+      event("aborted", "m5"),
+    ],
+  });
+
+  render(<TaskParticipants task={baseTask} activity={activity} context={context} />);
+
+  const trigger = screen.getByRole("button", { name: "查看参与成员，共 6 人" });
+  const avatars = trigger.querySelectorAll(".participant-stack-avatar");
+  expect(avatars).toHaveLength(4);
+  expect(avatars[1]).toHaveClass("participant-stack-avatar-missing");
+  expect(avatars[1].querySelector(".avatar-art")).toBeTruthy();
+  const overflow = trigger.querySelector(".participant-stack-overflow");
+  expect(overflow).toHaveTextContent("+2");
+
+  fireEvent.click(trigger);
+  const popover = screen.getByRole("dialog", { name: "参与成员" });
+  expect(within(popover).getByText("6")).toBeVisible();
+  expect(within(popover).getAllByRole("listitem")).toHaveLength(6);
+  expect(within(popover).getByRole("button", { name: "负责人 成员1 · 执行中" })).toBeVisible();
+  expect(within(popover).getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员2 · 已回报" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员3 · 受阻" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员4 · 待核对" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员5 · 已终止" })).toBeVisible();
+});
+
+it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员打开资料菜单不提前关闭浮层", () => {
+  const members = makeMembers(2);
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = taskActivity({
+    ...baseTask,
+    activity: [event("started", "m1"), event("delegated", "m1", { target: "m2" })],
+  });
+
+  render(
+    <MemberWork value={makeWork()}>
+      <div>
+        <button type="button">外部控件</button>
+        <TaskParticipants task={baseTask} activity={activity} context={context} />
+      </div>
+    </MemberWork>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
+  fireEvent.click(trigger);
+  const popover = screen.getByRole("dialog", { name: "参与成员" });
+
+  fireEvent.click(within(popover).getByRole("button", { name: "协作成员 成员2 · 待执行" }));
+  const memberMenu = screen.getByRole("menu", { name: "成员2" });
+  expect(memberMenu).toBeVisible();
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+
+  fireEvent.pointerDown(memberMenu);
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+
+  fireEvent.keyDown(memberMenu, { key: "Escape" });
+  expect(screen.queryByRole("menu", { name: "成员2" })).toBeNull();
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+
+  fireEvent.keyDown(popover, { key: "Escape", isComposing: true });
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+
+  fireEvent.keyDown(popover, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
+  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+  fireEvent.pointerDown(screen.getByRole("button", { name: "外部控件" }));
+  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+});
+
+it("浮层按触发按钮位置定位并限制在视口内，缩放、外部滚动和切换任务时同步更新", () => {
+  const members = makeMembers(2);
+  const context = { members, request: vi.fn(), revision: 1 };
+  const activity = taskActivity({
+    ...baseTask,
+    activity: [event("started", "m1"), event("delegated", "m1", { target: "m2" })],
+  });
+
+  const originalWidth = window.innerWidth;
+  const originalHeight = window.innerHeight;
+  Object.defineProperty(window, "innerWidth", { value: 400, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 300, configurable: true });
+
+  try {
+    const { rerender } = render(<TaskParticipants task={baseTask} activity={activity} context={context} />);
+    const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
+    let triggerRect = new DOMRect(300, 40, 80, 30);
+    vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => triggerRect);
+
+    fireEvent.click(trigger);
+    const popover = screen.getByRole("dialog", { name: "参与成员" });
+    vi.spyOn(popover, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 240, 120));
+
+    fireEvent(window, new Event("resize"));
+    expect(popover.style.left).toBe("152px");
+    expect(popover.style.top).toBe("76px");
+
+    triggerRect = new DOMRect(40, 220, 80, 30);
+    fireEvent.scroll(document);
+    expect(popover.style.left).toBe("40px");
+    expect(popover.style.top).toBe("94px");
+
+    rerender(<TaskParticipants task={{ ...baseTask, id: "t2" }} activity={activity} context={context} />);
+    expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+  } finally {
+    Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });
+  }
+});
