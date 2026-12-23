@@ -943,7 +943,7 @@ it("同名成员的同文消息不替代正在回答的人，核对失败时保�
   expect(fetch.mock.calls.slice(1).map(([url]) => url)).toEqual(Array(2).fill("/api/v1/me/agent-runs/actual"));
 });
 
-it.each([["aborted", "已停止"], ["failed", "运行失败"], ["unknown", "运行结果待核对"]])("断线错过 %s 终态时按原轮记录收回未发送片段", async (state, label) => {
+it.each([["aborted", "已停止"], ["failed", "执行失败"], ["unknown", "运行结果待核对"]])("断线错过 %s 终态时按原轮记录收回未发送片段", async (state, label) => {
   const frame = { ...scope, turn_id: "recover", member_id: member.id, sequence: 1, replace: true, state: "running", text: "尚未发出的片段" };
   const live = applyLiveActivity(new Map(), JSON.stringify(frame), "p1", "c1");
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/agent-runs/recover")
@@ -956,6 +956,7 @@ it.each([["aborted", "已停止"], ["failed", "运行失败"], ["unknown", "运�
   view.rerender(<Chat {...base} activity={new Map()} activityFresh />);
   await screen.findByText(label);
   expect(screen.queryByText(frame.text)).toBeNull();
+  if (state === "failed") expect(screen.getByText("请查看运行日志")).toBeVisible();
   expect(screen.queryByText("重新核对回复")).toBeNull();
   expect(screen.queryByRole("button", { name: "停止运行" })).toBeNull();
 });
