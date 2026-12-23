@@ -317,7 +317,9 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
 
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
   fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
-  fireEvent.click(pane.getByRole("button", { name: "查看成员 林青 · 前端" }));
+  const rosterMember = pane.getByRole("button", { name: "查看成员 林青 · 前端" });
+  expect(rosterMember).not.toHaveAttribute("title");
+  fireEvent.click(rosterMember);
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
   const menu = within(screen.getByRole("menu", { name: "林青 · 前端" }));
   expect(menu.queryByText("历史记录")).toBeNull();
@@ -326,7 +328,8 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(await pane.findByRole("radio", { name: /只看工作日/ })).toBeVisible();
 
   const history = within(screen.getByRole("region", { name: "消息时间线" }));
-  fireEvent.click(history.getByRole("button", { name: "查看成员 林青 · 前端" }));
+  expect(history.queryByRole("button", { name: "查看成员 林青 · 前端" })).toBeNull();
+  fireEvent.click(history.getByRole("button", { name: "成员头像 林青 · 前端" }));
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
   openMemberMore("成员工作记录");
   expect(await pane.findByRole("button", { name: /对照导出结果.*正在回复/ })).toBeVisible();

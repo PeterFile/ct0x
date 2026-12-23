@@ -13,7 +13,7 @@ import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 import { inlineDecisionKind, questionPreview, questionSummary } from "../inbox/inboxData";
-import { MemberAvatar, MemberNameTrigger } from "../members/MemberAvatar";
+import { MemberAvatar } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
@@ -86,24 +86,22 @@ function groupMessages(items: Message[], unread?: string) {
   });
 }
 
-function MemberNoticeText({ content, created, creator, onRecipient, recipientTarget }: {
-  content: string; created?: Member; creator?: Member; recipientTarget: string; onRecipient: (member: Member) => void;
+function MemberNoticeText({ content, created, creator }: {
+  content: string; created?: Member; creator?: Member;
 }) {
   const prefix = "创建了临时成员「";
   const parts: ReactNode[] = [];
   let cursor = 0;
-  const memberLink = (member: Member, text: string, key: string) =>
-    <MemberNameTrigger key={key} member={member} recipientTarget={recipientTarget} onRecipient={() => onRecipient(member)}>
-      <MemberName id={member.id}>{text}</MemberName>
-    </MemberNameTrigger>;
+  const memberName = (member: Member, text: string, key: string) =>
+    <MemberName key={key} id={member.id}>{text}</MemberName>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    新建的管理员「{created?.name === administrator[1] ? memberLink(created, created.name, "created") : administrator[1]}」已加入频道
+    新建的管理员「{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}」已加入频道
     {administrator[2] && <span className="member-unavailable">。Agent 尚未就绪，暂不能接话。请检查工作区设置。</span>}
   </>;
-  if (created?.name && content === created.name + " 已加入频道") return <>{memberLink(created, created.name, "created")}已加入频道</>;
+  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}已加入频道</>;
   if (creator?.name && content.startsWith(creator.name + prefix)) {
-    parts.push(memberLink(creator, creator.name, "creator"));
+    parts.push(memberName(creator, creator.name, "creator"));
     cursor = creator.name.length;
   }
   if (created?.name) {
@@ -111,7 +109,7 @@ function MemberNoticeText({ content, created, creator, onRecipient, recipientTar
     const markerIdx = content.indexOf(marker, cursor);
     if (markerIdx >= 0) {
       const nameStart = markerIdx + prefix.length;
-      parts.push(content.slice(cursor, nameStart), memberLink(created, created.name, "created"));
+      parts.push(content.slice(cursor, nameStart), memberName(created, created.name, "created"));
       cursor = nameStart + created.name.length;
     }
   }
@@ -780,7 +778,6 @@ export function Chat({
                       content={message.content}
                       created={memberById.get(message.sender_id)}
                       creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
-                      onRecipient={choose} recipientTarget={recipientTarget}
                     />{" "}
                     {timestamp}
                   </div>
@@ -800,12 +797,11 @@ export function Chat({
                   <Avatar id={message.sender_id} size={36} kind={avatarKind(message.source_kind)} />}
                 <div className="message-body">
                   {grouped ? <span className="sr-only">{label(message)}</span> : <header>
-                    {sender ? <MemberNameTrigger member={sender} recipientTarget={recipientTarget} onRecipient={() => choose(sender)}
-                      className={names.get(sender.id)?.shared ? "shared-sender" : undefined}>
-                      {sender.name && names.get(sender.id)?.shared && (sender.role?.length ?? 0) > 36 ?
+                    {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
+                      {sender.name && (sender.role?.length ?? 0) > 36 ?
                         <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :
                         <MemberName id={sender.id}>{label(message)}</MemberName>}
-                    </MemberNameTrigger> : <MemberName>{label(message)}</MemberName>}
+                    </span> : <MemberName id={sender?.id}>{label(message)}</MemberName>}
                     {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
                     {timestamp}
                   </header>}

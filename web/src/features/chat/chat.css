@@ -274,13 +274,18 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.message-body > header > strong {
+.message-body > header > strong,
+.message-body > header .shared-sender strong {
   font-size: var(--text-body);
   line-height: 22px;
   font-weight: var(--weight-semibold);
 }
 .message-body header > time { margin-inline-start: 2px; }
-.message-body > header .shared-sender .member-name-trigger strong {
+.message-body > header .shared-sender {
+  min-width: 0;
+  max-width: 100%;
+}
+.message-body > header .shared-sender strong {
   white-space: normal;
   overflow-wrap: anywhere;
 }

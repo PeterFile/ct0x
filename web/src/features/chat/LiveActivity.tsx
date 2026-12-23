@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
-import { ActiveAvatar, MemberNameTrigger } from "../members/MemberAvatar";
+import { ActiveAvatar } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
 import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
@@ -277,7 +277,6 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
   steerMember?: string;
   steerEnabled?: boolean;
 }) {
-  const work = useContext(MemberWork);
   const labels = useMemo(() => recipientNames([...names.values()]), [names]);
   const active = [...activity?.values() ?? []].filter(run => !run.closed);
   if (!active.length) return null;
@@ -298,7 +297,7 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
-        {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}>{identity}</MemberNameTrigger> : identity}
+        {identity}
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
           <button type="button" data-tip={`停止${target}的本轮运行`} aria-label={stopLabel} aria-description={target}
@@ -345,8 +344,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
         <ActiveAvatar member={record} id={run.member_id} name={member} size={36} bodyTurn={progressKey(run)} />)}
       <div>
         <header>
-          {record && work ? <MemberNameTrigger member={record} onRecipient={() => work.onMention(run.member_id)}><MemberName id={run.member_id}>{member}</MemberName></MemberNameTrigger>
-            : <MemberName id={run.member_id}>{member}</MemberName>}
+          <MemberName id={run.member_id}>{member}</MemberName>
           {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
           <time dateTime={new Date(first.at).toISOString()} title="接收时间">{formatShortTime(new Date(first.at).toISOString())}</time>
           {text && generating && <small className="live-generating">生成中</small>}
