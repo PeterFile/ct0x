@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest, PanelContext } from "../operations/shared";
-import { ProjectChanges, TaskChanges } from "./ChangeHistory";
+import { ProjectChanges } from "./ChangeHistory";
 
 stubDialogMethods();
 
@@ -45,22 +45,6 @@ it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失�
   expect(screen.getByText("定位触发消息")).toBeVisible();
   fireEvent.click(screen.getByText("回到第一页"));
   expect(await screen.findByText("文档成员")).toBeVisible();
-});
-
-it("任务面板展开才读取，重试仍限定同频道同任务，折叠即卸载", async () => {
-  const request = vi.fn(async (_path: string) => ({
-    items: [run, { ...run, task_id: "wrong" }, { ...run, channel_id: "wrong" }, { ...run, project_id: "wrong" }],
-  })).mockRejectedValueOnce({ problem: { message: "读取中断" } });
-  render(<TaskChanges context={panel(request as ApiRequest)} taskId="task" />);
-  expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("任务变更"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("读取中断");
-  fireEvent.click(screen.getByText("重新读取变更"));
-  expect(await screen.findByText("search.ts")).toBeVisible();
-  expect(screen.getAllByRole("article")).toHaveLength(1);
-  expect(request.mock.calls.map(([path]) => path)).toEqual(Array(2).fill("/api/v1/projects/p/changes?channel_id=chat&task_id=task&limit=10"));
-  fireEvent.click(screen.getByText("任务变更"));
-  await waitFor(() => expect(screen.queryByText("search.ts")).toBeNull());
 });
 
 it("项目归档时先移除已打开的差异和来源，再等待新范围返回", async () => {

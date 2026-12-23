@@ -402,11 +402,10 @@ it("按节点权重区分圆点与头像，按日期分组展示并去噪为仅�
   }
 });
 
-it("待核对事件以时间轴内联卡片展示并去重独立提示，无待核对事件时展示独立提示卡片", () => {
+it("待核对事件以时间轴内联卡片展示并直达核对与运行记录，无活动时不渲染时间轴", () => {
   const members = [{ id: "a", name: "游戏开发", status: "active" }] as Member[];
   const work = { revision: 1, readOnly: false, onHistory: vi.fn(), onRun: vi.fn(), onRuns: vi.fn(),
     onQuestion: vi.fn(), onMention: vi.fn(), onTask: vi.fn() };
-  const onOpenAttempts = vi.fn();
   const withUnknown = taskActivity({
     ...task,
     activity: [event("unknown", "a", { run: "run-9", at: "2026-12-22T09:00:00Z" })],
@@ -417,9 +416,6 @@ it("待核对事件以时间轴内联卡片展示并去重独立提示，无待�
         context={{ members, request: vi.fn(), revision: 1 }}
         task={task}
         activity={withUnknown}
-        attemptWarning="有执行待核对"
-        onOpenAttempts={onOpenAttempts}
-        toolsOpen={false}
       />
     </MemberWork>,
   );
@@ -434,13 +430,14 @@ it("待核对事件以时间轴内联卡片展示并去重独立提示，无待�
   expect(within(card).getByText("待核对")).toHaveAttribute("data-tone", "warning");
   expect(within(card).getByText("执行结果尚未确认，请核对本轮执行记录。")).toBeVisible();
   const checkRunBtn = within(card).getByRole("button", { name: "核对本次执行" });
-  const openAttemptsBtn = within(card).getByRole("button", { name: "查看执行记录" });
+  const viewRunBtn = within(card).getByRole("button", { name: "查看运行记录" });
+  expect(within(card).queryByRole("button", { name: "查看执行记录" })).toBeNull();
   expect(checkRunBtn).toHaveClass("task-event-action");
-  expect(openAttemptsBtn).toHaveClass("task-event-action");
+  expect(viewRunBtn).toHaveClass("task-event-action");
   fireEvent.click(checkRunBtn);
-  expect(work.onRun).toHaveBeenCalledExactlyOnceWith(members[0], "run-9", "timeline");
-  fireEvent.click(openAttemptsBtn);
-  expect(onOpenAttempts).toHaveBeenCalledTimes(1);
+  expect(work.onRun).toHaveBeenNthCalledWith(1, members[0], "run-9", "reconcile");
+  fireEvent.click(viewRunBtn);
+  expect(work.onRun).toHaveBeenNthCalledWith(2, members[0], "run-9", "timeline");
 
   const emptyActivity = taskActivity({ ...task, activity: [] });
   view.rerender(
@@ -449,29 +446,6 @@ it("待核对事件以时间轴内联卡片展示并去重独立提示，无待�
         context={{ members, request: vi.fn(), revision: 1 }}
         task={task}
         activity={emptyActivity}
-        attemptWarning="有执行待核对"
-        onOpenAttempts={onOpenAttempts}
-        toolsOpen={false}
-      />
-    </MemberWork>,
-  );
-  const notice = screen.getByRole("region", { name: "任务活动" }).querySelector(".task-timeline-notice") as HTMLElement;
-  expect(notice).toBeTruthy();
-  expect(notice).toHaveAttribute("data-card-tone", "warning");
-  expect(within(notice).getByText("有执行待核对")).toBeVisible();
-  expect(within(notice).getByText("待核对")).toHaveAttribute("data-tone", "warning");
-  fireEvent.click(within(notice).getByRole("button", { name: "有执行待核对 · 查看执行记录" }));
-  expect(onOpenAttempts).toHaveBeenCalledTimes(2);
-
-  view.rerender(
-    <MemberWork value={work}>
-      <TaskTimeline
-        context={{ members, request: vi.fn(), revision: 1 }}
-        task={task}
-        activity={emptyActivity}
-        attemptWarning="有执行待核对"
-        onOpenAttempts={onOpenAttempts}
-        toolsOpen={true}
       />
     </MemberWork>,
   );

@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Avatar, MemberName } from "../../Avatar";
-import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import type { RunChanges } from "../../api/types";
 import { Data, projectPath, query, usePage, type PanelContext } from "../operations/shared";
@@ -14,19 +13,9 @@ export function ProjectChanges({ context }: Props) {
   return <History key={context.changesAccessRevision} context={context} />;
 }
 
-export function TaskChanges({ context, taskId, ref }: Props & { taskId: string; ref?: React.Ref<HTMLDetailsElement> }) {
-  const [open, setOpen] = useState(false);
-  return <details ref={ref} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary><Icon name="changes" />任务变更</summary>
-    {open && <History key={context.changesAccessRevision} context={context} taskId={taskId} />}
-  </details>;
-}
-
-function History({ context, taskId }: Props & { taskId?: string }) {
+function History({ context }: Props) {
   const scope = context.scope!;
-  const path = query(projectPath(scope) + "/changes", {
-    channel_id: taskId ? scope.channel_id : undefined, task_id: taskId, limit: "10",
-  });
+  const path = query(projectPath(scope) + "/changes", { limit: "10" });
   const page = usePage<RunChanges>(context, path);
   const { data, controls, before } = page;
   const list = useRef<HTMLElement>(null);
@@ -37,9 +26,8 @@ function History({ context, taskId }: Props & { taskId?: string }) {
     list.current?.focus();
     list.current?.scrollIntoView?.({ block: "start" });
   }, [before]);
-  const runs = data?.items.filter(run => run.project_id === scope.project_id && run.channel_id && run.run_id && run.files?.length &&
-    (!taskId || (run.channel_id === scope.channel_id && run.task_id === taskId))) ?? [];
-  return <section className="change-history" aria-label={taskId ? "任务变更记录" : "项目变更记录"} ref={list} tabIndex={-1}>
+  const runs = data?.items.filter(run => run.project_id === scope.project_id && run.channel_id && run.run_id && run.files?.length) ?? [];
+  return <section className="change-history" aria-label="项目变更记录" ref={list} tabIndex={-1}>
     <Data {...page} label="变更">
       {!runs.length && !page.loading && !page.error && <p className="ops-empty" role="status">本页暂无可见的文件变更。</p>}
       {runs.map(run => {
@@ -58,10 +46,8 @@ function History({ context, taskId }: Props & { taskId?: string }) {
             </MemberName>
             <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
           </header>
-          {taskId ? <p className="change-history-path">{run.files[0].path}
-            {run.files.length > 1 && <span>另有 {run.files.length - 1} 个文件</span>}</p> :
-            <p className="change-history-channel">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>}
-          <ChangeSummary run={run} onLocate={locate} placement={taskId ? undefined : "project"} />
+          <p className="change-history-channel">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>
+          <ChangeSummary run={run} onLocate={locate} placement="project" />
           <ChangeLinks run={run} onLocate={locate} />
         </article>;
       })}

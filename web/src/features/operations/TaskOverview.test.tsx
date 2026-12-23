@@ -51,8 +51,6 @@ describe("TaskOverview", () => {
         task={task}
         activity={activity}
         context={{ members, request: vi.fn(), revision: 1 }}
-        tools={false}
-        toggleTools={vi.fn()}
       />,
     );
 
@@ -74,6 +72,67 @@ describe("TaskOverview", () => {
     const created = within(byline as HTMLElement).getByRole("button", { name: /^创建于 / });
     expect(created).toHaveClass("task-created");
     expect(badge.contains(created)).toBe(false);
+  });
+
+  it("纯图标更多按钮打开任务操作菜单，仅包含引用与停止项，支持再次点击关闭和 Esc 恢复焦点", () => {
+    const onQuote = vi.fn();
+    const onStop = vi.fn();
+    const activity = taskActivity(baseTask);
+    const { rerender } = render(
+      <TaskOverview
+        task={baseTask}
+        activity={activity}
+        context={{ members, request: vi.fn(), revision: 1 }}
+        moreActions={{
+          quote: { label: "在频道引用任务", onSelect: onQuote },
+          stop: { onSelect: onStop },
+        }}
+      />,
+    );
+
+    const trigger = screen.getByRole("button", { name: "更多任务操作" });
+    expect(trigger).toHaveClass("icon-button", "task-more-trigger");
+    expect(trigger).toHaveAttribute("data-tip", "更多");
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(trigger.textContent).toBe("");
+    expect(trigger.querySelectorAll("svg")).toHaveLength(1);
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const menu = screen.getByRole("menu", { name: "任务操作" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map(item => item.textContent)).toEqual(["在频道引用任务", "停止任务"]);
+    expect(within(menu).getAllByRole("separator")).toHaveLength(1);
+
+    fireEvent.pointerDown(trigger);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("menu", { name: "任务操作" })).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(trigger);
+    fireEvent.keyDown(screen.getByRole("menu", { name: "任务操作" }), { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: "任务操作" })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "在频道引用任务" }));
+    expect(onQuote).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "停止任务" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    rerender(
+      <TaskOverview
+        task={baseTask}
+        activity={activity}
+        context={{ members, request: vi.fn(), revision: 1 }}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "更多任务操作" })).toBeNull();
   });
 });
 

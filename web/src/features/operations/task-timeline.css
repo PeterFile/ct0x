@@ -263,7 +263,6 @@
 }
 .task-timeline-card[data-card-tone="warning"] { border-color: var(--color-warning-border); }
 .task-timeline-card[data-card-tone="danger"] { border-color: var(--color-danger-border); }
-.task-timeline-notice { margin-top: 10px; }
 .task-timeline-card-head {
   display: flex;
   align-items: center;

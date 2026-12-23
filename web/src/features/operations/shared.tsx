@@ -8,7 +8,7 @@ import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
 
-type MessageOrigin = { project_id: string; channel_id: string; subarea_id?: string; message_id: string; workInput?: PanelContext["returnInput"] };
+type MessageOrigin = { project_id: string; channel_id: string; subarea_id?: string; message_id: string };
 
 export type ApiRequest = <T>(path: string, options?: {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -33,7 +33,6 @@ export interface PanelContext {
   members: Member[];
   loadingMembers?: boolean;
   focusedTask?: string;
-  returnInput?: { task: string; input: string; before?: string };
   onTaskVisible?: (id?: string) => void;
   focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" | "reconcile" };
   taskDecisions?: Decision[];
