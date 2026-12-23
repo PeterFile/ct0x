@@ -247,7 +247,7 @@ it("简报区分进入子区和查看任务详情，姓名被截短后仍保留�
   expect(open).not.toHaveTextContent("不可用");
 });
 
-it("同文预览没有消息编号时仍可打开最近消息，未确认与未读各按自身范围显示", () => {
+it("同文预览展开待答时隐藏重复摘录，头像叠放直接展示参与成员且未确认按范围显示", () => {
   const preview = { sender_id: "m", excerpt: question.content, created_at: now, recent_senders: ["m", "user"] };
   const context: SubareaContext = {
     path, readOnly: false, tasks: [{ ...task, preview } as Task], members: [{ ...scope, id: "m", name: "小林", status: "active" } as SubareaContext["members"][number]],
@@ -262,20 +262,17 @@ it("同文预览没有消息编号时仍可打开最近消息，未确认与未�
   expect(screen.getByText(/本频道子区共 1 项待答/)).toBeVisible();
   const open = button(/整理目录.*小林.*保留分组/);
   expect(open).toHaveTextContent("保留分组吗？");
+  const stack = open.querySelector(".subarea-avatar-stack");
+  expect(stack).toHaveAttribute("role", "group");
+  expect(stack).toHaveAttribute("aria-label", "参与成员：小林、你");
+  expect(stack?.querySelectorAll(".subarea-avatar-stack-item")).toHaveLength(2);
+  expect(screen.queryByText(/最近发言人/)).toBeNull();
+  expect(document.querySelector(".subarea-activity-detail")).toBeNull();
   const toggle = button("整理目录，1 项待答");
   fireEvent.click(toggle);
   expect(toggle).toHaveAccessibleDescription("其中 1 项待确认");
   expect(screen.queryByText("其中 1 项答复待确认")).toBeNull();
   expect(open).not.toHaveTextContent("保留分组吗？");
-  const original = button("整理目录，最近消息与发言人");
-  expect(original).toHaveAccessibleDescription(/最近发言人 小林、你 · 最近消息 2026/);
-  fireEvent.click(original);
-  expect(screen.getByText(/最近消息 2026/)).toBeVisible();
-  expect(screen.getByText("按最近 6 条发言")).toBeVisible();
-  expect(screen.getByText("你")).toBeVisible();
-  fireEvent.keyDown(original, { key: "Escape" });
-  expect(original).toHaveFocus();
-  expect(screen.queryByText("按最近 6 条发言")).toBeNull();
   fireEvent.click(toggle);
   expect(open).toHaveTextContent("保留分组吗？");
   view.rerender(<Subareas context={{ ...context, readOnly: true }} onBrowse={vi.fn()} />);
@@ -521,29 +518,67 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
 
   const trigger = render(<Subareas context={context} onBrowse={vi.fn()} />);
   fireEvent.click(button("子区"));
-  const toggle = within(screen.getByRole("dialog", { name: "子区" })).getByRole("button", { name: /右侧分栏/ });
+  const dialog = within(screen.getByRole("dialog", { name: "子区" }));
+  const toggle = dialog.getByRole("button", { name: /右侧分栏/ });
+  expect(toggle).toHaveClass("icon-button", "subarea-view-switch");
+  expect(toggle).toHaveTextContent(/^$/);
   expect(toggle).toHaveAttribute("aria-pressed", "false");
+  expect(toggle).toHaveAttribute("data-tip", "分栏");
+  expect(toggle.querySelector(".lucide-panel-right")).toBeInTheDocument();
+  const create = dialog.getByRole("button", { name: "创建" });
+  expect(create).toHaveClass("icon-button", "subarea-create-trigger");
+  expect(create).toHaveTextContent(/^$/);
+  expect(create).toHaveAttribute("data-tip", "创建");
+  expect(create.querySelector(".lucide-plus")).toBeInTheDocument();
   fireEvent.click(toggle);
   expect(onViewChange).toHaveBeenLastCalledWith("split");
   trigger.rerender(<Subareas context={{ ...context, view: "split" }} onBrowse={vi.fn()} />);
-  expect(within(screen.getByRole("dialog", { name: "子区" })).getByRole("button", { name: /右侧分栏/ })).toHaveAttribute("aria-pressed", "true");
+  const splitToggle = dialog.getByRole("button", { name: /右侧分栏/ });
+  expect(splitToggle).toHaveTextContent(/^$/);
+  expect(splitToggle).toHaveAttribute("aria-pressed", "true");
+  expect(splitToggle).toHaveAttribute("data-tip", "整页");
+  expect(splitToggle.querySelector(".lucide-maximize-2")).toBeInTheDocument();
 });
 
-it("最近 6 条发言按作者去重，余下两位展开后各自列名", () => {
+it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消息负责人回退，且点击整行打开子区", () => {
   const preview = { sender_id: "m", excerpt: "", created_at: now, recent_senders: ["m", "user", "a", "b", "c", "d", "m"] };
   const members = ["m", "a", "b", "c", "d"].map(id => ({ ...scope, id, name: "成员" + id, status: "active" })) as SubareaContext["members"];
+  const onOpen = vi.fn();
+  const listTasks: Task[] = [
+    { ...task, preview } as Task,
+    { ...task, id: "b", title: "无消息子区", assignee_member_id: "a" } as Task,
+    { ...task, id: "c", title: "未分派子区", assignee_member_id: undefined } as Task,
+  ];
   const context: SubareaContext = {
-    path, readOnly: false, tasks: [{ ...task, preview } as Task], members,
-    questions: [], receipts: [], unread: new Map(), onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+    path, readOnly: false, tasks: listTasks, members,
+    questions: [], receipts: [], unread: new Map(), onAnswer: vi.fn(), onOpen, onRefresh: vi.fn(),
   };
   render(<Subareas context={context} onBrowse={vi.fn()} />);
   fireEvent.click(button("子区"));
-  const authors = button("整理目录，最近发言人");
-  expect(authors).toHaveAccessibleDescription(/成员m、你、成员a、成员b，另 2 位/);
-  expect(button(/整理目录.*成员m.*附件/)).toBeVisible();
-  fireEvent.click(authors);
-  const list = within(screen.getByRole("group", { name: "最近发言人" }));
-  expect(list.getByText("另 2 位")).toBeVisible();
-  for (const name of ["成员m", "你", "成员a", "成员b", "成员c", "成员d"]) expect(list.getByText(name)).toBeVisible();
-  expect(context.onOpen).not.toHaveBeenCalled();
+  const dialog = screen.getByRole("dialog", { name: "子区" });
+  expect(within(dialog).queryByText(/最近发言人/)).toBeNull();
+  expect(dialog.querySelector(".subarea-people")).toBeNull();
+  expect(dialog.querySelector(".subarea-activity-detail")).toBeNull();
+
+  const crowdedRow = button(/整理目录.*成员m.*附件/);
+  expect(crowdedRow).toBeVisible();
+  const crowdedStack = crowdedRow.querySelector<HTMLElement>(".subarea-avatar-stack")!;
+  expect(crowdedStack).toHaveAttribute("role", "group");
+  expect(crowdedStack).toHaveAttribute("aria-label", "参与成员：成员m、你、成员a、成员b，另 2 位");
+  expect(crowdedStack.querySelectorAll(".subarea-avatar-stack-item")).toHaveLength(4);
+  const overflow = crowdedStack.querySelector(".subarea-avatar-stack-overflow");
+  expect(overflow).toHaveTextContent("+2");
+
+  const fallbackRow = button(/无消息子区.*暂无消息/);
+  const fallbackStack = fallbackRow.querySelector<HTMLElement>(".subarea-avatar-stack")!;
+  expect(fallbackStack).toHaveAttribute("role", "group");
+  expect(fallbackStack).toHaveAttribute("aria-label", "参与成员：成员a");
+  expect(fallbackStack.querySelectorAll(".subarea-avatar-stack-item")).toHaveLength(1);
+  expect(fallbackStack.querySelector(".subarea-avatar-stack-overflow")).toBeNull();
+
+  const emptyRow = button(/未分派子区.*暂无消息/);
+  expect(emptyRow.querySelector(".subarea-avatar-stack")).toBeNull();
+
+  fireEvent.click(crowdedStack);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith("a");
 });

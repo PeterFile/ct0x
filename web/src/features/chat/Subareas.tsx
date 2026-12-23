@@ -204,15 +204,17 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           <Icon name="search" size={16} />
           <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
         </label>}
-        {!creating && context.onViewChange && <button type="button" className="subarea-view-switch"
+        {!creating && context.onViewChange && <button type="button" className="icon-button subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
+          data-tip={context.view === "split" ? "整页" : "分栏"}
           onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
-          <span>{context.view === "split" ? "当前分栏" : "当前整页"}</span>
-          <Icon name={context.view === "split" ? "expand" : "panelRight"} size={15} />
-          {context.view === "split" ? "切到整页" : "切到右侧分栏"}
+          <Icon name={context.view === "split" ? "expand" : "panelRight"} size={16} />
         </button>}
-        {!context.readOnly && !creating && <button type="button" className="primary" onClick={() => setCreating(true)}><Icon name="plus" size={15} />创建</button>}
+        {!context.readOnly && !creating && <button type="button" className="icon-button subarea-create-trigger"
+          aria-label="创建" data-tip="创建" onClick={() => setCreating(true)}>
+          <Icon name="plus" size={16} />
+        </button>}
         <button type="button" className="icon-button" aria-label="关闭子区" aria-description={creating ? "关闭创建子区表单" : "关闭子区列表"}
           onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
