@@ -62,13 +62,13 @@
   color: var(--color-muted);
 }
 .tree-project {
-  margin-bottom: 2px;
+  margin-bottom: 4px;
 }
 .tree-project-row {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 0;
   border-radius: var(--radius-sm);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
@@ -76,12 +76,13 @@
   background: var(--color-message-hover);
 }
 .tree-project-toggle {
-  width: 16px;
+  width: 8px;
   height: 28px;
   min-height: 0;
-  margin-inline-start: 2px;
-  display: inline-grid;
-  place-items: center;
+  margin-inline-start: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -128,7 +129,9 @@
 }
 .tree-project-icon {
   color: var(--color-muted);
+  transition: color var(--motion-fast) var(--motion-ease);
 }
+.tree-project-button:hover:not(:disabled) .tree-project-icon,
 .tree-project-row[data-active="true"] .tree-project-icon {
   color: var(--color-secondary);
 }
@@ -149,7 +152,12 @@
   color: var(--color-heading);
 }
 .tree-project-children {
-  padding: 2px 0 4px 14px;
+  margin-inline-start: 15px;
+  padding: 2px 0 4px 12px;
+  border-inline-start: var(--border-rule);
+}
+.tree-project-children:empty {
+  display: none;
 }
 .tree-subarea span { display: block; }
 .tree-channel span, .tree-subarea span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -205,8 +213,8 @@
 .tree-subarea {
   position: relative;
   display: block;
-  margin: 2px 0 4px 24px;
-  width: calc(100% - 24px);
+  margin: 2px 0 4px 20px;
+  width: calc(100% - 20px);
   border: 0;
   border-radius: var(--radius-sm);
   padding: 5px 8px;
@@ -223,12 +231,12 @@
   content: "";
   position: absolute;
   left: -12px;
-  top: -3px;
-  height: calc(50% + 2px);
+  top: -4px;
+  height: calc(50% + 4px);
   width: 9px;
   border: solid var(--color-field-stroke);
-  border-width: 0 0 2px 2px;
-  border-radius: 0 0 0 8px;
+  border-width: 0 0 1.5px 1.5px;
+  border-radius: 0 0 0 6px;
 }
 .tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
 .tree-channel span { flex: 1; }
@@ -367,6 +375,7 @@
 .empty-create { width: 100%; margin-top: 6px; min-height: var(--control-height); }
 @media (max-width: 56rem) {
   .tree-project-toggle { width: 32px; height: 36px; }
+  .tree-project-children { margin-inline-start: 39px; padding-inline-start: 10px; }
   .tree-channel { min-height: 38px; font-size: var(--text-body); }
   .tree-project-button { min-height: 38px; }
   .tree-scope-row .channel-settings, .tree-project-actions .icon-button { width: 32px; height: 32px; }

@@ -457,3 +457,73 @@ it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬�
   expect(rule(".tree-scope-row .channel-settings")).toContain("border-radius: var(--radius-pill);");
   expect(rule(".tree-scope-row .channel-settings:hover:not(:disabled)")).toContain("background: var(--color-hover);");
 });
+
+it("活跃频道不渲染井号图标，归档频道保留归档图标，并维持项目-频道-子区三层缩进与引导线", () => {
+  const mixedProjects: Project[] = [
+    ...projects,
+    { id: "p3", workspace_id: "w1", node_id: "n1", name: "历史项目", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
+  ];
+  const mixedChannels: Channel[] = [
+    { id: "c1", project_id: "p1", name: "架构评审", created_at: "2026-01-01T00:00:00Z" },
+    { id: "c2", project_id: "p1", name: "旧版讨论", created_at: "2026-01-02T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
+  ];
+  const view = render(<ProjectTree
+    projects={mixedProjects}
+    channels={mixedChannels}
+    projectId="p1"
+    channelId="c1"
+    currentSubarea={{ title: "需求讨论", onSelect: vi.fn() }}
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={vi.fn()}
+    onDeleted={vi.fn()}
+  />);
+
+  const activeChannel = screen.getByRole("button", { name: "架构评审" });
+  expect(activeChannel.querySelector("svg")).toBeNull();
+
+  const archivedChannel = screen.getByRole("button", { name: "旧版讨论" });
+  const archivedIcon = archivedChannel.querySelector("svg");
+  expect(archivedIcon).not.toBeNull();
+  expect(archivedIcon).toHaveAttribute("width", "13");
+  expect(archivedIcon).toHaveAttribute("height", "13");
+
+  const activeProject = screen.getByRole("button", { name: "核心平台" }).closest(".tree-project") as HTMLElement;
+  const children = activeProject.querySelector(".tree-project-children") as HTMLElement;
+  expect(children).not.toBeNull();
+  expect(children.contains(activeChannel)).toBe(true);
+  expect(children.contains(screen.getByRole("button", { name: "子区 需求讨论" }))).toBe(true);
+  expect(activeChannel.closest(".tree-scope-row")?.nextElementSibling).toBe(screen.getByRole("button", { name: "子区 需求讨论" }));
+
+  view.rerender(<ProjectTree
+    projects={mixedProjects}
+    channels={[{ id: "c3", project_id: "p3", name: "归档项目频道", created_at: "2026-01-04T00:00:00Z" }]}
+    projectId="p3"
+    onProject={vi.fn()}
+    onChannel={vi.fn()}
+    onMutation={vi.fn()}
+    onDeleted={vi.fn()}
+  />);
+  const inheritedArchivedIcon = screen.getByRole("button", { name: "归档项目频道" }).querySelector("svg");
+  expect(inheritedArchivedIcon).not.toBeNull();
+  expect(inheritedArchivedIcon).toHaveAttribute("width", "13");
+
+  const css = readFileSync(resolve(import.meta.dirname, "project-tree.css"), "utf8");
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+    expect(match, `missing rule ${selector}`).not.toBeNull();
+    return match![1];
+  };
+
+  expect(rule(".tree-project")).toContain("margin-bottom: 4px;");
+  expect(rule(".tree-project-toggle")).toContain("width: 8px;");
+  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("color: var(--color-heading);");
+  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("font-weight: var(--weight-semibold);");
+  expect(rule(".tree-project-children")).toContain("margin-inline-start: 15px;");
+  expect(rule(".tree-project-children")).toContain("padding: 2px 0 4px 12px;");
+  expect(rule(".tree-project-children")).toContain("border-inline-start: var(--border-rule);");
+  expect(rule(".tree-project-children:empty")).toContain("display: none;");
+  expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 20px;");
+  expect(rule(".tree-subarea::before")).toContain("border: solid var(--color-field-stroke);");
+});
