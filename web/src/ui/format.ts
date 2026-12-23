@@ -78,6 +78,8 @@ const tones: Readonly<Record<string, StatusTone>> = {
   draft: "brand",
   waiting: "warning",
   waiting_answer: "warning",
+  partial: "warning",
+  awaiting_review: "warning",
   requested: "warning",
   pause_requested: "warning",
   paused: "warning",
