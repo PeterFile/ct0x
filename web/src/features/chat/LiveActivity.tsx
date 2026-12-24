@@ -59,7 +59,7 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   return tools.map(tool => {
     const { name, detail: target } = toolAction(tool);
     return <details className="live-tool" key={tool.index} data-state={tool.uncertain ? "uncertain" : tool.state}
-      aria-label={`工具操作 · ${name} · 第 ${tool.index} 项`}>
+      aria-label={`工具操作 ${name} 第 ${tool.index} 项`}>
       <summary>
         <Icon name={icons[tool.kind]} size={16} />
         <span className="live-action">
@@ -69,7 +69,7 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
         <span className="live-tool-status">{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
         <Icon name="down" size={14} />
       </summary>
-      <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` · ${tool.name}`}
+      <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
         {tool.state === "failed" && <>。请先在运行日志中核对影响，再重试。
           {onLog && <button type="button" className="button-link" onClick={onLog}>查看本轮日志</button>}
         </>}
@@ -110,7 +110,7 @@ function RecentTools({ steps }: { steps: ReplySteps }) {
     {visible.length > 0 && <div className="live-tools"><ToolRows tools={visible} /></div>}
     {completed.length ? <details className="reply-recent">
       <summary aria-description={visible.length > 0 ? scope : undefined}>
-        {visible.length > 0 ? `最近 ${tools.length} 项 · 另 ${completed.length} 项已完成` : scope}
+        {visible.length > 0 ? `最近 ${tools.length} 项 另 ${completed.length} 项已完成` : scope}
       </summary>
       <div className="live-tools"><ToolRows tools={completed} /></div>
     </details> : tools.length < steps.count && <p>{scope}</p>}
@@ -145,7 +145,7 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
         close();
       }}>
       <span className="sr-only">查看追踪</span>
-      <span aria-hidden="true">追踪 ·</span>
+      <span aria-hidden="true">追踪</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
       {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
       {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
@@ -207,7 +207,7 @@ type RunProps = {
 };
 
 export function runTarget(run: LiveRunActivity, member: string, parallel: boolean) {
-  return parallel ? `${member} · ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
+  return parallel ? `${member} ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
 }
 
 export function LiveStep({ run, target, member, fresh, waiting = false, roster = false, parallel = false }: {
@@ -243,7 +243,7 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
 
   return <>
     <button type="button" ref={source} className="live-step" aria-haspopup="dialog"
-      aria-label={[title, action?.name, action?.detail, label, warning].filter(Boolean).join(" · ")}
+      aria-label={[title, action?.name, action?.detail, label, warning].filter(Boolean).join(" ")}
       disabled={!fresh} onClick={() => setOpen(true)}>
       <span role="status" className="live-status" data-state={current?.state}>
         {current && <Icon name={icons[current.kind]} size={14} />}
@@ -261,9 +261,9 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
         <button type="button" className="icon-button" aria-label="关闭实时步骤" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
       </header>
       <div className="ui-dialog-body">
-        <p role="status">本轮 · {status}
+        <p role="status">本轮 {status}
           {fresh && tools.length > 0 && <span className={tools.length === 1 && !run.cropped ? "sr-only" : undefined}>
-            {` · ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
+            {` ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
           {fresh && failures > 0 && <span className="live-failures">{failures} 项失败</span>}
         </p>
         {fresh && tools.length > 0 && <Tools tools={tools} onLog={onLog} />}

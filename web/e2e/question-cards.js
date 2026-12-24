@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(12000);
   const button = (root, name) => root.getByRole("button", { name, exact: true });
   const chat = root => root.getByRole("region", { name: "消息时间线" });
-  const receipt = (root, stage) => root.getByText(stage + " · 确认导出范围", { exact: true });
+  const receipt = (root, stage) => root.getByText(stage + " 确认导出范围", { exact: true });
   const form = root => root.getByRole("form", { name: "确认导出范围" });
   const answer = root => root.getByRole("textbox", { name: "自定义或补充" });
   const inbox = page.getByRole("dialog", { name: "收件箱" });
@@ -94,7 +94,7 @@ async page => {
     });
     const responses = await Promise.all([
       page.waitForResponse(target), other.waitForResponse(target),
-      button(form(inbox), "提交答复").click(), button(second, "提交答复").click(),
+      button(form(inbox), "确认答复").click(), button(second, "确认答复").click(),
     ]);
     const [a, b] = await Promise.all(responses.slice(0, 2).map(response => response.json()));
     if (!a.answer_id || a.answer_id !== b.answer_id || !a.subarea_id || a.subarea_id !== b.subarea_id || a.answers?.[2].text !== "日期用本地时间") throw Error("跨入口作答未复用回执");

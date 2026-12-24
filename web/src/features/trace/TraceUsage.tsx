@@ -67,12 +67,12 @@ export function TraceUsage({ trace, run, replay }: { trace: Trace; run?: AgentRu
     {hasNotes && <div className="trace-usage-notes">
       {!!usage?.aggregates && <p className="trace-note">{overview || usage.calls ?
         "包含 " + usage.aggregates + " 条整轮汇总，未推算调用次数。" :
-        publicModel(measurement?.model) + " · 仅有整轮用量，未提供逐次调用记录。"}</p>}
+        publicModel(measurement?.model) + " 仅有整轮用量，未提供逐次调用记录。"}</p>}
       {counts.notes.map(note => <p key={note} className="trace-note">{note}</p>)}
       {measurement?.usage_calls_cropped && <p className="trace-warning">逐次明细已截断，统计包含本轮全部已记录用量。</p>}
       {(trace.partial || !!coverage.length) && <p className="trace-warning">
         <span>记录不完整，统计仅含已记录的内容。</span>
-        {!!coverage.length && <span>{coverage.join(" · ")}</span>}
+        {!!coverage.length && <span>{coverage.join(" ")}</span>}
       </p>}
     </div>}
   </div>;

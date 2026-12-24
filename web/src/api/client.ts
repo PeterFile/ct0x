@@ -153,7 +153,7 @@ function checkConfigurationReceipt(write: Write, result: unknown) {
   const choice = write.body as Partial<ConnectionModel> | undefined;
   const model = result as ConnectionModel | undefined;
   if (!choice || !model || model.provider !== (choice.provider ?? "") || model.model !== (choice.model ?? "")) {
-    throw new ApiError(0, { code: "unavailable", message: "连接配置回执与提交的厂商或模型不符，请在「写入待确认」核对原请求。" });
+    throw new ApiError(0, { code: "unavailable", message: "连接配置回执与所选的厂商或模型不符，请在「写入待确认」核对原请求。" });
   }
 }
 

@@ -60,8 +60,8 @@ function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
       const state = status.account === "unknown" ? "账户未知" : account[status.account];
-      if (status.connection?.account_provider) return `${status.connection.account_provider} · ${state}`;
-      if (status.version) return `${state} · ${status.version}`;
+      if (status.connection?.account_provider) return [status.connection.account_provider, state];
+      if (status.version) return [state, status.version];
       return state;
     }
     if (status.install === "missing") return "尚未安装";
@@ -175,7 +175,7 @@ export function Providers({ context, write }: ViewProps) {
     const row: ProviderRow = {
       key: `agent:${providerId}`,
       name,
-      subtitle: subtitle.split(" · ").filter(part => part !== badge?.label).join(" · "),
+      subtitle: [subtitle].flat().filter(part => part !== badge?.label).join(" "),
       icon: isManaged ? undefined : "terminal",
       badge,
       searchText: [
@@ -381,7 +381,7 @@ export function Runs({ context, write }: ViewProps) {
   for (const [id, name] of options) {
     const sequence = (nameSequence.get(name) ?? 0) + 1;
     nameSequence.set(name, sequence);
-    memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} · ${sequence}` : name);
+    memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} ${sequence}` : name);
   }
   const scope = context.scope?.channel_id ? "当前频道" : "跨频道";
   const empty = runs.before ? "本页没有运行记录。" : filter ? `${memberLabels.get(filter.member)} 暂无运行记录。` : "没有运行记录。";
@@ -493,12 +493,12 @@ function attemptName(context: PanelContext, attempt: UnknownAttempt) {
   const project = known?.project || "项目 " + attempt.project_id;
   const work = known?.task || (attempt.task_id ? "任务 " + attempt.task_id : undefined);
   const actor = known?.actor || (attempt.actor_id ? "成员 " + attempt.actor_id : undefined);
-  return [project, work, actor].filter(Boolean).join(" · ");
+  return [project, work, actor].filter(Boolean).join(" ");
 }
 
 export function ReconcileReceipt({ receipt, message }: { receipt: ReconcileResult; message?: string }) {
   return <div className="reconcile-receipt">
-    <p role="status">{message ?? `执行 ${receipt.attempt.id} · ${runStates[receipt.attempt.state]}`}</p>
+    <p role="status">{message ?? `执行 ${receipt.attempt.id} ${runStates[receipt.attempt.state]}`}</p>
     <TechnicalFacts label="查看对账审计标识" rows={[["执行 ID", receipt.attempt.id], ["审计 ID", receipt.audit_id]]} />
   </div>;
 }
@@ -609,7 +609,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", native_revision: current.review.revision });
     }}>
       <p>对账尚未完成。请先复核原生执行变更，确认后将释放本次执行锁。</p>
-      <h4>原生执行变更 · {current.review.count} 项</h4>
+      <h4>原生执行变更 {current.review.count} 项</h4>
       <ul>{current.review.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
       {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
       <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
@@ -619,7 +619,7 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
         <Submit label="确认二级对账" busy={write.busy} primary />
       </div>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
-      <Submit label="一级对账 · 核验进程" busy={write.busy} primary />
+      <Submit label="一级对账 核验进程" busy={write.busy} primary />
     </Form>}
   </section></details>;
 }

@@ -68,5 +68,5 @@ it("只有相同轮次和完整目标在聊天可见时才合并名单目标与�
   visible!(1);
   rerender(view(run, false, false));
   expect(summary).toHaveTextContent("原文.md");
-  expect(screen.getByRole("img")).toHaveAccessibleName("林 · 正在执行");
+  expect(screen.getByRole("img")).toHaveAccessibleName("林 正在执行");
 });

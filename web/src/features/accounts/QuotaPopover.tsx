@@ -79,7 +79,7 @@ export function quotaWindowLabel(key: string) {
   const parts = key.split("/");
   const last = parts[parts.length - 1];
   if (Object.hasOwn(windowLabels, last)) {
-    return parts.length > 1 ? `${parts.slice(0, -1).join(" · ")} ${windowLabels[last]}` : windowLabels[last];
+    return parts.length > 1 ? `${parts.slice(0, -1).join(" ")} ${windowLabels[last]}` : windowLabels[last];
   }
   return `${key} 剩余`;
 }
@@ -89,7 +89,7 @@ export function quotaWindowAccessibleName(key: string) {
   const parts = key.split("/");
   const last = parts[parts.length - 1];
   if (Object.hasOwn(shortWindowNames, last)) {
-    return parts.length > 1 ? `${parts.slice(0, -1).join(" · ")} ${shortWindowNames[last]}` : shortWindowNames[last];
+    return parts.length > 1 ? `${parts.slice(0, -1).join(" ")} ${shortWindowNames[last]}` : shortWindowNames[last];
   }
   return key;
 }
@@ -148,7 +148,7 @@ function providerFootnote(entry: QuotaEntry) {
     }
   }
   if (extraCount > 0) parts.push(`另有 ${extraCount} 个账号`);
-  return parts.join(" · ");
+  return parts.join(" ");
 }
 
 function windowTone(window: QuotaWindow, threshold: number, isShort: boolean): ProgressTone {
@@ -395,7 +395,7 @@ export function QuotaPopover({
       <header className="quota-popover-header">
         <div className="quota-popover-title">
           <strong>使用量</strong>
-          <span>· {report && !report.monitoring ? "监控已暂停" : "所有智能体"}</span>
+          <span>{report && !report.monitoring ? "监控已暂停" : "所有智能体"}</span>
         </div>
         <div className="quota-popover-tools">
           {refreshable && (
@@ -462,7 +462,7 @@ export function QuotaPopover({
                     <div className="quota-provider-compact-left">
                       <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
                       <span className="quota-provider-name">{entry.name}</span>
-                      {plan && <span className="quota-provider-meta">· {plan}</span>}
+                      {plan && <span className="quota-provider-meta">{plan}</span>}
                       {entry.canRefresh && (
                         <button
                           type="button"
@@ -510,8 +510,8 @@ export function QuotaPopover({
                       <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
                       <span className="quota-provider-identity">
                         <span className="quota-provider-name">{entry.name}</span>
-                        {plan && <span className="quota-provider-meta">· {plan}</span>}
-                        {isExpanded && entry.item.label && <span className="quota-provider-account">· {entry.item.label}</span>}
+                        {plan && <span className="quota-provider-meta">{plan}</span>}
+                        {isExpanded && entry.item.label && <span className="quota-provider-account">{entry.item.label}</span>}
                       </span>
                       {!isExpanded ? (
                         <span className="quota-provider-summary" data-tone={entry.externalTone}>

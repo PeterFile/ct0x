@@ -186,7 +186,7 @@ it("刷新失败保留已有页和原词，过期页不能覆盖正在编辑的�
   const view = render(<HistorySearch {...props} revision={1} />);
   const row = await screen.findByRole("button", { name: /主频道.*旧结果/ });
   expect(row).toHaveAttribute("aria-current", "true");
-  expect(screen.getByRole("heading")).toHaveTextContent("讨论 · 旧词");
+  expect(screen.getByRole("heading")).toHaveTextContent("讨论 旧词");
   view.rerender(<HistorySearch {...props} revision={2} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("结果未刷新");
   expect(row).toBeVisible();

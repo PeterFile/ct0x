@@ -11,7 +11,7 @@ export function skillSource(skill: SkillSnapshot) {
 
 export function skillLabel(skill: SkillSnapshot) {
   const state = skill.source_missing ? "来源缺失" : skill.conflict ? "名称冲突" : undefined;
-  return [skill.name, skillSource(skill), state].filter(Boolean).join(" · ");
+  return [skill.name, skillSource(skill), state].filter(Boolean).join(" ");
 }
 
 export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
@@ -24,7 +24,7 @@ export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
     </div>
     {skill.description && <p className="skill-description">{skill.description}</p>}
     {skill.source_missing ? <p className="skill-notice">
-      <span>{hasContent ? "来源缺失 · 快照保留" : "来源缺失"}</span>
+      <span>{hasContent ? "来源缺失 快照保留" : "来源缺失"}</span>
       {hasContent && <span>此版本需按快照 ID 加载。</span>}
     </p> : skill.conflict && <p className="skill-notice">名称冲突</p>}
     {(skill.compatibility || skill.tools?.length || skill.resources?.length) ? <Facts rows={[

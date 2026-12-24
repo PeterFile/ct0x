@@ -98,7 +98,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   }}>
     <p className="subarea-destination">
       {context.channelName ? "#" + context.channelName : "当前频道"}
-      {restored && !write.busy && !same && <span>未提交草稿</span>}
+      {restored && !write.busy && !same && <span>未创建的草稿</span>}
     </p>
     <div className="ws-field">
       <div><label htmlFor={field}>子区名称</label> <small>必填</small></div>
@@ -126,7 +126,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       <>
         {(!unknown || !previous.length) && write.feedback}
         {previous.length > 0 && <p className="subarea-pending" role={unknown ? "alert" : "status"}>
-          {same ? "原请求尚未确认。再次提交将原样重试。" : "本频道另有未确认的创建请求。提交当前草稿会另建子区。"}
+          {same ? "原请求尚未确认。再次创建将原样重试。" : "本频道另有未确认的创建请求。使用当前草稿会另建子区。"}
           可在工作区设置的「写入待确认」里核对。
         </p>}
       </>}

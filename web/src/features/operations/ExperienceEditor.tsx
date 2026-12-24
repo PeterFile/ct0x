@@ -20,7 +20,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
   const composing = useRef(false);
   const busy = write.busy || !!draft.pending;
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "频道 " + scope.channel_id;
-  const target = [context.projectName, channel].filter(Boolean).join(" · ");
+  const target = [context.projectName, channel].filter(Boolean).join(" ");
   const body: ExperienceInput = {
     channel_id: scope.channel_id ?? "",
     problem: draft.problem.trim(), decision: draft.decision.trim(), component: draft.component.trim(),
@@ -79,7 +79,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
       <footer>
         <div ref={context.feedbackSlot} />
         {!busy && !!pending.length && !(draft.submitted && write.feedback) && <p role="status">
-          {same ? "这份经验待确认，可原样重试。" : "本频道还有待确认的经验。按当前内容提交会另建一条。"}
+          {same ? "这份经验待确认，可原样重试。" : "本频道还有待确认的经验。保存当前内容会另建一条。"}
         </p>}
         <div className="experience-destination">
           <span>{target}</span>

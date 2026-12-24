@@ -12,7 +12,7 @@ export function answerSummary(input: AnswerInput, question?: Decision["question"
       const item = question?.items?.find(entry => entry.id === answer?.question_id);
       const labels = Array.isArray(answer?.option_ids) ? answer.option_ids.map(id =>
         item?.options.find(option => option.id === id)?.label ?? id) : [];
-      lines.push([item?.text ?? answer?.question_id, labels.join("、"), answer?.text].filter(Boolean).join(" · "));
+      lines.push([item?.text ?? answer?.question_id, labels.join("、"), answer?.text].filter(Boolean).join(" "));
     }
   }
   if (typeof input.text === "string" && input.text) lines.push(input.text);

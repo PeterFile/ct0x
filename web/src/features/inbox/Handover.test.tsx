@@ -22,7 +22,7 @@ const member = (id: string, name: string, fields?: Partial<Member>): Member => (
 const members = [member("a", "小林"), member("b", "小周"), member("d", "小雨", { task_id: "t" }),
   member("e", "小夏", { lifecycle: "permanent" }), member("f", "小顾", { status: "left" }),
   member("g", "小郭", { task_id: "other" }), member("h", "小李", { channel_id: "elsewhere" })];
-const submit = () => screen.getByRole("button", { name: "提交答复" });
+const submit = () => screen.getByRole("button", { name: "确认答复" });
 const select = (name: RegExp) => fireEvent.click(screen.getByRole("radio", { name }));
 const checkbox = () => screen.getByRole("checkbox", { name: /转为固定成员/ });
 const note = (value: string) => fireEvent.change(screen.getByRole("textbox"), { target: { value } });
@@ -67,7 +67,7 @@ it("离任改派按频道和任务限制名单，改变接手人后必须重新�
   select(/取消任务/);
   expect(screen.getByRole("combobox")).toHaveValue("");
   expect(screen.getByRole("button", { name: "确认取消任务" })).toBeEnabled();
-  expect(screen.getByText("提交后将终止这项任务。")).toBeVisible();
+  expect(screen.getByText("答复后将终止这项任务。")).toBeVisible();
   note("继续原要求");
   fireEvent.click(screen.getByRole("button", { name: "清除选择" }));
   expect(submit()).toBeDisabled();
@@ -112,7 +112,7 @@ it("选择取消任务后单独确认，不携带上一次的接手人和固定�
   expect(send).not.toHaveBeenCalled();
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "确认取消任务" }));
-  await screen.findByText("答复已保存 · 取消任务");
+  await screen.findByText("答复已保存 取消任务");
   expect(send).toHaveBeenCalledTimes(1);
   expect(send.mock.calls[0][1].body).toEqual({ version: 2, option_index: 1 });
 });

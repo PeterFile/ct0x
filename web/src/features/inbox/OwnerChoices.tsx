@@ -14,7 +14,7 @@ export function choiceLabel(question: DecisionQuestion, index: number) {
   if (matches.length < 2) return option.label;
   const id = option.member_id;
   const short = id.slice(-6);
-  return option.label + " · " + (matches.some(other => other !== option && other.member_id?.endsWith(short)) ? id : short);
+  return option.label + " " + (matches.some(other => other !== option && other.member_id?.endsWith(short)) ? id : short);
 }
 
 export function validOwnerChoice(decision: Decision, input: AnswerInput, members?: Member[]) {
@@ -52,7 +52,7 @@ export function OwnerChoices({ decision, members, selected, onSelect, failure }:
     {failure ? <p role="alert">{failure}</p> : stale ? <p role="alert">原选择已不可用，请重新选择。</p> :
       !hasWorker && question.options?.some(option => option.effect === "assign") &&
       <p role="alert">原候选成员已不可用，请核对频道成员和 Agent。</p>}
-    {hasWorker && <p id={hint}>选中成员并提交后将分派任务。</p>}
+    {hasWorker && <p id={hint}>选定成员并发送答复后，将分派任务。</p>}
     {choices.map(({ option, index }) => <label key={index} className="decision-option">
       <input type="radio" name="option" checked={selected === index} aria-describedby={option.effect === "assign" ? hint : undefined}
         onChange={() => onSelect?.(index)} />

@@ -82,7 +82,7 @@ it("目录未到、读取失败和搜索无匹配保留不同原因及查询，�
   expect(screen.getByRole("status")).toHaveTextContent("没有匹配");
   expect(button("应用选择")).toBeDisabled();
   fireEvent.change(search(), { target: { value: "" } });
-  expect(button(/original 已保存 · 当前型号未列出/)).toBeDisabled();
+  expect(button(/original 已保存 当前型号未列出/)).toBeDisabled();
   fireEvent.click(button(/old.*不在当前目录/));
   const custom = screen.getByLabelText("模型 ID");
   expect(custom).toHaveFocus();

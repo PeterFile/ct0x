@@ -59,10 +59,10 @@ it("压缩回执明确标记发起代次，切换会话时不提前报告完成�
 });
 
 it.each([
-  ["failed", "原执行节点不可用", "压缩未启动 · 原执行节点不可用"],
-  ["failed", "模型摘要未通过来源和结构核验", "结构化摘要失败 · 模型摘要未通过来源和结构核验"],
-  ["requested", "原生压缩进程退出未获证实，需对账", "原生压缩待核对 · 原生压缩进程退出未获证实，需对账"],
-  ["requested", "结构化摘要进程退出未获证实，需对账", "结构化摘要待核对 · 结构化摘要进程退出未获证实，需对账"],
+  ["failed", "原执行节点不可用", "压缩未启动 原执行节点不可用"],
+  ["failed", "模型摘要未通过来源和结构核验", "结构化摘要失败 模型摘要未通过来源和结构核验"],
+  ["requested", "原生压缩进程退出未获证实，需对账", "原生压缩待核对 原生压缩进程退出未获证实，需对账"],
+  ["requested", "结构化摘要进程退出未获证实，需对账", "结构化摘要待核对 结构化摘要进程退出未获证实，需对账"],
   ["replaced", "压缩终态未知，已建立独立会话并保留原记录", "原压缩结果未知。已建立独立会话，保留原记录。"],
   ["replaced", "已建立含可回查摘要的独立会话", "已建立独立会话，含可回查摘要。"],
 ])("按当前会话状态显示 %s 的实际原因 %s", async (state, reason, expected) => {
@@ -153,7 +153,7 @@ it("日志与本代、成员和频道分别核实，错误轮次不展示消息�
   expect(area.getByText("已完成")).toBeVisible();
   expect(area.getByText("有操作失败")).toBeVisible();
   expect(area.getByText("1 轮异常")).toBeVisible();
-  expect(area.getByText("2 轮 · 已记录 70 Token")).toBeVisible();
+  expect(area.getByText("2 轮 已记录 70 Token")).toBeVisible();
   expect(request.mock.calls.some(([url]) => url === rounds)).toBe(false);
   fireEvent.click(source);
   expect(await area.findByRole("alert")).toHaveTextContent("轮次与当前会话不符");
@@ -315,7 +315,7 @@ it("历史只合并同依据同原始时间的前后采样，保留跨日、缺�
   fireEvent.click(await screen.findByText("压缩历史"));
   const rows = within(screen.getByRole("region", { name: "压缩历史" })).getAllByRole("listitem");
   expect(rows).toHaveLength(6);
-  expect(rows[0]).toHaveTextContent("自动 · 原生压缩");
+  expect(rows[0]).toHaveTextContent("自动 原生压缩");
   expect(rows[0]).toHaveTextContent("两次采样均为实测");
   expect(rows.slice(1).every(row => !row.textContent!.includes("两次采样"))).toBe(true);
   const times = (row: HTMLElement) => [...row.querySelectorAll(".compaction-times time")].map(node => node.textContent);
@@ -386,12 +386,12 @@ it("按真实回执区分零值、缺失峰值、替代、失败和等待对账"
   expect(screen.getByText("采样时间").nextElementSibling?.querySelector("time")).toHaveAttribute("datetime", sample.observed_at);
   const history = within(screen.getByRole("region", { name: "压缩历史" }));
   expect(history.getByText("终态未知")).toBeVisible();
-  expect(history.getByText("触发方式未知 · 原生压缩")).toBeVisible();
+  expect(history.getByText("触发方式未知 原生压缩")).toBeVisible();
   expect(history.getByText("42,000")).toBeVisible();
   expect(screen.queryByRole("button", { name: "请求压缩会话" })).toBeNull();
   fireEvent.click(history.getByRole("button", { name: "下一页历史" }));
   expect(await history.findByText("已建立替代会话")).toBeVisible();
-  expect(history.getByText("自动 · 结构化摘要")).toBeVisible();
+  expect(history.getByText("自动 结构化摘要")).toBeVisible();
   expect(history.getByText(/原生压缩失败/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "建立替代会话并继续" }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(path + "/first/recover-compaction", { method: "POST", body: null }));
@@ -414,13 +414,13 @@ it("用量含压缩，日志仅列会话，按需查看轮次并跳转消息和�
   expect(await section.findByText("70")).toBeVisible();
   expect(section.getByText("$0.00")).not.toBeVisible();
   fireEvent.click(section.getByText("用量构成与费用"));
-  expect(section.getByText("1 次调用 · 1 条汇总")).toBeVisible();
+  expect(section.getByText("1 次调用 1 条汇总")).toBeVisible();
   expect(section.getByText("$0.00")).toBeVisible();
   expect(section.getByText("估算费用、订阅等价").nextElementSibling).toHaveTextContent(/^未提供$/);
   expect(section.getByText("实际费用").nextElementSibling).toHaveTextContent(/^\$0\.00$/);
   expect(section.getByText("1 条")).toBeVisible();
   const history = within(screen.getByRole("region", { name: "会话日志" }));
-  expect(await history.findByText(/2 轮 · 70 Token/)).toBeVisible();
+  expect(await history.findByText(/2 轮 70 Token/)).toBeVisible();
   expect(history.queryByRole("button", { name: "定位消息" })).toBeNull();
   expect(request.mock.calls.some(([url]) => url === rounds)).toBe(false);
   fireEvent.click(history.getByText("导出表格"));
@@ -449,10 +449,10 @@ it("展开本代用量才分页，明细、会话日志和压缩历史互不换�
   const jump = vi.fn();
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={jump} />);
   const section = within(await screen.findByRole("region", { name: "累计消耗" }));
-  const trigger = await section.findByText("用量明细 · 2 条");
+  const trigger = await section.findByText("用量明细 2 条");
   expect(request.mock.calls.some(([url]) => url === details)).toBe(false);
   fireEvent.click(trigger);
-  fireEvent.click(await section.findByText("小雨 · A"));
+  fireEvent.click(await section.findByText("小雨 A"));
   expect(jump).not.toHaveBeenCalled();
   fireEvent.click(section.getByRole("button", { name: "定位消息" }));
   fireEvent.click(section.getByRole("button", { name: "查看答复" }));
@@ -462,7 +462,7 @@ it("展开本代用量才分页，明细、会话日志和压缩历史互不换�
   expect(section.getByText("70")).toBeVisible();
   expect(section.queryByText("下一页用量")).toBeNull();
   fireEvent.click(section.getByRole("button", { name: "回到用量首页" }));
-  expect(await section.findByText("小雨 · A")).toBeVisible();
+  expect(await section.findByText("小雨 A")).toBeVisible();
   expect(request.mock.calls.filter(([url]) => url === firstUsage || url === firstLogs || url.includes("/context?"))).toHaveLength(3);
 });
 
@@ -475,7 +475,7 @@ it("本代的金额冲突和部分覆盖在展开前可见，展开后各自核�
   });
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
   const usage = within(await screen.findByRole("region", { name: "累计消耗" }));
-  const limits = await usage.findByText("费用冲突 · 部分覆盖");
+  const limits = await usage.findByText("费用冲突 部分覆盖");
   expect(limits).toBeVisible();
   fireEvent.click(limits.closest("summary")!);
   expect(usage.getByText("1 轮仅部分覆盖，未补入差额。")).toBeVisible();
@@ -493,7 +493,7 @@ it("单记录直接复用本代回执，拒绝将其他会话的明细当作可�
     return { session_id: base.id, items: [] };
   });
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={vi.fn()} />);
-  fireEvent.click(await screen.findByText("用量明细 · 1 条"));
+  fireEvent.click(await screen.findByText("用量明细 1 条"));
   expect(await screen.findByRole("alert")).toHaveTextContent("用量明细与当前会话不符");
   expect(screen.queryByText("70")).toBeNull();
   expect(screen.queryByText("用量构成与费用")).toBeNull();

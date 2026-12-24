@@ -17,12 +17,12 @@ async page => {
   const edit = async target => {
     await target.waitFor();
     await target.locator(".decision-title").click();
-    await button(target, "提交答复").waitFor();
+    await button(target, "确认答复").waitFor();
   };
   const answer = async target => {
     const [response] = await Promise.all([
       page.waitForResponse("**/me/decisions/*/answer"),
-      button(target, "提交答复").click(),
+      button(target, "确认答复").click(),
     ]);
     const result = await response.json();
     if (!response.ok() || !result.answer_id || result.status !== "answered" || result.answer_progress !== "saved") {
@@ -33,7 +33,7 @@ async page => {
   await edit(active);
   if (await active.getByRole("combobox").count() || await active.getByText(/取消任务/).count()) throw Error("在任交接出现任意改派或取消");
   await active.getByRole("textbox").fill("交接时保留导出约束");
-  if (await button(active, "提交答复").isEnabled()) throw Error("允许只凭补充说明交接");
+  if (await button(active, "确认答复").isEnabled()) throw Error("允许只凭补充说明交接");
   await active.getByRole("radio", { name: /确认接手/ }).check();
   if (await active.getByRole("checkbox").count()) throw Error("固定成员出现转固定入口");
   await page.screenshot({ path: "handover-current.png" });

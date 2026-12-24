@@ -215,7 +215,7 @@ it("子区按名称筛选，失败可查，主频道入口和弹窗原位回答�
   expect(menu.queryByText("校对目录")).toBeNull();
   fireEvent.click(menu.getByRole("button", { name: "整理目录，1 项待答" }));
   expect(menu.getByLabelText("按原分组")).toBeChecked();
-  fireEvent.click(menu.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(menu.getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(writes.filter(item => item.url !== "/api/v1/me/inbox/read")).toEqual([{
     url: expect.stringMatching(/\/answer$/), body: { version: 2, answers: [{ question_id: "q", option_ids: ["yes"] }] },
   }]));
@@ -291,7 +291,7 @@ it("未提交的选择在简报收起后可辨认，切回时仍保留，未读�
   fireEvent.click(toggle);
   fireEvent.click(entry.getByLabelText("按原分组"));
   fireEvent.click(toggle);
-  expect(toggle).toHaveTextContent("未提交");
+  expect(toggle).toHaveTextContent("未发送");
   fireEvent.click(toggle);
   expect(entry.getByLabelText("按原分组")).toBeChecked();
   expect(writes.filter(item => item.url !== "/api/v1/me/inbox/read")).toHaveLength(0);
@@ -333,7 +333,7 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   fireEvent.click(button("子区"));
   fireEvent.click(button("创建"));
   expect(screen.getByLabelText("需求")).toHaveValue("按日期排序");
-  expect(screen.getByText("未提交草稿")).toBeVisible();
+  expect(screen.getByText("未创建的草稿")).toBeVisible();
   fireEvent.click(button("创建并开始"));
   await screen.findByRole("region", { name: "当前子区" });
   expect(writes).toEqual([{ url: "/api/v1/me/inbox/read", body: { channels: [{ ...scope, through_message_id: "102" }] } },
@@ -365,15 +365,15 @@ it("创建回执未知时区分原样重试与新草稿，返回保留筛选，�
   expect(button("创建并开始")).toBeDisabled();
   fireEvent.change(title, { target: { value: "核对清单" } });
   fireEvent.click(button("创建并开始"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/再次提交将原样重试/);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/再次创建将原样重试/);
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   fireEvent.click(button("重试创建并开始"));
-  await screen.findByText(/再次提交将原样重试/);
+  await screen.findByText(/再次创建将原样重试/);
   expect(calls).toHaveLength(2);
   expect(calls[0].body).toBe(calls[1].body);
   expect(new Headers(calls[0].headers).get("Idempotency-Key")).toBe(new Headers(calls[1].headers).get("Idempotency-Key"));
   fireEvent.change(title, { target: { value: "新的清单" } });
-  expect(screen.getByText(/提交当前草稿会另建子区/)).toBeVisible();
+  expect(screen.getByText(/使用当前草稿会另建子区/)).toBeVisible();
   fireEvent.click(button("返回列表"));
   expect(screen.getByRole("searchbox")).toHaveValue("校对");
   fireEvent.click(button("创建"));
@@ -486,7 +486,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   expect(splitStatus).toHaveAttribute("data-state", "running");
   expect(splitStatus.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
   expect(splitStatus.compareDocumentPosition(screen.getByText(running.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.queryByText(/子区 ·/)).toBeNull();
+  expect(screen.queryByText(/子区 /)).toBeNull();
   expect(screen.queryByText("小林")).toBeNull();
   expect(screen.queryByText(/进行中/)).toBeNull();
   expect(button("关闭子区")).toHaveAttribute("aria-keyshortcuts", "Escape");
@@ -611,5 +611,6 @@ it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消�
   expect(rule(".subarea-dialog .subarea-activity:hover")).toContain("background: var(--color-floating);");
   expect(rule(".subarea-dialog .subarea-activity .subarea-open:hover:not(:disabled),\n.subarea-dialog .subarea-activity .subarea-open:focus-visible,\n.subarea-dialog .subarea-activity .subarea-open:enabled:active")).toContain("background: transparent;");
   expect(rule(".subarea-meta")).toContain("gap: 20px;");
-  expect(rule(".subarea-preview > time::before")).toContain('content: "·";');
+  expect(rule(".subarea-preview")).toContain("gap: 6px;");
+  expect(css).not.toContain(".subarea-preview > time::before");
 });

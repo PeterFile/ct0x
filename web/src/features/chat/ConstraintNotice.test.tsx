@@ -95,8 +95,8 @@ it("点开后按输入身份翻页，对照约束版本和任务版本，读完�
     path + "/tasks/t/work-inputs?limit=100", path + "/tasks/t/work-inputs?limit=100&before=next",
   ]);
   expect(screen.queryByText("弄错对象")).toBeNull();
-  expect(screen.getByText("原约束 · 版本 0")).toBeVisible();
-  expect(screen.getByText("新约束 · 版本 1")).toBeVisible();
+  expect(screen.getByText("原约束 版本 0")).toBeVisible();
+  expect(screen.getByText("新约束 版本 1")).toBeVisible();
   expect(screen.getByText(/任务版本 2/)).toBeVisible();
   expect(screen.queryByText(/已恢复|替换约束|追加约束/)).toBeNull();
   fireEvent.click(screen.getByText("查看技术标识"));

@@ -197,7 +197,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     } catch (error) {
       const reason = errorText(error);
       const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
-      const text = notice ? notice.action + " · " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
+      const text = notice ? notice.action + " " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
       setStatus({ path, target, error: true, text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
@@ -252,7 +252,7 @@ export function Form({ onSubmit, children, readOnly }: { onSubmit: (data: FormDa
 export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
   const project = context.projectName || "当前项目";
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
-  const label = project + " · " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
+  const label = project + " " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
   const text = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
@@ -386,7 +386,7 @@ export function TechnicalFacts({ rows, label = "查看技术标识", description
 export function RecordTime({ at }: { at: string }) {
   const date = new Date(at);
   if (!at || !(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
-  const stamp = formatDateTime(at) + " · " + at;
+  const stamp = formatDateTime(at) + " " + at;
   return <button type="button" className="button-link" aria-label={`记录于 ${stamp}`} data-tip={stamp} data-tip-on-click>
     <time dateTime={at}>{formatShortDateTime(at)}</time>
   </button>;
@@ -437,7 +437,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
       </button>
-      {selected === null && <h3>{createLabel}{createStatus && <small> · {createStatus}</small>}</h3>}
+      {selected === null && <h3>{createLabel}{createStatus && <small> {createStatus}</small>}</h3>}
       {children}
     </section>}
   </div>;

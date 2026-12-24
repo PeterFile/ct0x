@@ -13,7 +13,7 @@ async function open(detail: object) {
   const request = vi.fn(async (path: string) => path.endsWith("/current") ? run : { items: [run], next_cursor: "" });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   const list = within(await screen.findByRole("region", { name: "运行列表" }));
-  const state = run.state === "failed" ? /^失败 ·/ : run.state === "running" ? /^运行中 ·/ : /^已完成 ·/;
+  const state = run.state === "failed" ? /^失败 / : run.state === "running" ? /^运行中 / : /^已完成 /;
   fireEvent.click(await list.findByRole("button", { name: state }));
   return within(await screen.findByRole("region", { name: "运行详情" }));
 }
@@ -72,7 +72,7 @@ it("只按实际回执展示精简步骤、搜索和最慢标记，移除工具�
   expect(items).toHaveLength(6);
   expect(trace.queryByText(/等待执行.*读取文件/)).toBeNull();
   expect(items[0]).toHaveTextContent(/思考.*2 秒/);
-  const slowest = items.find(item => item.textContent?.includes("读取文件 · 销售.csv"))!;
+  const slowest = items.find(item => item.textContent?.includes("读取文件 销售.csv"))!;
   expect(slowest).toHaveTextContent("4 秒");
   expect(slowest.querySelector(".trace-slowest")).toHaveTextContent("最慢");
   const connector = items.find(item => item.textContent?.includes("调用连接器"))!;
@@ -94,7 +94,7 @@ it("只按实际回执展示精简步骤、搜索和最慢标记，移除工具�
   fireEvent.change(search, { target: { value: "新表" } });
   expect(trace.getByText("匹配 1 / 6")).toBeVisible();
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
-  expect(trace.getByRole("listitem")).toHaveTextContent(/编辑文件 · 新表\.txt.*2 秒/);
+  expect(trace.getByRole("listitem")).toHaveTextContent(/编辑文件 新表\.txt.*2 秒/);
   expect(trace.queryByText("思考")).toBeNull();
   const legend = within(trace.getByRole("group", { name: "原时间线图例" }));
   for (const text of ["调用模型", "调用工具", "失败"]) expect(legend.getByText(text)).toBeVisible();
@@ -130,9 +130,9 @@ it("按语义展示思考摘要、命令详情、外部连接器与平台工具�
   expect(trace.getByText("思考")).toBeVisible();
   expect(trace.getAllByText("go test ./internal/platform -run TestTrace")).toHaveLength(2);
   expect(trace.getByText("github/list_issues")).toBeVisible();
-  expect(trace.getByText("检索与回读历史 · 搜索「部署」")).toBeVisible();
+  expect(trace.getByText("检索与回读历史 搜索「部署」")).toBeVisible();
   expect(trace.getByText("读取文件")).toBeVisible();
-  expect(trace.queryByText("读取文件 · 读取文件")).toBeNull();
+  expect(trace.queryByText("读取文件 读取文件")).toBeNull();
   expect(trace.getByText("等待回执")).toBeVisible();
   expect(trace.getByText("核对回执")).toBeVisible();
   expect(trace.queryByText(/2 次/)).toBeNull();
@@ -195,7 +195,7 @@ it("单轮成员汇总行可折叠展开子步骤，搜索时自动展开并保�
   fireEvent.change(search, { target: { value: "销售.csv" } });
   expect(root).toHaveAttribute("aria-expanded", "true");
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
-  expect(trace.getByRole("listitem")).toHaveTextContent("读取文件 · 销售.csv");
+  expect(trace.getByRole("listitem")).toHaveTextContent("读取文件 销售.csv");
   fireEvent.click(root);
   expect(root).toHaveAttribute("aria-expanded", "true");
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
@@ -218,7 +218,7 @@ it("只有排队记录时不画已执行工具图例，不补开始或结束时�
   expect(legend.getByText("等待")).toBeVisible();
   expect(legend.getByText("调用工具")).not.toBeVisible();
   const row = trace.getByRole("listitem");
-  expect(row).toHaveTextContent(/读取文件 · 表头\.md.*等待执行.*耗时未知/);
+  expect(row).toHaveTextContent(/读取文件 表头\.md.*等待执行.*耗时未知/);
   fireEvent.click(row.querySelector(".trace-row")!);
   expect(trace.queryByLabelText("步骤详情")).toBeNull();
 });
@@ -287,7 +287,7 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
     expect(thinking).not.toHaveAttribute("data-running");
     expect(thinking.querySelector<HTMLElement>(".trace-track i")!.style.width).toBe("20%");
 
-    const reading = midItems.find(item => item.textContent?.includes("读取文件 · 销售.csv"))!;
+    const reading = midItems.find(item => item.textContent?.includes("读取文件 销售.csv"))!;
     expect(reading).toHaveAttribute("data-running", "true");
     expect(reading).toHaveTextContent("1 秒");
     expect(reading.querySelector(".trace-slowest")).toBeNull();
@@ -313,7 +313,7 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
     expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("1");
     expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
     expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("3");
-    const doneRead = trace.getAllByRole("listitem").find(item => item.textContent?.includes("读取文件 · 销售.csv"))!;
+    const doneRead = trace.getAllByRole("listitem").find(item => item.textContent?.includes("读取文件 销售.csv"))!;
     expect(doneRead).not.toHaveAttribute("data-running");
     expect(doneRead.querySelector(".trace-slowest")).toHaveTextContent("最慢");
 
@@ -334,7 +334,7 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
     act(() => vi.advanceTimersByTime(1600));
     expect(slider).toHaveValue("3200");
     expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("3.2 秒");
-    expect(trace.getAllByRole("listitem").some(item => item.textContent?.includes("读取文件 · 销售.csv"))).toBe(true);
+    expect(trace.getAllByRole("listitem").some(item => item.textContent?.includes("读取文件 销售.csv"))).toBe(true);
 
     fireEvent.click(trace.getByRole("button", { name: "从头重放" }));
     expect(trace.queryAllByRole("listitem")).toHaveLength(0);

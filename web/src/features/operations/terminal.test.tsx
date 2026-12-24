@@ -151,7 +151,7 @@ it("serializes nonpersistent keyboard input, sends fitted dimensions and waits f
   expect(await screen.findByText("终端连接中断，正在重连…")).toBeVisible();
   expect(screen.queryByText(/已退出/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "核对退出状态" }));
-  expect(await screen.findByText("已退出 · 退出码 7")).toBeVisible();
+  expect(await screen.findByText("已退出 退出码 7")).toBeVisible();
   expect(fetcher.mock.calls.find(([url]) => url.endsWith("/reconcile"))?.[1]?.headers).toHaveProperty("Idempotency-Key", expect.any(String));
 });
 
@@ -174,7 +174,7 @@ it("renders all retained output after the first proven terminal state", async ()
     source.close();
   });
   const current = screen.getByRole("region", { name: "当前终端" });
-  expect(await within(current).findByText("已退出 · 退出码 0")).toBeVisible();
+  expect(await within(current).findByText("已退出 退出码 0")).toBeVisible();
   expect(await within(current).findByText("remaining output")).toBeVisible();
   expect(screen.queryByText("终端连接中断，正在重连…")).toBeNull();
 });

@@ -32,7 +32,7 @@ it("未读只摘录来源吻合的开放问题，另一位同文成员仍独立�
   render(<InboxMessages scope={first} mentions={false} revision={1} decisions={[decision]} onDecision={open} onJump={jump} />);
   const rows = await screen.findAllByRole("article");
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveTextContent("第一天出发吗？ · 共 2 题");
+  expect(rows[0]).toHaveTextContent("第一天出发吗？ 共 2 题");
   expect(rows[0]).not.toHaveTextContent("广场");
   expect(rows[1]).toHaveTextContent("阿清");
   expect(rows[1]).toHaveTextContent("广场");
@@ -52,7 +52,7 @@ it("未读只摘录来源吻合的开放问题，另一位同文成员仍独立�
   for (const [text, summary] of [["请回答以下问题", "第一天出发吗？"], ["出行方式", "出行方式"]]) {
     const updated = { ...decision, question: { ...decision.question, text } };
     const content = source.content.replace(decision.question.text, text);
-    expect(questionPreview({ ...source, content }, updated)).toBe(summary + " · 共 2 题");
+    expect(questionPreview({ ...source, content }, updated)).toBe(summary + " 共 2 题");
     expect(questionPreview(source, updated)).toBeUndefined();
   }
 });
@@ -74,7 +74,7 @@ it("本频道回执只在展开后读取，隔离其他频道和未答事项，�
   fireEvent.click(screen.getByText("本频道已答回执"));
   expect(await screen.findByRole("alert")).toHaveTextContent("与当前频道或答复状态不符");
   expect(screen.queryByText(/其他频道|其他项目|错误问题/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
   expect(button("查看原提问").closest("article")?.firstElementChild?.tagName).toBe("DETAILS");
   fireEvent.click(button("查看原提问"));
   fireEvent.click(button("查看原频道答复"));
@@ -134,11 +134,11 @@ it("同来源多题先列摘要，题名切换共享原稿，待确认单独标�
   expect(screen.getByRole("textbox")).toHaveValue("");
   fireEvent.click(button(decision.question.text));
   expect(screen.getByRole("textbox")).toHaveValue("留原稿");
-  expect(screen.getAllByRole("button", { name: "提交答复" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "确认答复" })).toHaveLength(1);
   localStorage.setItem("aw:v1:writes", JSON.stringify([{ path: "/api/v1/me/decisions/d/answer", method: "POST", key: "same",
     body: { version: 1, text: "旧答复" } }]));
   app.rerender(view([decision], new Set(["d"])));
-  expect(screen.getByText("可答 0 · 答复待确认 1")).toBeVisible();
+  expect(screen.getByText("可答 0 答复待确认 1")).toBeVisible();
   expect(button("支付 / 日常")).toHaveTextContent("写入待确认");
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(button("查看原提问"));

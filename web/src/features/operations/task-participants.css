@@ -186,11 +186,6 @@
 .participant-popover-status {
   color: var(--color-secondary);
 }
-.participant-popover-status::before {
-  content: "·";
-  margin-inline-end: 6px;
-  color: var(--color-muted);
-}
 .participant-popover-item-missing {
   display: flex;
   align-items: center;

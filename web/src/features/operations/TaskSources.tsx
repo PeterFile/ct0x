@@ -58,7 +58,7 @@ export function TaskSourceLink({ context, source }: {
   if (!source || !scope?.channel_id) return null;
   const origin = { project_id: scope.project_id, channel_id: scope.channel_id, message_id: source.id };
   return <small className="task-source-link">
-    草稿来源 · {context.onMessageJump ? <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>
+    草稿来源 {context.onMessageJump ? <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>
       回看原话 #{source.sequence}
     </button> : `原话 #${source.sequence}`}
   </small>;
@@ -94,7 +94,7 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
         {messages.length ? <div className="ws-stack">
           <Select label="本频道中你发过的消息" name="source" selected={source?.id ?? ""}
             onChange={preview => change({ preview, before: page.before })}
-            options={messages.map(message => [message.id, `#${message.sequence} · ${excerpt(message.content)}`])}
+            options={messages.map(message => [message.id, `#${message.sequence} ${excerpt(message.content)}`])}
             placeholder="选择一条消息" />
           {source && source.content !== excerpt(source.content) && <p tabIndex={0} className="ops-prose task-source-preview">{source.content}</p>}
           {source && <small>{updated}，{description}。</small>}

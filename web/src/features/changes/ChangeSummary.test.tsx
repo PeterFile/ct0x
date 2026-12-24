@@ -152,7 +152,7 @@ it("核对中的本轮与续办保留各自分支，逐文件观察优先于整�
     continuation: { attempt_id: "later", application: "applied", branch: "review/next" },
     files: [{ ...run.files[0], attribution: "observed" }] }} />);
   const button = screen.getByRole("button", { name: /1 个文件有变更/ });
-  expect(button).toHaveTextContent("本轮工作树合入待核对 · 目标 review/current");
+  expect(button).toHaveTextContent("本轮工作树合入待核对 目标 review/current");
   expect(button).toHaveTextContent("续办工作树已合入 review/next");
   expect(button).not.toHaveTextContent("已合入 review/current");
   expect(button).toHaveTextContent("归属不确定");
@@ -186,7 +186,7 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(toggle).not.toHaveTextContent("+0");
   fireEvent.click(toggle);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog).toHaveTextContent("运行期间观察到，归属不确定 · 运行失败");
+  expect(dialog).toHaveTextContent("运行期间观察到，归属不确定 运行失败");
   expect(dialog).toHaveTextContent("可能包含同时进行的其他改动");
   expect(dialog).toHaveTextContent("你或其他程序");
   expect(dialog).not.toHaveTextContent("合入");
@@ -224,7 +224,7 @@ it("单文件按本轮口径读一次行数，旧路径和新路径并列，键�
   expect(row).toHaveAccessibleDescription(/\+0\s*−0/);
   expect(dialog.getByRole("heading", { level: 2 })).toHaveTextContent(/\+0\s*−0/);
   expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent("old.txt → new.txt");
-  expect(dialog.getByText(/#讨论 · 保留原样/)).toBeVisible();
+  expect(dialog.getByText(/#讨论 保留原样/)).toBeVisible();
   expect(dialog.queryByRole("button", { name: "定位触发消息" })).toBeNull();
   const origin = dialog.getByText("查看来源标识");
   fireEvent.click(origin);
@@ -397,5 +397,5 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
   expect(screen.getByRole("button", { name: "移除附件 表头.csv" })).toBeEnabled();
   expect(screen.getByRole("radio", { name: "是" })).toBeChecked();
   expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("保留中文表头");
-  expect(screen.getByRole("button", { name: "提交答复" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "确认答复" })).toBeEnabled();
 });

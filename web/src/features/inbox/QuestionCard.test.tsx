@@ -30,7 +30,7 @@ it.each(["请确认以下问题", "请回答以下问题"])("原生多题用当�
   expect(first.querySelector("time")).toHaveAttribute("datetime", expires);
   expect(first).not.toHaveTextContent(text);
   expect(first.textContent?.split("纳入周末吗？")).toHaveLength(2);
-  expect(screen.getByRole("radio", { name: "否" })).toHaveAccessibleDescription("推荐 · 现有记录只有工作日");
+  expect(screen.getByRole("radio", { name: "否" })).toHaveAccessibleDescription("推荐 现有记录只有工作日");
   expect(screen.getByRole("heading")).toHaveTextContent("第 1 题，共 3 题");
   fireEvent.click(screen.getByRole("radio", { name: "是" }));
   change("自定义或补充", "周六");
@@ -39,7 +39,7 @@ it.each(["请确认以下问题", "请回答以下问题"])("原生多题用当�
   click("改为整题回复");
   expect(screen.getAllByRole("listitem")).toHaveLength(3);
   expect(screen.getByRole("heading", { name: "整题回复" })).toBeVisible();
-  expect(screen.getByText("一次提交全部 3 题")).toBeVisible();
+  expect(screen.getByText("一次发送全部 3 题")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("");
   click("逐题作答");
   click("上一题");
@@ -55,7 +55,7 @@ it("单题切换为直接回复只展示一份原话，普通确认不触发命�
   const decision: Decision = { ...item, question: { text: single.text, action: "native_reply", items: [single] } };
   render(<DecisionCard decision={decision} onAnswer={vi.fn()} request={send} />);
   fireEvent.click(screen.getByRole("radio", { name: "是" }));
-  expect(button("提交答复")).toBeEnabled();
+  expect(button("确认答复")).toBeEnabled();
   expect(screen.queryByRole("button", { name: "仅允许本次" })).toBeNull();
   click("改为整题回复");
   expect(screen.getByRole("heading", { name: single.text })).toBeVisible();
@@ -130,14 +130,14 @@ it("按题保留选项和补充，重开、切换作答方式和回看不丢草�
   click("逐题作答");
   click("上一题");
   click("下一题");
-  click("提交答复");
+  click("确认答复");
   expect(send).toHaveBeenCalledTimes(1);
   expect(send.mock.calls[0][1].body).toEqual({ version: 3, answers: [
     { question_id: "when", option_ids: ["no"] },
     { question_id: "format", text: "改用表格" },
     { question_id: "fields", option_ids: ["name", "date"], text: "日期用本地时间" },
   ] });
-  const summary = await screen.findByText("答复已保存 · 确认导出范围");
+  const summary = await screen.findByText("答复已保存 确认导出范围");
   expect(summary.closest("details")).not.toHaveAttribute("open");
   fireEvent.click(summary);
   expect(screen.getByText(/名称、日期，日期用本地时间/)).toBeVisible();
@@ -157,11 +157,11 @@ it("同一版本在多个入口同步，中文输入法确认不提交，换版�
   fireEvent.compositionEnd(input);
   expect(send).not.toHaveBeenCalled();
   expect(first.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("只看工作日");
-  fireEvent.click(first.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(first.getByRole("button", { name: "确认答复" }));
   expect(send.mock.calls[0][1].body).toEqual({ version: 3, text: "只看工作日" });
-  expect(await first.findByText("答复已保存 · 只看工作日")).toBeVisible();
-  expect(second.getByText("答复已保存 · 只看工作日")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(await first.findByText("答复已保存 只看工作日")).toBeVisible();
+  expect(second.getByText("答复已保存 只看工作日")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
   view.rerender(<DecisionCard key="new" decision={{ ...item, version: 4 }} onAnswer={vi.fn()} />);
   expect(button("下一题")).toBeDisabled();
 });
@@ -175,14 +175,14 @@ it("截止时收回按钮，不能提交已撤销或服务器拒绝的旧问题"
   expect(screen.queryByRole("radio")).toBeNull();
   vi.useRealTimers();
   view.rerender(<DecisionCard decision={{ ...item, status: "withdrawn" }} onAnswer={vi.fn()} />);
-  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
   send.mockRejectedValue(new ApiError(412, { code: "precondition_failed", message: "问题版本失效" }));
   view.rerender(<DecisionCard key="reopened" decision={item} request={send as ApiRequest} onAnswer={vi.fn()} />);
   click("改为整题回复");
   change("回复全部问题", "全部");
-  click("提交答复");
+  click("确认答复");
   await screen.findByText(/问题版本失效/);
-  expect(screen.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
 });
 
 it("原生文字问题直接作答，网络中断只能按原键重试", async () => {
@@ -195,9 +195,9 @@ it("原生文字问题直接作答，网络中断只能按原键重试", async (
   });
   render(<DecisionCard decision={question} onAnswer={vi.fn()} />);
   change("回复全部问题", "报告.txt");
-  click("提交答复");
+  click("确认答复");
   fireEvent.click(await screen.findByRole("button", { name: "重试原答复" }));
-  await screen.findByText("答复已保存 · 报告.txt");
+  await screen.findByText("答复已保存 报告.txt");
   expect(writes).toHaveLength(2);
   expect(writes[1].body).toEqual(writes[0].body);
   expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
@@ -228,14 +228,14 @@ it("待确认的答复没有进度回执，已发给运行器也不代表接收�
   const view = render(<DecisionCard decision={item} request={send} onAnswer={vi.fn()} />);
   click("改为整题回复");
   change("回复全部问题", "仅工作日");
-  click("提交答复");
+  click("确认答复");
   await screen.findByRole("alert");
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("仅工作日");
   for (const [stage, label] of [["saved", "答复已保存"], ["received", "答复已接收"], ["resumed", "工作已恢复"]] as const) {
     view.rerender(<DecisionCard decision={{ ...receipt, answer_progress: stage }} onAnswer={vi.fn()} />);
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent(label + " · 只看工作日");
+    expect(status).toHaveTextContent(label + " 只看工作日");
     if (stage === "saved") fireEvent.click(status);
     expect(screen.getByText(item.question.text)).toBeVisible();
   }
@@ -253,7 +253,7 @@ it("CLI 确认仅提交明确的单次操作，不接受普通答复或未知请
   click("仅允许本次");
   expect(send).toHaveBeenCalledOnce();
   expect(send.mock.calls[0][1].body).toEqual({ version: 3, permission: "allow_once" });
-  expect(await screen.findByText("答复已保存 · 仅允许本次")).toBeVisible();
+  expect(await screen.findByText("答复已保存 仅允许本次")).toBeVisible();
   view.rerender(<DecisionCard key="expired" decision={{ ...question, question: { ...question.question, facts: undefined } }}
     onAnswer={vi.fn()} request={send} />);
   expect(screen.queryByRole("button", { name: "仅允许本次" })).toBeNull();
@@ -276,7 +276,7 @@ it("拒绝原生操作后断线，重试只重送原来的拒绝", async () => {
   render(<DecisionCard decision={question} onAnswer={vi.fn()} />);
   click("拒绝本次");
   fireEvent.click(await screen.findByRole("button", { name: "重试拒绝本次" }));
-  await screen.findByText("答复已保存 · 拒绝本次");
+  await screen.findByText("答复已保存 拒绝本次");
   expect(writes).toHaveLength(2);
   expect(JSON.parse(String(writes[0].body))).toEqual({ version: 3, permission: "deny_once" });
   expect(writes[1].body).toEqual(writes[0].body);
@@ -308,7 +308,7 @@ it("问题过期后保留逐题选择、补充和整题草稿，原答复不会�
   change("回复全部问题", "使用自然周");
   act(() => vi.advanceTimersByTime(5100));
   expect(screen.getByText(/问题已过期/)).toBeVisible();
-  expect(screen.getByText(/纳入周末吗？ · 否 · 按工作日\s+使用自然周/)).toBeVisible();
+  expect(screen.getByText(/纳入周末吗？ 否 按工作日\s+使用自然周/)).toBeVisible();
   expect(screen.queryByRole("button", { name: /提交|重试/ })).toBeNull();
   expect(request).not.toHaveBeenCalled();
 });
@@ -322,10 +322,10 @@ it("未确认的分题原答复不会因表单隐式提交而重发", async () =
   localStorage.setItem("aw:v1:writes", JSON.stringify([{ path, method: "POST", body, key: "same" }]));
   const request = vi.fn().mockResolvedValue(receipt);
   render(<DecisionCard decision={item} request={request} onAnswer={vi.fn()} />);
-  expect(screen.getByText(/纳入周末吗？ · 是\s+导出格式 · 表格\s+保留哪些列？ · 名称、日期/)).toBeVisible();
+  expect(screen.getByText(/纳入周末吗？ 是\s+导出格式 表格\s+保留哪些列？ 名称、日期/)).toBeVisible();
   fireEvent.submit(screen.getByRole("form"));
   expect(request).not.toHaveBeenCalled();
   click("重试原答复");
-  await screen.findByText("答复已保存 · 只看工作日");
+  await screen.findByText("答复已保存 只看工作日");
   expect(request).toHaveBeenCalledExactlyOnceWith(path, { method: "POST", key: "same", body });
 });

@@ -44,7 +44,7 @@ async page => {
   await profilePicker.getByRole("button", { name: "低", exact: true }).click();
   await page.screenshot({ path: "template-picker.png" });
   await profilePicker.getByRole("button", { name: "应用选择" }).click();
-  if (!(await profileTrigger.innerText()).includes("Codex · Atlas Mini · 低")) throw Error("模板未回填三栏选择");
+  if (!(await profileTrigger.innerText()).includes("Codex Atlas Mini 低")) throw Error("模板未回填三栏选择");
   await page.screenshot({ path: "template-selection.png" });
   const templateName = "核对列名";
   await settings.getByRole("textbox", { name: "名称", exact: true }).fill(templateName);
@@ -211,7 +211,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await choice(tint).check();
   await choice("南瓜").check();
-  await editor.getByText("固定橙色 · 头像仅存此浏览器", { exact: true }).waitFor();
+  await editor.getByText("固定橙色，头像仅存此浏览器", { exact: true }).waitFor();
   if (await editor.getByRole("group", { name: "颜色" }).count() ||
     await appearance(editor.getByRole("img", { name: "预览 橙色南瓜" })) !== "#FF6700,pumpkin") {
     throw new Error("南瓜头像未固定为橙色");

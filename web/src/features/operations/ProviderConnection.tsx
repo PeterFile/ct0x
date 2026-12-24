@@ -57,7 +57,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
   async function connect(choice?: ConnectionModel) {
     if (write.busy) return;
     const receipt = choice ? `已保存 ${name} 模型选择。` :
-      saved ? `已恢复 ${name} 自动选择。` : `已提交 ${name} 默认模型重检。`;
+      saved ? `已恢复 ${name} 自动选择。` : `已请求重新检测 ${name} 默认模型。`;
     const result = await write.send<ConnectionModel>(path, "POST", choice || {}, {
       target: name, action: choice ? "保存指定模型" : saved ? "恢复自动选择" : "重检默认模型", receipt,
     });
@@ -74,7 +74,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       {!!models.length && <ConnectionModelSelect name={name} models={models} selection={manual ? "manual" : selection}
         onSelect={select} disabled={disabled} changed={changed} />}
       {manual && <div className="connection-fields">
-        <label><span>{name} 厂商{!models.length && changed && <small>未提交</small>}</span>
+        <label><span>{name} 厂商{!models.length && changed && <small>未保存</small>}</span>
           <input name="provider" aria-label={name + " 厂商"} required={!automatic} disabled={disabled} value={fields.provider}
             onChange={event => edit({ selection: "manual", fields: { ...fields, provider: event.currentTarget.value } })} />
         </label>
@@ -97,7 +97,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       {unchecked && !changed && (!notice || write.confirmed) ?
         <p className="connection-limit" role="status">{name} 模型选择已保存，检测尚未完成。</p> : notice}
       {saved && <div className="connection-actions connection-reset">
-        <span id={resetId}>立即提交，清除指定模型</span>
+        <span id={resetId}>立即生效，清除指定模型</span>
         <button type="button" className="button-secondary" disabled={write.busy}
           aria-describedby={localDefault ? resetId + " " + riskId : resetId} onClick={() => void connect()}>恢复自动选择</button>
       </div>}

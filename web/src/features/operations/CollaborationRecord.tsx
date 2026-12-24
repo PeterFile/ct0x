@@ -53,13 +53,13 @@ export function CollaborationRecord({ item, names, revision }: {
   const role = delegation ? "协作成员" : reportKinds[item.kind];
   const historical = item.task_revision != null && revision != null && item.task_revision !== revision;
   const name = person(actor);
-  const label = name + " · " + role;
+  const label = name + " " + role;
   return <article className="task-collab-card" aria-label={label}>
     <header>
       {actor && <Avatar id={actor} kind={actor === "user" ? "user" : "member"} size={20} />}
       <span className="collab-person">
         <strong>{name}</strong>
-        <span>{role}{!delegation && same && " · 兼登记人"}</span>
+        <span>{role}{!delegation && same && " 兼登记人"}</span>
       </span>
       <RecordTime at={item.created_at} />
     </header>
@@ -73,7 +73,7 @@ export function CollaborationRecord({ item, names, revision }: {
       {!same && <span>登记人 {person(author)}</span>}
       {!delegation && item.coordinator_member_id && <span>该次接收协调员 {person(item.coordinator_member_id)}</span>}
     </div>}
-    <TechnicalFacts label={delegation ? "查看委派标识" : "查看报告标识"} description={label + " · " + item.created_at} rows={[
+    <TechnicalFacts label={delegation ? "查看委派标识" : "查看报告标识"} description={label + " " + item.created_at} rows={[
       [delegation ? "委派 ID" : "关联委派", delegation ? item.id : item.delegation_id],
       ["所属分派 ID", item.assignment_id], ["登记人轮次", item.author_turn_id], ["登记人执行", item.author_attempt_id],
       ["通知消息", item.notice_message_id], ["报告 ID", delegation ? undefined : item.id],

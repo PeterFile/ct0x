@@ -41,7 +41,7 @@ describe("运维面板出站请求", () => {
     expect(within(held.closest("article") as HTMLElement).queryByText("核对未知结果")).toBeNull();
     expect(await screen.findByText("先核验进程，可能直接结算并释放执行锁")).toBeVisible();
     fireEvent.click(screen.getByText("核对未知结果"));
-    fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+    fireEvent.click(screen.getByRole("button", { name: "一级对账 核验进程" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("核对原生执行变更");
     expect(screen.getByText("变更1.txt")).toBeVisible();
     expect(screen.getByText(/此处显示前 1 项/)).toBeVisible();
@@ -76,20 +76,20 @@ describe("运维面板出站请求", () => {
     });
     render(<OperationsPanel section="reconcile" revision={0} members={[]} request={request as ApiRequest}
       attemptSubject={() => ({ project: "设计", task: "导出", actor: "小林" })} />);
-    expect(await screen.findByRole("heading", { name: "设计 · 导出 · 小林" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "设计 导出 小林" })).toBeVisible();
     fireEvent.click(screen.getByText("核对未知结果"));
     expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
     fireEvent.click(screen.getByText("进程诊断"));
     fireEvent.click(screen.getByText("进程启动时间").nextElementSibling!.querySelector("button")!);
     expect(screen.getByText(created_at)).toBeVisible();
     for (let i = 0; i < 2; i++) {
-      fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+      fireEvent.click(screen.getByRole("button", { name: "一级对账 核验进程" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("未收到对应执行的结算回执");
       expect(screen.queryByText("receipt")).toBeNull();
     }
-    fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+    fireEvent.click(screen.getByRole("button", { name: "一级对账 核验进程" }));
     await screen.findByText("没有待对账的执行。");
-    expect(screen.getByText("执行 attempt · 对账后确认失败")).toBeVisible();
+    expect(screen.getByText("执行 attempt 对账后确认失败")).toBeVisible();
     expect(screen.getAllByRole("status").filter(item => item.textContent?.includes("对账后确认失败"))).toHaveLength(1);
     fireEvent.click(screen.getByText("查看对账审计标识"));
     expect(screen.getByText("receipt")).toBeVisible();

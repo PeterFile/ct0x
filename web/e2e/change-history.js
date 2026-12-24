@@ -29,7 +29,7 @@ async page => {
   const first = items.find(run => run.files[0].path === "first.txt");
   await docs.waitFor();
   if (items.length !== 3 || await rows.count() !== 3 || patches || taskReads ||
-      !(await docs.innerText()).includes("#文档 · " + guide.task_title) ||
+      !(await docs.innerText()).includes("#文档 " + guide.task_title) ||
       await docs.locator("time").getAttribute("datetime") !== guide.created_at ||
       !(await summary(docs).innerText()).includes("工作树未合入")) throw new Error("项目范围、来源或按需读取有误");
   await page.screenshot({ path: "project.png" });

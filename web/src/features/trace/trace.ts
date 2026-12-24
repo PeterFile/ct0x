@@ -299,23 +299,23 @@ function toolTitle(tool: LiveTool) {
   const action = toolAction(tool);
   if (tool.source === "platform" || tool.operation) {
     const extra = tool.detail || tool.summary;
-    return extra && extra !== action.name ? `${action.name} · ${extra}` : action.name;
+    return extra && extra !== action.name ? `${action.name} ${extra}` : action.name;
   }
   if (tool.kind === "command") {
     if (tool.detail) return tool.detail;
-    if (tool.summary && tool.summary !== action.name) return `${action.name} · ${tool.summary}`;
+    if (tool.summary && tool.summary !== action.name) return `${action.name} ${tool.summary}`;
     return action.name;
   }
   if (tool.kind === "connector") {
     if (tool.detail) return tool.detail;
     if (tool.name || tool.summary) {
       const base = tool.name || "连接器";
-      return tool.summary && tool.summary !== base ? `${base} · ${tool.summary}` : base;
+      return tool.summary && tool.summary !== base ? `${base} ${tool.summary}` : base;
     }
     return "调用连接器";
   }
   const extra = tool.detail || tool.summary;
-  return extra && extra !== action.name ? `${action.name} · ${extra}` : action.name;
+  return extra && extra !== action.name ? `${action.name} ${extra}` : action.name;
 }
 
 function timeline(steps: TraceStep[], created?: number, finished?: number) {
@@ -449,7 +449,7 @@ const status = new Map(Object.entries({
 
 export function collaborationTrace(graph: RunTrace) {
   const choices = graph.runs.map((run, index) => {
-    const ordinal = " · 第 " + (index + 1) + " 轮";
+    const ordinal = " 第 " + (index + 1) + " 轮";
     return { id: run.id, label: (run.member_name || "成员不可见") + ordinal, ordinal };
   });
   const byID = new Map(choices.map(choice => [choice.id, choice]));
@@ -461,7 +461,7 @@ export function collaborationTrace(graph: RunTrace) {
     const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
     return {
       id: "run-" + entry.id, kind: "run", icon: "run", memberID: entry.member_id, name: target.label, ordinal: target.ordinal, targets: [target],
-      state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
+      state: toolError && !failed ? runStates[entry.state] + " 有工具失败" : runStates[entry.state],
       failed: failed || toolError,
       start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
     };
@@ -474,7 +474,7 @@ export function collaborationTrace(graph: RunTrace) {
     const shown = link.kind === "question" ? source : target ?? source;
     steps.push({
       id: link.kind + "-" + link.source_id, kind: waiting ? "wait" : "handoff", icon: waiting ? "wait" : "handoff",
-      name: links[link.kind] + " · " + shown.label,
+      name: links[link.kind] + " " + shown.label,
       ordinal: shown.ordinal,
       state: link.kind === "delegation" && !target && link.state === "active" ? "未见认领" : status.get(link.state) ?? "状态未知",
       targets: target ? [source, target] : [source],

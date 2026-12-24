@@ -40,7 +40,7 @@ export function runAction(run: LiveRunActivity): MemberAction {
     const last = run.parts.at(-1);
     if (last?.kind === "tool" && last.tool.state === "pending") return { mood: "waiting", label: "等待执行" };
     const name = last?.kind === "tool" && last.tool.state === "running" && last.tool.name;
-    return { mood: "working", label, detail: name ? label + " · " + name : undefined };
+    return { mood: "working", label, detail: name ? label + " " + name : undefined };
   }
   return { mood: "unknown", label: "当前动作未知" };
 }
@@ -69,7 +69,7 @@ export function MemberActivity({ runs, fresh, offline, decisions, children }: {
     for (const decision of decisions) {
       const blocked = decision.kind === "unblock" || decision.kind === "handover";
       const label = blocked ? "任务受阻" : "等你回答";
-      offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " · " + questionSummary(decision.question) });
+      offer(decisionMember(decision), { mood: blocked ? "blocked" : "question", label, detail: label + " " + questionSummary(decision.question) });
     }
   }
   useEffect(() => {

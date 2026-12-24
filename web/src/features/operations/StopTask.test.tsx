@@ -39,7 +39,7 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
   expect(area.getByText("将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。")).toBeVisible();
   expect(area.queryByText(/执行记录与工作树|未提交的工作输入/)).toBeNull();
 
-  let input = area.getByLabelText("停止原因 · 选填");
+  let input = area.getByLabelText("停止原因（选填）");
   fireEvent.change(input, { target: { value: reason } });
   fireEvent.keyDown(input, { key: "Enter" });
 
@@ -56,7 +56,7 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
 
   modal = openStopDialog();
   area = within(modal);
-  expect(area.getByLabelText("停止原因 · 选填")).toHaveValue(reason);
+  expect(area.getByLabelText("停止原因（选填）")).toHaveValue(reason);
   fireEvent.click(area.getByRole("button", { name: "取消" }));
   expect(screen.queryByRole("dialog", { name: "停止任务" })).toBeNull();
   expect(trigger).toHaveFocus();
@@ -68,7 +68,7 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
 
   modal = openStopDialog();
   area = within(modal);
-  input = area.getByLabelText("停止原因 · 选填");
+  input = area.getByLabelText("停止原因（选填）");
   expect(input).toHaveValue(reason);
   const calls = () => request.mock.calls.filter(([, options]) => options?.method === "POST");
   expect(calls()).toHaveLength(0);
@@ -132,14 +132,14 @@ it("停止失败时在弹窗内展示唯一错误提示并保留原因，关闭�
 
   let modal = openStopDialog();
   let area = within(modal);
-  fireEvent.change(area.getByLabelText("停止原因 · 选填"), { target: { value: "需求变更" } });
+  fireEvent.change(area.getByLabelText("停止原因（选填）"), { target: { value: "需求变更" } });
   fireEvent.click(area.getByRole("button", { name: "确认停止任务" }));
 
   expect(await area.findByRole("alert")).toHaveTextContent("任务状态已变化");
   expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(modal).toBeVisible();
   expect(container.querySelector(".ops-header [role=alert]")).toBeNull();
-  expect(area.getByLabelText("停止原因 · 选填")).toHaveValue("需求变更");
+  expect(area.getByLabelText("停止原因（选填）")).toHaveValue("需求变更");
 
   fireEvent.click(area.getByRole("button", { name: "取消" }));
   expect(screen.queryByRole("dialog", { name: "停止任务" })).toBeNull();
@@ -148,7 +148,7 @@ it("停止失败时在弹窗内展示唯一错误提示并保留原因，关闭�
 
   modal = openStopDialog();
   area = within(modal);
-  expect(area.getByLabelText("停止原因 · 选填")).toHaveValue("需求变更");
+  expect(area.getByLabelText("停止原因（选填）")).toHaveValue("需求变更");
   fireEvent.click(area.getByRole("button", { name: "确认停止任务" }));
   expect(await area.findByRole("alert")).toHaveTextContent("任务状态已变化");
   expect(screen.getAllByRole("alert")).toHaveLength(1);

@@ -48,7 +48,7 @@ async page => {
   if (await pick.inputValue() || await reset.count() || writes.length) throw Error("默认值或提交次数错误");
   await submit(save, {}, "重检");
   await pick.selectOption("fixture/family/large/v2");
-  await unit.getByText("未提交", { exact: true }).waitFor();
+  await unit.getByText("未保存", { exact: true }).waitFor();
   if (writes.length !== 1 || await unit.getByText(/HTTP 会明文/).count()) throw Error("候选切换没有停在草稿");
   await page.screenshot({ path: "provider-selected.png" });
   await submit(save, chosen, "已保存 Orbit 模型选择");
@@ -63,7 +63,7 @@ async page => {
   await submit(save, manual, "已保存 Orbit 模型选择");
   await submit(reset, {}, "已恢复 Orbit 自动选择");
   await reset.waitFor({ state: "detached" });
-  if (writes.length !== 4 || await pick.inputValue() || await unit.getByText("未提交", { exact: true }).count()) {
+  if (writes.length !== 4 || await pick.inputValue() || await unit.getByText("未保存", { exact: true }).count()) {
     throw Error("连接次数或恢复后的选择错误");
   }
   await page.screenshot({ path: "provider-automatic.png" });

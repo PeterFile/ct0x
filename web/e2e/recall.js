@@ -12,7 +12,7 @@ async page => {
     const current = area.locator(".subarea-current");
     await current.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
     await current.filter({ hasText: /已完成$/ }).waitFor();
-    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " · 已完成") throw Error("子区负责人或状态不符");
+    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " 已完成") throw Error("子区负责人或状态不符");
   };
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "测试").click();

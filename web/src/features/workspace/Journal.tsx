@@ -59,7 +59,7 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
       }
       setReceipt(`已收到${detail.resource}请求的回执。`);
       onRetry(write, result);
-    } catch (error) { setFailure(`${detail.resource} · ${detail.action}　${errorText(error)}`); }
+    } catch (error) { setFailure(`${detail.resource} ${detail.action}　${errorText(error)}`); }
     finally { inFlight.current = false; setBusy(""); }
   }
 
@@ -67,8 +67,8 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     <header className="page-heading">
       <h1><Icon name="journal" size={22} />写入待确认</h1>
     </header>
-    {failure && <p role="alert" className="write-feedback" data-tone="danger">{target} · {failure}</p>}
-    {receipt && <p role="status" className="write-feedback">{target} · <span>{receipt}</span></p>}
+    {failure && <p role="alert" className="write-feedback" data-tone="danger">{target} {failure}</p>}
+    {receipt && <p role="status" className="write-feedback">{target} <span>{receipt}</span></p>}
     {!writes ? <div className="write-empty">
       <p role="alert">无法读取本浏览器的暂存记录</p>
       <button className="button-secondary" type="button" onClick={refresh}>重新读取</button>
@@ -80,10 +80,10 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
       <div className="write-list">
         {writes.map(write => {
           const detail = writeDetails(write, context);
-          return <article key={write.key} className="write-row" aria-label={`${detail.target} · ${detail.resource} · ${detail.action}`}>
+          return <article key={write.key} className="write-row" aria-label={`${detail.target} ${detail.resource} ${detail.action}`}>
             <div className="write-body">
               <h2>{detail.target}</h2>
-              <p className="write-action">{detail.resource} · {detail.action}{detail.version && ` · 版本 ${detail.version}`}</p>
+              <p className="write-action">{detail.resource} {detail.action}{detail.version && ` 版本 ${detail.version}`}</p>
               {detail.question && <p>{detail.question.text}</p>}
               {detail.question?.permission && <code>{detail.question.facts}</code>}
               {detail.scope && <p>{detail.scope}</p>}

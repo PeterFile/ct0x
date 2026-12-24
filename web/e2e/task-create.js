@@ -54,7 +54,7 @@ async page => {
   if (posts.length || await chat.inputValue() !== "原频道草稿") throw Error("确认前发生写入或清空聊天草稿");
   await page.screenshot({ path: "draft.png" });
   await create.click();
-  await page.getByText("子区已创建 · 核对周报", { exact: true }).waitFor();
+  await page.getByText("子区已创建 核对周报", { exact: true }).waitFor();
   await page.getByRole("region", { name: "任务详情" }).getByRole("heading", { name: "核对周报" }).waitFor();
   if (posts.length !== 1 || Object.keys(posts[0]).sort().join(",") !== "assignee_member_id,description,kind,title" ||
       posts[0].title !== "核对周报" || posts[0].description !== "周报的数字。\n逐条留存来源。") throw Error("创建请求内容或次数错误");

@@ -5,7 +5,7 @@ import { ExperienceNotice, useExperienceShares, verifiedShare } from "./Experien
 
 const message: Message = { id: "notification", project_id: "p", channel_id: "c", sender_id: "user", sequence: 5,
   created_at: "2026-12-20T11:20:00Z", content: "请查看本次分享的项目经验，核对适用范围和出处。", source_kind: "local_user_policy" };
-const item = { id: "experience", message, problem: "如何标注来源？", recipient: "林晨 · 核对 · worker-a", keyword: "来源" };
+const item = { id: "experience", message, problem: "如何标注来源？", recipient: "林晨 核对 worker-a", keyword: "来源" };
 
 it("通知和原回执须逐项匹配，同文消息、答复、任务或其他频道不添加经验摘要", () => {
   expect(verifiedShare(message)).toBeUndefined();
@@ -20,7 +20,7 @@ it("通知和原回执须逐项匹配，同文消息、答复、任务或其他�
 it("在本次通知下查看经验与原请求，排队不能表示已送达或已读", () => {
   const open = vi.fn();
   render(<ExperienceNotice item={item} open={open} />);
-  expect(screen.getByText("项目经验「如何标注来源？」已排队发给林晨 · 核对 · worker-a")).toBeVisible();
+  expect(screen.getByText("项目经验「如何标注来源？」已排队发给林晨 核对 worker-a")).toBeVisible();
   expect(screen.queryByText(/已接收|已读|已送达/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "查看经验" }));
   expect(open).toHaveBeenCalledExactlyOnceWith(item);

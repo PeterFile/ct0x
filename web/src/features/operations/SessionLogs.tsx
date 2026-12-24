@@ -65,8 +65,8 @@ function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boole
         <span>{log.project_name || log.project_id}</span> / <span>#{log.channel_name || log.channel_id}</span>
       </span>}
       <span className="log-metrics">
-        <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" · ")}</span>
-        <span>{log.rounds} 轮 · {tokens(log)}</span>
+        <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" ")}</span>
+        <span>{log.rounds} 轮 {tokens(log)}</span>
       </span>
     </span>
     {!inDirectory && <span className="log-end">
@@ -93,7 +93,7 @@ export function SessionDirectory({ items, members, selected, onPick }: {
         itemLabel={item => [runStates[item.state] ?? "状态未知", formatDateTime(item.created_at), subject(item), name,
           item.project_name || item.project_id, item.channel_name || item.channel_id, item.rounds + " 轮", tokens(item),
           item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && item.failed_rounds + " 轮异常",
-          item.failed_tools && "有操作失败"].filter(Boolean).join(" · ")}
+          item.failed_tools && "有操作失败"].filter(Boolean).join(" ")}
         render={item => <SessionRow log={item} inDirectory />} />
     </div>;
   })}</>;
@@ -156,7 +156,7 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
   const trigger = useRef<HTMLElement>(null);
   return <div className="log-overview">
     <h3>{subject(log)}</h3>
-    <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} · {log.provider_id || "未报告服务商"} · {log.native ? "原生会话" : "无原生标识"}</p>
+    <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} {log.provider_id || "未报告服务商"} {log.native ? "原生会话" : "无原生标识"}</p>
     {(!same || start !== current.created_at) && <p className="log-metrics">
       <span>{same ? "会话开始于" : "开始于"} <LogTime value={start} /></span>
       {log.rounds > 1 && <span>最近运行 <LogTime value={log.created_at} /></span>}
@@ -178,7 +178,7 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
       <summary ref={trigger} onClick={event => {
         event.preventDefault();
         setOpen(current => !current);
-      }}>切换轮次{selected !== log.id && " · 正在查看历史轮次"}</summary>
+      }}>切换轮次{selected !== log.id && " 正在查看历史轮次"}</summary>
       {open && <RoundList {...props} onSelect={item => {
         props.onSelect?.(item);
         setOpen(false);

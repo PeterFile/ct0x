@@ -55,8 +55,8 @@ it("同名同频道且编号前缀重叠时显示完整标识，改动搜索不�
   await open(request);
   press("添加预算");
   enter("预算范围", "member");
-  expect(await screen.findByRole("option", { name: "小月 · 发布 · shared-prefix-1" })).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: "小月 · 发布 · shared-prefix-2" })).toBeInTheDocument();
+  expect(await screen.findByRole("option", { name: "小月 发布 shared-prefix-1" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "小月 发布 shared-prefix-2" })).toBeInTheDocument();
   enter("选择成员", "shared-prefix-2");
   expect(screen.getByText("shared-prefix-2", { selector: "code" })).toBeVisible();
   enter("搜索成员", "小月");
@@ -73,9 +73,9 @@ it("移除只针对完整编号，取消移除回到原按钮，超出额度不�
   const request = vi.fn().mockResolvedValue({ ...report, limits: [{ ...report.limits[0], remaining_usd: -1 }, ...limits] });
   render(<Budgets context={{ request: request as ApiRequest, members: [], revision: 1 }} />);
   fireEvent.click(await screen.findByRole("button", { name: /本月超出 \$1.00/ }));
-  const remove = /移除成员日预算 · 小周 · same-member-b/;
+  const remove = /移除成员日预算 小周 same-member-b/;
   press(remove);
-  expect(screen.getByText(/移除「成员日预算 · 小周 · same-member-b」/)).toBeVisible();
+  expect(screen.getByText(/移除「成员日预算 小周 same-member-b」/)).toBeVisible();
   expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
   press("取消");
   expect(screen.getByRole("button", { name: remove })).toHaveFocus();
@@ -103,7 +103,7 @@ it("同名成员按频道区分，新增日预算保留其他预算与价格，�
   press("添加预算");
   enter("预算范围", "member");
   enter("搜索成员", "小月");
-  expect(await screen.findByRole("option", { name: /小月 · 开发/ })).toBeInTheDocument();
+  expect(await screen.findByRole("option", { name: /小月 开发/ })).toBeInTheDocument();
   enter("选择成员", "m2");
   enter("预算上限（美元）", "8.2");
   press("保存");

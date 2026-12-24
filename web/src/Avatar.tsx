@@ -43,7 +43,7 @@ export function useIdentity(id: string): Identity {
 export function MemberName({ id, children, distinguish }: { id?: string; children: ReactNode; distinguish?: boolean }) {
   const identity = useIdentity(id ?? "");
   return <strong>
-    {children}{distinguish && identity.suffix && ` · ${identity.suffix}`}
+    {children}{distinguish && identity.suffix && ` ${identity.suffix}`}
   </strong>;
 }
 

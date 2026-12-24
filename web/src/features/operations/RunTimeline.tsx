@@ -49,7 +49,7 @@ function triggerPreview(run: AgentRun, source: NonNullable<AgentRun["trigger"]>)
   const marker = "\n尚未交回：";
   if (questions && (!questions.startsWith(marker) || questions.split(marker).length - 1 !== Number(total) - Number(count))) return;
   return summary + (failed ? "\n" + failed : "") + (missing ? "\n有分工已结束，尚未正式交回报告。" : "") +
-    questions.replaceAll(marker, "\n尚未交回 · ");
+    questions.replaceAll(marker, "\n尚未交回 ");
 }
 
 function timed(entry: Entry) {
@@ -111,7 +111,7 @@ function records(run: AgentRun, page?: RunActivity) {
       id: "reconciled", title: "执行对账", at: created_at, state: runStates[run.state], stateKey: run.state, content: run.reason,
       evidence: <Facts rows={[
         ["审计 ID", <code>{audit_id}</code>],
-        ["对账方式", mode === "secondary_write_hash_confirmed" ? "二级对账 · 核对原生执行变更" : "一级对账 · 核验进程"],
+        ["对账方式", mode === "secondary_write_hash_confirmed" ? "二级对账 核对原生执行变更" : "一级对账 核验进程"],
         ["PID", process.pid], ["PGID", process.pgid], ["Boot ID", <code>{process.boot_id}</code>],
       ]} />,
     });

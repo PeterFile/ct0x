@@ -17,7 +17,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更�
   });
   const discuss = vi.fn();
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} onDiscussTask={discuss} />);
-  const trigger = await screen.findByRole("button", { name: `核对样例 · ${label}` });
+  const trigger = await screen.findByRole("button", { name: `核对样例 ${label}` });
   expect(screen.queryByLabelText("任务目标")).toBeNull();
   fireEvent.click(trigger);
   const detail = screen.getByRole("region", { name: "任务详情" });
@@ -56,7 +56,7 @@ it.each([
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: "核对样例 · " + label }));
+  fireEvent.click(await screen.findByRole("button", { name: "核对样例 " + label }));
   const pane = within(screen.getByRole("region", { name: "任务详情" }));
   expect(await pane.findByText(label)).toBeVisible();
   expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
@@ -89,19 +89,19 @@ it("交接只显示当前任务当前修订的问题，过期后不允许作答"
   expect(await pane.findByText("由谁继续整理？")).toBeVisible();
   expect(pane.queryByText(/旧修订问题|并行任务问题/)).toBeNull();
   expect(pane.getByText("等待指定接手成员")).toBeVisible();
-  expect(pane.getByRole("button", { name: "提交答复" })).toBeDisabled();
+  expect(pane.getByRole("button", { name: "确认答复" })).toBeDisabled();
   expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
   rerender(renderPanel({ ...handover, expires_at: "2000-01-01T00:00:00Z" }));
   expect(await pane.findByText("问题已过期，无法作答。")).toBeVisible();
-  expect(pane.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(pane.queryByRole("button", { name: "确认答复" })).toBeNull();
 });
 
-it.each([["partial", "部分完成"], ["awaiting_review", "部分完成 · 待审阅"]])("保留未完成的交付状态 %s", async (status, label) => {
+it.each([["partial", "部分完成"], ["awaiting_review", "部分完成 待审阅"]])("保留未完成的交付状态 %s", async (status, label) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = { ...scope, id: "todo", title: "账号与共享", status, revision: 1 };
   const request = async () => ({ items: [task] });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  expect(await screen.findByRole("button", { name: `账号与共享 · ${label}` })).toBeVisible();
+  expect(await screen.findByRole("button", { name: `账号与共享 ${label}` })).toBeVisible();
   expect(screen.queryByText("已完成")).toBeNull();
 });
 
@@ -124,11 +124,11 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={members} request={request as ApiRequest} />);
   const list = within(await screen.findByRole("region", { name: "任务列表" }));
-  expect(await list.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+  expect(await list.findByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
   expect(list.queryByText("v2")).toBeNull();
-  const row = list.getByRole("button", { name: "修复导出排序 · 进行中" });
+  const row = list.getByRole("button", { name: "修复导出排序 进行中" });
   expect(row).not.toHaveAttribute("data-tip");
-  expect(row).toHaveAccessibleDescription(/^修复导出排序 · 进行中 · 负责人 林青 · 创建于 /);
+  expect(row).toHaveAccessibleDescription(/^修复导出排序 进行中 负责人 林青 创建于 /);
   expect(row.querySelector("time")).toHaveAttribute("datetime", items[0].created_at);
   const group = list.getByText("待你处理").closest("details");
   expect(group).toHaveAttribute("open");
@@ -163,11 +163,11 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
   expect(list.queryByText("本页任务与待办无匹配")).toBeNull();
   expect(request).toHaveBeenCalledTimes(reads);
-  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+  expect(list.getByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "旧版 CSV" } });
-  expect(list.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
-  expect(list.queryByRole("button", { name: "补齐统计脚本 · 已完成" })).toBeNull();
+  expect(list.getByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
+  expect(list.queryByRole("button", { name: "补齐统计脚本 已完成" })).toBeNull();
 });
 
 it("任务详情直接展示目标，纯图标更多菜单仅包含引用与停止，无可用操作时隐藏按钮", async () => {
@@ -235,8 +235,8 @@ it("任务列表支持右键与键盘上下文菜单，可引用、定位原话�
       request={request as ApiRequest} onDiscussTask={discuss} onMessageJump={jump} />,
   );
 
-  const rowWithOrigin = await screen.findByRole("button", { name: "修复导出排序 · 进行中" });
-  const rowWithoutOrigin = screen.getByRole("button", { name: "补齐统计脚本 · 待开始" });
+  const rowWithOrigin = await screen.findByRole("button", { name: "修复导出排序 进行中" });
+  const rowWithoutOrigin = screen.getByRole("button", { name: "补齐统计脚本 待开始" });
   rowWithoutOrigin.getBoundingClientRect = () => new DOMRect(40, 100, 240, 56);
 
   fireEvent.contextMenu(rowWithOrigin, { clientX: 120, clientY: 160 });
@@ -319,7 +319,7 @@ it("待办与任务共用分组和筛选，关联任务去重且保留详情入�
   expect(list.queryByText("归档")).toBeNull();
   fireEvent.change(list.getByRole("searchbox"), { target: { value: "核对" } });
   expect(list.queryByText("记下想法")).toBeNull();
-  fireEvent.click(list.getByRole("button", { name: "核对 · 已受阻" }));
+  fireEvent.click(list.getByRole("button", { name: "核对 已受阻" }));
   expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
 });
 
@@ -392,7 +392,7 @@ it("概览移除负责人行并始终展示参与成员头像组，约束和日�
   const updatedParticipants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
   expect(screen.getByRole("group", { name: "参与成员" })).toBeVisible();
   fireEvent.click(updatedParticipants);
-  expect(within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 · 待核对" })).toBeVisible();
+  expect(within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 待核对" })).toBeVisible();
 });
 
 it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后恢复", async () => {

@@ -27,8 +27,8 @@ it("原生多题按可见题意区分来源，同名问题仍定位自己的事�
       </MemberWork>
     </MemberActivity>);
   });
-  expect(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 · 1/ })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 · 2/ }));
+  expect(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 1/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /保留原格式吗？.*共 2 题.*讨论 2/ }));
   expect(onQuestion).toHaveBeenCalledExactlyOnceWith(later);
 });
 

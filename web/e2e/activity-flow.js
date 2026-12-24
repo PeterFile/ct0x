@@ -143,7 +143,7 @@ async (page, checkAvatarFrames) => {
   await developer.getByText("导出开发", { exact: true }).waitFor();
   await developer.getByText("正在思考", { exact: true }).waitFor();
   if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
-  const avatar = developer.getByRole("img", { name: "导出开发 · 正在思考" });
+  const avatar = developer.getByRole("img", { name: "导出开发 正在思考" });
   await checkAvatarFrames(page, avatar, { mood: "thinking" });
   await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
   await page.getByRole("button", { name: "频道管理", exact: true }).click();
@@ -187,7 +187,7 @@ async (page, checkAvatarFrames) => {
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await page.getByRole("menu", { name: /^导出开发.*的更多操作$/ }).getByRole("menuitem", { name: "成员工作记录" }).click();
   await panel.getByRole("group", { name: "当前运行" }).getByText(prompt, { exact: true }).waitFor();
-  await panel.getByRole("button", { name: "用量 · " + prompt }).waitFor();
+  await panel.getByRole("button", { name: "用量 " + prompt }).waitFor();
   await panel.getByRole("button", { name: "关闭详情" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   await avatar.click();
@@ -201,7 +201,7 @@ async (page, checkAvatarFrames) => {
   await input.fill(draft);
   await capture("01-thinking", ["导出开发", "正在思考"], "正在思考");
   await advance("02-first-character", "我", ["导出开发", "我"], "正在回复");
-  await running.getByRole("img", { name: "导出开发 · 正在回复" }).waitFor();
+  await running.getByRole("img", { name: "导出开发 正在回复" }).waitFor();
   const introduction = "我先核对表头。";
   await advance("03-first-sentence", introduction, [introduction]);
 
@@ -220,10 +220,10 @@ async (page, checkAvatarFrames) => {
     if (stopBox.height > 40 || stopBox.x < stepBox.x + stepBox.width) throw new Error("窄屏步骤挤压了停止按钮");
   }
   await advanceStep("04-tool-pending", "读取样例", "导出样例.csv", "等待执行");
-  const waiting = developer.getByRole("img", { name: "导出开发 · 等待执行" });
+  const waiting = developer.getByRole("img", { name: "导出开发 等待执行" });
   await checkAvatarFrames(page, waiting, { mood: "waiting" });
   await advanceStep("05-tool-running", "读取样例", "导出样例.csv", "进行中");
-  await developer.getByRole("img", { name: /正在执行 · 读取样例/ }).waitFor();
+  await developer.getByRole("img", { name: /正在执行 读取样例/ }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
   await page.getByRole("button", { name: "频道管理", exact: true }).click();

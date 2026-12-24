@@ -39,7 +39,7 @@ describe("TaskOverview", () => {
     { status: "failed", state: "failed", tone: "danger", label: "执行失败", mood: "blocked" },
     { status: "completed", state: "completed", tone: "success", label: "已完成", mood: "completed" },
     { status: "partial", state: "partial", tone: "warning", label: "部分完成", mood: "waiting" },
-    { status: "awaiting_review", state: "awaiting_review", tone: "warning", label: "部分完成 · 待审阅", mood: "waiting" },
+    { status: "awaiting_review", state: "awaiting_review", tone: "warning", label: "部分完成 待审阅", mood: "waiting" },
     { status: "waiting_answer", state: "waiting_answer", tone: "warning", label: "等待你", mood: "question" },
     { status: "running", pause_state: "requested", state: "pause_requested", tone: "warning", label: "已请求暂停", mood: "waiting" },
     { status: "running", pause_state: "paused", state: "paused", tone: "warning", label: "已暂停", mood: "unknown" },

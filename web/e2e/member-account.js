@@ -12,7 +12,7 @@ async page => {
   };
   const picker = await edit();
   if (!(await picker.locator("option:checked").innerText()).includes("备用")) throw Error("模板缺少原账号");
-  await picker.selectOption({ label: "固定使用 · 工作" });
+  await picker.selectOption({ label: "固定使用 工作" });
   await page.screenshot({ path: "account-template.png" });
   await button("保存模板").click();
   const saved = await edit();
@@ -20,7 +20,7 @@ async page => {
   await page.getByRole("button", { name: "账号与额度", exact: true }).click();
   const work = page.getByRole("article", { name: "工作", exact: true });
   await work.locator("summary").click();
-  await work.getByText(/模板 · 工程师 · 固定使用/).waitFor();
+  await work.getByText(/模板 工程师 固定使用/).waitFor();
   await page.screenshot({ path: "account-assignments.png" });
   return "member-account-e2e passed";
 }

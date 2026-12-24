@@ -36,13 +36,13 @@ export function personChoices({ people, options, groupModels }: Pick<Props, "peo
     const person = profiles.get(id);
     const model = person?.model;
     const vendor = model?.includes("/") ? model.split("/")[0] : undefined;
-    const group = groupModels && person ? [person.provider_id, vendor].filter(Boolean).join(" · ") : "";
-    const detail = [person?.role, groupModels && model].filter(Boolean).join(" · ");
+    const group = groupModels && person ? [person.provider_id, vendor].filter(Boolean).join(" ") : "";
+    const detail = [person?.role, groupModels && model].filter(Boolean).join(" ");
     const duplicate = (counts.get(title) ?? 0) > 1;
     const suffix = id.slice(-8);
     const identity = duplicate || !title ? repeated.has(suffix) ? id : suffix : undefined;
     const display = title || "未命名成员";
-    const text = [display, groupModels && model, duplicate && person?.role, identity].filter(Boolean).join(" · ");
+    const text = [display, groupModels && model, duplicate && person?.role, identity].filter(Boolean).join(" ");
     return { id, text, detail, title: display, group, identity, available: !!person };
   });
 }
@@ -155,7 +155,7 @@ export function PeoplePicker(props: Props) {
         setQuery("");
       }}><Icon name="search" size={15} /></button>
     {open && <div className="picker-panel" ref={panel}>
-      <div className="picker-current">{label} · {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
+      <div className="picker-current">{label} {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
       <input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
         value={query} onChange={event => {

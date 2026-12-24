@@ -22,7 +22,7 @@ const report = {
 
 it("委派按身份合并人员，历史版本、状态、时间和登记人标识可查", () => {
   const { rerender } = render(<CollaborationRecord item={delegation} names={names} revision={3} />);
-  expect(screen.getByText("负责人兼登记人 小林 · 复核")).toBeVisible();
+  expect(screen.getByText("负责人兼登记人 小林 复核")).toBeVisible();
   expect(screen.getByText("已回报")).toBeVisible();
   const identity = screen.getByText("协作成员").closest("header");
   expect(identity).toHaveTextContent("小周");
@@ -40,8 +40,8 @@ it("委派按身份合并人员，历史版本、状态、时间和登记人标�
   expect(screen.queryByText("通知消息")).toBeNull();
   rerender(<CollaborationRecord item={{ ...delegation, author_id: "b", status: "suppressed" }} names={names} revision={2} />);
   expect(screen.getByText("未投递")).toBeVisible();
-  expect(screen.getByText("负责人 小林 · 复核")).toBeVisible();
-  expect(screen.getByText("登记人 小林 · 起草")).toBeVisible();
+  expect(screen.getByText("负责人 小林 复核")).toBeVisible();
+  expect(screen.getByText("登记人 小林 起草")).toBeVisible();
   rerender(<CollaborationRecord item={{ ...delegation, status: "delivered", execution_state: "succeeded" }} names={names} revision={2} />);
   expect(screen.getByText("执行结束，未回报")).toHaveAttribute("data-tone", "warning");
   rerender(<CollaborationRecord item={{ ...delegation, status: "delivered", execution_state: "other" as WorkDelegation["execution_state"] }}
@@ -56,8 +56,8 @@ it("历史报告仅在登记人一致时合并，保留接收者、独立编号�
       names={names} revision={2} />
   </>);
   const [one, two] = screen.getAllByRole("article").map(el => within(el));
-  expect(one.getByText("已回交 · 兼登记人")).toBeVisible();
-  expect(one.getByText("已回交 · 兼登记人").closest("header")).toHaveTextContent("小林 · 复核");
+  expect(one.getByText("已回交 兼登记人")).toBeVisible();
+  expect(one.getByText("已回交 兼登记人").closest("header")).toHaveTextContent("小林 复核");
   expect(two.getByText("已回交").closest("header")).toHaveTextContent("本地用户");
   expect(two.getByText("已回交").closest("header")).toHaveTextContent("时间未检测");
   expect(one.getByText("该次接收协调员 小周")).toBeVisible();

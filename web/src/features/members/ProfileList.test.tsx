@@ -31,7 +31,7 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   rerender(<Profiles {...props} profiles={[first, second]} error="服务未响应" />);
   expect(screen.getByRole("alert")).toHaveTextContent("当前列表可能未更新");
   expect(screen.getByText("2 个模板")).toBeVisible();
-  expect(row("小林").getByText("local · private/id · retained")).toBeVisible();
+  expect(row("小林").getByText("local private/id retained")).toBeVisible();
   expect(archive("小林")).toHaveAccessibleDescription("小林");
   expect(row("复核").getByRole("button", { name: "编辑模板" })).toHaveAccessibleDescription("复核");
   const expand = row("小林").getByRole("button", { name: "展开角色" });

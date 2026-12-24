@@ -95,7 +95,7 @@
   color: var(--color-secondary);
   font-weight: var(--weight-medium);
 }
-.task-trigger-copy > :is(.task-trigger-action, .task-trigger-sep) { margin-inline: 4px; }
+.task-trigger-copy > .task-trigger-action { margin-inline: 4px; }
 .task-trigger-copy > .task-trigger-action:first-child { margin-inline-start: 0; }
 .task-trigger-copy > .task-trigger-action:last-child { margin-inline-end: 0; }
 .task-timeline-list li[data-entry="trigger"][data-tone="warning"] .task-trigger-action { color: var(--color-attention); }
@@ -103,7 +103,7 @@
   color: var(--color-success);
   font-weight: var(--weight-medium);
 }
-.task-trigger-sep { color: var(--color-muted); }
+.task-trigger-actor + .task-trigger-subject { margin-inline-start: 8px; }
 .task-trigger-subject { color: var(--color-secondary); }
 .task-trigger-line button,
 .task-timeline-card-head button {

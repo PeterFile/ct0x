@@ -92,7 +92,7 @@ export function ChannelInfo({ channel, project, archived, source, onClose }: {
       </button>
     </header>
     <div className="ui-dialog-body">
-      <p>{project ?? "当前项目"}{archived && " · 已归档，只读"}</p>
+      <p>{project ?? "当前项目"}{archived && " 已归档，只读"}</p>
       {channel.description && <p>{channel.description}</p>}
     </div>
   </dialog>;

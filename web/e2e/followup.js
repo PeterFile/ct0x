@@ -7,7 +7,7 @@ async page => {
     const active = area.locator(".subarea-current");
     await active.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
     await active.filter({ hasText: /已完成$/ }).waitFor();
-    if (await active.getAttribute("data-tip") !== "负责人 " + owner + " · 已完成") throw Error("子区负责人或状态不符");
+    if (await active.getAttribute("data-tip") !== "负责人 " + owner + " 已完成") throw Error("子区负责人或状态不符");
   };
   const create = async (title, owner, reference) => {
     await button(page, "子区").click();
@@ -19,7 +19,7 @@ async page => {
       await button(page, "历史任务").click();
       await page.getByRole("searchbox", { name: "搜索历史任务" }).fill(reference);
       await page.getByRole("dialog", { name: "引用文件或任务" }).getByRole("button", { name: new RegExp(reference) }).click();
-      await button(menu, "移除引用 任务 · " + reference).waitFor();
+      await button(menu, "移除引用 任务 " + reference).waitFor();
     }
     await button(menu, "创建并开始").click();
     await area.getByText(title, { exact: true }).waitFor();
@@ -68,7 +68,7 @@ async page => {
   await button(page, "关闭详情").click();
   await button(area, "返回主频道").click();
   await create("月底统计", "小陈", "导出字段");
-  await timeline.getByText("任务 · 导出字段", { exact: true }).waitFor();
+  await timeline.getByText("任务 导出字段", { exact: true }).waitFor();
   await timeline.getByText("已独立汇总订单。", { exact: true }).waitFor();
   await page.screenshot({ path: "independent.png" });
   await button(area, "返回主频道").click();
@@ -80,8 +80,8 @@ async page => {
   if (!await button(panel, "取消").evaluate(node => node === document.activeElement)) throw Error("移出成员默认焦点不安全");
   await panel.getByText(/小李负责的未完任务可能进入待交接，待执行的委派可能停止/).waitFor();
   await button(panel, "确认移出小李").click();
-  await panel.getByRole("heading", { name: "已退出 · 1" }).waitFor();
-  const former = panel.getByRole("article", { name: "小李 · 已退出" });
+  await panel.getByRole("heading", { name: "已退出 1" }).waitFor();
+  const former = panel.getByRole("article", { name: "小李 已退出" });
   await former.waitFor();
   if (!await former.getByRole("button", { name: /^成员头像 小李/ }).isDisabled() ||
       await former.getByRole("button", { name: /成员操作|设置/ }).count()) throw Error("已退出成员仍可操作");

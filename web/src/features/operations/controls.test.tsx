@@ -107,8 +107,8 @@ it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名
   fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const template = screen.getByRole("dialog", { name: "浏览模板" });
-  expect(within(template).getByRole("group", { name: "pi · east" })).toBeVisible();
-  expect(within(template).getByRole("group", { name: "pi · west" })).toBeVisible();
+  expect(within(template).getByRole("group", { name: "pi east" })).toBeVisible();
+  expect(within(template).getByRole("group", { name: "pi west" })).toBeVisible();
   fireEvent.click(screen.getByText(profiles[0].name!));
   expect(screen.getByRole("button", { name: /^选择 Agent/ })).toHaveTextContent("east/model-a");
   fireEvent.click(screen.getByRole("button", { name: "更换模板" }));
@@ -248,7 +248,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
   const list = within(screen.getByRole("listbox"));
   const a = list.getByRole("option", { name: /left-12345678/ });
   const b = list.getByRole("option", { name: /right-12345678/ });
-  expect(screen.getByText("接收成员 · 王莉 · 编辑 · right-12345678")).toBeVisible();
+  expect(screen.getByText("接收成员 王莉 编辑 right-12345678")).toBeVisible();
   fireEvent.keyDown(search, { key: "ArrowUp" });
   expect(a).toHaveAttribute("data-highlight", "true");
   expect(a).toHaveAttribute("aria-selected", "false");

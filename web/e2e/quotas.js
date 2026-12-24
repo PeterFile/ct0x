@@ -51,10 +51,10 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: "quota-mobile.png" });
   if (await settings.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("额度页面横向溢出");
-  if (await button("添加 额度助手 账号").count() || await button("刷新Pi · 本机配置额度").count()) throw Error("混用了账号与额度能力");
-  await button("关闭额度助手 · 本机配置 · 5 小时提醒").click();
+  if (await button("添加 额度助手 账号").count() || await button("刷新Pi 本机配置额度").count()) throw Error("混用了账号与额度能力");
+  await button("关闭额度助手 本机配置 5 小时提醒").click();
   await settings.getByText(/达到 80% 提醒线/).waitFor({ state: "detached" });
-  await button("刷新额度助手 · 本机配置额度").click();
+  await button("刷新额度助手 本机配置额度").click();
   await settings.getByText(/余额 119 积分/).waitFor();
   await settings.getByRole("spinbutton").fill("78");
   await settings.getByLabel("自动监控额度").uncheck();

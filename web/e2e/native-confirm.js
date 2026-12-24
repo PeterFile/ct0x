@@ -23,6 +23,6 @@ async page => {
   if (original.permission !== "allow_once" || original.version !== saved.version || original.text) throw Error("未按当前版本明确授权");
   if (!saved.answer_id || saved.answer_progress !== "saved" || saved.question.facts) throw Error("未正确保存原生确认");
   await button(inbox, "已答回执").click();
-  await inbox.getByText("答复已保存 · 仅允许本次", { exact: true }).waitFor();
+  await inbox.getByText("答复已保存 仅允许本次", { exact: true }).waitFor();
   return "native-confirm-e2e passed";
 }

@@ -19,7 +19,7 @@ it.each([
   ["指定的成员未能全部接话，请检查成员状态或重新安排", "有指定成员无法接话，本次分别答复未安排。请检查成员状态。"],
   ["指定成员当前不可用，原消息已保留", "指定成员不可用，原消息已保留。"],
   ["原负责人当前不可用，请检查成员和 Agent，或明确指定接手人", "原负责人不可用。请检查成员和 Agent，或明确指定接手人。"],
-  ["服务刚才拒绝了本次安排", "安排未完成 · 服务刚才拒绝了本次安排"],
+  ["服务刚才拒绝了本次安排", "安排未完成 服务刚才拒绝了本次安排"],
   ["", "安排未完成"],
 ])("原位说明服务已确认的失败，其他说明保留原文 %s", (source, text) => {
   expect(failed(source)).toEqual({ text });
@@ -33,7 +33,7 @@ it.each([
   ["所选模型不支持本次结构化选人，仍可由默认或指定成员接话", "所选模型不支持本次自动选人。可尝试默认成员或用 @ 指定成员。"],
   ["模型未返回有效路由", "没有得到有效的自动选人结果。"],
 ])("仅在实际有接话人时才折叠自动选人细节 %s", (source, explanation) => {
-  expect(resolved(source, { queue_state: "queued" })).toEqual({ text: "小周 · 排队中", explanation });
+  expect(resolved(source, { queue_state: "queued" })).toEqual({ text: "小周 排队中", explanation });
   expect(resolved(source, { queue_state: "settled" })).toEqual({ text: "小周", explanation });
   expect(routeText({ status: "resolved", detail: source }, undefined, false, false)).toEqual({ text: explanation });
   expect(failed(source + "，暂无成员可接话，请先添加成员或检查 Agent，再重新安排")).toEqual({
@@ -43,32 +43,32 @@ it.each([
 
 it("范围变化、不可用的收件人和已处理的补充不会被安排详情替代或重复回执", () => {
   expect(resolved("消息的成员、任务或授权已变化，已重新核对可用成员", { queue_state: "queued" })).toEqual({
-    text: "小周 · 排队中 · 原范围已变化或无法核实，已重新检查可用成员。",
+    text: "小周 排队中 原范围已变化或无法核实，已重新检查可用成员。",
   });
-  expect(resolved("部分指定成员当前不可用")).toEqual({ text: "小周 · 部分指定成员不可用" });
+  expect(resolved("部分指定成员当前不可用")).toEqual({ text: "小周 部分指定成员不可用" });
   expect(resolved("已登记任务安排")).toEqual({ text: "已创建任务" });
   expect(resolved("任务已收到新的输入")).toEqual({ text: "任务已收到补充" });
   expect(resolved("任务已收到新的输入", { work_input_state: "queued" })).toEqual({ text: "补充已排队" });
   expect(resolved("任务已收到新的输入", { work_input_state: "received" })).toEqual({ text: "负责人已收到" });
   expect(resolved("任务已收到新的输入，部分指定成员当前不可用", { work_input_state: "processed", steer_state: "accepted" }))
-    .toEqual({ text: "负责人已处理 · 部分指定成员不可用" });
+    .toEqual({ text: "负责人已处理 部分指定成员不可用" });
 });
 
 it.each([
-  ["请选择一位可接手的频道成员", "待答 · 请选择一位接手人"],
-  ["请指名要接手的频道成员", "待答 · 请指名接手人"],
-  ["请指名一位要接手的成员", "待答 · 请另指名一位接手人"],
-  ["请查看任务安排的待决事项", "待你决定 · 查看任务交接"],
-  ["请确认交接安排", "待你决定 · 查看交接安排"],
-  ["请查看任务准备的待决事项", "创建任务前待答 · 选哪份来源？"],
-  ["选哪份来源？", "待答 · 选哪份来源？"],
-  ["请确认需要续办哪个任务", "待答 · 请确认要续办哪个任务"],
+  ["请选择一位可接手的频道成员", "待答 请选择一位接手人"],
+  ["请指名要接手的频道成员", "待答 请指名接手人"],
+  ["请指名一位要接手的成员", "待答 请另指名一位接手人"],
+  ["请查看任务安排的待决事项", "待你决定 查看任务交接"],
+  ["请确认交接安排", "待你决定 查看交接安排"],
+  ["请查看任务准备的待决事项", "创建任务前待答 选哪份来源？"],
+  ["选哪份来源？", "待答 选哪份来源？"],
+  ["请确认需要续办哪个任务", "待答 请确认要续办哪个任务"],
 ])("待答说明并到可核对的原有入口 %s", (detail, name) => {
   const route = { status: "clarification" as const, detail };
   const question = { status: "open", kind: name.includes("交接") ? "handover" : "clarification", question: { text: "选哪份来源？" } } as Decision;
   const action = decisionAction(route, question);
   expect(action).toBe(name);
   expect(routeText(route, undefined, true, false, action)).toEqual({ text: "" });
-  expect(routeText(route, undefined, false, false)).toEqual({ text: "等待用户决定 · " + detail });
+  expect(routeText(route, undefined, false, false)).toEqual({ text: "等待用户决定 " + detail });
   expect(decisionAction(route, { ...question, status: "withdrawn" })).toBeUndefined();
 });

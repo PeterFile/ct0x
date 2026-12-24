@@ -41,7 +41,7 @@ it("自动继承、直接选用和手填分别说明 HTTP 风险，手填草稿�
   const send = vi.fn().mockRejectedValue(new Error("暂时无法连接"));
   await setup(status, send);
   expect(save()).toHaveAccessibleDescription(/重检默认模型.*默认模型使用本地 HTTP/);
-  expect(screen.queryByText("未提交")).toBeNull();
+  expect(screen.queryByText("未保存")).toBeNull();
   change(pick(), "local/default/item");
   expect(save()).toHaveAccessibleDescription(/保存指定模型.*所选模型使用本地 HTTP/);
   change(pick(), "manual");
@@ -57,7 +57,7 @@ it("自动继承、直接选用和手填分别说明 HTTP 风险，手填草稿�
   fireEvent.click(button("返回服务商列表"));
   fireEvent.click(await screen.findByRole("button", { name: /^Orbit / }));
   expect(pick()).toHaveValue("vendor/one/two/three");
-  expect(screen.getByText("未提交")).toBeVisible();
+  expect(screen.getByText("未保存")).toBeVisible();
   change(pick(), "manual");
   expect(input("Orbit 模型 ID")).toHaveValue(" group/one ");
   expect(send).not.toHaveBeenCalled();
@@ -66,7 +66,7 @@ it("自动继承、直接选用和手填分别说明 HTTP 风险，手填草稿�
   expect(send).toHaveBeenCalledExactlyOnceWith({ provider: "manual", model: "group/one" });
   expect(input("Orbit 厂商")).toHaveValue(" manual ");
   expect(input("Orbit 模型 ID")).toHaveValue(" group/one ");
-  expect(screen.getByText("未提交")).toBeVisible();
+  expect(screen.getByText("未保存")).toBeVisible();
 });
 
 it.each([
@@ -79,7 +79,7 @@ it.each([
   expect(input("Orbit 模型 ID")).toHaveValue("a/b");
   for (const field of [pick(), input("Orbit 厂商"), input("Orbit 模型 ID"), button("保存 Orbit 配置")]) expect(field).toBeEnabled();
   expect(screen.getByText(hint, { exact: false })).toBeVisible();
-  expect(reset()).toHaveAccessibleDescription(/立即提交.*清除指定模型/);
+  expect(reset()).toHaveAccessibleDescription(/立即生效.*清除指定模型/);
   fireEvent.click(reset());
   expect(await screen.findByText("已恢复 Orbit 自动选择。")).toBeVisible();
   expect(send).toHaveBeenCalledExactlyOnceWith({});
@@ -115,7 +115,7 @@ it.each([true, false])("原键重试须收到原厂商和完整模型的回执�
   }
   const retry = vi.fn();
   render(<Journal onRetry={retry} />);
-  expect(screen.getByRole("article", { name: automatic ? "orbit · 连接配置 · 使用默认模型" : "orbit · 连接配置 · 保存模型选择" })).toBeVisible();
+  expect(screen.getByRole("article", { name: automatic ? "orbit 连接配置 使用默认模型" : "orbit 连接配置 保存模型选择" })).toBeVisible();
   expect(screen.getByText(automatic ? /重试将清除指定模型/ : "vendor/one/two/three")).toBeVisible();
   fireEvent.click(button("重试原请求"));
   await waitFor(() => expect(retry).toHaveBeenCalledExactlyOnceWith(write, model));
@@ -146,7 +146,7 @@ it("未检测的驱动可以先保存连接配置，未声明能力的驱动不�
   expect(screen.queryByText(/选人/)).toBeNull();
   expect(save()).toHaveAccessibleDescription("重检默认模型");
   fireEvent.click(save());
-  expect(await screen.findByText("已提交 Orbit 默认模型重检。")).toBeVisible();
+  expect(await screen.findByText("已请求重新检测 Orbit 默认模型。")).toBeVisible();
   expect(read).toHaveBeenCalledWith(configuration, { method: "POST", body: {} });
   change(input("Orbit 厂商"), remote.provider);
   expect(save()).toBeDisabled();
@@ -176,7 +176,7 @@ it("切换驱动时分别保留手填草稿和候选，迟到的回执仅清除�
   fireEvent.click(screen.getByRole("button", { name: /^Lunar / }));
   const otherPick = () => screen.getByLabelText("Lunar 模型选择");
   expect(otherPick()).toHaveValue("");
-  expect(screen.queryByText("未提交")).toBeNull();
+  expect(screen.queryByText("未保存")).toBeNull();
   change(otherPick(), "vendor/one/two/three");
   fireEvent.click(button("返回服务商列表"));
   fireEvent.click(screen.getByRole("button", { name: /^Orbit / }));
@@ -195,13 +195,13 @@ it("切换驱动时分别保留手填草稿和候选，迟到的回执仅清除�
   expect(screen.queryByText(/已保存 Lunar/)).toBeNull();
   expect(input("Orbit 厂商")).toHaveValue("private");
   expect(input("Orbit 模型 ID")).toHaveValue("deep/family/revised");
-  expect(screen.getByText("未提交")).toBeVisible();
+  expect(screen.getByText("未保存")).toBeVisible();
   fireEvent.click(save());
   expect(await screen.findByText("已保存 Orbit 模型选择。")).toBeVisible();
   expect(read).toHaveBeenCalledWith(configuration, { method: "POST", body: { provider: "private", model: "deep/family/revised" } });
   fireEvent.click(button("返回服务商列表"));
   fireEvent.click(screen.getByRole("button", { name: /^Lunar / }));
   expect(otherPick()).toHaveValue("");
-  expect(screen.queryByText("未提交")).toBeNull();
+  expect(screen.queryByText("未保存")).toBeNull();
   expect(screen.queryByText(/已保存 Orbit/)).toBeNull();
 });

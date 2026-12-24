@@ -10,7 +10,7 @@ async page => {
   await button("测试").click();
   await button("群").click();
   await button("频道侧栏").click();
-  const selected = page.getByRole("region", { name: "任务列表" }).getByRole("button", { name: /^核查附录 ·/ });
+  const selected = page.getByRole("region", { name: "任务列表" }).getByRole("button", { name: /^核查附录 / });
   const detailResponse = page.waitForResponse(r => /[/]tasks[/][^/]+$/.test(new URL(r.url()).pathname) && r.ok());
   await selected.click();
   const target = await (await detailResponse).json();
@@ -19,7 +19,7 @@ async page => {
   await button("任务管理", detail).click();
   const toggle = detail.locator("summary").filter({ hasText: "停止任务" });
   await toggle.press("Enter");
-  const reason = detail.getByLabel("停止原因 · 选填");
+  const reason = detail.getByLabel("停止原因（选填）");
   await reason.fill(" 等待来源确认 ");
   await reason.press("Enter");
   await reason.press("Escape");

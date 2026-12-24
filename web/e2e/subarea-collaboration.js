@@ -7,7 +7,7 @@ async page => {
     const current = area.locator(".subarea-current");
     await current.locator(".subarea-current-owner").filter({ hasText: "小李" }).waitFor();
     await current.filter({ hasText: new RegExp(state + "$") }).waitFor();
-    if (await current.getAttribute("data-tip") !== "负责人 小李 · " + state) throw Error("子区负责人或状态不符");
+    if (await current.getAttribute("data-tip") !== "负责人 小李 " + state) throw Error("子区负责人或状态不符");
   };
   const create = async (title, owner) => {
     await button(page, "子区").click();
@@ -95,7 +95,7 @@ async page => {
   await button(page, "频道侧栏").click();
   const list = page.getByRole("region", { name: "任务列表" });
   const done = list.getByRole("region", { name: "已结束" });
-  const task = button(done, "订单导出 · 已完成");
+  const task = button(done, "订单导出 已完成");
   await task.waitFor();
   if (await list.getByRole("combobox").count()) throw Error("任务状态选单仍然可见");
   const search = list.getByRole("searchbox");

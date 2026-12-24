@@ -80,14 +80,14 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
         <select value={member?.member_id ?? ""} disabled={busy || dirty} onChange={e => select(e.target.value)}>
           {!member && <option value="" disabled>请选择其他成员</option>}
           {members.map(m => <option key={m.member_id} value={m.member_id}>
-            {m.name} · {m.project} / {m.channel}{m.auto_account || m.auto_provider ? " · 已开启" : ""}
+            {m.name} {m.project} / {m.channel}{m.auto_account || m.auto_provider ? " 已开启" : ""}
           </option>)}
         </select>
       </label> : <p>暂无可设置的本机成员。</p>}
       {!member && view.owner && <p role="alert">成员已不可用，请重新选择。</p>}
       {member && policy && <div className="account-editor">
         <div>
-          <strong>首选　{providerName(providers, member.provider_id)} · {primary} · {member.model || "默认模型"}</strong>
+          <strong>首选　{providerName(providers, member.provider_id)} {primary} {member.model || "默认模型"}</strong>
           {member.last_switch && <p className="routing-history">最近切换　{member.last_switch} {formatDateTime(member.switched_at, "")}</p>}
         </div>
         {(accountSpec(source) || policy.auto_account) && <label className="ops-check">
@@ -133,7 +133,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
     onChange(copy);
   }
   function name(account: ProviderAccount) {
-    return providers ? providerName(providers, account.provider_id) + " · " + account.label : account.label;
+    return providers ? providerName(providers, account.provider_id) + " " + account.label : account.label;
   }
   return <div className="routing-order">
     {selected.map((id, i) => {
@@ -175,7 +175,7 @@ function ModelFields({ target, status, busy, onChange }: {
     <label>备用模型
       {status?.models?.length ? <select {...model}>
         <option value="">默认模型</option>
-        {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} · 不可用</option>}
+        {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} 不可用</option>}
         {models.map(m => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
       </select> : <input {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
       {!!candidates.length && <datalist id={list}>{candidates.map(m => <option key={connectionModelRef(m)} value={connectionModelRef(m)} />)}</datalist>}
@@ -185,7 +185,7 @@ function ModelFields({ target, status, busy, onChange }: {
       <select disabled={busy} value={target.thinking_level} onChange={e => onChange({ ...target, thinking_level: e.target.value })}>
         <option value="">默认等级</option>
         {target.thinking_level && !levels.includes(target.thinking_level) &&
-          <option value={target.thinking_level} disabled>{target.thinking_level} · 不可用</option>}
+          <option value={target.thinking_level} disabled>{target.thinking_level} 不可用</option>}
         {levels.map(level => <option key={level} value={level}>{level}</option>)}
       </select>
     </label>}

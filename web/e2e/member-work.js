@@ -45,7 +45,7 @@ async page => {
   }
   await page.screenshot({ path: "mobile/member-origin.png" });
   if (await openHistory() !== id) throw new Error("头像再次打开后轮次不一致");
-  await history.getByRole("button", { name: "用量 · " + prompt }).click();
+  await history.getByRole("button", { name: "用量 " + prompt }).click();
   const usage = page.getByRole("heading", { name: "本轮用量", exact: true });
   await usage.waitFor();
   if (!await usage.evaluate(node => document.activeElement === node) || await dialog.count()) {

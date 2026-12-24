@@ -55,7 +55,7 @@ it("同一服务商切换账号和额度能力时，保留的账号配置和额�
   const { rerender } = render(panel(0));
   await act(() => vi.dynamicImportSettled());
   const add = { name: "添加 海燕 账号" };
-  const refresh = { name: "刷新海燕 · 本机配置额度" };
+  const refresh = { name: "刷新海燕 本机配置额度" };
   expect(await screen.findByRole("button", add)).toBeVisible();
   expect(screen.queryByRole("button", refresh)).toBeNull();
 

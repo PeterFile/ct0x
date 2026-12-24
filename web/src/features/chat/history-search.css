@@ -27,7 +27,6 @@
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
 }
-.history-header p::before { content: "·"; margin-inline-end: 8px; }
 .history-header h2:has(+ button) { margin-inline-end: auto; }
 .history-results.ws-stack {
   flex: 1;

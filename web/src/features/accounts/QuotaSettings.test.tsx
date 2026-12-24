@@ -79,7 +79,7 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   expect(popover).toBeVisible();
   const codexSection = within(within(popover).getByRole("region", { name: "Codex额度" }));
   expect(codexSection.getByText("Codex")).toBeVisible();
-  expect(codexSection.getByText("· Pro")).toBeVisible();
+  expect(codexSection.getByText("Pro")).toBeVisible();
   expect(codexSection.getByText("5h 剩余")).toBeVisible();
   expect(codexSection.getByText("周剩余")).toBeVisible();
   expect(codexSection.getByText("距重置 30m")).toBeVisible();
@@ -103,16 +103,16 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   fireEvent.click(within(third).getByRole("button", { name: "账号与额度设置" }));
   expect(onNavigate).toHaveBeenLastCalledWith("accounts");
 
-  const named = within(await screen.findByRole("group", { name: "Codex · 工作账号额度" }));
+  const named = within(await screen.findByRole("group", { name: "Codex 工作账号额度" }));
   expect(named.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
   expect(named.getByText(/余额 0 积分/)).toBeVisible();
-  expect(screen.getByRole("group", { name: "Codex · 本机配置额度" })).toHaveTextContent("请重新登录 · 上次数据");
-  const other = screen.getByRole("group", { name: "额度助手 · 本机配置额度" });
+  expect(screen.getByRole("group", { name: "Codex 本机配置额度" })).toHaveTextContent("请重新登录 上次数据");
+  const other = screen.getByRole("group", { name: "额度助手 本机配置额度" });
   expect(screen.queryByRole("button", { name: "添加 额度助手 账号" })).toBeNull();
   expect(screen.getByRole("button", { name: "添加 轨道 账号" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "刷新轨道 · 本机配置额度" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "刷新轨道 本机配置额度" })).toBeNull();
   expect(other).toHaveTextContent("普通额度不可用");
-  expect(other).toHaveTextContent("未提供余额 · 额外消费 22 USD · 消费上限 50 USD");
+  expect(other).toHaveTextContent("未提供余额 额外消费 22 USD 消费上限 50 USD");
   expect(screen.getByText(/达到 80% 提醒线/)).toBeVisible();
   async function click(name: string, path: string, method: string, body: unknown) {
     const button = screen.getByRole("button", { name });
@@ -122,9 +122,9 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(before + 1));
     expect(request).toHaveBeenCalledWith(path, { method, body });
   }
-  await click("刷新Codex · 工作账号额度", quotasPath + "/refresh", "POST", target);
-  await click("刷新额度助手 · 本机配置额度", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
-  await click("关闭Codex · 工作账号 · 5 小时提醒", quotasPath + "/dismiss", "POST", { id: "first" });
+  await click("刷新Codex 工作账号额度", quotasPath + "/refresh", "POST", target);
+  await click("刷新额度助手 本机配置额度", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
+  await click("关闭Codex 工作账号 5 小时提醒", quotasPath + "/dismiss", "POST", { id: "first" });
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "75" } });
   fireEvent.click(screen.getByRole("checkbox", { name: "自动监控额度" }));
   await click("保存设置", quotasPath, "PUT", { monitoring: false, threshold: 75 });
@@ -437,11 +437,11 @@ it("关闭自动监控后托盘、弹窗与设置页均隐藏提醒，仍保留�
   expect(screen.queryByText(/达到 80% 提醒线/)).toBeNull();
   expect(screen.queryByRole("button", { name: /关闭.*提醒/ })).toBeNull();
   expect(screen.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
-  expect(screen.getByRole("button", { name: "刷新Codex · 工作账号额度" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "刷新Codex 工作账号额度" })).toBeEnabled();
 
   fireEvent.click(shortcut);
   const popover = screen.getByRole("dialog", { name: "使用量" });
-  expect(within(popover).getByText("· 监控已暂停")).toBeVisible();
+  expect(within(popover).getByText("监控已暂停")).toBeVisible();
   expect(within(popover).getByRole("progressbar", { name: "Codex 5h 额度" })).toBeVisible();
   expect(within(popover).getByRole("progressbar", { name: "Codex 周额度" })).toBeVisible();
 });
@@ -505,7 +505,7 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   expect(pendingWrites()).toEqual([]);
   expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
-  const accountRefresh = screen.getByRole("button", { name: "刷新Codex · 工作账号额度" });
+  const accountRefresh = screen.getByRole("button", { name: "刷新Codex 工作账号额度" });
   fireEvent.click(accountRefresh);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
   await waitFor(() => expect(accountRefresh).toBeEnabled());

@@ -120,9 +120,9 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   if (decision.status !== "open" || invalid || expired) {
     const unsent = answerSummary({ version, text: draft.text, answers: draft.answers.filter(value => value.text || value.option_ids?.length) }, question);
     return <div className="question-form">
-      <p role="status">{expired ? "问题已过期" : "问题已失效"} · {questionTitle(question, draft.index)}</p>
+      <p role="status">{expired ? "问题已过期" : "问题已失效"} {questionTitle(question, draft.index)}</p>
       {question.facts && <p>{question.facts}</p>}
-      {pending ? <OriginalAnswer decision={decision} input={pending} /> : unsent && <p>未提交　{unsent}</p>}
+      {pending ? <OriginalAnswer decision={decision} input={pending} /> : unsent && <p>未发送　{unsent}</p>}
     </div>;
   }
   const answers = draft.answers.map(({ question_id, option_ids, text }) => ({
@@ -156,7 +156,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
       {waitingLabel && <span>{waitingLabel}</span>}
     </div>
     {question.facts && <p>{question.facts}</p>}
-    {busy ? <p role="status">正在提交答复…</p> : pending ?
+    {busy ? <p role="status">正在发送答复…</p> : pending ?
       <OriginalAnswer decision={decision} input={pending} inChat={inline} onRetry={() => submit(pending)} /> : <>
       {direct ? <>
         {items.length > 0 && (items.length !== 1 || item.text !== heading) &&
@@ -171,7 +171,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
             checked={ids.includes(option.id)} onChange={event => choose(option.id, event.target.checked)} />
           <span>{option.label}<span>{option.impact && <small id={details + index}>{option.impact}</small>}
             {option.recommended_reason && <strong id={details + index + "-reason"}>
-              {!recommendedLabel.test(option.label) && "推荐 · "}{option.recommended_reason}
+              {!recommendedLabel.test(option.label) && "推荐 "}{option.recommended_reason}
             </strong>}
           </span></span>
         </label>)}
@@ -185,8 +185,8 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
         {items.length > 0 && <button type="button" className="button-link question-link"
           onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "改为整题回复"}</button>}
         {!direct && draft.index > 0 && <button type="button" className="button-secondary" onClick={() => move(draft.index - 1)}>上一题</button>}
-        {items.length > 1 && (last || direct) && <small>一次提交全部 {items.length} 题</small>}
-        <button disabled={disabled} className="primary">{!direct && !last ? "下一题" : "提交答复"}</button>
+        {items.length > 1 && (last || direct) && <small>一次发送全部 {items.length} 题</small>}
+        <button disabled={disabled} className="primary">{!direct && !last ? "下一题" : "确认答复"}</button>
       </div>
     </>}
   </form>;

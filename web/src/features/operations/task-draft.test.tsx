@@ -156,7 +156,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   change("负责成员", "");
   expect(submit()).toBeEnabled();
   fireEvent.click(submit());
-  await screen.findByText("子区已创建 · " + goal);
+  await screen.findByText("子区已创建 " + goal);
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });

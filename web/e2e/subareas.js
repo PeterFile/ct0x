@@ -71,8 +71,8 @@ async page => {
   if (!await choice(inbox).isChecked()) throw Error("收件箱丢失了子区选项");
   await button(inbox, "关闭收件箱").click();
   await timeline.getByText("整理导出", { exact: true }).click();
-  await button(timeline, "提交答复").click();
-  await timeline.getByText("工作已恢复 · JSON", { exact: true }).waitFor();
+  await button(timeline, "确认答复").click();
+  await timeline.getByText("工作已恢复 JSON", { exact: true }).waitFor();
   await timeline.getByRole("form", { name: "纳入周末样本吗？" }).waitFor();
   if (await input.inputValue()) throw Error("主频道草稿串入子区");
   await input.fill("子区草稿");
@@ -88,7 +88,7 @@ async page => {
   await button(menu, waiting).click();
   if (!await menu.getByRole("radio", { name: "是", exact: true }).isChecked()) throw Error("两个入口的答复草稿不一致");
   await page.screenshot({ path: "subarea-question.png" });
-  await button(menu, "提交答复").click();
+  await button(menu, "确认答复").click();
   await menu.getByRole("region", { name: "已完成" }).getByText("整理导出", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await menu.getByRole("searchbox").fill("导出");

@@ -18,7 +18,7 @@ async page => {
   if (!await name.evaluate(n => n === document.activeElement) || posts.length) throw Error("空草稿已提交");
   await name.fill("  source-check ");
   await text.fill(content);
-  await page.getByRole("heading", { name: /新建技能草稿.*尚未提交/ }).waitFor();
+  await page.getByRole("heading", { name: /新建技能草稿.*尚未保存/ }).waitFor();
   await page.screenshot({ path: "skill-editor.png" });
   await button("返回技能列表").click();
   await button("关闭详情").click();

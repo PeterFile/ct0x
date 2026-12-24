@@ -28,12 +28,12 @@ it("初始读出第一处峰值，预览已报告的零值不查询，只在激�
   const days = [day("2026-12-01", 810), day("2026-12-02"), day("2026-12-07", 810)];
   const { container } = render(<UsageTrend days={days} onChange={onChange} />);
   const trend = screen.getByRole("region", { name: "用量趋势" });
-  const peak = "峰值区间 · 2026-12-01";
+  const peak = "峰值区间 2026-12-01";
   expect(screen.getAllByRole("button")).toHaveLength(3);
   expect(trend).toHaveTextContent(peak);
   const zero = screen.getByRole("button", { name: "2026-12-02，0 Token" });
   fireEvent.mouseEnter(zero);
-  expect(trend).toHaveTextContent("预览区间 · 2026-12-02");
+  expect(trend).toHaveTextContent("预览区间 2026-12-02");
   expect(container.querySelector(".usage-peak")).toHaveTextContent("810");
   fireEvent.mouseLeave(trend);
   expect(trend).toHaveTextContent(peak);

@@ -16,13 +16,13 @@ it("项目变更按项目读取，经验和技能按频道可见，三种历史�
   const get = vi.fn(async (_url: string) => ({ items: [] }));
   const request = get as ApiRequest;
   const { rerender } = render(panel("changes", request, "channel"));
-  expect(screen.getByText("研究手册 · 跨频道")).toBeVisible();
+  expect(screen.getByText("研究手册 跨频道")).toBeVisible();
   expect(screen.getByRole("button", { name: "关闭详情" })).toHaveAccessibleDescription("项目变更");
   expect(screen.getByText("频道已归档，历史记录只读。")).toBeVisible();
   expect(get.mock.calls[0][0]).toBe("/api/v1/projects/p/changes?limit=10");
   for (const section of ["experiences", "skills"] as const) {
     rerender(panel(section, request, "project"));
-    expect(screen.getByText("研究手册 · #讨论 可见")).toBeVisible();
+    expect(screen.getByText("研究手册 #讨论 可见")).toBeVisible();
     expect(screen.getByText("项目已归档，历史记录只读。")).toBeVisible();
     expect(screen.getByRole("button", { name: section === "skills" ? "新建技能草稿" : "新建经验" })).toBeDisabled();
     expect(screen.getByRole("searchbox")).toBeEnabled();

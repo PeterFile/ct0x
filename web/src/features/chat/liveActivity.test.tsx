@@ -286,7 +286,7 @@ it("restores only replayed turns in first-arrival order even when snapshots retu
   rerender(<LiveActivity {...props} activity={result.current.activity} fresh={result.current.activityFresh} />);
   const region = screen.getByRole("region", { name: "当前运行" });
   expect(region).toHaveTextContent(/开头.*结果.*续写.*另一项/);
-  expect(openSteps("导出开发 · 聊天").getByRole("group", { name: "工具进度" })).toHaveTextContent(/读取样例.*失败/);
+  expect(openSteps("导出开发 聊天").getByRole("group", { name: "工具进度" })).toHaveTextContent(/读取样例.*失败/);
   expect(region).not.toHaveTextContent(/已过期|断档|旧连接|开头.*开头|读取样例.*读取样例|结果.*结果/);
   expect(screen.getAllByRole("button", { name: "停止运行" })).toHaveLength(2);
 });
@@ -388,7 +388,7 @@ it("运行中只按公开命令摘要区分操作，缺少摘要时保留通用�
   render(<LiveActivity {...props} activity={liveRun()(1, { tools })} />);
   const group = openSteps().getByRole("group", { name: "工具进度" });
   for (const [i, title] of ["查看目录", "读取开头", "处理文本", "搜索文本", "暂停执行", "运行命令"].entries()) {
-    const row = within(group).getByLabelText(`工具操作 · ${title} · 第 ${i + 1} 项`);
+    const row = within(group).getByLabelText(`工具操作 ${title} 第 ${i + 1} 项`);
     expect(row).toHaveTextContent(i === 5 ? "bash" : tools[i].summary);
   }
   expect(group).not.toHaveTextContent(/隐藏内容|secret/);
@@ -587,9 +587,9 @@ it("同名成员并行时按角色区分正在执行的工具", () => {
   send(1, { tools: [read] });
   const activity = send(1, { turn_id: "t2", member_id: "m2", tools: [{ ...read, name: "运行测试" }] });
   render(<LiveActivity {...props} names={names} activity={activity} />);
-  expect(screen.getByRole("group", { name: "导出开发 · 前端" })).toHaveTextContent("读取样例");
-  expect(screen.getByRole("group", { name: "导出开发 · 后端" })).toHaveTextContent("运行测试");
-  const steps = openSteps("导出开发 · 后端");
+  expect(screen.getByRole("group", { name: "导出开发 前端" })).toHaveTextContent("读取样例");
+  expect(screen.getByRole("group", { name: "导出开发 后端" })).toHaveTextContent("运行测试");
+  const steps = openSteps("导出开发 后端");
   expect(steps.getByText("运行测试")).toBeVisible();
   expect(steps.queryByText("读取样例")).toBeNull();
 });
@@ -608,9 +608,9 @@ it("同名并行时根据选择的成员和轮次停止或补充，失联后不�
   const setup = { ...props, names, activity, onSteer, steerEnabled: true };
   const view = render(<LiveActivity {...setup} />);
   expect(screen.queryByRole("article")).toBeNull();
-  const dev = within(screen.getByRole("group", { name: "导出开发 · 开发" }));
-  const review = within(screen.getByRole("group", { name: "导出开发 · 复核" }));
-  fireEvent.click(dev.getByRole("button", { name: "补充到导出开发 · 开发的当前回复" }));
+  const dev = within(screen.getByRole("group", { name: "导出开发 开发" }));
+  const review = within(screen.getByRole("group", { name: "导出开发 复核" }));
+  fireEvent.click(dev.getByRole("button", { name: "补充到导出开发 开发的当前回复" }));
   expect(onSteer).toHaveBeenCalledExactlyOnceWith(activity.get("t1"));
   expect(review.queryByRole("button", { name: /^补充到.*当前回复$/ })).toBeNull();
   fireEvent.click(review.getByRole("button", { name: "停止运行" }));

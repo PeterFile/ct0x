@@ -17,7 +17,7 @@ async page => {
   await input.fill("我选 CSV");
   await button(page, "发送答复").waitFor();
   await page.getByText("将答复", { exact: true }).waitFor();
-  if (await button(timeline, "提交答复").count()) throw Error("自动答复仍有重复提交入口");
+  if (await button(timeline, "确认答复").count()) throw Error("自动答复仍有重复提交入口");
   await page.screenshot({ path: "choice.png" });
   await input.press("Enter");
   await question.waitFor();
@@ -54,7 +54,7 @@ async page => {
   await button(files, "移除附件 样本.txt").click();
   await button(page, "发送答复").waitFor();
   await button(question, "在此作答").click();
-  await button(question, "提交答复").waitFor();
+  await button(question, "确认答复").waitFor();
   await input.press("Enter");
   if (await button(page, "发送答复").count() || writes.length !== 1) throw Error("已转回原题，输入框仍可另行提交");
   await button(page.locator(".message-composer"), "在此作答").click();
@@ -70,7 +70,7 @@ async page => {
   await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();
   if (writes.length !== 2 || writes.some(w => !w.path.endsWith("/answer") || !w.body.chat_source?.message_id || "attachment_ids" in w.body) ||
     writes[0].body.text !== "我选 CSV" || writes[1].body.text !== "只看工作日" ||
-    writes[0].body.chat_source.message_id === writes[1].body.chat_source.message_id) throw Error("聊天未按原始问题提交答复");
+    writes[0].body.chat_source.message_id === writes[1].body.chat_source.message_id) throw Error("聊天未按原始问题确认答复");
   if (await timeline.getByText("只看工作日", { exact: true }).count() !== 1) throw Error("重复保存了自然语言答复");
   const answer = timeline.getByRole("article").filter({ hasText: "只看工作日" });
   await button(answer, "纳入周末样本吗？").waitFor();
@@ -85,8 +85,8 @@ async page => {
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   await button(inbox, "已答回执").click();
-  await inbox.getByText("工作已恢复 · 我选 CSV", { exact: true }).waitFor();
-  await inbox.getByText("工作已恢复 · 只看工作日", { exact: true }).click();
+  await inbox.getByText("工作已恢复 我选 CSV", { exact: true }).waitFor();
+  await inbox.getByText("工作已恢复 只看工作日", { exact: true }).click();
   await inbox.getByText("纳入周末样本吗？", { exact: true }).waitFor();
   await page.screenshot({ path: "answer-receipts.png" });
   return "chat-answers-e2e passed";

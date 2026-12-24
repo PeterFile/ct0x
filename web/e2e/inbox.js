@@ -158,10 +158,10 @@ async page => {
     await text(original, "主频道").waitFor();
     await button(original, "在此作答").waitFor();
     const otherChat = other.getByRole("region", { name: "消息时间线" });
-    if (await original.getByRole("textbox").count() || !await button(otherChat, "提交答复").isVisible()) throw Error("打开列表接管了原题");
+    if (await original.getByRole("textbox").count() || !await button(otherChat, "确认答复").isVisible()) throw Error("打开列表接管了原题");
     await button(original, "在此作答").click();
     await text(original, "主频道").waitFor();
-    if (await button(otherChat, "提交答复").count()) throw Error("转到侧栏后仍可从原题再次提交");
+    if (await button(otherChat, "确认答复").count()) throw Error("转到侧栏后仍可从原题再次提交");
     for (const entry of [card, original]) await entry.getByRole("textbox", { name: "答复" }).fill("只看工作日");
     await page.screenshot({ path: "answer-inbox.png" });
     await other.screenshot({ path: "answer-channel.png" });
@@ -176,7 +176,7 @@ async page => {
     });
     const [a, b] = await Promise.all([
       page.waitForResponse(answerPath), other.waitForResponse(answerPath),
-      button(card, "提交答复").click(), button(original, "提交答复").click(),
+      button(card, "确认答复").click(), button(original, "确认答复").click(),
     ]);
     const replies = await Promise.all([a.json(), b.json()]);
     if (!a.ok() || !b.ok() || !replies[0].answer_id || replies[0].answer_id !== replies[1].answer_id) throw Error("双入口没有复用同一答复回执");
@@ -184,14 +184,14 @@ async page => {
     await channel(settlement).click();
     await text(inbox.getByRole("region", { name: settlement, exact: true }).getByRole("article"), question).waitFor();
     await button(inbox, "已答回执").click();
-    const receipt = text(inbox, "答复已接收 · 只看工作日");
+    const receipt = text(inbox, "答复已接收 只看工作日");
     await receipt.waitFor();
     if (await text(inbox, question).isVisible()) throw Error("已答问题没有默认折叠");
     await receipt.click();
     await text(inbox, question).waitFor();
     const channelPanel = other.getByRole("complementary", { name: "频道详情" });
     await text(channelPanel, "本频道已答回执").click();
-    await text(channelPanel, "答复已接收 · 只看工作日").waitFor();
+    await text(channelPanel, "答复已接收 只看工作日").waitFor();
     await page.screenshot({ path: "received.png" });
     const reconnected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/events" && response.ok());
     await page.evaluate(async () => {
@@ -205,8 +205,8 @@ async page => {
       if (!(await fetch("/__fixture/continue", { method: "POST" })).ok) throw Error("无法继续执行");
     });
     await text(other, "已按决定继续核对").waitFor();
-    await text(channelPanel, "工作已恢复 · 只看工作日").waitFor();
-    await text(inbox, "工作已恢复 · 只看工作日").waitFor();
+    await text(channelPanel, "工作已恢复 只看工作日").waitFor();
+    await text(inbox, "工作已恢复 只看工作日").waitFor();
     await text(inbox, question).waitFor();
     await page.screenshot({ path: "receipt.png" });
     await status("未读消息：2").waitFor();

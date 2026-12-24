@@ -57,7 +57,7 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   return <section aria-label="用量趋势" className="usage-trend" onMouseLeave={() => setPreview(undefined)}>
     <h3>Token 趋势</h3>
     <p>
-      <span>{active === peak ? "峰值区间" : "预览区间"} · {intervalLabel(active)}</span>
+      <span>{active === peak ? "峰值区间" : "预览区间"} {intervalLabel(active)}</span>
       <strong>{amount(active)}</strong>
       {coverage(active) && <small>{coverage(active)}</small>}
     </p>

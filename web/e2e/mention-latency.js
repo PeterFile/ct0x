@@ -58,7 +58,7 @@ async page => {
   async function send(name, body) {
     if (name) {
       await input.fill("@" + name);
-      await button(name + " · 协作").click();
+      await button(name + " 协作").click();
     }
     await input.fill(body);
     await page.waitForFunction(() => document.querySelector(".composer-send:enabled"));

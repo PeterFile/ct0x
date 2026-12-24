@@ -20,7 +20,7 @@ export function CancelReceipt({ receipt, identify }: { receipt: Attempt; identif
   return <p role="status" className="run-cancel-receipt">
     {identify && <span className="ops-write-target">{receipt.task_id ? "任务执行" : "运行"} {receipt.id}</span>}
     <span className="muted">取消回执</span>
-    <span>{receipt.state === "aborted" ? "本轮执行已终止。" : "取消请求已提交，等待执行终态回执。"}</span>
+    <span>{receipt.state === "aborted" ? "本轮执行已终止。" : "取消请求已发出，等待执行终态回执。"}</span>
   </p>;
 }
 
@@ -41,7 +41,7 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
   async function submit() {
     if (!allowed || write.busy || pending) return;
     const result = await write.send<Attempt>(endpoint, "POST", null, {
-      target: `${member} · ${scope} ${execution.id}`, action: "请求取消", receipt: "",
+      target: `${member} ${scope} ${execution.id}`, action: "请求取消", receipt: "",
     });
     if (result) onCancel(result);
   }
@@ -49,7 +49,7 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
   return <>
     {allowed && <details className="run-cancel"><summary className="danger">取消运行</summary>
       <Form onSubmit={submit}>
-        <p>{member} · {scope} <code>{execution.id}</code></p>
+        <p>{member} {scope} <code>{execution.id}</code></p>
         <p>仅请求停止本轮执行，实际结果以终态回执为准。</p>
         <Submit label="确认请求取消" busy={write.busy || pending} tone="danger-solid" />
       </Form>
@@ -59,6 +59,6 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
       <p role="status">本轮取消请求待确认，请在「写入待确认」核对原请求。</p>}
     {!pending && (active(run.state) || run.state === "cancel_requested") &&
       (receipt ? <CancelReceipt receipt={receipt} /> :
-        requested && <p role="status">取消请求已提交，等待执行终态回执。</p>)}
+        requested && <p role="status">取消请求已发出，等待执行终态回执。</p>)}
   </>;
 }

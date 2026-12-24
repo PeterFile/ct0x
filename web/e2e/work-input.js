@@ -13,7 +13,7 @@ async page => {
   await button("任务管理").click();
   const detail = page.getByRole("region", { name: "任务详情" });
   await detail.getByText("工作输入与约束版本", { exact: true }).click();
-  const field = detail.getByLabel("补充输入 · 必填");
+  const field = detail.getByLabel("补充输入 必填");
   const submit = button("提交工作输入");
   const input = detail.getByRole("region", { name: "输入记录" });
   await button("补充输入").click();
@@ -22,7 +22,7 @@ async page => {
   await input.getByText("请补充计算依据", { exact: true }).waitFor();
   await button("补充输入").click();
   await button("添加或修改约束").click();
-  await detail.getByLabel("任务约束 · 选填").fill("  保留两位小数  ");
+  await detail.getByLabel("任务约束 选填").fill("  保留两位小数  ");
   if (await submit.isEnabled()) throw Error("只填约束即可提交");
   await detail.getByText("请先填写补充输入").waitFor();
   await field.fill("请核对合计");

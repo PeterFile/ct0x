@@ -70,8 +70,8 @@ function Editor({ edit, report, context, onClose, onSave }: {
       {edit.kind === "removeRate" && <p className="budget-wide">移除「{rateName(edit.initial)}」的价格后，受预算限制的成员将无法使用该模型。</p>}
       {edit.kind === "settle" && <>
         <div className="budget-wide budget-identity">
-          <strong>{rateName(edit.initial)} · 预留 {money(edit.initial.reserved_usd)}</strong>
-          <p>{formatDateTime(edit.initial.created_at)} · 执行 <code>{edit.initial.turn_id}</code></p>
+          <strong>{rateName(edit.initial)} 预留 {money(edit.initial.reserved_usd)}</strong>
+          <p>{formatDateTime(edit.initial.created_at)} 执行 <code>{edit.initial.turn_id}</code></p>
         </div>
         <p className="budget-wide">请按账单填写实际费用。确认后将结算本轮预留，无法撤销。</p>
         <label>实际费用（美元）<input {...amount} name="actual_usd" autoFocus /></label>
@@ -98,8 +98,8 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
       <h3>待核对费用</h3>
       {report.pending.map(row => <div className="budget-row" key={row.turn_id}>
         <div>
-          <strong>{rateName(row)} · 预留 {money(row.reserved_usd)}</strong>
-          <p>{formatDateTime(row.created_at)} · 执行 {row.turn_id}</p>
+          <strong>{rateName(row)} 预留 {money(row.reserved_usd)}</strong>
+          <p>{formatDateTime(row.created_at)} 执行 {row.turn_id}</p>
         </div>
         {!readOnly && <button type="button" aria-description={"执行 " + row.turn_id} {...action({ kind: "settle", initial: row })}>核对费用</button>}
       </div>)}

@@ -32,23 +32,23 @@ const selection = new Map([
 ]);
 
 const pending = new Map([
-  ["请选择一位可接手的频道成员", "待答 · 请选择一位接手人"],
-  ["请指名要接手的频道成员", "待答 · 请指名接手人"],
-  ["请指名一位要接手的成员", "待答 · 请另指名一位接手人"],
-  ["请查看任务安排的待决事项", "待你决定 · 查看任务交接"],
-  ["请确认交接安排", "待你决定 · 查看交接安排"],
-  ["请查看续办任务的待决事项", "待你决定 · 查看续办要求"],
-  ["请确认需要续办哪个任务", "待答 · 请确认要续办哪个任务"],
+  ["请选择一位可接手的频道成员", "待答 请选择一位接手人"],
+  ["请指名要接手的频道成员", "待答 请指名接手人"],
+  ["请指名一位要接手的成员", "待答 请另指名一位接手人"],
+  ["请查看任务安排的待决事项", "待你决定 查看任务交接"],
+  ["请确认交接安排", "待你决定 查看交接安排"],
+  ["请查看续办任务的待决事项", "待你决定 查看续办要求"],
+  ["请确认需要续办哪个任务", "待答 请确认要续办哪个任务"],
 ]);
 
 export function decisionAction(route: MessageRoute | undefined, decision: Decision) {
   if (route?.status !== "clarification" || decision.status !== "open") return;
   const detail = route.detail?.trim() ?? "";
   const title = ownerPrompt(decision.question).trim();
-  if (detail === "请查看任务准备的待决事项") return title ? "创建任务前待答 · " + title : "创建任务前待答";
+  if (detail === "请查看任务准备的待决事项") return title ? "创建任务前待答 " + title : "创建任务前待答";
   if ((detail === "请查看任务安排的待决事项" || detail === "请确认交接安排") && decision.kind !== "handover") return;
   if (pending.has(detail)) return pending.get(detail);
-  if (title && (!detail || detail === decision.question.text.trim() || detail === "等待用户决定")) return "待答 · " + title;
+  if (title && (!detail || detail === decision.question.text.trim() || detail === "等待用户决定")) return "待答 " + title;
 }
 
 const steerLabels = {
@@ -60,7 +60,7 @@ const steerLabels = {
 };
 
 function join(...parts: (string | undefined)[]) {
-  return [...new Set(parts.filter(Boolean))].join(" · ");
+  return [...new Set(parts.filter(Boolean))].join(" ");
 }
 
 export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {

@@ -93,7 +93,7 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   const mode = entry.mode && modes[entry.mode];
   return <li>
     <div className="session-line">
-      <strong>{trigger || "触发方式未知"}{mode ? " · " + mode : trigger && "压缩"}</strong>
+      <strong>{trigger || "触发方式未知"}{mode ? " " + mode : trigger && "压缩"}</strong>
       <span className="ui-badge" data-state={stateKey} data-tone={badgeTone(stateKey)}>{state}</span>
     </div>
     <div className="compaction-times">
@@ -157,7 +157,7 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
       </details>
     </>}
     {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>用量明细 · {count(total)} 条</summary>
+      <summary>用量明细 {count(total)} 条</summary>
       {expanded && (mismatch ? <p className="session-note">请重新读取用量后再查看明细。</p> :
         <SessionRecords session={session} context={context} report={data} />)}
     </details>}
@@ -173,13 +173,13 @@ function compactionNote({ compaction_state: state, compaction_error: reason }: S
     if (reason === "已建立含可回查摘要的独立会话") return "已建立独立会话，含可回查摘要。";
   }
   if (state === "failed" && ["无法再次核验压缩授权", "原执行节点不可用", "无法建立压缩运行目录"].includes(reason)) {
-    return "压缩未启动 · " + reason;
+    return "压缩未启动 " + reason;
   }
   if (state === "failed" && (reason.includes("摘要") || reason === "压缩期间会话上下文已变化")) {
-    return "结构化摘要失败 · " + reason;
+    return "结构化摘要失败 " + reason;
   }
-  if (state === "requested" && reason.includes("原生压缩")) return "原生压缩待核对 · " + reason;
-  if (state === "requested" && reason.includes("结构化摘要")) return "结构化摘要待核对 · " + reason;
+  if (state === "requested" && reason.includes("原生压缩")) return "原生压缩待核对 " + reason;
+  if (state === "requested" && reason.includes("结构化摘要")) return "结构化摘要待核对 " + reason;
   return reason;
 }
 
@@ -203,7 +203,7 @@ function SessionDetail({ session, target, path, context, write }: {
     {verified && <SidebarLogs context={context} sessionID={session.id} memberID={session.member_id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
-        <h4>压缩{session.compaction_state !== "idle" && <> · <span data-tone={badgeTone(session.compaction_state)}>
+        <h4>压缩{session.compaction_state !== "idle" && <> <span data-tone={badgeTone(session.compaction_state)}>
           {compactionStates[session.compaction_state] ?? "状态未知"}</span></>}</h4>
         {writable && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, { target, action: "请求压缩会话", receipt: "压缩请求已送达。" },
@@ -243,7 +243,7 @@ function SessionTime({ at, short, sameDayAs }: { at: string; short?: boolean; sa
   const date = new Date(at);
   if (!(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
   const clock = sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
-  const label = short || clock ? formatDateTime(at) + " · " + at : at;
+  const label = short || clock ? formatDateTime(at) + " " + at : at;
   return <button type="button" className="button-link session-time" data-tip={label} data-tip-on-click aria-description={label}>
     <time dateTime={at}>{short ? formatShortDateTime(at) : clock ? clockTime.format(date) : formatDateTime(at)}</time>
   </button>;
@@ -263,7 +263,7 @@ function SessionPage({ context, write, path, items }: {
   const compact = open && visible === current.id;
   const labels = memberLabels(context.members);
   const names = new Map(context.members.map(member => [member.id, [member.name?.trim() || "未命名成员",
-    labels.get(member.id)?.suffix].filter(Boolean).join(" · ")]));
+    labels.get(member.id)?.suffix].filter(Boolean).join(" ")]));
   useLayoutEffect(() => {
     const node = option.current;
     if (!open || !node) {
@@ -298,7 +298,7 @@ function SessionPage({ context, write, path, items }: {
     trigger.current?.focus({ preventScroll: true });
   }
   const description = [names.get(current.member_id) || "成员不可见", current.provider_id, purposeOf(current),
-    "第 " + current.generation + " 代", current.archived_at && "已归档"].filter(Boolean).join(" · ");
+    "第 " + current.generation + " 代", current.archived_at && "已归档"].filter(Boolean).join(" ");
   const heading = <>
     {compact ? <span className="session-hide">收起会话列表</span> : <>
       {identity(current)}

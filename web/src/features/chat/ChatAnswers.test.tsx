@@ -58,7 +58,7 @@ it("主动答复与问题卡切换时只留一处提交，保留两种独立原�
   reply();
   change("采用 CSV");
   expect(screen.getByText("将答复")).toBeVisible();
-  expect(row.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(row.queryByRole("button", { name: "确认答复" })).toBeNull();
   expect(submit()).toBeEnabled();
   fireEvent.click(row.getByRole("button", { name: "在此作答" }));
   expect(row.getByRole("radio", { name: "JSON" })).toBeChecked();
@@ -236,7 +236,7 @@ it.each([true, false])("负责人未分题时可在原消息作答（提供选�
   const message = within(await screen.findByRole("article"));
   if (choice) fireEvent.click(message.getByRole("radio", { name: "JSON" }));
   else fireEvent.change(message.getByRole("textbox", { name: "答复" }), { target: { value: "只保留标题" } });
-  fireEvent.click(message.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(message.getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());
   expect(writes).toHaveLength(1);
   expect(writes[0].url).toBe("/api/v1/me/decisions/one/answer");
@@ -334,7 +334,7 @@ it("问题卡待确认时输入框不能另发一份答复，重试原选项后�
   const { view, writes, onAnswer } = setup({ failOnce: true });
   render(view(decision));
   fireEvent.click(await screen.findByRole("radio", { name: "CSV" }));
-  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认答复" }));
   const retry = await screen.findByRole("button", { name: "重试原答复" });
   reply();
   change("第二条草稿");
@@ -355,7 +355,7 @@ it("其他入口已经提交时保留本栏正文，刷新前不能再答同一�
   change("才写了一半");
   fireEvent.click(row.getByRole("button", { name: "在此作答" }));
   fireEvent.click(row.getByRole("radio", { name: "CSV" }));
-  fireEvent.click(row.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(row.getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(onAnswer).toHaveBeenCalledOnce());
   expect(screen.getByText("原题已答复，草稿已保留。")).toBeVisible();
   expect(submit()).toBeDisabled();

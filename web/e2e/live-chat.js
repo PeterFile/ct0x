@@ -34,7 +34,7 @@ async (page, checkAvatarFrames) => {
   const progress = page.getByRole("region", { name: "回复进度" });
   const developer = progress.getByRole("group", { name: "导出开发", exact: true });
   await developer.getByRole("button", { name: "停止运行" }).waitFor();
-  const avatarButton = { name: "成员头像 导出开发 · 协作", exact: true };
+  const avatarButton = { name: "成员头像 导出开发 协作", exact: true };
   const liveAvatar = running.getByRole("button", avatarButton);
   const progressAvatar = developer.getByRole("button", avatarButton);
   async function checkVisiblePair(mood) {
@@ -60,7 +60,7 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "live-desktop.png" });
 
   await input.fill("@");
-  await page.getByRole("button", { name: "导出复核 · 协作", exact: true }).click();
+  await page.getByRole("button", { name: "导出复核 协作", exact: true }).click();
   await input.fill("请并行复核");
   await input.press("Enter");
   await timeline.getByText("正在比对两份样本", { exact: true }).waitFor();
@@ -78,7 +78,7 @@ async (page, checkAvatarFrames) => {
   const queued = timeline.getByRole("article").filter({ hasText: queuedText });
   await input.fill(queuedText);
   await input.press("Enter");
-  await queued.getByText("导出开发 · 排队中", { exact: true }).waitFor();
+  await queued.getByText("导出开发 排队中", { exact: true }).waitFor();
   if (await timeline.getByText(/消息处理中|已交给|等待启动|本轮运行结束/).count()) throw new Error("安排过程占据消息行");
   const queuedOrder = await timeline.innerText();
   if (!/请回复一条导出进度样本[\s\S]*先核对导出路径[\s\S]*请接着确认旧版 CSV 的列名/.test(queuedOrder) || !await current.isVisible()) {
@@ -111,7 +111,7 @@ async (page, checkAvatarFrames) => {
   await fixture("disconnect-events");
   const offline = page.getByText("连接中断，正在重连", { exact: true });
   await offline.waitFor();
-  await queued.getByText("导出开发 · 排队中", { exact: true }).waitFor();
+  await queued.getByText("导出开发 排队中", { exact: true }).waitFor();
   await page.screenshot({ path: "chat-sse-offline.png" });
   await fixture("advance");
   const reconnected = page.waitForResponse(response => {
@@ -324,7 +324,7 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "routing-offline.png" });
 
   await input.fill("@");
-  await page.getByRole("button", { name: "导出开发 · 协作", exact: true }).click();
+  await page.getByRole("button", { name: "导出开发 协作", exact: true }).click();
   await input.fill("离线直接投递");
   await input.press("Enter");
   await timeline.getByText("已收到明确发给我的消息", { exact: true }).waitFor();
