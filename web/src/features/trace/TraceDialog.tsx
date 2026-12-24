@@ -7,60 +7,38 @@ import type { AgentRun } from "../../api/types";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
-import { callCost, hasRelations, matchesRun, measuredRun, tokenCount, totalTokens, type RunTrace } from "./models";
-import { collaborationTrace, duration, runTrace, type TraceStep } from "./trace";
+import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
+import { collaborationTrace, duration, runTrace, type TraceStepIcon } from "./trace";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
 type Row = ReturnType<typeof runTrace>["rows"][number];
 
-const toolIcons = { read: "file", write: "write", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
-const icons: Record<TraceStep["kind"], IconName> = { model: "providers", phase: "runs", wait: "journal", tool: "terminal", result: "stop", run: "members", handoff: "reconcile" };
-const time = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hour12: false });
+const stepIcons: Record<TraceStepIcon, IconName> = {
+  thinking: "brain",
+  text: "thread",
+  wait: "journal",
+  handoff: "reconcile",
+  run: "members",
+  result: "stop",
+  read: "file",
+  write: "write",
+  edit: "edit",
+  command: "terminal",
+  connector: "providers",
+  tool: "settings",
+};
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 
-function actionGroups(rows: Row[]) {
-  const groups: Row[][] = [];
-  const intervals: Row[] = [];
-  for (const row of rows) {
-    if (row.auxiliary) {
-      intervals.push(row);
-      continue;
-    }
-    const last = groups.at(-1);
-    if (row.group && last?.[0].group === row.group) last.push(row);
-    else groups.push([row]);
-  }
-  return { groups, intervals };
-}
-
-function displayRows(groups: Row[][], opened: string | undefined) {
-  return groups.flatMap(group => {
-    const first = group[0];
-    const parent = group.length > 1 ? "group-" + first.id : undefined;
-    const steps = group.map(row => ({ id: row.id, bars: [row], expanded: opened === row.id, parent }));
-    if (!parent) return steps;
-    const expanded = opened === parent || steps.some(step => step.expanded);
-    return [{ id: parent, bars: group, expanded, parent: undefined }, ...(expanded ? steps : [])];
-  });
-}
-
-function stepTitle(rows: Row[]) {
-  const details = [...new Set(rows.map(row => row.detail).filter(Boolean))];
-  const preview = details.slice(0, 2).join("、") + (details.length > 2 ? "…" : "");
-  const name = rows.length > 1 && rows[0].kind === "model" ? "模型调用" : rows[0].name;
-  return name + (preview ? " · " + preview : "");
-}
-
 function rowTime(row: Row) {
-  if (row.call) return totalTokens(row.call) + " Token";
   if (row.elapsed !== undefined) return duration(row.elapsed);
   if (row.point && row.end !== undefined) return "仅记录时刻";
   return "耗时未知";
 }
 
 function roundLabel(label: string, ordinal?: string) {
-  return ordinal ? <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
+  return ordinal && label.endsWith(ordinal) ?
+    <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
 }
 
 function stepBadge(step: Row) {
@@ -77,71 +55,6 @@ function traceStateTone(state: string, failed?: boolean) {
   if (state.includes("进行中") || state.includes("运行") || state.includes("启动")) return "brand";
   if (state.includes("成功") || state.includes("完成")) return "success";
   return "neutral";
-}
-
-function useStepHeading(id: string) {
-  const [visibility, setVisibility] = useState<"hidden" | "wrapped" | "full">("hidden");
-  useLayoutEffect(() => {
-    const name = document.getElementById(id);
-    const caption = name?.querySelector<HTMLElement>(".trace-caption");
-    const root = name?.closest(".trace-scroll");
-    const axis = root?.querySelector(".trace-axis");
-    if (!name || !caption || !root || !axis || typeof IntersectionObserver === "undefined") return;
-    const measure = () => {
-      const box = name.getBoundingClientRect();
-      const viewport = root.getBoundingClientRect();
-      const visible = box.width > 0 && box.top >= axis.getBoundingClientRect().bottom && box.bottom <= viewport.bottom;
-      const line = parseFloat(getComputedStyle(caption).lineHeight);
-      const full = caption.clientWidth && caption.scrollWidth <= caption.clientWidth && caption.scrollHeight <= line + 1;
-      setVisibility(!visible ? "hidden" : full ? "full" : "wrapped");
-    };
-    let observer: IntersectionObserver;
-    const observe = () => {
-      observer?.disconnect();
-      observer = new IntersectionObserver(measure, { root, rootMargin: `-${axis.clientHeight}px 0px 0px`, threshold: 0.999 });
-      observer.observe(name);
-      measure();
-    };
-    observe();
-    const resize = typeof ResizeObserver !== "undefined" && new ResizeObserver(observe);
-    if (resize) {
-      resize.observe(axis);
-      resize.observe(caption);
-    }
-    return () => {
-      observer.disconnect();
-      if (resize) resize.disconnect();
-    };
-  }, [id]);
-  return visibility;
-}
-
-function StepDetail({ row, inspect, heading }: { row: Row; inspect: (id: string) => void; heading: string }) {
-  const title = useStepHeading(heading);
-  const statusShown = title !== "hidden" && (stepBadge(row) === row.state || row.kind === "result");
-  const detailShown = title === "full" && !row.detail?.endsWith("…") && !row.detail?.endsWith("...");
-  return <dl className="trace-detail" aria-label="步骤详情" aria-describedby={heading}>
-    <div><dt>来源</dt><dd>{row.source}</dd></div>
-    {!statusShown && <div><dt>状态</dt><dd><span className="trace-state" data-tone={traceStateTone(row.state, row.failed)}>{row.state}</span></dd></div>}
-    {row.start !== undefined && <div><dt>{row.queued ? "进入等待" : "开始时间"}</dt><dd>{time.format(row.start)}</dd></div>}
-    {row.end !== undefined && <div><dt>{row.point ? "记录时间" : row.queued && row.state === "已开始执行" ? "开始执行" : "结束时间"}</dt>
-      <dd>{time.format(row.end)}</dd></div>}
-    {row.detail && !row.targets && !detailShown && <div><dt>{row.call ? "模型" : "内容"}</dt><dd>{row.detail}</dd></div>}
-    {row.call && <>
-      <div><dt>输入</dt><dd>{tokenCount(row.call.input)}</dd></div>
-      <div><dt>输出</dt><dd>{tokenCount(row.call.output)}</dd></div>
-      <div><dt>缓存读取</dt><dd>{tokenCount(row.call.cache_read)}</dd></div>
-      <div><dt>缓存写入</dt><dd>{row.call.cache_write_unknown ? "未知" : tokenCount(row.call.cache_write)}
-        {row.call.cache_write_unknown && tokenCount(row.call.input) !== "未知" && <span className="trace-note">（已计入输入）</span>}
-      </dd></div>
-      <div><dt>费用</dt><dd>{callCost(row.call)}</dd></div>
-    </>}
-    {row.targets && <div className="trace-targets"><dt>查看本轮步骤</dt>
-      <dd>{row.targets.map(target => <button key={target.id} type="button" className="button-secondary" aria-label={target.label}
-        onClick={() => inspect(target.id)}>
-        <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
-      </button>)}</dd></div>}
-  </dl>;
 }
 
 function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOListElement | null> }) {
@@ -225,7 +138,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
   const entry = graph?.runs.find(item => item.id === chosen);
   const full = !!overview && !entry;
   const selectedID = full ? "" : entry?.id ?? run.id;
-  const label = selectedID === run.id ? memberLabel || entry?.member_name : undefined;
+  const label = selectedID === run.id ? memberLabel || entry?.member_name : entry?.member_name;
   const linked = useRead<AgentRun>(context, entry && entry.id !== run.id ? "/api/v1/me/agent-runs/" + id(entry.id) : undefined, true);
   const current = selectedID === run.id ? run :
     graph && entry && linked.data && matchesRun(graph, entry, linked.data) ? linked.data : undefined;
@@ -299,9 +212,8 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
         <button type="button" className="icon-button" aria-label="关闭追踪"
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
       </header>
-      {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query} opened={opened} setOpened={setOpened}
-        clearSearch={() => setQuery("")} inspect={inspect} run={current} inSelector={!!overview}
-        memberLabel={overview && label === entry?.member_name ? undefined : label} /> :
+      {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
+        opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
@@ -311,7 +223,6 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
 
 type BoardProps = {
   context: PanelContext;
-  inSelector: boolean;
   files: RunFiles;
   trace: ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
   run?: AgentRun;
@@ -319,52 +230,36 @@ type BoardProps = {
   query: string;
   opened?: string;
   setOpened: (id?: string) => void;
-  clearSearch: () => void;
   inspect: (id: string) => void;
 };
 
-function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query, opened, setOpened, clearSearch, inspect }: BoardProps) {
-  const selected = useRef<HTMLButtonElement>(null);
-  const heading = useId();
-  const [showAll, setShowAll] = useState(false);
-  const { rows, longest, errors, span, from } = trace;
-  const { clock } = trace;
+function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, inspect }: BoardProps) {
+  const [collapsed, setCollapsed] = useState(false);
+  const { rows, longest, errors, span, from, clock } = trace;
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
-  const lead = overview || query.trim() ? undefined : trace.leadIn;
-  const prep = lead?.preparation;
-  const preparation = !lead || prep === undefined ? undefined : prep === lead.elapsed ? "全部用于准备" :
-    "准备 " + (duration(prep) === duration(lead.elapsed) ? prep.toLocaleString("zh-CN") + " 毫秒" : duration(prep));
   const filter = query.trim().toLowerCase();
-  const actions = useMemo(() => actionGroups(rows), [rows]);
-  const canToggle = !filter && actions.groups.length < rows.length;
-  const condensed = canToggle && !showAll;
-  const intervals = condensed ? actions.intervals : [];
   const matches = filter ? rows.filter(row =>
-    [row.name, row.detail, row.source, row.state].join(" ").toLowerCase().includes(filter)) : rows;
-  const groups = filter || showAll ? matches.map(row => [row]) : actions.groups;
-  const visible = displayRows(groups, opened);
+    [row.name, row.error, row.state, ...(row.targets?.map(target => target.label) ?? [])]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase()
+      .includes(filter)) : rows;
   const percent = (value: number) => span ? 100 * (value - from) / span : 0;
-  const errorIndex = errors.findIndex(row => row.id === opened);
   const timeline = useRef<HTMLOListElement>(null);
-
-  useLayoutEffect(() => {
-    if (opened) {
-      selected.current?.focus({ preventScroll: true });
-      selected.current?.scrollIntoView?.({ block: "center" });
-    }
-  }, [opened, filter, showAll]);
-
-  function locate(row?: Row) {
-    clearSearch();
-    if (row?.auxiliary) setShowAll(true);
-    setOpened(row?.id);
-    if (row?.id === opened) selected.current?.focus();
-  }
+  const showParent = !overview && !!run && rows.length > 0 && (!filter || matches.length > 0);
+  const parentExpanded = !collapsed || !!filter;
+  const showSteps = !showParent || parentExpanded;
+  const ownerName = memberLabel || run?.member_name || "成员不可见";
 
   function bar(row: Row) {
-    return row.at !== undefined && <i key={row.id} data-kind={row.auxiliary ? row.kind : undefined}
-      style={{ left: percent(row.at) + "%", width: (span ? (row.interval ?? 0) / span * 100 : 0) + "%" }} />;
+    if (row.at === undefined) return null;
+    const left = percent(row.at);
+    const width = span ? (row.interval ?? 0) / span * 100 : 0;
+    const atEnd = !!row.failed && width < 2 && left >= 98;
+    return <i key={row.id} data-end={atEnd || undefined} style={{ left: left + "%", width: width + "%" }}>
+      {row.failed && <Icon name="close" size={10} />}
+    </i>;
   }
 
   return <>
@@ -372,107 +267,89 @@ function TraceBoard({ context, trace, files, run, memberLabel, inSelector, query
       <TraceUsage trace={trace} run={run} />
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
-      <div className="trace-toolbar">
-        {run && (!inSelector || memberLabel) && <strong>
-          {!inSelector && <Avatar id={run.member_id} size={24} />}{memberLabel || run.member_name || "成员不可见"}
-        </strong>}
-        <div className="trace-quantity" role="status">
-          {filter && rows.length ? <>匹配 {matches.length} / {rows.length} · 仅筛选步骤</> :
-            condensed ? `主要步骤 · ${groups.length} 组` : `实际步骤 · ${rows.length}`}
-        </div>
-        {!!rows.length && <div className="trace-actions">
-          {canToggle && <button type="button" className="button-ghost" onClick={() => {
-            setOpened(undefined);
-            setShowAll(!showAll);
-          }}>{showAll ? "主要步骤" : "全部记录"}</button>}
-          <button type="button" className="button-secondary" disabled={!longest} onClick={() => locate(longest)}>最慢步骤</button>
-          {!!errors.length && <button type="button" className="button-secondary" onClick={() => locate(errors[(errorIndex + 1) % errors.length])}>
-            {errors.length > 1 ? "下一处错误" : "定位错误"}
-          </button>}
-        </div>}
-      </div>
       <div className="trace-axis">
-        <span>
+        <span className="trace-axis-label">
+          <Icon name="runs" size={14} />步骤
+          {filter && rows.length ? <small>匹配 {matches.length} / {rows.length}</small> : null}
           {trace.observed && <span className="trace-scale-basis">按已记录的时间范围</span>}
         </span>
         {clock ? <div>{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
           <span className="trace-no-scale">未记录时间范围</span>}
-        <span>{overview ? "时长" : condensed ? "时长、用量或次数" : measurement?.usage_calls?.length ? "时长或用量" : "时长"}</span>
+        <span>时长</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
-        {!!intervals.length && <li role="presentation">
-          <button type="button" className="trace-row"
-            onClick={() => locate(longest?.auxiliary ? longest : intervals[0])}>
-            <span className="trace-name"><Icon name="runs" size={16} />阶段概览<Icon name="expand" size={14} />
-              <span className="sr-only">查看阶段和排队明细，共 {intervals.length} 段</span>
-            </span>
-            <span className="trace-track" aria-hidden="true">{intervals.map(bar)}</span>
-            <span className="trace-time">{longest?.auxiliary ? <>{rowTime(longest)}<small>最慢</small></> :
-              intervals.length === 1 ? rowTime(intervals[0]) : intervals.length + " 段"}</span>
-          </button>
-        </li>}
-        {lead && <li role="presentation" className="trace-lead">
-          <button type="button" className="trace-row trace-intro" aria-expanded={opened === "lead"}
-            onClick={() => setOpened(opened === "lead" ? undefined : "lead")}>
-            <span className="trace-name"><Icon name="journal" size={16} /><span>首条记录前</span>
-              {preparation && <small>{preparation}</small>}
+        {showParent && run && <li className="trace-parent-item" role="presentation">
+          <button type="button" className="trace-row trace-parent-row" aria-expanded={parentExpanded}
+            onClick={() => { if (!filter) setCollapsed(value => !value); }}>
+            <span className="trace-name">
+              <Icon name="down" size={14} className="trace-chevron" />
+              <Avatar id={run.member_id} size={20} />
+              <span className="trace-caption" title={ownerName}>{ownerName}</span>
             </span>
             <span className="trace-track" aria-hidden="true">
-              <i style={{ left: 0, width: lead.elapsed / span * 100 + "%" }}>
-                {lead.preparation !== undefined && <b style={{ width: lead.preparation / lead.elapsed * 100 + "%" }} />}
-              </i>
+              {span > 0 && <span className="trace-parent-rail" />}
+              {rows.map(step => step.at !== undefined && <i key={step.id} data-kind={step.kind} data-failed={step.failed || undefined}
+                style={{ left: percent(step.at) + "%", width: (span ? (step.interval ?? 0) / span * 100 : 0) + "%" }} />)}
             </span>
-            <span className="trace-time">{duration(lead.elapsed)}</span>
+            <span className="trace-time">{trace.time}</span>
           </button>
-          {opened === "lead" && <dl className="trace-detail" aria-label="首条记录前的耗时">
-            <div><dt>运行开始</dt><dd>{time.format(from)}</dd></div>
-            {lead.preparation !== undefined && <>
-              <div><dt>运行开始至执行端接收</dt><dd>{duration(lead.preparation)}</dd></div>
-              <div><dt>接收至首条记录</dt><dd>{duration(lead.elapsed - lead.preparation)}</dd></div>
-            </>}
-            <div><dt>首条可见记录</dt><dd>{time.format(from + lead.elapsed)}</dd></div>
-          </dl>}
         </li>}
-        {visible.map(row => {
-          const { id, bars, expanded, parent } = row;
-          const step = bars[0];
-          const summary = bars.length > 1;
-          const label = stepTitle(bars);
+        {showSteps && matches.map(step => {
+          const singleTarget = step.targets?.length === 1 ? step.targets[0] : undefined;
+          const multiTargets = (step.targets?.length ?? 0) > 1 ? step.targets : undefined;
+          const hasErrorDetail = !!step.failed && !!step.error;
+          const expandable = !!multiTargets || hasErrorDetail;
+          const isOpen = expandable && opened === step.id;
           const badge = stepBadge(step);
           const caption = <>
-            <span className="trace-caption">{roundLabel(label, step.ordinal)}</span>
+            <span className="trace-caption" title={step.name}>{roundLabel(step.name, step.ordinal)}</span>
             {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
           </>;
-          return <li key={id} data-kind={step.kind} data-failed={step.failed} data-child={!!parent} data-group={summary}>
-            <button type="button" className="trace-row" ref={opened === id ? selected : undefined}
-              aria-expanded={expanded} onClick={() => setOpened(expanded ? parent : id)}>
-              <span className="trace-name" id={expanded && !summary ? heading : undefined}>
-                {summary && <Icon name="down" size={14} />}
-                {step.memberID ? <Avatar id={step.memberID} size={20} /> :
-                  <Icon name={step.toolKind ? toolIcons[step.toolKind] : icons[step.kind]} size={16} />}
-                {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
-              </span>
-              <span className="trace-track" aria-hidden="true">
-                {bars.map(bar)}
-              </span>
-              <span className="trace-time">{summary ? bars.length + " 次" : rowTime(step)}
-                {longest && bars.includes(longest) && !(summary && expanded) && <small>最慢</small>}
-              </span>
-            </button>
-            {!summary && expanded && <StepDetail row={step} inspect={inspect} heading={heading} />}
+          const content = <>
+            <span className="trace-name">
+              {step.memberID ? <Avatar id={step.memberID} size={20} /> :
+                <Icon name={stepIcons[step.icon]} size={16} />}
+              {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
+            </span>
+            <span className="trace-track" aria-hidden="true">
+              {bar(step)}
+            </span>
+            <span className="trace-time">
+              {rowTime(step)}
+              {longest === step && <small className="trace-slowest">最慢</small>}
+            </span>
+          </>;
+          return <li key={step.id} data-kind={step.kind} data-failed={step.failed || undefined} data-child={showParent || undefined}>
+            {singleTarget ? <button type="button" className="trace-row" onClick={() => inspect(singleTarget.id)}>
+              {content}
+            </button> : expandable ? <button type="button" className="trace-row" aria-expanded={isOpen}
+              onClick={() => setOpened(isOpen ? undefined : step.id)}>
+              {content}
+            </button> : <div className="trace-row">
+              {content}
+            </div>}
+            {isOpen && hasErrorDetail && <pre className="trace-step-error" aria-label="错误详情">{step.error}</pre>}
+            {isOpen && multiTargets && <div className="trace-targets" role="group" aria-label="查看本轮步骤">
+              <span className="trace-targets-label">查看本轮步骤</span>
+              <div className="trace-targets-list">
+                {multiTargets.map(target => <button key={target.id} type="button" className="button-secondary" aria-label={target.label}
+                  onClick={() => inspect(target.id)}>
+                  <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
+                </button>)}
+              </div>
+            </div>}
           </li>;
         })}
       </ol>
-      {!visible.length && <p className="trace-empty">{rows.length ?
+      {!matches.length && <p className="trace-empty">{rows.length ?
         <><span>没有匹配的步骤</span>，清空搜索可查看全部。</> : "本轮没有公开步骤"}</p>}
       <div className="trace-legend" role="group" aria-label={filter ? "原时间线图例" : "时间线图例"}>
         {filter && <small aria-hidden="true">原时间线图例</small>}
-        <span hidden={!rows.some(row => row.kind === "phase" || row.kind === "run")}>{overview ? "运行" : "公开阶段"}</span>
-        <span hidden={!rows.some(row => row.kind === "tool")}>工具</span>
+        <span hidden={!rows.some(row => row.kind === "model" || row.kind === "run")} className="trace-model">{overview ? "运行" : "调用模型"}</span>
+        <span hidden={!rows.some(row => row.kind === "tool")} className="trace-tool">调用工具</span>
         <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
         <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
-        <span hidden={!rows.some(row => row.kind === "model")} className="trace-point-key">模型记录点</span>
-        <span hidden={!errors.length}>失败</span>
+        <span hidden={!errors.length} className="trace-failed">失败</span>
       </div>
     </div>
     <Playback key={clock} span={trace.canReplay ? clock : 0} timeline={timeline} />

@@ -24,6 +24,8 @@ export type LiveTool = {
   state: typeof toolStates[number];
   name?: string;
   summary?: string;
+  detail?: string;
+  error?: string;
 };
 
 type Frame = {
@@ -98,13 +100,38 @@ function parseFrame(data: string, project: string, channel: string) {
           (tool.operation !== undefined && typeof tool.operation !== "string") ||
           (tool.sequence !== undefined && (!Number.isSafeInteger(tool.sequence) || tool.sequence < 1 || tool.sequence > frame.sequence)) ||
           (tool.name !== undefined && typeof tool.name !== "string") ||
-          (tool.summary !== undefined && typeof tool.summary !== "string")) ||
+          (tool.summary !== undefined && typeof tool.summary !== "string") ||
+          (tool.detail !== undefined && typeof tool.detail !== "string") ||
+          (tool.error !== undefined && typeof tool.error !== "string")) ||
         new Set(frame.tools.map(tool => tool.index)).size !== frame.tools.length))) return;
   return frame;
 }
 
 function publicLabel(value: string | undefined, limit: number) {
   if (value && /^[\p{L}\p{N} ._()/-]+$/u.test(value) && encoder.encode(value).length <= limit) return value;
+}
+
+function trimRunes(value: string, limit: number) {
+  const runes = Array.from(value);
+  return runes.length > limit ? runes.slice(0, limit).join("").trimEnd() : value;
+}
+
+function publicDetail(value: string | undefined, limit: number) {
+  if (typeof value !== "string") return;
+  const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\p{Cc}+/gu, "").trim();
+  if (!cleaned) return;
+  return trimRunes(cleaned, limit);
+}
+
+function publicError(value: string | undefined, limit: number) {
+  if (typeof value !== "string") return;
+  const cleaned = value
+    .replace(/\r\n?/g, "\n")
+    .replace(/\t/g, " ")
+    .replace(/\p{Cc}/gu, char => char === "\n" ? "\n" : "")
+    .trim();
+  if (!cleaned) return;
+  return trimRunes(cleaned, limit);
 }
 
 const platformActions = new Map(Object.entries({
@@ -117,18 +144,22 @@ const platformActions = new Map(Object.entries({
   create_skill_draft: "创建技能草稿",
 }));
 
-export function publicTool({ index, kind, state, name, summary, source, operation, sequence }: LiveTool): LiveTool {
+export function publicTool({ index, kind, state, name, summary, detail, error, source, operation, sequence }: LiveTool): LiveTool {
   if (!source && name) {
     const legacy = name.replace(/^mcp__aw_member__/, "");
     if (platformActions.has(legacy) && (legacy !== name || kind === "connector")) operation = legacy;
   }
+  const cleanDetail = publicDetail(detail, 240);
+  const cleanError = state === "failed" ? publicError(error, 320) : undefined;
   const action = operation && platformActions.get(operation);
   if (action && source !== "native") {
     return { index, kind, state, source, operation, sequence, name: action,
-      summary: state === "failed" && operation === "send_message" ? "未能确认送达" : undefined };
+      summary: state === "failed" && operation === "send_message" ? "未能确认送达" : undefined,
+      detail: cleanDetail, error: cleanError };
   }
   if (name === "commandExecution" || name === "fileChange" || name === kind) name = undefined;
-  return { index, kind, state, source, sequence, name: publicLabel(name, 40), summary: publicLabel(summary, 96) };
+  return { index, kind, state, source, sequence, name: publicLabel(name, 40), summary: publicLabel(summary, 96),
+    detail: cleanDetail, error: cleanError };
 }
 
 function textDelta(parts: LivePart[], previous: LiveRunActivity | undefined, frame: Frame) {

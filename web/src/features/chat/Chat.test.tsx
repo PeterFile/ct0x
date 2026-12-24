@@ -1468,7 +1468,7 @@ it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允�
   expect(screen.queryByText("读取表头")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重试读取追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" }, { timeout: 5000 });
-  await within(dialog).findByRole("button", { name: /读取表头.*表头.csv/ });
+  await within(dialog).findByText(/读取表头.*表头\.csv/);
   expect(dialog).toHaveTextContent("林青");
   expect(dialog).toHaveTextContent("读取表头 · 表头.csv");
   expect(dialog).not.toHaveTextContent(/private-|继续讨论/);
