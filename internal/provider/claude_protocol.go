@@ -382,11 +382,12 @@ func (c *claudeConnection) handleAssistant(frame claudeFrame) error {
 		}
 	}
 	var blocks []struct {
-		Type  string          `json:"type"`
-		Text  string          `json:"text"`
-		ID    string          `json:"id"`
-		Name  string          `json:"name"`
-		Input json.RawMessage `json:"input"`
+		Type     string          `json:"type"`
+		Thinking string          `json:"thinking"`
+		Text     string          `json:"text"`
+		ID       string          `json:"id"`
+		Name     string          `json:"name"`
+		Input    json.RawMessage `json:"input"`
 	}
 	if json.Unmarshal(msg.Content, &blocks) != nil {
 		return nil
@@ -398,7 +399,8 @@ func (c *claudeConnection) handleAssistant(frame claudeFrame) error {
 				return err
 			}
 			if c.activity != nil {
-				if err := c.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking}); err != nil {
+				summary := thoughtSummary(redactDriverText(blk.Thinking, c.activity.token))
+				if err := c.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: summary}); err != nil {
 					return err
 				}
 			}
@@ -423,6 +425,14 @@ func (c *claudeConnection) handleAssistant(frame claudeFrame) error {
 				c.toolNames[blk.ID] = blk.Name
 			}
 			if c.activity != nil && blk.ID != "" {
+				if raw, ok := strings.CutPrefix(blk.Name, "mcp__"); ok {
+					if server, tool, hasTool := strings.Cut(raw, "__"); hasTool {
+						if err := c.activity.connectorWithMeta(blk.ID, server, tool, blk.Input, nil, domain.LiveToolRunning); err != nil {
+							return err
+						}
+						continue
+					}
+				}
 				kind, details := c.describeTool(blk.Name, blk.Input)
 				if err := c.activity.tool(blk.ID, kind, domain.LiveToolRunning, details); err != nil {
 					return err
@@ -439,9 +449,10 @@ func (c *claudeConnection) handleUserToolResults(frame claudeFrame) error {
 	}
 	var msg struct {
 		Content []struct {
-			Type      string `json:"type"`
-			ToolUseID string `json:"tool_use_id"`
-			IsError   bool   `json:"is_error"`
+			Type      string          `json:"type"`
+			ToolUseID string          `json:"tool_use_id"`
+			IsError   bool            `json:"is_error"`
+			Content   json.RawMessage `json:"content"`
 		} `json:"content"`
 	}
 	if json.Unmarshal(frame.Message, &msg) != nil {
@@ -452,12 +463,26 @@ func (c *claudeConnection) handleUserToolResults(frame claudeFrame) error {
 			continue
 		}
 		name := c.toolNames[blk.ToolUseID]
-		kind, _ := c.describeTool(name, nil)
 		state := domain.LiveToolSucceeded
+		var errRaw json.RawMessage
 		if blk.IsError {
 			state = domain.LiveToolFailed
+			errRaw = blk.Content
 		}
-		if err := c.activity.tool(blk.ToolUseID, kind, state, domain.LiveToolDetails{Name: name}); err != nil {
+		if raw, ok := strings.CutPrefix(name, "mcp__"); ok {
+			if server, tool, hasTool := strings.Cut(raw, "__"); hasTool {
+				if err := c.activity.connectorWithMeta(blk.ToolUseID, server, tool, nil, errRaw, state); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		kind, _ := c.describeTool(name, nil)
+		details := domain.LiveToolDetails{Name: name}
+		if blk.IsError {
+			details.Error = traceErrorText(blk.Content, nil)
+		}
+		if err := c.activity.tool(blk.ToolUseID, kind, state, details); err != nil {
 			return err
 		}
 	}
@@ -467,8 +492,8 @@ func (c *claudeConnection) handleUserToolResults(frame claudeFrame) error {
 func (c *claudeConnection) describeTool(name string, rawInput json.RawMessage) (domain.LiveToolKind, domain.LiveToolDetails) {
 	details := domain.LiveToolDetails{Name: name}
 	switch name {
-	case "Read", "Glob", "Grep":
-		if len(rawInput) > 0 && len(rawInput) <= 4096 && c.activity != nil {
+	case "Read":
+		if len(rawInput) > 0 && len(rawInput) <= 64<<10 && c.activity != nil {
 			var in struct {
 				FilePath string `json:"file_path"`
 				Path     string `json:"path"`
@@ -479,11 +504,29 @@ func (c *claudeConnection) describeTool(name string, rawInput json.RawMessage) (
 					target = in.Path
 				}
 				details.Summary = c.activity.fileSummary(target)
+				details.Detail = details.Summary
+			}
+		}
+		return domain.LiveRead, details
+	case "Glob", "Grep":
+		if len(rawInput) > 0 && len(rawInput) <= 64<<10 && c.activity != nil {
+			var in struct {
+				FilePath string `json:"file_path"`
+				Path     string `json:"path"`
+				Pattern  string `json:"pattern"`
+			}
+			if json.Unmarshal(rawInput, &in) == nil {
+				target := in.FilePath
+				if target == "" {
+					target = in.Path
+				}
+				details.Summary = c.activity.fileSummary(target)
+				details.Detail = searchToolDetail(in.Pattern, details.Summary)
 			}
 		}
 		return domain.LiveRead, details
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
-		if len(rawInput) > 0 && len(rawInput) <= 4096 && c.activity != nil {
+		if len(rawInput) > 0 && len(rawInput) <= 64<<10 && c.activity != nil {
 			var in struct {
 				FilePath string `json:"file_path"`
 				Path     string `json:"path"`
@@ -494,16 +537,18 @@ func (c *claudeConnection) describeTool(name string, rawInput json.RawMessage) (
 					target = in.Path
 				}
 				details.Summary = c.activity.fileSummary(target)
+				details.Detail = details.Summary
 			}
 		}
 		return domain.LiveEdit, details
 	case "Bash":
-		if len(rawInput) > 0 && len(rawInput) <= 4096 {
+		if len(rawInput) > 0 && len(rawInput) <= 64<<10 {
 			var in struct {
 				Command string `json:"command"`
 			}
 			if json.Unmarshal(rawInput, &in) == nil {
 				details.Summary = commandActivitySummary(in.Command)
+				details.Detail = traceCommandDetail(in.Command)
 			}
 		}
 		return domain.LiveCommand, details

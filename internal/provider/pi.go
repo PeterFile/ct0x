@@ -518,10 +518,13 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 				newText = false
 			case "thinking_start", "thinking_delta", "thinking_end":
 				phase := domain.LiveThinking
-				if update.Type == "thinking_end" {
+				var summary string
+				if update.Type == "thinking_delta" {
+					summary = update.Delta
+				} else if update.Type == "thinking_end" {
 					phase = domain.LiveWorking
 				}
-				if err := activity.emit(domain.ProviderActivity{Phase: phase}); err != nil {
+				if err := activity.emit(domain.ProviderActivity{Phase: phase, PhaseSummary: summary}); err != nil {
 					return err
 				}
 			}
@@ -662,22 +665,34 @@ func publishPiTool(activity *activitySink, frame piFrame) error {
 			state = domain.LiveToolFailed
 		}
 	}
+	var errRaw json.RawMessage
+	if state == domain.LiveToolFailed {
+		errRaw = frame.Result
+	}
 	if name, ok := strings.CutPrefix(frame.ToolName, "mcp__"); ok {
 		server, tool, _ := strings.Cut(name, "__")
-		return activity.connector(frame.ToolCallID, server, tool, state)
+		return activity.connectorWithMeta(frame.ToolCallID, server, tool, frame.Args, errRaw, state)
 	}
 	var details domain.LiveToolDetails
 	if kind != domain.LiveTool {
 		details.Name = frame.ToolName
 	}
-	var args struct{ Path, Command string }
-	if len(frame.Args) <= 4096 && json.Unmarshal(frame.Args, &args) == nil {
-		switch kind {
-		case domain.LiveCommand:
+	var args struct{ Path, Command, Pattern string }
+	if len(frame.Args) <= 64<<10 && json.Unmarshal(frame.Args, &args) == nil {
+		switch frame.ToolName {
+		case "bash":
 			details.Summary = commandActivitySummary(args.Command)
-		case domain.LiveRead, domain.LiveWrite, domain.LiveEdit:
+			details.Detail = traceCommandDetail(args.Command)
+		case "read", "write", "edit":
 			details.Summary = activity.fileSummary(args.Path)
+			details.Detail = details.Summary
+		case "grep", "find", "ls":
+			details.Summary = activity.fileSummary(args.Path)
+			details.Detail = searchToolDetail(args.Pattern, details.Summary)
 		}
+	}
+	if state == domain.LiveToolFailed {
+		details.Error = traceErrorText(frame.Result, nil)
 	}
 	return activity.tool(frame.ToolCallID, kind, state, details)
 }

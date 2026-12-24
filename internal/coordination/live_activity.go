@@ -14,15 +14,19 @@ import (
 )
 
 const (
-	maxLiveTurns       = 16
-	maxClosedLiveTurns = 32
-	maxLiveTools       = 12
-	maxToolReceipts    = 512
-	maxPhaseReceipts   = 512
-	activityTimeFormat = "2006-01-02T15:04:05.000000000Z"
-	maxLiveTextBytes   = 3072
-	maxLiveFrameBytes  = 4096
-	liveHistorySize    = 64
+	maxLiveTurns            = 16
+	maxClosedLiveTurns      = 32
+	maxLiveTools            = 12
+	maxToolReceipts         = 512
+	maxPhaseReceipts        = 512
+	activityTimeFormat      = "2006-01-02T15:04:05.000000000Z"
+	maxLiveTextBytes        = 3072
+	maxLiveFrameBytes       = 4096
+	liveHistorySize         = 64
+	maxThinkingSummaryRunes = 120
+	maxThinkingRawBytes     = 2048
+	maxToolDetailRunes      = 200
+	maxToolErrorRunes       = 300
 )
 
 var _ domain.LiveActivityBus = (*Events)(nil)
@@ -47,6 +51,8 @@ type liveTurn struct {
 	phase             domain.LivePhase
 	phases            []domain.ObservedPhase
 	phasesCropped     bool
+	thinkingRaw       string
+	thinkingDone      bool
 	sequence          uint64
 	textReset         uint64
 	revisions         [liveHistorySize]liveRevision
@@ -159,6 +165,9 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 			changed = true
 			r.changePhase(update.Phase, at)
 		}
+		if update.Phase == domain.LiveThinking && update.PhaseSummary != "" {
+			r.appendThinkingSummary(update.PhaseSummary)
+		}
 	}
 	switch update.State {
 	case domain.RunStarting, domain.RunRunning, domain.RunCancelRequested:
@@ -185,6 +194,8 @@ func (r *liveTurn) apply(update domain.ProviderActivity) bool {
 
 func (r *liveTurn) changePhase(phase domain.LivePhase, at string) {
 	r.phase = phase
+	r.thinkingRaw = ""
+	r.thinkingDone = false
 	if r.phasesCropped {
 		return
 	}
@@ -196,6 +207,44 @@ func (r *liveTurn) changePhase(phase domain.LivePhase, at string) {
 		return
 	}
 	r.phases = append(r.phases, domain.ObservedPhase{Phase: phase, Sequence: r.sequence + 1, StartedAt: at})
+}
+
+func (r *liveTurn) appendThinkingSummary(chunk string) {
+	if chunk == "" || r.thinkingDone || r.phasesCropped || len(r.phases) == 0 {
+		return
+	}
+	last := &r.phases[len(r.phases)-1]
+	if last.Phase != domain.LiveThinking {
+		return
+	}
+	if !utf8.ValidString(chunk) {
+		chunk = strings.ToValidUTF8(chunk, "")
+	}
+	if r.thinkingRaw == "" {
+		chunk = strings.TrimLeft(chunk, " \t\r\n")
+		if chunk == "" {
+			return
+		}
+	}
+	if len(r.thinkingRaw)+len(chunk) > maxThinkingRawBytes {
+		remaining := maxThinkingRawBytes - len(r.thinkingRaw)
+		if remaining > 0 {
+			chunk = truncateUTF8Bytes(chunk, remaining)
+		} else {
+			chunk = ""
+		}
+	}
+	r.thinkingRaw += chunk
+	summary, remainder, done := extractThinkingSummary(r.thinkingRaw, maxThinkingSummaryRunes)
+	if summary != "" {
+		last.Summary = strings.Clone(summary)
+	}
+	if done || len(r.thinkingRaw) >= maxThinkingRawBytes {
+		r.thinkingDone = true
+		r.thinkingRaw = ""
+		return
+	}
+	r.thinkingRaw = remainder
 }
 
 func (r *liveTurn) updateTool(update domain.ProviderToolActivity, at string) bool {
@@ -216,6 +265,8 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity, at string) boo
 	details := domain.LiveToolDetails{
 		Name:    liveLabel(update.Name, 40),
 		Summary: liveLabel(update.Summary, 96),
+		Detail:  liveDetail(update.Detail, maxToolDetailRunes),
+		Error:   liveErrorText(update.Error, maxToolErrorRunes),
 	}
 	if i, found := r.toolIndex[update.Key]; found {
 		row := &r.tools[i]
@@ -234,6 +285,14 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity, at string) boo
 		if details.Summary != "" && kind == row.Kind {
 			row.Summary = details.Summary
 		}
+		if details.Detail != "" && (kind == "" || kind == row.Kind) {
+			if row.Detail == "" || !strings.HasPrefix(row.Detail, details.Detail+" · ") {
+				row.Detail = details.Detail
+			}
+		}
+		if details.Error != "" && row.State == domain.LiveToolFailed {
+			row.Error = details.Error
+		}
 		if row.Operation == "" && update.Operation != "" {
 			row.Source, row.Operation = domain.LivePlatform, update.Operation
 		}
@@ -245,6 +304,9 @@ func (r *liveTurn) updateTool(update domain.ProviderToolActivity, at string) boo
 	}
 	if kind == "" {
 		kind = domain.LiveTool
+	}
+	if update.State != domain.LiveToolFailed {
+		details.Error = ""
 	}
 	source := domain.LiveNative
 	if update.Operation != "" {
@@ -318,13 +380,16 @@ func (r *liveTurn) snapshotTools(closed bool) []domain.LiveToolActivity {
 		tool := r.tools[i]
 		if tool.State != domain.LiveToolSucceeded {
 			tool.Uncertain = closed && tool.State != domain.LiveToolFailed
+			tool.Detail, tool.Error = "", ""
 			rows = append(rows, tool)
 		}
 	}
 	if !closed {
 		for i := len(r.tools) - 1; i >= 0 && len(rows) < maxLiveTools; i-- {
 			if r.tools[i].State == domain.LiveToolSucceeded {
-				rows = append(rows, r.tools[i])
+				tool := r.tools[i]
+				tool.Detail, tool.Error = "", ""
+				rows = append(rows, tool)
 			}
 		}
 	}
@@ -339,6 +404,152 @@ func liveLabel(label string, maxBytes int) string {
 		return ""
 	}
 	return strings.Clone(label)
+}
+
+func liveDetail(text string, maxRunes int) string {
+	if text == "" {
+		return ""
+	}
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "")
+	}
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		switch r {
+		case '\r', '\n', '\t':
+			b.WriteByte(' ')
+		default:
+			if unicode.IsControl(r) {
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
+	cleaned := strings.Join(strings.Fields(b.String()), " ")
+	if cleaned == "" {
+		return ""
+	}
+	capped, _ := truncateRunes(cleaned, maxRunes)
+	return strings.Clone(strings.TrimSpace(capped))
+}
+
+func liveErrorText(text string, maxRunes int) string {
+	if text == "" {
+		return ""
+	}
+	if !utf8.ValidString(text) {
+		text = strings.ToValidUTF8(text, "")
+	}
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		switch {
+		case r == '\n':
+			b.WriteByte('\n')
+		case r == '\t':
+			b.WriteByte(' ')
+		case unicode.IsControl(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if cleaned == "" {
+		return ""
+	}
+	capped, _ := truncateRunes(cleaned, maxRunes)
+	return strings.Clone(strings.TrimSpace(capped))
+}
+
+func extractThinkingSummary(raw string, maxRunes int) (string, string, bool) {
+	rest := raw
+	for len(rest) > 0 {
+		idx := strings.IndexAny(rest, "\r\n")
+		if idx < 0 {
+			cleaned := cleanThinkingLine(rest)
+			if cleaned == "" {
+				return "", rest, false
+			}
+			capped, truncated := truncateRunes(cleaned, maxRunes)
+			capped = strings.TrimSpace(capped)
+			return capped, rest, truncated || utf8.RuneCountInString(cleaned) >= maxRunes
+		}
+		line := rest[:idx]
+		next := idx + 1
+		if rest[idx] == '\r' && next < len(rest) && rest[next] == '\n' {
+			next++
+		}
+		cleaned := cleanThinkingLine(line)
+		if cleaned != "" {
+			capped, _ := truncateRunes(cleaned, maxRunes)
+			return strings.TrimSpace(capped), "", true
+		}
+		rest = rest[next:]
+	}
+	return "", "", false
+}
+
+func cleanThinkingLine(line string) string {
+	var b strings.Builder
+	b.Grow(len(line))
+	for _, r := range line {
+		if r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	s := strings.TrimSpace(b.String())
+	for s != "" {
+		before := s
+		s = strings.TrimLeft(s, "#>")
+		s = strings.TrimSpace(s)
+		if rest, ok := strings.CutPrefix(s, "- "); ok {
+			s = strings.TrimSpace(rest)
+		} else if rest, ok := strings.CutPrefix(s, "* "); ok {
+			s = strings.TrimSpace(rest)
+		}
+		if s == before {
+			break
+		}
+	}
+	s = strings.ReplaceAll(s, "**", "")
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "-" || s == "*" {
+		return ""
+	}
+	return s
+}
+
+func truncateRunes(s string, maxRunes int) (string, bool) {
+	if maxRunes <= 0 {
+		return "", s != ""
+	}
+	count := 0
+	for i := range s {
+		if count == maxRunes {
+			return s[:i], true
+		}
+		count++
+	}
+	return s, false
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }
 
 func (b *Events) FinishLiveActivity(turnID domain.ID, state domain.RunState, reason string) {

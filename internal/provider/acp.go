@@ -343,7 +343,15 @@ func (a *acpDriver) applyUpdate(frame acpFrame, live bool) error {
 		return nil
 	case "agent_thought_chunk":
 		if live {
-			return a.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking})
+			var summary string
+			if len(content) > 0 {
+				var contentType string
+				var chunk *string
+				if decodeExactJSONObject(content, acpFields{"type": &contentType, "text": &chunk}, true) == nil && contentType == "text" && chunk != nil {
+					summary = *chunk
+				}
+			}
+			return a.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: summary})
 		}
 		return nil
 	case "tool_call", "tool_call_update":
@@ -353,7 +361,7 @@ func (a *acpDriver) applyUpdate(frame acpFrame, live bool) error {
 					return err
 				}
 			}
-			return a.publishTool(kind, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput)
+			return a.publishTool(kind, toolID, toolName, toolKind, toolStatus, toolLocations, toolInput, content)
 		}
 		return nil
 	case "agent_message_chunk":
@@ -387,7 +395,7 @@ func (a *acpDriver) applyUpdate(frame acpFrame, live bool) error {
 	return nil
 }
 
-func (a *acpDriver) publishTool(updateKind string, rawID, rawName, rawKind, rawStatus, rawLocations, rawInput json.RawMessage) error {
+func (a *acpDriver) publishTool(updateKind string, rawID, rawName, rawKind, rawStatus, rawLocations, rawInput, rawContent json.RawMessage) error {
 	var id, kind, status string
 	if json.Unmarshal(rawID, &id) != nil || (rawStatus != nil && json.Unmarshal(rawStatus, &status) != nil) {
 		return nil
@@ -434,12 +442,17 @@ func (a *acpDriver) publishTool(updateKind string, rawID, rawName, rawKind, rawS
 		var input struct{ Command string }
 		if len(rawInput) <= 4096 && json.Unmarshal(rawInput, &input) == nil {
 			details.Summary = commandActivitySummary(input.Command)
+			details.Detail = traceCommandDetail(input.Command)
 		}
 	} else if tool == domain.LiveRead || tool == domain.LiveEdit {
 		var locations []struct{ Path string }
 		if len(rawLocations) <= 4096 && json.Unmarshal(rawLocations, &locations) == nil && len(locations) == 1 {
 			details.Summary = a.activity.fileSummary(locations[0].Path)
+			details.Detail = details.Summary
 		}
+	}
+	if state == domain.LiveToolFailed && len(rawContent) > 0 {
+		details.Error = traceErrorText(rawContent, nil)
 	}
 	return a.activity.tool(id, tool, state, details)
 }
