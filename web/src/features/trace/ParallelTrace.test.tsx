@@ -344,3 +344,38 @@ it("协作全程合并运行与工具失败，记录缺失时展示失败下限�
   expect(usage.getByText("失败").nextElementSibling).toHaveAccessibleName("至少 3 项");
   expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
 });
+
+it("协作全程回放时成员数、Token 与缓存读取随运行进度同步递增", async () => {
+  panel(graph);
+  const trace = await openTrace();
+  const usage = within(trace.getByLabelText("协作全程用量"));
+  const slider = trace.getByRole("slider", { name: "回放位置" });
+
+  fireEvent.change(slider, { target: { value: "0" } });
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("0");
+  expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("0");
+  expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("0");
+
+  fireEvent.change(slider, { target: { value: "500" } });
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("1");
+
+  fireEvent.change(slider, { target: { value: "3000" } });
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("2");
+  expect(Number(usage.getByText("Token").nextElementSibling!.textContent)).toBeGreaterThan(0);
+
+  fireEvent.click(trace.getByRole("button", { name: "结束重放" }));
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("2");
+  expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("29");
+  expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("8");
+});
+
+it("协作全程存在已终止轮次时状态徽章不误标为已完成", async () => {
+  panel({
+    ...graph,
+    runs: [anchor, { ...peer, state: "aborted", stats: { ...peer.stats, failed_runs: 0 } }, continuation],
+    stats: { ...graph.stats, failed_runs: 0 },
+  });
+  await openTrace();
+  const dialog = screen.getByRole("dialog", { name: "追踪" });
+  expect(dialog.querySelector(".trace-status-pill")).toHaveTextContent("已终止");
+});

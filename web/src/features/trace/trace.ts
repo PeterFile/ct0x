@@ -1,5 +1,6 @@
 import { publicTool, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
+import { totalTokens as usageTokenSum, type UsageCall, type UsageTotals } from "../../api/usage";
 import { toolAction } from "../toolAction";
 import { runStates } from "../operations/tasks";
 import { modelMetrics, type MeasuredRun, type RunTrace } from "./models";
@@ -46,6 +47,236 @@ export function duration(ms: number) {
 }
 
 const prices = { provider_reported: "实报", cli_estimate: "估算", rate_estimate: "估算", subscription_equivalent: "订阅等价" };
+const basisLabels = { actual: "实报", estimated: "估算", subscription: "订阅等价" } as const;
+
+export type TraceReplayCost = {
+  prefix: string;
+  currency: string;
+  amount: number;
+  decimals: number;
+};
+
+export type TraceReplayCall = {
+  at: number;
+  tokens: number;
+  cacheRead: number;
+  costBasis: UsageCall["cost_basis"];
+  costUSD?: number;
+};
+
+export type TraceReplaySource = {
+  totalTokens?: number;
+  cacheRead?: number;
+  calls?: number;
+  callsLowerBound?: boolean;
+  tools?: number;
+  toolsLowerBound?: boolean;
+  costs?: TraceReplayCost[];
+  unknownCosts?: number;
+  callEvents?: TraceReplayCall[];
+};
+
+export type TraceReplayMetrics = {
+  elapsed: number;
+  costs?: string[];
+  total?: string;
+  read?: string;
+  calls?: string;
+  tools?: string;
+  errors: number;
+  members?: number;
+};
+
+function decimalPlaces(value: string | number) {
+  const text = typeof value === "number" ? value.toFixed(8).replace(/0+$/, "").replace(/\.$/, "") : value;
+  const dot = text.indexOf(".");
+  return Math.min(8, Math.max(2, dot === -1 ? 2 : text.length - dot - 1));
+}
+
+function formatReplayCost(cost: TraceReplayCost, progress: number) {
+  const scaled = Math.max(0, cost.amount * progress);
+  const symbol = cost.currency === "USD" ? "$" : cost.currency + " ";
+  if (scaled > 0 && scaled < 1e-8) return `${cost.prefix} < ${symbol}0.00000001`;
+  const formatted = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: Math.min(2, cost.decimals),
+    maximumFractionDigits: cost.decimals,
+  }).format(scaled);
+  return `${cost.prefix} ${symbol}${formatted}`;
+}
+
+function usageTotalsReplayCosts(usage: UsageTotals): TraceReplayCost[] {
+  const items: TraceReplayCost[] = [];
+  for (const basis of Object.keys(basisLabels) as (keyof typeof basisLabels)[]) {
+    const value = usage[`${basis}_usd`];
+    if ((value > 0 || usage[`${basis}_costs`]) && Number.isFinite(value) && value >= 0) {
+      items.push({ prefix: basisLabels[basis], currency: "USD", amount: value, decimals: decimalPlaces(value) });
+    }
+  }
+  return items;
+}
+
+function usageCallEvents(calls?: UsageCall[]): TraceReplayCall[] | undefined {
+  if (!calls?.length) return undefined;
+  const items: TraceReplayCall[] = [];
+  for (const call of calls) {
+    const at = timestamp(call.time);
+    const parts = [call.input, call.output, call.cache_read, call.cache_write];
+    if (at === undefined || !parts.every(count)) return undefined;
+    items.push({
+      at,
+      tokens: usageTokenSum(call),
+      cacheRead: call.cache_read,
+      costBasis: call.cost_basis,
+      costUSD: call.cost_usd !== undefined && Number.isFinite(call.cost_usd) && call.cost_usd >= 0 ? call.cost_usd : undefined,
+    });
+  }
+  return items.sort((a, b) => a.at - b.at);
+}
+
+function statsReplaySource(stats: NonNullable<ReturnType<typeof modelMetrics>["stats"]>, calls?: UsageCall[], cropped?: boolean): TraceReplaySource {
+  const { usage } = stats;
+  const known = usage.calls + usage.aggregates > 0;
+  const incompleteUsage = stats.incomplete_usage_runs > 0;
+  const incompleteTools = stats.incomplete_tool_runs > 0;
+  const tokenParts = [usage.input, usage.output, usage.cache_read, usage.cache_write];
+  const validTokens = known && tokenParts.every(count);
+  const costs = known ? usageTotalsReplayCosts(usage) : undefined;
+  const events = !cropped && !usage.aggregates && !incompleteUsage && !usage.turn_costs?.applied ? usageCallEvents(calls) : undefined;
+  return {
+    totalTokens: validTokens ? usageTokenSum(usage) : undefined,
+    cacheRead: known && count(usage.cache_read) ? usage.cache_read : undefined,
+    calls: usage.calls > 0 && count(usage.calls) ? usage.calls : undefined,
+    callsLowerBound: incompleteUsage || usage.aggregates > 0,
+    tools: count(stats.tool_calls) && (!incompleteTools || stats.tool_calls > 0) ? stats.tool_calls : undefined,
+    toolsLowerBound: incompleteTools,
+    costs: costs?.length ? costs : undefined,
+    unknownCosts: known && count(usage.unknown_costs) && usage.unknown_costs > 0 ? usage.unknown_costs : undefined,
+    callEvents: events,
+  };
+}
+
+function receiptReplaySource(run: AgentRun, executed: number, truncated?: boolean): TraceReplaySource {
+  const receipt = run.receipt;
+  const accounting = receipt?.accounting;
+  const usage = accounting?.usage ?? receipt?.usage;
+  const tokens = usage && usage.input_tokens + usage.output_tokens;
+  const valid = usage && count(usage.input_tokens) && count(usage.cache_read_tokens) && count(usage.output_tokens) &&
+    usage.cache_read_tokens <= usage.input_tokens && count(tokens);
+  const cost = accounting?.cost;
+  const validCost = cost && Object.hasOwn(prices, cost.basis) && /^\d+(\.\d+)?$/.test(cost.amount) && /^[A-Z]{3}$/.test(cost.currency);
+  return {
+    totalTokens: valid ? tokens : undefined,
+    cacheRead: valid ? usage.cache_read_tokens : undefined,
+    calls: receipt?.first_call_usage ? 1 : undefined,
+    callsLowerBound: !!receipt?.first_call_usage,
+    tools: !truncated || executed > 0 ? executed : undefined,
+    toolsLowerBound: !!truncated,
+    costs: validCost ? [{
+      prefix: prices[cost.basis],
+      currency: cost.currency,
+      amount: Number(cost.amount),
+      decimals: decimalPlaces(cost.amount),
+    }] : undefined,
+  };
+}
+
+export function projectReplayMetrics(
+  trace: ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>,
+  activeReplay: number,
+  replaySpan: number,
+  projected: { row: ReturnType<typeof runTrace>["rows"][number]; running: boolean; failed: boolean }[],
+  overview: boolean,
+): TraceReplayMetrics {
+  const replayNow = trace.from + activeReplay;
+  const source = trace.replaySource;
+  const primaryRows = trace.rows.filter(row => (row.kind === "model" || row.kind === "run") && row.start !== undefined && (row.interval ?? 0) > 0);
+  const timedRows = primaryRows.length ? primaryRows : trace.rows.filter(row => row.start !== undefined && (row.interval ?? 0) > 0);
+  const totalTimed = timedRows.reduce((sum, row) => sum + (row.interval ?? 0), 0);
+  const doneTimed = timedRows.reduce((sum, row) => sum + Math.min(row.interval ?? 0, Math.max(0, replayNow - (row.start ?? replayNow))), 0);
+  const progress = replaySpan > 0 ? (totalTimed > 0 ? doneTimed / totalTimed : Math.min(1, Math.max(0, activeReplay / replaySpan))) : 0;
+
+  let total: string | undefined;
+  let read: string | undefined;
+  let calls: string | undefined;
+  let costs: string[] | undefined;
+
+  if (source.callEvents?.length && activeReplay >= 0) {
+    let tokenSum = 0;
+    let readSum = 0;
+    let callCount = 0;
+    const costByBasis: Record<"actual" | "estimated" | "subscription", number> = { actual: 0, estimated: 0, subscription: 0 };
+    let unknownSeen = 0;
+    let prevTime = trace.from;
+    for (const event of source.callEvents) {
+      if (event.at <= replayNow && activeReplay > 0) {
+        tokenSum += event.tokens;
+        readSum += event.cacheRead;
+        callCount += 1;
+        if (event.costBasis === "unknown") unknownSeen += 1;
+        else if (event.costUSD !== undefined) costByBasis[event.costBasis] += event.costUSD;
+      } else if (replayNow > prevTime && event.at > prevTime) {
+        const frac = Math.min(1, Math.max(0, (replayNow - prevTime) / (event.at - prevTime)));
+        tokenSum += event.tokens * frac;
+        readSum += event.cacheRead * frac;
+        if (event.costBasis !== "unknown" && event.costUSD !== undefined) {
+          costByBasis[event.costBasis] += event.costUSD * frac;
+        }
+        break;
+      } else {
+        break;
+      }
+      prevTime = event.at;
+    }
+    if (source.totalTokens !== undefined) total = Math.round(tokenSum).toLocaleString("zh-CN");
+    if (source.cacheRead !== undefined) read = Math.round(readSum).toLocaleString("zh-CN");
+    if (source.calls !== undefined) calls = callCount.toLocaleString("zh-CN");
+    if (source.costs?.length || source.unknownCosts) {
+      const nextCosts: string[] = [];
+      for (const item of source.costs ?? []) {
+        const basisKey = item.prefix === "实报" ? "actual" : item.prefix === "估算" ? "estimated" : "subscription";
+        const ratio = item.amount > 0 ? Math.min(1, costByBasis[basisKey] / item.amount) : 1;
+        nextCosts.push(formatReplayCost(item, ratio));
+      }
+      if (unknownSeen > 0) nextCosts.push("未知 " + unknownSeen.toLocaleString("zh-CN") + " 条");
+      else if (!nextCosts.length && source.unknownCosts) nextCosts.push("未知 0 条");
+      if (nextCosts.length) costs = nextCosts;
+    }
+  } else {
+    if (source.totalTokens !== undefined) total = Math.round(source.totalTokens * progress).toLocaleString("zh-CN");
+    if (source.cacheRead !== undefined) read = Math.round(source.cacheRead * progress).toLocaleString("zh-CN");
+    if (source.calls !== undefined) {
+      const countNow = activeReplay <= 0 ? 0 : Math.min(source.calls, Math.max(progress > 0 ? 1 : 0, Math.round(source.calls * progress)));
+      calls = source.callsLowerBound && countNow > 0 ? "≥ " + countNow.toLocaleString("zh-CN") : countNow.toLocaleString("zh-CN");
+    }
+    if (source.costs?.length) {
+      costs = source.costs.map(item => formatReplayCost(item, progress));
+      if (source.unknownCosts) costs.push("未知 " + source.unknownCosts.toLocaleString("zh-CN") + " 条");
+    }
+  }
+
+  let tools: string | undefined;
+  if (!overview) {
+    tools = projected.filter(item => item.row.kind === "tool").length.toLocaleString("zh-CN");
+  } else if (source.tools !== undefined) {
+    const countNow = activeReplay <= 0 ? 0 : Math.round(source.tools * progress);
+    tools = source.toolsLowerBound && countNow > 0 ? "≥ " + countNow.toLocaleString("zh-CN") : countNow.toLocaleString("zh-CN");
+  }
+
+  const members = overview
+    ? new Set(projected.filter(item => item.row.kind === "run" && item.row.memberID).map(item => item.row.memberID)).size
+    : undefined;
+
+  return {
+    elapsed: Math.round(activeReplay),
+    costs,
+    total,
+    read,
+    calls,
+    tools,
+    errors: projected.filter(item => item.failed).length,
+    members,
+  };
+}
 
 function costLabel(cost: NonNullable<ExecutionReceipt["accounting"]>["cost"]) {
   if (!cost || !Object.hasOwn(prices, cost.basis) || !/^\d+(\.\d+)?$/.test(cost.amount) || !/^[A-Z]{3}$/.test(cost.currency)) return "未知";
@@ -199,9 +430,12 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
     tools: truncated ? executed ? "≥ " + number.format(executed) : "未知" : number.format(executed),
     costs: [costLabel(accounting?.cost)], notes: [],
   };
+  const replaySource = measurement
+    ? statsReplaySource(measurement.stats, measurement.usage_calls, measurement.usage_calls_cropped)
+    : receiptReplaySource(run, executed, truncated);
   const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
     (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
-  return { ...trace, time, counts, partial, measurement, clock: count(total) ? total : trace.span,
+  return { ...trace, time, counts, replaySource, partial, measurement, clock: count(total) ? total : trace.span,
     observed: !count(total) && trace.span > 0 };
 }
 
@@ -252,7 +486,11 @@ export function collaborationTrace(graph: RunTrace) {
   const total = !graph.partial && count(stats?.elapsed_ms) ? stats.elapsed_ms : undefined;
   const counts = modelMetrics(stats);
   const time = total === undefined ? "未知" : duration(total);
+  const allCalls = graph.runs.every(r => !r.usage_calls_cropped && r.usage_calls)
+    ? graph.runs.flatMap(r => r.usage_calls ?? [])
+    : undefined;
+  const replaySource = statsReplaySource(stats, allCalls, graph.runs.some(r => r.usage_calls_cropped));
   const partial = graph.partial || stats.incomplete_usage_runs > 0 || stats.incomplete_tool_runs > 0;
-  return { ...trace, time, counts, choices, members: members.size, relationsIncomplete: !!graph.partial, partial, clock: total ?? trace.span,
+  return { ...trace, time, counts, replaySource, choices, members: members.size, relationsIncomplete: !!graph.partial, partial, clock: total ?? trace.span,
     observed: total === undefined && trace.span > 0 };
 }

@@ -1,13 +1,16 @@
 import type { AgentRun } from "../../api/types";
 import { publicModel } from "./models";
-import { duration, type collaborationTrace, type runTrace } from "./trace";
+import { duration, type collaborationTrace, type runTrace, type TraceReplayMetrics } from "./trace";
 
 type Trace = ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
-export type TraceReplayMetrics = { elapsed: number; tools?: number; errors: number };
+export type { TraceReplayMetrics };
 
-function Metric({ label, value, unit = "次", tone }: { label: string; value: string; unit?: string; tone?: "danger" }) {
-  return <div><dt>{label}</dt>
-    <dd data-tone={tone} aria-label={value.startsWith("≥ ") ? "至少 " + value.slice(2) + " " + unit : undefined}>{value}</dd>
+function Metric({ label, value, unit = "次", tone, tick }: { label: string; value: string; unit?: string; tone?: "danger"; tick?: boolean }) {
+  return <div>
+    <dt>{label}</dt>
+    <dd data-tone={tone} aria-label={value.startsWith("≥ ") ? "至少 " + value.slice(2) + " " + unit : undefined}>
+      {tick ? <span key={value} className="trace-metric-tick">{value}</span> : value}
+    </dd>
   </div>;
 }
 
@@ -35,22 +38,31 @@ export function TraceUsage({ trace, run, replay }: { trace: Trace; run?: AgentRu
     run?.activity_next_cursor && "另有更早的活动",
   ].filter(Boolean);
   const timeValue = replay ? duration(replay.elapsed) : trace.time;
-  const toolsValue = replay && replay.tools !== undefined ? replay.tools.toLocaleString("zh-CN") : counts.tools;
+  const costsValue = replay?.costs ?? counts.costs;
+  const totalValue = replay?.total ?? counts.total;
+  const readValue = replay?.read ?? counts.read;
+  const callsValue = replay?.calls ?? counts.calls;
+  const toolsValue = replay?.tools ?? counts.tools;
   const failedValue = replay ? replay.errors.toLocaleString("zh-CN") : failureCount(trace, overview);
+  const membersValue = replay?.members !== undefined ? String(replay.members) : String(overview ? trace.members : 0);
   const failedTone = replay ? (replay.errors > 0 ? "danger" : undefined) :
     (failedValue !== "0" && failedValue !== "未知" ? "danger" : undefined);
   const hasNotes = !!usage?.aggregates || counts.notes.length > 0 || !!measurement?.usage_calls_cropped ||
     !!trace.partial || coverage.length > 0;
-  return <div className="trace-usage">
+  const live = !!replay;
+  return <div className="trace-usage" data-replaying={live || undefined}>
     <dl className="trace-metrics" aria-label={overview ? "协作全程用量" : "本轮用量"}>
       <Metric label={overview ? "全程耗时" : "本轮耗时"} value={timeValue} />
-      <div className="trace-cost"><dt>费用</dt><dd>{counts.costs.map((cost, index) => <span key={index}>{cost}</span>)}</dd></div>
-      <Metric label="Token" value={counts.total} unit="Token" />
-      <Metric label="缓存读取" value={counts.read} unit="Token" />
-      <Metric label="模型调用" value={counts.calls} />
-      <Metric label="工具调用" value={toolsValue} />
-      <Metric label="失败" value={failedValue} unit="项" tone={failedTone} />
-      {overview && <Metric label="成员" value={String(trace.members)} unit="人" />}
+      <div className="trace-cost" data-multi={counts.costs.length > 1 || undefined}>
+        <dt>费用</dt>
+        <dd>{costsValue.map((cost, index) => <span key={index}>{cost}</span>)}</dd>
+      </div>
+      <Metric label="Token" value={totalValue} unit="Token" />
+      <Metric label="缓存读取" value={readValue} unit="Token" />
+      <Metric label="模型调用" value={callsValue} tick={live} />
+      <Metric label="工具调用" value={toolsValue} tick={live} />
+      <Metric label="失败" value={failedValue} unit="项" tone={failedTone} tick={live} />
+      {overview && <Metric label="成员" value={membersValue} unit="人" tick={live} />}
     </dl>
     {hasNotes && <div className="trace-usage-notes">
       {!!usage?.aggregates && <p className="trace-note">{overview || usage.calls ?
