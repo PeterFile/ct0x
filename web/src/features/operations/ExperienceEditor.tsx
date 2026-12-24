@@ -4,7 +4,8 @@ import type { ExperienceInput, ProjectExperience, Scope } from "../../api/types"
 import { Icon } from "../../Icon";
 import { ExperienceMessages } from "./ExperienceMessages";
 import type { useExperienceDraft } from "./experience-draft";
-import { failure, Form, Submit, type PanelContext, type Write } from "./shared";
+import { Form, Submit } from "../../ui/FormControls";
+import { failure, type PanelContext, type Write } from "./shared";
 import "./experience-editor.css";
 
 type Props = {

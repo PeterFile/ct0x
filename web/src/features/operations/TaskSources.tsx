@@ -1,7 +1,9 @@
 import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
-import { channelPath, Data, Select, usePage, type PanelContext } from "./shared";
+import { Select } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import { channelPath, usePage, type PanelContext } from "./shared";
 
 export type TaskSource = Pick<Message, "id" | "sequence">;
 

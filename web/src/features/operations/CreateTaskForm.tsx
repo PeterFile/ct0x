@@ -3,7 +3,9 @@ import { Icon } from "../../Icon";
 import { pendingWrites } from "../../api/client";
 import type { Task, TaskInput } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
-import { memberOptions, Select, Submit, type PanelContext, type Write } from "./shared";
+import { Select, Submit } from "../../ui/FormControls";
+import { PeoplePicker } from "./PeoplePicker";
+import { memberOptions, type PanelContext, type Write } from "./shared";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { hasTaskContent, type TaskDraft, type TaskDrafts } from "./task-draft";
 
@@ -102,7 +104,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
         <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
-        <Select people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
+        <PeoplePicker people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
           options={missing ? [[assignee!, unavailable], ...members] : members}
           onChange={id => change({ assignee_member_id: id })} />
       </div>

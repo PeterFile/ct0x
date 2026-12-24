@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { formatDateTime } from "../../ui/format";
+import { Data } from "../../ui/ReadState";
 import type { RunChanges } from "../../api/types";
-import { Data, projectPath, query, usePage, type PanelContext } from "../operations/shared";
+import { projectPath, query, usePage, type PanelContext } from "../operations/shared";
 import { ChangeSummary } from "./ChangeSummary";
 import { ChangeLinks } from "./ChangeLinks";
 import "./history.css";

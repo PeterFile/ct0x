@@ -4,15 +4,16 @@ import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
-import { formatDateTime, formatShortDateTime } from "../../ui/format";
+import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
+import { Data } from "../../ui/ReadState";
+import { RecordView } from "../../ui/RecordDisplay";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   ChannelTodo, Decision, Member, Scope,
   Task, TaskDetails,
 } from "../../api/types";
 import {
-  channelPath, Data, id,
-  RecordView, timestamp, usePage, useRead, type PanelContext, type Write,
+  channelPath, id, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
@@ -103,6 +104,7 @@ export function Tasks({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && pendingDraft ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  const composing = useRef(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
@@ -181,6 +183,7 @@ export function Tasks({ context, write }: ViewProps) {
     groups.get(group)?.push(item);
   }
   const [showClosed, setShowClosed] = useState(false);
+  const initialLoading = !todos.error && !page.error && (todos.data === undefined || page.data === undefined);
   const loaded = page.data && todos.data && !page.error && !todos.error;
   const empty = loaded && !rows.length && !context.decisionGroup && !page.before && !page.data?.next_cursor;
 
@@ -230,7 +233,16 @@ export function Tasks({ context, write }: ViewProps) {
         <div className="task-list-search">
           <Icon name="search" size={14} />
           <input ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
-            onChange={event => setKeyword(event.currentTarget.value)} />
+            onChange={event => setKeyword(event.currentTarget.value)}
+            onCompositionStart={() => { composing.current = true; }}
+            onCompositionEnd={() => { composing.current = false; }}
+            onKeyDown={event => {
+              if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (keyword) setKeyword("");
+            }} />
           {keyword && <>
             <span className="task-filter-scope" aria-hidden="true">本页</span>
             <button type="button" className="icon-button" aria-label="清空筛选"
@@ -240,9 +252,17 @@ export function Tasks({ context, write }: ViewProps) {
       </div>
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
-      <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
-      <Data {...page} label="任务">{null}</Data>
-      {loaded && q && !filteredItems.length && <p role="status" className="task-empty-filter muted">本页任务与待办无匹配</p>}
+      {initialLoading ? <Data data={undefined} label="任务与待办" skeleton="rows">{null}</Data> : <>
+        <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
+        <Data {...page} label="任务">{null}</Data>
+      </>}
+      {loaded && q && !filteredItems.length && <div className="task-empty-filter">
+        <p role="status" className="muted">本页任务与待办无匹配</p>
+        {rows.length > 0 && <button type="button" className="button-link" onClick={() => {
+          setKeyword("");
+          search.current?.focus();
+        }}>查看全部</button>}
+      </div>}
       {Array.from(groups, ([label, items]) => {
         const questions = label === "待你处理" ? context.decisionGroup : null;
         if (!items.length && !questions) return null;

@@ -4,7 +4,10 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { sendTerminalControl } from "../../api/client";
 import type { ProviderStatus, TerminalFrame, TerminalRun } from "../../api/types";
-import { badgeTone, channelPath, Data, Form, id, Select, Submit, timestamp, useRead, value } from "./shared";
+import { statusTone, timestamp } from "../../ui/format";
+import { Form, Select, Submit, value } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import { channelPath, id, useRead } from "./shared";
 import type { PanelContext, Write } from "./shared";
 import { latestTerminal, readTerminal, terminalChunk, terminalFinished, terminalStates } from "./terminal-stream";
 import "@xterm/xterm/css/xterm.css";
@@ -30,41 +33,46 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   const url = viewed ? `${path}/${id(viewed.id)}` : "";
 
   async function start(data: FormData) {
+    if (context.readOnly) return;
     const provider_id = value(data, "provider");
     const run = await write.send<TerminalRun>(path, "POST", { provider_id, rows: 24, cols: 80 }, "");
     if (run) { select(run.id); observe(run); }
   }
 
   async function command(action: "cancel" | "reconcile") {
+    if (context.readOnly) return;
     const run = await write.send<TerminalRun>(`${url}/${action}`, "POST", {}, "");
     if (run) observe(run);
   }
 
   return <div className="terminal-layout">
-    <Data data={catalog.data} error={catalog.error}>
+    {context.readOnly ? <>
+      <p className="muted" role="status">已归档，终端只读，无法启动、操作或输入。</p>
+      {catalog.error && <Data data={catalog.data} error={catalog.error} label="终端程序" retry={catalog.retry} loading={catalog.loading}>{null}</Data>}
+    </> : <Data data={catalog.data} error={catalog.error} label="终端程序" retry={catalog.retry} loading={catalog.loading}>
       {options.length > 0 ? <Form onSubmit={start}>
         <Select label="终端程序" name="provider" options={options} required />
         <Submit label="启动终端" busy={write.busy} primary />
       </Form> : <p className="muted">暂无可用的终端程序。</p>}
-    </Data>
+    </Data>}
     {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
       <header className="terminal-toolbar">
         <div>
           <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
-          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={badgeTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</p>
+          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</p>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
-        <div className="button-row">
+        {!context.readOnly && <div className="button-row">
           {viewed.state === "unknown" &&
             <button type="button" className="button-secondary" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</button>}
           {(viewed.state === "running" || viewed.state === "starting" || viewed.state === "unknown") &&
             <button type="button" className="danger" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</button>}
-        </div>
+        </div>}
       </header>
-      <TerminalSurface key={url} url={url} run={viewed} onRun={observe} />
+      <TerminalSurface key={url} url={url} run={viewed} onRun={observe} readOnly={context.readOnly} />
     </section>}
     <aside className="terminal-sidebar" aria-label="终端运行记录">
-      <Data data={runs.data} error={runs.error}>
+      <Data data={runs.data} error={runs.error} label="终端运行记录" retry={runs.retry} loading={runs.loading}>
         {items.length ? <>
           <h4>终端运行记录</h4>
           <ul className="terminal-list">
@@ -73,7 +81,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
                 select(run.id);
                 main.current?.scrollIntoView?.({ block: "start" });
               }}>
-              <span>{name(run)}</span><span className="ui-badge" data-state={run.state} data-tone={badgeTone(run.state)}>{terminalStates[run.state]}</span>
+              <span>{name(run)}</span><span className="ui-badge" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}</span>
               {timestamp(run.created_at)}
             </button></li>)}
           </ul>
@@ -99,7 +107,7 @@ function retryDelay(delay: number, signal: AbortSignal) {
   });
 }
 
-function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; onRun: (run: TerminalRun) => void }) {
+function TerminalSurface({ url, run, onRun, readOnly }: { url: string; run: TerminalRun; onRun: (run: TerminalRun) => void; readOnly?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const reported = useRef(run);
   reported.current = latestTerminal(reported.current, run);
@@ -129,6 +137,7 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
     const suppress = [0, 1, 2, 8, 52].map(code => terminal.parser.registerOscHandler(code, () => true));
     terminal.open(element);
     terminal.textarea?.setAttribute("aria-label", "终端输入");
+    if (terminal.textarea) terminal.textarea.readOnly = !!readOnly;
     terminal.options.disableStdin = true;
 
     let cursor = 0;
@@ -141,7 +150,7 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
     let sentSize = "";
     let resizeBusy = false;
     let resizeTimer: ReturnType<typeof setTimeout> | undefined;
-    const editable = () => !signal.aborted && live && reported.current.state === "running";
+    const editable = () => !readOnly && !signal.aborted && live && reported.current.state === "running";
 
     function discardInput() {
       if (pending.length > 0 && !signal.aborted) warn("还有输入未发送，请核对终端内容。");
@@ -266,7 +275,7 @@ function TerminalSurface({ url, run, onRun }: { url: string; run: TerminalRun; o
       suppress.forEach(handler => handler.dispose());
       terminal.dispose();
     };
-  }, [url, onRun]);
+  }, [url, onRun, readOnly]);
 
   return <div className="terminal-surface">
     {connection === "connecting" && <p className="muted" role="status">正在连接终端…</p>}

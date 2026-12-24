@@ -2,7 +2,7 @@ import { useId, useState, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
-import { Facts } from "./shared";
+import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
 
 const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });

@@ -4,7 +4,8 @@ import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
-import { Data, usePage } from "../operations/shared";
+import { Data } from "../../ui/ReadState";
+import { usePage } from "../operations/shared";
 import { questionPreview } from "./inboxData";
 
 const date = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });

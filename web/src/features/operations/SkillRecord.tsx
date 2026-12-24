@@ -1,6 +1,6 @@
 import type { SkillSnapshot } from "../../api/types";
 import { useScrollableContent } from "../../ui/useScrollableContent";
-import { Facts, TechnicalFacts } from "./shared";
+import { Facts, TechnicalFacts } from "../../ui/RecordDisplay";
 import "./skill-record.css";
 
 const sources = { builtin: "内置", user: "用户安装", native: "CLI 原生", project_draft: "项目草稿" };

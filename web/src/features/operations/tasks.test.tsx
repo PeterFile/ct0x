@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import type { Decision, Member } from "../../api/types";
+import { AppShell } from "../../shell/AppShell";
 import { MemberWork } from "../members/MemberWork";
 import type { ApiRequest } from "./shared";
 
@@ -156,8 +157,7 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
   expect(list.getByRole("status")).toHaveTextContent("本页任务与待办无匹配");
   expect(search).toHaveValue("无匹配");
-  expect(list.queryByRole("button", { name: "查看全部" })).toBeNull();
-  fireEvent.click(list.getByRole("button", { name: "清空筛选" }));
+  fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveFocus();
   expect(search).toHaveValue("");
   expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
@@ -575,4 +575,75 @@ it("详情容器在异步底栏挂载收缩后保持锚定底部，用户主动�
     scrollHeightSpy.mockRestore();
     clientHeightSpy.mockRestore();
   }
+});
+
+it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法组合期间忽略 Escape", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const task = { ...scope, id: "t1", title: "修复导出排序", status: "running", revision: 1 };
+  const request = vi.fn(async (path: string) => ({ items: path.endsWith("/tasks") ? [task] : [] }));
+  const onChat = vi.fn();
+  render(
+    <AppShell
+      projects={<div>项目</div>}
+      chat={<div>聊天</div>}
+      context={<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />}
+      page={null}
+      pane="chat"
+      contextId="tasks"
+      contextLabel="任务"
+      status="live"
+      layout="full"
+      navigation={[]}
+      onNavigate={vi.fn()}
+      onList={vi.fn()}
+      onChat={onChat}
+    />,
+  );
+  const search = await screen.findByRole("searchbox", { name: "筛选任务" });
+  expect(await screen.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+
+  fireEvent.change(search, { target: { value: "不存在" } });
+  expect(screen.getByRole("button", { name: "查看全部" })).toBeVisible();
+
+  fireEvent.compositionStart(search);
+  fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
+  expect(search).toHaveValue("不存在");
+  expect(onChat).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(search);
+
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(search).toHaveValue("");
+  expect(screen.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+  expect(onChat).not.toHaveBeenCalled();
+
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(onChat).not.toHaveBeenCalled();
+});
+
+it("首次加载任务与待办只展示单一读取状态，数据就绪后消失", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  let resolveTasks!: (value: { items: unknown[] }) => void;
+  let resolveTodos!: (value: { items: unknown[] }) => void;
+  const request = vi.fn((path: string) => new Promise(resolve => {
+    if (path.endsWith("/tasks")) resolveTasks = resolve;
+    else resolveTodos = resolve;
+  }));
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  const statuses = screen.getAllByRole("status");
+  expect(statuses).toHaveLength(1);
+  expect(statuses[0]).toHaveTextContent("正在读取任务与待办…");
+  expect(screen.queryByText("正在读取待办…")).toBeNull();
+  expect(screen.queryByText("正在读取任务…")).toBeNull();
+
+  await act(async () => {
+    resolveTasks({ items: [] });
+  });
+  expect(screen.getAllByRole("status")).toHaveLength(1);
+
+  await act(async () => {
+    resolveTodos({ items: [] });
+  });
+  expect(await screen.findByText("本频道暂无任务或待办")).toBeVisible();
+  expect(screen.queryByRole("status")).toBeNull();
 });

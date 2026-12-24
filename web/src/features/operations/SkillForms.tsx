@@ -1,7 +1,8 @@
 import { useId, useRef } from "react";
 import type { SkillInput, SkillSnapshot } from "../../api/types";
 import type { useSkillDraft } from "./skill-draft";
-import { Check, failure, Form, Submit, type PanelContext, type Write } from "./shared";
+import { Check, Form, Submit } from "../../ui/FormControls";
+import { failure, type PanelContext, type Write } from "./shared";
 
 type Props = { context: PanelContext; write: Write; onSaved: (id: string) => void };
 

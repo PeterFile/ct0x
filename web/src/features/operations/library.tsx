@@ -6,8 +6,11 @@ import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
 import { formatDateTime } from "../../ui/format";
+import { Field, Form, optional, Search, Submit, value } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import { PickList, RecordView } from "../../ui/RecordDisplay";
 import { ExperienceEvidence } from "./ExperienceEvidence";
-import { personChoices } from "./PeoplePicker";
+import { PeoplePicker, personChoices } from "./PeoplePicker";
 import "./experience-list.css";
 import "./experience-retire.css";
 import type {
@@ -15,8 +18,8 @@ import type {
   Scope, ShareExperienceInput, SkillSnapshot, Task, WorkReport,
 } from "../../api/types";
 import {
-  channelPath, Data, failure, Field, Form, id, memberOptions, optional, PickList,
-  projectPath, query, RecordView, ResourceScope, scopedQuery, Search, Select, Submit, usePage, useRead, value, type PanelContext, type Write,
+  channelPath, failure, id, memberOptions,
+  projectPath, query, ResourceScope, scopedQuery, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -292,7 +295,7 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
     }}>
       <p className="experience-destination">投递频道 <strong>{channel}</strong></p>
       {item.retired_at && <p className="experience-share-warning">这条经验已停用。发送时仍需核实接收成员能否查看来源。</p>}
-      <Select name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员"
+      <PeoplePicker name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员"
         selected={selected} onChange={setSelected} emptyLabel={empty} required />
       {context.loadingMembers ? <p role="status">正在核对接收成员…</p> :
         invalid ? <p role="alert">原接收成员已不可用，请重新选择。</p> :

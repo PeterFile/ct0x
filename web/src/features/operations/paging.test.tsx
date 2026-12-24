@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { Data, usePage, type ApiRequest } from "./shared";
+import { Data } from "../../ui/ReadState";
+import { usePage, type ApiRequest } from "./shared";
 
 function Results({ request, path = "/items?q=one", revision = 0 }: {
   request: ApiRequest; path?: string; revision?: number;

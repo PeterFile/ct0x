@@ -2,8 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import type { AgentProfile, Member } from "../../api/types";
 import { Members } from "../members/People";
+import { Search } from "../../ui/FormControls";
+import { RecordView } from "../../ui/RecordDisplay";
 import OperationsPanel from ".";
-import { RecordView, Search, Select, memberOptions, type ApiRequest } from "./shared";
+import { PeoplePicker } from "./PeoplePicker";
+import { memberOptions, type ApiRequest } from "./shared";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
@@ -63,7 +66,7 @@ afterEach(() => vi.unstubAllGlobals());
 it("成员搜索排除已退出成员，输入法确认不选人，按上下键按身份选择并归还焦点", () => {
   const people = [editor, reviewer, { ...editor, id: "former", name: "周逸", status: "left" as const }];
   const onChange = vi.fn();
-  render(<Select name="member" label="成员" people={people} options={memberOptions(people)} placeholder="选择成员" onChange={onChange} />);
+  render(<PeoplePicker name="member" label="成员" people={people} options={memberOptions(people)} placeholder="选择成员" onChange={onChange} />);
   const button = screen.getByRole("button", { name: "搜索成员" });
   fireEvent.click(button);
   const search = screen.getByRole("combobox", { name: "搜索成员" });
@@ -198,7 +201,7 @@ it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自�
 
 it("正在高亮的候选退出后，回车不会误选另一位同名成员", () => {
   const onChange = vi.fn();
-  const field = (people: Member[]) => <Select name="owner" label="负责人" people={people} options={memberOptions(people)}
+  const field = (people: Member[]) => <PeoplePicker name="owner" label="负责人" people={people} options={memberOptions(people)}
     placeholder="未指定" onChange={onChange} />;
   const { rerender } = render(field([editor, reviewer]));
   fireEvent.click(screen.getByRole("button", { name: "搜索负责人" }));
@@ -235,7 +238,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
   const left = { ...editor, id: "left-12345678" };
   const right = { ...editor, id: "right-12345678" };
   const change = vi.fn();
-  const { rerender } = render(<Select label="接收成员" name="recipient" required people={[left, right]}
+  const { rerender } = render(<PeoplePicker label="接收成员" name="recipient" required people={[left, right]}
     options={memberOptions([left, right])} selected={right.id} onChange={change} />);
   const native = screen.getByRole("combobox", { name: "接收成员" });
   expect(screen.getByLabelText("接收成员")).toBe(native);
@@ -257,7 +260,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
   fireEvent.focus(native);
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(change).not.toHaveBeenCalled();
-  rerender(<Select label="接收成员" name="recipient" required people={[left]}
+  rerender(<PeoplePicker label="接收成员" name="recipient" required people={[left]}
     options={memberOptions([left])} selected={right.id} onChange={change} />);
   expect(native).toHaveValue(right.id);
   expect(within(native).getByRole("option", { name: "原选择不可用" })).toBeDisabled();
@@ -266,7 +269,7 @@ it("成员搜索区分同名同后缀，勾选独立于高亮，回到下拉框�
 
 it("已选人不可用时不误选同名替代项，无匹配与候选失效分别提示", () => {
   const change = vi.fn();
-  render(<Select label="负责成员" name="owner" people={[editor]} selected="other"
+  render(<PeoplePicker label="负责成员" name="owner" people={[editor]} selected="other"
     placeholder="频道默认接话人" options={[["other", "原成员不可用"], ...memberOptions([editor])]} onChange={change} />);
   fireEvent.click(screen.getByRole("button", { name: "搜索负责成员" }));
   const input = screen.getByRole("combobox", { name: "搜索负责成员" });

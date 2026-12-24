@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
-import { channelPath, Data, query, Select, usePage, type PanelContext } from "./shared";
+import { Select } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import { channelPath, query, usePage, type PanelContext } from "./shared";
 import type { MessageSelection } from "./experience-draft";
 import "./experience-messages.css";
 

@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { AgentRun, Attempt, RunState } from "../../api/types";
-import { Form, id, projectPath, Submit, type PanelContext, type Write } from "./shared";
+import { Form, Submit } from "../../ui/FormControls";
+import { id, projectPath, type PanelContext, type Write } from "./shared";
 import "./run-cancel.css";
 
 function active(state: RunState) {

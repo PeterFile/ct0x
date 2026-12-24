@@ -178,3 +178,62 @@ it("renders all retained output after the first proven terminal state", async ()
   expect(await within(current).findByText("remaining output")).toBeVisible();
   expect(screen.queryByText("终端连接中断，正在重连…")).toBeNull();
 });
+
+it("只读频道隐藏启动、取消与对账按钮并阻断终端输入提交", async () => {
+  const source = feed();
+  const unknownRun: TerminalRun = { ...running, state: "unknown", updated_at: "2026-05-01T10:00:02Z" };
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === "/api/v1/providers") return Response.json(providers);
+    if (url === base(channel)) return Response.json([running, unknownRun]);
+    if (url.includes("/events?after=")) return source.response();
+    throw new Error("Unexpected write in read-only channel: " + url);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<OperationsPanel section="terminal" request={request} scope={{ project_id: p, channel_id: channel }} members={[]} revision={0} readOnly />);
+  await act(() => vi.dynamicImportSettled());
+  expect(await screen.findByText("已归档，终端只读，无法启动、操作或输入。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "启动终端" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "取消运行" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "核对退出状态" })).toBeNull();
+
+  const input = await screen.findByRole("textbox", { name: "终端输入" });
+  expect(input).toHaveAttribute("readonly");
+  act(() => source.frame(running, 0, "readonly playback"));
+  expect(await screen.findByText("readonly playback")).toBeVisible();
+  fireEvent.input(input, { target: { value: "ls\n" } });
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 150)); });
+  expect(fetcher.mock.calls.some(([url, init]) =>
+    url.endsWith("/input") || url.endsWith("/size") || url.endsWith("/cancel") || url.endsWith("/reconcile") || init?.method === "POST",
+  )).toBe(false);
+  source.close();
+});
+
+it("终端程序与运行记录读取失败时显示重试按钮并可重新读取", async () => {
+  let providerAttempts = 0;
+  let runAttempts = 0;
+  const fetcher = vi.fn(async (url: string, _init?: RequestInit) => {
+    if (url === "/api/v1/providers") {
+      if (++providerAttempts === 1) return Response.json({ error: { code: "internal", message: "目录暂不可用" } }, { status: 500 });
+      return Response.json(providers);
+    }
+    if (url === base(channel)) {
+      if (++runAttempts === 1) return Response.json({ error: { code: "internal", message: "记录读取超时" } }, { status: 500 });
+      return Response.json([]);
+    }
+    throw new Error("Unexpected route: " + url);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(panel());
+  await act(() => vi.dynamicImportSettled());
+
+  expect(await screen.findByText(/终端程序读取失败/)).toBeVisible();
+  expect(await screen.findByText(/终端运行记录读取失败/)).toBeVisible();
+
+  fireEvent.click(screen.getByRole("button", { name: "重新读取终端程序" }));
+  fireEvent.click(screen.getByRole("button", { name: "重新读取终端运行记录" }));
+
+  expect(await screen.findByRole("button", { name: "启动终端" })).toBeVisible();
+  expect(await screen.findByText("本频道暂无终端运行。")).toBeVisible();
+  expect(providerAttempts).toBe(2);
+  expect(runAttempts).toBe(2);
+});

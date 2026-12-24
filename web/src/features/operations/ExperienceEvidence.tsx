@@ -1,16 +1,10 @@
 import { useState } from "react";
 import type { ProjectExperience, Scope, WorkReport } from "../../api/types";
 import { memberLabels } from "../../memberLabels";
-import { formatDateTime } from "../../ui/format";
-import { channelPath, Data, id, TechnicalFacts, useRead, type PanelContext } from "./shared";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
+import { channelPath, id, useRead, type PanelContext } from "./shared";
 import "./experience-evidence.css";
-
-function EvidenceTime({ at }: { at: string }) {
-  const label = new Date(at).getUTCFullYear() > 1 ? formatDateTime(at) : "未检测";
-  return <button type="button" className="experience-time button-link" data-tip={at} data-tip-on-click aria-description={at}>
-    <time dateTime={at}>{label}</time>
-  </button>;
-}
 
 type SourceProps = { context: PanelContext; scope: Required<Scope> };
 
@@ -34,7 +28,7 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
     {open && <Data data={matches ? data : undefined} loading={loading} retry={retry} label={label}
       error={data && !matches ? "返回的报告与原任务或频道不符。" : error}>
       {matches && <>
-        <p className="experience-meta">{name}{data.created_at && <EvidenceTime at={data.created_at} />}</p>
+        <p className="experience-meta">{name}{data.created_at && <TimeHint at={data.created_at} className="experience-time" invalid="未检测" />}</p>
         <p className="ops-prose">{data.report}</p>
       </>}
     </Data>}
@@ -59,11 +53,11 @@ export function ExperienceEvidence({ item, context, scope }: SourceProps & { ite
         {item.conditions && <div className="experience-conditions"><dt>适用或失效条件</dt><dd>{item.conditions}</dd></div>}
       </dl>
       {item.retired_at && <div className="experience-retirement">
-        <p className="experience-meta">停用时间 <EvidenceTime at={item.retired_at} /></p>
+        <p className="experience-meta">停用时间 <TimeHint at={item.retired_at} className="experience-time" invalid="未检测" /></p>
         {retired?.replacement_version && <p>替代版本 <span>{retired.replacement_version}</span></p>}
         {sourceMessage("查看停用消息", retired?.retirement_message_id)}
       </div>}
-      {item.confirmed_at && <p className="experience-meta">确认时间 <EvidenceTime at={item.confirmed_at} /></p>}
+      {item.confirmed_at && <p className="experience-meta">确认时间 <TimeHint at={item.confirmed_at} className="experience-time" invalid="未检测" /></p>}
       {context.onMessageJump && (item.original_message_id || item.confirmation_message_id) &&
         <div className="experience-links">
           {sourceMessage("查看原始消息", item.original_message_id)}
@@ -77,7 +71,7 @@ export function ExperienceEvidence({ item, context, scope }: SourceProps & { ite
         label="停用报告" task={retired.task_id} report={retired.report_id} />}
       <TechnicalFacts label={item.selected_at ? "收录时间与技术标识" : "查看技术标识"} rows={[
         ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id],
-        ["收录时间", item.selected_at && <EvidenceTime at={item.selected_at} />],
+        ["收录时间", item.selected_at && <TimeHint at={item.selected_at} className="experience-time" invalid="未检测" />],
         ["确认时间原值", item.confirmed_at], ["停用时间原值", item.retired_at],
         ["原始消息 ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
         ["停用消息 ID", retired?.retirement_message_id], ["来源任务", item.task_id], ["来源报告", item.report_id],

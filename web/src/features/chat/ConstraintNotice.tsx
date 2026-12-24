@@ -4,7 +4,7 @@ import { Icon } from "../../Icon";
 import { channelPath, errorText, query, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { ConstraintImpact, Message, Page, TaskDetails, TaskWorkInput } from "../../api/types";
-import { TechnicalFacts } from "../operations/shared";
+import { TechnicalFacts } from "../../ui/RecordDisplay";
 import "./constraint-notice.css";
 
 type Match = { impact: ConstraintImpact; title: string };

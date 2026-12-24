@@ -5,7 +5,8 @@ import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPol
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
-import { Data, useRead, type PanelContext, type Write } from "../operations/shared";
+import { Data } from "../../ui/ReadState";
+import { useRead, type PanelContext, type Write } from "../operations/shared";
 import "./routing.css";
 
 export type RoutingView = { owner: string; draft?: RoutingPolicy };
