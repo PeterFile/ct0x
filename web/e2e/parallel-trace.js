@@ -27,14 +27,9 @@ async page => {
   const rows = dialog.getByRole("list", { name: "实际步骤" });
   const entries = rows.getByRole("listitem");
   const metrics = async () => {
-    const reveal = button(dialog, "用量构成");
-    if (await reveal.getAttribute("aria-expanded") !== "false") throw Error("切换后仍展开上一范围的分量");
-    await reveal.press("Enter");
-    await dialog.locator(".trace-parts").waitFor();
-    const result = await dialog.locator(".trace-usage dl > div").evaluateAll(items =>
+    if (await button(dialog, "用量构成").count()) throw Error("不应显示用量构成按钮");
+    return dialog.locator(".trace-metrics > div").evaluateAll(items =>
       Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
-    await reveal.click();
-    return result;
   };
   const values = await metrics();
   if (await button(dialog, "定位触发消息").count() || await button(dialog, "定位成员回复").count()) {
@@ -43,12 +38,12 @@ async page => {
   const elapsed = graph.stats.elapsed_ms;
   const amount = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
   const duration = elapsed > 0 && elapsed < 1000 ? amount.format(elapsed) + " 毫秒" : amount.format(elapsed / 1000) + " 秒";
+  const overviewFailures = (graph.stats.incomplete_tool_runs > 0 ? "≥ " : "") + String(graph.stats.failed_runs + graph.stats.failed_tools);
   if (graph.stats.usage.aggregates !== 2 || graph.stats.usage.calls !== 2 || values["全程耗时"] !== duration ||
-      values["Token"] !== "130" || values["输入"] !== "82" || values["输出"] !== "16" ||
-      values["缓存读取"] !== "29" || values["缓存写入"] !== "≥ 3" || values["模型调用"] !== "≥ 2" ||
+      values["Token"] !== "130" || values["缓存读取"] !== "29" || values["模型调用"] !== "≥ 2" ||
       graph.stats.usage.actual_costs !== 1 || graph.stats.usage.actual_usd !== 0 ||
       !["实报 $0.00", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
-      (await select.locator("option:checked").innerText()) !== "协作全程 · 已认领 3 轮" || values["成员"] !== "2" || values["失败轮次"] !== String(graph.stats.failed_runs) ||
+      (await select.locator("option:checked").innerText()) !== "协作全程 · 已认领 3 轮" || values["成员"] !== "2" || values["失败"] !== overviewFailures ||
       await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误 " + JSON.stringify(values));
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
     label: bar.closest("button").innerText, from: parseFloat(bar.style.left), width: parseFloat(bar.style.width),
@@ -88,9 +83,10 @@ async page => {
   await button(dialog.getByLabel("步骤详情"), /样本检查/).press("Enter");
   await button(rows, /样本.csv/).waitFor();
   const member = await metrics();
+  const memberFailures = (failed.stats.incomplete_tool_runs > 0 ? "≥ " : "") + String(failed.stats.failed_runs + failed.stats.failed_tools);
   if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read") ||
-      member["Token"] !== "40" || member["缓存读取"] !== "13" || member["缓存写入"] !== "3" ||
-      member["模型调用"] !== "2" || !member["费用"].includes("实报 $0.00") || member["费用"].includes("未知") || member["运行失败"] !== "1") {
+      member["Token"] !== "40" || member["缓存读取"] !== "13" ||
+      member["模型调用"] !== "2" || !member["费用"].includes("实报 $0.00") || member["费用"].includes("未知") || member["失败"] !== memberFailures) {
     throw Error("未按对应轮次读取公开回执 " + JSON.stringify(member));
   }
   await search.fill("swift");
