@@ -600,7 +600,7 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
     />,
   );
   const search = await screen.findByRole("searchbox", { name: "筛选任务" });
-  expect(await screen.findByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
 
   fireEvent.change(search, { target: { value: "不存在" } });
   expect(screen.getByRole("button", { name: "查看全部" })).toBeVisible();
@@ -614,7 +614,7 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
 
   fireEvent.keyDown(search, { key: "Escape" });
   expect(search).toHaveValue("");
-  expect(screen.getByRole("button", { name: "修复导出排序 · 进行中" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "修复导出排序 进行中" })).toBeVisible();
   expect(onChat).not.toHaveBeenCalled();
 
   fireEvent.keyDown(search, { key: "Escape" });
