@@ -211,8 +211,8 @@
 .tree-subarea {
   position: relative;
   display: block;
-  margin: 2px 0 4px 14px;
-  width: calc(100% - 14px);
+  margin: 2px 0 4px 22px;
+  width: calc(100% - 22px);
   border: 0;
   border-radius: var(--radius-sm);
   padding: 5px 10px;
@@ -224,6 +224,17 @@
 }
 .tree-subarea:hover:not(:disabled) {
   background: var(--color-selected-strong);
+}
+.tree-subarea::before {
+  content: "";
+  position: absolute;
+  left: -12px;
+  top: -4px;
+  height: calc(50% + 4px);
+  width: 9px;
+  border: solid var(--color-field-stroke);
+  border-width: 0 0 1.5px 1.5px;
+  border-radius: 0 0 0 6px;
 }
 .tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
 .tree-channel span { flex: 1; }

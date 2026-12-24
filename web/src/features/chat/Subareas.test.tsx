@@ -602,6 +602,8 @@ it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消�
   };
 
   expect(rule(".subarea-dialog.ui-dialog")).toContain("background: var(--color-raised);");
+  expect(rule(".subarea-dialog .ui-dialog-body")).toContain("padding: 12px 10px 16px;");
+  expect(rule(".subarea-dialog .ui-dialog-body")).toContain("scrollbar-gutter: stable both-edges;");
   expect(rule(".subarea-dialog .subarea-entry + .subarea-entry")).toContain("margin-top: 8px;");
   expect(rule(".subarea-dialog .subarea-activity")).toContain("background: var(--color-floating);");
   expect(rule(".subarea-dialog .subarea-activity")).toContain("border: var(--border-rule);");

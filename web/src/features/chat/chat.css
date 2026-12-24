@@ -312,6 +312,8 @@
   flex: none;
   margin-inline-start: auto;
   line-height: 22px;
+  opacity: var(--header-time-opacity, 1);
+  pointer-events: var(--header-time-pointer, auto);
   transition:
     color var(--motion-fast) var(--motion-ease),
     opacity var(--motion-fast) var(--motion-ease);
@@ -535,9 +537,17 @@
   .message:not(:has(> .message-actions > .reply-progress)) > .message-body > header > .message-heading { padding-inline-end: 56px; }
   .message[data-grouped=true]:not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)) > .message-body { padding-inline-end: 98px; }
   .message-actions:not(:has(> .reply-progress)) { grid-row: 2; margin-top: -2px; }
-  .message:not([data-grouped=true]):not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)):not(:has(.message-actions:has([role=status], [role=alert], [data-long=true]))):is(:hover, :focus-within:not(:has(> .message-body > header > time:focus-within))) > .message-body > header > time {
-    opacity: 0;
-    pointer-events: none;
+  .message:hover > .message-body > header > time {
+    --header-time-opacity: 0;
+    --header-time-pointer: none;
+  }
+  .message:focus-within > .message-body > header > time {
+    --header-time-opacity: 0;
+    --header-time-pointer: none;
+  }
+  .message:has(> .message-actions > .reply-progress) > .message-body > header > time {
+    --header-time-opacity: 1;
+    --header-time-pointer: auto;
   }
   .member-notice > .message-body::before {
     content: "";
@@ -556,14 +566,30 @@
     }
   }
   @container chat (min-width: 30rem) {
-    .message:not([data-grouped=true]):has(> .message-actions > .reply-progress .reply-trace[data-long=false]) {
-      & .message-body > header > .message-heading { padding-inline-end: 14rem; }
-      & > .message-actions:not(:has([role=status], [role=alert])) { grid-row: 2; margin-top: -2px; max-width: 17rem; }
-      &:not(:has(.message-actions:has([role=status], [role=alert]))):is(:hover, :focus-within:not(:has(> .message-body > header > time:focus-within))) > .message-body > header > time {
-        opacity: 0;
-        pointer-events: none;
-      }
+    .message:not([data-grouped=true]):has(> .message-actions > .reply-progress .reply-trace[data-long=false]) .message-body > header > .message-heading {
+      padding-inline-end: 14rem;
     }
+    .message:not([data-grouped=true]):has(> .message-actions > .reply-progress .reply-trace[data-long=false]) > .message-actions:not(:has([role=status], [role=alert])) {
+      grid-row: 2;
+      margin-top: -2px;
+      max-width: 17rem;
+    }
+    .message:has(> .message-actions > .reply-progress .reply-trace[data-long=false]):hover > .message-body > header > time {
+      --header-time-opacity: 0;
+      --header-time-pointer: none;
+    }
+    .message:has(> .message-actions > .reply-progress .reply-trace[data-long=false]):focus-within > .message-body > header > time {
+      --header-time-opacity: 0;
+      --header-time-pointer: none;
+    }
+  }
+  .message:has(.message-actions [role=status], .message-actions [role=alert], .message-actions [data-long=true]) > .message-body > header > time {
+    --header-time-opacity: 1;
+    --header-time-pointer: auto;
+  }
+  .message > .message-body > header > time:focus-within {
+    --header-time-opacity: 1;
+    --header-time-pointer: auto;
   }
   .message-actions:has([role=status], [role=alert], [data-long=true]) {
     grid-row: 4;
@@ -571,7 +597,15 @@
     max-width: 100%;
   }
 }
-.message:is(:hover, :focus-within:not(:has(> .message-body > header > time:focus-within))) .message-actions, .message-actions:has([role=status], [role=alert]) {
+.message:hover .message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.message:focus-within:not(:has(> .message-body > header > time:focus-within)) .message-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.message-actions:has([role=status], [role=alert]) {
   opacity: 1;
   pointer-events: auto;
 }
