@@ -193,7 +193,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     </button>
     {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
       onClose={event => {
-        if (event.currentTarget !== event.target) return;
+        if (event.currentTarget !== event.target || event.currentTarget.dataset.suspended || event.currentTarget.open) return;
         setOpen(false);
         trigger.current?.focus();
       }}
