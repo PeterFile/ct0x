@@ -68,7 +68,7 @@ async page => {
   if (await answer(form(task)).inputValue() !== "日期用本地时间") throw Error("再次切回丢失补充");
   await page.screenshot({ path: "task.png" });
   await button(page, "收件箱").click();
-  await button(inbox, "待我处理").click();
+  await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
   if (await answer(form(inbox)).inputValue() !== "日期用本地时间") throw Error("收件箱草稿不一致");
   const other = await page.context().browser().newPage();
   try {
@@ -99,7 +99,7 @@ async page => {
     const [a, b] = await Promise.all(responses.slice(0, 2).map(response => response.json()));
     if (!a.answer_id || a.answer_id !== b.answer_id || !a.subarea_id || a.subarea_id !== b.subarea_id || a.answers?.[2].text !== "日期用本地时间") throw Error("跨入口作答未复用回执");
     if (a.answer_progress !== "saved" || b.answer_progress !== "saved") throw Error("未接收时提前显示工作已恢复");
-    await button(inbox, "已答回执").click();
+    await inbox.getByRole("tab", { name: "已答回执", exact: true }).click();
     const fixture = async action => {
       const response = await page.request.post(new URL("/__fixture/" + action, page.url()).href);
       if (!response.ok()) throw Error("无法推进运行器状态 " + action);

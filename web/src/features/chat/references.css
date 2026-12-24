@@ -143,10 +143,15 @@
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }
-.reference-picker .reference-tabs button[aria-pressed=true] {
+.reference-picker .reference-tabs button[aria-selected=true] {
   border-bottom-color: var(--color-accent);
   color: var(--color-heading);
-  font-weight: var(--weight-semibold);
+}
+.reference-picker .reference-tabs button:focus-visible { background: var(--color-hover-strong); }
+.reference-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 .reference-filter {
   display: flex;

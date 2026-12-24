@@ -301,7 +301,7 @@ it("收件箱独立列出子区并只提交该区已读上界", async () => {
   render(<App />);
   await screen.findByText(main.content, {}, { timeout: 5000 });
   fireEvent.click(button("收件箱"));
-  fireEvent.click(button("未读消息"));
+  fireEvent.click(screen.getByRole("tab", { name: "未读消息" }));
   fireEvent.click(button("测试 / 编辑 / 整理目录"));
   await waitFor(() => expect(reads.some(url => url.includes("/inbox?") && url.includes("subarea_id=a"))).toBe(true));
   fireEvent.click(button("标为已读 测试 / 编辑 / 整理目录"));
@@ -326,7 +326,7 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   expect(create.getByRole("button", { name: "引用文件或任务" })).toHaveFocus();
   expect(screen.getByLabelText("子区名称")).toHaveValue("重排目录");
   fireEvent.click(create.getByRole("button", { name: "引用文件或任务" }));
-  fireEvent.click(button("历史任务"));
+  fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
   fireEvent.click(await screen.findByRole("button", { name: /校对目录/ }));
   expect(create.getByRole("button", { name: "引用文件或任务" })).toHaveFocus();
   fireEvent.click(button("关闭子区"));

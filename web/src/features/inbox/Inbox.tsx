@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Tabs } from "../../ui/Tabs";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
@@ -559,7 +560,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     const prior = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
       ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]');
     node.showModal();
-    node.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     return () => {
       node.close();
       const back = prior?.isConnected ? prior : document.querySelector<HTMLElement>('[data-route="inbox"]');
@@ -592,18 +593,11 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           onClick={() => markRead(summary.channels)}><Icon name="check" size={14} />全部标为已读</button>}
         <button type="button" className="icon-button" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
-      <div className="inbox-tabs" role="group" aria-label="收件箱分类">
-        {(Object.keys(tabs) as InboxTab[]).map(value => <button type="button" key={value} aria-label={tabs[value]}
-          aria-description={totals[value] > 0 ? `${totals[value]} 项` : undefined}
-          aria-pressed={tab === value} onClick={() => {
-            if (value !== tab) clearTarget();
-            setTab(value);
-          }}>
-          {tabs[value]}{totals[value] > 0 && <span aria-hidden="true">{totals[value]}</span>}
-        </button>)}
-      </div>
-      {feedback}
-      <div className="inbox-scroll" key={tab} role="region" aria-label={tabs[tab]}>
+      <Tabs focusPanel label="收件箱分类" labels={tabs} counts={totals} value={tab} feedback={feedback}
+        className="inbox-tabs" panelClassName="inbox-scroll" onChange={value => {
+          if (value !== tab) clearTarget();
+          setTab(value);
+        }}>
         {messages && (write.busy ? <p role="status">正在标为已读　{mark}</p> : result && <>
           {write.feedback}
           {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
@@ -639,7 +633,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           </section>)}
           {tab === "answered" && receipts.controls}
         </Data>
-      </div>
+      </Tabs>
     </div>
   </dialog>;
 }

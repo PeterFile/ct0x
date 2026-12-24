@@ -100,7 +100,7 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   openReference();
   fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
   openReference();
-  fireEvent.click(button("历史任务"));
+  fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
   expect(screen.getByRole("searchbox", { name: "搜索历史任务" })).toHaveFocus();
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索历史任务" }), { target: { value: "旧版" } });
   fireEvent.click(await screen.findByRole("button", { name: /旧版导出/ }));
@@ -175,7 +175,7 @@ it("相同路径不同副本和同名任务分别判断已引用，查看编号�
   expect(await screen.findByText("只列出了部分文件，请细化搜索。")).toBeVisible();
   expect(button("项目原目录 · docs/说明.md")).toBeDisabled();
   expect(button("另一个副本 · docs/说明.md")).toBeEnabled();
-  fireEvent.click(button("历史任务"));
+  fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
   const rows = await screen.findAllByRole("button", { name: /旧版导出/ });
   expect(rows[0]).toBeDisabled();
   expect(rows[1]).toBeEnabled();

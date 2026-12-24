@@ -95,12 +95,11 @@
   color: var(--color-muted);
 }
 .inbox-tabs button:hover:not(:disabled) { background: var(--color-hover); color: var(--color-heading); }
-.inbox-tabs button[aria-pressed=true] {
+.inbox-tabs button[aria-selected=true] {
   background: transparent;
   color: var(--color-heading);
-  font-weight: var(--weight-semibold);
 }
-.inbox-tabs button[aria-pressed=true]::after {
+.inbox-tabs button[aria-selected=true]::after {
   content: "";
   position: absolute;
   inset: auto 12px 0;
@@ -108,12 +107,12 @@
   background: var(--color-indicator);
   border-radius: var(--radius-xs) var(--radius-xs) 0 0;
 }
-.inbox-tabs button:focus-visible, .inbox-tabs button[aria-pressed=true]:focus-visible {
+.inbox-tabs button:focus-visible, .inbox-tabs button[aria-selected=true]:focus-visible {
   outline: none;
   background: var(--color-hover-strong);
 }
 .inbox-tabs span { font-size: var(--text-meta); margin-left: 4px; color: var(--color-muted); }
-.inbox-tabs button[aria-pressed=true] span { color: var(--color-accent); }
+.inbox-tabs button[aria-selected=true] span { color: var(--color-accent); }
 .inbox-scroll {
   overflow: auto;
   overscroll-behavior: contain;
@@ -320,7 +319,7 @@
   .inbox-panel > header .icon-button { width: 34px; height: 34px; min-height: 34px; }
   .inbox-mark, .inbox-expand { min-height: 40px; }
   .inbox-scroll { padding: 0 10px 10px; }
-  .inbox-tabs button[aria-pressed=true]::after { inset: auto 8px 0; }
+  .inbox-tabs button[aria-selected=true]::after { inset: auto 8px 0; }
   .inbox-tabs span { margin-left: 3px; }
   .inbox-detail { padding-inline: 8px; }
   .inbox-message { gap: 8px; padding-inline: 0; }

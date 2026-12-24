@@ -115,6 +115,37 @@ function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead 
     revision={0} messageRevision={revision} onClose={vi.fn()} onJump={onJump} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={onRead} />;
 }
 
+it("分类键盘浏览不改变当前列表，确认后才读取一次已答回执", async () => {
+  const read = vi.fn(async () => Response.json({ items: [] }));
+  vi.stubGlobal("fetch", read);
+  render(panel([first, other]));
+  const unread = screen.getByRole("tab", { name: "未读消息", selected: true });
+  const receipts = screen.getByRole("tab", { name: "已答回执" });
+  expect(unread).toHaveFocus();
+  expect(unread).toHaveAccessibleDescription("2 项");
+  const list = screen.getByRole("tabpanel", { name: "未读消息" });
+  expect(unread).toHaveAttribute("aria-controls", list.id);
+  fireEvent.keyDown(unread, { key: "ArrowLeft" });
+  expect(receipts).toHaveFocus();
+  fireEvent.keyDown(receipts, { key: "ArrowRight" });
+  expect(unread).toHaveFocus();
+  fireEvent.keyDown(unread, { key: "End" });
+  expect(receipts).toHaveFocus();
+  fireEvent.keyDown(receipts, { key: "Home" });
+  expect(unread).toHaveFocus();
+  fireEvent.keyDown(unread, { key: "End", isComposing: true });
+  expect(unread).toHaveFocus();
+  expect(unread).toHaveAttribute("aria-selected", "true");
+  expect(list).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(receipts);
+  expect(receipts).toHaveAttribute("aria-selected", "true");
+  expect(list).not.toBeVisible();
+  expect(screen.getByRole("tabpanel", { name: "已答回执" })).toHaveAttribute("aria-labelledby", receipts.id);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  expect(read).toHaveBeenCalledWith(expect.stringContaining("status=answered"), expect.anything());
+});
+
 it("同来源多题先列摘要，题名切换共享原稿，待确认单独标明", () => {
   const decision: Decision = { ...first, id: "d", kind: "decision", status: "open", version: 1, relay: "origin_channel",
     author_member_id: "m", source_message_id: "msg", created_at: "2026-12-01T00:00:00Z", question: { text: "是否纳入周末？" } };
@@ -190,9 +221,9 @@ it("同名频道独立展开，只在需要时读取预览，并在后台消息�
   });
   const mounted = render(panel([first, other], 1, jump));
   expect(reads).toEqual([]);
-  fireEvent.click(button("提及"));
+  fireEvent.click(screen.getByRole("tab", { name: "提及" }));
   expect(screen.getByText("暂无未读提及")).toBeVisible();
-  fireEvent.click(button("未读消息"));
+  fireEvent.click(screen.getByRole("tab", { name: "未读消息" }));
   fireEvent.click(button("结算 / 日常"));
   expect(await screen.findByText("原文")).toBeVisible();
   expect(screen.getByText("夏")).toBeVisible();
@@ -224,7 +255,7 @@ it("全部已读锁定点击时的可见频道和消息 ID，失败保留待确�
   ] };
   expect(posts).toEqual([{ path: "/api/v1/me/inbox/read", body }]);
   expect(pendingWrites()).toMatchObject([{ path: "/api/v1/me/inbox/read", method: "POST", body }]);
-  fireEvent.click(button("待我处理"));
+  fireEvent.click(screen.getByRole("tab", { name: "待我处理" }));
   expect(screen.getByText("暂无待决事项")).toBeVisible();
   expect(posts).toHaveLength(1);
 });
@@ -245,7 +276,7 @@ it("只标指定项目并在边界失效时刷新，提及只查询存在相应�
   expect(await screen.findByRole("alert")).toHaveTextContent("已失效");
   expect(refresh).toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
-  fireEvent.click(button("提及"));
+  fireEvent.click(screen.getByRole("tab", { name: "提及" }));
   expect(screen.queryByRole("button", { name: "支付 / 日常" })).toBeNull();
   await waitFor(() => expect(calls).toEqual(["/api/v1/me/inbox/read", "/api/v1/projects/p2/channels/c1/inbox?limit=10&mentions=true"]));
 });
@@ -283,7 +314,7 @@ it("回执先展示答复，再提供去向不同的原题与原答复", async (
   vi.stubGlobal("fetch", async () => Response.json({ items: [item, { ...item, id: "r2", answer_message_id: undefined }] }));
   render(<Inbox summary={summarizeInbox([first])} count={0} items={[]} waiting={new Set()} loading={false}
     revision={0} messageRevision={1} onClose={vi.fn()} onJump={jump} onAnswer={vi.fn()} onOrigin={open} onRead={vi.fn()} />);
-  fireEvent.click(button("已答回执"));
+  fireEvent.click(screen.getByRole("tab", { name: "已答回执" }));
   const receipt = await screen.findByRole("button", { name: "查看原频道答复" });
   const questions = screen.getAllByRole("button", { name: "查看原提问" });
   expect(questions).toHaveLength(2);

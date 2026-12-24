@@ -612,6 +612,23 @@ describe("原生工作台", () => {
     expect(input).toHaveValue("成员确认前保留");
   });
 
+  it("侧栏方向键只浏览，键盘切换后焦点跟随已选入口", async () => {
+    const { reads } = setup();
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    const tasks = await screen.findByRole("button", { name: "任务", pressed: true });
+    const sessions = screen.getByRole("button", { name: "会话" });
+    tasks.focus();
+    const before = reads.slice();
+    fireEvent.keyDown(tasks, { key: "ArrowLeft" });
+    expect(sessions).toHaveFocus();
+    expect(tasks).toHaveAttribute("aria-pressed", "true");
+    expect(reads).toEqual(before);
+    fireEvent.click(sessions);
+    expect(screen.getByRole("button", { name: "会话", pressed: true })).toHaveFocus();
+  });
+
   it("鼠标查看成员时继续写作，输入法取消候选字不会关闭详情", async () => {
     setup();
     render(<App />);
@@ -1371,7 +1388,7 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
   fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
   await waitFor(() => expect(within(screen.getByRole("dialog", { name: "收件箱" })).getAllByRole("article")).toHaveLength(1));
-  const receipts = screen.queryByRole("button", { name: "已答回执" });
+  const receipts = screen.queryByRole("tab", { name: "已答回执" });
   expect(receipts).not.toBeNull();
   fireEvent.click(receipts!);
   const receipt = await screen.findByText("答复已保存 · 只看工作日");
@@ -1457,7 +1474,7 @@ it("另一入口先答复后，过期答复被拒绝，即使原卡片已移除�
   await waitFor(() => expect(original).not.toBeInTheDocument());
   expect(inbox.getByRole("alert")).toHaveTextContent("本次答复未生效");
   expect(inbox.getByRole("article", { name: "结算 / 告警" })).toBeVisible();
-  fireEvent.click(inbox.getByRole("button", { name: "已答回执" }));
+  fireEvent.click(inbox.getByRole("tab", { name: "已答回执" }));
   expect(await inbox.findByText("答复已保存 · 排除周末")).toBeVisible();
   fireEvent.click(inbox.getByRole("button", { name: "关闭答复提示" }));
   expect(inbox.queryByRole("alert")).toBeNull();
@@ -1475,7 +1492,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
   const expected = answers.map(({ label }) => `答复已保存 · ${label} · ${note}`);
 
   async function readReceipts() {
-    fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+    fireEvent.click(screen.getByRole("tab", { name: "已答回执" }));
     return Promise.all(answers.map(async ({ origin }) => {
       const card = within(await screen.findByRole("article", { name: origin }));
       return card.getByText(/^答复已保存/).textContent;
@@ -1531,7 +1548,7 @@ it("已答回执按保存的业务选项区分同样的答复文字", async () =
   items.splice(0, items.length, ...answeredItems);
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
-  fireEvent.click(screen.getByRole("button", { name: "已答回执" }));
+  fireEvent.click(screen.getByRole("tab", { name: "已答回执" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
   const summaries = ["仅工作日 · 同意", "包含周末 · 同意"];
   expect(cards).toHaveLength(summaries.length);
