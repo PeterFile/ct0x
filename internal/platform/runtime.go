@@ -888,6 +888,7 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		update.Text = ""
 		update.ReplaceText = false
+		update.PhaseSummary = ""
 		if update.Tool != nil {
 			tool := *update.Tool
 			tool.LiveToolDetails = domain.LiveToolDetails{}

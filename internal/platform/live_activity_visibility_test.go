@@ -69,3 +69,49 @@ func TestProviderToolReceiptsPreserveOnlyScopedDetails(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskLocalVisibilityStripsThinkingSummaryToolDetailAndError(t *testing.T) {
+	s := Service{events: coordination.NewEvents()}
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	for id, reason := range map[domain.ID]string{
+		"ordinary":   "chat",
+		"delegation": delegationPrefix + "subtask",
+		"report":     delegationReportPrefix + "subtask",
+	} {
+		job := run{
+			turn:    domain.Turn{ID: id, Scope: scope},
+			member:  domain.Member{ID: "m"},
+			wakeup:  domain.Wakeup{Reason: reason},
+			attempt: domain.Attempt{ID: "a"},
+		}
+		s.publishProviderActivity(job, domain.ProviderEvent{Activity: &domain.ProviderActivity{
+			Phase:        domain.LiveThinking,
+			PhaseSummary: "内部推理摘要",
+		}})
+		s.publishProviderActivity(job, domain.ProviderEvent{Activity: &domain.ProviderActivity{
+			Phase: domain.LiveWorking,
+			Tool: &domain.ProviderToolActivity{
+				Key: "cmd", Kind: domain.LiveCommand, State: domain.LiveToolFailed,
+				LiveToolDetails: domain.LiveToolDetails{
+					Name:    "bash",
+					Summary: "go test",
+					Detail:  "go test ./internal/...",
+					Error:   "exit status 1",
+				},
+			},
+		}})
+		receipt := s.events.ActivityReceipt(scope, id, "m", "a", nil)
+		if len(receipt.Phases) != 2 || len(receipt.Tools) != 1 {
+			t.Fatalf("%s receipt = %+v", id, receipt)
+		}
+		if id == "ordinary" {
+			if receipt.Phases[0].Summary != "内部推理摘要" || receipt.Tools[0].Detail != "go test ./internal/..." || receipt.Tools[0].Error != "exit status 1" {
+				t.Fatalf("ordinary receipt lost trace details: %+v", receipt)
+			}
+		} else {
+			if receipt.Phases[0].Summary != "" || receipt.Tools[0].Name != "" || receipt.Tools[0].Summary != "" || receipt.Tools[0].Detail != "" || receipt.Tools[0].Error != "" {
+				t.Fatalf("task-local %s leaked trace details: %+v", id, receipt)
+			}
+		}
+	}
+}

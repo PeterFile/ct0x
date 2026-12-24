@@ -309,3 +309,102 @@ func TestObservedPhasesDoNotInferAnEndOrRepeatText(t *testing.T) {
 		t.Fatalf("truncated receipt lost the observed boundary: %d phases", len(cut.Phases))
 	}
 }
+
+func TestThinkingSummaryAccumulationAndNeverLeaksToLiveText(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: "\n\n"})
+	first := singleActivity(t, bus, scope, nil)
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: "### **分析"})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: " 认证\x00流程**\n第二行细节", Text: "should-never-appear"})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: "第三行不应覆盖"})
+	if frames := bus.LiveActivityFrames(scope, map[domain.ID]uint64{"run": first.Sequence}); len(frames) != 0 {
+		t.Fatalf("thinking summary deltas emitted redundant frames: %+v", frames)
+	}
+	if first.Text != "" {
+		t.Fatalf("thinking text leaked to live frame: %+v", first)
+	}
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveResponding, Text: "公开回复"})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: strings.Repeat("步", 135)})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: "额外尾巴"})
+	latest := singleActivity(t, bus, scope, nil)
+	if latest.Text != "公开回复" {
+		t.Fatalf("live text corrupted by thinking summary: %+v", latest)
+	}
+	receipt := bus.ActivityReceipt(scope, "run", "member", "", nil)
+	if len(receipt.Phases) != 3 {
+		t.Fatalf("unexpected phase count: %+v", receipt.Phases)
+	}
+	if receipt.Phases[0].Summary != "分析 认证流程" {
+		t.Fatalf("first thinking summary = %q, want %q", receipt.Phases[0].Summary, "分析 认证流程")
+	}
+	if receipt.Phases[1].Summary != "" {
+		t.Fatalf("responding phase should not have summary: %+v", receipt.Phases[1])
+	}
+	wantCapped := strings.Repeat("步", 120)
+	if receipt.Phases[2].Summary != wantCapped {
+		t.Fatalf("second thinking summary len=%d got %q, want %d runes", utf8.RuneCountInString(receipt.Phases[2].Summary), receipt.Phases[2].Summary, 120)
+	}
+}
+
+func TestToolDetailAndErrorPreservedInReceiptAndStrippedFromLiveFrames(t *testing.T) {
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	longDetail := strings.Repeat("命", 230)
+	longError := "第一行\x00错误\r\n" + strings.Repeat("错", 320)
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{
+		Phase: domain.LiveWorking,
+		Tool: &domain.ProviderToolActivity{
+			Key: "cmd-1", Kind: domain.LiveCommand, State: domain.LiveToolRunning,
+			LiveToolDetails: domain.LiveToolDetails{Name: "bash", Summary: "go test", Detail: longDetail, Error: "ignored-while-running"},
+		},
+	})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{
+		Phase: domain.LiveWorking,
+		Tool: &domain.ProviderToolActivity{
+			Key: "cmd-1", Kind: domain.LiveCommand, State: domain.LiveToolFailed,
+			LiveToolDetails: domain.LiveToolDetails{Name: "bash", Error: longError},
+		},
+	})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{
+		Phase: domain.LiveWorking,
+		Tool: &domain.ProviderToolActivity{
+			Key: "mcp-1", Kind: domain.LiveConnector, State: domain.LiveToolRunning,
+			LiveToolDetails: domain.LiveToolDetails{Detail: "playwright/navigate · https://example.com"},
+		},
+	})
+	bus.PublishLiveActivity(scope, "run", "member", domain.ProviderActivity{
+		Phase: domain.LiveWorking,
+		Tool: &domain.ProviderToolActivity{
+			Key: "mcp-1", Kind: domain.LiveConnector, State: domain.LiveToolSucceeded,
+			LiveToolDetails: domain.LiveToolDetails{Detail: "playwright/navigate", Error: "ignored-on-success"},
+		},
+	})
+	active := singleActivity(t, bus, scope, nil)
+	if len(active.Tools) != 2 {
+		t.Fatalf("active tools = %+v", active.Tools)
+	}
+	for _, tool := range active.Tools {
+		if tool.Detail != "" || tool.Error != "" {
+			t.Fatalf("live SSE frame retained detail or error: %+v", tool)
+		}
+	}
+	receipt := bus.ActivityReceipt(scope, "run", "member", "", nil)
+	if len(receipt.Tools) != 2 {
+		t.Fatalf("receipt tools = %+v", receipt.Tools)
+	}
+	if receipt.Tools[0].Detail != strings.Repeat("命", 200) {
+		t.Fatalf("cmd detail len=%d got %q", utf8.RuneCountInString(receipt.Tools[0].Detail), receipt.Tools[0].Detail)
+	}
+	if !strings.HasPrefix(receipt.Tools[0].Error, "第一行错误\n") || utf8.RuneCountInString(receipt.Tools[0].Error) != 300 || strings.ContainsRune(receipt.Tools[0].Error, '\x00') {
+		t.Fatalf("cmd error = %q (runes=%d)", receipt.Tools[0].Error, utf8.RuneCountInString(receipt.Tools[0].Error))
+	}
+	if receipt.Tools[1].Detail != "playwright/navigate · https://example.com" || receipt.Tools[1].Error != "" {
+		t.Fatalf("connector receipt = %+v", receipt.Tools[1])
+	}
+	bus.FinishLiveActivity("run", domain.RunSucceeded, "")
+	closed := singleActivity(t, bus, scope, nil)
+	if len(closed.Tools) != 1 || closed.Tools[0].Detail != "" || closed.Tools[0].Error != "" {
+		t.Fatalf("closed SSE frame retained detail or error: %+v", closed.Tools)
+	}
+}

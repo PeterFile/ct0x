@@ -33,20 +33,23 @@ const (
 )
 
 type ProviderActivity struct {
-	Delegated   bool
-	SubareaID   ID
-	AttemptID   ID
-	State       RunState
-	Text        string
-	ReplaceText bool
-	Steerable   bool
-	Phase       LivePhase
-	Tool        *ProviderToolActivity
+	Delegated    bool
+	SubareaID    ID
+	AttemptID    ID
+	State        RunState
+	Text         string
+	ReplaceText  bool
+	Steerable    bool
+	Phase        LivePhase
+	PhaseSummary string
+	Tool         *ProviderToolActivity
 }
 
 type LiveToolDetails struct {
 	Name    string `json:"name,omitempty"`
 	Summary string `json:"summary,omitempty"`
+	Detail  string `json:"detail,omitempty"`
+	Error   string `json:"error,omitempty"`
 }
 
 type ProviderToolActivity struct {
@@ -80,6 +83,7 @@ type LiveToolActivity struct {
 
 type ObservedPhase struct {
 	Phase      LivePhase `json:"phase"`
+	Summary    string    `json:"summary,omitempty"`
 	Sequence   uint64    `json:"sequence"`
 	StartedAt  string    `json:"started_at"`
 	FinishedAt string    `json:"finished_at,omitempty"`

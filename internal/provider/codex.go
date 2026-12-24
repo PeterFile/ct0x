@@ -149,6 +149,8 @@ type codexItem struct {
 	ID, Type, Text, Status string
 	Command, CWD           string
 	Tool, Server           string
+	Arguments              json.RawMessage
+	Summary                []string
 	Success                *bool
 	Error                  json.RawMessage
 	CommandActions         []struct{ Type, Path string }
@@ -160,6 +162,7 @@ type codexTurnEvents struct {
 	permissionFailure string
 	commands          map[string]commandOperation
 	approvalIDs       map[string][sha256.Size]byte
+	reasoningDeltas   map[string]bool
 	terminal          *codexTurn
 	compacted         bool
 	items             map[string]string
@@ -292,6 +295,16 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 			return nil
 		}
 		if e.Item.Type == "reasoning" {
+			hasDelta := t.reasoningDeltas[e.Item.ID]
+			delete(t.reasoningDeltas, e.Item.ID)
+			if !hasDelta && len(e.Item.Summary) > 0 {
+				summary := thoughtSummary(redactDriverText(strings.Join(e.Item.Summary, "\n"), t.activity.token))
+				if summary != "" {
+					if err := t.activity.emit(domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: summary}); err != nil {
+						return err
+					}
+				}
+			}
 			return t.activity.emit(domain.ProviderActivity{Phase: domain.LiveWorking})
 		}
 		return t.activity.codexTool(e.Item, codexCompletedToolState(e.Item))
