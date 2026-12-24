@@ -2,9 +2,11 @@ import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
-import { formatDateTime, formatShortDateTime } from "../../ui/format";
+import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { Data } from "../../ui/ReadState";
+import { PickList, TimeHint } from "../../ui/RecordDisplay";
 import { CostLimits, count, UsageSummary } from "../usage/UsageFacts";
-import { badgeTone, Data, PickList, query, usePage, type PanelContext } from "./shared";
+import { query, usePage, type PanelContext } from "./shared";
 import { runStates } from "./tasks";
 import "./session-logs.css";
 
@@ -38,18 +40,9 @@ function tokens(log: SessionLog) {
   return (log.incomplete_usage_runs ? "已记录 " : "") + count(totalTokens(log.usage)) + " Token";
 }
 
-export function LogTime({ value }: { value: string }) {
-  if (!value) return <>未记录</>;
-  const year = new Date(value).getUTCFullYear();
-  const valid = year > 1;
-  return <button type="button" className="button-link log-time" data-tip={value} data-tip-on-click aria-description={value}>
-    {valid ? <time dateTime={value}>{formatDateTime(value)}</time> : Number.isNaN(year) ? "无效时间" : "未记录"}
-  </button>;
-}
-
 function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
   return <span className="log-activity">
-    {!hideState && <span data-tone={badgeTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>}
+    {!hideState && <span data-tone={statusTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>}
     {showDate && <time dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>}
     {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
     {log.failed_tools && <span data-tone="danger">有操作失败</span>}
@@ -130,7 +123,7 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
           <span className="log-copy">
             <strong>{item.preview || subject(item)}</strong>
             <span className="log-metrics">
-              {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <LogTime value={item.created_at} />}
+              {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <TimeHint at={item.created_at} className="log-time" empty="未记录" />}
               <span>{tokens(item)}</span>
             </span>
           </span>
@@ -158,8 +151,8 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
     <h3>{subject(log)}</h3>
     <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} · {log.provider_id || "未报告服务商"} · {log.native ? "原生会话" : "无原生标识"}</p>
     {(!same || start !== current.created_at) && <p className="log-metrics">
-      <span>{same ? "会话开始于" : "开始于"} <LogTime value={start} /></span>
-      {log.rounds > 1 && <span>最近运行 <LogTime value={log.created_at} /></span>}
+      <span>{same ? "会话开始于" : "开始于"} <TimeHint at={start} className="log-time" empty="未记录" /></span>
+      {log.rounds > 1 && <span>最近运行 <TimeHint at={log.created_at} className="log-time" empty="未记录" /></span>}
     </p>}
     <div className="log-totals">
       <strong>{log.rounds} 轮</strong>

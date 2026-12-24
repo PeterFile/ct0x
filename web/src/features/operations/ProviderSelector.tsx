@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProviderBinary, ProviderInstallations } from "../../api/types";
-import { Form, id, Submit, type Write } from "./shared";
+import { Form, Submit } from "../../ui/FormControls";
+import { id, type Write } from "./shared";
 import "./provider-selector.css";
 
 export function selectionPath(provider: string) {
