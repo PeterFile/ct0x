@@ -170,6 +170,7 @@ async function closeInbox() {
 }
 
 beforeEach(() => {
+  history.replaceState(null, "", "/");
   localStorage.clear();
   FakeSource.instances = [];
   vi.stubGlobal("EventSource", FakeSource);
