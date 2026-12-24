@@ -2178,7 +2178,11 @@ it("聊天消息不渲染垂直引导线，头像按 48px 无框顶对齐渲染�
   expect(rule(".message > .avatar-art")).not.toContain("border:");
   expect(rule(".message-body > header")).toContain("margin-bottom: 6px;");
   expect(rule(".message-body > header > time")).toContain("margin-inline-start: auto;");
+  expect(rule(".message-body > header > time")).toContain("opacity: var(--header-time-opacity, 1);");
+  expect(rule(".message-body > header > time")).toContain("pointer-events: var(--header-time-pointer, auto);");
   expect(rule(".message-body > header > time")).toContain("opacity var(--motion-fast) var(--motion-ease)");
   expect(rule(".message-actions")).toContain("transition: opacity var(--motion-fast) var(--motion-ease);");
-  expect(css).toContain("> .message-body > header > time {\n    opacity: 0;\n    pointer-events: none;\n  }");
+  expect(css).toContain(".message:hover > .message-body > header > time {\n    --header-time-opacity: 0;\n    --header-time-pointer: none;\n  }");
+  expect(css).toContain(".message > .message-body > header > time:focus-within {\n    --header-time-opacity: 1;\n    --header-time-pointer: auto;\n  }");
+  expect(css).not.toMatch(/:has\([^)]*:has\(/);
 });

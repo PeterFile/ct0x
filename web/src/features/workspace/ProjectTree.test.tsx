@@ -527,7 +527,7 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
   expect(rule(".tree-channel")).toContain("font-size: var(--text-compact);");
   expect(rule(".tree-channel")).toContain("font-weight: var(--weight-normal);");
   expect(rule(".tree-scope-row[data-selected=true] .tree-channel")).toContain("font-weight: var(--weight-medium);");
-  expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 14px;");
+  expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 22px;");
   expect(rule(".tree-subarea")).toContain("font-size: var(--text-meta);");
-  expect(css).not.toContain(".tree-subarea::before");
+  expect(rule(".tree-subarea::before")).toContain("border: solid var(--color-field-stroke);");
 });
