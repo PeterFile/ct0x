@@ -446,6 +446,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const tracing = requested ?? timed;
   const files = useRunFiles(context, run);
   const verified = !run.channel_id || !!measurement;
+  const loadingTrace = tracing && !verified && !trace.error && !trace.data;
   const related = !!measurement && hasRelations(trace.data);
   const local = !!hasSteps || !!measurement?.usage_calls?.length;
   const execution = run.attempt ?? run;
@@ -455,7 +456,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   return <>
     <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
       {(local || related || tracing) && <button type="button" className="trace-open" ref={entry}
-        aria-haspopup="dialog" aria-expanded={tracing} onClick={() => setRequested(!tracing)}>
+        aria-haspopup="dialog" aria-expanded={tracing} aria-busy={loadingTrace || undefined} onClick={() => setRequested(!tracing)}>
         <Icon name="runs" size={16} />{tracing ? "收起追踪" : "查看追踪"}
       </button>}
     </RunSummary>
@@ -477,8 +478,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });
-        }} /> : trace.error || trace.data ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> :
-      <p className="trace-loading" role="status">正在读取追踪…</p>)}
+        }} /> : (trace.error || trace.data) ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> : null)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],

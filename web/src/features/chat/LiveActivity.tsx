@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
@@ -123,13 +123,27 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   const waiting = !useDecisionExpiry(waitingUntil);
   const trigger = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
+  const [settled, setSettled] = useState(0);
+  const loading = attempt > 0 && settled !== attempt;
+  const close = useCallback(() => {
+    setAttempt(0);
+    setSettled(0);
+  }, []);
+  const settle = useCallback(() => setSettled(attempt), [attempt]);
   const inline = waiting || steps.state !== "succeeded" || !!steps.failed || !!steps.uncertain;
   const ms = steps.elapsed_ms;
   const elapsed = ms !== undefined && Number.isFinite(ms) && ms >= 0 ? duration(ms) : undefined;
   const long = steps.cropped || steps.count >= 100 || (elapsed?.length ?? 0) > 7;
   const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
     <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-long={long}
-      aria-disabled={attempt > 0 || undefined} onClick={() => { if (!attempt) setAttempt(1); }}>
+      aria-disabled={attempt > 0 || undefined} aria-busy={loading || undefined}
+      onClick={() => { if (!attempt) setAttempt(1); }}
+      onKeyDown={event => {
+        if (!attempt || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}>
       <span className="sr-only">查看追踪</span>
       <span aria-hidden="true">追踪 ·</span>
       <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
@@ -141,13 +155,15 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
       {inline && <Icon name="down" size={14} />}
     </button>
     {waiting && <RecentTools steps={steps} />}
-    {attempt > 0 && <ReplyTrace key={attempt} message={message} steps={steps} changes={changes} memberLabel={memberLabel} onRetry={() => {
-      trigger.current?.focus({ preventScroll: true });
-      setAttempt(value => value + 1);
-    }} onClose={() => {
-      setAttempt(0);
-      trigger.current?.focus({ preventScroll: true });
-    }} />}
+    {attempt > 0 && <ReplyTrace key={attempt} message={message} steps={steps} changes={changes} memberLabel={memberLabel}
+      onSettled={settle}
+      onRetry={() => {
+        trigger.current?.focus({ preventScroll: true });
+        setAttempt(value => value + 1);
+      }} onClose={() => {
+        close();
+        trigger.current?.focus({ preventScroll: true });
+      }} />}
   </div>;
   return <div className={inline ? "message-footer" : "message-actions"}>
     {progress}
@@ -155,8 +171,13 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   </div>;
 }
 
-function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry }: ReplyTraceProps & { onClose: () => void; onRetry: () => void }) {
+function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry, onSettled }: ReplyTraceProps & {
+  onClose: () => void; onRetry: () => void; onSettled: () => void;
+}) {
   const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}`, 0);
+  useLayoutEffect(() => {
+    if (data !== undefined || error !== undefined) onSettled();
+  }, [data, error, onSettled]);
   const reply = data?.reply_message_id ?? data?.reply?.id ?? data?.messages?.[0]?.id ??
     (data?.task_id === message.task_id && !data?.activity_next_cursor ? steps.question_message_id : undefined);
   const matched = data && !error && data.id === steps.turn_id && data.member_id === message.sender_id &&
@@ -168,8 +189,7 @@ function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry }: 
   if (!run && (error || data)) return <p role="alert">
     无法核对本轮步骤。<button type="button" className="button-link" aria-label="重试读取追踪" onClick={onRetry}>重试</button>
   </p>;
-  return run ? <OpenTrace run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> :
-    <p role="status">正在读取追踪…</p>;
+  return run ? <OpenTrace run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> : null;
 }
 
 function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {

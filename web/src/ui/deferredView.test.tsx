@@ -3,8 +3,8 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { deferredDialog } from "./deferredView";
 
-function panel(load: () => Promise<{ default: typeof Example }>) {
-  const View = deferredDialog("差异", load);
+function panel(load: () => Promise<{ default: typeof Example }>, options?: { showPending?: boolean }) {
+  const View = deferredDialog("差异", load, options);
   const submit = vi.fn();
   function Panel({ revision }: { revision: number }) {
     const [open, setOpen] = useState(false);
@@ -20,7 +20,7 @@ function panel(load: () => Promise<{ default: typeof Example }>) {
     trigger.focus();
     fireEvent.click(trigger);
   }
-  return { show, trigger, submit, advance: () => view.rerender(<Panel revision={2} />) };
+  return { show, trigger, submit, advance: () => view.rerender(<Panel revision={2} />), unmount: view.unmount };
 }
 
 function Example({ revision, onClose }: { revision: number; onClose: () => void }) {
@@ -101,4 +101,34 @@ it("用户转向其他内容后失败不抢焦点，在错误处按 Esc 可关�
   expect(screen.queryByRole("alert")).toBeNull();
   expect(trigger).toHaveFocus();
   expect(load).toHaveBeenCalledOnce();
+});
+
+it("关闭等待提示时不显示载入状态，按 Esc 可取消，失败时仍显示错误与重试", async () => {
+  let resolve!: (module: { default: typeof Example }) => void;
+  const pending = new Promise<{ default: typeof Example }>(finish => { resolve = finish; });
+  const waiting = panel(() => pending, { showPending: false });
+  waiting.show();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/正在打开/)).toBeNull();
+  fireEvent.keyDown(waiting.trigger, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(waiting.trigger, { key: "Escape", keyCode: 229 });
+  fireEvent.keyDown(waiting.trigger, { key: "Escape" });
+  await act(async () => resolve({ default: Example }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(waiting.trigger).toHaveFocus();
+  expect(waiting.submit).not.toHaveBeenCalled();
+  waiting.unmount();
+
+  const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ default: Example });
+  const failed = panel(load, { showPending: false });
+  failed.show();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByText(/正在打开/)).toBeNull();
+  const error = await screen.findByRole("alert");
+  expect(error).toHaveFocus();
+  expect(error).toHaveTextContent("差异载入失败");
+  fireEvent.click(screen.getByRole("button", { name: "重新载入" }));
+  expect(await screen.findByRole("dialog")).toHaveTextContent("版本 1");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(load).toHaveBeenCalledTimes(2);
 });

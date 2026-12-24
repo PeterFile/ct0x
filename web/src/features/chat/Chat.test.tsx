@@ -1400,17 +1400,49 @@ it("只读当前回复的追踪，连点或重试时不保留旧错误或采纳�
   fireEvent.click(retry);
   expect(open).toHaveFocus();
   expect(open).toHaveAttribute("aria-disabled", "true");
+  expect(open).toHaveAttribute("aria-busy", "true");
   expect(screen.queryByText("无法核对本轮步骤。")).toBeNull();
-  expect(await screen.findByText("正在读取追踪…")).toBeVisible();
+  expect(screen.queryByText("正在读取追踪…")).toBeNull();
+  expect(screen.queryByText("正在打开追踪…")).toBeNull();
   fireEvent.click(open);
   expect(read).toHaveBeenCalledTimes(3);
   await act(async () => answer(Response.json({ ...record, reply: { ...completed, sender_id: "b" } })));
   expect(await screen.findByText("无法核对本轮步骤。")).toBeVisible();
+  expect(open).not.toHaveAttribute("aria-busy");
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByText("不匹配的回执")).toBeNull();
   expect(read.mock.calls.slice(1).map(([url, init]) => [url, init.method ?? "GET"])).toEqual([
     ["/api/v1/me/agent-runs/turn", "GET"], ["/api/v1/me/agent-runs/turn", "GET"],
   ]);
+});
+
+it("读取回复追踪时不显示行内等待提示，按 Esc 可中止本次读取", async () => {
+  const steps = { turn_id: "turn", state: "succeeded" as const, count: 1 };
+  const completed = { ...message, reply_steps: steps };
+  const record = { ...scope, id: "turn", member_id: member.id, state: "succeeded" as const, reply_message_id: completed.id,
+    receipt: { tools: [{ index: 1, kind: "read", name: "读取表头", state: "succeeded" }] } };
+  let answer!: (value: Response) => void;
+  const read = vi.fn().mockResolvedValueOnce(page(completed))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { answer = resolve; }));
+  vi.stubGlobal("fetch", read);
+  openChat();
+  const open = await screen.findByRole("button", { name: /查看追踪.*1 个步骤/ });
+  open.focus();
+  fireEvent.click(open);
+  expect(open).toHaveAttribute("aria-disabled", "true");
+  expect(open).toHaveAttribute("aria-busy", "true");
+  expect(screen.queryByText("正在读取追踪…")).toBeNull();
+  expect(screen.queryByText("正在打开追踪…")).toBeNull();
+  fireEvent.keyDown(open, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(open, { key: "Escape", keyCode: 229 });
+  expect(open).toHaveAttribute("aria-disabled", "true");
+  expect(open).toHaveAttribute("aria-busy", "true");
+  fireEvent.keyDown(open, { key: "Escape" });
+  expect(open).not.toHaveAttribute("aria-disabled");
+  expect(open).not.toHaveAttribute("aria-busy");
+  await act(async () => answer(Response.json(record)));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("只有真实步骤才显示摘要，点击直达本轮追踪，错配时允许重试", async () => {
