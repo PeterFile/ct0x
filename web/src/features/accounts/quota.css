@@ -53,6 +53,7 @@
 }
 .quota-chip[data-tone="warning"] { color: var(--color-warning); }
 .quota-chip[data-tone="danger"] { color: var(--color-danger); }
+.quota-chip[data-stale="true"] { opacity: 0.78; }
 .quota-chip[data-recovered="true"] {
   color: var(--color-success);
   animation: quota-chip-recover 0.9s var(--motion-ease) 1;
@@ -85,16 +86,11 @@
 .quota-chip[data-tone="warning"] .quota-chip-alert { color: var(--color-warning); }
 .quota-chip[data-tone="danger"] .quota-chip-alert { color: var(--color-danger); }
 
-.quota-tray-more {
+.quota-tray-more,
+.quota-tray-placeholder {
   flex: none;
   font-size: var(--text-micro);
   color: var(--color-muted);
-}
-.quota-tray-fallback {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .quota-tray-status {
   margin-inline-start: auto;

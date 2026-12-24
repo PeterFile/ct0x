@@ -33,7 +33,7 @@ async page => {
   await page.reload();
   const shortcut = button("查看账号与额度，1 条提醒");
   await shortcut.waitFor();
-  await shortcut.getByText("18%").waitFor();
+  await shortcut.getByText("68%").waitFor();
   await shortcut.getByText("59%").waitFor();
   await page.screenshot({ path: "quota-sidebar.png" });
   await shortcut.click();

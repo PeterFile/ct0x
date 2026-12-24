@@ -16,11 +16,15 @@ export interface QuotaEntry {
   windows: QuotaWindow[];
   tightest?: QuotaWindow;
   lowestRemaining?: number;
+  externalWindow?: QuotaWindow;
+  externalRemaining?: number;
+  hasReadableQuota: boolean;
   isHealthy: boolean;
   canRefresh: boolean;
   extraCount: number;
   alerts: QuotaAlert[];
   tone: "normal" | "warning" | "danger";
+  externalTone: "normal" | "warning" | "danger";
 }
 
 export interface ResetCountdown {
@@ -60,9 +64,13 @@ export function isFiveHourWindow(window: QuotaWindow) {
   return window.key === "five_hour" || window.key.endsWith("/five_hour") || window.minutes === 300;
 }
 
+export function isSevenDayWindow(window: QuotaWindow) {
+  return window.key === "seven_day" || window.key.endsWith("/seven_day") || window.minutes === 10080;
+}
+
 function windowSortRank(window: QuotaWindow) {
   if (isFiveHourWindow(window)) return 0;
-  if (window.key === "seven_day" || window.key.endsWith("/seven_day") || window.minutes === 10080) return 1;
+  if (isSevenDayWindow(window)) return 1;
   return 2;
 }
 
@@ -161,6 +169,15 @@ function pickTightestWindow(windows: QuotaWindow[]) {
   });
 }
 
+function pickExternalWindow(windows: QuotaWindow[]) {
+  if (!windows.length) return undefined;
+  const weekly = windows.find(isSevenDayWindow);
+  if (weekly) return weekly;
+  const longer = [...windows].filter(window => window.minutes > 300).sort((a, b) => b.minutes - a.minutes)[0];
+  if (longer) return longer;
+  return pickTightestWindow(windows);
+}
+
 export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[]): QuotaEntry[] {
   if (!report?.items?.length) return [];
   const driverList = Array.isArray(providers) ? providers : [];
@@ -190,7 +207,10 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
     const sortedWindows = [...(primary.windows ?? [])].sort((a, b) => windowSortRank(a) - windowSortRank(b));
     const tightest = pickTightestWindow(sortedWindows);
     const lowestRemaining = tightest ? Math.max(0, Math.min(100, 100 - tightest.used_percent)) : undefined;
-    const isHealthy = primary.status === "ok" && !primary.stale && !primary.paused && primary.ordinary_usage_allowed !== false && sortedWindows.length > 0;
+    const externalWindow = pickExternalWindow(sortedWindows);
+    const externalRemaining = externalWindow ? Math.max(0, Math.min(100, 100 - externalWindow.used_percent)) : undefined;
+    const hasReadableQuota = primary.status === "ok" && !primary.paused && primary.ordinary_usage_allowed !== false && externalRemaining !== undefined;
+    const isHealthy = hasReadableQuota && !primary.stale;
     const providerAlerts = alerts.filter(alert => alert.provider_id === providerId);
     const extraCount = items.filter(item => item !== primary && !item.paused && item.status !== "unsupported").length;
 
@@ -201,6 +221,13 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
       tone = "warning";
     }
 
+    let externalTone: QuotaEntry["externalTone"] = "normal";
+    if (primary.ordinary_usage_allowed === false || (externalWindow && externalWindow.used_percent >= 100)) {
+      externalTone = "danger";
+    } else if (externalWindow && externalWindow.used_percent >= threshold) {
+      externalTone = "warning";
+    }
+
     entries.push({
       providerId,
       name: providerName(driverList, providerId),
@@ -208,11 +235,15 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
       windows: sortedWindows,
       tightest,
       lowestRemaining,
+      externalWindow,
+      externalRemaining,
+      hasReadableQuota,
       isHealthy,
       canRefresh: driver ? Boolean(driver.capabilities.quota) : primary.status !== "unsupported",
       extraCount,
       alerts: providerAlerts,
       tone,
+      externalTone,
     });
   }
 
@@ -463,8 +494,9 @@ export function QuotaPopover({
                 );
               }
 
-              const tightestCountdown = entry.tightest?.resets_at ? formatResetCountdown(entry.tightest.resets_at, now) : undefined;
-              const tightestRem = entry.lowestRemaining ?? 0;
+              const summaryWindow = entry.externalWindow ?? entry.tightest;
+              const summaryCountdown = summaryWindow?.resets_at ? formatResetCountdown(summaryWindow.resets_at, now) : undefined;
+              const summaryRem = entry.externalRemaining ?? entry.lowestRemaining ?? 0;
 
               return (
                 <section key={entry.providerId} className="quota-provider-row" data-expanded={isExpanded || undefined} aria-label={`${entry.name}额度`}>
@@ -482,12 +514,12 @@ export function QuotaPopover({
                         {isExpanded && entry.item.label && <span className="quota-provider-account">· {entry.item.label}</span>}
                       </span>
                       {!isExpanded ? (
-                        <span className="quota-provider-summary" data-tone={entry.tone}>
-                          {tightestCountdown && <span className="quota-summary-time">{tightestCountdown.text}</span>}
+                        <span className="quota-provider-summary" data-tone={entry.externalTone}>
+                          {summaryCountdown && <span className="quota-summary-time">{summaryCountdown.text}</span>}
                           <span className="quota-mini-track" aria-hidden="true">
-                            <span className="quota-mini-fill" style={{ width: `${tightestRem}%` }} />
+                            <span className="quota-mini-fill" style={{ width: `${summaryRem}%` }} />
                           </span>
-                          <span className="quota-summary-pct">{formatRemainingPercent(tightestRem)}</span>
+                          <span className="quota-summary-pct">{formatRemainingPercent(summaryRem)}</span>
                           <Icon name="chevronRight" size={13} className="quota-chevron" />
                         </span>
                       ) : (

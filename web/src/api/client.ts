@@ -59,6 +59,9 @@ export function query(path: string, values: object) {
 
 const journalKey = "aw:v1:writes";
 const inFlight = new Map<string, Promise<unknown>>();
+function isQuotaRefresh(path: string, method?: string) {
+  return method === "POST" && path === `${api}/me/quotas/refresh`;
+}
 export function readJournal(): Write[] | undefined {
   try {
     const raw = localStorage.getItem(journalKey);
@@ -66,7 +69,9 @@ export function readJournal(): Write[] | undefined {
     const entries: unknown = JSON.parse(raw);
     if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
       entry.path.startsWith(api + "/") && typeof entry.key === "string" && entry.key &&
-      ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) return entries;
+      ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) {
+      return entries.filter(entry => !isQuotaRefresh(entry.path, entry.method));
+    }
   } catch {
     return undefined;
   }
@@ -91,6 +96,7 @@ function record(write: Write, remove = false) {
 
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
+  const readLike = method === "GET" || isQuotaRefresh(path, method);
   let response: Response;
   try {
     response = await fetch(path, {
@@ -104,7 +110,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
       body,
     });
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: readLike ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
   }
   if (!response.ok) {
     const envelope = await response.json().catch(() => null) as ErrorResponse | null;
@@ -114,7 +120,7 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   try {
     return await response.json() as T;
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: method === "GET" ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: readLike ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
   }
 }
 
@@ -373,7 +379,7 @@ function checkSubareaReceipt(write: Write, result: unknown) {
 
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
-  if (method === "GET") return fetchJSON<T>(path, options);
+  if (method === "GET" || isQuotaRefresh(path, method)) return fetchJSON<T>(path, options);
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
