@@ -27,7 +27,9 @@ async page => {
   const rows = dialog.getByRole("list", { name: "实际步骤" });
   const entries = rows.getByRole("listitem");
   const metrics = async () => {
-    if (await button(dialog, "用量构成").count()) throw Error("不应显示用量构成按钮");
+    for (const removed of ["用量构成", "最慢步骤", "定位错误", "阶段概览"]) {
+      if (await dialog.getByText(removed, { exact: true }).count()) throw Error("不应显示已移除的控件：" + removed);
+    }
     return dialog.locator(".trace-metrics > div").evaluateAll(items =>
       Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
   };
@@ -63,12 +65,12 @@ async page => {
   await search.fill("已回答");
   const waiting = button(rows, /等待回答/);
   await waiting.click();
-  const actions = dialog.getByLabel("步骤详情").getByRole("button");
-  if (await entries.count() !== 1 || await actions.count() !== 2 || !(await actions.last().innerText()).includes("第 3 轮")) {
-    throw Error("未定位问答区间和续办轮次");
+  const actions = dialog.getByRole("group", { name: "查看本轮步骤" }).getByRole("button");
+  if (await entries.count() !== 1 || await actions.count() !== 2 || !(await actions.last().innerText()).includes("第 3 轮") ||
+      await dialog.getByText("来源", { exact: true }).count()) {
+    throw Error("未定位问答区间和续办轮次，或展示了冗余元数据");
   }
-  await button(dialog, "定位错误").click();
-  if (!(await page.locator(":focus").innerText()).includes("样本检查")) throw Error("未定位并行成员的错误");
+  await button(dialog, "清空步骤搜索").click();
   await page.setViewportSize({ width: 390, height: 844 });
   const slider = dialog.getByRole("slider", { name: "回放位置" });
   if (Number(await slider.getAttribute("max")) !== elapsed) throw Error("回放范围与真实全程耗时不符");
@@ -80,8 +82,8 @@ async page => {
     throw Error("窄屏操作溢出或键盘不能回放");
   }
   await page.screenshot({ path: "mobile.png" });
-  await button(dialog.getByLabel("步骤详情"), /样本检查/).press("Enter");
-  await button(rows, /样本.csv/).waitFor();
+  await button(rows, /^样本检查/).press("Enter");
+  await entries.filter({ hasText: /样本\.csv/ }).waitFor();
   const member = await metrics();
   const memberFailures = (failed.stats.incomplete_tool_runs > 0 ? "≥ " : "") + String(failed.stats.failed_runs + failed.stats.failed_tools);
   if (await select.inputValue() !== failed.id || (await dialog.innerText()).includes("private-read") ||
@@ -89,15 +91,14 @@ async page => {
       member["模型调用"] !== "2" || !member["费用"].includes("实报 $0.00") || member["费用"].includes("未知") || member["失败"] !== memberFailures) {
     throw Error("未按对应轮次读取公开回执 " + JSON.stringify(member));
   }
-  await search.fill("swift");
-  await button(rows, /swift/).click();
-  if (await entries.count() !== 1 || !await dialog.getByLabel("步骤详情").getByText("估算 $0.002").isVisible()) {
-    throw Error("未核对目标轮次的模型观测点");
+  await search.fill("样本.csv");
+  if (await entries.count() !== 1) {
+    throw Error("未筛选目标轮次的公开步骤");
   }
   await page.screenshot({ path: "member.png" });
   await button(dialog, "协作全程").click();
   await button(rows, /等待回答/).click();
-  await button(dialog.getByLabel("步骤详情"), /第 3 轮/).click();
+  await button(dialog.getByRole("group", { name: "查看本轮步骤" }), /第 3 轮/).click();
   await dialog.getByText(/仅有整轮用量/).waitFor();
   const next = await metrics();
   const traces = requests.filter(([, path]) => path.endsWith("/trace"));
@@ -106,7 +107,7 @@ async page => {
     throw Error("追踪重复读取或接续轮次错误 " + JSON.stringify(next));
   }
   await select.selectOption(failed.id);
-  await button(rows, /样本.csv/).waitFor();
+  await entries.filter({ hasText: /样本\.csv/ }).waitFor();
   await button(dialog, "定位触发消息").press("Enter");
   await dialog.waitFor({ state: "detached" });
   const located = page.getByRole("region", { name: "消息时间线" }).locator('[data-located="true"]');

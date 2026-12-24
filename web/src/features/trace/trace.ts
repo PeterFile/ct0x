@@ -1,32 +1,28 @@
-import type { UsageCall } from "../../api/usage";
 import { publicTool, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, ExecutionReceipt } from "../../api/types";
 import { toolAction } from "../toolAction";
 import { runStates } from "../operations/tasks";
-import { modelMetrics, publicModel, type MeasuredRun, type RunTrace } from "./models";
+import { modelMetrics, type MeasuredRun, type RunTrace } from "./models";
 
-const phases = {
-  thinking: "模型思考", responding: "组织回复", working: "执行工作",
-  awaiting_receipt: "等待回执", checking_receipt: "核对回执",
-};
+const waitPhases = {
+  awaiting_receipt: "等待回执",
+  checking_receipt: "核对回执",
+} as const;
 const states = { pending: "等待执行", running: "进行中", succeeded: "操作成功", failed: "操作失败" };
+
+export type TraceStepIcon = "thinking" | "text" | "wait" | "handoff" | "run" | "result" | LiveTool["kind"];
 
 export type TraceStep = {
   id: string;
-  kind: "phase" | "wait" | "tool" | "result" | "run" | "handoff" | "model";
-  call?: UsageCall;
+  kind: "wait" | "tool" | "result" | "run" | "handoff" | "model";
+  icon: TraceStepIcon;
   memberID?: string;
   ordinal?: string;
   recordedMS?: number;
   targets?: { id: string; label: string; ordinal: string }[];
   name: string;
-  toolKind?: LiveTool["kind"];
-  queued?: boolean;
-  group?: string;
-  auxiliary?: boolean;
   state: string;
-  detail?: string;
-  source: string;
+  error?: string;
   start?: number;
   end?: number;
   failed?: boolean;
@@ -60,6 +56,37 @@ function count(value?: number): value is number {
   return value !== undefined && Number.isSafeInteger(value) && value >= 0;
 }
 
+function cleanThinkingSummary(value?: string) {
+  if (typeof value !== "string") return;
+  const cleaned = value.replace(/[\r\n\t]+/g, " ").replace(/\p{Cc}+/gu, "").trim();
+  if (!cleaned) return;
+  const runes = Array.from(cleaned);
+  return runes.length > 160 ? runes.slice(0, 160).join("").trimEnd() : cleaned;
+}
+
+function toolTitle(tool: LiveTool) {
+  const action = toolAction(tool);
+  if (tool.source === "platform" || tool.operation) {
+    const extra = tool.detail || tool.summary;
+    return extra && extra !== action.name ? `${action.name} · ${extra}` : action.name;
+  }
+  if (tool.kind === "command") {
+    if (tool.detail) return tool.detail;
+    if (tool.summary && tool.summary !== action.name) return `${action.name} · ${tool.summary}`;
+    return action.name;
+  }
+  if (tool.kind === "connector") {
+    if (tool.detail) return tool.detail;
+    if (tool.name || tool.summary) {
+      const base = tool.name || "连接器";
+      return tool.summary && tool.summary !== base ? `${base} · ${tool.summary}` : base;
+    }
+    return "调用连接器";
+  }
+  const extra = tool.detail || tool.summary;
+  return extra && extra !== action.name ? `${action.name} · ${extra}` : action.name;
+}
+
 function timeline(steps: TraceStep[], created?: number, finished?: number) {
   const rows = steps.map(step => {
     const interval = elapsed(step.start, step.end);
@@ -76,80 +103,81 @@ function timeline(steps: TraceStep[], created?: number, finished?: number) {
   return { from, span, rows, errors, longest, canReplay };
 }
 
-function describeWork(rows: TraceStep[]) {
-  let work: TraceStep | undefined;
-  for (const row of rows) {
-    if (row.kind === "phase") {
-      work = row.name === phases.working && row.start !== undefined ? row : undefined;
-      continue;
-    }
-    const at = row.start ?? row.end;
-    if (!work || !row.toolKind || at === undefined || (work.end !== undefined && at > work.end)) continue;
-    work.auxiliary = true;
-    if (work.end === undefined || row.kind !== "tool" || row.start === undefined || row.start >= work.end) continue;
-    const detail = "含" + row.name;
-    if (row.end === undefined || row.end < row.start || row.end > work.end || (work.detail && work.detail !== detail)) {
-      work.detail = undefined;
-      work = undefined;
-    } else work.detail = detail;
-  }
-}
-
 export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   const receipt = run.receipt;
   const tools = receipt?.tools ?? run.active_tools ?? [];
   const steps: TraceStep[] = [];
-  for (const [index, call] of (measurement?.usage_calls ?? []).entries()) {
-    const end = timestamp(call.time);
-    steps.push({
-      id: "model-" + index, kind: "model", name: "模型调用 " + (index + 1), detail: publicModel(call.model),
-      source: "模型用量回执", state: "已记录", end, point: true, call, group: end === undefined ? undefined : "model",
-    });
-  }
   for (const phase of receipt?.phases ?? run.active_phases ?? []) {
+    if (phase.phase === "working") continue;
+    const start = timestamp(phase.started_at);
     const end = timestamp(phase.finished_at);
-    const wait = phase.phase === "awaiting_receipt" || phase.phase === "checking_receipt";
-    steps.push({
-      id: "phase-" + phase.sequence, kind: wait ? "wait" : "phase", name: phases[phase.phase],
-      state: end === undefined ? "未见终点" : "已结束", source: "公开运行阶段",
-      start: timestamp(phase.started_at), end,
-    });
+    const state = end === undefined ? "未见终点" : "已结束";
+    if (phase.phase === "thinking") {
+      steps.push({
+        id: "phase-" + phase.sequence,
+        kind: "model",
+        icon: "thinking",
+        name: cleanThinkingSummary(phase.summary) || "思考",
+        state,
+        start,
+        end,
+      });
+    } else if (phase.phase === "responding") {
+      steps.push({
+        id: "phase-" + phase.sequence,
+        kind: "model",
+        icon: "text",
+        name: "回答",
+        state,
+        start,
+        end,
+      });
+    } else if (phase.phase === "awaiting_receipt" || phase.phase === "checking_receipt") {
+      steps.push({
+        id: "phase-" + phase.sequence,
+        kind: "wait",
+        icon: "wait",
+        name: waitPhases[phase.phase],
+        state,
+        start,
+        end,
+      });
+    }
   }
   for (const raw of tools) {
     const tool = publicTool(raw);
-    const { name, detail: summary } = toolAction(tool);
-    const detail = summary === name ? undefined : summary;
     const start = timestamp(raw.started_at);
     const pending = timestamp(raw.pending_at);
-    const source = tool.source === "platform" ? "平台工具" : tool.source === "native" ? "原生工具" : "工具回执";
-    if (pending !== undefined && raw.state !== "pending") {
-      steps.push({ id: "pending-" + tool.index, kind: "wait", name: "等待执行 · " + name, source: source + " · 第 " + tool.index + " 次", detail,
-        queued: true, auxiliary: elapsed(pending, start) !== undefined,
-        state: start === undefined ? "未见开始" : "已开始执行", start: pending, end: start });
-    }
     const end = timestamp(raw.finished_at);
-    const identified = tool.name || tool.kind === "read" || tool.kind === "write" || tool.kind === "edit" ||
-      (tool.kind === "command" && detail);
-    const hiddenCommand = tool.kind === "command" && raw.summary && !tool.summary;
-    const group = tool.state === "succeeded" && !raw.uncertain && !hiddenCommand && elapsed(start, end) !== undefined && identified
-      ? [tool.source, tool.kind, tool.name, name, tool.kind === "command" ? detail : ""].join(":") : undefined;
+    const failed = tool.state === "failed";
     steps.push({
-      id: "tool-" + tool.index, kind: tool.state === "pending" ? "wait" : "tool", name,
-      toolKind: tool.kind, queued: tool.state === "pending", group, detail,
-      source: [source, tool.name !== name && tool.name, "第 " + tool.index + " 次"].filter(Boolean).join(" · "),
+      id: "tool-" + tool.index,
+      kind: tool.state === "pending" ? "wait" : "tool",
+      icon: tool.kind,
+      name: toolTitle(tool),
       state: raw.uncertain ? "结果待核对" : states[tool.state],
-      start: tool.state === "pending" ? pending : start, end, failed: tool.state === "failed",
+      start: tool.state === "pending" ? pending : start,
+      end,
+      failed,
+      error: failed ? tool.error : undefined,
     });
   }
   if (steps.length && (run.state === "failed" || run.state === "failed_reconciled") && !steps.some(s => s.failed)) {
-    steps.push({ id: "failure", kind: "result", name: "运行失败", source: "执行回执", state: "失败",
-      end: timestamp(receipt?.finished_at), point: true, failed: true });
+    steps.push({
+      id: "failure",
+      kind: "result",
+      icon: "result",
+      name: "运行失败",
+      state: "失败",
+      end: timestamp(receipt?.finished_at),
+      point: true,
+      failed: true,
+    });
   }
   const created = timestamp(run.created_at);
   const finished = receipt?.state === "unknown" ? undefined : timestamp(receipt?.finished_at);
   const total = measurement ? measurement.stats.elapsed_ms : elapsed(created, finished);
   const trace = timeline(steps, created, finished);
-  describeWork(trace.rows);
   const accounting = receipt?.accounting;
   const usage = accounting?.usage ?? receipt?.usage;
   const truncated = receipt?.tools_cropped || run.active_tools_cropped;
@@ -173,14 +201,7 @@ export function runTrace(run: AgentRun, measurement?: MeasuredRun) {
   };
   const partial = truncated || receipt?.phases_cropped || run.active_phases_cropped || run.activity_next_cursor ||
     (measurement ? measurement.stats.incomplete_usage_runs > 0 || measurement.stats.incomplete_tool_runs > 0 : accounting?.complete === false);
-  const first = trace.rows[0]?.at;
-  const accepted = timestamp(run.accepted_at ?? receipt?.accepted_at);
-  const leadIn = created !== undefined && created === trace.from && first !== undefined && first > created &&
-    (finished === undefined || first <= finished) ? {
-      elapsed: first - created,
-      preparation: accepted !== undefined && accepted >= created && accepted <= first ? accepted - created : undefined,
-    } : undefined;
-  return { ...trace, time, counts, partial, measurement, leadIn, clock: count(total) ? total : trace.span,
+  return { ...trace, time, counts, partial, measurement, clock: count(total) ? total : trace.span,
     observed: !count(total) && trace.span > 0 };
 }
 
@@ -205,8 +226,8 @@ export function collaborationTrace(graph: RunTrace) {
     const toolError = entry.stats.failed_tools > 0;
     const recordedMS = entry.state !== "unknown" && count(entry.stats?.elapsed_ms) ? entry.stats.elapsed_ms : undefined;
     return {
-      id: "run-" + entry.id, kind: "run", memberID: entry.member_id, name: target.label, ordinal: target.ordinal, targets: [target],
-      source: "运行认领记录", state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
+      id: "run-" + entry.id, kind: "run", icon: "run", memberID: entry.member_id, name: target.label, ordinal: target.ordinal, targets: [target],
+      state: toolError && !failed ? runStates[entry.state] + " · 有工具失败" : runStates[entry.state],
       failed: failed || toolError,
       start: timestamp(entry.created_at), end: recordedMS === undefined ? undefined : timestamp(entry.finished_at), recordedMS,
     };
@@ -218,9 +239,9 @@ export function collaborationTrace(graph: RunTrace) {
     const waiting = link.kind === "question" || link.kind === "retry";
     const shown = link.kind === "question" ? source : target ?? source;
     steps.push({
-      id: link.kind + "-" + link.source_id, kind: waiting ? "wait" : "handoff", name: links[link.kind],
-      detail: shown.label, ordinal: shown.ordinal,
-      source: target ? source.label + " → " + target.label : source.label,
+      id: link.kind + "-" + link.source_id, kind: waiting ? "wait" : "handoff", icon: waiting ? "wait" : "handoff",
+      name: links[link.kind] + " · " + shown.label,
+      ordinal: shown.ordinal,
       state: link.kind === "delegation" && !target && link.state === "active" ? "未见认领" : status.get(link.state) ?? "状态未知",
       targets: target ? [source, target] : [source],
       start: timestamp(link.created_at), end: timestamp(link.finished_at),

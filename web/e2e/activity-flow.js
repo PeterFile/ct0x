@@ -32,8 +32,10 @@ async (page, checkAvatarFrames) => {
     if (text.includes("private-") || text.includes("表头一致") || text.includes("排查失败原因")) {
       throw new Error("追踪显示了内部标识或废弃回复");
     }
-    if (await dialog.getByRole("button", { name: "用量构成" }).count()) {
-      throw new Error("追踪不应显示用量构成按钮");
+    for (const removed of ["用量构成", "阶段概览", "主要步骤", "全部记录", "最慢步骤", "定位错误", "首条记录前", "执行工作"]) {
+      if (await dialog.getByText(removed, { exact: true }).count()) {
+        throw new Error("追踪不应显示已移除的控件：" + removed);
+      }
     }
     const values = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
       Object.fromEntries(items.map(el => [el.querySelector("dt").textContent, el.querySelector("dd").textContent])));
@@ -42,10 +44,11 @@ async (page, checkAvatarFrames) => {
         values["工具调用"] !== String(receipt.tools.length) || values["失败"] !== "1" || values["费用"] !== "估算 $" + receipt.accounting.cost.amount) {
       throw new Error("追踪统计与原始回执不一致");
     }
+    const rows = dialog.getByRole("list", { name: "实际步骤" });
     const sample = receipt.tools[0];
     const seconds = (Date.parse(sample.finished_at) - Date.parse(sample.started_at)) / 1000;
     const duration = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 }).format(seconds < 1 ? seconds * 1000 : seconds);
-    if (!(await button(/^读取样例/).innerText()).includes(duration + (seconds < 1 ? " 毫秒" : " 秒"))) {
+    if (!(await rows.getByRole("listitem").filter({ hasText: /^读取样例/ }).innerText()).includes(duration + (seconds < 1 ? " 毫秒" : " 秒"))) {
       throw new Error("实际耗时包含了等待时间");
     }
     async function checkWidth() {
@@ -64,15 +67,12 @@ async (page, checkAvatarFrames) => {
     const search = dialog.getByRole("searchbox", { name: "搜索步骤" });
     if (!await search.evaluate(el => el === document.activeElement)) throw new Error("未聚焦步骤搜索");
     await search.fill("旧版表头");
-    const rows = dialog.getByRole("list", { name: "实际步骤" });
     if (await rows.getByRole("listitem").count() !== 1) throw new Error("没有按文件名过滤步骤");
-    await button("最慢步骤").click();
-    if (!(await page.locator(":focus").innerText()).includes("最慢")) throw new Error("没有定位到最慢步骤");
-    await button("定位错误").click();
-    const failed = button(/运行测试/);
-    if (!await failed.evaluate(el => el === document.activeElement) ||
-        !(await failed.innerText()).includes("耗时未知") || !await dialog.getByText("结束时间").isVisible()) {
-      throw new Error("未按真实失败记录定位，或错误推测了工具耗时");
+    await button("清空步骤搜索").click();
+    if (!await rows.locator(".trace-slowest").count()) throw new Error("没有标出最慢步骤");
+    const failed = rows.locator('li[data-failed="true"]').filter({ hasText: /运行测试/ });
+    if (!(await failed.innerText()).includes("耗时未知") || !await failed.locator(".trace-track i svg").count()) {
+      throw new Error("未按真实失败记录展示，或错误推测了工具耗时");
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await dialog.getByRole("combobox", { name: "回放速度" }).selectOption("2");
@@ -351,7 +351,7 @@ async (page, checkAvatarFrames) => {
   await completed.press("Enter");
   const detail = page.getByRole("dialog", { name: "追踪" });
   await detail.getByText("导出开发", { exact: true }).waitFor();
-  await detail.getByRole("button", { name: /读取列名.*列名.csv/ }).waitFor();
+  await detail.getByRole("listitem").filter({ hasText: /读取列名.*列名\.csv/ }).waitFor();
   if ((await detail.innerText()).match(/检查列名|比较样本|读取样例|private-/)) throw new Error("追踪显示了其它轮次或内部数据");
   await page.screenshot({ path: "desktop/17-reply-trace.png" });
   await page.keyboard.press("Escape");
@@ -359,8 +359,8 @@ async (page, checkAvatarFrames) => {
   if (!await completed.evaluate(el => el === document.activeElement)) throw new Error("关闭追踪后焦点未返回回复");
   await page.setViewportSize({ width: 390, height: 844 });
   await failed.getByRole("button", { name: /查看追踪/ }).click();
-  await detail.getByRole("button", { name: /检查列名.*失败/ }).waitFor();
-  await detail.getByRole("button", { name: /比较样本.*待核对/ }).waitFor();
+  await detail.getByRole("listitem").filter({ hasText: /检查列名.*失败/ }).waitFor();
+  await detail.getByRole("listitem").filter({ hasText: /比较样本.*待核对/ }).waitFor();
   await page.screenshot({ path: "mobile/17-reply-trace.png" });
   await detail.getByRole("button", { name: "关闭追踪" }).click();
   await detail.waitFor({ state: "detached" });

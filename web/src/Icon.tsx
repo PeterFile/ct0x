@@ -6,6 +6,7 @@ import {
   AtSign,
   BarChart3,
   BookOpen,
+  Brain,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -37,6 +38,7 @@ import {
   Play,
   Plus,
   Reply,
+  RotateCcw,
   Search,
   SendHorizontal,
   Server,
@@ -102,6 +104,8 @@ const icons = {
   paperclip: Paperclip,
   file: FileText,
   keyboard: Keyboard,
+  brain: Brain,
+  restart: RotateCcw,
 } satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof icons;

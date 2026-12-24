@@ -46,11 +46,17 @@ async function open(read: () => Promise<RunTrace>, detail: object = receipt) {
   return { section, refresh: (revision: number) => rerender(view(revision)), request };
 }
 
-it.each([true, false])("成员直达只有模型点的运行，按所选轮次核实可用时刻 %s", async valid => {
+it.each([true, false])("成员直达运行按步骤可用时刻决定是否直开追踪 %s", async valid => {
   const request = vi.fn(async (path: string) => {
-    if (path === root + "/turn/trace") return { ...graph, runs: [{ ...sample,
-      usage_calls: sample.usage_calls!.map(call => valid ? call : { ...call, time: "invalid" }) }] };
-    if (path === root + "/turn") return { ...item, receipt: { ...receipt, phases: [], tools: [] } };
+    if (path === root + "/turn/trace") return graph;
+    if (path === root + "/turn") return {
+      ...item,
+      receipt: {
+        ...receipt,
+        phases: [{ sequence: 1, phase: "thinking", started_at: valid ? at(1) : "invalid", finished_at: valid ? at(4) : "invalid" }],
+        tools: [],
+      },
+    };
     return { items: [item] };
   });
   await act(async () => render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
@@ -60,6 +66,8 @@ it.each([true, false])("成员直达只有模型点的运行，按所选轮次�
     await act(() => vi.dynamicImportSettled());
     const dialog = await screen.findByRole("dialog", { name: "追踪" });
     expect(within(dialog).getByText("模型调用").nextElementSibling).toHaveTextContent("2");
+    expect(within(dialog).getByText("思考")).toBeVisible();
+    expect(within(dialog).queryByText(/模型调用 1/)).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭追踪" }));
   } else {
     expect(await screen.findByRole("button", { name: "查看追踪" })).toBeVisible();
@@ -86,9 +94,9 @@ it("只有一轮且详情没有成员名时，仍显示清单与追踪中一致�
   expect(dialog.queryByText("成员不可见")).toBeNull();
 });
 
-it("只在核对当前轮后显示模型点，零费用与未知分列，搜索和回放不重读", async () => {
+it("只在核对当前轮后展示用量汇总，不生成模型调用点行，搜索和回放不重读", async () => {
   const other = { ...sample, id: "other", member_id: "peer", stats: { ...stats, usage: { ...stats.usage, input: 777 } } };
-  const { request, section } = await open(async () => ({ ...graph, runs: [other, sample] }), { ...receipt, accepted_at: at(3), phases: [] });
+  const { request, section } = await open(async () => ({ ...graph, runs: [other, sample] }), { ...receipt, accepted_at: at(3) });
   fireEvent.click(await section.findByRole("button", { name: "查看追踪" }));
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
   const trace = within(dialog);
@@ -97,41 +105,16 @@ it("只在核对当前轮后显示模型点，零费用与未知分列，搜索�
   expect(trace.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0.00");
   expect(trace.getByText("未知 1 条")).toBeVisible();
   expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("2");
-  expect(trace.getByRole("button", { name: /模型调用.*provider\/atlas、未知模型.*2 次/ })).toBeVisible();
-  expect(trace.getByRole("button", { name: "最慢步骤" })).toBeDisabled();
-  const lead = trace.getByRole("button", { name: /首条记录前/ });
-  expect(lead).toHaveTextContent("2 秒");
-  fireEvent.click(lead);
-  expect(trace.queryByText("接收至首条记录")).toBeNull();
-  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "ATLAS" } });
+  expect(trace.queryByText(/模型调用 1/)).toBeNull();
+  expect(trace.queryByText(/provider\/atlas/)).toBeNull();
+  expect(trace.queryByText("首条记录前")).toBeNull();
+  expect(trace.queryByText("最慢步骤")).toBeNull();
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
-  fireEvent.click(trace.getByRole("button", { name: /atlas/ }));
-  const info = within(trace.getByLabelText("步骤详情"));
-  expect(info.getByText("记录时间")).toBeVisible();
-  expect(info.queryByText("开始时间")).toBeNull();
-  expect(info.getByText("缓存写入").nextElementSibling).toHaveTextContent("1");
-  expect(info.getByText("实报 $0.00")).toBeVisible();
+  expect(trace.getByRole("listitem")).toHaveTextContent(/思考.*3 秒.*最慢/);
+  fireEvent.change(trace.getByRole("searchbox"), { target: { value: "思考" } });
+  expect(trace.getAllByRole("listitem")).toHaveLength(1);
   fireEvent.change(trace.getByRole("slider"), { target: { value: "2000" } });
   expect(request.mock.calls.filter(([url]) => url.endsWith("/trace"))).toHaveLength(1);
-});
-
-it("单点缺少时刻仍保留可核实的用量，未拆分的缓存写入与零分开", async () => {
-  const usage_calls = [{ ...sample.usage_calls![0], time: "", input: 11, output: 0, cache_read: -1, cache_write: 0, cache_write_unknown: true }];
-  const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, usage_calls }] }));
-  const trigger = await section.findByRole("button", { name: "查看追踪" });
-  await act(async () => { fireEvent.click(trigger); });
-  await act(() => vi.dynamicImportSettled());
-  const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
-  fireEvent.click(trace.getByRole("button", { name: /模型调用 1.*atlas/ }));
-  const detail = trace.getByLabelText("步骤详情");
-  expect(detail).toHaveAccessibleDescription(/模型调用 1.*provider\/atlas/);
-  expect(detail).not.toHaveTextContent(/开始时间|结束时间|记录时间/);
-  const point = within(detail);
-  expect(point.getByText("输入").nextElementSibling).toHaveTextContent("11");
-  expect(point.getByText("输出").nextElementSibling).toHaveTextContent(/^0$/);
-  expect(point.getByText("缓存读取").nextElementSibling).toHaveTextContent("未知");
-  expect(point.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知（已计入输入）");
-  expect(point.getByText("费用").nextElementSibling).toHaveTextContent("实报 $0.00");
 });
 
 it("费用合计不显示浮点尾数，极小的订阅等价费用与零可区分", async () => {
@@ -144,7 +127,7 @@ it("费用合计不显示浮点尾数，极小的订阅等价费用与零可区�
   expect(trace.getByText("订阅等价 < $0.00000001")).toBeVisible();
 });
 
-it("追踪展示整轮差额的来源，保留总额与未计价的模型点", async () => {
+it("追踪展示整轮差额的来源，保留总额且不渲染模型调用点", async () => {
   const turn_costs = { applied: 1, actual_usd: 0.375, estimated_usd: 0, subscription_usd: 0, partial: 0, conflicts: 0 };
   const usage = { ...stats.usage, actual_usd: 0.375, turn_costs };
   const { section } = await open(async () => ({ ...graph, runs: [{ ...sample, stats: { ...stats, usage } }] }));
@@ -152,9 +135,7 @@ it("追踪展示整轮差额的来源，保留总额与未计价的模型点", a
   const trace = within(await screen.findByRole("dialog"));
   expect(trace.getByText("实报 $0.375")).toBeVisible();
   expect(trace.getByText("已计入 1 轮差额（实际 $0.375），未拆分到单次调用。")).toBeVisible();
-  fireEvent.click(trace.getByRole("button", { name: /模型调用.*2 次/ }));
-  fireEvent.click(trace.getByRole("button", { name: /模型调用 2.*未知模型/ }));
-  expect(within(trace.getByLabelText("步骤详情")).getByText("费用").nextElementSibling).toHaveTextContent("未知");
+  expect(trace.queryByText(/模型调用 1|模型调用 2/)).toBeNull();
 });
 
 it("整轮用量不生成调用点或推断模型调用，读写未知时保留真实输入", async () => {
@@ -173,8 +154,7 @@ it("整轮用量不生成调用点或推断模型调用，读写未知时保留�
   expect(metrics.getByText("缓存读取").nextElementSibling).toHaveTextContent("20");
   expect(metrics.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.0007");
   expect(trace.getAllByRole("listitem")).toHaveLength(1);
-  fireEvent.click(trace.getByRole("button", { name: "最慢步骤" }));
-  expect(trace.getByRole("button", { name: /模型思考/ })).toHaveFocus();
+  expect(trace.getByRole("listitem")).toHaveTextContent(/思考.*3 秒.*最慢/);
 });
 
 it("截断时仍使用本轮全部统计，未执行的工具不纳入实际调用", async () => {
@@ -226,7 +206,9 @@ it("撤权刷新时立即隐去旧记录，并忽略上轮迟到的成功响应"
   const read = vi.fn().mockResolvedValueOnce(graph).mockReturnValueOnce(pending).mockRejectedValueOnce({ status: 404 });
   const { section, refresh } = await open(read);
   fireEvent.click(section.getByRole("button", { name: "查看追踪" }));
-  expect(await screen.findByRole("dialog")).toHaveTextContent("provider/atlas");
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog).toHaveTextContent("实报 $0.00");
+  expect(dialog).toHaveTextContent("思考");
   refresh(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
@@ -234,7 +216,6 @@ it("撤权刷新时立即隐去旧记录，并忽略上轮迟到的成功响应"
   expect(await section.findByRole("alert")).toHaveTextContent("不可用");
   await act(async () => finish(graph));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByText(/atlas/)).toBeNull();
 });
 
 it("本轮概览单行直接展示核心指标与零失败，搜索不改统计", async () => {

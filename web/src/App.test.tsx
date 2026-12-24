@@ -352,7 +352,7 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   await screen.findByRole("region", { name: "运行详情" });
   await act(() => vi.dynamicImportSettled());
   const trace = within(await screen.findByRole("dialog", { name: "追踪" }));
-  expect(trace.getByRole("button", { name: /本轮.csv/ })).toBeVisible();
+  expect(trace.getByText(/本轮\.csv/)).toBeVisible();
   expect(trace.queryByText(/未计时.csv/)).toBeNull();
   expect(calls).toContain(base + "/me/agent-runs/job");
   expect(calls.filter(path => path.endsWith("/trace"))).toEqual([base + "/me/agent-runs/job/trace"]);

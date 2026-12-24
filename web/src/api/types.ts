@@ -659,6 +659,7 @@ export interface Usage {
 export interface ObservedPhase {
   phase: NonNullable<import("./liveActivity").LiveRunActivity["phase"]>;
   sequence: number;
+  summary?: string;
   started_at: Timestamp;
   finished_at?: Timestamp;
 }
