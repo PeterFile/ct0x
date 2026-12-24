@@ -1,8 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { Icon, type IconName } from "../../Icon";
-import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
-import { PeoplePicker, type Choice, type Person } from "./PeoplePicker";
 import type { TaskDrafts } from "./task-draft";
 import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
@@ -60,7 +57,7 @@ export function failure(error: unknown): ApiError {
   return typeof error === "object" && error !== null ? error as ApiError : {};
 }
 
-export function errorText(error: unknown) {
+function errorText(error: unknown) {
   const { status, problem } = failure(error);
   if (status === 412) return problem?.message || "进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。";
   if (status === 428) return problem?.message || "请核对原生执行变更后再次确认。";
@@ -80,7 +77,7 @@ export function channelPath(scope: Scope) {
 export function query(path: string, values: Record<string, string | undefined>) {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(values)) if (value) params.set(name, value);
-  return params.size ? `${path}?${params}` : path;
+  return params.size ? `${path}${path.includes("?") ? "&" : "?"}${params}` : path;
 }
 
 export function scopedQuery(path: string, scope?: Scope) {
@@ -218,37 +215,6 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
 
 export type Write = ReturnType<typeof useWrite>;
 
-export function Data({ data, error, children, label, retry, loading }: {
-  data: unknown; error?: string; children: ReactNode; label?: string; retry?: () => void; loading?: boolean;
-}) {
-  return <>
-    {error && <div role="alert" className="button-row">
-      <span>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>
-      {retry && <button type="button" className="button-link" onClick={retry} disabled={loading}>
-        {loading ? "正在读取…" : `重新读取${label ?? ""}`}
-      </button>}
-    </div>}
-    {data !== undefined ? children : !error && <p role="status">正在读取{label}…</p>}
-  </>;
-}
-
-export function Submit({ label, busy, tone, primary, className }: {
-  label: string; busy: boolean; tone?: "danger" | "danger-solid"; primary?: boolean; className?: string;
-}) {
-  const classes = [tone, primary && "primary", className].filter(Boolean).join(" ") || undefined;
-  return <button type="submit" className={classes} disabled={busy}>{label}</button>;
-}
-
-export function Form({ onSubmit, children, readOnly }: { onSubmit: (data: FormData) => unknown; children: ReactNode; readOnly?: boolean }) {
-  function handle(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (readOnly) return;
-    void onSubmit(new FormData(event.currentTarget));
-  }
-  return <form onSubmit={handle}>{readOnly === undefined ? children :
-    <fieldset className="ops-fields" disabled={readOnly}>{children}</fieldset>}</form>;
-}
-
 export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
   const project = context.projectName || "当前项目";
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
@@ -273,197 +239,6 @@ export function ResourceScope({ context, crossChannel }: { context: PanelContext
   </p>;
 }
 
-export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
-export const optional = (data: FormData, name: string) => value(data, name) || undefined;
-
-export function Search({ scope, label, action, keyword, onSearch, showScope = true }: {
-  scope: string; label: string; action: string; keyword: string; onSearch: (keyword: string) => void; showScope?: boolean;
-}) {
-  const field = useRef<HTMLInputElement>(null);
-  const composing = useRef(false);
-  const [draft, setDraft] = useState(keyword);
-  useEffect(() => setDraft(keyword), [keyword]);
-
-  function submit(next: string) {
-    setDraft(next);
-    onSearch(next);
-    field.current?.focus({ preventScroll: true });
-  }
-
-  return <form className="ops-search" role="search" aria-label={scope} onSubmit={event => {
-    event.preventDefault();
-    if (!composing.current) submit(draft.trim());
-  }}>
-    {showScope && <span>{scope}</span>}
-    <div>
-      <input type="search" ref={field} aria-label={label} placeholder={label} name="q" value={draft}
-        onChange={event => setDraft(event.currentTarget.value)}
-        onCompositionStart={() => { composing.current = true; }}
-        onCompositionEnd={() => { composing.current = false; }}
-        onKeyDown={event => {
-          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.key === "Escape" && (draft || keyword)) {
-            event.preventDefault();
-            event.stopPropagation();
-            submit("");
-          }
-        }} />
-      {(draft || keyword) && <button type="button" className="icon-button" aria-label={`清除${scope}搜索`}
-        onClick={() => submit("")}><Icon name="close" size={14} /></button>}
-      <button type="submit" className="icon-button" aria-label={action}><Icon name="search" size={16} /></button>
-    </div>
-  </form>;
-}
-
-export function Field({ label, name, initial, required, multiline, disabled }: {
-  label: string; name: string; initial?: string; required?: boolean; multiline?: boolean; disabled?: boolean;
-}) {
-  return <label>{label}{multiline ?
-    <textarea name={name} defaultValue={initial} required={required} disabled={disabled} /> :
-    <input name={name} defaultValue={initial} required={required} disabled={disabled} />
-  }</label>;
-}
-
-export function Select(props: {
-  label: string; name: string; options: readonly Choice[]; people?: readonly Person[]; initial?: string; placeholder?: string; required?: boolean;
-  emptyLabel?: string;
-  selected?: string; onChange?: (value: string) => void;
-}) {
-  if (props.people) return <PeoplePicker {...props} people={props.people} />;
-  const { label, name, options, initial, placeholder, required, selected, onChange } = props;
-  return <label>{label}<select name={name} required={required} value={selected}
-    defaultValue={selected === undefined ? initial ?? (placeholder ? "" : undefined) : undefined}
-    onChange={onChange && (event => onChange(event.currentTarget.value))}>
-    {placeholder && <option value="">{placeholder}</option>}
-    {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-  </select></label>;
-}
-
 export function memberOptions(members: Member[]) {
   return members.filter(member => member.status === "active").map(member => [member.id, member.name || member.id] as const);
-}
-
-export function Check({ name, label, initial, required }: {
-  name: string; label: string; initial?: boolean; required?: boolean;
-}) {
-  return <label className="ops-check"><input type="checkbox" name={name} defaultChecked={initial} required={required} />{label}</label>;
-}
-
-type FactRows = ReadonlyArray<readonly [string, ReactNode]>;
-
-function factList(rows: FactRows, technical = false) {
-  const visible = rows.filter(([, item]) => item != null && typeof item !== "boolean" &&
-    (typeof item !== "string" || item.trim().length > 0) && (!Array.isArray(item) || item.length > 0));
-  if (!visible.length) return null;
-  return <dl className="ops-facts">{visible.map(([label, item]) =>
-    <div key={label}><dt>{label}</dt><dd>
-      {technical && (typeof item === "string" || typeof item === "number") ? <code>{item}</code> : item}
-    </dd></div>)}</dl>;
-}
-
-export function Facts({ rows }: { rows: FactRows }) {
-  return factList(rows);
-}
-
-export const badgeTone = statusTone;
-
-export function timestamp(iso?: string | null, empty = "未检测"): ReactNode | undefined {
-  if (!iso) return undefined;
-  const parsed = Date.parse(iso);
-  if (Number.isFinite(parsed) && new Date(parsed).getUTCFullYear() <= 1) {
-    return <span className="muted">{empty}</span>;
-  }
-  return <time dateTime={iso}>{formatDateTime(iso, empty)}</time>;
-}
-
-export function TechnicalFacts({ rows, label = "查看技术标识", description }: { rows: FactRows; label?: string; description?: string }) {
-  const list = factList(rows, true);
-  return list && <details className="technical-facts"><summary aria-description={description}>{label}</summary>
-    {list}
-  </details>;
-}
-
-export function RecordTime({ at }: { at: string }) {
-  const date = new Date(at);
-  if (!at || !(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
-  const stamp = formatDateTime(at) + " · " + at;
-  return <button type="button" className="button-link" aria-label={`记录于 ${stamp}`} data-tip={stamp} data-tip-on-click>
-    <time dateTime={at}>{formatShortDateTime(at)}</time>
-  </button>;
-}
-
-export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, createDisabled, selected, onSelect, list, children }: {
-  showCreateLabel?: boolean;
-  createDisabled?: boolean;
-  createStatus?: string;
-  listLabel: string; toolbar?: ReactNode; detailLabel: string; createLabel?: string; selected?: string | null;
-  onSelect: (value?: string | null) => void; list: ReactNode; children: ReactNode;
-}) {
-  const listRef = useRef<HTMLElement>(null);
-  const detailRef = useRef<HTMLElement>(null);
-  const previous = useRef(selected);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const create = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    if (previous.current === selected) return;
-    const fromDraft = previous.current === null;
-    previous.current = selected;
-    const fallback = (fromDraft && !create.current?.disabled && create.current) ||
-      listRef.current?.querySelector<HTMLInputElement>('input[type="search"]:enabled') || listRef.current;
-    const target = selected !== undefined ? detailRef.current : trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : fallback;
-    target?.focus({ preventScroll: true });
-    target?.scrollIntoView?.({ block: selected !== undefined ? "start" : "nearest" });
-  }, [selected]);
-  return <div className="ops-split" data-selected={selected !== undefined}>
-    <section className="ops-index" aria-label={listLabel} tabIndex={-1} ref={listRef}
-      onClickCapture={event => {
-        const button = (event.target as Element).closest("button");
-        if (!button?.closest(".ops-index > .button-row")) trigger.current = button;
-      }}>
-      {(toolbar !== false || createLabel) && <div className="page-heading">
-        {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
-          <Icon name="plus" size={16} />
-        </button> : <button ref={create} type="button" className="primary" disabled={createDisabled} onClick={() => onSelect(null)}>
-          <Icon name="plus" size={16} /> {createLabel}
-        </button>)}
-      </div>}
-      {list}
-    </section>
-    {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>
-      <button type="button" className="ops-return" onClick={() => onSelect(undefined)}>
-        <Icon name="back" size={16} /> 返回{listLabel}
-      </button>
-      <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
-        <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
-      </button>
-      {selected === null && <h3>{createLabel}{createStatus && <small> · {createStatus}</small>}</h3>}
-      {children}
-    </section>}
-  </div>;
-}
-
-export function PickList<T extends { id: string }>({ items, selected, menuOpenId, itemLabel, onPick, onContextMenu, onKeyDown, render, empty, icon }: {
-  items: T[];
-  selected?: string | null;
-  menuOpenId?: string | null;
-  itemLabel?: (item: T) => string;
-  onPick: (item: T) => void;
-  onContextMenu?: (item: T, event: MouseEvent<HTMLButtonElement>) => void;
-  onKeyDown?: (item: T, event: KeyboardEvent<HTMLButtonElement>) => void;
-  render: (item: T) => ReactNode;
-  empty: string;
-  icon?: IconName;
-}) {
-  return items.length ? <ul className="ops-pick">
-    {items.map(item => <li key={item.id}><button type="button" aria-pressed={selected === item.id}
-      aria-label={itemLabel?.(item)} data-menu-open={menuOpenId === item.id || undefined}
-      onClick={() => onPick(item)}
-      onContextMenu={onContextMenu && (event => onContextMenu(item, event))}
-      onKeyDown={onKeyDown && (event => onKeyDown(item, event))}>
-      {icon && <Icon name={icon} />}
-      <span>{render(item)}</span>
-      <Icon name="back" size={16} />
-    </button></li>)}
-  </ul> : <p className="ops-empty">{icon && <Icon name={icon} size={30} />}{empty}</p>;
 }

@@ -2,10 +2,11 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "../../Icon";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, RunActivity } from "../../api/types";
-import { formatDateTime } from "../../ui/format";
+import { formatDateTime, statusTone } from "../../ui/format";
+import { Facts } from "../../ui/RecordDisplay";
 import { toolAction } from "../toolAction";
 import { RecordText } from "./CollaborationRecord";
-import { badgeTone, Facts, id, query, useRead, type PanelContext } from "./shared";
+import { id, query, useRead, type PanelContext } from "./shared";
 import { runStates } from "./tasks";
 import "./run-timeline.css";
 
@@ -132,7 +133,7 @@ function EventRow({ entry, showDay }: { entry: ReturnType<typeof timed>; showDay
         data-tip={entry.at} data-tip-on-click>
         <time dateTime={entry.at}>{showDay ? stamp.full : stamp.time}</time>
       </button> : <span className="run-time">未记录时间</span>}
-      {entry.state && <span className="run-result" data-state={entry.stateKey} data-tone={badgeTone(entry.stateKey)}>{entry.state}</span>}
+      {entry.state && <span className="run-result" data-state={entry.stateKey} data-tone={statusTone(entry.stateKey)}>{entry.state}</span>}
       {entry.evidence ? <button type="button" className="run-evidence" aria-expanded={open} aria-controls={evidence}
         onClick={() => setOpen(previous => !previous)}>
         {entry.title}<Icon name="down" size={14} />

@@ -1,5 +1,7 @@
+import { createElement, Fragment } from "react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatShortDateTime, formatShortTime, statusTone } from "./format";
+import { formatDateTime, formatShortDateTime, formatShortTime, statusTone, timestamp } from "./format";
 
 describe("format", () => {
   it("formats valid ISO timestamps and handles missing or invalid values", () => {
@@ -13,6 +15,15 @@ describe("format", () => {
     expect(formatDateTime(undefined)).toBe("未知");
     expect(formatDateTime("", "—")).toBe("—");
     expect(formatDateTime("not-a-date")).toBe("not-a-date");
+  });
+
+  it("filters Go zero-time in timestamp helper", () => {
+    expect(timestamp(undefined)).toBeUndefined();
+    expect(timestamp("")).toBeUndefined();
+    const { rerender } = render(createElement(Fragment, null, timestamp("0001-01-01T00:00:00Z")));
+    expect(screen.getByText("未检测")).toHaveClass("muted");
+    rerender(createElement(Fragment, null, timestamp("2026-12-17T03:32:19Z")));
+    expect(screen.getByText(formatDateTime("2026-12-17T03:32:19Z")).tagName).toBe("TIME");
   });
 
   it("maps operational states to semantic tones", () => {

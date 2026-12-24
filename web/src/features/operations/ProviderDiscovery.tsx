@@ -1,7 +1,7 @@
 import type { DiscoveredAgent, ProviderInstallations } from "../../api/types";
 import { Icon } from "../../Icon";
 import { ProviderIcon } from "./ProviderIcon";
-import { Facts } from "./shared";
+import { Facts } from "../../ui/RecordDisplay";
 import "./provider-discovery.css";
 
 export function ProviderWebsite({ href }: { href: string }) {
