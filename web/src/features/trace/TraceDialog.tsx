@@ -1,4 +1,4 @@
-import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -8,7 +8,7 @@ import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
-import { collaborationTrace, duration, runTrace, type TraceStepIcon } from "./trace";
+import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
@@ -30,6 +30,34 @@ const stepIcons: Record<TraceStepIcon, IconName> = {
 };
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 const replaySpeeds = [1, 2, 5, 10];
+
+const matrixCells: { x: number; y: number; group: string }[] = [];
+for (let r = 0; r < 5; r++) {
+  for (let c = 0; c < 5; c++) {
+    let group = "trace-mx-dim";
+    if (r === 2 && c === 2) group = "trace-mx-core";
+    else if ((r === 0 || r === 4) && (c === 0 || c === 4)) group = "trace-mx-corner";
+    else if ((r === 1 || r === 3) && (c === 1 || c === 3)) group = "trace-mx-diag";
+    else if ((r === 2 && (c === 1 || c === 3)) || (c === 2 && (r === 1 || r === 3))) group = "trace-mx-inner";
+    else if ((r === 2 && (c === 0 || c === 4)) || (c === 2 && (r === 0 || r === 4))) group = "trace-mx-outer";
+    matrixCells.push({ x: 1 + c * 3, y: 1 + r * 3, group });
+  }
+}
+
+function TraceMatrix({ className }: { className?: string }) {
+  const gradId = useId();
+  return <svg className={className ? `trace-matrix ${className}` : "trace-matrix"} width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+    <defs>
+      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" className="trace-mx-stop-1" />
+        <stop offset="50%" className="trace-mx-stop-2" />
+        <stop offset="100%" className="trace-mx-stop-3" />
+      </linearGradient>
+    </defs>
+    {matrixCells.map((cell, index) => <rect key={index} x={cell.x} y={cell.y} width="2" height="2" rx="0.6"
+      className={cell.group} fill={cell.group === "trace-mx-dim" ? undefined : `url(#${gradId})`} />)}
+  </svg>;
+}
 
 type ProjectedRow = {
   row: Row;
@@ -99,6 +127,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
   const [query, setQuery] = useState("");
   const [opened, setOpened] = useState<string>();
   const [chosen, setChosen] = useState(initialRunID);
+  const [replaying, setReplaying] = useState(false);
   const selector = useRef<HTMLSelectElement>(null);
   const relations = useRead<RunTrace>(context, context === standalone && !supplied && run.channel_id ?
     "/api/v1/me/agent-runs/" + id(run.id) + "/trace" : undefined, true);
@@ -119,9 +148,31 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     if (current && (!current.channel_id || entry)) return runTrace(current, entry);
   }, [full, overview, current, entry]);
 
+  const statusPill = useMemo(() => {
+    if (!trace) return undefined;
+    if (replaying) return { tone: "running" as const, label: "回放中", animated: true };
+    const state = current?.state;
+    if (state === "running" || state === "starting" || state === "cancel_requested" ||
+      (full && graph?.runs.some(item => item.state === "running" || item.state === "starting"))) {
+      return { tone: "running" as const, label: "进行中", animated: true };
+    }
+    if (state === "failed" || state === "failed_reconciled" ||
+      (full && graph?.runs.some(item => item.state === "failed" || item.state === "failed_reconciled"))) {
+      return { tone: "failed" as const, label: "已失败", animated: false };
+    }
+    if (state === "aborted" || state === "aborted_after_crash") {
+      return { tone: "neutral" as const, label: "已终止", animated: false };
+    }
+    if (state === "truncated") return { tone: "neutral" as const, label: "输出截断", animated: false };
+    if (state === "unknown") return { tone: "neutral" as const, label: "结果未知", animated: false };
+    if (state === "not_started") return { tone: "neutral" as const, label: "未启动", animated: false };
+    return { tone: "done" as const, label: "已完成", animated: false };
+  }, [trace, replaying, current?.state, full, graph?.runs]);
+
   function inspect(id: string) {
     setQuery("");
     setOpened(undefined);
+    setReplaying(false);
     setChosen(id);
     selector.current?.focus();
   }
@@ -159,7 +210,14 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     }}>
     <div className="trace-layout">
       <header className="trace-header">
-        <h2 id={title}>追踪</h2>
+        <span className="trace-title-group">
+          <span className="trace-title-icon" aria-hidden="true"><Icon name="runs" size={15} /></span>
+          <h2 id={title}>追踪</h2>
+          {statusPill && <span className="trace-status-pill" data-tone={statusPill.tone}>
+            {statusPill.animated ? <TraceMatrix /> : <i className="trace-status-dot" aria-hidden="true" />}
+            {statusPill.label}
+          </span>}
+        </span>
         {overview && <div className="trace-switch">
           {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
           {current && <Avatar id={current.member_id} size={22} />}
@@ -183,7 +241,7 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
-        opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} /> :
+        opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
         !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
@@ -201,9 +259,10 @@ type BoardProps = {
   opened?: string;
   setOpened: (id?: string) => void;
   inspect: (id: string) => void;
+  onReplayState: (replaying: boolean) => void;
 };
 
-function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, inspect }: BoardProps) {
+function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, inspect, onReplayState }: BoardProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [replay, setReplay] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -218,8 +277,18 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const replayRef = useRef<number | null>(activeReplay);
   const replayTickRef = useRef<number>(0);
   replayRef.current = activeReplay;
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const axisRow = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLOListElement>(null);
   const axisTrack = useRef<HTMLDivElement>(null);
+  const followLatest = useRef(true);
+  const lastProgramScroll = useRef(0);
+  const prevReplaying = useRef(false);
+
+  useEffect(() => {
+    onReplayState(replaying);
+    return () => onReplayState(false);
+  }, [onReplayState, replaying]);
 
   useEffect(() => {
     if (!playing || replaySpan <= 0) return;
@@ -264,6 +333,21 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const fullMatches = filter ? rows.filter(row => matchesFilter(row, filter)) : rows;
   const percent = (value: number) => span ? 100 * (value - from) / span : 0;
 
+  useLayoutEffect(() => {
+    const axis = axisRow.current;
+    const scroller = scrollArea.current;
+    if (!axis || !scroller) return;
+    const sync = () => {
+      const height = axis.offsetHeight || Math.round(axis.getBoundingClientRect().height);
+      if (height > 0) scroller.style.setProperty("--trace-axis-height", `${height}px`);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(sync);
+    observer.observe(axis);
+    return () => observer.disconnect();
+  }, [filter, clock, trace.observed]);
+
   const projected: ProjectedRow[] = useMemo(() => {
     if (!replaying) {
       return rows.map(row => ({
@@ -303,12 +387,8 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
 
   const replayMetrics = useMemo(() => {
     if (!replaying) return undefined;
-    return {
-      elapsed: Math.round(activeReplay),
-      tools: overview ? undefined : projected.filter(item => item.row.kind === "tool").length,
-      errors: projected.filter(item => item.failed).length,
-    };
-  }, [activeReplay, overview, projected, replaying]);
+    return projectReplayMetrics(trace, activeReplay, replaySpan, projected, overview);
+  }, [activeReplay, overview, projected, replaySpan, replaying, trace]);
 
   const showParent = !overview && !!run && rows.length > 0 && (!filter || fullMatches.length > 0);
   const parentExpanded = !collapsed || !!filter;
@@ -316,12 +396,47 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const ownerName = memberLabel || run?.member_name || "成员不可见";
   const cursor = Math.round(activeReplay ?? replaySpan);
   const reading = replaySpan ? duration(cursor) : "时间不足";
+  const latestKey = visibleRows.length ? `${visibleRows.length}:${visibleRows[visibleRows.length - 1].row.id}` : "0";
+  const atReplayStart = replaying && activeReplay === 0;
+
+  useLayoutEffect(() => {
+    const scroller = scrollArea.current;
+    const endedReplay = prevReplaying.current && !replaying;
+    prevReplaying.current = replaying;
+    if (!scroller || !showSteps || !followLatest.current) return;
+    if (atReplayStart) {
+      scroller.scrollTop = 0;
+      lastProgramScroll.current = 0;
+      return;
+    }
+    if (replaying || endedReplay) {
+      const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      scroller.scrollTop = target;
+      lastProgramScroll.current = target;
+    }
+  }, [replaying, latestKey, showSteps, atReplayStart]);
+
+  function handleScrollWheel(event: WheelEvent<HTMLDivElement>) {
+    if (replaying && event.deltaY < 0) followLatest.current = false;
+  }
+
+  function handleScroll() {
+    const scroller = scrollArea.current;
+    if (!scroller || !replaying) return;
+    const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+    if (remaining <= 24) {
+      followLatest.current = true;
+    } else if (scroller.scrollTop < lastProgramScroll.current - 2) {
+      followLatest.current = false;
+    }
+  }
 
   function togglePlay() {
     if (playing) {
       setPlaying(false);
       return;
     }
+    followLatest.current = true;
     replayTickRef.current = performance.now();
     if (!replaying) {
       replayRef.current = 0;
@@ -331,6 +446,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   }
 
   function restartReplay() {
+    followLatest.current = true;
     replayRef.current = 0;
     replayTickRef.current = performance.now();
     setReplay(0);
@@ -338,6 +454,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   }
 
   function stopReplay() {
+    followLatest.current = false;
     replayRef.current = null;
     setPlaying(false);
     setReplay(null);
@@ -345,6 +462,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
 
   function seekReplay(ms: number) {
     setPlaying(false);
+    followLatest.current = true;
     if (ms >= replaySpan) {
       replayRef.current = null;
       setReplay(null);
@@ -366,11 +484,13 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   }
 
   return <>
-    <div className="trace-scroll">
+    <div className="trace-pinned-top">
       <TraceUsage trace={trace} run={run} replay={replayMetrics} />
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
-      <div className="trace-axis">
+    </div>
+    <div ref={scrollArea} className="trace-scroll" onWheel={handleScrollWheel} onScroll={handleScroll}>
+      <div ref={axisRow} className="trace-axis">
         <span className="trace-axis-label">
           <Icon name="runs" size={14} />步骤
           {filter && rows.length ? <small>匹配 {fullMatches.length} / {rows.length}</small> : null}
@@ -381,21 +501,21 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         <span>时长</span>
       </div>
       <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
-        {showParent && run && <li className="trace-parent-item" role="presentation">
+        {showParent && run && <li className="trace-parent-item" role="presentation" data-running={replaying || undefined}>
           <button type="button" className="trace-row trace-parent-row" aria-expanded={parentExpanded}
             onClick={() => { if (!filter) setCollapsed(value => !value); }}>
             <span className="trace-name">
               <Icon name="down" size={14} className="trace-chevron" />
-              <Avatar id={run.member_id} size={20} />
+              <span className="trace-avatar-well"><Avatar id={run.member_id} size={20} /></span>
               <span className="trace-caption" title={ownerName}>{ownerName}</span>
             </span>
             <span className="trace-track" aria-hidden="true">
-              {span > 0 && <span className="trace-parent-rail" />}
+              {span > 0 && <span className="trace-parent-rail" data-running={replaying || undefined} />}
               {projected.map(item => item.left !== undefined && <i key={item.row.id} data-kind={item.row.kind}
                 data-failed={item.failed || undefined} data-running={item.running || undefined}
                 style={{ left: item.left + "%", width: (item.width ?? 0) + "%" }} />)}
             </span>
-            <span className="trace-time">{replaying ? duration(Math.round(activeReplay)) : trace.time}</span>
+            <span className="trace-time" data-running={replaying || undefined}>{replaying ? duration(Math.round(activeReplay)) : trace.time}</span>
           </button>
         </li>}
         {showSteps && visibleRows.map(item => {
@@ -412,14 +532,14 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           </>;
           const content = <>
             <span className="trace-name">
-              {step.memberID ? <Avatar id={step.memberID} size={20} /> :
+              {step.memberID ? <span className="trace-avatar-well"><Avatar id={step.memberID} size={20} /></span> :
                 <Icon name={stepIcons[step.icon]} size={16} />}
               {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
             </span>
             <span className="trace-track" aria-hidden="true">
               {bar(item)}
             </span>
-            <span className="trace-time">
+            <span className="trace-time" data-running={item.running || undefined}>
               {item.running ? duration(Math.round(item.elapsed ?? 0)) : rowTime(step)}
               {activeLongest === step && <small className="trace-slowest">最慢</small>}
             </span>
@@ -477,6 +597,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
         <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
         <span hidden={!errors.length} className="trace-failed">失败</span>
+        {replaying && <span className="trace-running-legend"><TraceMatrix />进行中</span>}
       </div>
     </footer>
   </>;

@@ -441,3 +441,97 @@ it("执行失败点只标一次失败，搜索仍指向该条执行回执且不�
   expect(trace.queryByRole("button", { name: /运行失败/ })).toBeNull();
   expect(trace.queryByLabelText("步骤详情")).toBeNull();
 });
+
+it("重放时同步跳动各项指标与状态徽章，结束后恢复终值", async () => {
+  const detail = await open({ receipt });
+  await showTrace(detail);
+  const dialog = await screen.findByRole("dialog", { name: "追踪" });
+  const trace = within(dialog);
+  const usage = within(trace.getByLabelText("本轮用量"));
+  const pill = () => dialog.querySelector(".trace-status-pill")!;
+
+  expect(pill()).toHaveTextContent("已完成");
+  expect(pill().querySelector(".trace-matrix")).toBeNull();
+
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    expect(pill()).toHaveTextContent("回放中");
+    expect(pill().querySelector(".trace-matrix")).not.toBeNull();
+    expect(usage.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.00");
+    expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("0");
+    expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("0");
+    expect(usage.getByText("模型调用").nextElementSibling).toHaveTextContent("0");
+    expect(dialog.querySelector(".trace-running-legend")).toHaveTextContent("进行中");
+
+    act(() => vi.advanceTimersByTime(4000));
+    expect(usage.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.002");
+    expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("629");
+    expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("33");
+    expect(usage.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
+
+    act(() => vi.advanceTimersByTime(6500));
+    expect(pill()).toHaveTextContent("已完成");
+    expect(pill().querySelector(".trace-matrix")).toBeNull();
+    expect(dialog.querySelector(".trace-running-legend")).toBeNull();
+    expect(usage.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.003");
+    expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("943");
+    expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("49");
+    expect(usage.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("重放长步骤列表时顶部区域固定在滚动容器外，底部自动跟随最新步骤并在上滚后让出控制权", async () => {
+  const longTools = Array.from({ length: 20 }, (_, index) => ({
+    index: index + 1,
+    kind: "read",
+    state: "succeeded",
+    summary: `文件-${index + 1}.ts`,
+    started_at: at(index),
+    finished_at: at(index + 1),
+  }));
+  const detail = await open({
+    receipt: { ...receipt, finished_at: at(20), phases: [], tools: longTools },
+  });
+  await showTrace(detail);
+  const dialog = await screen.findByRole("dialog", { name: "追踪" });
+  const trace = within(dialog);
+  const pinned = dialog.querySelector(".trace-pinned-top")!;
+  const scroller = dialog.querySelector<HTMLDivElement>(".trace-scroll")!;
+
+  expect(pinned.contains(trace.getByLabelText("本轮用量"))).toBe(true);
+  expect(scroller.contains(trace.getByLabelText("本轮用量"))).toBe(false);
+  expect(scroller.querySelector(".trace-axis")).not.toBeNull();
+  expect(scroller.querySelector(".trace-parent-item")).not.toBeNull();
+
+  Object.defineProperty(scroller, "clientHeight", { configurable: true, get: () => 200 });
+  Object.defineProperty(scroller, "scrollHeight", {
+    configurable: true,
+    get: () => 80 + scroller.querySelectorAll("li[data-child='true']").length * 40,
+  });
+
+  vi.useFakeTimers();
+  try {
+    scroller.scrollTop = 300;
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    expect(scroller.scrollTop).toBe(0);
+
+    act(() => vi.advanceTimersByTime(10500));
+    const expectedMid = scroller.scrollHeight - scroller.clientHeight;
+    expect(expectedMid).toBeGreaterThan(200);
+    expect(scroller.scrollTop).toBe(expectedMid);
+
+    fireEvent.wheel(scroller, { deltaY: -120 });
+    scroller.scrollTop = 40;
+    fireEvent.scroll(scroller);
+    act(() => vi.advanceTimersByTime(3000));
+    expect(scroller.scrollTop).toBe(40);
+
+    fireEvent.change(trace.getByRole("slider", { name: "回放位置" }), { target: { value: "16000" } });
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+  } finally {
+    vi.useRealTimers();
+  }
+});
