@@ -112,9 +112,13 @@ it("仅凭真实关联打开全程，耗时不叠加并行轮次，错误定位�
     tools: [{ index: 1, kind: "read", state: "failed", summary: "名单.csv", started_at: at(3), finished_at: at(5) }],
   } }));
   const trace = await openTrace();
-  expect(trace.getByText("全程耗时").nextElementSibling).toHaveTextContent("10 秒");
-  expect(trace.getByText("失败轮次").nextElementSibling).toHaveTextContent("1");
-  expect(trace.getByText("成员").nextElementSibling).toHaveTextContent("2");
+  expect(trace.queryByRole("button", { name: "用量构成" })).toBeNull();
+  const usage = within(trace.getByLabelText("协作全程用量"));
+  expect(usage.getByText("全程耗时").nextElementSibling).toHaveTextContent("10 秒");
+  expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("8");
+  expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("1");
+  expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("2");
   expect(trace.getByLabelText("切换追踪轮次")).toHaveDisplayValue("协作全程 · 已认领 3 轮");
   expect(trace.queryByText("已认领轮次")).toBeNull();
   expect(trace.getByRole("button", { name: /委派.*复核/ })).toHaveTextContent("3 秒");
@@ -292,12 +296,16 @@ it("全程与成员复用一份授权追踪，分别核对整轮、调用点、�
       aggregates: 2, subscription_costs: 1, subscription_usd: 0.006, unknown_costs: 2,
     } } }, () => ({ ...measured, receipt: { state: "succeeded", finished_at: at(5) } }));
   const trace = await openTrace();
-  expect(trace.getByText("Token").nextElementSibling).toHaveTextContent("87");
-  expect(trace.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
-  expect(trace.getByText("工具失败").nextElementSibling).toHaveTextContent("1");
-  expect(trace.getByText("失败轮次").nextElementSibling).toHaveTextContent("0");
-  expect(trace.getByText("未知 2 条")).toBeVisible();
-  expect(trace.getByText("订阅等价 $0.006")).toBeVisible();
+  const usage = within(trace.getByLabelText("协作全程用量"));
+  expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("87");
+  expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("24");
+  expect(usage.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
+  expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("2");
+  expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("1");
+  expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
+  expect(usage.getByText("成员").nextElementSibling).toHaveTextContent("2");
+  expect(usage.getByText("未知 2 条")).toBeVisible();
+  expect(usage.getByText("订阅等价 $0.006")).toBeVisible();
   expect(trace.queryByText(/provider\/atlas/)).toBeNull();
   fireEvent.click(trace.getByRole("button", { name: "定位错误" }));
   expect(trace.getByRole("button", { name: /复核.*有工具失败/ })).toHaveFocus();
@@ -325,4 +333,13 @@ it("全程按账本条数区分真实零金额与未知费用，不依靠已截�
   expect(await trace.findByText("实报 $0.00")).toBeVisible();
   expect(trace.getByText(/逐次明细已截断/)).toBeVisible();
   expect(trace.queryByText("未知 2 条")).toBeNull();
+});
+
+it("协作全程合并运行与工具失败，记录缺失时展示失败下限或未知", async () => {
+  panel({ ...graph, stats: { ...graph.stats, failed_runs: 1, failed_tools: 2, incomplete_tool_runs: 1 } });
+  const trace = await openTrace();
+  const usage = within(trace.getByLabelText("协作全程用量"));
+  expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("≥ 3");
+  expect(usage.getByText("失败").nextElementSibling).toHaveAccessibleName("至少 3 项");
+  expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
 });

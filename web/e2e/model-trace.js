@@ -26,20 +26,17 @@ async page => {
   const calls = record.usage_calls;
   const rows = dialog.getByRole("list", { name: "实际步骤" });
   const points = rows.locator('li[data-kind="model"]');
-  const parts = dialog.getByRole("button", { name: "用量构成" });
-  await parts.click();
-  await dialog.locator(".trace-parts").waitFor();
-  const metrics = await dialog.locator(".trace-usage dl > div").evaluateAll(items =>
+  if (await dialog.getByRole("button", { name: "用量构成" }).count()) throw Error("不应显示用量构成按钮");
+  const metrics = await dialog.locator(".trace-metrics > div").evaluateAll(items =>
     Object.fromEntries(items.map(item => [item.querySelector("dt").textContent, item.querySelector("dd").textContent])));
   const tokens = calls.reduce((sum, c) => sum + c.input + c.output + c.cache_read + c.cache_write, 0);
   if (tokens !== 2956 || metrics["Token"] !== tokens.toLocaleString("zh-CN") ||
-      metrics["模型调用"] !== "4" || metrics["工具调用"] !== "≥ 3" || metrics["工具失败"] !== "≥ 1" || metrics["运行失败"] !== "0" ||
-      metrics["缓存读取"] !== "1,258" || metrics["缓存写入"] !== "95" ||
+      metrics["模型调用"] !== "4" || metrics["工具调用"] !== "≥ 3" || metrics["失败"] !== "≥ 1" ||
+      metrics["缓存读取"] !== "1,258" ||
       !["实报 $0.011", "估算 $0.0015", "订阅等价 $0.0063", "未知 1 条"].every(label => metrics["费用"].includes(label))) {
     throw Error("统计与真实调用分量不符 " + JSON.stringify(metrics));
   }
   if (/内部样本|内部编号|invalid\.test/.test(await dialog.innerText())) throw Error("公开步骤出现私有字段");
-  await parts.click();
   const marks = await points.locator(".trace-track i").evaluateAll(nodes => nodes.map(node => ({
     left: parseFloat(node.style.left), width: parseFloat(node.style.width),
   })));
