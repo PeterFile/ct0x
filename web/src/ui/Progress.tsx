@@ -335,11 +335,7 @@ export function Progress({
           {Array.from({ length: segments }, (_, i) => {
             const fill = Math.min(1, Math.max(0, (pct / 100) * segments - i));
             return (
-              <div
-                key={i}
-                className="ui-progress-segment"
-                style={{ animationDelay: `${i * 110}ms` }}
-              >
+              <div key={i} className="ui-progress-segment">
                 {indeterminate ? (
                   <div
                     className="ui-progress-segment-pulse"

@@ -146,7 +146,6 @@
 .reference-picker .reference-tabs button[aria-pressed=true] {
   border-bottom-color: var(--color-accent);
   color: var(--color-heading);
-  font-weight: var(--weight-semibold);
 }
 .reference-filter {
   display: flex;

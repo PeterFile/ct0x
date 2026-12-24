@@ -58,8 +58,6 @@
   --color-progress-track: rgb(255 255 255 / 11%);
   --color-progress-default: #5b93f8;
   --color-progress-success: #70dca2;
-  --color-progress-sheen: rgb(255 255 255 / 45%);
-  --color-progress-recover-glow: rgb(112 220 162 / 30%);
   --color-focus: #7cb3e6;
   --color-mark-bg: rgb(232 168 56 / 24%);
   --color-diff-add-bg: rgb(46 160 67 / 12%);
@@ -84,17 +82,8 @@
   --color-trace-grid: rgb(255 255 255 / 5.5%);
   --color-trace-tree-line: rgb(255 255 255 / 11%);
   --color-trace-icon-well: rgb(255 255 255 / 5%);
-  --color-trace-running-bg: #172746;
-  --color-trace-running-border: rgb(110 156 248 / 26%);
   --color-trace-running-text: #7fa8f8;
-  --color-trace-done-bg: #26382e;
-  --color-trace-done-border: rgb(114 214 156 / 24%);
-  --color-trace-done-dot: #66d294;
   --color-trace-done-text: #8edbb0;
-  --color-trace-matrix-start: #8c7cf8;
-  --color-trace-matrix-mid: #6e9af9;
-  --color-trace-matrix-end: #67c5f5;
-  --color-trace-matrix-dim: rgb(127 168 248 / 18%);
   --color-trace-model: #4283f4;
   --color-trace-model-child: #3b72db;
   --color-trace-tool-parent: #ececef;
@@ -105,10 +94,7 @@
   --color-trace-failed: #e5606c;
   --color-trace-failed-text: #f2838c;
   --color-trace-playhead: #3b76f0;
-  --color-trace-glow-mid: #679cf9;
-  --color-trace-glow-tip: #9cb8fc;
-  --color-trace-glow-halo: rgb(118 156 250 / 24%);
-  --color-trace-sheen: rgb(255 255 255 / 11%);
+  --color-trace-thumb-active: #679cf9;
   --color-trace-row-selected: rgb(66 131 244 / 11%);
   --color-trace-row-selected-border: rgb(66 131 244 / 26%);
   --color-trace-slowest-bg: #35353a;

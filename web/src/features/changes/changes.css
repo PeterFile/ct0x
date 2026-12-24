@@ -93,7 +93,6 @@
   align-items: start;
   gap: 2px 8px;
 }
-.changes-dialog .worktree-review-files ul button[aria-pressed=true] { box-shadow: inset 2px 0 var(--color-accent); }
 .changes-dialog .worktree-review-files ul button > :last-child { grid-column: 2; justify-self: end; }
 .changes-dialog .worktree-review-files ul button .change-path { grid-row: span 2; align-self: center; }
 .changes-dialog .worktree-review-files ul button .change-path > span { color: var(--color-secondary); }
