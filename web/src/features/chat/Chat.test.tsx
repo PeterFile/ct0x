@@ -2218,3 +2218,137 @@ it("聊天消息不渲染垂直引导线，头像按 48px 无框顶对齐渲染�
   expect(css).toContain(".message > .message-body > header > time:focus-within {\n    --header-time-opacity: 1;\n    --header-time-pointer: auto;\n  }");
   expect(css).not.toMatch(/:has\([^)]*:has\(/);
 });
+
+it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦点，点击外部关闭不抢回焦点", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
+  openChat();
+  await screen.findByText(message.content);
+  const trigger = screen.getByRole("button", { name: "添加附件或引用文件、任务" });
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+
+  trigger.focus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+  const menu = screen.getByRole("menu", { name: "文件操作" });
+  const attach = within(menu).getByRole("menuitem", { name: "添加附件" });
+  const reference = within(menu).getByRole("menuitem", { name: "引用文件或任务" });
+  expect(attach).toHaveFocus();
+
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(reference).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "ArrowDown" });
+  expect(attach).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "ArrowUp" });
+  expect(reference).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Home" });
+  expect(attach).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "End" });
+  expect(reference).toHaveFocus();
+
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menuitem", { name: "添加附件" })).toHaveFocus();
+  fireEvent.pointerDown(input);
+  input.focus();
+  fireEvent.click(input);
+  expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).not.toHaveFocus();
+  expect(input).toHaveFocus();
+});
+
+it("引用满 16 项时禁用引用入口、方向键跳过禁用项并保留可读原因", async () => {
+  const fullRefs = Array.from({ length: 16 }, (_, i) => ({ kind: "task", task_id: `ref-${i}`, title: `任务 ${i}` }));
+  localStorage.setItem("aw:v1:draft:/api/v1/projects/p1/channels/c1", JSON.stringify({ content: "", recipients: [], references: fullRefs }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
+  openChat();
+  await screen.findByText(message.content);
+
+  const trigger = screen.getByRole("button", { name: "添加附件或引用文件、任务" });
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+
+  const menu = screen.getByRole("menu", { name: "文件操作" });
+  const attach = within(menu).getByRole("menuitem", { name: "添加附件" });
+  const reference = within(menu).getByRole("menuitem", { name: "引用文件或任务" });
+  expect(attach).toBeEnabled();
+  expect(attach).toHaveFocus();
+  expect(reference).toBeDisabled();
+  expect(within(menu).getByRole("status")).toHaveTextContent("文件和任务合计最多 16 项，请先移除一个来源。");
+
+  for (const key of ["ArrowDown", "ArrowUp", "End", "Home"]) {
+    fireEvent.keyDown(menu, { key });
+    expect(attach).toHaveFocus();
+    expect(reference).not.toHaveFocus();
+  }
+
+  fireEvent.click(reference);
+  expect(screen.queryByRole("dialog", { name: "引用文件或任务" })).toBeNull();
+});
+
+it("打开引用弹窗后按 Esc 关闭并回到消息输入框，保留草稿内容与选区", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.includes("/references")) return Response.json({ items: [] });
+    if (url.includes("/tasks")) return Response.json({ items: [] });
+    return page(message);
+  }));
+  openChat();
+  await screen.findByText(message.content);
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  input.focus();
+  fireEvent.change(input, { target: { value: "核对导出表头和格式" } });
+  input.setSelectionRange(2, 6);
+  expect(input.selectionStart).toBe(2);
+  expect(input.selectionEnd).toBe(6);
+
+  fireEvent.click(screen.getByRole("button", { name: "添加附件或引用文件、任务" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "引用文件或任务" }));
+  const dialog = screen.getByRole("dialog", { name: "引用文件或任务" });
+  const search = within(dialog).getByRole("searchbox", { name: "搜索项目文件" });
+  expect(search).toHaveFocus();
+
+  if (fireEvent.keyDown(search, { key: "Escape" }) && dialog instanceof HTMLDialogElement && dialog.open) {
+    const cancel = new Event("cancel", { cancelable: true });
+    if (fireEvent(dialog, cancel) && dialog.open) act(() => { dialog.close(); });
+  }
+
+  expect(dialog).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "引用文件或任务" })).toBeNull();
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("核对导出表头和格式");
+  expect(input.selectionStart).toBe(2);
+  expect(input.selectionEnd).toBe(6);
+});
+
+it("输入法组词期间按回车不发送消息，组词结束后按回车正常提交", async () => {
+  const writes = captureMessage();
+  openChat();
+  await screen.findByText(message.content);
+
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "核对交付清单" } });
+  await readyToSend();
+
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: "Enter" });
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  expect(writes).toEqual([]);
+  expect(input).toHaveValue("核对交付清单");
+
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+  expect(writes).toEqual([]);
+  expect(input).toHaveValue("核对交付清单");
+
+  fireEvent.keyDown(input, { key: "Enter" });
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("核对交付清单");
+  expect(writes.map(write => write.body)).toEqual([{ content: "核对交付清单" }]);
+});
