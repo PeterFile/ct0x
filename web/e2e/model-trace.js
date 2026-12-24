@@ -18,6 +18,7 @@ async page => {
   await button(page, "查看追踪").click();
   const dialog = page.getByRole("dialog", { name: "追踪" });
   await dialog.waitFor();
+  if (await page.locator("dialog:modal").count() !== 1) throw Error("追踪叠加了模态窗口");
   const graph = await (await traced).json();
   const record = graph.runs.find(entry => entry.id === run.id);
   if (record?.member_id !== run.member_id || graph.project_id !== run.project_id || graph.channel_id !== run.channel_id) {

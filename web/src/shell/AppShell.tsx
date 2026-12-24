@@ -104,7 +104,7 @@ export function AppShell({
   }, []);
 
   useLayoutEffect(() => {
-    if (pageId && !settings.current?.open) settings.current?.showModal();
+    if (pageId && settings.current && !settings.current.open && !settings.current.dataset.suspended) settings.current.showModal();
     const prior = previous.current;
     previous.current = { destination, listOnly };
     if (prior.destination === destination) return;

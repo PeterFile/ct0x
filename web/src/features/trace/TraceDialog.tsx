@@ -1,4 +1,4 @@
-import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from "react";
+import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -9,6 +9,7 @@ import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
+import { openDialogStep } from "../../ui/dialogStep";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
@@ -109,6 +110,7 @@ type Props = {
   context?: PanelContext;
   graph?: RunTrace;
   files?: RunFiles;
+  trigger?: RefObject<HTMLElement | null>;
   initialRunID?: string;
   memberLabel?: string;
   onClose: () => void;
@@ -120,7 +122,7 @@ export default function TracePortal(props: Props) {
   return createPortal(<TraceDialog {...props} />, document.body);
 }
 
-export function TraceDialog({ run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
+export function TraceDialog({ trigger, run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -181,14 +183,12 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     search.current?.focus();
   }
 
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
+  useEffect(() => openDialogStep(dialog.current!, trigger?.current), [trigger]);
 
   return <dialog ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onClose={event => {
-      if (event.target === event.currentTarget) onClose();
+      if (event.target === event.currentTarget && !event.currentTarget.dataset.suspended && !event.currentTarget.open) onClose();
     }} onKeyDown={event => {
       if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
       if (event.key === "Escape") event.stopPropagation();

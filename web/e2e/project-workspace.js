@@ -13,13 +13,16 @@ async page => {
   const project = page.getByRole("dialog", { name: "从文件夹新建项目" });
   const name = project.getByRole("textbox", { name: "项目名称", exact: true });
   await name.fill("工作区试验");
+  await name.evaluate(el => el.setSelectionRange(1, 3));
   const picker = page.getByRole("dialog", { name: "选择本机目录" });
   const browse = button("浏览本机目录");
   for (let i = 0; i < 3; i++) {
     await browse.press("Enter");
     await picker.waitFor();
+    if (await page.locator("dialog:modal").count() !== 1) throw Error("目录选择叠加了模态窗口");
     await page.keyboard.press("Escape");
     await picker.waitFor({ state: "hidden" });
+    if (!await name.evaluate(el => el.selectionStart === 1 && el.selectionEnd === 3)) throw Error("取消选择丢失项目名称选区");
     if (!await project.isVisible() || await name.inputValue() !== "工作区试验" ||
         !await browse.evaluate(el => el === document.activeElement)) throw Error("取消选择丢失项目草稿或没有返回浏览按钮");
   }
