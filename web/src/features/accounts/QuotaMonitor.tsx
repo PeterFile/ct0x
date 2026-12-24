@@ -75,7 +75,7 @@ export function QuotaShortcut({
     const newlyRecovered: Array<{ windowKey: string; providerId: string; delta: number }> = [];
 
     for (const item of items) {
-      if (item.status !== "ok" || item.stale) continue;
+      if (item.status !== "ok") continue;
       for (const window of item.windows ?? []) {
         const key = quotaWindowKey(item, window.key);
         const rem = Math.max(0, Math.min(100, 100 - window.used_percent));
@@ -140,11 +140,14 @@ export function QuotaShortcut({
   if (!state) return null;
 
   const alerts = report?.monitoring ? report.alerts ?? [] : [];
-  const hasDanger = entries.some(entry => entry.tone === "danger");
-  const hasWarning = alerts.length > 0 || entries.some(entry => entry.tone === "warning");
-  const showChips = !state.error && Boolean(report?.monitoring) && entries.length > 0;
-  const visibleEntries = entries.slice(0, 2);
-  const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
+  const hasDanger = entries.some(entry => entry.externalTone === "danger");
+  const hasWarning = alerts.length > 0 || entries.some(entry => entry.externalTone === "warning");
+  const showChips = !state.error && entries.length > 0;
+  const orderedEntries = showChips
+    ? [...entries.filter(entry => entry.hasReadableQuota), ...entries.filter(entry => !entry.hasReadableQuota)]
+    : [];
+  const visibleEntries = orderedEntries.slice(0, 2);
+  const hiddenCount = Math.max(0, orderedEntries.length - visibleEntries.length);
   const refreshingAll = refreshableEntries.length > 0 && refreshableEntries.every(entry => refreshing.has(quotaTargetKey(entry.item)));
 
   async function refreshEntries(targets: QuotaEntry[]) {
@@ -200,36 +203,34 @@ export function QuotaShortcut({
         aria-label={`查看账号与额度${alerts.length ? `，${alerts.length} 条提醒` : ""}`}
         onClick={() => setPopoverOpen(value => !value)}
       >
+        <span className="quota-tray-prefix">剩余</span>
         {showChips ? (
-          <>
-            <span className="quota-tray-prefix">剩余</span>
-            <span className="quota-tray-chips">
-              {visibleEntries.map(entry => {
-                const isRecovered = recoveredProviders.has(entry.providerId);
-                return (
-                  <span
-                    key={entry.providerId}
-                    className="quota-chip"
-                    data-tone={entry.tone}
-                    data-recovered={isRecovered || undefined}
-                  >
-                    <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
-                    {entry.isHealthy && entry.lowestRemaining !== undefined ? (
-                      <span className="quota-chip-value">{formatRemainingPercent(entry.lowestRemaining)}</span>
-                    ) : (
-                      <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
-                    )}
-                  </span>
-                );
-              })}
-              {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
-            </span>
-          </>
+          <span className="quota-tray-chips">
+            {visibleEntries.map(entry => {
+              const isRecovered = recoveredProviders.has(entry.providerId);
+              return (
+                <span
+                  key={entry.providerId}
+                  className="quota-chip"
+                  data-tone={entry.externalTone}
+                  data-stale={entry.item.stale || undefined}
+                  data-recovered={isRecovered || undefined}
+                >
+                  <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
+                  {entry.hasReadableQuota && entry.externalRemaining !== undefined ? (
+                    <span className="quota-chip-value">{formatRemainingPercent(entry.externalRemaining)}</span>
+                  ) : (
+                    <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
+                  )}
+                </span>
+              );
+            })}
+            {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
+          </span>
+        ) : state.error ? (
+          <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
         ) : (
-          <>
-            <Icon name="usage" size={14} />
-            <span className="quota-tray-fallback">账号与额度</span>
-          </>
+          <span className="quota-tray-placeholder">{!report ? "…" : "--"}</span>
         )}
         <span role="status" className="quota-tray-status">
           {alerts.length > 0 && (

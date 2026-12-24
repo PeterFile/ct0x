@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
-import { type ApiRequest, type RequestOptions } from "../../api/client";
+import { pendingWrites, type ApiRequest, type RequestOptions } from "../../api/client";
 import { quotasPath, type AccountQuota, type QuotaReport } from "../../api/quotas";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
@@ -39,6 +39,7 @@ const report: QuotaReport = {
 };
 
 afterEach(() => {
+  localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -69,7 +70,8 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
 
   const shortcut = screen.getByRole("button", { name: "查看账号与额度，1 条提醒" });
   expect(shortcut).toHaveTextContent("剩余");
-  expect(shortcut).toHaveTextContent("15%");
+  expect(shortcut).toHaveTextContent("87.5%");
+  expect(shortcut).not.toHaveTextContent("账号与额度");
   expect(shortcut).toHaveAttribute("aria-expanded", "false");
 
   fireEvent.click(shortcut);
@@ -207,6 +209,7 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新 Codex 额度" }));
   await waitFor(() => expect(fiveHourBar).toHaveAttribute("aria-busy", "true"));
+  expect(pendingWrites()).toEqual([]);
   expect(within(popover).getByText("正在确认恢复…")).toBeVisible();
 
   const restoredReport: QuotaReport = {
@@ -279,7 +282,27 @@ it("本地倒计时不会刷新服务商或自动恢复已耗尽额度，重新�
   expect(screen.queryByRole("meter")).toBeNull();
 });
 
-it("同一条提醒在事件更新后只显示一次，停用监控后收起提醒与摘要", async () => {
+it("点击底栏刷新额度不会写入待确认队列，即使失败或已有旧记录也不会显示写入待确认", async () => {
+  localStorage.setItem("aw:v1:writes", JSON.stringify([
+    { path: `${quotasPath}/refresh`, method: "POST", key: "stale-refresh", body: target },
+  ]));
+  expect(pendingWrites()).toEqual([]);
+
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ error: { code: "unavailable", message: "刷新失败" } }), { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+
+  render(
+    <Quotas.Provider value={{ data: report, providers, reload: vi.fn() }}>
+      <QuotaShortcut onNavigate={vi.fn()} />
+    </Quotas.Provider>,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "刷新额度" }));
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("同一条提醒在事件更新后只显示一次，停用监控后收起提醒但外部仍直接显示周额度剩余", async () => {
   const fetch = vi.fn(async (path: string) => Response.json(path === "/api/v1/providers" ? providers : report));
   vi.stubGlobal("fetch", fetch);
   const monitor = (revision: number) => <QuotaMonitor revision={revision}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor>;
@@ -287,10 +310,16 @@ it("同一条提醒在事件更新后只显示一次，停用监控后收起提�
   expect(await screen.findByText("1")).toBeVisible();
   view.rerender(monitor(2));
   await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path === quotasPath)).toHaveLength(2));
-  await waitFor(() => expect(screen.getByRole("button", { name: /查看账号与额度/ })).toHaveTextContent("剩余15%"));
+  await waitFor(() => expect(screen.getByRole("button", { name: /查看账号与额度/ })).toHaveTextContent("剩余87.5%"));
   expect(screen.getAllByText("1")).toHaveLength(1);
-  fetch.mockImplementation(async () => Response.json({ ...report, monitoring: false }));
+  fetch.mockImplementation(async (path: string) => Response.json(path === "/api/v1/providers" ? providers : {
+    ...report,
+    monitoring: false,
+    items: report.items.map(item => item.provider_id === "codex" && item.default ? { ...item, stale: true } : item),
+  }));
   view.rerender(monitor(3));
   await waitFor(() => expect(screen.queryByText("1")).toBeNull());
-  expect(screen.getByRole("button", { name: "查看账号与额度" })).toHaveTextContent("账号与额度");
+  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  expect(shortcut).toHaveTextContent("剩余87.5%");
+  expect(shortcut).not.toHaveTextContent("账号与额度");
 });
