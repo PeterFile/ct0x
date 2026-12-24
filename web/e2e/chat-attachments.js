@@ -73,7 +73,7 @@ async entryPage => {
     const search = page.getByRole("searchbox", { name: "搜索项目文件" });
     if (!await focused(search)) throw new Error("打开引用后没有聚焦搜索框");
     await page.keyboard.press("Escape");
-    await search.waitFor({ state: "detached" });
+    await page.locator("dialog.reference-picker").waitFor({ state: "detached" });
     if (!await focused(input) || !await input.evaluate(node => node.selectionStart === 1 && node.selectionEnd === 3)) {
       throw new Error("关闭引用后没有恢复消息输入框和原先的选区");
     }
