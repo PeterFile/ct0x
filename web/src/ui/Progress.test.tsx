@@ -1,0 +1,74 @@
+import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { Progress, ProgressPercent } from "./Progress";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Progress", () => {
+  it("renders bar, 5-segment, and circle variants with accessible progressbar semantics", () => {
+    const { container } = render(
+      <>
+        <Progress type="bar" tone="default" value={49} label="周剩余" />
+        <Progress type="segments" segments={5} tone="success" value={96} label="5h 剩余" valueText="5 of 5 steps" />
+        <Progress type="circle" tone="accent" size="md" value={72} label="总计" />
+      </>,
+    );
+
+    const bars = screen.getAllByRole("progressbar");
+    expect(bars).toHaveLength(3);
+
+    expect(bars[0]).toHaveAttribute("data-type", "bar");
+    expect(bars[0]).toHaveAttribute("data-tone", "default");
+    expect(bars[0]).toHaveAttribute("aria-valuenow", "49");
+    expect(bars[0]).toHaveTextContent("周剩余");
+    expect(bars[0]).toHaveTextContent("49%");
+
+    expect(bars[1]).toHaveAttribute("data-type", "segments");
+    expect(bars[1]).toHaveAttribute("data-tone", "success");
+    expect(bars[1]).toHaveAttribute("aria-valuenow", "96");
+    expect(bars[1]).toHaveAttribute("aria-valuetext", "5 of 5 steps");
+    expect(container.querySelectorAll(".ui-progress-segment")).toHaveLength(5);
+
+    expect(bars[2]).toHaveAttribute("data-type", "circle");
+    expect(bars[2]).toHaveAttribute("aria-valuenow", "72");
+  });
+
+  it("supports indeterminate and recovery animation states", () => {
+    const { container } = render(
+      <>
+        <Progress type="bar" indeterminate aria-label="刷新周额度" />
+        <Progress type="segments" segments={5} indeterminate aria-label="刷新5h额度" />
+        <Progress type="bar" value={100} recovery="restored" showValue={false} aria-label="已恢复周额度" />
+        <Progress type="segments" value={15} recovery="pending" showValue={false} aria-label="待确认5h额度" />
+      </>,
+    );
+
+    const refreshingBar = screen.getByRole("progressbar", { name: "刷新周额度" });
+    expect(refreshingBar).toHaveAttribute("aria-busy", "true");
+    expect(refreshingBar).not.toHaveAttribute("aria-valuenow");
+    expect(container.querySelectorAll(".ui-progress-indeterminate")).toHaveLength(1);
+    expect(container.querySelectorAll(".ui-progress-segment-pulse")).toHaveLength(5);
+
+    expect(screen.getByRole("progressbar", { name: "已恢复周额度" })).toHaveAttribute("data-recovery", "restored");
+    expect(screen.getByRole("progressbar", { name: "待确认5h额度" })).toHaveAttribute("data-recovery", "pending");
+  });
+
+  it("respects reduced motion preference and clamps ProgressPercent cleanly", () => {
+    vi.stubGlobal("matchMedia", vi.fn(() => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })));
+
+    const { rerender } = render(<ProgressPercent value={120} />);
+    expect(screen.getByText("100%")).toBeVisible();
+
+    rerender(<ProgressPercent value={-5} />);
+    expect(screen.getByText("0%")).toBeVisible();
+
+    rerender(<ProgressPercent value={0.05} />);
+    expect(screen.getByText("<0.1%")).toBeVisible();
+  });
+});

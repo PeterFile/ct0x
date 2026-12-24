@@ -33,9 +33,16 @@ async page => {
   await page.reload();
   const shortcut = button("查看账号与额度，1 条提醒");
   await shortcut.waitFor();
-  await shortcut.getByText("额度助手 5h 18% 周 68%").waitFor();
+  await shortcut.getByText("18%").waitFor();
+  await shortcut.getByText("59%").waitFor();
   await page.screenshot({ path: "quota-sidebar.png" });
   await shortcut.click();
+  const popover = page.getByRole("dialog", { name: "使用量" });
+  await popover.waitFor();
+  await popover.getByText("5h 剩余").first().waitFor();
+  await popover.getByText("周剩余").waitFor();
+  await page.screenshot({ path: "quota-popover.png" });
+  await popover.getByRole("button", { name: "账号与额度设置" }).click();
   const settings = page.locator("#workspace-page");
   await settings.getByText("剩余 18%").waitFor();
   await settings.getByText(/余额 120 积分/).waitFor();

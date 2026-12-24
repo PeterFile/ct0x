@@ -1,0 +1,217 @@
+.ui-progress {
+  --progress-color: var(--color-progress-default);
+  display: flex;
+  min-width: 0;
+}
+.ui-progress[data-tone="accent"] { --progress-color: var(--color-indicator); }
+.ui-progress[data-tone="success"] { --progress-color: var(--color-progress-success); }
+.ui-progress[data-tone="warning"] { --progress-color: var(--color-warning); }
+.ui-progress[data-tone="danger"] { --progress-color: var(--color-danger); }
+
+.ui-progress-line {
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+}
+.ui-progress-line[data-size="sm"] { gap: 4px; }
+.ui-progress-line[data-size="lg"] { gap: 8px; }
+
+.ui-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ui-progress-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+  line-height: 1.35;
+  color: var(--color-heading);
+}
+.ui-progress-line[data-size="sm"] .ui-progress-label { font-size: var(--text-meta); }
+.ui-progress-line[data-size="lg"] .ui-progress-label { font-size: var(--text-small); }
+
+.ui-progress-value {
+  margin-inline-start: auto;
+  flex: none;
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-secondary);
+}
+.ui-progress-line[data-size="lg"] .ui-progress-value { font-size: var(--text-compact); }
+
+.ui-progress-track,
+.ui-progress-segments {
+  height: 6px;
+  width: 100%;
+}
+.ui-progress-line[data-size="sm"] :is(.ui-progress-track, .ui-progress-segments) { height: 4px; }
+.ui-progress-line[data-size="lg"] :is(.ui-progress-track, .ui-progress-segments) { height: 8px; }
+
+.ui-progress-track {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-progress-track);
+}
+.ui-progress-segments {
+  display: flex;
+  gap: 4px;
+}
+.ui-progress-segment {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--color-progress-track);
+}
+.ui-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--progress-color);
+}
+
+.ui-progress-indeterminate {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 40%;
+  border-radius: var(--radius-pill);
+  background: var(--progress-color);
+  animation: progress-bar-sweep 1.3s ease-in-out infinite;
+}
+.ui-progress-segment-pulse {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: var(--progress-color);
+  opacity: 0;
+  animation: progress-segment-wave 1.4s ease-in-out infinite;
+}
+
+.ui-progress[data-recovery="pending"] .ui-progress-track::after,
+.ui-progress[data-recovery="pending"] .ui-progress-segment::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, transparent 0%, var(--color-progress-sheen) 50%, transparent 100%);
+  animation: progress-recovery-pending 1.9s ease-in-out infinite;
+  pointer-events: none;
+}
+.ui-progress[data-recovery="pending"] .ui-progress-segment::after {
+  animation-delay: inherit;
+}
+
+.ui-progress[data-recovery="restored"] .ui-progress-track,
+.ui-progress[data-recovery="restored"] .ui-progress-segment {
+  animation: progress-recovery-glow 1.15s var(--motion-ease) 1;
+}
+.ui-progress[data-recovery="restored"] .ui-progress-track::after,
+.ui-progress[data-recovery="restored"] .ui-progress-segment::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, transparent 0%, var(--color-progress-sheen) 50%, transparent 100%);
+  animation: progress-recovery-sheen 0.95s var(--motion-ease) 1 forwards;
+  pointer-events: none;
+}
+.ui-progress[data-recovery="restored"] .ui-progress-segment::after {
+  animation-delay: inherit;
+}
+
+.ui-progress-circle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.ui-progress-ring {
+  position: relative;
+  flex: none;
+}
+.ui-progress-svg {
+  position: absolute;
+  inset: 0;
+}
+.ui-progress-svg-base {
+  transform: rotate(-90deg);
+}
+.ui-progress-ring-track {
+  stroke: var(--color-progress-track);
+}
+.ui-progress-ring-stroke {
+  stroke: var(--progress-color);
+}
+.ui-progress-spin {
+  animation: progress-ring-spin 1s linear infinite;
+}
+.ui-progress-ring-value {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-heading);
+}
+.ui-progress-circle[data-size="lg"] .ui-progress-ring-value { font-size: var(--text-body); }
+
+@keyframes progress-bar-sweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(250%); }
+}
+@keyframes progress-segment-wave {
+  0%, 100% { opacity: 0; }
+  50% { opacity: 1; }
+}
+@keyframes progress-recovery-pending {
+  0% { transform: translateX(-110%); opacity: 0.25; }
+  50% { opacity: 0.7; }
+  100% { transform: translateX(110%); opacity: 0.25; }
+}
+@keyframes progress-recovery-sheen {
+  0% { transform: translateX(-115%); opacity: 0; }
+  25% { opacity: 1; }
+  100% { transform: translateX(115%); opacity: 0; }
+}
+@keyframes progress-recovery-glow {
+  0% { box-shadow: 0 0 0 0 transparent; }
+  35% { box-shadow: 0 0 0 2px var(--color-progress-recover-glow); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@keyframes progress-ring-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-progress-indeterminate {
+    inset-inline-start: 30%;
+    animation: none;
+    opacity: 0.75;
+  }
+  .ui-progress-segment-pulse {
+    animation: none;
+    opacity: 0.55;
+  }
+  .ui-progress-spin {
+    animation: none;
+  }
+  .ui-progress[data-recovery="pending"] .ui-progress-track::after,
+  .ui-progress[data-recovery="pending"] .ui-progress-segment::after,
+  .ui-progress[data-recovery="restored"] .ui-progress-track,
+  .ui-progress[data-recovery="restored"] .ui-progress-segment,
+  .ui-progress[data-recovery="restored"] .ui-progress-track::after,
+  .ui-progress[data-recovery="restored"] .ui-progress-segment::after {
+    animation: none;
+    opacity: 0;
+  }
+}
