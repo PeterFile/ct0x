@@ -79,6 +79,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   const slider = dialog.getByRole("slider", { name: "回放位置" });
   await slider.press("Home");
+  if (await entries.count() !== 0) throw Error("回放起点应从空步骤列表开始");
   await slider.press("PageUp");
   if (Number(await slider.inputValue()) <= 0 || await dialog.evaluate(el =>
     [el, el.querySelector(".trace-scroll")].some(item => item.scrollWidth > item.clientWidth) ||
@@ -86,6 +87,8 @@ async page => {
     throw Error("窄屏无法回放或内容越界");
   }
   await page.screenshot({ path: "mobile.png" });
+  await button(dialog, "结束重放").click();
+  if (await entries.count() !== 4) throw Error("结束重放后未恢复全部步骤");
   if (!run.reply || run.reply_message_id !== record.reply_message_id || record.message_id !== run.trigger?.id) {
     throw Error("回复或触发消息无实际来源");
   }

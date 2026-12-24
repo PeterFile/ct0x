@@ -1,4 +1,4 @@
-import { createElement, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -29,6 +29,16 @@ const stepIcons: Record<TraceStepIcon, IconName> = {
   tool: "settings",
 };
 const ticks = [0, 0.25, 0.5, 0.75, 1];
+const replaySpeeds = [1, 2, 5, 10];
+
+type ProjectedRow = {
+  row: Row;
+  running: boolean;
+  failed: boolean;
+  left?: number;
+  width?: number;
+  elapsed?: number;
+};
 
 function rowTime(row: Row) {
   if (row.elapsed !== undefined) return duration(row.elapsed);
@@ -41,7 +51,8 @@ function roundLabel(label: string, ordinal?: string) {
     <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
 }
 
-function stepBadge(step: Row) {
+function stepBadge(step: Row, running = false) {
+  if (running) return "进行中";
   if (step.kind === "result") return;
   if (step.targets) return step.state;
   if (step.failed) return "失败";
@@ -57,53 +68,12 @@ function traceStateTone(state: string, failed?: boolean) {
   return "neutral";
 }
 
-function Playback({ span, timeline }: { span: number; timeline: RefObject<HTMLOListElement | null> }) {
-  const [position, setPosition] = useState(span);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(1);
-  const reason = useId();
-  const cursor = Math.round(position);
-  const reading = span ? duration(cursor) : "时间不足";
-  useEffect(() => {
-    if (!playing) return;
-    let previous = performance.now();
-    const timer = window.setInterval(() => {
-      const now = performance.now();
-      const delta = (now - previous) * speed;
-      previous = now;
-      setPosition(value => Math.min(span, value + delta));
-    }, 100);
-    return () => window.clearInterval(timer);
-  }, [playing, speed, span]);
-  useLayoutEffect(() => {
-    const rows = timeline.current;
-    if (position >= span && playing) setPlaying(false);
-    if (!rows) return;
-    rows.style.setProperty("--playhead", cursor < span ? cursor / span * 100 + "%" : "100%");
-    rows.toggleAttribute("data-replaying", cursor < span);
-    rows.toggleAttribute("data-playing", playing && cursor > 0 && cursor < span);
-  }, [cursor, playing, position, span, timeline]);
-
-  function seek(ms: number) {
-    setPlaying(false);
-    setPosition(ms);
-  }
-
-  return <footer className="trace-playback" role="group" aria-label="时间轴回放" aria-describedby={span ? undefined : reason}>
-    <button type="button" className="button-secondary" disabled={!span} onClick={() => {
-      if (position >= span) setPosition(0);
-      setPlaying(!playing);
-    }}>{playing ? "暂停" : "回放"}</button>
-    <button type="button" className="button-ghost" disabled={!span} aria-label="回到起点" onClick={() => seek(0)}>
-      <Icon name="back" size={16} />
-    </button>
-    <select aria-label="回放速度" value={speed} disabled={!span} onChange={event => setSpeed(Number(event.target.value))}>
-      {[0.5, 1, 2, 4].map(option => <option key={option} value={option}>{option}×</option>)}
-    </select>
-    <input type="range" aria-label="回放位置" min="0" max={span} value={cursor} disabled={!span}
-      aria-valuetext={reading} onPointerDown={() => setPlaying(false)} onChange={event => seek(event.target.valueAsNumber)} />
-    <span id={reason}>{reading}</span>
-  </footer>;
+function matchesFilter(row: Row, filter: string) {
+  return [row.name, row.error, row.state, ...(row.targets?.map(target => target.label) ?? [])]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+    .includes(filter);
 }
 
 type Props = {
@@ -235,45 +205,178 @@ type BoardProps = {
 
 function TraceBoard({ context, trace, files, run, memberLabel, query, opened, setOpened, inspect }: BoardProps) {
   const [collapsed, setCollapsed] = useState(false);
+  const [replay, setReplay] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const reason = useId();
   const { rows, longest, errors, span, from, clock } = trace;
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
-  const filter = query.trim().toLowerCase();
-  const matches = filter ? rows.filter(row =>
-    [row.name, row.error, row.state, ...(row.targets?.map(target => target.label) ?? [])]
-      .filter(Boolean)
-      .join(" ")
-      .toLowerCase()
-      .includes(filter)) : rows;
-  const percent = (value: number) => span ? 100 * (value - from) / span : 0;
+  const replaySpan = trace.canReplay ? clock : 0;
+  const activeReplay = replay !== null && replaySpan > 0 ? Math.min(Math.max(0, replay), replaySpan) : null;
+  const replaying = activeReplay !== null;
+  const replayRef = useRef<number | null>(activeReplay);
+  const replayTickRef = useRef<number>(0);
+  replayRef.current = activeReplay;
   const timeline = useRef<HTMLOListElement>(null);
-  const showParent = !overview && !!run && rows.length > 0 && (!filter || matches.length > 0);
+  const axisTrack = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!playing || replaySpan <= 0) return;
+    let frame = 0;
+    replayTickRef.current = performance.now();
+    const tick = () => {
+      const now = performance.now();
+      const dt = Math.max(0, now - replayTickRef.current);
+      replayTickRef.current = now;
+      const next = (replayRef.current ?? 0) + dt * speed;
+      if (next >= replaySpan) {
+        replayRef.current = null;
+        setPlaying(false);
+        setReplay(null);
+        return;
+      }
+      replayRef.current = next;
+      setReplay(next);
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [playing, speed, replaySpan]);
+
+  useLayoutEffect(() => {
+    const pct = replaying && replaySpan > 0
+      ? Math.min(100, Math.max(0, activeReplay / replaySpan * 100)) + "%"
+      : "";
+    for (const node of [timeline.current, axisTrack.current]) {
+      if (!node) continue;
+      if (pct) {
+        node.style.setProperty("--playhead", pct);
+        node.setAttribute("data-replaying", "true");
+      } else {
+        node.style.removeProperty("--playhead");
+        node.removeAttribute("data-replaying");
+      }
+    }
+  }, [activeReplay, replaying, replaySpan]);
+
+  const filter = query.trim().toLowerCase();
+  const fullMatches = filter ? rows.filter(row => matchesFilter(row, filter)) : rows;
+  const percent = (value: number) => span ? 100 * (value - from) / span : 0;
+
+  const projected: ProjectedRow[] = useMemo(() => {
+    if (!replaying) {
+      return rows.map(row => ({
+        row,
+        running: false,
+        failed: !!row.failed,
+        left: row.at !== undefined ? percent(row.at) : undefined,
+        width: row.at !== undefined ? (span ? (row.interval ?? 0) / span * 100 : 0) : undefined,
+        elapsed: row.elapsed,
+      }));
+    }
+    const replayNow = from + activeReplay;
+    const items: ProjectedRow[] = [];
+    for (const row of rows) {
+      const startAt = row.start ?? row.at;
+      if (startAt === undefined) continue;
+      if (!(startAt < replayNow || (replayNow > from && startAt <= replayNow))) continue;
+      const endAt = row.end ?? row.at;
+      const running = endAt === undefined || endAt > replayNow;
+      const failed = !running && !!row.failed;
+      const left = percent(startAt);
+      const rawWidth = span ? (running ? Math.max(0, replayNow - startAt) : (row.interval ?? 0)) / span * 100 : 0;
+      const width = Math.min(Math.max(0, rawWidth), Math.max(0, 100 - left));
+      const elapsed = running ? Math.max(0, replayNow - startAt) : row.elapsed;
+      items.push({ row, running, failed, left, width, elapsed });
+    }
+    return items;
+  }, [activeReplay, from, replaying, rows, span]);
+
+  const visibleRows = filter ? projected.filter(item => matchesFilter(item.row, filter)) : projected;
+  const activeLongest = useMemo(() => {
+    if (!replaying) return longest;
+    const finished = projected.filter(item => !item.running && (item.row.elapsed ?? 0) > 0);
+    if (finished.length < 2) return undefined;
+    return finished.reduce((best, item) => (item.row.elapsed ?? 0) > (best.row.elapsed ?? 0) ? item : best).row;
+  }, [longest, projected, replaying]);
+
+  const replayMetrics = useMemo(() => {
+    if (!replaying) return undefined;
+    return {
+      elapsed: Math.round(activeReplay),
+      tools: overview ? undefined : projected.filter(item => item.row.kind === "tool").length,
+      errors: projected.filter(item => item.failed).length,
+    };
+  }, [activeReplay, overview, projected, replaying]);
+
+  const showParent = !overview && !!run && rows.length > 0 && (!filter || fullMatches.length > 0);
   const parentExpanded = !collapsed || !!filter;
   const showSteps = !showParent || parentExpanded;
   const ownerName = memberLabel || run?.member_name || "成员不可见";
+  const cursor = Math.round(activeReplay ?? replaySpan);
+  const reading = replaySpan ? duration(cursor) : "时间不足";
 
-  function bar(row: Row) {
-    if (row.at === undefined) return null;
-    const left = percent(row.at);
-    const width = span ? (row.interval ?? 0) / span * 100 : 0;
-    const atEnd = !!row.failed && width < 2 && left >= 98;
-    return <i key={row.id} data-end={atEnd || undefined} style={{ left: left + "%", width: width + "%" }}>
-      {row.failed && <Icon name="close" size={10} />}
+  function togglePlay() {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    replayTickRef.current = performance.now();
+    if (!replaying) {
+      replayRef.current = 0;
+      setReplay(0);
+    }
+    setPlaying(true);
+  }
+
+  function restartReplay() {
+    replayRef.current = 0;
+    replayTickRef.current = performance.now();
+    setReplay(0);
+    setPlaying(true);
+  }
+
+  function stopReplay() {
+    replayRef.current = null;
+    setPlaying(false);
+    setReplay(null);
+  }
+
+  function seekReplay(ms: number) {
+    setPlaying(false);
+    if (ms >= replaySpan) {
+      replayRef.current = null;
+      setReplay(null);
+      return;
+    }
+    const next = Math.max(0, ms);
+    replayRef.current = next;
+    setReplay(next);
+  }
+
+  function bar(item: ProjectedRow) {
+    if (item.left === undefined) return null;
+    const width = item.width ?? 0;
+    const atEnd = item.failed && width < 2 && item.left >= 98;
+    return <i key={item.row.id} data-end={atEnd || undefined} data-running={item.running || undefined}
+      style={{ left: item.left + "%", width: width + "%" }}>
+      {item.failed && <Icon name="close" size={10} />}
     </i>;
   }
 
   return <>
     <div className="trace-scroll">
-      <TraceUsage trace={trace} run={run} />
+      <TraceUsage trace={trace} run={run} replay={replayMetrics} />
       {run && measurement && <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
       {run && measurement && <RunFiles run={run} files={files} />}
       <div className="trace-axis">
         <span className="trace-axis-label">
           <Icon name="runs" size={14} />步骤
-          {filter && rows.length ? <small>匹配 {matches.length} / {rows.length}</small> : null}
+          {filter && rows.length ? <small>匹配 {fullMatches.length} / {rows.length}</small> : null}
           {trace.observed && <span className="trace-scale-basis">按已记录的时间范围</span>}
         </span>
-        {clock ? <div>{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
+        {clock ? <div ref={axisTrack} className="trace-axis-ticks">{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
           <span className="trace-no-scale">未记录时间范围</span>}
         <span>时长</span>
       </div>
@@ -288,22 +391,24 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
             </span>
             <span className="trace-track" aria-hidden="true">
               {span > 0 && <span className="trace-parent-rail" />}
-              {rows.map(step => step.at !== undefined && <i key={step.id} data-kind={step.kind} data-failed={step.failed || undefined}
-                style={{ left: percent(step.at) + "%", width: (span ? (step.interval ?? 0) / span * 100 : 0) + "%" }} />)}
+              {projected.map(item => item.left !== undefined && <i key={item.row.id} data-kind={item.row.kind}
+                data-failed={item.failed || undefined} data-running={item.running || undefined}
+                style={{ left: item.left + "%", width: (item.width ?? 0) + "%" }} />)}
             </span>
-            <span className="trace-time">{trace.time}</span>
+            <span className="trace-time">{replaying ? duration(Math.round(activeReplay)) : trace.time}</span>
           </button>
         </li>}
-        {showSteps && matches.map(step => {
+        {showSteps && visibleRows.map(item => {
+          const step = item.row;
           const singleTarget = step.targets?.length === 1 ? step.targets[0] : undefined;
           const multiTargets = (step.targets?.length ?? 0) > 1 ? step.targets : undefined;
-          const hasErrorDetail = !!step.failed && !!step.error;
+          const hasErrorDetail = item.failed && !!step.error;
           const expandable = !!multiTargets || hasErrorDetail;
           const isOpen = expandable && opened === step.id;
-          const badge = stepBadge(step);
+          const badge = stepBadge(step, item.running);
           const caption = <>
             <span className="trace-caption" title={step.name}>{roundLabel(step.name, step.ordinal)}</span>
-            {badge && <small className="trace-state" data-tone={traceStateTone(badge, step.failed)}>{badge}</small>}
+            {badge && <small className="trace-state" data-tone={traceStateTone(badge, item.failed)}>{badge}</small>}
           </>;
           const content = <>
             <span className="trace-name">
@@ -312,14 +417,15 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
               {step.ordinal ? <span className="trace-round">{caption}</span> : caption}
             </span>
             <span className="trace-track" aria-hidden="true">
-              {bar(step)}
+              {bar(item)}
             </span>
             <span className="trace-time">
-              {rowTime(step)}
-              {longest === step && <small className="trace-slowest">最慢</small>}
+              {item.running ? duration(Math.round(item.elapsed ?? 0)) : rowTime(step)}
+              {activeLongest === step && <small className="trace-slowest">最慢</small>}
             </span>
           </>;
-          return <li key={step.id} data-kind={step.kind} data-failed={step.failed || undefined} data-child={showParent || undefined}>
+          return <li key={step.id} data-kind={step.kind} data-failed={item.failed || undefined}
+            data-running={item.running || undefined} data-child={showParent || undefined}>
             {singleTarget ? <button type="button" className="trace-row" onClick={() => inspect(singleTarget.id)}>
               {content}
             </button> : expandable ? <button type="button" className="trace-row" aria-expanded={isOpen}
@@ -341,8 +447,29 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           </li>;
         })}
       </ol>
-      {!matches.length && <p className="trace-empty">{rows.length ?
-        <><span>没有匹配的步骤</span>，清空搜索可查看全部。</> : "本轮没有公开步骤"}</p>}
+      {!rows.length ? <p className="trace-empty">本轮没有公开步骤</p> :
+        filter && !fullMatches.length ? <p className="trace-empty"><span>没有匹配的步骤</span>，清空搜索可查看全部。</p> : null}
+    </div>
+    <footer className="trace-playback">
+      <div className="trace-replay-controls" role="group" aria-label="时间轴回放" aria-describedby={replaySpan ? undefined : reason}>
+        <button type="button" className="button-secondary trace-replay-play" disabled={!replaySpan} onClick={togglePlay}>
+          <Icon name={playing ? "pause" : "resume"} size={14} />
+          {playing ? "暂停" : replaying ? "继续" : "回放"}
+        </button>
+        <button type="button" className="button-ghost" disabled={!replaySpan} aria-label="从头重放" onClick={restartReplay}>
+          <Icon name="restart" size={14} />
+        </button>
+        {replaying && <button type="button" className="button-ghost" aria-label="结束重放" onClick={stopReplay}>
+          <Icon name="stop" size={13} />
+        </button>}
+        <select aria-label="回放速度" value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
+          {replaySpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
+        </select>
+        <input type="range" aria-label="回放位置" min={0} max={replaySpan} value={cursor} disabled={!replaySpan}
+          aria-valuetext={reading} onPointerDown={() => setPlaying(false)}
+          onChange={event => seekReplay(event.target.valueAsNumber)} />
+        <span className="trace-replay-time" id={reason}>{reading}</span>
+      </div>
       <div className="trace-legend" role="group" aria-label={filter ? "原时间线图例" : "时间线图例"}>
         {filter && <small aria-hidden="true">原时间线图例</small>}
         <span hidden={!rows.some(row => row.kind === "model" || row.kind === "run")} className="trace-model">{overview ? "运行" : "调用模型"}</span>
@@ -351,7 +478,6 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
         <span hidden={!errors.length} className="trace-failed">失败</span>
       </div>
-    </div>
-    <Playback key={clock} span={trace.canReplay ? clock : 0} timeline={timeline} />
+    </footer>
   </>;
 }

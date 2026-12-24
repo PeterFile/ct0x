@@ -1,8 +1,9 @@
 import type { AgentRun } from "../../api/types";
 import { publicModel } from "./models";
-import type { collaborationTrace, runTrace } from "./trace";
+import { duration, type collaborationTrace, type runTrace } from "./trace";
 
 type Trace = ReturnType<typeof runTrace> | ReturnType<typeof collaborationTrace>;
+export type TraceReplayMetrics = { elapsed: number; tools?: number; errors: number };
 
 function Metric({ label, value, unit = "次", tone }: { label: string; value: string; unit?: string; tone?: "danger" }) {
   return <div><dt>{label}</dt>
@@ -20,7 +21,7 @@ function failureCount(trace: Trace, overview: boolean) {
   return total.toLocaleString("zh-CN");
 }
 
-export function TraceUsage({ trace, run }: { trace: Trace; run?: AgentRun }) {
+export function TraceUsage({ trace, run, replay }: { trace: Trace; run?: AgentRun; replay?: TraceReplayMetrics }) {
   const overview = "choices" in trace;
   const measurement = overview ? undefined : trace.measurement;
   const { counts } = trace;
@@ -33,18 +34,22 @@ export function TraceUsage({ trace, run }: { trace: Trace; run?: AgentRun }) {
     (run?.receipt?.phases_cropped || run?.active_phases_cropped) && "阶段记录截断",
     run?.activity_next_cursor && "另有更早的活动",
   ].filter(Boolean);
-  const failedValue = failureCount(trace, overview);
+  const timeValue = replay ? duration(replay.elapsed) : trace.time;
+  const toolsValue = replay && replay.tools !== undefined ? replay.tools.toLocaleString("zh-CN") : counts.tools;
+  const failedValue = replay ? replay.errors.toLocaleString("zh-CN") : failureCount(trace, overview);
+  const failedTone = replay ? (replay.errors > 0 ? "danger" : undefined) :
+    (failedValue !== "0" && failedValue !== "未知" ? "danger" : undefined);
   const hasNotes = !!usage?.aggregates || counts.notes.length > 0 || !!measurement?.usage_calls_cropped ||
     !!trace.partial || coverage.length > 0;
   return <div className="trace-usage">
     <dl className="trace-metrics" aria-label={overview ? "协作全程用量" : "本轮用量"}>
-      <Metric label={overview ? "全程耗时" : "本轮耗时"} value={trace.time} />
+      <Metric label={overview ? "全程耗时" : "本轮耗时"} value={timeValue} />
       <div className="trace-cost"><dt>费用</dt><dd>{counts.costs.map((cost, index) => <span key={index}>{cost}</span>)}</dd></div>
       <Metric label="Token" value={counts.total} unit="Token" />
       <Metric label="缓存读取" value={counts.read} unit="Token" />
       <Metric label="模型调用" value={counts.calls} />
-      <Metric label="工具调用" value={counts.tools} />
-      <Metric label="失败" value={failedValue} unit="项" tone={failedValue !== "0" && failedValue !== "未知" ? "danger" : undefined} />
+      <Metric label="工具调用" value={toolsValue} />
+      <Metric label="失败" value={failedValue} unit="项" tone={failedTone} />
       {overview && <Metric label="成员" value={String(trace.members)} unit="人" />}
     </dl>
     {hasNotes && <div className="trace-usage-notes">

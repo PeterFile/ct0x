@@ -235,55 +235,142 @@ it("零值时间不占用时间范围，且不显示首条记录前", async () =
   expect(trace.getByRole("slider")).toHaveAttribute("max", "2000");
 });
 
-it("按观测时间回放，支持暂停、拖动、重播和调速", async () => {
+it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继续、重播、结束、拖动和调速", async () => {
   const detail = await open({ receipt });
   await showTrace(detail);
-  const trace = within(await screen.findByRole("dialog"));
+  const dialog = await screen.findByRole("dialog", { name: "追踪" });
+  const trace = within(dialog);
+  const usage = within(trace.getByLabelText("本轮用量"));
   const slider = trace.getByRole("slider", { name: "回放位置" });
-  const rows = screen.getByRole("dialog").querySelector<HTMLOListElement>(".trace-rows")!;
+  const rows = dialog.querySelector<HTMLOListElement>(".trace-rows")!;
   const speed = trace.getByRole("combobox", { name: "回放速度" });
+
+  expect(trace.getAllByRole("listitem")).toHaveLength(5);
   expect(rows).not.toHaveAttribute("data-replaying");
+  expect(trace.queryByRole("button", { name: "结束重放" })).toBeNull();
   expect(trace.getByRole("group", { name: "时间轴回放" })).not.toHaveAttribute("aria-describedby");
-  expect(within(speed).getAllByRole("option").map(item => item.textContent)).toEqual(["0.5×", "1×", "2×", "4×"]);
+  expect(within(speed).getAllByRole("option").map(item => item.textContent)).toEqual(["1×", "2×", "5×", "10×"]);
+
   vi.useFakeTimers();
   try {
-    fireEvent.change(trace.getByRole("combobox", { name: "回放速度" }), { target: { value: "2" } });
     fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    act(() => vi.advanceTimersByTime(1000));
-    expect(slider).toHaveValue("2000");
-    expect(rows.style.getPropertyValue("--playhead")).toBe("20%");
-    expect(rows).toHaveAttribute("data-playing");
-    expect(slider).toHaveAttribute("aria-valuetext", "2 秒");
-    fireEvent.click(trace.getByRole("button", { name: "暂停" }));
-    act(() => vi.advanceTimersByTime(1000));
-    expect(slider).toHaveValue("2000");
-    expect(rows).not.toHaveAttribute("data-playing");
-    expect(rows).toHaveAttribute("data-replaying");
-    fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    act(() => vi.advanceTimersByTime(500));
-    expect(slider).toHaveValue("3000");
-    fireEvent.pointerDown(slider);
-    act(() => vi.advanceTimersByTime(500));
-    expect(slider).toHaveValue("3000");
-    expect(rows).not.toHaveAttribute("data-playing");
-    fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    fireEvent.change(slider, { target: { value: "9000" } });
-    expect(rows.style.getPropertyValue("--playhead")).toBe("90%");
-    expect(rows).not.toHaveAttribute("data-playing");
-    fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    act(() => vi.advanceTimersByTime(600));
-    expect(slider).toHaveValue("10000");
-    expect(rows).not.toHaveAttribute("data-replaying");
-    expect(rows).not.toHaveAttribute("data-playing");
-    fireEvent.change(speed, { target: { value: "0.5" } });
-    fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    act(() => vi.advanceTimersByTime(400));
-    expect(slider).toHaveAttribute("aria-valuetext", "200 毫秒");
-    fireEvent.click(trace.getByRole("button", { name: "回到起点" }));
-    act(() => vi.advanceTimersByTime(400));
-    expect(slider).toHaveValue("0");
+    expect(trace.queryAllByRole("listitem")).toHaveLength(0);
+    expect(trace.queryByText("没有匹配的步骤")).toBeNull();
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("0 秒");
+    expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("0");
+    expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("0");
+    expect(usage.getByText("失败").nextElementSibling).not.toHaveAttribute("data-tone");
+    expect(trace.getByRole("button", { name: "暂停" })).toBeVisible();
+    expect(trace.getByRole("button", { name: "结束重放" })).toBeVisible();
+    expect(rows).toHaveAttribute("data-replaying", "true");
     expect(rows.style.getPropertyValue("--playhead")).toBe("0%");
-    expect(rows).not.toHaveAttribute("data-playing");
+    expect(slider).toHaveValue("0");
+    expect(slider).toHaveAttribute("aria-valuetext", "0 秒");
+    const root = trace.getByRole("button", { name: /数据成员/ });
+    expect(root).toHaveTextContent("0 秒");
+    expect(root.querySelectorAll(".trace-track i")).toHaveLength(0);
+
+    act(() => vi.advanceTimersByTime(4000));
+    expect(slider).toHaveValue("4000");
+    expect(slider).toHaveAttribute("aria-valuetext", "4 秒");
+    expect(rows.style.getPropertyValue("--playhead")).toBe("40%");
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("4 秒");
+    expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("2");
+    expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("0");
+    expect(root).toHaveTextContent("4 秒");
+    expect(root.querySelectorAll(".trace-track i")).toHaveLength(3);
+
+    const midItems = trace.getAllByRole("listitem");
+    expect(midItems).toHaveLength(3);
+    const thinking = midItems.find(item => item.textContent?.includes("思考"))!;
+    expect(thinking).toHaveTextContent(/思考.*2 秒/);
+    expect(thinking).not.toHaveAttribute("data-running");
+    expect(thinking.querySelector<HTMLElement>(".trace-track i")!.style.width).toBe("20%");
+
+    const reading = midItems.find(item => item.textContent?.includes("读取文件 · 销售.csv"))!;
+    expect(reading).toHaveAttribute("data-running", "true");
+    expect(reading).toHaveTextContent("1 秒");
+    expect(reading.querySelector(".trace-slowest")).toBeNull();
+    const readingBar = reading.querySelector<HTMLElement>(".trace-track i")!;
+    expect(readingBar).toHaveAttribute("data-running", "true");
+    expect(readingBar.style.left).toBe("30%");
+    expect(readingBar.style.width).toBe("10%");
+
+    expect(trace.queryByText("回答")).toBeNull();
+    expect(trace.queryByText("运行命令")).toBeNull();
+
+    fireEvent.click(trace.getByRole("button", { name: "暂停" }));
+    expect(trace.getByRole("button", { name: "继续" })).toBeVisible();
+    act(() => vi.advanceTimersByTime(2000));
+    expect(slider).toHaveValue("4000");
+    expect(trace.getAllByRole("listitem")).toHaveLength(3);
+    expect(trace.queryByText("回答")).toBeNull();
+
+    fireEvent.click(trace.getByRole("button", { name: "继续" }));
+    act(() => vi.advanceTimersByTime(5200));
+    const failed = trace.getAllByRole("listitem").find(item => item.getAttribute("data-failed") === "true")!;
+    expect(failed).toHaveTextContent(/运行命令.*失败/);
+    expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("1");
+    expect(usage.getByText("失败").nextElementSibling).toHaveAttribute("data-tone", "danger");
+    expect(usage.getByText("工具调用").nextElementSibling).toHaveTextContent("3");
+    const doneRead = trace.getAllByRole("listitem").find(item => item.textContent?.includes("读取文件 · 销售.csv"))!;
+    expect(doneRead).not.toHaveAttribute("data-running");
+    expect(doneRead.querySelector(".trace-slowest")).toHaveTextContent("最慢");
+
+    act(() => vi.advanceTimersByTime(1200));
+    expect(rows).not.toHaveAttribute("data-replaying");
+    expect(rows.style.getPropertyValue("--playhead")).toBe("");
+    expect(trace.queryByRole("button", { name: "结束重放" })).toBeNull();
+    expect(trace.getByRole("button", { name: "回放" })).toBeVisible();
+    expect(trace.getAllByRole("listitem")).toHaveLength(5);
+    expect(slider).toHaveValue("10000");
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("10 秒");
+
+    fireEvent.change(speed, { target: { value: "2" } });
+    fireEvent.click(trace.getByRole("button", { name: "从头重放" }));
+    expect(trace.queryAllByRole("listitem")).toHaveLength(0);
+    expect(trace.getByRole("button", { name: "暂停" })).toBeVisible();
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("0 秒");
+    act(() => vi.advanceTimersByTime(1600));
+    expect(slider).toHaveValue("3200");
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("3.2 秒");
+    expect(trace.getAllByRole("listitem").some(item => item.textContent?.includes("读取文件 · 销售.csv"))).toBe(true);
+
+    fireEvent.click(trace.getByRole("button", { name: "从头重放" }));
+    expect(trace.queryAllByRole("listitem")).toHaveLength(0);
+    expect(slider).toHaveValue("0");
+    act(() => vi.advanceTimersByTime(800));
+    expect(slider).toHaveValue("1600");
+    expect(trace.getAllByRole("listitem")).toHaveLength(1);
+
+    fireEvent.click(trace.getByRole("button", { name: "结束重放" }));
+    expect(rows).not.toHaveAttribute("data-replaying");
+    expect(trace.queryByRole("button", { name: "结束重放" })).toBeNull();
+    expect(trace.getByRole("button", { name: "回放" })).toBeVisible();
+    expect(trace.getAllByRole("listitem")).toHaveLength(5);
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("10 秒");
+
+    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    act(() => vi.advanceTimersByTime(1600));
+    fireEvent.pointerDown(slider);
+    act(() => vi.advanceTimersByTime(1600));
+    expect(slider).toHaveValue("3200");
+    expect(trace.getByRole("button", { name: "继续" })).toBeVisible();
+
+    fireEvent.change(slider, { target: { value: "5000" } });
+    expect(rows).toHaveAttribute("data-replaying", "true");
+    expect(rows.style.getPropertyValue("--playhead")).toBe("50%");
+    expect(trace.getAllByRole("listitem")).toHaveLength(3);
+    expect(trace.queryByText("回答")).toBeNull();
+    expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("5 秒");
+    expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("0");
+    expect(trace.getByRole("button", { name: "继续" })).toBeVisible();
+
+    fireEvent.change(slider, { target: { value: "10000" } });
+    expect(rows).not.toHaveAttribute("data-replaying");
+    expect(trace.queryByRole("button", { name: "结束重放" })).toBeNull();
+    expect(trace.getByRole("button", { name: "回放" })).toBeVisible();
+    expect(trace.getAllByRole("listitem")).toHaveLength(5);
   } finally {
     vi.useRealTimers();
   }
@@ -310,7 +397,8 @@ it("不从阶段、更新时间或不可信回执推算调用次数、时长和�
   expect(trace.getByText(/记录不完整/)).toBeVisible();
   expect(trace.queryByText("最慢")).toBeNull();
   expect(trace.getByRole("button", { name: "回放" })).toBeDisabled();
-  expect(trace.getByRole("button", { name: "回到起点" })).toBeDisabled();
+  expect(trace.getByRole("button", { name: "从头重放" })).toBeDisabled();
+  expect(trace.queryByRole("button", { name: "结束重放" })).toBeNull();
   expect(trace.getByRole("combobox", { name: "回放速度" })).toBeDisabled();
   expect(trace.getByRole("slider", { name: "回放位置" })).toBeDisabled();
   expect(trace.getByRole("slider", { name: "回放位置" })).toHaveAttribute("aria-valuetext", "时间不足");
