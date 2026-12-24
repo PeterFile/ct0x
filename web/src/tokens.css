@@ -101,9 +101,9 @@
   --color-trace-failed-text: #f2838c;
   --color-trace-playhead: #3b76f0;
   --color-trace-glow-mid: #679cf9;
-  --color-trace-glow-tip: #b4b2ff;
-  --color-trace-glow-halo: rgb(118 156 250 / 52%);
-  --color-trace-sheen: rgb(255 255 255 / 26%);
+  --color-trace-glow-tip: #9cb8fc;
+  --color-trace-glow-halo: rgb(118 156 250 / 24%);
+  --color-trace-sheen: rgb(255 255 255 / 11%);
   --color-trace-row-selected: rgb(66 131 244 / 11%);
   --color-trace-row-selected-border: rgb(66 131 244 / 26%);
   --color-trace-slowest-bg: #35353a;

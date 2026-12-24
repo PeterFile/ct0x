@@ -462,20 +462,21 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 .trace-parent-rail[data-running="true"] {
   width: var(--playhead, 0%);
   opacity: 0.72;
-  background: linear-gradient(90deg, transparent 0%, transparent max(0%, calc(100% - 26px)), var(--color-trace-glow-mid) max(0%, calc(100% - 8px)), var(--color-trace-glow-tip) 100%),
+  background: linear-gradient(90deg, transparent 0%, transparent max(0%, calc(100% - 16px)), var(--color-trace-glow-mid) max(0%, calc(100% - 5px)), var(--color-trace-glow-tip) 100%),
     repeating-linear-gradient(-45deg, var(--color-trace-wait-dark) 0 3px, var(--color-trace-wait-light) 3px 5px);
-  box-shadow: 0 0 12px var(--color-trace-glow-halo);
+  box-shadow: 0 0 5px var(--color-trace-glow-halo);
 }
 .trace-parent-rail[data-running="true"]::after {
   content: "";
   position: absolute;
-  right: -7px;
+  right: -4px;
   top: 50%;
-  width: 20px;
-  height: 20px;
+  width: 14px;
+  height: 14px;
   transform: translateY(-50%);
   border-radius: 50%;
-  background: radial-gradient(circle, var(--color-trace-glow-tip) 0%, var(--color-trace-glow-mid) 36%, transparent 72%);
+  background: radial-gradient(circle, var(--color-trace-glow-tip) 0%, var(--color-trace-glow-mid) 28%, transparent 66%);
+  animation: trace-tip-pulse 3.2s ease-in-out infinite;
   pointer-events: none;
 }
 .trace-parent-item .trace-track i {
@@ -484,6 +485,15 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   min-width: 4px;
   border-radius: var(--radius-pill);
   z-index: 1;
+}
+.trace-parent-item .trace-track i[data-running="true"] {
+  min-width: 4px;
+  background: var(--bar);
+  box-shadow: none;
+  animation: none;
+}
+.trace-parent-item .trace-track i[data-running="true"]::after {
+  display: none;
 }
 .trace-name, .trace-time { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .trace-name > svg:not(.avatar-art) { flex: none; color: var(--color-muted); }
@@ -624,24 +634,24 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 .trace-track i[data-running="true"] {
   min-width: 10px;
   background:
-    linear-gradient(90deg, transparent 0%, transparent max(0%, calc(100% - 28px)), var(--color-trace-glow-mid) max(0%, calc(100% - 10px)), var(--color-trace-glow-tip) 100%),
+    linear-gradient(90deg, transparent 0%, transparent max(0%, calc(100% - 16px)), var(--color-trace-glow-mid) max(0%, calc(100% - 5px)), var(--color-trace-glow-tip) 100%),
     linear-gradient(90deg, transparent 0%, var(--color-trace-sheen) 50%, transparent 100%) 0 0 / 200% 100%,
     var(--bar);
-  box-shadow: 0 0 12px var(--color-trace-glow-halo);
-  animation: trace-bar-sheen 1.5s ease-in-out infinite;
+  box-shadow: 0 0 5px var(--color-trace-glow-halo);
+  animation: trace-bar-sheen 3.6s ease-in-out infinite;
   z-index: 2;
 }
 .trace-track i[data-running="true"]::after {
   content: "";
   position: absolute;
-  right: -7px;
+  right: -4px;
   top: 50%;
-  width: 22px;
-  height: 22px;
+  width: 14px;
+  height: 14px;
   transform: translateY(-50%);
   border-radius: 50%;
-  background: radial-gradient(circle, var(--color-trace-glow-tip) 0%, var(--color-trace-glow-mid) 36%, transparent 72%);
-  animation: trace-tip-pulse 1.4s ease-in-out infinite;
+  background: radial-gradient(circle, var(--color-trace-glow-tip) 0%, var(--color-trace-glow-mid) 28%, transparent 66%);
+  animation: trace-tip-pulse 3.2s ease-in-out infinite;
   pointer-events: none;
 }
 @keyframes trace-row-in {
@@ -666,18 +676,19 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 }
 @keyframes trace-tip-pulse {
   0%, 100% {
-    opacity: 0.78;
-    transform: translateY(-50%) scale(0.92);
+    opacity: 0.34;
+    transform: translateY(-50%) scale(0.95);
   }
   50% {
-    opacity: 1;
-    transform: translateY(-50%) scale(1.1);
+    opacity: 0.62;
+    transform: translateY(-50%) scale(1.04);
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .trace-rows[data-replaying="true"] > li:not(.trace-parent-item),
   .trace-track i[data-running="true"],
   .trace-track i[data-running="true"]::after,
+  .trace-parent-rail[data-running="true"]::after,
   .trace-metric-tick,
   .trace-mx-corner,
   .trace-mx-diag,
@@ -685,7 +696,8 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   .trace-mx-outer {
     animation: none;
   }
-  .trace-track i[data-running="true"]::after {
+  .trace-track i[data-running="true"]::after,
+  .trace-parent-rail[data-running="true"]::after {
     display: none;
   }
 }
