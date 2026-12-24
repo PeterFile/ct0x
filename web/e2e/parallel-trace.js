@@ -75,6 +75,7 @@ async page => {
   const slider = dialog.getByRole("slider", { name: "回放位置" });
   if (Number(await slider.getAttribute("max")) !== elapsed) throw Error("回放范围与真实全程耗时不符");
   await slider.press("Home");
+  if (await entries.count() !== 0) throw Error("协作全程回放起点应为空列表");
   await slider.press("PageUp");
   if (Number(await slider.inputValue()) <= 0 || await dialog.evaluate(el =>
     el.scrollWidth > el.clientWidth || [...el.querySelectorAll("button, input, select")].some(control =>
@@ -82,6 +83,8 @@ async page => {
     throw Error("窄屏操作溢出或键盘不能回放");
   }
   await page.screenshot({ path: "mobile.png" });
+  await button(dialog, "结束重放").click();
+  if (await entries.count() !== 4) throw Error("结束重放后未恢复协作全程步骤");
   await button(rows, /^样本检查/).press("Enter");
   await entries.filter({ hasText: /样本\.csv/ }).waitFor();
   const member = await metrics();

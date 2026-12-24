@@ -77,11 +77,15 @@ async (page, checkAvatarFrames) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await dialog.getByRole("combobox", { name: "回放速度" }).selectOption("2");
     const slider = dialog.getByRole("slider", { name: "回放位置" });
-    await button("回到起点").click();
-    await button("回放").click();
+    await button("从头重放").click();
     await page.waitForFunction(() => Number(document.querySelector('input[aria-label="回放位置"]').value) > 0);
     await button("暂停").click();
+    await button("继续").waitFor();
+    await checkWidth();
+    await button("结束重放").click();
+    if (await button("结束重放").count()) throw new Error("结束重放后未退出回放状态");
     await slider.press("Home");
+    if (await rows.getByRole("listitem").count() !== 0) throw new Error("回放起点未从空时间线开始");
     await slider.press("PageUp");
     if (Number(await slider.inputValue()) <= 0) throw new Error("键盘无法定位回放位置");
     await checkWidth();
