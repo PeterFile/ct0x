@@ -1,7 +1,8 @@
 import { useId } from "react";
 import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { ConnectionModelSelect, connectionModelRef } from "../ConnectionModelSelect";
-import { Form, id, type Write } from "./shared";
+import { Form } from "../../ui/FormControls";
+import { id, type Write } from "./shared";
 import "./provider-connection.css";
 
 export function configurationPath(provider: string) {

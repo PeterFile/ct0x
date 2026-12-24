@@ -760,8 +760,16 @@
   color: var(--color-heading);
 }
 .task-empty-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
   padding-inline: var(--space-2);
   font-size: var(--text-compact);
+}
+.task-empty-filter .button-link {
+  font-size: inherit;
+  padding-inline: 0;
 }
 .ops .channel-todos-count {
   color: var(--color-secondary);

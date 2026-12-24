@@ -261,6 +261,13 @@ details[open] > summary .usage-limits { display: none; }
   border: 0;
   border-radius: var(--radius-sm);
 }
+.usage-trend .usage-day::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  align-self: center;
+  background: var(--color-indicator);
+}
 .usage-trend .usage-day:hover:not(:disabled) { background: var(--color-hover); }
 .usage-trend .usage-day strong { color: var(--color-heading); margin-inline-start: auto; }
 .usage-trend .usage-day strong::after {
@@ -312,24 +319,24 @@ details[open] > summary .usage-limits { display: none; }
   background: transparent;
 }
 .usage-chart button:hover:not(:disabled) { background-color: var(--color-hover); border-color: transparent; }
-.usage-chart .usage-column {
+.usage-chart button:focus-visible { background: var(--color-selected-strong); }
+.usage-chart svg {
   position: absolute;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(30px, 68%);
-  min-height: 3px;
-  border-radius: 4px 4px 0 0;
-  background: var(--color-indicator);
-  transition: background-color var(--motion-fast) var(--motion-ease);
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  fill: var(--color-indicator);
 }
-.usage-chart button[data-highlight=true] :is(.usage-column, i) { background: var(--color-mention); }
-.usage-chart button[data-empty=true] .usage-column { background: var(--color-muted); min-height: 1px; }
-.usage-chart button[data-empty=true][data-highlight=true] .usage-column { background: var(--color-mention); }
+.usage-chart line { stroke: var(--color-indicator); stroke-width: 2; }
+.usage-chart button[data-highlight=true] rect { fill: var(--color-mention); }
+.usage-chart button[data-highlight=true] i { background: var(--color-mention); }
 @media (any-pointer: coarse) {
   .usage-trend .usage-chart-wrap { display: block; min-height: auto; }
   .usage-chart::before, .usage-chart::after,
-  .usage-trend .usage-peak, .usage-trend .usage-column { display: none; }
+  .usage-trend .usage-peak, .usage-trend .usage-chart svg { display: none; }
   .usage-trend .usage-chart {
     display: grid;
     min-height: auto;
@@ -367,10 +374,22 @@ details[open] > summary .usage-limits { display: none; }
   }
   .usage-period::after { content: ""; width: 100%; height: 1px; background: var(--color-rule); }
   .usage-period i { z-index: 1; }
+  .usage-period i::after {
+    content: "";
+    position: absolute;
+    left: max(0px, 100% - 6px);
+    bottom: 0;
+    width: 6px;
+    height: 6px;
+    background: inherit;
+  }
 }
 @media (forced-colors: active) {
-  .usage-chart :is(.usage-column, i) { forced-color-adjust: none; background: ButtonText; }
-  .usage-chart button[data-highlight=true] :is(.usage-column, i) { background: Highlight; }
+  .usage-chart svg { forced-color-adjust: none; fill: ButtonText; }
+  .usage-chart line { stroke: ButtonText; }
+  .usage-chart button[data-highlight=true] rect { fill: Highlight; }
+  .usage-trend .usage-day::before, .usage-chart i { forced-color-adjust: none; background: ButtonText; }
+  .usage-chart button[data-highlight=true] i { background: Highlight; }
 }
 .usage-ranking ol { list-style: none; max-height: 196px; overflow: auto; margin: 0; padding: 2px; display: grid; gap: 2px; }
 .usage-ranking li { min-width: 0; container: rank / inline-size; }
