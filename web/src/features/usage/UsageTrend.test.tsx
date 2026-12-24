@@ -61,3 +61,38 @@ it("三十天按三天一组，缺口不制造零值段，边界取实际出现�
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-09-01", to: "2026-09-03" });
   expect(screen.getByRole("button", { name: "2026-09-30，29 Token" })).toBeVisible();
 });
+
+it("跨年只连接相邻日期，缺报两侧的独立方点可以预览和筛选", () => {
+  const days = [day("2026-12-29", 12), day("2026-12-31"), day("2027-01-01", 24), day("2027-01-03", 18)];
+  const onChange = vi.fn();
+  render(<UsageTrend days={days} onChange={onChange} />);
+  const points = screen.getAllByRole("button");
+  expect(points).toHaveLength(4);
+  for (const point of points) {
+    const marker = point.querySelector("rect");
+    const width = marker?.getAttribute("width");
+    expect(Number(width)).toBeGreaterThan(0);
+    expect(marker?.getAttribute("height")).toBe(width);
+  }
+  expect(points[0].querySelector("line")).toBeNull();
+  expect(points[1].querySelector("line")).toHaveAttribute("y1", "100%");
+  expect(points[1].querySelector("line")).toHaveAttribute("y2", "0%");
+  expect(points[2].querySelector("line")).toBeNull();
+  expect(points[3].querySelector("line")).toBeNull();
+  fireEvent.focus(points[3]);
+  expect(screen.getByRole("region", { name: "用量趋势" })).toHaveTextContent("预览区间 2027-01-03");
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(points[3]);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2027-01-03", to: "2027-01-03" });
+});
+
+it("全零时仍显示基线上的方点，区间内部缺日则与两侧断开", () => {
+  const days = Array.from({ length: 30 }, (_, i) => day("2026-09-" + String(i + 1).padStart(2, "0")));
+  const { container } = render(<UsageTrend days={days.filter(item => item.date !== "2026-09-05")} onChange={vi.fn()} />);
+  expect(container.querySelectorAll('rect[y="100%"]')).toHaveLength(10);
+  const points = screen.getAllByRole("button");
+  expect(points[0].querySelector("line")).toBeNull();
+  expect(points[1]).toHaveAccessibleName("2026-09-04 至 2026-09-06，0 Token，仅含 2 天记录");
+  expect(points[1].querySelector("line")).toBeNull();
+  expect(container.querySelectorAll("line")).toHaveLength(7);
+});

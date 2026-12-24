@@ -13,11 +13,11 @@ function intervals(days: UsageReport["days"]) {
   const groups = new Map<number, Interval>();
   for (const day of days) {
     const key = Math.floor((ordinal(day.date) - start) / length);
-    const bar = groups.get(key) ?? { from: day.date, to: day.date, tokens: 0, days: 0 };
-    bar.to = day.date;
-    bar.tokens += totalTokens(day);
-    bar.days++;
-    groups.set(key, bar);
+    const period = groups.get(key) ?? { from: day.date, to: day.date, tokens: 0, days: 0 };
+    period.to = day.date;
+    period.tokens += totalTokens(day);
+    period.days++;
+    groups.set(key, period);
   }
   return [...groups.values()];
 }
@@ -32,22 +32,27 @@ function shortLabel({ from, to }: Period, sameYear: boolean) {
   return from === to ? short(from) : short(from) + "–" + short(to);
 }
 
-function coverage(bar: Interval) {
-  return ordinal(bar.to) - ordinal(bar.from) + 1 > bar.days ? "仅含 " + bar.days + " 天记录" : "";
+function incomplete(period: Interval) {
+  return ordinal(period.to) - ordinal(period.from) + 1 > period.days;
+}
+
+function coverage(period: Interval) {
+  return incomplete(period) ? "仅含 " + period.days + " 天记录" : "";
 }
 
 export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onChange: (value: Period) => void }) {
   const [preview, setPreview] = useState<string>();
-  const bars = intervals(days);
-  if (!bars.length) return null;
-  const peak = bars.reduce((best, bar) => bar.tokens > best.tokens ? bar : best);
-  const active = bars.find(bar => bar.from === preview) ?? peak;
-  const first = bars[0].from;
-  const last = bars[bars.length - 1].to;
+  const periods = intervals(days);
+  if (!periods.length) return null;
+  const peak = periods.reduce((best, period) => period.tokens > best.tokens ? period : best);
+  const active = periods.find(period => period.from === preview) ?? peak;
+  const first = periods[0].from;
+  const last = periods[periods.length - 1].to;
   const sameYear = first.slice(0, 4) === last.slice(0, 4);
-  const amount = (bar: Interval) => count(bar.tokens) + " Token";
-  const label = (bar: Interval) => [intervalLabel(bar), amount(bar), coverage(bar)].filter(Boolean).join("，");
-  if (bars.length === 1) return <section aria-label="用量趋势" className="usage-trend">
+  const amount = (period: Interval) => count(period.tokens) + " Token";
+  const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join("，");
+  const percent = (period: Interval) => peak.tokens ? period.tokens / peak.tokens * 100 : 0;
+  if (periods.length === 1) return <section aria-label="用量趋势" className="usage-trend">
     <h3>Token 趋势</h3>
     <button className="usage-day" type="button" aria-label={label(active)} onClick={() => onChange({ from: first, to: last })}>
       <time dateTime={first}>{first}</time>
@@ -57,23 +62,28 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   return <section aria-label="用量趋势" className="usage-trend" onMouseLeave={() => setPreview(undefined)}>
     <h3>Token 趋势</h3>
     <p>
-      <span>{active === peak ? "峰值区间" : "预览区间"} {intervalLabel(active)}</span>
+      <span>{active === peak ? "峰值区间" : "预览区间"} <span>{intervalLabel(active)}</span></span>
       <strong>{amount(active)}</strong>
       {coverage(active) && <small>{coverage(active)}</small>}
     </p>
     <div className="usage-chart-wrap">
       <span className="usage-peak" aria-hidden="true">{count(peak.tokens)}</span>
       <div className="usage-chart">
-        {bars.map(bar => {
-          const size = (peak.tokens ? bar.tokens / peak.tokens * 100 : 0) + "%";
-          return <button type="button" key={bar.from} aria-label={label(bar)}
-            onMouseEnter={() => setPreview(bar.from)} onFocus={() => setPreview(bar.from)} onBlur={() => setPreview(undefined)}
-            data-highlight={bar === active} data-empty={!bar.tokens} onClick={() => onChange({ from: bar.from, to: bar.to })}>
-            <span className="usage-column" style={{ height: size }} />
+        {periods.map((period, index) => {
+          const next = periods[index + 1];
+          const connected = next && ordinal(next.from) === ordinal(period.to) + 1 && !incomplete(period) && !incomplete(next);
+          const y = (100 - percent(period)) + "%";
+          return <button type="button" key={period.from} aria-label={label(period)}
+            onMouseEnter={() => setPreview(period.from)} onFocus={() => setPreview(period.from)} onBlur={() => setPreview(undefined)}
+            data-highlight={period === active} onClick={() => onChange({ from: period.from, to: period.to })}>
+            <svg aria-hidden="true">
+              {connected && <line x1="50%" y1={y} x2="150%" y2={(100 - percent(next)) + "%"} />}
+              <rect x="50%" y={y} width="8" height="8" transform="translate(-4 -4)" />
+            </svg>
             <span className="usage-period">
-              {shortLabel(bar, sameYear)}
-              <strong>{count(bar.tokens)}</strong>
-              <i style={{ width: size }} />
+              {shortLabel(period, sameYear)}
+              <strong>{count(period.tokens)}</strong>
+              <i style={{ width: percent(period) + "%" }} />
             </span>
           </button>;
         })}
