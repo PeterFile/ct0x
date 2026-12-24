@@ -1,9 +1,19 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { providerName } from "../../api/accounts";
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { errorText, request } from "../../api/client";
 import { quotasPath, type QuotaReport, type QuotaWindow } from "../../api/quotas";
 import { useQuery } from "../../api/queries";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
+import { ProviderIcon } from "../operations/ProviderIcon";
+import {
+  formatRemainingPercent,
+  QuotaPopover,
+  quotaTargetKey,
+  quotaWindowKey,
+  selectQuotaEntries,
+  type QuotaEntry,
+  type QuotaRoute,
+} from "./QuotaPopover";
 import "./quota.css";
 
 export const Quotas = createContext<{ data?: QuotaReport; providers?: DriverSpec[]; error?: string; reload: () => void } | null>(null);
@@ -11,9 +21,9 @@ export const Quotas = createContext<{ data?: QuotaReport; providers?: DriverSpec
 export function QuotaMonitor({ revision, children }: { revision: number; children: ReactNode }) {
   const [tick, setTick] = useState(0);
   const { data, error } = useQuery<QuotaReport>(quotasPath, revision + tick);
-  const showNames = data?.monitoring && data.items?.some(item => item.default && !item.paused && item.status === "ok" && !item.stale);
-  const providers = useQuery<DriverSpec[]>(showNames ? "/api/v1/providers" : "", revision);
-  const reload = () => setTick(n => n + 1);
+  const needProviders = Boolean(data?.items?.length);
+  const providers = useQuery<DriverSpec[]>(needProviders ? "/api/v1/providers" : "", revision);
+  const reload = useCallback(() => setTick(n => n + 1), []);
   useEffect(() => {
     const refresh = () => { if (!document.hidden) reload(); };
     const timer = window.setInterval(refresh, 30000);
@@ -22,38 +32,248 @@ export function QuotaMonitor({ revision, children }: { revision: number; childre
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, []);
+  }, [reload]);
   return <Quotas.Provider value={{ data, providers: providers.data, error, reload }}>{children}</Quotas.Provider>;
 }
 
 export function percent(value: number) {
-  if (value > 0 && value < 0.1) return "<0.1%";
-  if (value > 99.9 && value < 100) return ">99.9%";
-  return Number(value.toFixed(1)) + "%";
+  return formatRemainingPercent(value);
 }
 
 export function remaining(entry: QuotaWindow) {
   return percent(Math.max(0, 100 - entry.used_percent));
 }
 
-export function QuotaShortcut({ open }: { open: () => void }) {
+export function QuotaShortcut({
+  open,
+  onNavigate,
+}: {
+  open?: () => void;
+  onNavigate?: (route: QuotaRoute) => void;
+}) {
   const state = useContext(Quotas);
-  if (!state) return null;
-  const report = state.data;
-  const alerts = report?.monitoring ? report.alerts ?? [] : [];
-  const rows = report?.items?.filter(item => item.default && !item.paused && item.status === "ok" && !item.stale)
-    .flatMap(item => {
-      const short = item.windows?.find(w => w.key === "five_hour");
-      const week = item.windows?.find(w => w.key === "seven_day");
-      if (!short && !week) return [];
-      const label = providerName(state.providers, item.provider_id);
-      return [<span key={item.provider_id}>{label}{short && " 5h " + remaining(short)}{week && " 周 " + remaining(week)}</span>];
+  const [popoverOpen, setPopoverOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState<Set<string>>(() => new Set());
+  const [refreshError, setRefreshError] = useState("");
+  const [recovered, setRecovered] = useState<Map<string, number>>(() => new Map());
+  const [recoveredProviders, setRecoveredProviders] = useState<Set<string>>(() => new Set());
+  const prevRemainingRef = useRef<Map<string, number>>(new Map());
+  const recoveryTimersRef = useRef<Map<string, number>>(new Map());
+  const providerTimersRef = useRef<Map<string, number>>(new Map());
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const trayRef = useRef<HTMLDivElement>(null);
+  const popoverId = useId();
+
+  const report = state?.data;
+  const entries = useMemo(() => selectQuotaEntries(report, state?.providers), [report, state?.providers]);
+  const refreshableEntries = useMemo(() => entries.filter(entry => entry.canRefresh), [entries]);
+
+  useEffect(() => {
+    const items = report?.items;
+    if (!items) return;
+    const prevMap = prevRemainingRef.current;
+    const newlyRecovered: Array<{ windowKey: string; providerId: string; delta: number }> = [];
+
+    for (const item of items) {
+      if (item.status !== "ok" || item.stale) continue;
+      for (const window of item.windows ?? []) {
+        const key = quotaWindowKey(item, window.key);
+        const rem = Math.max(0, Math.min(100, 100 - window.used_percent));
+        const prev = prevMap.get(key);
+        if (prev !== undefined && rem > prev + 0.05) {
+          newlyRecovered.push({ windowKey: key, providerId: item.provider_id, delta: rem - prev });
+        }
+        prevMap.set(key, rem);
+      }
+    }
+
+    if (!newlyRecovered.length) return;
+
+    setRecovered(current => {
+      const next = new Map(current);
+      for (const hit of newlyRecovered) next.set(hit.windowKey, hit.delta);
+      return next;
     });
-  return <button type="button" className="quota-shortcut" data-warning={alerts.length > 0}
-    aria-label={"查看账号与额度" + (alerts.length ? "，" + alerts.length + " 条提醒" : "")}
-    onClick={open}>
-    <Icon name="usage" size={14} />
-    <span>{!state.error && report?.monitoring && rows?.length ? rows : "账号与额度"}</span>
-    <span role="status">{alerts.length > 0 && <span className="notification-count" aria-label={alerts.length + " 条额度提醒"}>{alerts.length}</span>}</span>
-  </button>;
+    setRecoveredProviders(current => {
+      const next = new Set(current);
+      for (const hit of newlyRecovered) next.add(hit.providerId);
+      return next;
+    });
+
+    for (const hit of newlyRecovered) {
+      const oldWinTimer = recoveryTimersRef.current.get(hit.windowKey);
+      if (oldWinTimer) window.clearTimeout(oldWinTimer);
+      recoveryTimersRef.current.set(hit.windowKey, window.setTimeout(() => {
+        recoveryTimersRef.current.delete(hit.windowKey);
+        setRecovered(current => {
+          if (!current.has(hit.windowKey)) return current;
+          const next = new Map(current);
+          next.delete(hit.windowKey);
+          return next;
+        });
+      }, 2200));
+
+      const oldProvTimer = providerTimersRef.current.get(hit.providerId);
+      if (oldProvTimer) window.clearTimeout(oldProvTimer);
+      providerTimersRef.current.set(hit.providerId, window.setTimeout(() => {
+        providerTimersRef.current.delete(hit.providerId);
+        setRecoveredProviders(current => {
+          if (!current.has(hit.providerId)) return current;
+          const next = new Set(current);
+          next.delete(hit.providerId);
+          return next;
+        });
+      }, 1800));
+    }
+  }, [report]);
+
+  useEffect(() => () => {
+    for (const timer of recoveryTimersRef.current.values()) window.clearTimeout(timer);
+    for (const timer of providerTimersRef.current.values()) window.clearTimeout(timer);
+  }, []);
+
+  const closePopover = useCallback((restoreFocus = false) => {
+    setPopoverOpen(false);
+    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  if (!state) return null;
+
+  const alerts = report?.monitoring ? report.alerts ?? [] : [];
+  const hasDanger = entries.some(entry => entry.tone === "danger");
+  const hasWarning = alerts.length > 0 || entries.some(entry => entry.tone === "warning");
+  const showChips = !state.error && Boolean(report?.monitoring) && entries.length > 0;
+  const visibleEntries = entries.slice(0, 2);
+  const hiddenCount = Math.max(0, entries.length - visibleEntries.length);
+  const refreshingAll = refreshableEntries.length > 0 && refreshableEntries.every(entry => refreshing.has(quotaTargetKey(entry.item)));
+
+  async function refreshEntries(targets: QuotaEntry[]) {
+    const valid = targets.filter(entry => entry.canRefresh);
+    if (!valid.length) return;
+    const keys = valid.map(entry => quotaTargetKey(entry.item));
+    setRefreshError("");
+    setRefreshing(current => {
+      const next = new Set(current);
+      for (const key of keys) next.add(key);
+      return next;
+    });
+    try {
+      const results = await Promise.allSettled(
+        valid.map(entry => request<QuotaReport>(`${quotasPath}/refresh`, {
+          method: "POST",
+          body: { provider_id: entry.item.provider_id, account_id: entry.item.account_id },
+        })),
+      );
+      let succeeded = false;
+      let firstError = "";
+      for (const result of results) {
+        if (result.status === "fulfilled") succeeded = true;
+        else if (!firstError) firstError = errorText(result.reason);
+      }
+      if (succeeded) state?.reload();
+      if (firstError) setRefreshError(firstError);
+    } finally {
+      setRefreshing(current => {
+        const next = new Set(current);
+        for (const key of keys) next.delete(key);
+        return next;
+      });
+    }
+  }
+
+  function handleNavigate(route: QuotaRoute) {
+    if (onNavigate) onNavigate(route);
+    else open?.();
+  }
+
+  return (
+    <div ref={trayRef} className="quota-tray">
+      <button
+        ref={triggerRef}
+        type="button"
+        className="quota-shortcut"
+        data-warning={hasWarning || undefined}
+        data-danger={hasDanger || undefined}
+        aria-haspopup="dialog"
+        aria-expanded={popoverOpen}
+        aria-controls={popoverOpen ? popoverId : undefined}
+        aria-label={`查看账号与额度${alerts.length ? `，${alerts.length} 条提醒` : ""}`}
+        onClick={() => setPopoverOpen(value => !value)}
+      >
+        {showChips ? (
+          <>
+            <span className="quota-tray-prefix">剩余</span>
+            <span className="quota-tray-chips">
+              {visibleEntries.map(entry => {
+                const isRecovered = recoveredProviders.has(entry.providerId);
+                return (
+                  <span
+                    key={entry.providerId}
+                    className="quota-chip"
+                    data-tone={entry.tone}
+                    data-recovered={isRecovered || undefined}
+                  >
+                    <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
+                    {entry.isHealthy && entry.lowestRemaining !== undefined ? (
+                      <span className="quota-chip-value">{formatRemainingPercent(entry.lowestRemaining)}</span>
+                    ) : (
+                      <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
+                    )}
+                  </span>
+                );
+              })}
+              {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
+            </span>
+          </>
+        ) : (
+          <>
+            <Icon name="usage" size={14} />
+            <span className="quota-tray-fallback">账号与额度</span>
+          </>
+        )}
+        <span role="status" className="quota-tray-status">
+          {alerts.length > 0 && (
+            <span className="notification-count quota-tray-badge" aria-label={`${alerts.length} 条额度提醒`}>
+              {alerts.length}
+            </span>
+          )}
+        </span>
+      </button>
+
+      {!state.error && refreshableEntries.length > 0 && (
+        <button
+          type="button"
+          className="icon-button quota-bar-refresh quota-refresh-button"
+          aria-label="刷新额度"
+          data-tip="刷新"
+          disabled={refreshingAll}
+          data-spinning={refreshingAll || undefined}
+          onClick={() => void refreshEntries(refreshableEntries)}
+        >
+          <Icon name="refresh" size={13} />
+        </button>
+      )}
+
+      {popoverOpen && (
+        <QuotaPopover
+          id={popoverId}
+          anchorRef={triggerRef}
+          trayRef={trayRef}
+          report={report}
+          entries={entries}
+          error={state.error}
+          refreshError={refreshError}
+          refreshing={refreshing}
+          refreshingAll={refreshingAll}
+          recovered={recovered}
+          onClearRefreshError={() => setRefreshError("")}
+          onRefreshAll={() => void refreshEntries(refreshableEntries)}
+          onRefreshEntry={entry => void refreshEntries([entry])}
+          onRetry={state.reload}
+          onNavigate={handleNavigate}
+          onClose={closePopover}
+        />
+      )}
+    </div>
+  );
 }

@@ -55,6 +55,11 @@
   --color-danger-bg-hover: #ab2b30;
   --color-danger-soft: rgb(201 55 61 / 15%);
   --color-danger-border: rgb(201 55 61 / 28%);
+  --color-progress-track: rgb(255 255 255 / 11%);
+  --color-progress-default: #5b93f8;
+  --color-progress-success: #70dca2;
+  --color-progress-sheen: rgb(255 255 255 / 45%);
+  --color-progress-recover-glow: rgb(112 220 162 / 30%);
   --color-focus: #7cb3e6;
   --color-mark-bg: rgb(232 168 56 / 24%);
   --color-diff-add-bg: rgb(46 160 67 / 12%);

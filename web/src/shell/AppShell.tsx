@@ -186,7 +186,7 @@ export function AppShell({
         <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="设置" onClick={() => onNavigate("providers")}>
           <Icon name="settings" size={16} />
         </button>
-        <QuotaShortcut open={() => onNavigate("accounts")} />
+        <QuotaShortcut onNavigate={onNavigate} />
         {status !== "live" && (listOnly || status === "connecting") &&
           <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
       </div>
