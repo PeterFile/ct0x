@@ -84,7 +84,7 @@
   line-height: 1;
   white-space: nowrap;
   flex: none;
-  transition: background-color 220ms var(--motion-ease), color 220ms var(--motion-ease), border-color 220ms var(--motion-ease);
+  transition: background-color var(--motion-duration) var(--motion-ease), color var(--motion-duration) var(--motion-ease), border-color var(--motion-duration) var(--motion-ease);
 }
 .trace-status-pill[data-tone="running"] {
   background: var(--color-trace-running-bg);
@@ -360,7 +360,7 @@
 }
 .trace-axis .trace-no-scale { grid-column: 2; }
 .trace-axis .trace-scale-basis { flex-basis: 100%; color: var(--color-secondary); }
-.trace-rows > li { scroll-margin-block-start: 4.5rem; }
+.trace-rows > li { scroll-margin-block-start: calc(var(--trace-axis-height) + 48px); }
 .trace-axis > span:last-child { text-align: right; }
 .trace-rows {
   list-style: none;
@@ -574,7 +574,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   min-width: 5px;
   border-radius: var(--radius-pill);
   background: var(--bar);
-  transition: box-shadow 200ms var(--motion-ease);
+  transition: box-shadow var(--motion-duration) var(--motion-ease);
 }
 .trace-rows li[data-failed=true] .trace-track i {
   min-width: 14px;
@@ -591,7 +591,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   background: var(--color-danger-soft);
   border-top: 1px solid var(--color-danger-border);
   border-bottom: var(--trace-border);
-  color: var(--color-trace-failed);
+  color: var(--color-trace-failed-text);
   font-family: var(--font-mono);
   font-size: var(--text-compact);
   line-height: 1.5;

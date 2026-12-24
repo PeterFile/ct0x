@@ -95,12 +95,13 @@ function decimalPlaces(value: string | number) {
 
 function formatReplayCost(cost: TraceReplayCost, progress: number) {
   const scaled = Math.max(0, cost.amount * progress);
-  if (scaled > 0 && scaled < 1e-8) return `${cost.prefix} < $0.00000001`;
+  const symbol = cost.currency === "USD" ? "$" : cost.currency + " ";
+  if (scaled > 0 && scaled < 1e-8) return `${cost.prefix} < ${symbol}0.00000001`;
   const formatted = new Intl.NumberFormat("en-US", {
     minimumFractionDigits: Math.min(2, cost.decimals),
     maximumFractionDigits: cost.decimals,
   }).format(scaled);
-  return `${cost.prefix} ${cost.currency === "USD" ? "$" : cost.currency + " "}${formatted}`;
+  return `${cost.prefix} ${symbol}${formatted}`;
 }
 
 function usageTotalsReplayCosts(usage: UsageTotals): TraceReplayCost[] {
@@ -140,7 +141,7 @@ function statsReplaySource(stats: NonNullable<ReturnType<typeof modelMetrics>["s
   const tokenParts = [usage.input, usage.output, usage.cache_read, usage.cache_write];
   const validTokens = known && tokenParts.every(count);
   const costs = known ? usageTotalsReplayCosts(usage) : undefined;
-  const events = !cropped && !usage.aggregates && !incompleteUsage ? usageCallEvents(calls) : undefined;
+  const events = !cropped && !usage.aggregates && !incompleteUsage && !usage.turn_costs?.applied ? usageCallEvents(calls) : undefined;
   return {
     totalTokens: validTokens ? usageTokenSum(usage) : undefined,
     cacheRead: known && count(usage.cache_read) ? usage.cache_read : undefined,

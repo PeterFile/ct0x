@@ -53,7 +53,7 @@ export function TraceUsage({ trace, run, replay }: { trace: Trace; run?: AgentRu
   return <div className="trace-usage" data-replaying={live || undefined}>
     <dl className="trace-metrics" aria-label={overview ? "协作全程用量" : "本轮用量"}>
       <Metric label={overview ? "全程耗时" : "本轮耗时"} value={timeValue} />
-      <div className="trace-cost" data-multi={costsValue.length > 1 || undefined}>
+      <div className="trace-cost" data-multi={counts.costs.length > 1 || undefined}>
         <dt>费用</dt>
         <dd>{costsValue.map((cost, index) => <span key={index}>{cost}</span>)}</dd>
       </div>

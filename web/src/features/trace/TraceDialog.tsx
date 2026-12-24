@@ -151,23 +151,21 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
   const statusPill = useMemo(() => {
     if (!trace) return undefined;
     if (replaying) return { tone: "running" as const, label: "回放中", animated: true };
-    const state = current?.state;
-    if (state === "running" || state === "starting" || state === "cancel_requested" ||
-      (full && graph?.runs.some(item => item.state === "running" || item.state === "starting"))) {
+    const states = full ? (graph?.runs.map(item => item.state) ?? []) : current ? [current.state] : [];
+    if (states.some(state => state === "running" || state === "starting" || state === "cancel_requested")) {
       return { tone: "running" as const, label: "进行中", animated: true };
     }
-    if (state === "failed" || state === "failed_reconciled" ||
-      (full && graph?.runs.some(item => item.state === "failed" || item.state === "failed_reconciled"))) {
+    if (states.some(state => state === "failed" || state === "failed_reconciled")) {
       return { tone: "failed" as const, label: "已失败", animated: false };
     }
-    if (state === "aborted" || state === "aborted_after_crash") {
+    if (states.some(state => state === "aborted" || state === "aborted_after_crash")) {
       return { tone: "neutral" as const, label: "已终止", animated: false };
     }
-    if (state === "truncated") return { tone: "neutral" as const, label: "输出截断", animated: false };
-    if (state === "unknown") return { tone: "neutral" as const, label: "结果未知", animated: false };
-    if (state === "not_started") return { tone: "neutral" as const, label: "未启动", animated: false };
+    if (states.some(state => state === "truncated")) return { tone: "neutral" as const, label: "输出截断", animated: false };
+    if (states.some(state => state === "unknown")) return { tone: "neutral" as const, label: "结果未知", animated: false };
+    if (states.some(state => state === "not_started")) return { tone: "neutral" as const, label: "未启动", animated: false };
     return { tone: "done" as const, label: "已完成", animated: false };
-  }, [trace, replaying, current?.state, full, graph?.runs]);
+  }, [trace, replaying, current, full, graph?.runs]);
 
   function inspect(id: string) {
     setQuery("");
@@ -283,6 +281,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const axisTrack = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const lastProgramScroll = useRef(0);
+  const lastScrollTop = useRef(0);
   const prevReplaying = useRef(false);
 
   useEffect(() => {
@@ -407,12 +406,14 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
     if (atReplayStart) {
       scroller.scrollTop = 0;
       lastProgramScroll.current = 0;
+      lastScrollTop.current = 0;
       return;
     }
     if (replaying || endedReplay) {
       const target = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       scroller.scrollTop = target;
       lastProgramScroll.current = target;
+      lastScrollTop.current = target;
     }
   }, [replaying, latestKey, showSteps, atReplayStart]);
 
@@ -423,11 +424,15 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   function handleScroll() {
     const scroller = scrollArea.current;
     if (!scroller || !replaying) return;
-    const remaining = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-    if (remaining <= 24) {
-      followLatest.current = true;
-    } else if (scroller.scrollTop < lastProgramScroll.current - 2) {
+    const currentTop = scroller.scrollTop;
+    const movingDown = currentTop > lastScrollTop.current;
+    const movingUp = currentTop < lastScrollTop.current;
+    lastScrollTop.current = currentTop;
+    const remaining = scroller.scrollHeight - currentTop - scroller.clientHeight;
+    if (movingUp || currentTop < lastProgramScroll.current - 2) {
       followLatest.current = false;
+    } else if (movingDown && remaining <= 24) {
+      followLatest.current = true;
     }
   }
 

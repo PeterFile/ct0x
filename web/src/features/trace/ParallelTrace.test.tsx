@@ -368,3 +368,14 @@ it("协作全程回放时成员数、Token 与缓存读取随运行进度同步�
   expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("29");
   expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("8");
 });
+
+it("协作全程存在已终止轮次时状态徽章不误标为已完成", async () => {
+  panel({
+    ...graph,
+    runs: [anchor, { ...peer, state: "aborted", stats: { ...peer.stats, failed_runs: 0 } }, continuation],
+    stats: { ...graph.stats, failed_runs: 0 },
+  });
+  await openTrace();
+  const dialog = screen.getByRole("dialog", { name: "追踪" });
+  expect(dialog.querySelector(".trace-status-pill")).toHaveTextContent("已终止");
+});

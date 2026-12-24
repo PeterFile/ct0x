@@ -524,10 +524,10 @@ it("重放长步骤列表时顶部区域固定在滚动容器外，底部自动�
     expect(scroller.scrollTop).toBe(expectedMid);
 
     fireEvent.wheel(scroller, { deltaY: -120 });
-    scroller.scrollTop = 40;
+    scroller.scrollTop = expectedMid - 10;
     fireEvent.scroll(scroller);
     act(() => vi.advanceTimersByTime(3000));
-    expect(scroller.scrollTop).toBe(40);
+    expect(scroller.scrollTop).toBe(expectedMid - 10);
 
     fireEvent.change(trace.getByRole("slider", { name: "回放位置" }), { target: { value: "16000" } });
     expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
