@@ -342,6 +342,32 @@ button.danger-ghost:hover:not(:disabled) {
   background: var(--backdrop-scrim);
   backdrop-filter: var(--backdrop-blur);
 }
+@keyframes trace-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes trace-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.ui-dialog.trace-dialog[open] {
+  animation: trace-dialog-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.ui-dialog.trace-dialog[open]::backdrop {
+  animation: trace-backdrop-in 180ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog.trace-dialog[open],
+  .ui-dialog.trace-dialog[open]::backdrop {
+    animation: none;
+  }
+}
 .ui-dialog-header {
   display: flex;
   align-items: center;

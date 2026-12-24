@@ -25,7 +25,11 @@ export function deferredView<Props>(load: () => Promise<View<Props>>) {
   };
 }
 
-export function deferredDialog<Props extends { onClose: () => void }>(title: string, load: () => Promise<View<Props>>) {
+export function deferredDialog<Props extends { onClose: () => void }>(
+  title: string,
+  load: () => Promise<View<Props>>,
+  options?: { showPending?: boolean },
+) {
   const useDialog = deferredView(load);
   return function DeferredDialog(props: Props) {
     const { view, retry } = useDialog();
@@ -53,6 +57,7 @@ export function deferredDialog<Props extends { onClose: () => void }>(title: str
       const Dialog = view.default;
       return <Dialog {...props} />;
     }
+    if (view === undefined && options?.showPending === false) return null;
     function finish(action: () => void) {
       trigger.current?.focus({ preventScroll: true });
       action();
