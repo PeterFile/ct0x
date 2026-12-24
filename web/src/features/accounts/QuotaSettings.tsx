@@ -2,7 +2,9 @@ import { useContext, useEffect, useState } from "react";
 import { providerName, type ProviderAccount } from "../../api/accounts";
 import { quotasPath, type QuotaAlert, type QuotaReport, type AccountQuota } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
-import { Data, Form, type Write } from "../operations/shared";
+import { Form } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import type { Write } from "../operations/shared";
 import { percent, Quotas, remaining } from "./QuotaMonitor";
 
 const names: Record<string, string> = {

@@ -10,7 +10,9 @@ import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope, Task 
 import { HandoverChoices, handoverContext, validHandover } from "./Handover";
 import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice } from "./OwnerChoices";
 import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
-import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts } from "../../ui/RecordDisplay";
+import { query, usePage, useWrite } from "../operations/shared";
 import { projectMarks } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, questionTitle, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";

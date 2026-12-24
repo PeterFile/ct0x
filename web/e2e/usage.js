@@ -55,7 +55,8 @@ async page => {
   }
   await totals.getByText("1 条记录未拆分缓存写入，已计入输入。").waitFor();
   if (await button(ledger, "定位消息").count() !== 5 || await button(ranking, /小雨/).count() !== 2) throw Error("同名成员或明细被合并");
-  const chartBounds = await usage.getByRole("region", { name: "用量趋势" }).boundingBox();
+  const trend = usage.getByRole("region", { name: "用量趋势" });
+  const chartBounds = await trend.boundingBox();
   const calendar = usage.getByRole("form", { name: "自选日期" });
   if ((await calendar.getByLabel("开始日期").boundingBox()).height < 36) throw Error("桌面日期控件高度不足");
   const apply = button(calendar, "查询");
@@ -95,8 +96,27 @@ async page => {
   await button(budget, /预算与价格/).click();
   await page.setViewportSize({ width: 1344, height: 980 });
   const day = report.days.find(item => item.calls === 0 && item.aggregates === 0).date;
-  await button(usage, day + "，0 Token").press("Enter");
+  const zero = button(trend, day + "，0 Token");
+  let queries = 0;
+  const countQueries = request => {
+    if (new URL(request.url()).pathname === "/api/v1/me/usage") queries++;
+  };
+  page.on("request", countQueries);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await zero.focus();
+  await trend.getByText("0 Token", { exact: true }).waitFor();
+  if (await trend.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error("窄屏趋势横向溢出");
+  const marker = await zero.locator("rect").boundingBox();
+  if (!marker || !marker.width || marker.width !== marker.height) throw Error("零值缺少方形标记");
+  await trend.screenshot({ path: "usage-trend-mobile.png" });
+  if (queries) throw Error("预览用量时发起了查询");
+  const selected = read(params => params.get("from") === day && params.get("to") === day);
+  await zero.press("Enter");
+  await selected;
   await usage.getByText("当前范围没有用量记录。").waitFor();
+  page.off("request", countQueries);
+  if (queries !== 1) throw Error("选择用量日期后查询次数不符");
+  await page.setViewportSize({ width: 1344, height: 980 });
   await button(usage, "近 7 天").click();
   await usage.getByLabel("排行维度").selectOption("channel");
   const target = report.items.find(item => item.project_name === "测试" && item.model === "atlas/large");
