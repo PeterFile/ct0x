@@ -1,14 +1,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
-import { pendingWrites, type ApiRequest, type RequestOptions } from "../../api/client";
+import { pendingWrites, request as apiRequest, type ApiRequest, type RequestOptions } from "../../api/client";
 import { quotasPath, type AccountQuota, type QuotaReport } from "../../api/quotas";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
 import { QuotaMonitor, QuotaShortcut, Quotas } from "./QuotaMonitor";
 import { formatResetCountdown } from "./QuotaPopover";
-import { AccountUsage } from "./QuotaSettings";
+import { AccountUsage, QuotaSettings } from "./QuotaSettings";
 import { useWrite } from "../operations/shared";
 
 const account: ProviderAccount = {
@@ -322,4 +322,200 @@ it("同一条提醒在事件更新后只显示一次，停用监控后收起提�
   const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
   expect(shortcut).toHaveTextContent("剩余87.5%");
   expect(shortcut).not.toHaveTextContent("账号与额度");
+});
+
+it("侧栏托盘优先显示周额度剩余，缺少周额度时优先长周期并回退最紧窗口，周额度耗尽才标红", () => {
+  const priorityReport: QuotaReport = {
+    monitoring: true,
+    threshold: 80,
+    alerts: [],
+    items: [
+      {
+        ...current,
+        windows: [
+          { key: "five_hour", minutes: 300, used_percent: 100 },
+          { key: "seven_day", minutes: 10080, used_percent: 28 },
+        ],
+      },
+      {
+        ...current,
+        provider_id: "meter",
+        account_id: "",
+        label: "",
+        windows: [
+          { key: "five_hour", minutes: 300, used_percent: 92 },
+          { key: "primary", minutes: 1440, used_percent: 35 },
+        ],
+      },
+    ],
+  };
+
+  const view = render(
+    <Quotas.Provider value={{ data: priorityReport, providers, reload: vi.fn() }}>
+      <QuotaShortcut onNavigate={vi.fn()} />
+    </Quotas.Provider>,
+  );
+
+  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  expect(shortcut).toHaveTextContent("72%");
+  expect(shortcut).toHaveTextContent("65%");
+  expect(shortcut).not.toHaveTextContent("0%");
+  expect(shortcut).not.toHaveTextContent("8%");
+  expect(shortcut).not.toHaveAttribute("data-warning");
+  expect(shortcut).not.toHaveAttribute("data-danger");
+
+  fireEvent.click(shortcut);
+  const popover = screen.getByRole("dialog", { name: "使用量" });
+  const codexRegion = within(within(popover).getByRole("region", { name: "Codex额度" }));
+  expect(codexRegion.getByText("5h 剩余")).toBeVisible();
+  expect(codexRegion.getByText("周剩余")).toBeVisible();
+
+  const shortOnlyReport: QuotaReport = {
+    monitoring: true,
+    threshold: 80,
+    alerts: [],
+    items: [{ ...current, windows: [{ key: "five_hour", minutes: 300, used_percent: 40 }] }],
+  };
+  view.rerender(
+    <Quotas.Provider value={{ data: shortOnlyReport, providers, reload: vi.fn() }}>
+      <QuotaShortcut onNavigate={vi.fn()} />
+    </Quotas.Provider>,
+  );
+  expect(shortcut).toHaveTextContent("60%");
+  expect(shortcut).not.toHaveAttribute("data-danger");
+
+  const weeklyExhaustedReport: QuotaReport = {
+    monitoring: true,
+    threshold: 80,
+    alerts: [],
+    items: [{
+      ...current,
+      windows: [
+        { key: "five_hour", minutes: 300, used_percent: 10 },
+        { key: "seven_day", minutes: 10080, used_percent: 100 },
+      ],
+    }],
+  };
+  view.rerender(
+    <Quotas.Provider value={{ data: weeklyExhaustedReport, providers, reload: vi.fn() }}>
+      <QuotaShortcut onNavigate={vi.fn()} />
+    </Quotas.Provider>,
+  );
+  expect(shortcut).toHaveTextContent("0%");
+  expect(shortcut).not.toHaveTextContent("90%");
+  expect(shortcut).toHaveAttribute("data-danger", "true");
+});
+
+it("关闭自动监控后托盘、弹窗与设置页均隐藏提醒，仍保留可读额度展示与手动刷新入口", () => {
+  const pausedReport: QuotaReport = {
+    monitoring: false,
+    threshold: 80,
+    alerts: [{ ...target, key: "five_hour", id: "suppressed", used_percent: 90, threshold: 80, created_at: "2026-01-01T10:30:00Z" }],
+    items: [current],
+  };
+
+  function View() {
+    const write = useWrite(vi.fn() as ApiRequest, vi.fn());
+    return (
+      <Quotas.Provider value={{ data: pausedReport, providers, reload: vi.fn() }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+        <QuotaSettings providers={providers} write={write} />
+        <AccountUsage provider={providers[0]} account={account} write={write} />
+      </Quotas.Provider>
+    );
+  }
+
+  render(<View />);
+
+  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  expect(shortcut).toHaveTextContent("剩余87.5%");
+  expect(shortcut).not.toHaveAttribute("data-warning");
+  expect(screen.queryByLabelText(/条额度提醒/)).toBeNull();
+  expect(screen.getByRole("button", { name: "刷新额度" })).toBeEnabled();
+
+  expect(screen.getByText("监控已关闭，暂停自动刷新和提醒，仍可手动刷新。")).toBeVisible();
+  expect(screen.queryByText(/达到 80% 提醒线/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /关闭.*提醒/ })).toBeNull();
+  expect(screen.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
+  expect(screen.getByRole("button", { name: "刷新Codex · 工作账号额度" })).toBeEnabled();
+
+  fireEvent.click(shortcut);
+  const popover = screen.getByRole("dialog", { name: "使用量" });
+  expect(within(popover).getByText("· 监控已暂停")).toBeVisible();
+  expect(within(popover).getByRole("progressbar", { name: "Codex 5h 额度" })).toBeVisible();
+  expect(within(popover).getByRole("progressbar", { name: "Codex 周额度" })).toBeVisible();
+});
+
+it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendingWrites 写入任何记录", async () => {
+  const twoProviderReport: QuotaReport = {
+    monitoring: true,
+    threshold: 80,
+    alerts: [],
+    items: [
+      current,
+      {
+        ...current,
+        provider_id: "meter",
+        account_id: "",
+        label: "",
+        windows: [{ key: "seven_day", minutes: 10080, used_percent: 25 }],
+      },
+    ],
+  };
+
+  const fetchMock = vi.fn()
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "unavailable", message: "服务暂不可用" } }), { status: 503 }))
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(Response.json(twoProviderReport))
+    .mockRejectedValueOnce(new TypeError("offline"));
+  vi.stubGlobal("fetch", fetchMock);
+
+  const reload = vi.fn();
+  function View() {
+    const write = useWrite(apiRequest, reload);
+    return (
+      <Quotas.Provider value={{ data: twoProviderReport, providers, reload }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+        <AccountUsage provider={providers[0]} account={account} write={write} />
+      </Quotas.Provider>
+    );
+  }
+
+  render(<View />);
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "查看账号与额度" }));
+  const popover = screen.getByRole("dialog", { name: "使用量" });
+
+  fireEvent.click(within(popover).getByRole("button", { name: "刷新 Codex 额度" }));
+  expect(await within(popover).findByRole("alert")).toHaveTextContent("无法连接服务。");
+  expect(reload).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
+
+  fireEvent.click(within(popover).getByRole("button", { name: "关闭刷新错误" }));
+  expect(within(popover).queryByRole("alert")).toBeNull();
+
+  fireEvent.click(within(popover).getByRole("button", { name: "刷新全部额度" }));
+  expect(await within(popover).findByRole("alert")).toHaveTextContent("服务暂不可用");
+  expect(reload).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
+
+  const accountRefresh = screen.getByRole("button", { name: "刷新Codex · 工作账号额度" });
+  fireEvent.click(accountRefresh);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+  await waitFor(() => expect(accountRefresh).toBeEnabled());
+  expect(reload).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
+
+  fireEvent.click(within(popover).getByRole("button", { name: "刷新全部额度" }));
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(await within(popover).findByRole("alert")).toHaveTextContent("无法连接服务。");
+  expect(pendingWrites()).toEqual([]);
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 });
