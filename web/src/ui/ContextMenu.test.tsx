@@ -268,3 +268,20 @@ it("贴近视口边缘时翻转并限制在边距内，且同一次 contextmenu 
   expect(menu.style.left).toBe("8px");
   expect(menu.style.top).toBe("8px");
 });
+
+it("原生弹窗内的菜单留在弹窗中，输入法取消选词时不关闭", () => {
+  const onClose = vi.fn();
+  const { rerender } = render(<dialog open><button>打开</button></dialog>);
+  const anchor = screen.getByRole("button", { name: "打开" });
+  rerender(<dialog open>
+    <button>打开</button>
+    <ContextMenu x={10} y={20} label="操作" anchor={anchor} onClose={onClose}
+      groups={[[{ id: "edit", label: "编辑", onSelect: vi.fn() }]]} />
+  </dialog>);
+  const item = within(screen.getByRole("dialog")).getByRole("menuitem", { name: "编辑" });
+  expect(item).toHaveFocus();
+  fireEvent.keyDown(item, { key: "Escape", isComposing: true });
+  expect(onClose).not.toHaveBeenCalled();
+  fireEvent.keyDown(item, { key: "Escape" });
+  expect(onClose).toHaveBeenCalledExactlyOnceWith("escape");
+});

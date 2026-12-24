@@ -1,4 +1,5 @@
 import "./context-menu.css";
+import { handleMenuKey } from "./menuKeys";
 import { Fragment, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Icon, type IconName } from "../Icon";
@@ -110,30 +111,7 @@ export function ContextMenu({ x, y, label, heading, groups, anchor, avoid, onClo
       aria-label={label}
       tabIndex={-1}
       onContextMenu={event => event.preventDefault()}
-      onKeyDown={event => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          onClose("escape");
-          return;
-        }
-        if (event.key === "Tab") {
-          event.stopPropagation();
-          onClose("escape");
-          return;
-        }
-        if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
-        event.preventDefault();
-        const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
-        if (items.length === 0) return;
-        const current = items.findIndex(item => item === document.activeElement);
-        let next = 0;
-        if (event.key === "Home") next = 0;
-        else if (event.key === "End") next = items.length - 1;
-        else if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
-        else next = current <= 0 ? items.length - 1 : current - 1;
-        items[next].focus({ preventScroll: true });
-      }}
+      onKeyDown={event => handleMenuKey(event, () => onClose("escape"))}
     >
       {heading && <div className="context-menu-heading" aria-hidden="true">{heading}</div>}
       {visibleGroups.map((group, groupIndex) => (
@@ -163,6 +141,6 @@ export function ContextMenu({ x, y, label, heading, groups, anchor, avoid, onClo
         </Fragment>
       ))}
     </div>,
-    document.body,
+    anchor?.closest("dialog[open]") ?? document.body,
   );
 }

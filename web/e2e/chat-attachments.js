@@ -47,6 +47,36 @@ async entryPage => {
       return chooser;
     }
     await input.fill("保留草稿");
+    const menu = page.getByRole("menu", { name: "文件操作" });
+    const attach = menu.getByRole("menuitem", { name: "添加附件" });
+    const reference = menu.getByRole("menuitem", { name: "引用文件或任务" });
+    const focused = locator => locator.evaluate(node => node === document.activeElement);
+    await menuTrigger.press("Space");
+    if (!await focused(attach)) throw new Error("空格打开文件菜单后没有定位到添加附件");
+    await page.keyboard.press("End");
+    if (!await focused(reference)) throw new Error("End 没有定位到引用入口");
+    await page.keyboard.press("Home");
+    if (!await focused(attach)) throw new Error("Home 没有回到添加附件");
+    await page.keyboard.press("Escape");
+    if (!await focused(menuTrigger)) throw new Error("退出文件菜单后没有回到附件按钮");
+    await menuTrigger.press("Enter");
+    await page.keyboard.press("Tab");
+    if (await menu.count() || !await focused(input)) throw new Error("Tab 没有退出菜单并移到消息输入框");
+    await menuTrigger.press("ArrowDown");
+    await page.keyboard.press("Shift+Tab");
+    if (await menu.count() || await focused(menuTrigger)) throw new Error("Shift+Tab 没有退出菜单并移到前一个控件");
+    await input.focus();
+    await input.evaluate(node => node.setSelectionRange(1, 3));
+    await menuTrigger.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    const search = page.getByRole("searchbox", { name: "搜索项目文件" });
+    if (!await focused(search)) throw new Error("打开引用后没有聚焦搜索框");
+    await page.keyboard.press("Escape");
+    await search.waitFor({ state: "detached" });
+    if (!await focused(input) || !await input.evaluate(node => node.selectionStart === 1 && node.selectionEnd === 3)) {
+      throw new Error("关闭引用后没有恢复消息输入框和原先的选区");
+    }
     const canceledChooser = await openAttachmentChooser(1);
     await canceledChooser.setFiles([]);
     if (chooserCount !== 1 || uploadRequestCount !== 0 || await page.getByRole("list", { name: "附件上传" }).getByRole("listitem").count() !== 0) {

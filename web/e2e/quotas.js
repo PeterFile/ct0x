@@ -36,9 +36,17 @@ async page => {
   await shortcut.getByText("68%").waitFor();
   await shortcut.getByText("59%").waitFor();
   await page.screenshot({ path: "quota-sidebar.png" });
-  await shortcut.click();
+  await shortcut.press("Enter");
   const popover = page.getByRole("dialog", { name: "使用量" });
   await popover.waitFor();
+  if (!await popover.evaluate(node => node === document.activeElement)) throw Error("使用量面板未获得焦点");
+  await page.keyboard.press("Tab");
+  if (!await popover.evaluate(node => node.contains(document.activeElement) && node !== document.activeElement)) {
+    throw Error("键盘无法进入使用量面板操作区");
+  }
+  await page.keyboard.press("Escape");
+  if (await popover.count() || !await shortcut.evaluate(node => node === document.activeElement)) throw Error("退出面板未回到额度按钮");
+  await shortcut.click();
   await popover.getByText("5h 剩余").first().waitFor();
   await popover.getByText("周剩余").waitFor();
   await page.screenshot({ path: "quota-popover.png" });

@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, useIdentity } from "../../Avatar";
 import type { Member } from "../../api/types";
 import { useVisibleProgress } from "../chat/ProgressVisibility";
@@ -203,23 +204,12 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
       }}>{isName ? nameTrigger : live ? <span role="img" aria-label={live.hint}><Avatar id={member.id} mood={mood} size={live.size} pointer={hoverPointer} /></span>
         : <Avatar id={member.id} mood={mood} size={size} pointer={hoverPointer} />}</button>
     {open && enabled && createPortal(<div ref={menu} className="member-popup member-work" role="menu" aria-label={identity} onKeyDown={event => {
-      if (inSubmenu(event.target)) return;
-      if (event.key === "Escape" || event.key === "Tab") {
-        if (event.key === "Escape") event.preventDefault();
-        event.stopPropagation();
-        close();
-      } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-        event.preventDefault();
-        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)'));
-        const current = buttons.findIndex(button => button === document.activeElement);
-        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 :
-          (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-        buttons[next].focus();
-      }
+      if (!inSubmenu(event.target)) handleMenuKey(event, close);
     }}>
       <WorkMenu member={member} recipientTarget={recipientTarget || work?.recipientTarget} onRecipient={onRecipient} close={close} />
-    </div>, document.body)}
+    </div>, trigger.current?.closest("dialog[open]") ?? document.body)}
     {contextMenu && canMention && <ContextMenu
+      anchor={trigger.current}
       x={contextMenu.x}
       y={contextMenu.y}
       label={`${identity} 快捷操作`}
