@@ -252,7 +252,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
       <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
     </button>
     {task ? <>
-      <SubareaStatusIcon task={task} />
+      <SubareaStatusIcon task={task} members={context.members} />
       <strong tabIndex={0}>{task.title}</strong>
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
@@ -271,8 +271,11 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   </section>;
 }
 
-function SubareaStatusIcon({ task }: { task: Task }) {
-  return <span className="subarea-status-icon" role="img" aria-label={taskStatusLabel(task)} data-state={taskStatusState(task)}>
+function SubareaStatusIcon({ task, members }: { task: Task; members: Member[] }) {
+  const owner = task.assignee_member_id && recipientNames(members).get(task.assignee_member_id);
+  const description = owner ? "负责人 " + owner.recipient + (owner.active ? "" : "（不可用）") :
+    task.assignee_member_id ? "负责人不可用" : "待分派";
+  return <span className="subarea-status-icon" role="img" aria-label={taskStatusLabel(task)} aria-description={description} data-state={taskStatusState(task)}>
     <TaskMark task={task} />
   </span>;
 }
@@ -323,7 +326,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
     <header className="im-subarea-split-header">
       <div className="subarea-split-heading">
         {task ? <>
-          <SubareaStatusIcon task={task} />
+          <SubareaStatusIcon task={task} members={context.members} />
           <strong tabIndex={0}>{task.title}</strong>
         </> : <strong role={context.error ? "alert" : "status"}>{subareaFallback(context)}</strong>}
       </div>

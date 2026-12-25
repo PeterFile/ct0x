@@ -4,10 +4,7 @@ async page => {
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const area = page.getByRole("region", { name: "当前子区" });
   const checkArea = async state => {
-    const current = area.locator(".subarea-current");
-    await current.locator(".subarea-current-owner").filter({ hasText: "小李" }).waitFor();
-    await current.filter({ hasText: new RegExp(state + "$") }).waitFor();
-    if (await current.getAttribute("data-tip") !== "负责人 小李 " + state) throw Error("子区负责人或状态不符");
+    await area.getByRole("img", { name: state, description: "负责人 小李", exact: true }).waitFor();
   };
   const create = async (title, owner) => {
     await button(page, "子区").click();

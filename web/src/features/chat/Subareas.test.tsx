@@ -474,6 +474,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   expect(button("切换为右侧分栏").querySelector(".lucide-panel-right")).toBeInTheDocument();
   expect(screen.getByText(running.title)).toBeVisible();
   const barStatus = screen.getByRole("img", { name: "进行中" });
+  expect(barStatus).toHaveAccessibleDescription("负责人 小林");
   expect(barStatus).toHaveAttribute("data-state", "running");
   expect(barStatus.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
   expect(barStatus.compareDocumentPosition(screen.getByText(running.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -486,6 +487,7 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   const header = render(<SubareaSplitHeader task={running} context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   expect(screen.getByText(running.title)).toBeVisible();
   const splitStatus = screen.getByRole("img", { name: "进行中" });
+  expect(splitStatus).toHaveAccessibleDescription("负责人 小林");
   expect(splitStatus).toHaveAttribute("data-state", "running");
   expect(splitStatus.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
   expect(splitStatus.compareDocumentPosition(screen.getByText(running.title)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -616,4 +618,36 @@ it("子区行用重叠头像堆叠展示去重发言人、溢出计数和无消�
   expect(rule(".subarea-meta")).toContain("gap: 20px;");
   expect(rule(".subarea-preview")).toContain("gap: 6px;");
   expect(css).not.toContain(".subarea-preview > time::before");
+});
+
+it("整页栏与右侧分栏通过状态图标描述暴露重名消歧、不可用与待分派负责人而不增加可见冗余文本", () => {
+  const members: SubareaContext["members"] = [
+    { ...scope, id: "m1", name: "小林", role: "前端", status: "active" } as SubareaContext["members"][number],
+    { ...scope, id: "m2", name: "小林", role: "后端", status: "active" } as SubareaContext["members"][number],
+    { ...scope, id: "m3", name: "小周", role: "测试", status: "left" } as SubareaContext["members"][number],
+  ];
+  const baseContext: SubareaContext = {
+    path, readOnly: false, tasks: tasks as Task[], members,
+    questions: [], receipts: [], unread: new Map(), view: "full",
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  const running = { ...task, status: "running" as const };
+
+  const duplicateBar = render(<SubareaBar task={{ ...running, assignee_member_id: "m2" }} context={baseContext} channelName="编辑" onDetails={vi.fn()} />);
+  expect(screen.getByRole("img", { name: "进行中" })).toHaveAccessibleDescription("负责人 小林 后端");
+  expect(screen.queryByText(/小林/)).toBeNull();
+  duplicateBar.unmount();
+
+  const inactiveSplit = render(<SubareaSplitHeader task={{ ...running, assignee_member_id: "m3" }} context={{ ...baseContext, view: "split" }} onDetails={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByRole("img", { name: "进行中" })).toHaveAccessibleDescription("负责人 小周（不可用）");
+  expect(screen.queryByText(/小周/)).toBeNull();
+  inactiveSplit.unmount();
+
+  const missingBar = render(<SubareaBar task={{ ...running, assignee_member_id: "ghost" }} context={baseContext} channelName="编辑" onDetails={vi.fn()} />);
+  expect(screen.getByRole("img", { name: "进行中" })).toHaveAccessibleDescription("负责人不可用");
+  missingBar.unmount();
+
+  const unassignedSplit = render(<SubareaSplitHeader task={{ ...running, assignee_member_id: undefined }} context={{ ...baseContext, view: "split" }} onDetails={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByRole("img", { name: "进行中" })).toHaveAccessibleDescription("待分派");
+  unassignedSplit.unmount();
 });
