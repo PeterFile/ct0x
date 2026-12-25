@@ -1,0 +1,190 @@
+.composer-file-tray {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px 8px;
+  background: var(--color-composer-tray);
+  border-radius: 20px 20px 0 0;
+}
+
+.composer-file-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.composer-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: min(100%, 260px);
+  height: 34px;
+  padding: 4px 6px 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-composer-chip);
+  border: 1px solid var(--color-composer-chip-border);
+  color: var(--color-heading);
+  font-size: var(--text-compact);
+  line-height: 1;
+  animation: composer-chip-enter var(--motion-duration) var(--motion-ease) both;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    border-color var(--motion-fast) var(--motion-ease);
+}
+
+.composer-file-pill[data-has-thumb="true"] {
+  padding-left: 6px;
+}
+
+.composer-file-pill:hover {
+  background: var(--color-composer-chip-hover);
+}
+
+.composer-file-pill-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: default;
+}
+
+button.composer-file-pill-body {
+  cursor: pointer;
+  min-height: 24px;
+  border-radius: var(--radius-pill);
+}
+
+button.composer-file-pill-body:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--color-heading);
+}
+
+.composer-file-thumb {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  display: block;
+}
+
+.composer-file-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.composer-file-remove {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  color: var(--color-muted);
+}
+
+.composer-file-remove:hover:not(:disabled) {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+
+.composer-file-upload {
+  max-width: 100%;
+  height: auto;
+  min-height: 34px;
+  flex-wrap: wrap;
+  padding: 5px 10px;
+}
+
+.composer-upload-status {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+
+.composer-upload-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-meta);
+}
+
+.composer-upload-actions [role="alert"] {
+  color: var(--color-danger);
+}
+
+.composer-upload-actions button {
+  min-height: 24px;
+}
+
+.composer-file-note {
+  color: var(--color-muted);
+  font-size: var(--text-meta);
+  line-height: 1.4;
+}
+
+.file-type-icon {
+  flex: none;
+  display: block;
+}
+
+.file-type-icon[data-kind="sheet"] {
+  color: var(--color-file-sheet);
+}
+
+.file-type-icon[data-kind="image"] {
+  color: var(--color-file-image);
+}
+
+.file-type-icon[data-kind="pdf"] {
+  color: var(--color-file-pdf);
+}
+
+.file-type-icon[data-kind="code"] {
+  color: var(--color-file-code);
+}
+
+.file-type-icon[data-kind="data"] {
+  color: var(--color-file-data);
+}
+
+.file-type-icon[data-kind="doc"],
+.file-type-icon[data-kind="generic"] {
+  color: var(--color-file-doc);
+}
+
+@keyframes composer-chip-enter {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (pointer: coarse) {
+  .composer-file-remove {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+  }
+}

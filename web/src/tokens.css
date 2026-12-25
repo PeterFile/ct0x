@@ -6,6 +6,16 @@
   --color-panel: #161618;
   --color-surface: #1c1c1f;
   --color-composer: #202024;
+  --color-composer-tray: #1f1f1f;
+  --color-composer-chip: #292929;
+  --color-composer-chip-hover: #313135;
+  --color-composer-chip-border: rgb(255 255 255 / 11%);
+  --color-file-sheet: #34a853;
+  --color-file-image: #7aa3cc;
+  --color-file-pdf: #e56f77;
+  --color-file-code: #80b6e8;
+  --color-file-data: #dec281;
+  --color-file-doc: #b5b5be;
   --color-raised: #252529;
   --color-floating: #2a2a2f;
   --color-selected: #303036;
