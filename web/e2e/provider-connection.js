@@ -46,7 +46,7 @@ async page => {
   const manual = { provider: "manual", model: "group/item" };
   await unit.getByText(/默认模型.*HTTP 会明文传输消息和凭据/).waitFor();
   if (await pick.inputValue() || await reset.count() || writes.length) throw Error("默认值或提交次数错误");
-  await submit(save, {}, "重检");
+  await submit(save, {}, "已请求重新检测 Orbit 默认模型");
   await pick.selectOption("fixture/family/large/v2");
   await unit.getByText("未保存", { exact: true }).waitFor();
   if (writes.length !== 1 || await unit.getByText(/HTTP 会明文/).count()) throw Error("候选切换没有停在草稿");
