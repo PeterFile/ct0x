@@ -162,6 +162,9 @@ it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开�
   expect(within(popover).getByRole("progressbar", { name: "Claude 5h 额度" })).toBeVisible();
   expect(within(popover).queryByRole("progressbar", { name: "Gemini 5h 额度" })).toBeNull();
 
+  expect(popover).toHaveFocus();
+  fireEvent.keyDown(popover, { key: "Escape", isComposing: true });
+  expect(popover).toHaveFocus();
   const geminiSection = within(within(popover).getByRole("region", { name: "Gemini额度" }));
   const geminiToggle = geminiSection.getByRole("button", { expanded: false });
   expect(geminiToggle).toHaveTextContent("80%");

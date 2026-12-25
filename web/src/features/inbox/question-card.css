@@ -11,9 +11,6 @@
   font-size: var(--text-small);
   line-height: var(--leading-body);
 }
-.question-card .question-form:has(.native-operation) {
-  border-inline-start: 2px solid var(--color-warning);
-}
 .inbox-detail .question-card .question-form {
   background: var(--color-panel);
   max-width: none;

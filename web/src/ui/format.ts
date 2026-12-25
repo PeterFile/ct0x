@@ -1,3 +1,5 @@
+import { createElement, type ReactNode } from "react";
+
 export type StatusTone = "neutral" | "brand" | "success" | "warning" | "danger";
 
 const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
@@ -47,6 +49,15 @@ export function formatShortDateTime(value?: string | null, fallback = ""): strin
   const date = parseDate(value);
   if (!date) return value ? value : fallback;
   return shortDateTimeFormatter.format(date);
+}
+
+export function timestamp(iso?: string | null, empty = "未检测"): ReactNode | undefined {
+  if (!iso) return undefined;
+  const parsed = Date.parse(iso);
+  if (Number.isFinite(parsed) && new Date(parsed).getUTCFullYear() <= 1) {
+    return createElement("span", { className: "muted" }, empty);
+  }
+  return createElement("time", { dateTime: iso }, formatDateTime(iso, empty));
 }
 
 const tones: Readonly<Record<string, StatusTone>> = {

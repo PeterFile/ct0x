@@ -151,7 +151,7 @@ async (page, checkAvatarFrames) => {
   const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await face.hover();
-  const hint = page.getByRole("tooltip").filter({ hasText: "正在思考" });
+  const hint = panel.getByRole("button", { name: /^成员头像 导出开发/, description: /正在思考/ });
   await hint.waitFor();
   await face.locator('.avatar-art[data-mood="thinking"] > svg').waitFor();
   await avatar.locator('.avatar-art[data-mood="thinking"] > .avatar-figure').waitFor();
@@ -183,6 +183,7 @@ async (page, checkAvatarFrames) => {
   await face.press("Tab");
   await page.keyboard.press("Shift+Tab");
   await hint.waitFor();
+  if (!await face.evaluate(node => node === document.activeElement)) throw Error("键盘焦点未返回成员头像");
   await face.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await page.getByRole("menu", { name: /^导出开发.*的更多操作$/ }).getByRole("menuitem", { name: "成员工作记录" }).click();

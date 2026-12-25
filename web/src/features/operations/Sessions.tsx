@@ -2,11 +2,13 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
-import { formatDateTime, formatShortDateTime } from "../../ui/format";
+import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
 import { CostLimits, count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
-import { badgeTone, channelPath, Data, id, query, TechnicalFacts, usePage, useRead, type PanelContext, type Write } from "./shared";
+import { channelPath, id, query, usePage, useRead, type PanelContext, type Write } from "./shared";
 import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
 
@@ -14,7 +16,6 @@ const compactionStates = { idle: "未请求", requested: "已请求，等待回�
 const triggers = { manual: "手动", automatic: "自动" };
 const modes = { native: "原生压缩", structured: "结构化摘要" };
 const basis = { sampled: "实测", estimated: "估算" };
-const clockTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 const ratio = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
 
 function amount(tokens?: number) {
@@ -50,7 +51,7 @@ function WindowMeter({ data, loading, error, retry }: {
         </div>
         <div className="session-sample">
           <span>{sample.model || "模型未知"}</span>
-          <SessionTime at={sample.observed_at} short />
+          <TimeHint at={sample.observed_at} short className="session-time" empty="时间未检测" fallbackAsText />
         </div>
       </> : <p className="session-note">暂无可核对的上下文回执</p>}
     </Data>
@@ -59,7 +60,7 @@ function WindowMeter({ data, loading, error, retry }: {
 
 function SampleTime({ sample, shared }: { sample: SessionWindow; shared?: boolean }) {
   return <small className="measurement-time">
-    {shared && "两次采样均为"}{basis[sample.basis] ?? "依据未知"} <SessionTime at={sample.observed_at} />
+    {shared && "两次采样均为"}{basis[sample.basis] ?? "依据未知"} <TimeHint at={sample.observed_at} className="session-time" empty="时间未检测" fallbackAsText />
   </small>;
 }
 
@@ -94,13 +95,13 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   return <li>
     <div className="session-line">
       <strong>{trigger || "触发方式未知"}{mode ? " · " + mode : trigger && "压缩"}</strong>
-      <span className="ui-badge" data-state={stateKey} data-tone={badgeTone(stateKey)}>{state}</span>
+      <span className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</span>
     </div>
     <div className="compaction-times">
-      <span>请求 <SessionTime at={entry.requested_at} /></span>
-      {entry.native_failed_at && <span className="compaction-interruption">原生压缩失败 <SessionTime at={entry.native_failed_at}
-        sameDayAs={entry.requested_at} /></span>}
-      {entry.finished_at && <span>结束 <SessionTime at={entry.finished_at} sameDayAs={entry.requested_at} /></span>}
+      <span>请求 <TimeHint at={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>
+      {entry.native_failed_at && <span className="compaction-interruption">原生压缩失败 <TimeHint at={entry.native_failed_at}
+        sameDayAs={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>}
+      {entry.finished_at && <span>结束 <TimeHint at={entry.finished_at} sameDayAs={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>}
     </div>
     <CompactionReadings entry={entry} />
   </li>;
@@ -203,7 +204,7 @@ function SessionDetail({ session, target, path, context, write }: {
     {verified && <SidebarLogs context={context} sessionID={session.id} memberID={session.member_id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
-        <h4>压缩{session.compaction_state !== "idle" && <> · <span data-tone={badgeTone(session.compaction_state)}>
+        <h4>压缩{session.compaction_state !== "idle" && <> · <span data-tone={statusTone(session.compaction_state)}>
           {compactionStates[session.compaction_state] ?? "状态未知"}</span></>}</h4>
         {writable && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, { target, action: "请求压缩会话", receipt: "压缩请求已送达。" },
@@ -229,24 +230,14 @@ function SessionDetail({ session, target, path, context, write }: {
       </details>}
     </section>
     <TechnicalFacts rows={[
-      ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <SessionTime at={session.updated_at} />],
-      ["采样时间", verified?.window?.observed_at && <SessionTime at={verified.window.observed_at} />],
+      ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <TimeHint at={session.updated_at} className="session-time" empty="时间未检测" fallbackAsText />],
+      ["采样时间", verified?.window?.observed_at && <TimeHint at={verified.window.observed_at} className="session-time" empty="时间未检测" fallbackAsText />],
       ["成员 ID", session.member_id], ["会话 ID", session.id], ["任务 ID", session.task_id],
       ["上下文版本", session.context_revision], ["已交付到消息序号", session.delivered_through_sequence],
       ["压缩覆盖序号", session.compacted_through_sequence], ["压缩覆盖消息 ID", session.compacted_through_message_id],
-      ["延续自", session.resumed_from_session_id], ["归档时间", session.archived_at && <SessionTime at={session.archived_at} />],
+      ["延续自", session.resumed_from_session_id], ["归档时间", session.archived_at && <TimeHint at={session.archived_at} className="session-time" empty="时间未检测" fallbackAsText />],
     ]} />
   </article>;
-}
-
-function SessionTime({ at, short, sameDayAs }: { at: string; short?: boolean; sameDayAs?: string }) {
-  const date = new Date(at);
-  if (!(date.getUTCFullYear() > 1)) return <span>时间未检测</span>;
-  const clock = sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
-  const label = short || clock ? formatDateTime(at) + " · " + at : at;
-  return <button type="button" className="button-link session-time" data-tip={label} data-tip-on-click aria-description={label}>
-    <time dateTime={at}>{short ? formatShortDateTime(at) : clock ? clockTime.format(date) : formatDateTime(at)}</time>
-  </button>;
 }
 
 function SessionPage({ context, write, path, items }: {

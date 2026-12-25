@@ -40,9 +40,14 @@ async page => {
   await action.waitFor();
   await action.press("Enter");
   await verify.waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await verify.waitFor();
-  if (await original.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("移动端核对操作横向溢出");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await verify.waitFor();
+    if (await original.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("移动端核对操作横向溢出");
+    if (await verify.evaluate(node => node.scrollWidth > node.clientWidth || node.getBoundingClientRect().right > document.documentElement.clientWidth)) {
+      throw new Error("核验按钮未完整显示");
+    }
+  }
   await page.screenshot({ path: "mobile.png" });
   const response = page.waitForResponse("**/attempts/*/reconcile");
   await original.getByText(/一级核验通过将结算本次运行并释放执行锁/).waitFor();

@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, MemberName, useIdentity } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { channelPath, query } from "../../api/client";
@@ -220,6 +221,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
     }
     function onScroll(event: Event) {
       if (event.target instanceof Node && popup?.contains(event.target)) return;
+      if (event.target instanceof Element && anchor?.isConnected && !event.target.contains(anchor)) return;
       setMoreOpen(false);
     }
     function onResize() {
@@ -299,25 +301,14 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       </button>}
     </div>}
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
-      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""}的更多操作`} onKeyDown={event => {
-        if (event.key === "Escape") {
-          event.preventDefault();
-          event.stopPropagation();
-          closeMore(true);
-        } else if (event.key === "Tab") {
-          event.stopPropagation();
+      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""}的更多操作`}
+      onKeyDown={event => handleMenuKey(event, key => {
+        if (key === "Escape") closeMore(true);
+        else {
           setMoreOpen(false);
           close();
-        } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) {
-          event.preventDefault();
-          event.stopPropagation();
-          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
-          const current = buttons.findIndex(button => button === document.activeElement);
-          const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-            : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-          buttons[next]?.focus();
         }
-      }}>
+      })}>
       <button type="button" role="menuitem" tabIndex={-1} aria-label="成员工作记录" aria-description="在频道侧栏打开" onClick={() => {
         setMoreOpen(false);
         choose(() => context.onHistory(member));
@@ -326,7 +317,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
         setMoreOpen(false);
         choose(() => context.onRuns(member));
       }}><Icon name="runs" size={16} />Agent 运行日志<small>工作区设置</small></button>
-    </div>, document.body)}
+    </div>, moreButton.current?.closest("dialog[open]") ?? document.body)}
   </>;
 }
 

@@ -37,6 +37,7 @@ const composer = () => screen.getByRole("textbox", { name: "消息" });
 const timeline = () => within(screen.getByRole("region", { name: "消息时间线" }));
 
 beforeEach(() => {
+  history.replaceState(null, "", "/");
   writes.length = reads.length = 0;
   localStorage.clear();
   localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: "p", channels: { p: "c" } }));

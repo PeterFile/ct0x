@@ -1,8 +1,8 @@
 import type { ReactNode } from "react";
 import type { ProviderStatus } from "../../api/types";
-import { formatDateTime } from "../../ui/format";
+import { statusTone } from "../../ui/format";
+import { Facts, TimeHint } from "../../ui/RecordDisplay";
 import { connectionModelRef } from "../ConnectionModelSelect";
-import { badgeTone, Facts } from "./shared";
 import "./provider-report.css";
 
 const install = { unchecked: "待检测", missing: "未找到", installed: "已安装", incompatible: "不兼容" };
@@ -22,16 +22,11 @@ const observedCapabilities = [
 export { account, install };
 
 function recorded(at?: string) {
-  if (!at) return undefined;
-  const date = new Date(at);
-  const text = !Number.isFinite(date.getTime()) ? "无效时间" : date.getUTCFullYear() <= 1 ? "未检测" : formatDateTime(at);
-  return <button type="button" className="button-link inspection-time" data-tip={at} data-tip-on-click aria-description={at}>
-    {date.getUTCFullYear() > 1 ? <time dateTime={at}>{text}</time> : text}
-  </button>;
+  return at ? <TimeHint at={at} className="inspection-time" /> : undefined;
 }
 
 function statusWord(status: string, label: string) {
-  return <span className="ops-provider-mark" data-tone={badgeTone(status)}>{label}</span>;
+  return <span className="ops-provider-mark" data-tone={statusTone(status)}>{label}</span>;
 }
 
 function limitation(status: ProviderStatus) {

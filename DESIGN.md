@@ -37,7 +37,7 @@ Group related content with alignment and spacing. Use a hairline between regions
 | Keyboard focus | `--color-selected-strong` | `#3a3a42` | Keep focus distinct even on a selected row. |
 
 - **Text.** Use `--color-heading` for headings and the current item, `--color-text` for body copy, `--color-secondary` for explanations and `--color-muted` for timestamps and inactive navigation. On lighter popovers, use at least the secondary tone for explanations. Maintain at least 4.5:1 contrast for normal text against its actual background.
-- **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Avoid decorative gradients and glowing borders. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
+- **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Use solid fills and static status marks. Keep gradients, glow, blinking dots and colored edge stripes out of the interface. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
 - **Edges.** Use `--border-rule` below headers and `--border-strong` around floating panels. Use 5px corners for selected rows, 7px for controls and 10px for overlays. Reserve pills for counts. Leave ordinary labels and group headings unboxed.
 
 Reference tokens in component styles. Define new colors in `tokens.css` and check them against their default, hover and focus backgrounds. Keep hex values out of component stylesheets.
@@ -55,7 +55,7 @@ Use the system stack in `--font-ui` for Chinese and Latin text. Use `--font-mono
 | Conversation | `--text-body` 15px | Use `--leading-chat` at 1.56 for multiline Chinese text. |
 | Detail title | `--text-title` 18px | Use inside a detail view. Keep persistent headers compact. |
 
-Use weight 400 for body text, 500 for the current item and 600 for headings and unread items. When space runs short, drop optional descriptions first, then truncate names. Let questions, errors and the consequences of an action wrap. Always show the full subarea status.
+Use weight 400 for body text, 500 for buttons and 600 for headings and unread items. Use the UI font for menus and options. Mark selection with background, text color or an underline. Keep font weight and dimensions stable when selection changes. When space runs short, drop optional descriptions first, then truncate names. Let questions, errors and the consequences of an action wrap. Always show the full subarea status.
 
 Keep channel rows at least 28px high and task rows at least 30px high. Standard form controls are 36px high. Use the spacing scale from `--space-1` to `--space-6`. Allow 4 to 8px between an icon and its label, 12 to 16px between groups and 24 to 32px around reading areas.
 
@@ -137,6 +137,7 @@ Align settings labels and explanations on the left, values and actions on the ri
 - **Keyboard focus.** Follow the [base styles](web/src/styles.css). Use changes in background and text brightness without a blue glow. In workspace settings, change the color of the existing 1px text field border on focus. Keep the system outline in forced colors mode.
 - **Icons.** Choose outline glyphs from [Icon](web/src/Icon.tsx). Use 14 to 16px glyphs inside roughly 28px targets in compact toolbars. Give icon buttons a Chinese `aria-label`. Use [useIconTips](web/src/ui/useIconTips.ts) for pointer and keyboard hints. Add `data-tip` for extra detail. Keep tips inside the viewport and omit duplicate native `title` hints.
 - **Overlays.** Use the [context menu](web/src/ui/ContextMenu.tsx) for actions on one item. Anchor short lists to their trigger. Center longer forms. Escape clears the settings search or dismisses the innermost picker or dialog first. Keep one close action per layer and return focus to its trigger.
+- **Progress.** Keep measured fills visible in reduced motion. Use a dashed outline for pending quota recovery. Switch to the recovery color only after confirmation. Show the trace playhead and running bar ends with solid lines. Keep the time grid visible while replaying.
 - **Motion.** Use `--motion-fast` at 120ms for color feedback and `--motion-duration` at 160ms for disclosure indicators. Use `--motion-ease` for both. With reduced motion, retain static status marks and remove transitions and rotation. Update pane widths and streaming text immediately.
 
 ## Empty, loading and error states
