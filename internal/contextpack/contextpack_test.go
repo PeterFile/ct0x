@@ -282,3 +282,44 @@ func TestCumulativeSummaryUsesEncodedByteBudget(t *testing.T) {
 		t.Fatal("budget trimming lost the latest represented source or changed the prior anchor")
 	}
 }
+
+func TestHistoryChangedFilesIncludedAndBudgeted(t *testing.T) {
+	reply := message(1, "已修改 main.go 和 old.go")
+	reply.SourceKind = domain.SourceMember
+	plain := message(2, "好的")
+	plain.SourceKind = domain.SourceUser
+	trigger := message(3, "继续优化")
+	trigger.SourceKind = domain.SourceUser
+
+	in := Input{
+		Scope:          scope,
+		Responsibility: "开发成员",
+		History:        []domain.Message{reply, plain},
+		Pending:        []domain.Message{trigger},
+		MessageChanges: map[domain.ID][]ChangedFile{
+			reply.ID: {
+				{Path: "main.go", Type: "modify", Additions: 4, Deletions: 2},
+				{Path: "new.go", OldPath: "old.go", Type: "rename", Additions: 1, Deletions: 0},
+			},
+		},
+		MaxBytes: 8192,
+	}
+	raw, err := Build(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got packet
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.History) != 2 {
+		t.Fatalf("expected 2 history messages, got %+v", got.History)
+	}
+	if len(got.History[0].ChangedFiles) != 2 || got.History[0].ChangedFiles[0].Path != "main.go" ||
+		got.History[0].ChangedFiles[1].OldPath != "old.go" || len(got.History[1].ChangedFiles) != 0 {
+		t.Fatalf("unexpected changed_files: %+v", got.History)
+	}
+	if !bytes.Contains(raw, []byte(`"changed_files"`)) {
+		t.Fatalf("missing changed_files in serialized packet: %s", raw)
+	}
+}

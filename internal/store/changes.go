@@ -234,3 +234,34 @@ func (r repository) ChangeFile(project, run domain.ID, key string) (domain.Workt
 		JOIN run_change_patches f ON f.turn_id=x.turn_id
 		WHERE x.project_id=? AND x.turn_id=? AND f.file_key=?`, project, run, key)
 }
+
+func (r repository) LatestProjectTurn(projectID domain.ID) (domain.Turn, error) {
+	return readOne(r, scanTurn, `SELECT t.id,t.project_id,t.channel_id,COALESCE(t.task_id,''),t.context_through,COALESCE(t.session_id,''),t.member_id,t.delivery_id,t.wakeup_id,
+		t.claim_token,t.state,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id,t.native_session_id,t.receipt_json,t.reason,
+		t.reply_message_id,t.accepted_at,t.cancel_requested_at,t.created_at,t.updated_at
+		FROM turns t
+		JOIN projects p ON p.id=t.project_id AND p.archived_at IS NULL
+		JOIN channels c ON c.id=t.channel_id AND c.project_id=t.project_id AND c.archived_at IS NULL
+		WHERE t.project_id=?
+		ORDER BY t.created_at DESC,t.id DESC LIMIT 1`, projectID)
+}
+
+func (r repository) RunChangePatches(projectID, runID domain.ID) (map[string]domain.WorktreeDiffPage, error) {
+	patches := make(map[string]domain.WorktreeDiffPage)
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT f.file_key,f.patch,f.partial`+visibleChanges+`
+		JOIN run_change_patches f ON f.turn_id=x.turn_id
+		WHERE x.project_id=? AND x.turn_id=?`, projectID, runID)
+	if err != nil {
+		return nil, dbError(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key string
+		var page domain.WorktreeDiffPage
+		if err := rows.Scan(&key, &page.Patch, &page.Partial); err != nil {
+			return nil, dbError(err)
+		}
+		patches[key] = page
+	}
+	return patches, dbError(rows.Err())
+}

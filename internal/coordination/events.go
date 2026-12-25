@@ -35,6 +35,10 @@ type Events struct {
 	closedLiveTurns   map[domain.ID]closedLiveTurn
 	liveOrder         uint64
 	liveSubscriptions map[*liveSubscription]struct{}
+
+	wsChangesMu  sync.Mutex
+	wsChanges    map[domain.ID]*projectLiveChanges
+	wsChangeSubs map[*wsChangeSubscription]struct{}
 }
 
 func NewEvents() *Events {
@@ -46,6 +50,8 @@ func NewEvents() *Events {
 		liveTurns:         make(map[domain.ID]*liveTurn),
 		closedLiveTurns:   make(map[domain.ID]closedLiveTurn),
 		liveSubscriptions: make(map[*liveSubscription]struct{}),
+		wsChanges:         make(map[domain.ID]*projectLiveChanges),
+		wsChangeSubs:      make(map[*wsChangeSubscription]struct{}),
 	}
 }
 

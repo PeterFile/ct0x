@@ -112,7 +112,7 @@ func (s *Service) UpdateProject(ctx context.Context, id domain.ID, in domain.Sco
 		defer s.workspaceAdmission.Unlock()
 	}
 	scope := domain.Scope{ProjectID: id}
-	return mutate(ctx, s, "update_project", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
+	project, err := mutate(ctx, s, "update_project", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
 		p, err := tx.Project(id)
 		if err != nil {
 			return p, err
@@ -128,6 +128,10 @@ func (s *Service) UpdateProject(ctx context.Context, id domain.ID, in domain.Sco
 		}
 		return p, recordScopeChange(tx, events, scope, domain.EventProject, p.ID, action, before, after)
 	})
+	if err == nil && project.ArchivedAt != nil {
+		s.events.ClearWorkspaceChanges(id)
+	}
+	return project, err
 }
 
 func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in domain.ScopeUpdate, m domain.Mutation) (domain.Channel, error) {
@@ -256,7 +260,7 @@ func (s *Service) DeleteScope(ctx context.Context, scope domain.Scope, in domain
 		entity = domain.EventChannel
 	}
 	id := scopeID(scope)
-	return mutate(ctx, s, "hard_delete_scope:"+string(scope.ProjectID), domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ScopeDeleteReceipt, error) {
+	receipt, err := mutate(ctx, s, "hard_delete_scope:"+string(scope.ProjectID), domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.ScopeDeleteReceipt, error) {
 		receipt := domain.ScopeDeleteReceipt{Scope: scope, AuditID: newID()}
 		err := tx.PurgeScope(domain.AuditEvent{
 			ID: receipt.AuditID, Scope: scope, ActorID: domain.LocalUser, Type: "scope_hard_deleted",
@@ -269,4 +273,8 @@ func (s *Service) DeleteScope(ctx context.Context, scope domain.Scope, in domain
 		emit(events, entity, scope, id)
 		return receipt, nil
 	})
+	if err == nil && scope.ChannelID == "" {
+		s.events.ClearWorkspaceChanges(scope.ProjectID)
+	}
+	return receipt, err
 }

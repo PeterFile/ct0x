@@ -270,6 +270,8 @@ type Reader interface {
 	RelatedProjectJournals(Turn) ([]TurnExecutionRoot, error)
 	Changes(Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(ID, ID, string) (WorktreeDiffPage, error)
+	LatestProjectTurn(ID) (Turn, error)
+	RunChangePatches(ID, ID) (map[string]WorktreeDiffPage, error)
 	WorktreeSeal(ID, ID) (WorktreeSeal, error)
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
