@@ -56,6 +56,20 @@ describe("ComposerRichInput", () => {
     expect(container.querySelector(".composer-rich-mirror")).toHaveTextContent("h");
   });
 
+  it("keeps surrogate-pair emoji intact inside a single animated span and clears anims on large paste", () => {
+    vi.useFakeTimers();
+    const { container } = render(<Harness />);
+    const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+
+    fireEvent.change(input, { target: { value: "😀" } });
+    const animated = container.querySelectorAll(".composer-char-enter");
+    expect(animated).toHaveLength(1);
+    expect(animated[0]).toHaveTextContent("😀");
+
+    fireEvent.change(input, { target: { value: "😀 pasted long content" } });
+    expect(container.querySelectorAll(".composer-char-enter")).toHaveLength(0);
+  });
+
   it("renders skill tokens as neutral pills and member or task tokens as blue pills", () => {
     const tokens: ComposerToken[] = [
       { id: "s1", kind: "skill", start: 0, end: 10, text: "/summarize", entityId: "skill-1" },
@@ -72,7 +86,7 @@ describe("ComposerRichInput", () => {
     expect(pills[1]).toHaveTextContent("@Gemini");
   });
 
-  it("reveals autocomplete suffix character-by-character before blooming into a pill", () => {
+  it("reveals autocomplete suffix character-by-character before blooming into a pill without resetting on parent rerender", () => {
     let now = 1000;
     const rafQueue: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
@@ -90,11 +104,12 @@ describe("ComposerRichInput", () => {
       entityId: "gemini",
     };
     const onSettled = vi.fn();
-    const { container } = render(
+    const completion: ComposerCompletionAnimation = { tokenId: "m1", prefixLength: 3, startedAt: now };
+    const { container, rerender } = render(
       <Harness
         initialValue="ask @Gemini"
         tokens={[token]}
-        completion={{ tokenId: "m1", prefixLength: 3, startedAt: now }}
+        completion={completion}
         onCompletionSettled={onSettled}
       />,
     );
@@ -109,11 +124,21 @@ describe("ComposerRichInput", () => {
     });
     expect(container.querySelector(".composer-token-typing")).toHaveTextContent("@Gemi");
 
+    rerender(
+      <Harness
+        initialValue="ask @Gemini"
+        tokens={[{ ...token }]}
+        completion={completion}
+        onCompletionSettled={() => onSettled("rerendered")}
+      />,
+    );
+    expect(container.querySelector(".composer-token-typing")).toHaveTextContent("@Gemi");
+
     act(() => {
       now += 140;
       rafQueue.shift()?.(now);
     });
-    expect(onSettled).toHaveBeenCalledWith("m1");
+    expect(onSettled).toHaveBeenCalledWith("rerendered");
     expect(container.querySelector(".composer-token")).toHaveTextContent("@Gemini");
   });
 });

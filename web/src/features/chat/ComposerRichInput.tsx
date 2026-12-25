@@ -19,14 +19,44 @@ interface CharAnimEntry {
   delayMs: number;
 }
 
+interface CodePointSlice {
+  ch: string;
+  start: number;
+  end: number;
+}
+
 const charAnimDurationMs = 170;
 const completionCharStepMs = 26;
 const maxCompletionDurationMs = 210;
+const minInputHeightPx = 28;
+const fallbackMaxHeightPx = 256;
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function splitCodePoints(text: string): CodePointSlice[] {
+  const result: CodePointSlice[] = [];
+  for (let i = 0; i < text.length; ) {
+    const cp = text.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    result.push({ ch: text.slice(i, i + step), start: i, end: i + step });
+    i += step;
+  }
+  return result;
+}
+
+function snapToCodePointBoundary(text: string, utf16Offset: number): number {
+  const clamped = Math.max(0, Math.min(utf16Offset, text.length));
+  if (clamped === 0 || clamped === text.length) return clamped;
+  const prev = text.charCodeAt(clamped - 1);
+  const curr = text.charCodeAt(clamped);
+  if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) {
+    return clamped + 1;
+  }
+  return clamped;
 }
 
 export function ComposerRichInput({
@@ -68,37 +98,91 @@ export function ComposerRichInput({
   onCompositionEnd?: (event: CompositionEvent<HTMLTextAreaElement>) => void;
   onSelect?: () => void;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<HTMLSpanElement>(null);
   const prevValueRef = useRef(value);
   const animCounterRef = useRef(0);
+  const charTimerRef = useRef<number | undefined>(undefined);
   const composingRef = useRef(false);
+  const onSettledRef = useRef(onCompletionSettled);
+  onSettledRef.current = onCompletionSettled;
   const [charAnims, setCharAnims] = useState<ReadonlyMap<number, CharAnimEntry>>(() => new Map());
-  const [completionReveal, setCompletionReveal] = useState<{ tokenId: string; count: number } | null>(null);
+  const [completionReveal, setCompletionReveal] = useState<{ key: string; tokenId: string; count: number } | null>(null);
+  const [settledCompletionKey, setSettledCompletionKey] = useState<string | null>(null);
   const [freshPillId, setFreshPillId] = useState<string | null>(null);
   const [heightPx, setHeightPx] = useState<number | undefined>(undefined);
+  const [scrollbarInset, setScrollbarInset] = useState(0);
+  const [resizeTick, setResizeTick] = useState(0);
 
   const reduced = prefersReducedMotion();
+
+  const completionToken = useMemo(
+    () => (completion ? tokens.find(token => token.id === completion.tokenId) : undefined),
+    [completion, tokens],
+  );
+  const completionKey = completion && completionToken
+    ? `${completion.tokenId}:${completion.prefixLength}:${completion.startedAt}:${completionToken.text}`
+    : null;
+  const completionStartCount = useMemo(() => {
+    if (!completion || !completionToken) return 0;
+    return snapToCodePointBoundary(completionToken.text, completion.prefixLength);
+  }, [completion, completionToken]);
+  const completionNeedsReveal = Boolean(
+    completionKey &&
+    completionToken &&
+    !reduced &&
+    settledCompletionKey !== completionKey &&
+    completionStartCount < completionToken.text.length,
+  );
+
+  const activeCompletionReveal = completionNeedsReveal && completionToken
+    ? completionReveal?.key === completionKey
+      ? completionReveal
+      : { key: completionKey!, tokenId: completionToken.id, count: completionStartCount }
+    : null;
+
+  useEffect(() => {
+    return () => {
+      if (charTimerRef.current !== undefined) window.clearTimeout(charTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const prev = prevValueRef.current;
     prevValueRef.current = value;
+    const clearAnims = () => {
+      if (charTimerRef.current !== undefined) {
+        window.clearTimeout(charTimerRef.current);
+        charTimerRef.current = undefined;
+      }
+      setCharAnims(current => (current.size ? new Map() : current));
+    };
     if (reduced || composingRef.current || completion) {
-      if (!value) setCharAnims(new Map());
+      clearAnims();
       return;
     }
     const inserted = computeInsertedCharRange(prev, value);
-    if (!inserted || inserted.end - inserted.start > 4) {
-      if (value.length < prev.length || !value) setCharAnims(new Map());
+    if (!inserted) {
+      clearAnims();
       return;
+    }
+    const insertedPoints = splitCodePoints(value.slice(inserted.start, inserted.end));
+    if (insertedPoints.length === 0 || insertedPoints.length > 4) {
+      clearAnims();
+      return;
+    }
+    if (charTimerRef.current !== undefined) {
+      window.clearTimeout(charTimerRef.current);
     }
     const batch = ++animCounterRef.current;
     const next = new Map<number, CharAnimEntry>();
-    for (let i = inserted.start; i < inserted.end; i++) {
-      next.set(i, { key: batch * 100 + (i - inserted.start), delayMs: (i - inserted.start) * 18 });
-    }
+    insertedPoints.forEach((point, index) => {
+      next.set(inserted.start + point.start, { key: batch * 100 + index, delayMs: index * 18 });
+    });
     setCharAnims(next);
-    const timer = window.setTimeout(() => {
+    charTimerRef.current = window.setTimeout(() => {
+      charTimerRef.current = undefined;
       setCharAnims(current => {
         if (!current.size) return current;
         const retained = new Map<number, CharAnimEntry>();
@@ -107,54 +191,57 @@ export function ComposerRichInput({
         }
         return retained;
       });
-    }, charAnimDurationMs + (inserted.end - inserted.start) * 18);
-    return () => window.clearTimeout(timer);
+    }, charAnimDurationMs + insertedPoints.length * 18);
   }, [value, reduced, completion]);
 
+  const completionTokenId = completionToken?.id;
+  const completionTokenText = completionToken?.text;
+  const completionStartedAt = completion?.startedAt ?? 0;
+
   useEffect(() => {
-    if (!completion) {
+    if (!completionKey || !completionTokenId || completionTokenText === undefined) {
       setCompletionReveal(null);
       return;
     }
-    const targetToken = tokens.find(token => token.id === completion.tokenId);
-    if (!targetToken || reduced) {
+    const codePoints = splitCodePoints(completionTokenText);
+    const startPointIndex = codePoints.findIndex(point => point.start >= completionStartCount);
+    const totalPoints = codePoints.length;
+    const remainingPoints = startPointIndex < 0 ? 0 : totalPoints - startPointIndex;
+
+    if (reduced || remainingPoints <= 0) {
       setCompletionReveal(null);
-      if (targetToken) {
-        setFreshPillId(targetToken.id);
-        onCompletionSettled?.(targetToken.id);
-      }
-      return;
-    }
-    const totalLen = targetToken.text.length;
-    const startCount = Math.max(0, Math.min(completion.prefixLength, totalLen));
-    const remaining = totalLen - startCount;
-    if (remaining <= 0) {
-      setCompletionReveal(null);
-      setFreshPillId(targetToken.id);
-      onCompletionSettled?.(targetToken.id);
+      setSettledCompletionKey(completionKey);
+      setFreshPillId(completionTokenId);
+      onSettledRef.current?.(completionTokenId);
       return;
     }
 
-    const stepMs = Math.min(completionCharStepMs, Math.max(12, maxCompletionDurationMs / remaining));
+    const stepMs = Math.min(completionCharStepMs, Math.max(12, maxCompletionDurationMs / remainingPoints));
     let rafId = 0;
     let settled = false;
-    setCompletionReveal({ tokenId: targetToken.id, count: startCount });
+    let clockOrigin: number | null = null;
+    setCompletionReveal({ key: completionKey, tokenId: completionTokenId, count: completionStartCount });
 
     const tick = (now: number) => {
       if (settled) return;
-      const elapsed = Math.max(0, now - completion.startedAt);
-      const revealed = Math.min(totalLen, startCount + Math.floor(elapsed / stepMs) + 1);
-      if (revealed >= totalLen) {
+      if (clockOrigin === null) {
+        clockOrigin = Math.abs(now - completionStartedAt) < 10_000 ? completionStartedAt : now;
+      }
+      const elapsed = Math.max(0, now - clockOrigin);
+      const revealedPoints = Math.min(totalPoints, startPointIndex + Math.floor(elapsed / stepMs) + 1);
+      if (revealedPoints >= totalPoints) {
         settled = true;
         setCompletionReveal(null);
-        setFreshPillId(targetToken.id);
-        onCompletionSettled?.(targetToken.id);
+        setSettledCompletionKey(completionKey);
+        setFreshPillId(completionTokenId);
+        onSettledRef.current?.(completionTokenId);
         return;
       }
+      const revealedOffset = codePoints[revealedPoints - 1].end;
       setCompletionReveal(current =>
-        current && current.tokenId === targetToken.id && current.count === revealed
+        current && current.key === completionKey && current.count === revealedOffset
           ? current
-          : { tokenId: targetToken.id, count: revealed },
+          : { key: completionKey, tokenId: completionTokenId, count: revealedOffset },
       );
       rafId = window.requestAnimationFrame(tick);
     };
@@ -164,13 +251,28 @@ export function ComposerRichInput({
       settled = true;
       window.cancelAnimationFrame(rafId);
     };
-  }, [completion, tokens, reduced, onCompletionSettled]);
+  }, [completionKey, completionTokenId, completionTokenText, completionStartCount, completionStartedAt, reduced]);
 
   useEffect(() => {
     if (!freshPillId) return;
     const timer = window.setTimeout(() => setFreshPillId(null), 220);
     return () => window.clearTimeout(timer);
   }, [freshPillId]);
+
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof ResizeObserver === "undefined") return;
+    let lastWidth = root.clientWidth;
+    const observer = new ResizeObserver(entries => {
+      const nextWidth = entries[0]?.contentRect.width ?? root.clientWidth;
+      if (Math.abs(nextWidth - lastWidth) > 0.5) {
+        lastWidth = nextWidth;
+        setResizeTick(tick => tick + 1);
+      }
+    });
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, []);
 
   const syncScroll = useCallback(() => {
     if (mirrorRef.current && textareaRef.current) {
@@ -182,12 +284,21 @@ export function ComposerRichInput({
     const mirror = mirrorRef.current;
     const field = textareaRef.current;
     if (!mirror || !field) return;
-    const nextHeight = Math.max(28, mirror.scrollHeight);
-    if (nextHeight > 28 || heightPx !== undefined) {
-      setHeightPx(nextHeight);
+    const gutter = Math.max(0, field.offsetWidth - field.clientWidth);
+    if (gutter !== scrollbarInset) {
+      setScrollbarInset(gutter);
+    }
+    const parsedMax = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? Number.parseFloat(window.getComputedStyle(mirror).maxHeight)
+      : Number.NaN;
+    const maxHeight = Number.isFinite(parsedMax) && parsedMax > minInputHeightPx ? parsedMax : fallbackMaxHeightPx;
+    const naturalHeight = Math.max(minInputHeightPx, mirror.scrollHeight);
+    const nextHeight = Math.min(naturalHeight, maxHeight);
+    if (nextHeight > minInputHeightPx || heightPx !== undefined) {
+      setHeightPx(current => (current === nextHeight ? current : nextHeight));
     }
     mirror.scrollTop = field.scrollTop;
-  }, [value, tokens, completionReveal, heightPx, textareaRef]);
+  }, [value, tokens, activeCompletionReveal, heightPx, scrollbarInset, resizeTick, textareaRef]);
 
   useLayoutEffect(() => {
     if (!activeTrigger || !onTriggerAnchor || !anchorRef.current || !mirrorRef.current) return;
@@ -197,13 +308,14 @@ export function ComposerRichInput({
     const top = anchor.offsetTop - mirror.scrollTop;
     const lineHeight = anchor.offsetHeight || 24;
     onTriggerAnchor({ left, top, lineHeight });
-  }, [activeTrigger, value, onTriggerAnchor]);
+  }, [activeTrigger, value, resizeTick, onTriggerAnchor]);
 
   const segments = useMemo(() => segmentComposerText(value, tokens), [value, tokens]);
   const triggerIndex = activeTrigger ? activeTrigger.start : -1;
 
   function renderTextSlice(text: string, baseIndex: number) {
     const nodes: React.ReactNode[] = [];
+    const points = splitCodePoints(text);
     let buffer = "";
     let bufferStart = baseIndex;
 
@@ -214,16 +326,15 @@ export function ComposerRichInput({
       }
     };
 
-    for (let offset = 0; offset < text.length; offset++) {
-      const absIndex = baseIndex + offset;
-      const ch = text[offset];
-      if (absIndex === triggerIndex) {
+    for (const point of points) {
+      const absStart = baseIndex + point.start;
+      if (absStart === triggerIndex) {
         flush();
         nodes.push(<span key="trigger-anchor" ref={anchorRef} className="composer-trigger-anchor" aria-hidden="true" />);
-        bufferStart = absIndex;
+        bufferStart = absStart;
       }
-      const anim = charAnims.get(absIndex);
-      if (anim && !/\s/.test(ch)) {
+      const anim = charAnims.get(absStart);
+      if (anim && !/\s/.test(point.ch)) {
         flush();
         nodes.push(
           <span
@@ -231,29 +342,35 @@ export function ComposerRichInput({
             className="composer-char-enter"
             style={anim.delayMs ? { animationDelay: `${anim.delayMs}ms` } : undefined}
           >
-            {ch}
+            {point.ch}
           </span>,
         );
-        bufferStart = absIndex + 1;
+        bufferStart = baseIndex + point.end;
       } else {
-        if (!buffer) bufferStart = absIndex;
-        buffer += ch;
+        if (!buffer) bufferStart = absStart;
+        buffer += point.ch;
       }
     }
     flush();
     return nodes;
   }
 
-  const isCompleting = Boolean(completionReveal);
+  const isCompleting = Boolean(activeCompletionReveal);
 
   return (
     <div
+      ref={rootRef}
       className="composer-rich-input"
       data-empty={!value || undefined}
       data-completing={isCompleting || undefined}
       style={heightPx ? { height: `${heightPx}px` } : undefined}
     >
-      <div className="composer-rich-mirror" ref={mirrorRef} aria-hidden="true">
+      <div
+        className="composer-rich-mirror"
+        ref={mirrorRef}
+        aria-hidden="true"
+        style={scrollbarInset ? { paddingRight: `${4 + scrollbarInset}px` } : undefined}
+      >
         {!value ? (
           <span className="composer-rich-placeholder">{placeholder}</span>
         ) : (
@@ -263,18 +380,20 @@ export function ComposerRichInput({
                 return <Fragment key={`seg:${segment.start}`}>{renderTextSlice(segment.text, segment.start)}</Fragment>;
               }
               const { token } = segment;
-              const anchorHere = triggerIndex >= token.start && triggerIndex <= token.end;
-              if (completionReveal && completionReveal.tokenId === token.id) {
-                const visible = token.text.slice(0, completionReveal.count);
-                const lastIdx = visible.length - 1;
+              const anchorHere = triggerIndex >= token.start && triggerIndex < token.end;
+              if (activeCompletionReveal && activeCompletionReveal.tokenId === token.id) {
+                const safeCount = snapToCodePointBoundary(token.text, activeCompletionReveal.count);
+                const visiblePoints = splitCodePoints(token.text.slice(0, safeCount));
+                const lastPoint = visiblePoints.at(-1);
+                const leading = lastPoint ? token.text.slice(0, lastPoint.start) : "";
                 return (
                   <Fragment key={token.id}>
                     {anchorHere && <span ref={anchorRef} className="composer-trigger-anchor" aria-hidden="true" />}
                     <span className="composer-token-typing">
-                      {visible.slice(0, Math.max(0, lastIdx))}
-                      {lastIdx >= 0 && (
-                        <span key={`ct:${token.id}:${lastIdx}`} className="composer-char-enter">
-                          {visible[lastIdx]}
+                      {leading}
+                      {lastPoint && (
+                        <span key={`ct:${token.id}:${lastPoint.start}`} className="composer-char-enter">
+                          {lastPoint.ch}
                         </span>
                       )}
                     </span>
