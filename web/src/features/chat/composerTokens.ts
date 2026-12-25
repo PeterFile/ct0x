@@ -76,7 +76,7 @@ export function detectComposerTrigger(value: string, caret: number): ComposerTri
   if (at) {
     const start = end - at[1].length - 1;
     const prev = start > 0 ? before[start - 1] : "";
-    if (prev !== "@" && !urlPrefixPattern.test(before.slice(0, start))) {
+    if (prev !== "@" && prev !== "/" && !urlPrefixPattern.test(before.slice(0, start))) {
       return { kind: "at", start, end, query: at[1] };
     }
   }
@@ -205,12 +205,17 @@ export function removeTokenRange(
   tokens: readonly ComposerToken[],
   target: ComposerToken,
 ): { value: string; caret: number; tokens: ComposerToken[] } {
-  const remaining = tokens.filter(token => token.id !== target.id);
+  const delta = target.end - target.start;
   const nextValue = value.slice(0, target.start) + value.slice(target.end);
+  const shifted = tokens
+    .filter(token => token.id !== target.id)
+    .map(token => token.start >= target.end
+      ? { ...token, start: token.start - delta, end: token.end - delta }
+      : token);
   return {
     value: nextValue,
     caret: target.start,
-    tokens: reconcileTokens(value, nextValue, remaining),
+    tokens: validComposerTokens(nextValue, shifted),
   };
 }
 

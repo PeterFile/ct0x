@@ -6,6 +6,14 @@
   --color-panel: #161618;
   --color-surface: #1c1c1f;
   --color-composer: #202024;
+  --color-composer-shell: #282828;
+  --color-composer-shell-border: rgb(255 255 255 / 11%);
+  --color-composer-shell-focus: rgb(255 255 255 / 20%);
+  --color-composer-send-bg: #f3f2f5;
+  --color-composer-send-hover: #e4e4e8;
+  --color-composer-send-fg: #141414;
+  --color-composer-send-idle-border: rgb(255 255 255 / 10%);
+  --shadow-composer-send: 0 2px 8px rgb(0 0 0 / 35%);
   --color-composer-tray: #1f1f1f;
   --color-composer-chip: #292929;
   --color-composer-chip-hover: #313135;

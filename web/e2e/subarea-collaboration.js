@@ -33,7 +33,7 @@ async page => {
   await checkArea("已请求暂停");
   await timeline.getByText("请沿用旧版列顺序。").waitFor();
   await input.fill("@小陈");
-  await page.getByRole("group", { name: "选择要提及的成员" }).getByText("选择收件人", { exact: true }).waitFor();
+  await page.getByRole("group", { name: "选择要提及的成员" }).getByText("本频道 Bot", { exact: true }).waitFor();
   await page.getByRole("group", { name: "选择要提及的成员" }).getByRole("button", { name: /小陈/ }).click();
   await send("@小陈 请帮我 Review 一下小李的修改");
   await timeline.getByText("建议保留金额列。").waitFor();

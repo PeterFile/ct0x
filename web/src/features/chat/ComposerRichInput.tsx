@@ -384,8 +384,9 @@ export function ComposerRichInput({
               if (activeCompletionReveal && activeCompletionReveal.tokenId === token.id) {
                 const safeCount = snapToCodePointBoundary(token.text, activeCompletionReveal.count);
                 const visiblePoints = splitCodePoints(token.text.slice(0, safeCount));
-                const lastPoint = visiblePoints.at(-1);
-                const leading = lastPoint ? token.text.slice(0, lastPoint.start) : "";
+                const animateLast = safeCount > completionStartCount && visiblePoints.length > 0;
+                const lastPoint = animateLast ? visiblePoints.at(-1) : undefined;
+                const leading = lastPoint ? token.text.slice(0, lastPoint.start) : token.text.slice(0, safeCount);
                 return (
                   <Fragment key={token.id}>
                     {anchorHere && <span ref={anchorRef} className="composer-trigger-anchor" aria-hidden="true" />}

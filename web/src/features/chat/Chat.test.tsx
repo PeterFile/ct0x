@@ -347,7 +347,7 @@ it("同名不会按默认顺序指定成员，选择的身份在名单重排后�
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "请 @蓝鲸" } });
   const picker = screen.getByRole("group", { name: "选择要提及的成员" });
-  expect(within(picker).getByText("选择收件人")).toBeVisible();
+  expect(within(picker).getByText("本频道 Bot")).toBeVisible();
   expect(within(picker).getByText("↑↓ 选择，回车确认")).toBeVisible();
   fireEvent.keyDown(input, { key: "Enter" });
   expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
@@ -625,7 +625,8 @@ it("频道策略核对失败时保留收件人和正文，重试成功后才允�
   fireEvent.click(screen.getByRole("button", { name: "重新核对收件人" }));
   await readyToSend();
   fireEvent.keyDown(input, { key: "Enter" });
-  await screen.findByText(sentence);
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("@蓝鲸");
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveTextContent(sentence);
   expect(writes.map(write => write.body)).toEqual([{ content: sentence, recipient_member_ids: [whale.id] }]);
 });
 
@@ -2066,11 +2067,11 @@ it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构�
 
   const list = await screen.findByLabelText("选择要引用的任务");
   const buttons = await within(list).findAllByRole("button", { name: /导出|清理/ });
-  expect(buttons.map(btn => btn.querySelector(".task-picker-title")?.textContent)).toEqual([
+  expect(buttons.map(btn => btn.querySelector(".composer-popover-item-title")?.textContent)).toEqual([
     "导出周报汇总", "清理缓存脚本", "导出月报 CSV",
   ]);
   expect(buttons[0]).toHaveAttribute("data-selected", "true");
-  expect(buttons[2]).toHaveTextContent("林青 待开始");
+  expect(buttons[2]).toHaveTextContent("待开始 · 林青");
   expect(document.getElementById(input.getAttribute("aria-controls")!)).toContainElement(buttons[0]);
   expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(buttons[0]);
 
@@ -2087,7 +2088,9 @@ it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构�
   expect(writes).toEqual([]);
   expect(screen.queryByLabelText("选择要引用的任务")).toBeNull();
   expect(input).toHaveValue("请先看 #导出月报 CSV");
-  expect(screen.getByRole("button", { name: "移除引用 任务 导出月报 CSV" })).toBeVisible();
+  await waitFor(() => {
+    expect(document.querySelector('.composer-token[data-kind="task"]')).toHaveTextContent("#导出月报 CSV");
+  });
 
   fireEvent.change(input, { target: { value: "请先看 #导出月报 CSV 和 #导出" } });
   const remaining = within(screen.getByLabelText("选择要引用的任务")).getAllByRole("button", { name: /导出/ });
@@ -2438,4 +2441,150 @@ it("输入法组词期间按回车不发送消息，组词结束后按回车正�
   fireEvent.keyDown(input, { key: "Enter" });
   await within(screen.getByRole("region", { name: "消息时间线" })).findByText("核对交付清单");
   expect(writes.map(write => write.body)).toEqual([{ content: "核对交付清单" }]);
+});
+
+it("输入 / 懒加载技能并插入中性技能胶囊，工具栏仅保留加号与发送按钮", async () => {
+  const skills = [
+    {
+      id: "sk-1",
+      name: "summarize",
+      description: "提炼当前讨论的结论、风险点与下一步待办事项并保持单行省略显示",
+      path: "/skills/summarize/SKILL.md",
+      source: "workspace",
+      available: true,
+    },
+    {
+      id: "sk-2",
+      name: "review",
+      description: "代码审查与回归核对",
+      path: "/skills/review/SKILL.md",
+      source: "workspace",
+      available: true,
+    },
+  ];
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.startsWith("/api/v1/skills")) return Response.json({ items: skills, next_cursor: "" });
+    return page(message);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const { container } = openChat();
+  await screen.findByText(message.content);
+
+  const form = screen.getByRole("form", { name: "发到 #导出" });
+  const toolbarButtons = within(form).getAllByRole("button");
+  expect(toolbarButtons.map(btn => btn.getAttribute("aria-label"))).toEqual([
+    "添加附件或引用文件、任务",
+    "发送",
+  ]);
+  expect(form).not.toHaveTextContent("@ to mention");
+  expect(form).not.toHaveTextContent("/ for commands");
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "/su", selectionStart: 3, selectionEnd: 3 } });
+  const picker = await screen.findByRole("group", { name: "选择技能" });
+  const skillBtn = await within(picker).findByRole("button", { name: "/summarize" });
+  expect(within(picker).getByText("技能")).toBeVisible();
+  expect(skillBtn).toBeVisible();
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/v1/skills") && String(url).includes("project_id=p1") && String(url).includes("channel_id=c1"))).toBe(true);
+
+  fireEvent.click(skillBtn);
+  expect(input).toHaveValue("/summarize");
+  expect(screen.queryByRole("group", { name: "选择技能" })).toBeNull();
+  await waitFor(() => {
+    expect(container.querySelector('.composer-token[data-kind="skill"]')).toHaveTextContent("/summarize");
+  });
+});
+
+it("输入 @ 默认分类展示本频道 Bot 与任务，输入文件名可 @ 出文件并展示在输入框上方胶囊栏", async () => {
+  const writes: unknown[] = [];
+  const task: Task = {
+    ...scope,
+    id: "t-export",
+    title: "整理季度导出报告并核对所有字段口径避免超长任务标题换行",
+    status: "running",
+    revision: 2,
+    assignee_member_id: member.id,
+  };
+  const fileRef = {
+    kind: "file" as const,
+    copy_id: "copy-1",
+    copy_name: "项目原目录",
+    path: "assets/tea-towel-reorder.xlsx",
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/policy")) return Response.json({});
+    if (url.includes("/references")) return Response.json({ items: [fileRef] });
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ message: { ...message, ...body, id: "m-file", sequence: 2, source_kind: "local_user_chat" }, deliveries: [] });
+    }
+    return page(message);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(
+    <Chat
+      {...chat([
+        { ...member, role: "超长角色简介用于验证弹出框中的说明文本始终保持单行省略号显示绝不换行", model: "claude-sonnet" },
+        whale,
+      ]).props}
+      tasksById={new Map([[task.id, task]])}
+    />,
+  );
+  await screen.findByText(message.content);
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+  const picker = screen.getByRole("group", { name: "选择要提及的成员" });
+  expect(within(picker).getByText("本频道 Bot")).toBeVisible();
+  expect(within(picker).getByText("任务")).toBeVisible();
+  expect(within(picker).getByRole("button", { name: /^林青/ })).toBeVisible();
+  expect(within(picker).getByRole("button", { name: new RegExp(task.title) })).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "核对 @tea-towel", selectionStart: 13, selectionEnd: 13 } });
+  const fileButton = await within(picker).findByRole("button", { name: "项目原目录 assets/tea-towel-reorder.xlsx" });
+  expect(within(picker).getByText("文件")).toBeVisible();
+
+  fireEvent.click(fileButton);
+  expect(input).toHaveValue("核对 ");
+  expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
+  const tray = screen.getByRole("list", { name: "聊天框文件与附件" });
+  expect(within(tray).getByText("tea-towel-reorder.xlsx")).toBeVisible();
+  expect(within(tray).getByRole("button", { name: "移除引用 项目原目录 assets/tea-towel-reorder.xlsx" })).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "核对表格内容", selectionStart: 6, selectionEnd: 6 } });
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("核对表格内容");
+  expect(writes).toEqual([{ content: "核对表格内容", references: [fileRef] }]);
+});
+
+it("胶囊后删去尾随空格重新打开候选框，再次按退格整块删除胶囊并解绑收件人", async () => {
+  const writes = captureMessage();
+  const { container } = render(chat([whale, member]));
+  await screen.findByText(message.content);
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "请 @蓝", selectionStart: 4, selectionEnd: 4 } });
+  fireEvent.click(screen.getByRole("button", { name: "蓝鲸" }));
+  await readyToSend();
+  expect(input).toHaveValue("请 @蓝鲸");
+
+  fireEvent.change(input, { target: { value: "请 @蓝鲸 ", selectionStart: 6, selectionEnd: 6 } });
+  expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
+
+  fireEvent.change(input, { target: { value: "请 @蓝鲸", selectionStart: 5, selectionEnd: 5 } });
+  expect(screen.getByRole("group", { name: "选择要提及的成员" })).toBeVisible();
+
+  input.setSelectionRange(5, 5);
+  fireEvent.keyDown(input, { key: "Backspace" });
+  expect(input).toHaveValue("请 ");
+  expect(container.querySelector(".composer-token")).toBeNull();
+  expect(screen.queryByRole("group", { name: "选择要提及的成员" })).toBeNull();
+
+  fireEvent.change(input, { target: { value: "请确认版本说明", selectionStart: 7, selectionEnd: 7 } });
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("请确认版本说明");
+  expect(writes.map(write => write.body)).toEqual([{ content: "请确认版本说明" }]);
 });

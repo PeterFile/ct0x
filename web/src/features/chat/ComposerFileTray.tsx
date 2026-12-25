@@ -5,12 +5,13 @@ import { Icon } from "../../Icon";
 import { attachmentText, draftAttachmentIDs, type Draft } from "./draft";
 import { plainMessageExcerpt, type PreviewReference } from "./MessageContent";
 import type { ChatUpload } from "./uploads";
-import { FileTypeIcon, fileBaseName, isImageFileName } from "./FileTypeIcon";
+import { FileTypeIcon, fileBaseName } from "./FileTypeIcon";
 import "./composer-file-tray.css";
 
 type FileReference = Extract<MessageReference, { kind: "file" }>;
 
-const attachmentUrlPattern = /\]\((\/api\/v1\/[^\s()]+)\)/;
+const attachmentUrlPattern = /\]\((\/api\/v1\/[^\s()]+)\)$/;
+const rasterImagePattern = /\.(?:png|jpe?g|gif|webp|avif)$/i;
 
 function extractAttachmentUrl(markdown: string): string | undefined {
   return attachmentUrlPattern.exec(markdown)?.[1];
@@ -26,13 +27,11 @@ function imageMimeType(bytes: Uint8Array): string | undefined {
   return undefined;
 }
 
-function useAttachmentThumb(url: string | undefined, name: string): string {
+function useAttachmentThumb(url: string | undefined, name: string): { thumb: string; clearThumb: () => void } {
   const [thumb, setThumb] = useState("");
   useEffect(() => {
-    if (!url || !isImageFileName(name)) {
-      setThumb("");
-      return;
-    }
+    setThumb("");
+    if (!url || !rasterImagePattern.test(name)) return;
     const controller = new AbortController();
     let objectUrl: string | undefined;
     void request<FileContent>(url, { signal: controller.signal }).then(file => {
@@ -50,7 +49,7 @@ function useAttachmentThumb(url: string | undefined, name: string): string {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [url, name]);
-  return thumb;
+  return { thumb, clearThumb: () => setThumb("") };
 }
 
 function AttachmentPill({
@@ -64,10 +63,10 @@ function AttachmentPill({
   onPreview: (reference: PreviewReference) => void;
   onRemove: () => void;
 }) {
-  const thumb = useAttachmentThumb(url, name);
+  const { thumb, clearThumb } = useAttachmentThumb(url, name);
   const previewable = Boolean(url);
   return (
-    <li className="composer-file-pill" data-has-thumb={Boolean(thumb) || undefined}>
+    <li className="composer-file-pill" data-has-thumb={Boolean(thumb) || undefined} title={name}>
       {previewable ? (
         <button
           type="button"
@@ -76,7 +75,7 @@ function AttachmentPill({
           onClick={() => onPreview({ url: url!, name })}
         >
           {thumb ? (
-            <img className="composer-file-thumb" src={thumb} alt="" />
+            <img className="composer-file-thumb" src={thumb} alt="" onError={clearThumb} />
           ) : (
             <FileTypeIcon name={name} size={18} />
           )}
@@ -111,7 +110,7 @@ function FileReferencePill({
   const fullLabel = `${item.copy_name} ${item.path}`;
   return (
     <li className="composer-file-pill" data-kind="reference" title={item.path}>
-      <span className="composer-file-pill-body" aria-label={fullLabel}>
+      <span className="composer-file-pill-body">
         <FileTypeIcon name={name} size={18} />
         <span className="composer-file-name">{name}</span>
       </span>
@@ -215,10 +214,9 @@ export function ComposerFileTray({
           ))}
         </ul>
       )}
-      {draftAttachmentIDs(draft) && (
+      {draftAttachmentIDs(draft) && (retryAnswer || draft.quote?.answer) && (
         <small className="composer-file-note">
-          {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : draft.quote?.answer && "带附件的回复将作为普通消息发送。"}
-          发送后，获准的收件成员和关联任务负责人可读取附件。
+          {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : "带附件的回复将作为普通消息发送。"}
         </small>
       )}
     </div>
