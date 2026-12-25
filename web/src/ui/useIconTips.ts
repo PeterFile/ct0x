@@ -26,6 +26,7 @@ export function useIconTips() {
 
     function show(button: HTMLElement, keyboard = false) {
       if (!button.isConnected || button.closest("dialog:not([open])")) return;
+      if (!button.hasAttribute("data-tip-on-click") && button.getAttribute("aria-expanded") === "true") return;
       const text = button.dataset.tip;
       if (!text) return;
       if (button.innerText?.trim() === text && button.scrollWidth <= button.clientWidth &&
@@ -53,7 +54,7 @@ export function useIconTips() {
       if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
       if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
       const button = event.target.closest<HTMLElement>(selector);
-      if (!button || button === anchor || button.hasAttribute("data-tip-on-click")) return;
+      if (!button || button === anchor || button.hasAttribute("data-tip-on-click") || button.getAttribute("aria-expanded") === "true") return;
       hide();
       anchor = button;
       timer = window.setTimeout(() => show(button), 250);

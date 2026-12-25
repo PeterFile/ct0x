@@ -8,19 +8,20 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   const label = pane === "subarea" ? "调整子区宽度" : "调整右栏宽度";
   const property = "--preferred-" + pane;
   const storageKey = "aw:v1:pane-width:" + pane;
+  const minWidth = pane === "subarea" ? 320 : 288;
 
   useLayoutEffect(() => {
     const width = readLocal<unknown>(storageKey, null);
-    if (typeof width === "number" && Number.isFinite(width) && width >= 288) {
+    if (typeof width === "number" && Number.isFinite(width) && width >= minWidth) {
       handle.current?.parentElement?.style.setProperty(property, width + "px");
     }
-  }, [property, storageKey]);
+  }, [minWidth, property, storageKey]);
 
   function remember(reset = false) {
     const target = document.getElementById(id);
     try {
       if (reset) localStorage.removeItem(storageKey);
-      else if (target && target.offsetWidth >= 288) writeLocal(storageKey, target.offsetWidth);
+      else if (target && target.offsetWidth >= minWidth) writeLocal(storageKey, target.offsetWidth);
     } catch {
       return;
     }
@@ -45,11 +46,11 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
     const main = handle.current?.parentElement;
     if (!main) return;
     if (width === undefined) main.style.removeProperty(property);
-    else main.style.setProperty(property, Math.max(288, Math.min(main.clientWidth, width)) + "px");
+    else main.style.setProperty(property, Math.max(minWidth, Math.min(main.clientWidth, width)) + "px");
   }
 
   return <div ref={handle} className="pane-divider" data-pane={pane} role="separator" tabIndex={0}
-    aria-label={label} aria-controls={id} aria-orientation="vertical" aria-valuemin={288}
+    aria-label={label} aria-controls={id} aria-orientation="vertical" aria-valuemin={minWidth}
     aria-description="左右方向键每次调整 16 像素，按 Enter 或双击复位"
     onDoubleClick={() => { resize(); remember(true); }}
     onPointerDown={event => {

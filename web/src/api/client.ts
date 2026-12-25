@@ -94,6 +94,12 @@ function record(write: Write, remove = false) {
   window.dispatchEvent(new Event("aw:writes"));
 }
 
+export function dismissWrite(key: string) {
+  const remaining = pendingWrites().filter(item => item.key !== key);
+  writeLocal(journalKey, remaining);
+  window.dispatchEvent(new Event("aw:writes"));
+}
+
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
   const readLike = method === "GET" || isQuotaRefresh(path, method);

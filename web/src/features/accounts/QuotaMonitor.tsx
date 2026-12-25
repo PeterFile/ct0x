@@ -24,7 +24,9 @@ export function QuotaMonitor({ revision, children }: { revision: number; childre
   const needProviders = Boolean(data?.items?.length);
   const providers = useQuery<DriverSpec[]>(needProviders ? "/api/v1/providers" : "", revision);
   const reload = useCallback(() => setTick(n => n + 1), []);
+  const polling = data?.monitoring !== false;
   useEffect(() => {
+    if (!polling) return;
     const refresh = () => { if (!document.hidden) reload(); };
     const timer = window.setInterval(refresh, 30000);
     document.addEventListener("visibilitychange", refresh);
@@ -32,7 +34,7 @@ export function QuotaMonitor({ revision, children }: { revision: number; childre
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [reload]);
+  }, [polling, reload]);
   return <Quotas.Provider value={{ data, providers: providers.data, error, reload }}>{children}</Quotas.Provider>;
 }
 

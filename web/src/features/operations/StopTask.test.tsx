@@ -35,6 +35,8 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
 
   let modal = openStopDialog();
   let area = within(modal);
+  expect(area.getByRole("button", { name: "取消" })).toHaveFocus();
+  expect(modal).toHaveAccessibleDescription("将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。");
   expect(area.getByText("停止整个“核对附录”任务")).toBeVisible();
   expect(area.getByText("将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。")).toBeVisible();
   expect(area.queryByText(/执行记录与工作树|未提交的工作输入/)).toBeNull();
@@ -76,6 +78,11 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
   const submit = area.getByRole("button", { name: "确认停止任务" });
   fireEvent.click(submit);
   expect(submit).toBeDisabled();
+  expect(area.getByRole("button", { name: "取消" })).toBeDisabled();
+  expect(area.getByRole("button", { name: "关闭停止任务" })).toBeDisabled();
+  fireEvent.keyDown(modal, { key: "Escape" });
+  fireEvent.click(modal);
+  expect(screen.getByRole("dialog", { name: "停止任务" })).toBeVisible();
   fireEvent.click(submit);
   expect(calls()).toEqual([[path + "/cancel", { method: "POST", body: reason.trim() ? { reason: reason.trim() } : {} }]]);
 

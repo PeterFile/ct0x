@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { OpenTrace } from "../trace/OpenTrace";
 import { runTrace } from "../trace/trace";
 import { configurationPath, ProviderConnection, type ConnectionDraft } from "./ProviderConnection";
@@ -28,6 +28,7 @@ import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { RunTimeline } from "./RunTimeline";
 import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
+import { objectId, pushView, readView, viewParams } from "../../viewLink";
 
 type ViewProps = { context: PanelContext; write: Write };
 
@@ -344,6 +345,18 @@ function ProviderDetail({ connection, row, loading, unavailable, selector, inlin
 const reconcilable = (state: AgentRun["state"]) => state === "unknown" || state === "cancel_requested";
 const runsPath = "/api/v1/me/agent-runs";
 
+function readRunMember() {
+  return readView().page === "runs" ? objectId(viewParams().get("member")) : undefined;
+}
+
+function linkRunMember(member?: string) {
+  if (readView().page !== "runs") return;
+  const params = new URLSearchParams({ page: "runs" });
+  const safe = objectId(member);
+  if (safe) params.set("member", safe);
+  pushView(params);
+}
+
 export function Runs({ context, write }: ViewProps) {
   const initial = context.focusedRun;
   const [receipts, setReceipts] = useState(() => new Map<string, ReconcileResult>());
@@ -353,7 +366,31 @@ export function Runs({ context, write }: ViewProps) {
   );
   const filterControl = useRef<HTMLSelectElement>(null);
   const changingFilter = useRef(false);
-  const [filter, setFilter] = useState(() => initial && { member: initial.member, options: new Map([[initial.member, initial.name || "成员不可见"]]) });
+  const [filter, setFilter] = useState(() => {
+    if (initial) return { member: initial.member, options: new Map([[initial.member, initial.name || "成员不可见"]]) };
+    const linked = !context.scope?.channel_id ? readRunMember() : undefined;
+    if (!linked) return undefined;
+    const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
+    if (!options.has(linked)) options.set(linked, "成员不可见");
+    return { member: linked, options };
+  });
+  useEffect(() => {
+    if (context.scope?.channel_id) return;
+    const onPop = () => {
+      if (readView().page !== "runs") return;
+      const linked = readRunMember();
+      setFilter(current => {
+        if (current?.member === linked) return current;
+        if (!linked) return undefined;
+        const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
+        if (!options.has(linked)) options.set(linked, "成员不可见");
+        return { member: linked, options };
+      });
+      setSelected(undefined);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [context.members, context.scope?.channel_id]);
   useLayoutEffect(() => {
     if (!changingFilter.current) return;
     changingFilter.current = false;
@@ -372,7 +409,12 @@ export function Runs({ context, write }: ViewProps) {
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
-  const options = new Map(filter?.options ?? context.members.map(member => [member.id, member.name || "成员不可见"] as const));
+  const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
+  if (filter?.options) {
+    for (const [id, name] of filter.options) {
+      if (!options.has(id)) options.set(id, name);
+    }
+  }
   for (const run of page?.items ?? []) {
     options.set(run.member_id, run.member_name || options.get(run.member_id) || "成员不可见");
   }
@@ -395,6 +437,7 @@ export function Runs({ context, write }: ViewProps) {
         <select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
           const member = event.target.value;
           changingFilter.current = true;
+          if (!context.scope?.channel_id) linkRunMember(member);
           setFilter(member ? { member, options } : undefined);
           setSelected(undefined);
         }}>

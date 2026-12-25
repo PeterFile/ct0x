@@ -114,7 +114,7 @@ it("左右方向键每次调整 16 像素并约束上下限，按 Enter 与双�
   const { main, subareaDivider } = mountShell({ containerWidth: 500, subareaWidth: 488 });
 
   expect(subareaDivider).toHaveAttribute("aria-orientation", "vertical");
-  expect(subareaDivider).toHaveAttribute("aria-valuemin", "288");
+  expect(subareaDivider).toHaveAttribute("aria-valuemin", "320");
   expect(subareaDivider).toHaveAttribute("aria-controls", "subarea-split");
   expect(subareaDivider).toHaveAttribute("tabindex", "0");
 
@@ -134,10 +134,10 @@ it("左右方向键每次调整 16 像素并约束上下限，按 Enter 与双�
   expect(main.style.getPropertyValue("--preferred-subarea")).toBe("");
   expect(localStorage.getItem("aw:v1:pane-width:subarea")).toBeNull();
 
-  main.style.setProperty("--preferred-subarea", "296px");
+  main.style.setProperty("--preferred-subarea", "328px");
   fireEvent.keyDown(subareaDivider, { key: "ArrowRight" });
-  expect(main.style.getPropertyValue("--preferred-subarea")).toBe("288px");
-  expect(localStorage.getItem("aw:v1:pane-width:subarea")).toBe("288");
+  expect(main.style.getPropertyValue("--preferred-subarea")).toBe("320px");
+  expect(localStorage.getItem("aw:v1:pane-width:subarea")).toBe("320");
 
   fireEvent.doubleClick(subareaDivider);
   expect(main.style.getPropertyValue("--preferred-subarea")).toBe("");
@@ -176,14 +176,19 @@ it.each([
   "{}",
   "0",
   "-320",
-  "287",
-])("本地存储为损坏或无效值 %s 时静默回退默认宽度，边界值 288 正常恢复", invalidValue => {
+  "319",
+])("本地存储为损坏或无效值 %s 时静默回退默认宽度，边界值 320 与 288 分别正常恢复", invalidValue => {
   localStorage.setItem("aw:v1:pane-width:subarea", invalidValue);
   localStorage.setItem("aw:v1:pane-width:context", "288");
 
-  const { main } = mountShell();
+  const { main, unmount } = mountShell();
   expect(main.style.getPropertyValue("--preferred-subarea")).toBe("");
   expect(main.style.getPropertyValue("--preferred-context")).toBe("288px");
+  unmount();
+
+  localStorage.setItem("aw:v1:pane-width:subarea", "320");
+  const valid = mountShell();
+  expect(valid.main.style.getPropertyValue("--preferred-subarea")).toBe("320px");
 });
 
 it("通过 ResizeObserver 同步更新分隔条 ARIA 数值并在卸载时断开监听", () => {

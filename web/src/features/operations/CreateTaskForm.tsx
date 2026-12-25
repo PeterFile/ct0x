@@ -15,10 +15,12 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.items.get(path)) ?? { title: "" };
   const form = useRef<HTMLFormElement>(null);
   const discard = useRef<HTMLDialogElement>(null);
+  const discardTrigger = useRef<HTMLButtonElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const goal = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   const target = useId();
+  const discardSummaryId = useId();
   const assignee = draft.assignee_member_id;
   const people = context.members.filter(member => !member.task_id && member.status === "active");
   const members = memberOptions(people);
@@ -116,14 +118,23 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。使用当前草稿将另建子区。"}可在「写入待确认」中核对。
     </p>}
     <div className="button-row task-create-actions">
-      {hasTaskContent(draft) && <button type="button" className="button-ghost" disabled={write.busy} onClick={() => {
+      {hasTaskContent(draft) && <button ref={discardTrigger} type="button" className="button-ghost" disabled={write.busy} onClick={() => {
         discard.current?.showModal();
         keep.current?.focus();
       }}>丢弃草稿</button>}
       {!draft.title.trim() && <small>请填写任务目标</small>}
       <Submit busy={write.busy || !canSubmit} label={same && !write.busy ? "重试创建并开始" : "创建并开始"} primary />
     </div>
-    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿"
+    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿" aria-describedby={discardSummaryId}
+      onCancel={event => {
+        if (composing.current) event.preventDefault();
+      }}
+      onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) event.preventDefault();
+      }}
       onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
       <header className="ui-dialog-header">
         <h3>丢弃任务草稿？</h3>
@@ -132,7 +143,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         </button>
       </header>
       <div className="ui-dialog-body">
-        <p>只清除{context.taskChannelName ? `「${context.taskChannelName}」频道` : "本频道"}的任务草稿。丢弃后无法恢复。聊天草稿将保留。</p>
+        <p id={discardSummaryId}>只清除{context.taskChannelName ? `「${context.taskChannelName}」频道` : "本频道"}的任务草稿。丢弃后无法恢复。聊天草稿将保留。</p>
       </div>
       <footer className="ui-dialog-footer">
         <button type="button" className="button-secondary" ref={keep} onClick={() => discard.current?.close()}>继续编辑</button>

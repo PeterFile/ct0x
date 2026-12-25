@@ -1,4 +1,4 @@
-import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useId, useRef, useState } from "react";
 import { pendingWrites } from "../../api/client";
 import type { ExperienceInput, ProjectExperience, Scope } from "../../api/types";
 import { Icon } from "../../Icon";
@@ -17,7 +17,9 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
   const { draft, dirty, edit } = editor;
   const [adding, setAdding] = useState(!!draft.conditions);
   const discard = useRef<HTMLDialogElement>(null);
+  const discardTrigger = useRef<HTMLButtonElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
+  const discardSummaryId = useId();
   const composing = useRef(false);
   const busy = write.busy || !!draft.pending;
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "频道 " + scope.channel_id;
@@ -84,7 +86,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         </p>}
         <div className="experience-destination">
           <span>{target}</span>
-          {dirty && <button type="button" className="button-ghost" onClick={() => {
+          {dirty && <button ref={discardTrigger} type="button" className="button-ghost" onClick={() => {
             discard.current?.showModal();
             keep.current?.focus();
           }}>丢弃草稿</button>}
@@ -92,7 +94,16 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         </div>
       </footer>
     </Form>
-    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃经验草稿"
+    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃经验草稿" aria-describedby={discardSummaryId}
+      onCancel={event => {
+        if (composing.current) event.preventDefault();
+      }}
+      onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}
+      onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) event.preventDefault();
+      }}
       onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
       <header className="ui-dialog-header">
         <h3>丢弃经验草稿？</h3>
@@ -101,7 +112,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         </button>
       </header>
       <div className="ui-dialog-body">
-        <p>将清除「{target}」中尚未保存的内容和来源选择。丢弃后无法恢复。{pending.length > 0 && "待确认的原请求仍可在「写入待确认」核对。"}</p>
+        <p id={discardSummaryId}>将清除「{target}」中尚未保存的内容和来源选择。丢弃后无法恢复。{pending.length > 0 && "待确认的原请求仍可在「写入待确认」核对。"}</p>
       </div>
       <footer className="ui-dialog-footer">
         <button type="button" className="button-secondary" ref={keep} onClick={() => discard.current?.close()}>继续编辑</button>

@@ -37,8 +37,11 @@
 .discussion-feed > .message-history:focus-visible {
   background-color: var(--color-panel);
   color: var(--color-text);
-  outline: 1px solid var(--color-focus);
-  outline-offset: -2px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--color-selected-strong);
+}
+@media (forced-colors: active) {
+  .discussion-feed > .message-history:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; box-shadow: none; }
 }
 
 .message-stream {
@@ -613,9 +616,6 @@
   grid-template-columns: minmax(0, 1fr) auto fit-content(min(78%, calc(100% - 10rem), 38rem));
   column-gap: 6px;
 }
-.message[data-outgoing="true"][data-located="true"] {
-  box-shadow: inset -3px 0 var(--color-indicator);
-}
 .message[data-outgoing="true"] > .message-quote {
   grid-column: 1 / -1;
   justify-self: end;
@@ -942,6 +942,16 @@
 .composer-line > .composer-send:enabled:active {
   background: var(--color-secondary);
   color: var(--color-canvas);
+}
+.ws-shell[data-subarea-split="true"] .im-chat .composer:not(:focus-within) .composer-line > .composer-send:enabled,
+.ws-shell[data-subarea-split="true"]:has(.im-chat .composer:focus-within) .im-subarea-split .composer:not(:focus-within) .composer-line > .composer-send:enabled {
+  background: var(--color-hover-strong);
+  color: var(--color-heading);
+}
+.ws-shell[data-subarea-split="true"] .im-chat .composer:not(:focus-within) .composer-line > .composer-send:enabled:hover,
+.ws-shell[data-subarea-split="true"]:has(.im-chat .composer:focus-within) .im-subarea-split .composer:not(:focus-within) .composer-line > .composer-send:enabled:hover {
+  background: var(--color-selected);
+  color: var(--color-heading);
 }
 .composer-line > .composer-send:disabled {
   opacity: var(--opacity-disabled);
@@ -1281,7 +1291,6 @@
   border-bottom: var(--border-rule);
   font-size: var(--text-micro);
   color: var(--color-muted);
-  text-transform: uppercase;
   letter-spacing: var(--tracking-meta);
 }
 .chat-code-header > button {
@@ -1289,7 +1298,6 @@
   padding: 2px 8px;
   font-size: var(--text-micro);
   border-radius: var(--radius-sm);
-  text-transform: none;
   letter-spacing: normal;
 }
 .chat-markdown .chat-code-block pre,

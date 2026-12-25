@@ -403,3 +403,21 @@ it("对账的项目、执行、模式、终态和审计标识全部对应时才�
     expect(JSON.parse(String(init.body))).toEqual(body);
   }
 });
+
+it("不可重试的失效记录提供清除入口且不影响其他待确认记录", () => {
+  const blocked = { path: "/api/v1/me/decisions/d1/answer", method: "POST" as const, body: { version: 1, text: "已失效" }, key: "blocked-key" };
+  const active = { path: "/api/v1/skills", method: "POST" as const, body: { name: "audit", content: "正文" }, key: "active-key" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([blocked, active]));
+  const refresh = vi.fn();
+  const decisions: Decision[] = [{
+    id: "d1", project_id: "p", channel_id: "c", kind: "decision", status: "open", version: 2,
+    relay: "origin_channel", author_member_id: "m", source_message_id: "msg", created_at: "2026-12-01T00:00:00Z",
+    question: { text: "是否继续？" },
+  }];
+  render(<Journal onRetry={vi.fn()} onRefresh={refresh} decisions={decisions} />);
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  fireEvent.click(screen.getByRole("button", { name: "清除失效记录" }));
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([active]);
+});
