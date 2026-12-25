@@ -225,7 +225,7 @@ export function ComposerRichInput({
     const tick = (now: number) => {
       if (settled) return;
       if (clockOrigin === null) {
-        clockOrigin = Math.abs(now - completionStartedAt) < 10_000 ? completionStartedAt : now;
+        clockOrigin = completionStartedAt <= now && now - completionStartedAt < 250 ? completionStartedAt : now;
       }
       const elapsed = Math.max(0, now - clockOrigin);
       const revealedPoints = Math.min(totalPoints, startPointIndex + Math.floor(elapsed / stepMs) + 1);
@@ -264,7 +264,7 @@ export function ComposerRichInput({
     if (!root || typeof ResizeObserver === "undefined") return;
     let lastWidth = root.clientWidth;
     const observer = new ResizeObserver(entries => {
-      const nextWidth = entries[0]?.contentRect.width ?? root.clientWidth;
+      const nextWidth = entries?.[0]?.contentRect?.width ?? root.clientWidth;
       if (Math.abs(nextWidth - lastWidth) > 0.5) {
         lastWidth = nextWidth;
         setResizeTick(tick => tick + 1);
