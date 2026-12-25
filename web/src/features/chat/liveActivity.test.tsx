@@ -723,4 +723,6 @@ it("实时回复不渲染垂直引导线，头像与名称及图形管理员标�
   expect(css).toContain("grid-template-columns: minmax(0, 1fr);");
   expect(css).toContain("margin-bottom: var(--speaker-gap);");
   expect(css).toContain("margin-inline-start: auto;");
+  expect(css).toContain(".live-run .message-heading .avatar-art[data-shape]");
+  expect(css).toContain("transform: scale(1.5);");
 });

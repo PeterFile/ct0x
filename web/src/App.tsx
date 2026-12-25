@@ -14,7 +14,7 @@ import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { AppShell, journalHint } from "./shell/AppShell";
-import { ChannelInfo, useChannelSpace } from "./shell/ChannelTools";
+import { useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { useExperienceShares, type ExperiencePage } from "./features/chat/ExperienceNotice";
@@ -207,7 +207,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const capacity = useSyncExternalStore(subscribeLayout, () => layoutCapacity(Boolean(panel && subareaView === "split" && selection.subareaId)));
   const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
   const { measure, space } = useChannelSpace();
-  const [info, setInfo] = useState<{ path: string; source: HTMLElement }>();
   const { changes, status, activity, activityFresh } = useEvents(selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
@@ -328,7 +327,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   useLayoutEffect(() => {
     searchContext.current = { path, panel, page, inlineSearch };
-    setInfo(current => current?.path === path ? current : undefined);
   }, [path, panel, page, inlineSearch]);
 
   useLayoutEffect(() => {
@@ -756,11 +754,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <button type="button" key={key} className="icon-button" aria-label={label}
         data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
-        aria-haspopup={scopeLabel ? "dialog" : undefined} aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
+        aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
             showSidebar(key);
-          } else if (scopeLabel) setInfo({ path, source: event.currentTarget });
+          }
         }}>
         <Icon name={key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
@@ -955,12 +953,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     header={<header className="im-chat-header" ref={measure}>
       {layout !== "full" && <button type="button" className="icon-button" aria-label="项目" data-tip="返回" onClick={() => showWorkspace("list")}><Icon name="back" /></button>}
       <div className="im-chat-summary">
-        {channel ? <h2 aria-label={channel.name}>
-          <button type="button" className="channel-name" aria-haspopup="dialog"
-            aria-label={`查看频道资料，${channel.name}`}
-            onClick={event => setInfo({ path, source: event.currentTarget })}>
-            <Icon name="hash" size={16} /><span>{channel.name}</span><Icon name="down" size={12} />
-          </button>
+        {channel ? <h2 className="channel-name">
+          <Icon name="hash" size={16} /><span>{channel.name}</span>
         </h2> : <h2>{project?.name ?? "项目"}</h2>}
         {scopeArchived && <span className="archive-label">已归档</span>}
       </div>
@@ -1130,8 +1124,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
-        {info?.path === path && channel && <ChannelInfo channel={channel} project={project?.name} archived={scopeArchived}
-          source={info.source} onClose={() => setInfo(undefined)} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}

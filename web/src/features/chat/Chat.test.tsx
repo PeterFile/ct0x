@@ -2272,10 +2272,13 @@ it("聊天消息不渲染垂直引导线，头像与名称同处标题行且标�
   expect(rule(".message:not(.member-notice)")).toContain("grid-template-columns: minmax(0, 1fr);");
   expect(rule(".message-heading > .avatar-art, .message-heading > .member-avatar-menu")).toContain("align-self: center;");
   expect(rule(".message .member-avatar")).toContain("width: 32px;");
+  expect(rule(".message .member-avatar")).toContain("height: 32px;");
   expect(rule(".message .member-avatar")).toContain("padding: 0;");
   expect(rule(".message .member-avatar")).toContain("border: 0;");
   expect(rule(".message .member-avatar")).toContain("background: transparent;");
   expect(rule(".message-heading > .avatar-art")).not.toContain("border:");
+  expect(rule(".message-heading .avatar-art[data-shape]")).toContain("transform: scale(1.5);");
+  expect(rule(".message-heading .avatar-art[data-shape]")).toContain("transform-origin: center;");
   expect(rule(".message-body > header")).toContain("margin-bottom: var(--speaker-gap);");
   expect(rule(".message-body > header > time")).toContain("margin-inline-start: auto;");
   expect(rule(".message-body > header > time")).toContain("opacity: var(--header-time-opacity, 1);");

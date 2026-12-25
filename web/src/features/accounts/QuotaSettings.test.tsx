@@ -541,12 +541,36 @@ it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
   expect(fetchMock.mock.calls.filter(([url]) => url === quotasPath).length).toBe(initialQuotaReads);
 });
 
-it("左下角模型余额入口贴合内容且悬停和展开不显示大范围背景高亮，保留键盘焦点样式", () => {
+it("左下角模型余额入口居中留白、比例与设置刷新图标统一，且悬停和展开不显示大范围背景高亮", () => {
   const css = readFileSync(resolve(import.meta.dirname, "quota.css"), "utf8");
+  const shellCss = readFileSync(resolve(import.meta.dirname, "../../shell/shell.css"), "utf8");
+  const shellTsx = readFileSync(resolve(import.meta.dirname, "../../shell/AppShell.tsx"), "utf8");
+  const monitorTsx = readFileSync(resolve(import.meta.dirname, "QuotaMonitor.tsx"), "utf8");
+  const utility = shellCss.match(/\.ws-utility\s*\{([^}]*)\}/)?.[1] ?? "";
   const shortcut = css.match(/\.ws-utility\s+\.quota-shortcut\s*\{([^}]*)\}/)?.[1] ?? "";
+  const chips = css.match(/\.quota-tray-chips\s*\{([^}]*)\}/)?.[1] ?? "";
+  const chip = css.match(/\.quota-chip\s*\{([^}]*)\}/)?.[1] ?? "";
+  const providerIcon = css.match(/\.quota-chip\s+\.ops-provider-icon\s*\{([^}]*)\}/)?.[1] ?? "";
+  const chipValue = css.match(/\.quota-chip-value\s*\{([^}]*)\}/)?.[1] ?? "";
+  const refresh = css.match(/\.ws-utility\s+\.quota-bar-refresh\s*\{([^}]*)\}/)?.[1] ?? "";
+
+  expect(utility).toMatch(/min-height:\s*44px/);
+  expect(utility).toMatch(/gap:\s*8px/);
   expect(shortcut).toMatch(/flex:\s*0\s+1\s+auto/);
+  expect(shortcut).toMatch(/margin-inline-start:\s*auto/);
+  expect(shortcut).toMatch(/gap:\s*8px/);
   expect(shortcut).toMatch(/background:\s*transparent/);
+  expect(chips).toMatch(/gap:\s*10px/);
+  expect(chip).toMatch(/gap:\s*5px/);
+  expect(providerIcon).toMatch(/width:\s*15px/);
+  expect(providerIcon).toMatch(/height:\s*15px/);
+  expect(chipValue).toMatch(/font-size:\s*var\(--text-compact\)/);
+  expect(refresh).toMatch(/margin-inline-start:\s*auto/);
+  expect(refresh).toMatch(/width:\s*28px/);
+  expect(refresh).toMatch(/height:\s*28px/);
+  expect(shellTsx).toMatch(/<Icon\s+name="settings"\s+size=\{15\}\s*\/>/);
+  expect(monitorTsx).toMatch(/<Icon\s+name="refresh"\s+size=\{15\}\s*\/>/);
+  expect(monitorTsx).toMatch(/<Icon\s+name="alertTriangle"\s+size=\{14\}\s+className="quota-chip-alert"\s*\/>/);
   expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:hover:not\(:disabled\),\s*\.ws-utility\s+\.quota-shortcut:enabled:active,\s*\.ws-utility\s+\.quota-shortcut\[aria-expanded="true"\]\s*\{[^}]*background:\s*transparent/);
   expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:focus-visible\s*\{[^}]*background:\s*var\(--color-selected-strong\)/);
-  expect(css).toMatch(/\.ws-utility\s+\.quota-bar-refresh\s*\{[^}]*margin-inline-start:\s*auto/);
 });

@@ -20,13 +20,11 @@ async page => {
   const draft = page.locator("#channel-chat .composer-line textarea");
   const original = await draft.inputValue();
   await draft.fill("标题与菜单切换");
-  const name = button(/^查看频道资料，/);
-  await name.press("Enter");
-  const info = page.getByRole("dialog", { name: "频道资料" });
-  await info.waitFor();
-  await page.keyboard.press("Escape");
-  await info.waitFor({ state: "hidden" });
-  await focus(name);
+  if (await button(/^查看频道资料，/).count()) throw Error("频道标题不应可点击");
+  const heading = page.locator(".im-chat-header .channel-name");
+  await heading.waitFor();
+  await heading.click();
+  if (await page.getByRole("dialog", { name: "频道资料" }).count()) throw Error("点击频道名不应打开频道资料弹层");
   const widths = [];
   for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360]) {
     await resize(width);

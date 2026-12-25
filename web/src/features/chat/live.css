@@ -60,6 +60,10 @@
   height: 32px;
   flex: none;
 }
+.live-run .message-heading .avatar-art[data-shape] {
+  transform: scale(1.5);
+  transform-origin: center;
+}
 .live-run .message-heading > :is(.avatar-art, .active-avatar, .member-avatar-menu) {
   align-self: center;
   flex: none;
