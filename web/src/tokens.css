@@ -10,6 +10,11 @@
   --color-composer-chip: #292929;
   --color-composer-chip-hover: #313135;
   --color-composer-chip-border: rgb(255 255 255 / 11%);
+  --color-composer-popover-bg: #262629;
+  --color-composer-popover-border: rgb(255 255 255 / 10%);
+  --color-composer-popover-active: #333337;
+  --color-composer-popover-active-border: rgb(255 255 255 / 7%);
+  --shadow-composer-popover: 0 12px 32px rgb(0 0 0 / 56%), 0 2px 8px rgb(0 0 0 / 32%);
   --color-file-sheet: #34a853;
   --color-file-image: #7aa3cc;
   --color-file-pdf: #e56f77;
