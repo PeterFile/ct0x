@@ -124,6 +124,17 @@ describe("design tokens and base cascade", () => {
     }
   });
 
+  it("keeps fills solid and selection from changing text metrics", () => {
+    for (const file of cssFiles) {
+      expect(file.source, file.name).not.toMatch(/(?:linear|radial|conic)-gradient\(/i);
+      for (const [, selector, rules] of file.source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (/\[(?:aria-(?:pressed|selected|current)|data-(?:active|selected))\b/.test(selector)) {
+          expect(rules, file.name + selector).not.toMatch(/\bfont(?:-weight)?\s*:/);
+        }
+      }
+    }
+  });
+
   it("scopes danger hover to buttons and excludes range inputs from text-field borders", () => {
     expect(stylesSource).not.toMatch(/^\.danger:hover/m);
     expect(stylesSource).toContain("button.danger:hover:not(:disabled)");

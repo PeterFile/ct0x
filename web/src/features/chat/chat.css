@@ -213,7 +213,6 @@
 .message[data-replying=true] { background: var(--color-message-hover); }
 .message[data-located=true] {
   background: var(--color-brand-soft);
-  box-shadow: inset 3px 0 var(--color-indicator);
 }
 .reply-marker { display: inline-flex; vertical-align: middle; margin-inline-start: 4px; color: var(--color-accent); }
 .message > time .reply-marker { display: flex; justify-content: center; margin: 0; }
@@ -1069,7 +1068,7 @@
   display: grid;
   gap: 4px;
   min-width: 0;
-  border-inline-start: 2px solid var(--color-indicator);
+  background: var(--color-brand-soft);
   padding-inline-start: 10px;
   overflow-wrap: anywhere;
 }

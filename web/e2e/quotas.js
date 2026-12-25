@@ -69,5 +69,23 @@ async page => {
   await button("保存设置").click();
   await settings.getByText(/监控已关闭/).waitFor();
   if (report.threshold !== 78) throw Error("提醒线未保存");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  current.windows[0].resets_at = new Date(Date.now() - 60000).toISOString();
+  await page.reload();
+  await button("查看账号与额度").click();
+  await popover.getByText("待确认恢复", { exact: true }).waitFor();
+  const progress = popover.getByRole("progressbar", { name: "额度助手 5h 额度" });
+  if (await progress.getAttribute("aria-valuenow") !== "18") throw Error("重置到期不能提前恢复额度");
+  current.windows[0].used_percent = 0;
+  current.windows[0].resets_at = new Date(Date.now() + 7200000).toISOString();
+  await popover.getByRole("button", { name: "刷新 额度助手 额度" }).click();
+  await popover.getByText("+82% 已恢复").waitFor();
+  if (!await progress.evaluate(bar => {
+    const segments = [...bar.querySelectorAll(".ui-progress-segment")];
+    return bar.getAttribute("aria-valuenow") === "100" && segments.length === 5 &&
+      segments.every(part => part.clientWidth > 0 && Number(getComputedStyle(part).opacity) > 0);
+  })) throw Error("减少动态效果时恢复的额度不可见");
+  await page.screenshot({ path: "quota-restored.png" });
   return "quotas-e2e passed";
 }

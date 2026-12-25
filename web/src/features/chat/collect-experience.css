@@ -36,7 +36,7 @@
 .collect-sources label:has(:checked) { background: var(--color-brand-soft); }
 .collect-sources label:has(:disabled) { cursor: default; }
 .collect-sources label[data-saved=true] { color: var(--color-secondary); background: transparent; }
-.collect-sources label[data-failed=true] { box-shadow: inset 2px 0 var(--color-danger); }
+.collect-sources label[data-failed=true] { background: var(--color-danger-soft); }
 .collect-sources span {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

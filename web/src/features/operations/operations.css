@@ -629,7 +629,7 @@
   .ops-provider > form .ops-actions { justify-content: flex-end; }
 }
 .ops-reconcile-controls section > ul { margin: 0; padding-inline-start: 18px; font-family: var(--font-mono); }
-.ops-reconcile-controls article { padding-inline-start: 12px; border-inline-start: 2px solid var(--color-accent); }
+.ops-reconcile-controls article { padding-inline-start: 12px; }
 .ops-reconcile-controls article h4 { font-family: var(--font-mono); }
 .ops :where(label.ops-limit:not(.ops-check)) { grid-template-columns: minmax(0, 1fr) min(36%, 8rem); align-items: center; }
 .ops form.ops-search {
