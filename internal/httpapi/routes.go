@@ -172,6 +172,21 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.ChangeFile(q.ctx, q.scope.ProjectID, q.id("run"), key)
 		}),
+		read(workspaceChangesPath, "", func(q request) (domain.WorkspaceChanges, error) {
+			return s.WorkspaceChanges(q.ctx, q.id("project"))
+		}),
+		{http.MethodGet, workspaceChangesStreamPath, workspaceChangesStream(s)},
+		read(workspaceChangesFilePath, "path run_id", func(q request) (domain.WorkspaceFileContent, error) {
+			relPath := q.query.Get("path")
+			if relPath == "" || !bounded(relPath, 2048) {
+				return domain.WorkspaceFileContent{}, domain.Invalid
+			}
+			runID := q.query.Get("run_id")
+			if q.query.Has("run_id") && (runID == "" || !bounded(runID, 256)) {
+				return domain.WorkspaceFileContent{}, domain.Invalid
+			}
+			return s.WorkspaceFile(q.ctx, q.id("project"), relPath, domain.ID(runID))
+		}),
 		read(projectPath+"/channels", pageFields, func(q request) (domain.Page[domain.Channel], error) {
 			return s.Channels(q.ctx, q.id("project"), q.page)
 		}),

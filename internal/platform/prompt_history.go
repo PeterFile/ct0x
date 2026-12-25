@@ -171,11 +171,18 @@ func setWakeInstruction(w domain.Wakeup, input *contextpack.Input) {
 }
 
 func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *contextpack.Input) ([]contextPosition, error) {
-	input.History, input.WorkInputs = nil, nil
+	input.History, input.WorkInputs, input.MessageChanges = nil, nil, nil
 	input.Pending = slices.Clone(input.Pending)
 	setWakeInstruction(job.wakeup, input)
 	if input.TaskID != "" {
-		return loadTaskHistory(r, job, assignment, input)
+		positions, err := loadTaskHistory(r, job, assignment, input)
+		if err != nil {
+			return nil, err
+		}
+		if err := populateHistoryChanges(r, job.turn.Scope, input); err != nil {
+			return nil, err
+		}
+		return positions, nil
 	}
 
 	query := domain.HistoryQuery{
@@ -249,7 +256,69 @@ func loadRunHistory(r domain.Reader, job run, assignment domain.ID, input *conte
 		}
 		return 0
 	})
+	if err := populateHistoryChanges(r, job.turn.Scope, input); err != nil {
+		return nil, err
+	}
 	return positions, nil
+}
+
+const maxHistoryChangedFiles = 32
+
+func populateHistoryChanges(r domain.Reader, scope domain.Scope, input *contextpack.Input) error {
+	var ids []domain.ID
+	seen := make(map[domain.ID]struct{})
+	for _, m := range input.History {
+		if m.SourceKind != domain.SourceMember || m.ID == "" {
+			continue
+		}
+		if _, ok := seen[m.ID]; ok {
+			continue
+		}
+		seen[m.ID] = struct{}{}
+		ids = append(ids, m.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	changes := make(map[domain.ID][]contextpack.ChangedFile)
+	for start := 0; start < len(ids); start += 50 {
+		batch := ids[start:min(start+50, len(ids))]
+		for q := (domain.ChangesQuery{PageQuery: domain.PageQuery{Limit: 200}, MessageIDs: batch}); ; {
+			page, err := r.Changes(scope, q)
+			if err != nil {
+				return err
+			}
+			for _, rc := range page.Items {
+				if rc.ReplyMessageID == "" || len(rc.Files) == 0 {
+					continue
+				}
+				existing := changes[rc.ReplyMessageID]
+				for _, f := range rc.Files {
+					if len(existing) >= maxHistoryChangedFiles {
+						break
+					}
+					existing = append(existing, contextpack.ChangedFile{
+						Path:      f.Path,
+						OldPath:   f.OldPath,
+						Type:      f.Type,
+						Additions: f.Additions,
+						Deletions: f.Deletions,
+					})
+				}
+				if len(existing) > 0 {
+					changes[rc.ReplyMessageID] = existing
+				}
+			}
+			if page.NextCursor == "" {
+				break
+			}
+			q.Before = page.NextCursor
+		}
+	}
+	if len(changes) > 0 {
+		input.MessageChanges = changes
+	}
+	return nil
 }
 
 func loadTaskHistory(r domain.Reader, job run, assignment domain.ID, input *contextpack.Input) ([]contextPosition, error) {

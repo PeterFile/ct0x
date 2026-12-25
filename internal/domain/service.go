@@ -173,6 +173,8 @@ type Service interface {
 	StartAttempt(context.Context, Scope, ID, AttemptInput, Mutation) (Attempt, error)
 	Changes(context.Context, Scope, ChangesQuery) (Page[RunChanges], error)
 	ChangeFile(context.Context, ID, ID, string) (WorktreeDiffPage, error)
+	WorkspaceChanges(context.Context, ID) (WorkspaceChanges, error)
+	WorkspaceFile(context.Context, ID, string, ID) (WorkspaceFileContent, error)
 	WorktreeReview(context.Context, ID, ID, WorktreeReviewQuery) (WorktreeReview, error)
 	WorktreeThreeWay(context.Context, ID, ID, string) (WorktreeMergePlan, error)
 	WorktreeThreeWayDiff(context.Context, ID, ID, string, string, string, int64, string) (WorktreeDiffPage, error)

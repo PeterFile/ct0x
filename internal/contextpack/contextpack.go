@@ -125,9 +125,18 @@ type TaskCard struct {
 	Team            []Teammate            `json:"team,omitempty"`
 }
 
+type ChangedFile struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Type      string `json:"type"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+}
+
 type HistoryMessage struct {
 	domain.Message
-	ExcerptOnly bool `json:"excerpt_only,omitempty"`
+	ExcerptOnly  bool          `json:"excerpt_only,omitempty"`
+	ChangedFiles []ChangedFile `json:"changed_files,omitempty"`
 }
 
 type Report struct {
@@ -184,6 +193,7 @@ type Input struct {
 	WorkInputs       []WorkInput
 	AvailableTools   []domain.ToolName
 	History, Pending []domain.Message
+	MessageChanges   map[domain.ID][]ChangedFile
 	SummaryEvidence  []domain.Message
 	Summary          *Summary
 	SummarySnapshot  *SummarySnapshot
@@ -333,6 +343,9 @@ func Build(in Input) ([]byte, error) {
 			} else if (in.TaskID != "" || m.Sequence > max(covered, in.AfterSequence)) &&
 				!summarized[Source{Scope: in.Scope, ID: m.ID, Sequence: m.Sequence}] {
 				entry := HistoryMessage{Message: m}
+				if files := in.MessageChanges[m.ID]; len(files) > 0 {
+					entry.ChangedFiles = slices.Clone(files)
+				}
 				if in.TaskID == "" && m.SourceKind == domain.SourceMember && len(m.Content) > 512 && !slices.ContainsFunc(in.Pending, func(trigger domain.Message) bool { return trigger.ReplyToMessageID == m.ID }) {
 					end := 144
 					for !utf8.RuneStart(m.Content[end]) {

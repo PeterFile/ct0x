@@ -1,6 +1,75 @@
 package domain
 
-import "time"
+import (
+	"context"
+	"time"
+)
+
+type LiveChangeAction string
+
+const (
+	LiveChangeEditing  LiveChangeAction = "editing"
+	LiveChangeEdited   LiveChangeAction = "edited"
+	LiveChangeCreating LiveChangeAction = "creating"
+	LiveChangeCreated  LiveChangeAction = "created"
+	LiveChangeDeleting LiveChangeAction = "deleting"
+	LiveChangeDeleted  LiveChangeAction = "deleted"
+	LiveChangeReverted LiveChangeAction = "reverted"
+)
+
+type DiffPreviewLine struct {
+	Kind    string `json:"kind"`
+	OldLine int    `json:"old_line,omitempty"`
+	NewLine int    `json:"new_line,omitempty"`
+	Text    string `json:"text"`
+}
+
+type DiffPreview struct {
+	StartLine int               `json:"start_line,omitempty"`
+	Lines     []DiffPreviewLine `json:"lines,omitempty"`
+	Truncated bool              `json:"truncated,omitempty"`
+}
+
+type WorkspaceFileChange struct {
+	Key       string           `json:"key"`
+	Path      string           `json:"path"`
+	OldPath   string           `json:"old_path,omitempty"`
+	Action    LiveChangeAction `json:"action"`
+	Additions int              `json:"additions"`
+	Deletions int              `json:"deletions"`
+	Binary    bool             `json:"binary,omitempty"`
+	Partial   bool             `json:"partial,omitempty"`
+	RunID     ID               `json:"run_id,omitempty"`
+	Preview   *DiffPreview     `json:"preview,omitempty"`
+}
+
+type WorkspaceChanges struct {
+	ProjectID  ID                    `json:"project_id"`
+	IsGit      bool                  `json:"is_git"`
+	Branch     string                `json:"branch,omitempty"`
+	Live       bool                  `json:"live"`
+	TurnID     ID                    `json:"turn_id,omitempty"`
+	MemberID   ID                    `json:"member_id,omitempty"`
+	MemberName string                `json:"member_name,omitempty"`
+	Sequence   uint64                `json:"sequence"`
+	Files      []WorkspaceFileChange `json:"files"`
+	Partial    bool                  `json:"partial,omitempty"`
+}
+
+type WorkspaceFileContent struct {
+	Path      string `json:"path"`
+	Content   string `json:"content,omitempty"`
+	Patch     string `json:"patch,omitempty"`
+	Binary    bool   `json:"binary,omitempty"`
+	Deleted   bool   `json:"deleted,omitempty"`
+	Truncated bool   `json:"truncated,omitempty"`
+	Partial   bool   `json:"partial,omitempty"`
+}
+
+type WorkspaceChangesBus interface {
+	SubscribeWorkspaceChanges(context.Context, ID) (<-chan struct{}, error)
+	WorkspaceChangesSnapshot(ID) (WorkspaceChanges, bool)
+}
 
 type ChangesQuery struct {
 	PageQuery

@@ -136,7 +136,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		timeout := restRequestTimeout
 		if r.Method == http.MethodGet {
 			_, pattern := mux.Handler(r)
-			if r.URL.Path == eventsPath || pattern == terminalEventsPath {
+			if r.URL.Path == eventsPath || pattern == terminalEventsPath || pattern == workspaceChangesStreamPath {
 				mux.ServeHTTP(w, r)
 				return
 			}

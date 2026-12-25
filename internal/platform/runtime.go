@@ -37,6 +37,7 @@ type run struct {
 	projectBefore    *workspacefs.ProjectSnapshot
 	gitCommon        *gitDirectory
 	view             projectRunView
+	liveChanges      *liveWorkspaceChanges
 	budgetError      error
 }
 
@@ -821,6 +822,13 @@ func (s *Service) execute(ctx context.Context, job run) {
 				return s.openNativeQuestion(ctx, job, question)
 			}
 		}
+		if job.project.RootPath != "" && job.view.mode != discussionView {
+			job.liveChanges = s.startLiveWorkspaceChanges(ctx, job, plan)
+		} else if job.project.RootPath != "" && job.view.mode == discussionView {
+			if snap, ok := s.events.WorkspaceChangesSnapshot(job.project.ID); ok && !snap.IsGit {
+				s.events.ClearWorkspaceChanges(job.project.ID)
+			}
+		}
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil {
@@ -845,6 +853,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 			}
 			return nil
 		})
+		if job.liveChanges != nil {
+			job.liveChanges.stop()
+		}
 	}
 	if err != nil && job.view.mode != originalProject && receipt.State == domain.RunSucceeded {
 		receipt.State, receipt.Text = domain.RunUnknown, ""
@@ -873,6 +884,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if freezeErr := s.finishRun(freezeCtx, job, frozen, plan); freezeErr != nil {
 			slog.Error("执行冻结落盘失败", "turn_id", job.turn.ID, "error", freezeErr)
 			s.events.FinishLiveActivity(job.turn.ID, "", "")
+			if job.liveChanges != nil {
+				s.finishLiveWorkspaceChanges(freezeCtx, job, domain.RunUnknown, domain.RunChanges{})
+			}
 		}
 	}
 }
@@ -901,6 +915,16 @@ func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	}
 	update.Steerable = s.runCanSteer(job)
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, update)
+	if event.Activity != nil && event.Activity.Tool != nil {
+		switch event.Activity.Tool.Kind {
+		case domain.LiveEdit, domain.LiveWrite, domain.LiveCommand:
+			hint := event.Activity.Tool.Detail
+			if hint == "" {
+				hint = event.Activity.Tool.Summary
+			}
+			s.signalLiveWorkspaceChanges(job.turn.ID, hint)
+		}
+	}
 }
 
 func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
@@ -1559,6 +1583,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			job.view.remove()
 		}
 		s.events.FinishLiveActivity(job.turn.ID, finalState, finalReason)
+		if job.liveChanges != nil {
+			s.finishLiveWorkspaceChanges(ctx, job, finalState, changes)
+		}
 		if compact != nil {
 			s.startCompaction(*compact)
 		}
