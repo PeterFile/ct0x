@@ -192,10 +192,10 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           {current && <Avatar id={current.member_id} size={22} />}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
             {"HTMLSelectedContentElement" in window && <button type="button">{createElement("selectedcontent")}</button>}
-            <option value="">协作全程 · 已认领 {overview.choices.length} 轮</option>
+            <option value="">协作全程 已认领 {overview.choices.length} 轮</option>
             {overview.choices.map((item, index) => {
               const name = graph?.runs[index].member_name;
-              return <option value={item.id} key={item.id}>{name && name.length > 8 ? `第 ${index + 1} 轮 · ${name}` : item.label}</option>;
+              return <option value={item.id} key={item.id}>{name && name.length > 8 ? `第 ${index + 1} 轮 ${name}` : item.label}</option>;
             })}
           </select>
         </div>}

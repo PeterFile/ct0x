@@ -20,8 +20,8 @@ export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
   const quiet = useVisibleProgress(bodyTurn);
   const work = useContext(MemberWork);
   const action = actions.get(id) ?? fallback;
-  const hint = name + " · " + (action.detail ?? action.label);
-  const tip = name + " · 整体活动 · " + (action.detail ?? action.label);
+  const hint = name + " " + (action.detail ?? action.label);
+  const tip = name + " 整体活动 " + (action.detail ?? action.label);
   if (member && member.id === id && work) return <MemberMenu member={member} activity={quiet ? undefined : action}
     live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
   return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-action={hint} tabIndex={0}>
@@ -69,8 +69,8 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const menu = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const { identifier } = useIdentity(member.id);
-  const name = displayName || (member.name?.trim() || "成员") + (identifier ? " · " + identifier : "");
-  const identity = member.role ? `${name} · ${member.role}` : name;
+  const name = displayName || (member.name?.trim() || "成员") + (identifier ? " " + identifier : "");
+  const identity = member.role ? `${name} ${member.role}` : name;
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
   const canMention = member.status === "active" && !work?.readOnly && !member.task_id;

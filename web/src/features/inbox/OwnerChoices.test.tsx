@@ -17,7 +17,7 @@ const owner: Decision = {
   },
 };
 const dismiss = owner.question.options![2];
-const submit = () => screen.getByRole("button", { name: "提交答复" });
+const submit = () => screen.getByRole("button", { name: "确认答复" });
 const text = () => screen.getByRole("textbox");
 const choice = (name: string | RegExp) => screen.getByRole("radio", { name });
 const type = (value: string) => fireEvent.change(text(), { target: { value } });
@@ -35,9 +35,9 @@ it("只对成员说明分派后果，用原始下标作答，同名选择在收�
   render(<DecisionCard decision={owner} onAnswer={answer} />);
   expect(screen.getAllByText(/核实原始数据/)).toHaveLength(1);
   expect(screen.getByText("按周一分组。")).toBeVisible();
-  expect(screen.getAllByText("选中成员并提交后将分派任务。")).toHaveLength(1);
-  const second = choice(/小林 · two-member/);
-  expect(second).toHaveAccessibleDescription("选中成员并提交后将分派任务。");
+  expect(screen.getAllByText("选定成员并发送答复后，将分派任务。")).toHaveLength(1);
+  const second = choice(/小林 two-member/);
+  expect(second).toHaveAccessibleDescription("选定成员并发送答复后，将分派任务。");
   expect(choice("继续讨论")).not.toHaveAccessibleDescription();
   expect(screen.queryByText("assign")).toBeNull();
   type("请附来源");
@@ -52,7 +52,7 @@ it("只对成员说明分派后果，用原始下标作答，同名选择在收�
   expect(JSON.parse(String(send.mock.calls[0][1].body))).toEqual({ version: 3, option_index: 1, text: "请附来源" });
   await act(async () => release(Response.json({ ...owner, status: "answered", answer_id: "answer", answer_option_index: 1,
     answer_text: "请附来源", answer_progress: "saved" })));
-  expect(await screen.findByText("答复已保存 · 小林 · two-member · 请附来源")).toBeVisible();
+  expect(await screen.findByText("答复已保存 小林 two-member 请附来源")).toBeVisible();
   expect(screen.queryByRole("radio")).toBeNull();
   expect(answer).toHaveBeenCalledOnce();
 });
@@ -72,7 +72,7 @@ it("没有候选时只提供继续讨论，不代选，不把补充文字当作�
   expect(submit()).toBeDisabled();
   fireEvent.click(choice("继续讨论"));
   fireEvent.click(submit());
-  expect(await screen.findByText("答复已保存 · 继续讨论")).toBeVisible();
+  expect(await screen.findByText("答复已保存 继续讨论")).toBeVisible();
   expect(JSON.parse(String(send.mock.calls[0][1].body))).toEqual({ version: 3, option_index: 0 });
 });
 
@@ -101,7 +101,7 @@ it("已选成员暂不可用时保留补充说明，仍能重选，整个事项�
   fireEvent.click(submit());
   expect(await screen.findByText("问题已失效，请核对最新事项。")).toBeVisible();
   expect(screen.queryByRole("radio")).toBeNull();
-  expect(screen.getByText(/未提交.*保留补充/)).toBeVisible();
+  expect(screen.getByText(/未发送.*保留补充/)).toBeVisible();
 });
 
 it("未确认的分派请求在原选项中保留身份，资格变化后不能重试", () => {

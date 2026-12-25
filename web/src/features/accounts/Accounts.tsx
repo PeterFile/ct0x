@@ -96,7 +96,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
       {providers.some(p => p.capabilities.quota) && <QuotaSettings providers={providers} write={write} />}
       {supportsAccounts && <RoutingSettings context={context} accounts={accounts} providers={providers} write={write} view={routing} change={setRouting} />}
       <div className="account-heading account-list-heading">
-        <span>账号列表{accounts.length > 0 && ` · ${accounts.length}`}</span>
+        <span>账号列表{accounts.length > 0 && ` ${accounts.length}`}</span>
         <button type="button" className="button-link" disabled={busy} onClick={() => {
           if (panel?.kind === "login") select({ kind: "login", account: panel.account });
           result.retry();
@@ -116,7 +116,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
           <ProviderIcon identity={"agent:" + provider} fallback="providers" />
           <div>
             <h3>{name}</h3>
-            <small>{spec ? `${group.length} 个账号 · 默认使用${group.find(a => a.default)?.label ?? "本机登录配置"}` :
+            <small>{spec ? `${group.length} 个账号 默认使用${group.find(a => a.default)?.label ?? "本机登录配置"}` :
               driver?.capabilities.quota ? "仅支持查询本机额度" : "未取得服务商的账号配置，仅显示已保存的账号"}</small>
           </div>
           {spec && <button type="button" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
@@ -143,7 +143,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
               <div>
                 <h4>{account.label}{account.default && <span>默认</span>}</h4>
                 <small>{[!spec ? "仅供查看" : account.paused ? "已暂停" : warning ? "" :
-                  account.auth_present ? "已检测到凭据" : "未检测到凭据", `顺序 ${account.priority}`].filter(Boolean).join(" · ")}</small>
+                  account.auth_present ? "已检测到凭据" : "未检测到凭据", `顺序 ${account.priority}`].filter(Boolean).join(" ")}</small>
                 {warning && <small className="account-warning" role="status">{warning}</small>}
               </div>
               {spec && <div className="button-row">
@@ -203,7 +203,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             {!!account.assignments?.length && <details className="account-assignments">
               <summary>{assignmentsLabel(account.assignments)}</summary>
               {account.assignments.map(item => <div key={item.kind + item.owner_id}>
-                {item.kind === "profile" ? "模板" : item.channel} · {item.name} · {item.fixed ? "固定使用" : "跟随默认"}
+                {item.kind === "profile" ? "模板" : item.channel} {item.name} {item.fixed ? "固定使用" : "跟随默认"}
                 {spec && item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}
                   aria-label={`设置${item.name}的自动切换`} onClick={() => {
                     setRouting({ owner: item.owner_id });

@@ -86,16 +86,16 @@ function ConstraintDetails({ match: { impact, title }, message, close }: {
       <button className="icon-button" aria-label="关闭" type="button" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
     </header>
     <div className="ui-dialog-body">
-      <p>{title} <span className="muted">· 任务版本 {impact.task_revision}</span></p>
+      <p>{title} <span className="muted">任务版本 {impact.task_revision}</span></p>
       {!result ? <p role="status">正在查找对应的工作输入…</p> : input ? <>
         <section><h3>补充原话</h3><p>{input.content}</p></section>
         <div className="constraint-pair">
           <section>
-            <h3>原约束{input.before_revision != null && ` · 版本 ${input.before_revision}`}</h3>
+            <h3>原约束{input.before_revision != null && ` 版本 ${input.before_revision}`}</h3>
             {input.before_constraint ? <p>{input.before_constraint}</p> : <p className="muted">记录未提供原约束。</p>}
           </section>
           <section>
-            <h3>新约束{input.after_revision != null && ` · 版本 ${input.after_revision}`}</h3>
+            <h3>新约束{input.after_revision != null && ` 版本 ${input.after_revision}`}</h3>
             <p>{input.constraint}</p>
           </section>
         </div>

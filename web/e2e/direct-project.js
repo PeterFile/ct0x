@@ -11,7 +11,7 @@ async page => {
     await timeline.getByText(reply, { exact: true }).waitFor();
   }
   await turn("把标题改成新标题，保留原有草稿", "标题已更新");
-  const summary = timeline.getByRole("button", { name: /1 个文件有变更.*原目录 · 运行期间观察到/ });
+  const summary = timeline.getByRole("button", { name: /1 个文件有变更.*原目录 运行期间观察到/ });
   await summary.click();
   const dialog = page.getByRole("dialog", { name: "本次变更" });
   await dialog.getByText(/运行前原目录已有改动/).waitFor();

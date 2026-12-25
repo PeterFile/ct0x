@@ -37,7 +37,7 @@ async page => {
   await button("上移团队").click();
   await panel.getByLabel("自动切换备用服务商").check();
   await panel.getByLabel("添加备用服务商").selectOption("four");
-  await panel.getByText("1. 轨道 · 订阅").waitFor();
+  await panel.getByText("1. 轨道 订阅").waitFor();
   await panel.getByLabel("备用模型").selectOption("balanced");
   await panel.getByLabel("推理等级").selectOption("high");
   await panel.scrollIntoViewIfNeeded();

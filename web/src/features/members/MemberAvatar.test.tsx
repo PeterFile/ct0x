@@ -42,7 +42,7 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   const model = card.getByRole("menuitem", { name: "模型 " + profile.model });
   fireEvent.click(model);
   expect(model).toHaveAttribute("aria-expanded", "true");
-  const skills = card.getByRole("menuitem", { name: "技能 · 5" });
+  const skills = card.getByRole("menuitem", { name: "技能 5" });
   expect(skills).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(skills);
   expect(card.getAllByRole("listitem").map(el => el.textContent)).toEqual(["归档", "复核", "阅读", "图表", "撰写"]);
@@ -67,8 +67,8 @@ it("同名者已由职责区分时只显示一次，待答读取失败不能当�
   render(<MemberIdentities members={[profile, other]}><MemberWork value={{ ...work, decisionError: "没有权限" }}>
     <MemberAvatar member={profile} onRecipient={vi.fn()} />
   </MemberWork></MemberIdentities>);
-  fireEvent.click(screen.getByRole("button", { name: "成员头像 小林 · 调研" }));
-  const menu = screen.getByRole("menu", { name: "小林 · 调研" });
+  fireEvent.click(screen.getByRole("button", { name: "成员头像 小林 调研" }));
+  const menu = screen.getByRole("menu", { name: "小林 调研" });
   expect(menu.textContent?.match(/调研/g)).toHaveLength(1);
   expect(within(menu).getByRole("alert")).toHaveTextContent("待答问题读取失败：没有权限");
 });

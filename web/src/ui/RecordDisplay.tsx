@@ -66,7 +66,7 @@ export function TimeHint({
   const clock = !!sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
   const full = formatDateTime(at);
   const display = short ? formatShortDateTime(at) : clock ? clockTime.format(date) : full;
-  const tip = short || clock ? `${full} · ${at}` : at;
+  const tip = short || clock ? `${full} ${at}` : at;
   return <button type="button" className={className ? `button-link ${className}` : "button-link"}
     aria-label={label ? `${label} ${full}` : full} aria-description={tip} data-tip={tip} data-tip-on-click>
     <time dateTime={at}>{display}</time>
@@ -118,7 +118,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
       </button>
-      {selected === null && <h3>{createLabel}{createStatus && <small> · {createStatus}</small>}</h3>}
+      {selected === null && <h3>{createLabel}{createStatus && <small> {createStatus}</small>}</h3>}
       {children}
     </section>}
   </div>;

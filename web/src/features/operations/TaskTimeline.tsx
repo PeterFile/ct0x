@@ -465,7 +465,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           actor: row.actor,
           tone: "success",
           badge: row.kind === "delivery" ? "最终产出" : "完成报告",
-          body: body || "已提交本轮交付结果。",
+          body: body || "已交回本轮结果。",
           run: row.run,
           report: true,
         });
@@ -483,7 +483,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           actor: row.actor,
           tone: "neutral",
           badge: REPORT_BADGES[row.kind],
-          body: body || "已提交阶段产出。",
+          body: body || "已交回阶段产出。",
           run: row.run,
           report: true,
         });
@@ -680,10 +680,7 @@ function TriggerRow({ entry, roster, names }: {
             {entry.actor && inlinePerson(entry.actor)}
             <span className="task-trigger-action">{entry.actionLabel}</span>
             {entry.target && inlinePerson(entry.target)}
-            {entry.subject && <>
-              <span className="task-trigger-sep" aria-hidden="true">·</span>
-              <span className="task-trigger-subject">{entry.subject}</span>
-            </>}
+            {entry.subject && <span className="task-trigger-subject">{entry.subject}</span>}
           </>}
         </div>
         <TimeButton at={entry.at} />

@@ -392,7 +392,7 @@ export function Chat({
       (!allowed?.length || allowed.includes(member.id)));
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
-  const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 · ${id}`;
+  const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 ${id}`;
   const [taskCatalogState, setTaskCatalogState] = useState({ path: "", attempt: 0 });
   const taskAttempt = taskCatalogState.path === path ? taskCatalogState.attempt : 0;
   const taskCatalog = useCatalog<Task>(taskAttempt ? path + "/tasks" : "", receiptRevision + taskAttempt);
@@ -883,7 +883,7 @@ export function Chat({
       </div>
     </div>}
     {renderComposer(<div className="discussion-composer">
-      {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>已发送 · 查看子区消息</button>}
+      {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</button>}
       {!composerOnly && !timeline.following && !locationFailure && <button type="button" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
       </button>}
@@ -896,7 +896,7 @@ export function Chat({
           <button type="button" onClick={replies.retry}>重新核对回复</button>
         </div>
         {[...replies.unverified].map(([id, fragment], index) => <details key={id}>
-          <summary>{recipientName(fragment.member)} · 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</summary>
+          <summary>{recipientName(fragment.member)} 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</summary>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
           <small>轮次 {id}</small>
         </details>)}
@@ -973,7 +973,7 @@ export function Chat({
                   return <button key={task.id} id={`${pickerId}-${index}`} type="button"
                     data-selected={index === selected} onClick={() => chooseTask(task, taskPicker.token)}>
                     <span className="task-picker-title">{task.title}</span>
-                    <small className="task-picker-meta"><TaskMark task={task} />{assignee ? `${assignee} · ` : ""}{taskStatusLabel(task)}</small>
+                    <small className="task-picker-meta"><TaskMark task={task} />{assignee ? `${assignee} ` : ""}{taskStatusLabel(task)}</small>
                   </button>;
                 })}
             </div>
@@ -982,7 +982,7 @@ export function Chat({
             {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
               <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
                 <Icon name="reply" size={16} />
-                <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} · {replyPreview || "查看原消息"}</span>
+                <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} {replyPreview || "查看原消息"}</span>
               </button>
               {target && <button type="button" className="button-link" onClick={() => {
                 storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
@@ -1010,7 +1010,7 @@ export function Chat({
               收件人{draft.recipients.map(id =>
                 <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
                   onClick={() => removeRecipient(id)}>
-                  @{recipientName(id)}{invalid.includes(id) && !checkFailed && " · 无法指定"}<Icon name="close" size={14} />
+                  @{recipientName(id)}{invalid.includes(id) && !checkFailed && " 无法指定"}<Icon name="close" size={14} />
                 </button>)}
               {checkingRecipients && <span role="status">正在核对收件人…</span>}
             </div>}
@@ -1033,19 +1033,19 @@ export function Chat({
               </button>}
               <p>{retryAnswer.text}</p>
               <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
-                retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅提交原答复，保留新草稿。"}</span>
+                retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅发送原答复，保留新草稿。"}</span>
             </div>}
             {failure && !original && <p role="alert">{failure}</p>}
           </div>}
           {original && !writing && <section className="original-message" aria-label="待确认的原消息">
-            <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} · 发送结果未知</strong>
+            <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} 发送结果未知</strong>
               <span>原请求只读，重试不含新草稿</span>
             </header>
             <div className="original-content" tabIndex={0}>
-              {original.steer_turn_id && <p>原运行 · {original.steer_turn_id}</p>}
-              {!!original.recipient_member_ids?.length && <p>原收件人 · {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+              {original.steer_turn_id && <p>原运行 {original.steer_turn_id}</p>}
+              {!!original.recipient_member_ids?.length && <p>原收件人 {original.recipient_member_ids.map(recipientName).join("、")}</p>}
               {original.reply_to_message_id && <p className="original-reply">
-                原回复对象 · {originalQuote ? label(originalQuote) + " · " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+                原回复对象 {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
               </p>}
               {!!original.references?.length && <div role="group" aria-label="原引用，只读">
                 <ReferenceList items={original.references} />
@@ -1117,7 +1117,7 @@ export function Chat({
             {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
               {retryAnswer ? "在此核对" : "在此作答"}
             </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
-              aria-description={`${address}。Enter 提交，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
+              aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
               {pending || writing || answering ? actionLabel : <>
                 <span className="send-new-label" aria-hidden="true">发新消息</span>
                 <Icon name="up" size={16} />
@@ -1242,7 +1242,7 @@ function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
     Object.keys(retryBody).every(key => key === "recipient_member_ids") &&
     (original === undefined || Array.isArray(original) && original.every(id => typeof id === "string" && !!id));
   const missing = !!recipient && !members.some(member => member.id === recipient);
-  const name = (id: string) => memberNames.get(id)?.recipient ?? "成员 · " + id;
+  const name = (id: string) => memberNames.get(id)?.recipient ?? "成员 " + id;
   useLayoutEffect(() => {
     if (!restore.current || busy) return;
     restore.current = false;
@@ -1276,7 +1276,7 @@ function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
     {pending ? "核对原安排" : "重新安排"}
   </button>;
   return <form className="ws-form message-reroute" aria-label="重新安排" onSubmit={reroute}>
-    {busy ? <p role="status">正在提交安排…</p> : pending ? valid ? <div>
+    {busy ? <p role="status">正在发送安排…</p> : pending ? valid ? <div>
       <strong>安排结果待确认</strong>
       <p>{original?.length ? "原请求收件人 " + original.map(name).join("、") : "原请求沿用上次安排"}</p>
     </div> : <p role="alert">无法识别原请求，请到「写入待确认」核对。</p> : <>

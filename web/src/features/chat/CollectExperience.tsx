@@ -102,7 +102,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
                 setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
               }} />
             <span>
-              {similar && <small>{label?.(item) ?? item.sender_id} · <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> · #{item.sequence}</small>}
+              {similar && <small>{label?.(item) ?? item.sender_id} <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> #{item.sequence}</small>}
               {item.content}
               {complete && <small>已收录</small>}
             </span>

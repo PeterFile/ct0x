@@ -28,7 +28,7 @@ async page => {
   const heading = panel.getByText("取消运行", { exact: true });
   const submit = button("确认请求取消", panel);
   await heading.press("Enter");
-  await panel.locator(".run-cancel form p").filter({ hasText: "记录核验员 · 运行 " + run.id }).waitFor();
+  await panel.locator(".run-cancel form p").filter({ hasText: "记录核验员 运行 " + run.id }).waitFor();
   await panel.getByText("仅请求停止本轮执行，实际结果以终态回执为准。").waitFor();
   await heading.press("Enter");
   if (await submit.isVisible() || requests.length) throw new Error("未确认就发起了取消");

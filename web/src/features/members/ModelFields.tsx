@@ -45,7 +45,7 @@ function describe(selection: Selection, agent?: Agent) {
     agent?.name || selection.agent,
     model?.name || selection.model || "默认模型",
     selection.level ? levels.get(selection.level) ?? selection.level : "默认推理",
-  ].join(" · ");
+  ].join(" ");
 }
 
 function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent) {
@@ -280,7 +280,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
           </button>}
           {!searchingModels && <>
             {model && !current && customID === undefined && <button type="button" aria-pressed="true" onClick={() => setCustom(model)}>
-              <span>{model}<small>{stored ? "已保存" : "表单值"} · 不在当前目录</small></span>
+              <span>{model}<small>{stored ? "已保存" : "表单值"} 不在当前目录</small></span>
             </button>}
             <button type="button" aria-pressed={selected && customID !== undefined} onClick={() => pickModel(custom)}>自定义模型<Icon name="edit" size={14} /></button>
             {selected && customID !== undefined && <input autoFocus aria-label="模型 ID" placeholder="输入模型 ID" value={customID}
@@ -300,7 +300,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
           {!searchingModels && selected && next.level && (editing || !strengths.includes(next.level)) &&
             <button type="button" aria-pressed="true" disabled>
               <span>{levels.get(next.level) ?? next.level} <small>{editing ? "沿用原值" :
-                (stored && saved?.thinking_level === next.level ? "已保存" : "表单值") + " · 当前型号未列出"}</small></span>
+                (stored && saved?.thinking_level === next.level ? "已保存" : "表单值") + " 当前型号未列出"}</small></span>
             </button>}
         </div>
       </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}

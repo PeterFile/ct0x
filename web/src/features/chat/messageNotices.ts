@@ -25,7 +25,7 @@ export function messageNotice(message: Message, task?: Task): Notice | undefined
     if (limit) return {
       text: limit[1].replace("累计运行时长", "累计运行时间") + "，已停止安排新活动。",
       limit: limit[1].startsWith("本次请求") ? "查看次数" : "限制详情",
-      counts: `已结束 ${limit[2]} 次运行 · 已安排 ${limit[3]} 次定向唤醒`,
+      counts: `已结束 ${limit[2]} 次运行 已安排 ${limit[3]} 次定向唤醒`,
     };
     if (content === "没有可配置的 Agent，请在工作区设置中检查 Agent 后添加管理员。") {
       return { text: "没有可配置的 Agent。请先在工作区设置中检查 Agent，再添加管理员。" };
@@ -64,7 +64,7 @@ export function messageNotice(message: Message, task?: Task): Notice | undefined
   const body = content.slice(prefix.length);
   if (!/^。.+$/u.test(body) && !(short && /^：….+$/u.test(body))) return;
   return {
-    text: `${title} · 本轮已完成。${body.slice(1, short ? -more.length : undefined)}`,
+    text: `${title} 本轮已完成。${body.slice(1, short ? -more.length : undefined)}`,
     area: short ? "查看子区全文" : undefined,
   };
 }

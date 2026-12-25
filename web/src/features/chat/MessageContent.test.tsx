@@ -72,7 +72,7 @@ it("keeps keyboard focus and copies the updated code as the response grows", asy
 
 it("摘要保留 Markdown 语义中的字面星号、大小写、文件名和表格单元格", () => {
   const excerpt = plainMessageExcerpt([
-    "> **十二月订单.csv** · [读我][guide]",
+    "> **十二月订单.csv** [读我][guide]",
     "- [x] `a * b`",
     "- ~~已核对~~ 2 \\* 3",
     "",
@@ -86,7 +86,7 @@ it("摘要保留 Markdown 语义中的字面星号、大小写、文件名和表
     "",
     "[guide]: https://example.test/guide",
   ].join("\n"));
-  expect(excerpt).toBe("十二月订单.csv · 读我 a * b 已核对 2 * 3 文件 类型 样本.png Csv price ** 2");
+  expect(excerpt).toBe("十二月订单.csv 读我 a * b 已核对 2 * 3 文件 类型 样本.png Csv price ** 2");
 });
 
 it("引用在内部附件链接中途被截断时仍隐藏项目与附件地址", () => {

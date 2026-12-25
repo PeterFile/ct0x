@@ -64,7 +64,7 @@ it("按服务端字节上限保留已写入清单的截断位置，展开不推�
   const list = '"' + "目".repeat(1365) + "…";
   render(writeReceipt({ ...source, content: "已写入 " + list }, [{ ...run, files: [file] }]));
   expect(screen.getByText(list)).not.toBeVisible();
-  fireEvent.click(screen.getByText("展开已写入文件 · 清单已截断"));
+  fireEvent.click(screen.getByText("展开已写入文件 清单已截断"));
   expect(screen.getByText(list)).toBeVisible();
   expect(screen.queryByText(/\.txt/)).toBeNull();
 });
@@ -73,7 +73,7 @@ it("问题和已写入文件并存时在清单之前提示保留结果和写入�
   const file = { ...added, path: "稿".repeat(1600) + ".md" };
   const list = '"' + "稿".repeat(1365) + "…";
   render(writeReceipt({ ...source, content: start + problem + "\n已写入 " + list + end }, [{ ...run, files: [original, file] }]));
-  expect(screen.getByText("部分文件已写入 · 写入清单已截断")).toBeVisible();
+  expect(screen.getByText("部分文件已写入 写入清单已截断")).toBeVisible();
   expect(screen.queryByText("问题清单已截断")).toBeNull();
   expect(screen.getByText(/恢复位置/).compareDocumentPosition(screen.getByRole("list")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByText(list)).not.toBeVisible();

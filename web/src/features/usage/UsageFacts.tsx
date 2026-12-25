@@ -29,7 +29,7 @@ export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { valu
 export function CostLimits({ totals }: { totals: UsageTotals }) {
   const costs = totals.turn_costs;
   const limits = [costs?.conflicts && "费用冲突", costs?.partial && "部分覆盖"].filter(Boolean);
-  return limits.length ? <span className="usage-limits">{limits.join(" · ")}</span> : null;
+  return limits.length ? <span className="usage-limits">{limits.join(" ")}</span> : null;
 }
 
 function Costs({ totals }: { totals: UsageTotals }) {
@@ -55,7 +55,7 @@ export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals
   return <div className="usage-summary" role="group" aria-label="累计用量">
     <div className="usage-overview">
       {showTotal && <div><strong data-long={amount.length > 14 || undefined}>{amount}</strong> Token</div>}
-      <span>{count(totals.calls)} 次调用 · {count(totals.aggregates)} 条汇总</span>
+      <span>{count(totals.calls)} 次调用 {count(totals.aggregates)} 条汇总</span>
     </div>
     <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />
     {!!totals.unknown_cache_writes && <small>{count(totals.unknown_cache_writes)} 条记录未拆分缓存写入，已计入输入。</small>}
@@ -73,13 +73,13 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
         <details>
           <summary>
             <span className="usage-subject">
-              <strong>{row.member_name || row.member_id} · {row.model || "未报告模型"}</strong>
-              <small>{row.project_name || row.project_id} / #{row.channel_name || row.channel_id} · {kinds[row.kind]}</small>
+              <strong>{row.member_name || row.member_id} {row.model || "未报告模型"}</strong>
+              <small>{row.project_name || row.project_id} / #{row.channel_name || row.channel_id} {kinds[row.kind]}</small>
             </span>
             <span className="usage-amount">
               <strong>{count(totalTokens(row))} Token</strong>
               <small>{bases[row.cost_basis]}{row.cost_basis !== "unknown" &&
-                (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " · 未提供")}</small>
+                (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " 未提供")}</small>
             </span>
           </summary>
           <div className="usage-detail">
@@ -87,11 +87,11 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
             <p><button type="button" className="usage-time button-link" data-tip={row.time} data-tip-on-click aria-description={row.time}>
               <time dateTime={row.time}>{formatDateTime(row.time)}</time>
-            </button> · {row.provider_id}</p>
-            {row.account_name && <p>账号 · {row.account_name}</p>}
-            {row.task_id && <p>任务 · {row.task_title || row.task_id}</p>}
-            <p>会话 · <code>{row.session_id}</code></p>
-            {row.run_id && <p>运行 · <code>{row.run_id}</code></p>}
+            </button> {row.provider_id}</p>
+            {row.account_name && <p>账号 {row.account_name}</p>}
+            {row.task_id && <p>任务 {row.task_title || row.task_id}</p>}
+            <p>会话 <code>{row.session_id}</code></p>
+            {row.run_id && <p>运行 <code>{row.run_id}</code></p>}
             {row.reply_message_id && jump(row.reply_message_id, "查看答复")}
           </div>
         </details>

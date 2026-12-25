@@ -20,7 +20,7 @@ function FileList({ paths }: { paths: string }) {
   const cropped = paths.endsWith("…");
   if (paths.length <= 140 && !cropped) return <p>已写入 <code>{paths}</code></p>;
   return <details>
-    <summary>展开已写入文件{cropped && " · 清单已截断"}</summary>
+    <summary>展开已写入文件{cropped && " 清单已截断"}</summary>
     <code>{paths}</code>
   </details>;
 }
@@ -89,18 +89,18 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
     {corrected && <strong>更正上一条消息的写入结果</strong>}
     <p className="write-outcome">
       <strong>未写入，需核对</strong>
-      {paths && <span>部分文件已写入{paths.endsWith("…") && " · 写入清单已截断"}</span>}
+      {paths && <span>部分文件已写入{paths.endsWith("…") && " 写入清单已截断"}</span>}
       {cropped && <span>问题清单已截断</span>}
     </p>
     {scope && <p>{scope}</p>}
     <details>
-      <summary>已保留本轮文件 · 恢复位置</summary>
+      <summary>已保留本轮文件 恢复位置</summary>
       <p>工作台数据目录下的 <code>{location}</code></p>
       <p><code>work</code>　成员版本</p>
       <p><code>recovery</code>　基线和写入记录</p>
     </details>
     {!!reasons.length && <ul>{reasons.map((text, i) => <li key={i}>
-      <code>{issues[i]}</code> · {text}
+      <code>{issues[i]}</code> {text}
     </li>)}</ul>}
     {last && <p>{last}</p>}
     {paths && <FileList paths={paths} />}

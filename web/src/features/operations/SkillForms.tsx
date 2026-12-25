@@ -9,7 +9,7 @@ type Props = { context: PanelContext; write: Write; onSaved: (id: string) => voi
 export function SkillEditor({ context, write, onSaved, editor }: Props & { editor: ReturnType<typeof useSkillDraft> }) {
   const { draft, save, clear } = editor;
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "频道 " + context.scope?.channel_id;
-  const target = [context.projectName, channel].filter(Boolean).join(" · ");
+  const target = [context.projectName, channel].filter(Boolean).join(" ");
   const nameHint = useId();
   const textHint = useId();
   const composing = useRef(false);
@@ -23,7 +23,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
       save({ ...draft, pending: true, submitted: body, rejected: false });
       let rejected = false;
       const result = await write.send<SkillSnapshot>("/api/v1/skills", "POST", body, {
-        target: body.name + " · " + target, action: "保存频道技能草稿", receipt: "技能草稿已保存。",
+        target: body.name + " " + target, action: "保存频道技能草稿", receipt: "技能草稿已保存。",
       }, error => {
         const { status = 0 } = failure(error);
         rejected = status >= 400 && status < 500;

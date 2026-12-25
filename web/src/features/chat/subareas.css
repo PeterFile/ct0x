@@ -234,10 +234,6 @@
   line-height: 20px;
   color: var(--color-muted);
 }
-.subarea-preview > time::before {
-  content: "·";
-  color: var(--color-muted);
-}
 .subarea-avatar-stack {
   display: inline-flex;
   align-items: center;

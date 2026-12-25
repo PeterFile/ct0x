@@ -369,7 +369,7 @@ it("策略延迟和失败时不误判接话人，重试后只给出当前频道�
   expect(control).toBeEnabled();
   expect(within(control).getAllByRole("option").map(option => option.getAttribute("value"))).toEqual(["a", "e"]);
   fireEvent.change(control, { target: { value: "e" } });
-  expect(screen.getByText("改选前 · 当前接话人不可用")).toBeVisible();
+  expect(screen.getByText("改选前 当前接话人不可用")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
   fireEvent.click(screen.getByText("放弃修改"));
   expect(send.mock.calls).toHaveLength(4);

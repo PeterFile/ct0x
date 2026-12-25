@@ -59,7 +59,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       <header className="terminal-toolbar">
         <div>
           <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
-          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` · 退出码 ${viewed.exit_code}`}</p>
+          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</p>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
         {!context.readOnly && <div className="button-row">

@@ -48,7 +48,7 @@ export function handoverContext(decision: Decision, task: Task | undefined, memb
   let question = text;
   if (current && title && next && text === `确认由 ${next} 接手${title}`) question = `确认由 ${next} 接手「${title}」？`;
   if (departed) question = `负责人已退出。请选择新负责人或取消${title ? "「" + title + "」" : "任务"}。`;
-  const scope = [title && !question.includes(title) && title, owner && (current ? "现任负责人 " : "原负责人 ") + owner].filter(Boolean).join(" · ");
+  const scope = [title && !question.includes(title) && title, owner && (current ? "现任负责人 " : "原负责人 ") + owner].filter(Boolean).join(" ");
   return { current, stale, question, scope, names };
 }
 
@@ -77,8 +77,8 @@ export function HandoverChoices({ decision, members, info, loading, error, load,
     return <label key={index} className="decision-option" data-cancel={option.effect === "cancel" || undefined}>
       <input type="radio" name="handover" checked={draft.option === String(index) && !draft.member}
         onChange={() => update({ member: "", option: String(index), permanent: false })} />
-      <span>{option.label}{name && !option.label.includes(name) && " · " + name}
-        {option.effect === "cancel" && <small>提交后将终止这项任务。</small>}</span>
+      <span>{option.label}{name && !option.label.includes(name) && " " + name}
+        {option.effect === "cancel" && <small>答复后将终止这项任务。</small>}</span>
     </label>;
   };
   const missing = !!(draft.member && members && !chosenMember);

@@ -16,7 +16,7 @@ export function questionTitle(question: DecisionQuestion, index = 0) {
 
 export function questionSummary(question: DecisionQuestion) {
   const title = questionTitle(question);
-  return !question.permission && question.items && question.items.length > 1 ? `${title} · 共 ${question.items.length} 题` : title;
+  return !question.permission && question.items && question.items.length > 1 ? `${title} 共 ${question.items.length} 题` : title;
 }
 
 export function questionPreview(message: Message, decision?: Decision) {

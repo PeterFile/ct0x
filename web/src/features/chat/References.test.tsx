@@ -60,18 +60,18 @@ it("同一任务和引用只保留一个入口，同名异号、异版标题或�
   const links = within(screen.getByRole("list", { name: "引用来源" }));
   expect(links.getAllByRole("button")).toHaveLength(2);
   const shared = links.getByRole("button", { name: "查看关联任务" });
-  expect(shared).toHaveTextContent("引用及关联 · 核对统计口径");
-  expect(shared).toHaveTextContent("部分完成 · 待审阅");
-  expect(shared).toHaveTextContent("林青 · 已离开");
+  expect(shared).toHaveTextContent("引用及关联 核对统计口径");
+  expect(shared).toHaveTextContent("部分完成 待审阅");
+  expect(shared).toHaveTextContent("林青 已离开");
   const sourceFile = links.getByText("docs/说明.md", { selector: "code" });
-  expect(sourceFile.parentElement).toHaveTextContent("项目原目录 · docs/说明.md");
+  expect(sourceFile.parentElement).toHaveTextContent("项目原目录 docs/说明.md");
   expect(sourceFile.closest("button")).toBeNull();
   fireEvent.click(shared);
-  fireEvent.click(links.getByRole("button", { name: "任务 · 核对统计口径" }));
+  fireEvent.click(links.getByRole("button", { name: "任务 核对统计口径" }));
   expect(open.mock.calls).toEqual([["same"], ["other"]]);
   view.rerender(<MessageReferences {...props} task={{ ...task, revision: 5, title: "修订后的口径", pause_state: "paused" }} />);
   expect(screen.getByRole("button", { name: "查看关联任务" })).toHaveTextContent(/修订后的口径.*已暂停/);
-  expect(links.getAllByRole("button", { name: "任务 · 核对统计口径" })).toHaveLength(2);
+  expect(links.getAllByRole("button", { name: "任务 核对统计口径" })).toHaveLength(2);
   const inside = { ...source, references: undefined, subarea_id: task.id };
   view.rerender(<MessageReferences {...props} subareaId={task.id} message={inside} />);
   expect(button("查看关联任务")).toHaveTextContent(/^查看关联任务$/);
@@ -80,7 +80,7 @@ it("同一任务和引用只保留一个入口，同名异号、异版标题或�
   expect(button("查看关联任务")).toHaveTextContent("核对统计口径");
   view.rerender(<MessageReferences {...props} latest={undefined} />);
   expect(screen.queryByRole("button", { name: "查看关联任务" })).toBeNull();
-  expect(screen.getAllByRole("button", { name: "任务 · 核对统计口径" })).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "任务 核对统计口径" })).toHaveLength(2);
 });
 
 it("引用文件和历史任务时保留原话，不隐式指定执行任务", async () => {
@@ -94,11 +94,11 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   fireEvent.change(input, { target: { value: "只讨论背景" } });
   openReference();
   expect(screen.getByRole("searchbox", { name: "搜索项目文件" })).toHaveFocus();
-  fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
+  fireEvent.click(await screen.findByRole("button", { name: "项目原目录 docs/说明.md" }));
   expect(input).toHaveFocus();
-  fireEvent.click(button("移除引用 项目原目录 · docs/说明.md"));
+  fireEvent.click(button("移除引用 项目原目录 docs/说明.md"));
   openReference();
-  fireEvent.click(await screen.findByRole("button", { name: "项目原目录 · docs/说明.md" }));
+  fireEvent.click(await screen.findByRole("button", { name: "项目原目录 docs/说明.md" }));
   openReference();
   fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
   expect(screen.getByRole("searchbox", { name: "搜索历史任务" })).toHaveFocus();
@@ -110,7 +110,7 @@ it("引用文件和历史任务时保留原话，不隐式指定执行任务", a
   const row = within((await timeline.findByText("只讨论背景")).closest("article")!);
   const sent = row.getByText("docs/说明.md", { selector: "code" });
   expect(sent).toBeVisible();
-  expect(sent.parentElement).toHaveTextContent("项目原目录 · docs/说明.md");
+  expect(sent.parentElement).toHaveTextContent("项目原目录 docs/说明.md");
   expect(posted).toHaveLength(1);
   expect(posted[0].body).toEqual({ content: "只讨论背景", references: [file, { kind: "task", task_id: "old", title: "旧版导出", revision: 2 }] });
   expect(input).toHaveValue("");
@@ -120,18 +120,18 @@ it("长路径保留副本和可区分的文件名，展开和移除互不代替"
   const prefix = "资料/原件/".repeat(14);
   const first = { ...file, kind: "file" as const, path: prefix + "第一轮/原始/访谈.md" };
   const second = { ...first, path: prefix + "第二轮/原始/访谈.md" };
-  const tree = { ...first, copy_id: "w", copy_name: "子区工作树 · 访谈 · 9af0d765" };
+  const tree = { ...first, copy_id: "w", copy_name: "子区工作树 访谈 9af0d765" };
   const remove = vi.fn();
   render(<ReferenceList items={[first, second, tree]} onRemove={remove} />);
   expect(screen.getByText("…/第一轮/原始/访谈.md")).toBeVisible();
   expect(screen.getByText("…/第二轮/原始/访谈.md")).toBeVisible();
   const trigger = screen.getByText("…/原始/访谈.md").closest("summary")!;
-  expect(trigger).toHaveAccessibleName(tree.copy_name + " · " + tree.path);
+  expect(trigger).toHaveAccessibleName(tree.copy_name + " " + tree.path);
   fireEvent.click(trigger);
   expect(trigger.nextElementSibling).toHaveTextContent(tree.path);
   expect(trigger.nextElementSibling).toBeVisible();
   expect(remove).not.toHaveBeenCalled();
-  fireEvent.click(button("移除引用 " + tree.copy_name + " · " + tree.path));
+  fireEvent.click(button("移除引用 " + tree.copy_name + " " + tree.path));
   expect(remove).toHaveBeenCalledExactlyOnceWith(tree);
 });
 
@@ -173,8 +173,8 @@ it("相同路径不同副本和同名任务分别判断已引用，查看编号�
   render(<ReferenceDialog path={path} selected={[{ ...file, kind: "file" }, { kind: "task", task_id: matches[0].id, title: matches[0].title }]}
     onSelect={choose} onClose={vi.fn()} />);
   expect(await screen.findByText("只列出了部分文件，请细化搜索。")).toBeVisible();
-  expect(button("项目原目录 · docs/说明.md")).toBeDisabled();
-  expect(button("另一个副本 · docs/说明.md")).toBeEnabled();
+  expect(button("项目原目录 docs/说明.md")).toBeDisabled();
+  expect(button("另一个副本 docs/说明.md")).toBeEnabled();
   fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
   const rows = await screen.findAllByRole("button", { name: /旧版导出/ });
   expect(rows[0]).toBeDisabled();

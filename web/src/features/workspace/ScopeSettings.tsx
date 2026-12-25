@@ -24,7 +24,7 @@ function memberLabel(member: Member, candidates: Member[]) {
   if (!peers.length) return name;
   let n = 6;
   while (n < member.id.length && peers.some(other => other.id.slice(-n) === member.id.slice(-n))) n++;
-  return `${name} · ${member.role || "成员"} · ${member.id.slice(-n)}`;
+  return `${name} ${member.role || "成员"} ${member.id.slice(-n)}`;
 }
 
 function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
@@ -59,7 +59,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
       </select>
     </label>
     <small id={hint}>默认接话人同时管理频道。改选不改变任务负责人。</small>
-    {ready && selected !== current && <small>改选前 · {original}</small>}
+    {ready && selected !== current && <small>改选前 {original}</small>}
     {error && <div role="alert">
       {roster?.error && <p>成员读取失败：{roster.error}</p>}
       {rules?.error && <p>频道策略读取失败：{rules.error}</p>}

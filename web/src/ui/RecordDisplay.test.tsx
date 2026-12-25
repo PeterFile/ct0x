@@ -35,14 +35,14 @@ it("TimeHint 输出可点击时间戳与清晰中文 aria-label 和 aria-descrip
   const { rerender } = render(<TimeHint at={at} label="记录于" short />);
   const button = screen.getByRole("button", { name: `记录于 ${full}` });
   expect(button).toHaveAttribute("data-tip-on-click");
-  expect(button).toHaveAttribute("data-tip", `${full} · ${at}`);
-  expect(button).toHaveAccessibleDescription(`${full} · ${at}`);
+  expect(button).toHaveAttribute("data-tip", `${full} ${at}`);
+  expect(button).toHaveAccessibleDescription(`${full} ${at}`);
   expect(button.querySelector("time")).toHaveAttribute("datetime", at);
   expect(button.querySelector("time")).toHaveTextContent(formatShortDateTime(at));
 
   rerender(<TimeHint at={at} sameDayAs={sameDay} />);
   const sameDayButton = screen.getByRole("button", { name: full });
-  expect(sameDayButton).toHaveAccessibleDescription(`${full} · ${at}`);
+  expect(sameDayButton).toHaveAccessibleDescription(`${full} ${at}`);
 
   rerender(<TimeHint at="0001-01-01T00:00:00Z" />);
   const zero = screen.getByRole("button", { name: "未检测" });

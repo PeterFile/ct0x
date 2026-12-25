@@ -34,7 +34,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const sent = JSON.stringify(body);
   const pending = pendingWrites().filter(item => item.path === path && item.method === "POST");
   const same = pending.some(item => JSON.stringify(item.body) === sent);
-  const summary = [draft.description?.trim() && "已填说明", draft.kind === "coding" && "编码", missing && unavailable].filter(Boolean).join(" · ");
+  const summary = [draft.description?.trim() && "已填说明", draft.kind === "coding" && "编码", missing && unavailable].filter(Boolean).join(" ");
 
   useLayoutEffect(() => {
     const panel = form.current?.closest<HTMLElement>(".task-panel > .ops, #channel-context");
@@ -61,7 +61,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   async function submit() {
     if (write.busy || !canSubmit || composing.current || discard.current?.open) return;
     change({ submitted: sent });
-    const result = await write.send<Task>(path, "POST", body, task => `子区已创建 · ${task.title}`);
+    const result = await write.send<Task>(path, "POST", body, task => `子区已创建 ${task.title}`);
     if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
   }
 
@@ -76,7 +76,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
     onSubmit={event => { event.preventDefault(); void submit(); }}>
     <div className="task-create-goal">
       <div className="ws-field">
-        <div><label htmlFor={target}>任务目标</label> <small>· 必填</small></div>
+        <div><label htmlFor={target}>任务目标</label> <small>必填</small></div>
         <input id={target} ref={goal} name="title" value={draft.title} required placeholder="要完成什么？"
           onChange={event => change({ title: event.target.value })} />
       </div>
@@ -90,7 +90,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         goal.current?.focus();
       }} />
       <div className="task-create-hint">
-        <span>负责人 · {owner}</span>
+        <span>负责人 {owner}</span>
         <span>创建后在子区开始工作</span>
       </div>
     </div>
@@ -113,7 +113,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。
     </p>}
     {!write.busy && pending.length > 0 && <p role="status" className="task-create-pending">
-      {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。提交当前草稿将另建子区。"}可在「写入待确认」中核对。
+      {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。使用当前草稿将另建子区。"}可在「写入待确认」中核对。
     </p>}
     <div className="button-row task-create-actions">
       {hasTaskContent(draft) && <button type="button" className="button-ghost" disabled={write.busy} onClick={() => {

@@ -74,7 +74,7 @@ function receiptSummary(decision: Decision) {
   }
   const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
   return [stages[decision.answer_progress ?? "saved"], outcome,
-    note === decision.question.options?.[index]?.label ? undefined : note].filter(Boolean).join(" · ");
+    note === decision.question.options?.[index]?.label ? undefined : note].filter(Boolean).join(" ");
 }
 
 type Props = {
@@ -172,8 +172,8 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     owner ? validOwnerChoice(decision, handoverBody, roster) : !!(text || selectedOption);
   const target = chosenMember && transfer?.names.get(chosenMember)?.recipient;
   const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? "确认取消后，任务将终止。" :
-    selectedOption?.effect === "dismiss" ? "提交后保留当前负责人。" :
-      target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，提交时将核验接手资格。` : "提交时将核验接手资格。");
+    selectedOption?.effect === "dismiss" ? "答复后保留当前负责人。" :
+      target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，答复时将核验接手资格。` : "答复时将核验接手资格。");
   const busy = sending || editor.saving;
   const waitingLabel = waiting && !busy && !pending && !expired && !invalid && receipt.status === "open" ? "等待回答" : undefined;
   const authorId = decision.author_member_id;
@@ -244,7 +244,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
 
   const inbox = place === "inbox";
   const list = place === "list" && collapsed;
-  const location = decision.subarea_id ? areaName ? `子区 · ${areaName}` : "来自子区" : "主频道";
+  const location = decision.subarea_id ? areaName ? `子区 ${areaName}` : "来自子区" : "主频道";
   function edit() {
     onChoose?.();
     editor.edit();
@@ -267,7 +267,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       question.items?.[index]?.options.find(option => option.id === id)?.label).filter(Boolean) ?? []);
     const selection = (selectedOption && choiceLabel(question, optionIndex)) || choices?.join("、") || target;
     const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
-    const state = busy ? "正在提交答复…" : pending ? "答复待确认" : unsent ? [selection, "未提交"].filter(Boolean).join(" · ") : waitingLabel ?? "待答";
+    const state = busy ? "正在发送答复…" : pending ? "答复待确认" : unsent ? [selection, "未发送"].filter(Boolean).join(" ") : waitingLabel ?? "待答";
     const chooseTitle = !pending && (inbox || list && !editor.duplicate);
     const locate = editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary");
     return <Card ref={card} tabIndex={-1} className="decision-card decision-compact" aria-label={inbox || list ? origin : undefined}>
@@ -332,15 +332,15 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       {(expired || invalid) && !answered && <div>
         <p role="status">{expired ? "问题已过期，无法作答。" : "问题已失效，请核对最新事项。"}</p>
         {pendingAnswer ? <OriginalAnswer decision={decision} input={pendingAnswer} members={members} /> :
-          (draft.text || selectedOption) && <p className="decision-facts">未提交　{[selectedOption?.label, draft.text].filter(Boolean).join(" · ")}</p>}
+          (draft.text || selectedOption) && <p className="decision-facts">未发送　{[selectedOption?.label, draft.text].filter(Boolean).join(" ")}</p>}
       </div>}
       {receipt.status === "open" && !expired && !invalid && (busy ? <>
         {owner ? <>
           <OwnerChoices decision={decision} selected={pendingAnswer?.option_index ?? optionIndex} members={roster} />
           {(pendingAnswer?.text || draft.text) && <p>{pendingAnswer?.text || draft.text}</p>}
-        </> : <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label || target, draft.text].filter(Boolean).join(" · ")}</p>}
+        </> : <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label || target, draft.text].filter(Boolean).join(" ")}</p>}
         {consequence && <p>{consequence}</p>}
-        <p role="status">正在提交答复…</p>
+        <p role="status">正在发送答复…</p>
       </> : pendingAnswer ?
         <OriginalAnswer decision={decision} members={roster} input={pendingAnswer} inChat={inline}
           onRetry={transfer?.stale ? undefined : () => void sendAnswer(pendingAnswer)} /> :
@@ -372,7 +372,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
             onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</button>}
           {selectedOption?.effect === "cancel" && handover
             ? <button className="danger-solid" disabled={!canAnswer}>确认取消任务</button>
-            : <button className="primary" disabled={!canAnswer}>提交答复</button>}
+            : <button className="primary" disabled={!canAnswer}>确认答复</button>}
         </div>
       </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
@@ -515,9 +515,9 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
       <button type="button" className="inbox-expand" aria-label={label} aria-expanded={open}
         aria-description={detail} onClick={() => { reveal.current = !open; setOpen(!open); }}>
         <Icon name="down" size={14} />
-        <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " · " + area}</strong>
+        <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " " + area}</strong>
         <span className="inbox-count" data-waiting={!!row.waiting || undefined}>{count}
-          {row.count > 0 && row.waiting > 0 && ` 可答 · ${row.waiting} 待确认`}</span>
+          {row.count > 0 && row.waiting > 0 && ` 可答 ${row.waiting} 待确认`}</span>
       </button>
       {onMark && <button type="button" className="inbox-mark" disabled={busy} aria-label={`标为已读 ${label}`} onClick={onMark}>
         <Icon name="check" size={14} />标为已读
@@ -618,7 +618,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
                 {marks.get(project)?.text ?? section.name.slice(0, 2)}
               </span>
               <strong tabIndex={0}>{section.name}</strong>
-              {section.waiting > 0 ? <span>可答 {section.count} · 答复待确认 {section.waiting}</span> :
+              {section.waiting > 0 ? <span>可答 {section.count} 答复待确认 {section.waiting}</span> :
                 sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" && "本页 "}{section.count}</span>}
             </h2>
             {Array.from(section.rows, ([path, row]) => {

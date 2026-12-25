@@ -6,7 +6,7 @@ async page => {
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const title = "导出助手 · 运行结果待核对";
+  const title = "导出助手 运行结果待核对";
   const original = timeline.getByRole("article").filter({ hasText: "请检查导出的表头" });
   const queued = timeline.getByRole("article").filter({ hasText: "补充一个问题" });
   const action = original.locator("summary").filter({ hasText: title });
@@ -55,7 +55,7 @@ async page => {
   const result = await response;
   const receipt = await result.json();
   if (!result.ok() || !receipt.audit_id || receipt.attempt.state !== "failed_reconciled") throw new Error("没有取得已核对的真实回执");
-  await original.getByText("导出助手 · 已核对，对账后确认失败。未重发原消息。", { exact: true }).waitFor();
+  await original.getByText("导出助手 已核对，对账后确认失败。未重发原消息。", { exact: true }).waitFor();
   await timeline.getByText("第二条已收到", { exact: true }).waitFor();
   await queued.getByText("等待对账", { exact: true }).waitFor({ state: "hidden" });
   await timeline.getByText("运行失败", { exact: true }).waitFor();

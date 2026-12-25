@@ -16,8 +16,8 @@ function RecoveryPanel({ attempt, name, refresh, onSettled }: {
 }) {
   const write = useWrite(request, refresh);
   return <div className="ops message-recovery" role="group" aria-label={name + "的运行结果待核对"}>
-    <ReconcileControls attempt={attempt} write={write} label={name + " · 运行结果待核对"}
-      onSettled={result => onSettled(result, name + " · 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
+    <ReconcileControls attempt={attempt} write={write} label={name + " 运行结果待核对"}
+      onSettled={result => onSettled(result, name + " 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
     {write.feedback}
   </div>;
 }
@@ -72,7 +72,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
       attempt.project_id !== message.project_id || attempt.channel_id !== message.channel_id ||
       (message.task_id && attempt.task_id !== message.task_id) || !message.route?.recipient_member_ids?.includes(attempt.actor_id)) continue;
     seen.add(attempt.id);
-    append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? "成员 · " + attempt.actor_id}
+    append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? "成员 " + attempt.actor_id}
       refresh={refresh} onSettled={(result, text) => setReceipts(previous => new Map(previous).set(attempt.id, { message: message.id, text, result }))} />);
   }
   return byMessage;

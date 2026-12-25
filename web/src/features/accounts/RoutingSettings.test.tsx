@@ -66,7 +66,7 @@ it("从账号成员名单设置备用顺序，排除主账号及无效账号，�
   fireEvent.click(screen.getByLabelText("自动切换备用服务商"));
   const providers = await screen.findByRole("combobox", { name: "添加备用服务商" });
   expect(within(providers).getAllByRole("option")).toHaveLength(2);
-  expect(within(providers).getByRole("option", { name: "轨道 · 订阅" })).toBeVisible();
+  expect(within(providers).getByRole("option", { name: "轨道 订阅" })).toBeVisible();
   await change("添加备用服务商", "four");
   await change("备用模型", "a");
   await change("推理等级", "high");

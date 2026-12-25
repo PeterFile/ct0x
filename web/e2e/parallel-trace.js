@@ -45,7 +45,7 @@ async page => {
       values["Token"] !== "130" || values["缓存读取"] !== "29" || values["模型调用"] !== "≥ 2" ||
       graph.stats.usage.actual_costs !== 1 || graph.stats.usage.actual_usd !== 0 ||
       !["实报 $0.00", "估算 $0.002", "未知 2 条"].every(label => values["费用"].includes(label)) ||
-      (await select.locator("option:checked").innerText()) !== "协作全程 · 已认领 3 轮" || values["成员"] !== "2" || values["失败"] !== overviewFailures ||
+      (await select.locator("option:checked").innerText()) !== "协作全程 已认领 3 轮" || values["成员"] !== "2" || values["失败"] !== overviewFailures ||
       await entries.count() !== 4 || /内部样本|private-read/.test(await dialog.innerText())) throw Error("全程统计或公开记录有误 " + JSON.stringify(values));
   const marks = await rows.locator(".trace-track i").evaluateAll(bars => bars.map(bar => ({
     label: bar.closest("button").innerText, from: parseFloat(bar.style.left), width: parseFloat(bar.style.width),

@@ -17,7 +17,7 @@ function refKey(item: MessageReference) {
 }
 
 function label(item: MessageReference) {
-  return item.kind === "file" ? item.copy_name + " · " + item.path : "任务 · " + item.title;
+  return item.kind === "file" ? item.copy_name + " " + item.path : "任务 " + item.title;
 }
 
 type FileItem = Extract<MessageReference, { kind: "file" }>;
@@ -35,9 +35,9 @@ function shortPath(item: FileItem, items: MessageReference[]) {
 
 function FileReference({ item, items }: { item: FileItem; items: MessageReference[] }) {
   const tail = shortPath(item, items);
-  if (!tail) return <span className="reference-file">{item.copy_name} · <code>{item.path}</code></span>;
+  if (!tail) return <span className="reference-file">{item.copy_name} <code>{item.path}</code></span>;
   return <details className="reference-file">
-    <summary aria-label={label(item)}>{item.copy_name}<span> · <code>{tail}</code></span><Icon name="down" size={13} /></summary>
+    <summary aria-label={label(item)}>{item.copy_name}<span> <code>{tail}</code></span><Icon name="down" size={13} /></summary>
     <code>{item.path}</code>
   </details>;
 }
@@ -70,13 +70,13 @@ export function MessageReferences({ message, latest, task, subareaId, names, onO
     item.title === task.title && (item.revision === undefined || item.revision === task.revision));
   const owner = task?.assignee_member_id ? names.get(task.assignee_member_id) : undefined;
   const responsible = !task?.assignee_member_id ? "待分派" : !owner ? "负责人不可用" :
-    owner.active ? owner.recipient : owner.recipient + " · 已离开";
-  const description = task && [shared && "引用来源", task.title, taskStatusLabel(task), responsible].filter(Boolean).join(" · ");
+    owner.active ? owner.recipient : owner.recipient + " 已离开";
+  const description = task && [shared && "引用来源", task.title, taskStatusLabel(task), responsible].filter(Boolean).join(" ");
   const compact = !task || !shared && latest === subareaId && message.subarea_id === subareaId;
   const action = <button type="button" className="message-task" aria-label="查看关联任务" aria-description={description} onClick={() => onOpenTask(latest)}>
     <Icon name="tasks" size={15} />
     {compact ? "查看关联任务" : <>
-      <strong>{shared && "引用及关联 · "}{task.title}</strong>
+      <strong>{shared && "引用及关联 "}{task.title}</strong>
       <span><TaskMark task={task} />{taskStatusLabel(task)}</span>
       <span>{responsible}</span>
     </>}

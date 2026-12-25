@@ -49,8 +49,8 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   ], submit);
   await act(async () => render(chat()));
   const [origin, next] = screen.getAllByRole("article");
-  const open = await within(origin).findByText("小林 · 运行结果待核对");
-  expect(within(next).queryByText("小林 · 运行结果待核对")).toBeNull();
+  const open = await within(origin).findByText("小林 运行结果待核对");
+  expect(within(next).queryByText("小林 运行结果待核对")).toBeNull();
   expect(next).toHaveTextContent("等待对账");
   expect(submit).not.toHaveBeenCalled();
   expect(open).toHaveTextContent("核对不会重发原消息");
@@ -65,14 +65,14 @@ it("只在异常原消息核对同一频道、任务和成员，核对原生执�
   expect(submit).toHaveBeenCalledTimes(1);
   fireEvent.click(check);
   fireEvent.click(confirm);
-  await screen.findByText("小林 · 已核对，对账后确认失败。未重发原消息。");
+  await screen.findByText("小林 已核对，对账后确认失败。未重发原消息。");
   expect(within(origin).getAllByText(/已核对，对账后确认失败/)).toHaveLength(1);
   fireEvent.click(within(origin).getByText("查看对账审计标识"));
   expect(within(origin).getByText("audit")).toBeVisible();
   expect(within(next).queryByText("查看对账审计标识")).toBeNull();
   expect(submit).toHaveBeenLastCalledWith({ process: identity, mode: "secondary_write_hash_confirmed", native_revision: "seen" });
   expect(submit).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
 });
 
 it("核对列表失败在首条匹配原文显示原因，重读不触发结算", async () => {
@@ -91,7 +91,7 @@ it("核对列表失败在首条匹配原文显示原因，重读不触发结算"
   expect(retry.closest("article")).toHaveTextContent(source.content);
   expect(screen.getByRole("alert")).toHaveTextContent("进程清单不可用");
   fireEvent.click(retry);
-  await screen.findByText("小林 · 运行结果待核对");
+  await screen.findByText("小林 运行结果待核对");
   expect(attempts).toBe(2);
   expect(writes).not.toHaveBeenCalled();
 });
@@ -100,13 +100,13 @@ it("断线时收起核对操作，重连复查后不显示其他入口已处理�
   const attempts = vi.fn((): UnknownAttempt[] => [unknown]);
   serve([source], attempts);
   const view = await act(async () => render(chat()));
-  await screen.findByText("小林 · 运行结果待核对");
+  await screen.findByText("小林 运行结果待核对");
   view.rerender(chat(false));
-  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
   attempts.mockReturnValue([]);
   view.rerender(chat(true));
   await waitFor(() => expect(attempts).toHaveBeenCalledTimes(2));
-  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
 });
 
 it("普通和只读消息不读取进程记录", async () => {
@@ -118,7 +118,7 @@ it("普通和只读消息不读取进程记录", async () => {
   await act(async () => render(chat()));
   expect(screen.getByText(source.content)).toBeVisible();
   expect(attempts).not.toHaveBeenCalled();
-  expect(screen.queryByText("小林 · 运行结果待核对")).toBeNull();
+  expect(screen.queryByText("小林 运行结果待核对")).toBeNull();
 });
 
 it("同名成员并行待核对时，重复回执只显示一次，确认其一保留另一项", async () => {
@@ -128,13 +128,13 @@ it("同名成员并行待核对时，重复回执只显示一次，确认其一�
   const submit = vi.fn(() => Response.json({ attempt: { ...unknown, state: "failed_reconciled" }, mode: "one_click_no_write_ops", audit_id: "audit" }));
   serve([origin], () => [unknown, unknown, second], submit);
   await act(async () => render(chat(true, 0, false, [member, other])));
-  const first = screen.getByRole("group", { name: "小林 · a的运行结果待核对" });
-  const remaining = screen.getByRole("group", { name: "小林 · b的运行结果待核对" });
-  fireEvent.click(within(first).getByText("小林 · a · 运行结果待核对"));
+  const first = screen.getByRole("group", { name: "小林 a的运行结果待核对" });
+  const remaining = screen.getByRole("group", { name: "小林 b的运行结果待核对" });
+  fireEvent.click(within(first).getByText("小林 a 运行结果待核对"));
   fireEvent.click(within(first).getByRole("button", { name: /核验进程/ }));
-  await screen.findByText(/小林 · a · 已核对/);
+  await screen.findByText(/小林 a 已核对/);
   expect(submit).toHaveBeenCalledTimes(1);
   expect(submit).toHaveBeenCalledWith({ process: identity, mode: "one_click_no_write_ops" });
-  expect(within(remaining).getByText("小林 · b · 运行结果待核对")).toBeVisible();
+  expect(within(remaining).getByText("小林 b 运行结果待核对")).toBeVisible();
   expect(first).not.toBeInTheDocument();
 });

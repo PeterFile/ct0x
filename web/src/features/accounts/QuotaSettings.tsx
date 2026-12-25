@@ -13,7 +13,7 @@ const names: Record<string, string> = {
 };
 
 function windowName(key: string) {
-  return key.split("/").map(part => Object.hasOwn(names, part) ? names[part] : part).join(" · ");
+  return key.split("/").map(part => Object.hasOwn(names, part) ? names[part] : part).join(" ");
 }
 
 function resetLabel(time: string, now: number) {
@@ -42,13 +42,13 @@ function details(item: AccountQuota) {
     extra?.limit != null && "消费上限 " + amount(extra.limit, extra.unit),
     extra?.used_percent != null && "额外用量已用 " + percent(extra.used_percent),
   ];
-  return parts.filter(Boolean).join(" · ");
+  return parts.filter(Boolean).join(" ");
 }
 
 function AlertRow({ alert, report, providers, write }: { alert: QuotaAlert; report: QuotaReport; providers: DriverSpec[]; write: Write }) {
   const state = useContext(Quotas);
   const item = report.items?.find(q => q.provider_id === alert.provider_id && q.account_id === alert.account_id);
-  const label = providerName(providers, alert.provider_id) + " · " + (item?.label || "本机配置") + " · " + windowName(alert.key);
+  const label = providerName(providers, alert.provider_id) + " " + (item?.label || "本机配置") + " " + windowName(alert.key);
   return <div className="quota-alert" data-spent={alert.threshold === 100}>
     <span>{label}已用 {percent(alert.used_percent)}，{alert.threshold === 100 ? "额度已耗尽" : "达到 " + alert.threshold + "% 提醒线"}</span>
     <button type="button" className="button-link" aria-label={"关闭" + label + "提醒"} disabled={write.busy}
@@ -93,7 +93,7 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     return () => window.clearInterval(timer);
   }, [hasReset]);
   if (!state?.data || !item) return null;
-  const label = (provider.display_name || provider.id) + " · " + (account?.label || "本机配置");
+  const label = (provider.display_name || provider.id) + " " + (account?.label || "本机配置");
   const stale = item.stale || state.error;
   const info = details(item);
   const threshold = state.data.threshold;
@@ -102,7 +102,7 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     statuses[item.status],
     stale && item.updated_at && "上次数据",
     item.updated_at && new Date(item.updated_at).toLocaleString("zh-CN"),
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" ");
   async function refresh() {
     const target = { provider_id: provider.id, account_id: account?.id ?? "" };
     const result = await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, "已检查" + label + "的额度。");

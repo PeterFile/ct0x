@@ -712,7 +712,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const pendingLabel = total ? `${pending} 项可答` : undefined;
   const unconfirmed = total - pending;
   const decisionSummary = decisions.error ? "待答问题读取失败" :
-    unconfirmed ? `共 ${total} 项 · 可答 ${pending} · 待确认 ${unconfirmed}` : pendingLabel;
+    unconfirmed ? `共 ${total} 项 可答 ${pending} 待确认 ${unconfirmed}` : pendingLabel;
   const [countVisible, setCountVisible] = useState(false);
   const observeCount = useCallback((element: HTMLSpanElement | null) => {
     if (!element || typeof IntersectionObserver === "undefined") return;
@@ -739,7 +739,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
-      const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} · ` : "";
+      const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : "会话"} aria-pressed={sidebarPage === key}
         aria-haspopup={scopeLabel ? "dialog" : undefined} aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
@@ -1006,7 +1006,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
               <Icon name="search" size={14} /><span>立即搜索</span><kbd>Enter</kbd>
             </button> :
               <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchInput(""); submitSearch(""); }}>
-                <Icon name="journal" size={14} /><span>本频道最近消息 · 含子区</span><kbd>Enter</kbd>
+                <Icon name="journal" size={14} /><span>本频道和子区的最近消息</span><kbd>Enter</kbd>
               </button>
             }
             {savedSearch && <button type="button" aria-label={`返回上次结果，${savedSearch.search || "最近消息"}`}

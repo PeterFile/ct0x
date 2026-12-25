@@ -111,11 +111,11 @@ it("2-4 名参与成员仅内联展示重叠头像且无文字或溢出角标，
   expect(ownerRow).toHaveTextContent("负责人");
   expect(ownerRow.querySelector(".participant-popover-status")).toBeNull();
 
-  const runningRow = within(popover).getByRole("button", { name: "协作成员 成员2 · 执行中" });
+  const runningRow = within(popover).getByRole("button", { name: "协作成员 成员2 执行中" });
   expect(runningRow).toHaveTextContent("执行中");
   expect(runningRow.querySelector(".status-mark")).toHaveAttribute("data-state", "running");
 
-  const failedRow = within(popover).getByRole("button", { name: "协作成员 成员3 · 执行失败" });
+  const failedRow = within(popover).getByRole("button", { name: "协作成员 成员3 执行失败" });
   expect(failedRow).toHaveTextContent("执行失败");
   expect(failedRow.querySelector(".status-mark")).toHaveAttribute("data-state", "failed");
 });
@@ -157,12 +157,12 @@ it("6 名参与成员仅显示 4 个叠放头像与 +2 溢出角标，浮层展�
   const popover = screen.getByRole("dialog", { name: "参与成员" });
   expect(within(popover).getByText("6")).toBeVisible();
   expect(within(popover).getAllByRole("listitem")).toHaveLength(6);
-  expect(within(popover).getByRole("button", { name: "负责人 成员1 · 执行中" })).toBeVisible();
-  expect(within(popover).getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
-  expect(within(popover).getByRole("button", { name: "协作成员 成员2 · 已回报" })).toBeVisible();
-  expect(within(popover).getByRole("button", { name: "协作成员 成员3 · 受阻" })).toBeVisible();
-  expect(within(popover).getByRole("button", { name: "协作成员 成员4 · 待核对" })).toBeVisible();
-  expect(within(popover).getByRole("button", { name: "协作成员 成员5 · 已终止" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "负责人 成员1 执行中" })).toBeVisible();
+  expect(within(popover).getByText("协作成员 成员不可见 待执行")).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员2 已回报" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员3 受阻" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员4 待核对" })).toBeVisible();
+  expect(within(popover).getByRole("button", { name: "协作成员 成员5 已终止" })).toBeVisible();
 });
 
 it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员打开资料菜单不提前关闭浮层", () => {
@@ -186,7 +186,7 @@ it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员
   fireEvent.click(trigger);
   const popover = screen.getByRole("dialog", { name: "参与成员" });
 
-  fireEvent.click(within(popover).getByRole("button", { name: "协作成员 成员2 · 待执行" }));
+  fireEvent.click(within(popover).getByRole("button", { name: "协作成员 成员2 待执行" }));
   const memberMenu = screen.getByRole("menu", { name: "成员2" });
   expect(memberMenu).toBeVisible();
   expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();

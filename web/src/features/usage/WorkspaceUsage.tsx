@@ -102,12 +102,12 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
       <button type="submit" className="primary">查询</button>
     </form>
     {invalid ? <p role="alert">开始日期不能晚于结束日期。报告仍为{dateLabel(period)}。</p> :
-      changed && <p role="status">尚未应用 · 当前报告 {dateLabel(period)}</p>}
+      changed && <p role="status">尚未应用 当前报告 {dateLabel(period)}</p>}
   </div>;
 }
 
 function labelFor(dimension: UsageDimension, row: RankedShare) {
-  return dimension === "session" ? `${row.member_name || "会话"} · ${row.id.slice(0, 8)}` :
+  return dimension === "session" ? `${row.member_name || "会话"} ${row.id.slice(0, 8)}` :
     row.name || (dimension === "model" ? "未报告模型" : row.id);
 }
 
@@ -119,8 +119,8 @@ function rankingLabel(key: UsageDimension, row: RankedShare) {
 function filterLabel(key: UsageDimension, row: RankedShare) {
   const project = key === "project" ? undefined : row.project_name || row.project_id;
   const channel = key === "channel" ? undefined : row.channel_name;
-  const name = [rankingLabel(key, row), key !== "session" && row.shortID].filter(Boolean).join(" · ");
-  return labels[key] + " · " + [project, channel, name].filter(Boolean).join(" / ");
+  const name = [rankingLabel(key, row), key !== "session" && row.shortID].filter(Boolean).join(" ");
+  return labels[key] + " " + [project, channel, name].filter(Boolean).join(" / ");
 }
 
 function identifiers(dimension: UsageDimension, entries: UsageShare[]) {
@@ -171,7 +171,7 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
       <ol key={dimension}>{entries.map((item, index) => {
         const row = { ...item, shortID: shortIDs.get(item.id) };
         const name = rankingLabel(dimension, row);
-        const source = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" · ");
+        const source = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" ");
         const tokens = totalTokens(row);
         const label = [multiple && `第 ${index + 1} 名`, name, source, count(tokens) + " Token"].filter(Boolean).join("，");
         return <li key={row.id}>
@@ -243,7 +243,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     return value.name ? value : current?.rankings[key]?.find(row => row.id === value.id) ?? value;
   }
   const filters = active.map(key => filterLabel(key, selected(key)));
-  const applied = [dateLabel(period), ...filters].join(" · ");
+  const applied = [dateLabel(period), ...filters].join(" ");
   const member = selection.member && selected("member");
   const source = member && [member.project_name || member.project_id, member.channel_name].filter(Boolean).join(" / ");
   const pinned = member ? labelFor("member", member) : filters[0] || "全部对象";
@@ -295,7 +295,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const feedback = loading ? <p role="status" className="muted">
     {data ? "正在刷新用量…" : changingPage ? "正在读取用量明细…" : "正在读取用量…"}
   </p> : error && <div className="usage-error" role="alert">
-    <span>{dateLabel(period)} · {data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
+    <span>{dateLabel(period)} {data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
     <button type="button" onClick={retry}>重试</button>
   </div>;
   return <div className="usage">

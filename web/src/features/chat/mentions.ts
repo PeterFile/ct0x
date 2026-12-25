@@ -9,15 +9,15 @@ export function recipientNames(members: Member[]): RecipientNames {
     if (!name) continue;
     counts.set(name, (counts.get(name) ?? 0) + 1);
     if (role) {
-      const label = name + " · " + role;
+      const label = name + " " + role;
       counts.set(label, (counts.get(label) ?? 0) + 1);
     }
   }
   return new Map(members.map(member => {
     const name = member.name || "成员";
     const shared = !member.name || counts.get(name) !== 1;
-    const role = member.role ? name + " · " + member.role : name;
-    const label = shared && (!member.role || counts.get(role) !== 1) ? role + " · " + member.id : role;
+    const role = member.role ? name + " " + member.role : name;
+    const label = shared && (!member.role || counts.get(role) !== 1) ? role + " " + member.id : role;
     return [member.id, { shared, label, recipient: shared ? label : name, active: member.status === "active", name }];
   }));
 }
@@ -61,7 +61,7 @@ export function highlightMentions(ids: readonly string[], names: RecipientNames)
     tree.children.unshift({ type: "element", tagName: "div", properties: { className: ["message-mentions"], ariaLabel: "收件人" },
       children: [...remaining].map(id => {
         const name = names.get(id);
-        const label = name ? name.recipient + (name.active ? "" : "（已退出）") : "成员 · " + id;
+        const label = name ? name.recipient + (name.active ? "" : "（已退出）") : "成员 " + id;
         return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: "@" + label }] };
       }) });
   };

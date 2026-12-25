@@ -39,9 +39,9 @@ export function AccountField({ provider, owner, changed }: { provider?: DriverSp
   return <div className="member-account">
     <label>执行账号
       <select name={changed || choice !== undefined ? "account" : undefined} value={selected} onChange={event => setChoice(event.target.value)}>
-        <option value="">跟随默认账号 · {primary?.label ?? "本机配置"}</option>
+        <option value="">跟随默认账号 {primary?.label ?? "本机配置"}</option>
         {choices.map(item => <option key={item.id} value={item.id} disabled={item.paused || !item.auth_present}>
-          固定使用 · {item.label}{item.paused ? "（已暂停）" : item.auth_present ? "" : "（未登录）"}
+          固定使用 {item.label}{item.paused ? "（已暂停）" : item.auth_present ? "" : "（未登录）"}
         </option>)}
       </select>
     </label>

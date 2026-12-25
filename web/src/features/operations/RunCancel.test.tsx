@@ -30,7 +30,7 @@ async function open(changes: object, result?: Promise<unknown>) {
 }
 
 it.each([
-  [{}, "round", "运行", "cancel_requested", "取消请求已提交，等待执行终态回执。"],
+  [{}, "round", "运行", "cancel_requested", "取消请求已发出，等待执行终态回执。"],
   [{ ...task, state: "starting" }, "step", "任务执行", "aborted", "本轮执行已终止。"],
 ] as const)("确认前说明本次范围，进行中的请求不能重复，旧详情不覆盖回执 %s", async (changes, id, scope, state, expected) => {
   let finish!: () => void;
@@ -38,7 +38,7 @@ it.each([
   const { panel, calls } = await open(changes, pending);
   const toggle = panel.getByText("取消运行");
   fireEvent.click(toggle);
-  expect(panel.getByText(id, { selector: ".run-cancel code" }).parentElement).toHaveTextContent("小林 · " + scope + " " + id);
+  expect(panel.getByText(id, { selector: ".run-cancel code" }).parentElement).toHaveTextContent("小林 " + scope + " " + id);
   expect(panel.getByText(/实际结果以终态回执为准/)).toBeVisible();
   fireEvent.click(toggle);
   expect(calls).toHaveLength(0);

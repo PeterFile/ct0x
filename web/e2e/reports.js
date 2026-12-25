@@ -55,7 +55,7 @@ async page => {
   }
   await page.screenshot({ path: "report-source.png" });
   await report.getByText("查看报告标识").click();
-  const submitReport = handback.getByRole("button", { name: /^回交给当前协调员 · / });
+  const submitReport = handback.getByRole("button", { name: /^回交给当前协调员 / });
   await submitReport.waitFor();
   if (await handback.getByLabel("回交说明").count()) throw Error("未选择回交时不应展开说明");
   await submitReport.click();

@@ -48,7 +48,7 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     <div className="avatar-preview">
       <span role="img" data-tint={tint.id} aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={preview} size={64} /></span>
       <div aria-live="polite"><strong>{tint.name}{shape.name}</strong>
-        <p>{shape.id === "pumpkin" && "固定橙色 · "}头像仅存此浏览器</p>
+        <p>{shape.id === "pumpkin" && "固定橙色，"}头像仅存此浏览器</p>
       </div>
     </div>
     <AvatarOptions draft={draft} onChange={setDraft} />

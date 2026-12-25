@@ -9,7 +9,7 @@ async page => {
   if (await question.count()) throw new Error("子区提问出现在主频道");
   await entry.click();
   await page.getByRole("region", { name: "当前子区" }).getByText("请修改文件并发布结果", { exact: true }).waitFor();
-  await question.getByText("工作已恢复 · 是", { exact: true }).click();
+  await question.getByText("工作已恢复 是", { exact: true }).click();
   await question.getByText("继续处理吗？", { exact: true }).waitFor();
   const summary = question.getByRole("button", { name: /1 个文件有变更/ });
   await summary.waitFor();

@@ -36,13 +36,13 @@ export function ModelSelector(props: Props) {
         <label>选择成员<select value={memberId} onChange={e => { setMember(e.target.value); setProvider(""); }}>
           <option value="">{routing.data?.items.length ? "请选择成员" : "没有可设置的成员"}</option>
           {routing.data?.items.map(m => <option key={m.member_id} value={m.member_id}>
-            {[m.name, m.project, m.channel, m.member_id.slice(0, 8)].join(" · ")}
-            {report.selections?.some(p => p.member_id === m.member_id) ? " · 已设置" : ""}
+            {[m.name, m.project, m.channel, m.member_id.slice(0, 8)].join(" ")}
+            {report.selections?.some(p => p.member_id === m.member_id) ? " 已设置" : ""}
           </option>)}
         </select></label>
         {member && <label>执行服务商<select value={provider} onChange={e => setProvider(e.target.value)}>
-          <option value={member.provider_id}>{member.provider_id} · 主用</option>
-          {[...new Set(backups.map(row => row.provider_id))].map(id => <option value={id} key={id}>{id} · 备用</option>)}
+          <option value={member.provider_id}>{member.provider_id} 主用</option>
+          {[...new Set(backups.map(row => row.provider_id))].map(id => <option value={id} key={id}>{id} 备用</option>)}
         </select></label>}
       </fieldset>
     </Data>
@@ -80,9 +80,9 @@ function Choices({ member, provider, source, configured, report, context, onClos
   return <Form onSubmit={save}>
     <fieldset disabled={write.busy} className="budget-editor">
       <label className="budget-wide">选模策略<select value={strategy} onChange={e => setStrategy(e.target.value as typeof strategy)}>
-        <option value="fixed">固定模型 · {configured || "默认模型"}</option>
-        <option value="quality">质量优先 · 按候选顺序</option>
-        <option value="cost">预算优先 · 按预计费用</option>
+        <option value="fixed">固定模型 {configured || "默认模型"}</option>
+        <option value="quality">质量优先 按候选顺序</option>
+        <option value="cost">预算优先 按预计费用</option>
       </select></label>
       {strategy !== "fixed" && <>
         <p className="budget-wide muted">仅选择符合推理等级和剩余预算的模型。{strategy === "quality" ? "按你设置的顺序尝试。" : "费用相同时优先使用排在前面的模型。"}没有合适的模型时暂停执行。</p>

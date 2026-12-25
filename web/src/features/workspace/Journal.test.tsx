@@ -217,7 +217,7 @@ it("最后一次写入明确被拒绝后保留拒绝原因，不把空列表当�
   const recovered = vi.fn();
   render(<Journal onRetry={recovered} />);
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("消息 · 提交 频道已归档");
+  expect(await screen.findByRole("alert")).toHaveTextContent("消息 发起请求 频道已归档");
   expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
   expect(screen.queryByRole("status")).toBeNull();
   expect(recovered).not.toHaveBeenCalled();

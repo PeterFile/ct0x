@@ -364,8 +364,8 @@ it("重名成员在委派与缺人卡片中可区分展示，仅含头部冗余�
     ],
   });
   const view = render(<TaskTimeline context={{ members, request: vi.fn(), revision: 1 }} task={task} activity={activity} />);
-  expect(screen.getByRole("button", { name: "查看成员 林 · 审校" })).toHaveTextContent("林 · 审校");
-  expect(screen.getByRole("button", { name: "查看成员 林 · 校对" })).toHaveTextContent("林 · 校对");
+  expect(screen.getByRole("button", { name: "查看成员 林 审校" })).toHaveTextContent("林 审校");
+  expect(screen.getByRole("button", { name: "查看成员 林 校对" })).toHaveTextContent("林 校对");
   expect(screen.getByText("请核对")).toBeVisible();
   const missingCard = screen.getByText("未能启动").closest(".task-timeline-card") as HTMLElement;
   expect(missingCard).toHaveTextContent("成员不可见");
@@ -408,7 +408,7 @@ it("成功退出不覆盖已交付，其他参与者不可见时保留其流转�
   render(<TaskParticipants task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
   fireEvent.click(screen.getByRole("button", { name: "查看参与成员，共 2 人" }));
   const popover = within(screen.getByRole("dialog", { name: "参与成员" }));
-  expect(popover.getByRole("button", { name: "负责人 小林 · 已交付" })).toBeVisible();
-  expect(popover.getByText("协作成员 成员不可见 · 待执行")).toBeVisible();
+  expect(popover.getByRole("button", { name: "负责人 小林 已交付" })).toBeVisible();
+  expect(popover.getByText("协作成员 成员不可见 待执行")).toBeVisible();
   expect(popover.getAllByRole("button", { name: /^(负责人|协作成员)/ })).toHaveLength(1);
 });

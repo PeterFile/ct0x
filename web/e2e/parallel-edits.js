@@ -14,7 +14,7 @@ async page => {
     await area.getByText(title, { exact: true }).waitFor();
     await current.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
     await current.filter({ hasText: /进行中$/ }).waitFor();
-    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " · 进行中") throw Error("子区负责人或状态不符");
+    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " 进行中") throw Error("子区负责人或状态不符");
     await button(area, "返回主频道").click();
   };
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -31,7 +31,7 @@ async page => {
   await button(page, "频道侧栏").click();
   const dialog = page.getByRole("dialog", { name: "审阅工作树变更" });
   const preview = async (title, text) => {
-    await button(page, title + " · 已完成").click();
+    await button(page, title + " 已完成").click();
     await page.getByRole("button", { name: "任务管理" }).click();
     await page.getByText("执行记录与工作树", { exact: true }).click();
     await button(page, "查看本轮变更").click();

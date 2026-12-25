@@ -78,11 +78,11 @@ it("从频道内可见原话选择经验来源，并跨页保留已选消息", a
   confirmation.focus();
   await within(confirmation).findByRole("option", { name: /同意保留旧版导出器/ });
   for (const message of [wrongAnswer, wrongReply, wrongText, wrongScope]) {
-    expect(within(confirmation).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
+    expect(within(confirmation).queryByRole("option", { name: `你 ${message.content}` })).toBeNull();
   }
   for (const message of [wrongProject, wrongChannel]) {
-    expect.soft(within(original).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
-    expect.soft(within(confirmation).queryByRole("option", { name: `你 · ${message.content}` })).toBeNull();
+    expect.soft(within(original).queryByRole("option", { name: `你 ${message.content}` })).toBeNull();
+    expect.soft(within(confirmation).queryByRole("option", { name: `你 ${message.content}` })).toBeNull();
   }
   expect(confirmation).toHaveFocus();
   fireEvent.change(confirmation, { target: { value: approval.id } });
@@ -143,7 +143,7 @@ it("只缩短已选消息的节选，保留原文中的换行与空格", async (
   expect(choice.textContent!.length).toBeGreaterThan(110);
   fireEvent.change(original, { target: { value: source.id } });
   expect(choice.textContent!.length).toBeLessThan(40);
-  fireEvent.click(screen.getByText("主频道 · 核对原文"));
+  fireEvent.click(screen.getByText("主频道 核对原文"));
   expect(document.querySelector(".experience-source-text")?.textContent).toBe(text);
   expect(original).toHaveValue(source.id);
 });
@@ -335,7 +335,7 @@ it("只允许向来源频道的成员分享经验", async () => {
   await screen.findByRole("option", { name: "接手成员" });
   fireEvent.change(screen.getByLabelText("接收成员"), { target: { value: "worker" } });
   fireEvent.click(screen.getByRole("button", { name: "发送此经验" }));
-  expect(await screen.findByText("所选经验已排队投递。")).toHaveTextContent("「导出问题」 · #验收 → 接手成员");
+  expect(await screen.findByText("所选经验已排队投递。")).toHaveTextContent("「导出问题」 #验收 → 接手成员");
   expect(request).toHaveBeenCalledWith(share, { method: "POST", body: { channel_id: "channel", recipient_member_id: "worker" } });
   expect(remember).toHaveBeenCalledExactlyOnceWith({ id: "experience", keyword: "", before: undefined,
     message, problem: item.problem, recipient: member.name });
@@ -354,7 +354,7 @@ it("失效的分享对象不能转交给同名成员，停用和归档的边界�
   expect(screen.getByText(/这条经验已停用/)).toBeVisible();
   const select = screen.getByLabelText("接收成员");
   const send = screen.getByRole("button", { name: "发送此经验" });
-  expect(within(select).getByRole("option", { name: /接手成员 · worker/ })).toBeVisible();
+  expect(within(select).getByRole("option", { name: /接手成员 worker/ })).toBeVisible();
   fireEvent.change(select, { target: { value: member.id } });
   for (const change of [{ task_id: "task" }, { status: "left" as const }, { channel_id: "another" }, { project_id: "different" }]) {
     rerender(panel([{ ...member, ...change }, other]));

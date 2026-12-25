@@ -48,13 +48,13 @@ async page => {
     await button(question, "在此作答").click();
     const answer = detail.getByRole("textbox", { name: "答复", exact: true });
     await answer.waitFor();
-    if (await button(other, "提交答复").count() !== 1) throw Error("同一问题重复提交");
+    if (await button(other, "确认答复").count() !== 1) throw Error("同一问题重复提交");
     if (await other.getByText("执行状态：正在启动。").count() ||
       !(await answer.evaluate(node => node.getBoundingClientRect().top < node.closest(".task-body").getBoundingClientRect().bottom))) {
       throw Error("重试后的问题被旧状态或执行记录挡住");
     }
     await answer.fill("保留订单号");
-    await button(detail, "提交答复").click();
+    await button(detail, "确认答复").click();
     await check("小林", "进行中", "answered");
     await events.getByText("保留订单号", { exact: true }).waitFor();
     const composer = other.getByRole("group", { name: "子区讨论" });
@@ -67,9 +67,9 @@ async page => {
     await check("小林", "等待你", "handover");
     const confirm = detail.getByRole("radio", { name: /确认接手.*小王/ });
     await confirm.waitFor();
-    if (await confirm.isChecked() || await button(other, "提交答复").count() !== 1) throw Error("未确认便转交或出现重复交接入口");
+    if (await confirm.isChecked() || await button(other, "确认答复").count() !== 1) throw Error("未确认便转交或出现重复交接入口");
     await confirm.check();
-    await button(detail, "提交答复").click();
+    await button(detail, "确认答复").click();
     await check("小王", "已完成", "done");
     await events.locator(".owner-transfer").filter({ hasText: /小林.*小王/ }).waitFor();
     await text.fill("继续修改导出列顺序，补上日期列");

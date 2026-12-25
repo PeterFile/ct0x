@@ -39,7 +39,7 @@ function WorkTime({ at }: { at: string }) {
   const date = new Date(at);
   if (!(date.getUTCFullYear() > 1)) return <small>时间未知</small>;
   const year = date.getFullYear();
-  const stamp = formatDateTime(at) + " · " + at;
+  const stamp = formatDateTime(at) + " " + at;
   return <button type="button" className="work-time" aria-label={"记录于 " + stamp} data-tip={stamp} data-tip-on-click>
     <time dateTime={at}>{year !== new Date().getFullYear() && year + "/"}{formatShortDateTime(at)}</time>
   </button>;
@@ -75,15 +75,15 @@ function WorkRows({ rows, member, context, close }: {
       <strong>{title}</strong>
       {items.map(item => {
         const subject = item.title || "频道消息";
-        const status = kinds[item.kind] + " · " + workStatus(item, member.id, activity);
+        const status = kinds[item.kind] + " " + workStatus(item, member.id, activity);
         return <div key={item.kind + item.id} className="work-row">
           <div className="work-entry">
-            <button type="button" className="work-open" aria-label={subject + " · " + status}
+            <button type="button" className="work-open" aria-label={subject + " " + status}
               onClick={() => open(item, "timeline")}>{subject}</button>
             <small aria-hidden="true">{status}</small>
             <WorkTime at={item.created_at} />
           </div>
-          {item.kind === "turn" && <button type="button" aria-label={"用量 · " + subject}
+          {item.kind === "turn" && <button type="button" aria-label={"用量 " + subject}
             onClick={() => open(item, "usage")}>用量</button>}
         </div>;
       })}
@@ -96,7 +96,7 @@ function questionTitle(context: WorkContext, questions: readonly Decision[], que
   const same = questions.filter(item => questionSummary(item.question) === title);
   const source = context.questionSource?.(question) || question.channel_name || "频道";
   const repeat = same.some(item => item !== question && context.questionSource?.(item) === context.questionSource?.(question));
-  return <span>{title}{same.length > 1 && <small>{source}{repeat && " · " + (same.indexOf(question) + 1)}</small>}</span>;
+  return <span>{title}{same.length > 1 && <small>{source}{repeat && " " + (same.indexOf(question) + 1)}</small>}</span>;
 }
 
 function ProfileAvatarButton({ id, name, children }: { id: string; name: string; children: ReactNode }) {
@@ -162,7 +162,7 @@ function ProfileSkills({ skills }: { skills: string[] }) {
   const [expanded, setExpanded] = useState(false);
   return <div className="profile-skills">
     <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-      技能 · {skills.length}<Icon name="down" size={13} />
+      技能 {skills.length}<Icon name="down" size={13} />
     </button>
     {expanded && <ul aria-label="技能">{skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
   </div>;
@@ -264,7 +264,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       </div>
       <div className="profile-avatar-wrap">
         {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}
-          name={identity.suffix ? name + " · " + identity.suffix : name}>{avatar}</ProfileAvatarButton> : avatar}
+          name={identity.suffix ? name + " " + identity.suffix : name}>{avatar}</ProfileAvatarButton> : avatar}
       </div>
       <div className="profile-heading" role="presentation">
         <div className="profile-name-row" role="presentation">
@@ -301,7 +301,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       </button>}
     </div>}
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
-      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " · " + identity.suffix : ""}的更多操作`}
+      data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " " + identity.suffix : ""}的更多操作`}
       onKeyDown={event => handleMenuKey(event, key => {
         if (key === "Escape") closeMore(true);
         else {
@@ -323,8 +323,8 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
 
 export function MemberWorkTitle({ member }: { member: Member }) {
   const { suffix } = useIdentity(member.id);
-  const name = (member.name || "成员") + (suffix ? " · " + suffix : "");
-  const label = suffix ? " · 工作记录" : "的工作记录";
+  const name = (member.name || "成员") + (suffix ? " " + suffix : "");
+  const label = suffix ? " 工作记录" : "的工作记录";
   const text = useRef<HTMLSpanElement>(null);
   const [clipped, setClipped] = useState(false);
   useLayoutEffect(() => {
@@ -404,7 +404,7 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
     <div className="member-work-summary">
       <Avatar id={member.id} size={32} mood={member.status === "left" ? undefined : action.mood} />
       <div className="member-work-summary-meta">
-        <span className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>当前 · {statusText}</span>
+        <span className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>当前 {statusText}</span>
         {member.role && member.role !== identity.suffix && <WorkRole role={member.role} />}
         {context && <button type="button" className="button-link member-work-runs" onClick={() => context.onRuns(member)}>
           <Icon name="runs" size={14} />按此成员查看运行日志

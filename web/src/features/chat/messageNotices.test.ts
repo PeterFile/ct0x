@@ -14,7 +14,7 @@ it.each([
 ])("运行限制只展示触发原因与已知次数 %s", (reason, label) => {
   const content = reason + "，已停止安排新的活动。已有 11 次运行结束，已安排 0 次定向唤醒。可查看已有结果，再决定是否继续。";
   const item = { ...platform, content, reply_to_message_id: "origin" };
-  expect(messageNotice(item)).toEqual({ text: reason.replace("运行时长", "运行时间") + "，已停止安排新活动。", limit: label, counts: "已结束 11 次运行 · 已安排 0 次定向唤醒" });
+  expect(messageNotice(item)).toEqual({ text: reason.replace("运行时长", "运行时间") + "，已停止安排新活动。", limit: label, counts: "已结束 11 次运行 已安排 0 次定向唤醒" });
   expect(messageNotice({ ...item, content: content + "另有说明" })).toBeUndefined();
   expect(messageNotice({ ...item, reply_to_message_id: undefined })).toBeUndefined();
   expect(messageNotice({ ...item, source_kind: "local_user_chat" })).toBeUndefined();
@@ -42,8 +42,8 @@ it("任务入口缺资料保留当时的题名，未确认交付只对确定的�
 
 it("有依据的简报保留结果和截短标记，阶段性结果不成为整体验收结论", () => {
   const item = { ...report, content: "负责人已完成本轮执行（核实样本）：…周末 18 份（完整报告见子区）" };
-  expect(messageNotice(item, task)).toEqual({ text: "核实样本 · 本轮已完成。…周末 18 份", area: "查看子区全文" });
-  expect(messageNotice({ ...report, content: "负责人已完成本轮执行（核实样本）。[附件](doc)" }, task)?.text).toBe("核实样本 · 本轮已完成。[附件](doc)");
+  expect(messageNotice(item, task)).toEqual({ text: "核实样本 本轮已完成。…周末 18 份", area: "查看子区全文" });
+  expect(messageNotice({ ...report, content: "负责人已完成本轮执行（核实样本）。[附件](doc)" }, task)?.text).toBe("核实样本 本轮已完成。[附件](doc)");
   expect(messageNotice({ ...report, content: "负责人已完成本轮执行，未提供结果摘要。" }, task)?.text).toBe("本轮已完成，未提供结果摘要。");
   expect(messageNotice({ ...report, content: "部分完成，请在子区查看交付情况。" }, { ...task, status: "partial" })?.text).toBe("部分完成");
   expect(messageNotice({ ...report, content: "受阻，请在子区查看交付情况。" }, { ...task, status: "blocked" })?.text).toBe("受阻");
@@ -60,9 +60,9 @@ it("只认服务端按字节截出的完整标题，句号、括号和截断标�
   const end = "（完整报告见子区）";
   const notice = (name: string, text: string) =>
     messageNotice({ ...report, content: `负责人已完成本轮执行（${name}）${text}` }, { ...task, title });
-  expect(notice(excerpt, "。正文")).toEqual({ text: excerpt + " · 本轮已完成。正文" });
-  expect(notice(excerpt, "。末句。" + end)).toEqual({ text: excerpt + " · 本轮已完成。末句。", area: "查看子区全文" });
-  expect(notice(excerpt, "。" + end)).toEqual({ text: excerpt + " · 本轮已完成。", area: "查看子区全文" });
+  expect(notice(excerpt, "。正文")).toEqual({ text: excerpt + " 本轮已完成。正文" });
+  expect(notice(excerpt, "。末句。" + end)).toEqual({ text: excerpt + " 本轮已完成。末句。", area: "查看子区全文" });
+  expect(notice(excerpt, "。" + end)).toEqual({ text: excerpt + " 本轮已完成。", area: "查看子区全文" });
   expect(notice("核…", "。正文")).toBeUndefined();
   expect(notice(excerpt, "：…正文")).toBeUndefined();
   expect(notice(excerpt, "。正文\n其他原话")).toBeUndefined();

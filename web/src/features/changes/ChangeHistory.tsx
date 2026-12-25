@@ -43,11 +43,11 @@ function History({ context }: Props) {
           <header className="ops-author">
             <Avatar id={member_id} size={24} />
             <MemberName id={member_id} distinguish={!!name && !suffix}>
-              {name ? member_name : member_id}{suffix ? " · " + suffix : ""}
+              {name ? member_name : member_id}{suffix ? " " + suffix : ""}
             </MemberName>
             <time dateTime={run.created_at}>{formatDateTime(run.created_at)}</time>
           </header>
-          <p className="change-history-channel">#{run.channel_name || run.channel_id} · {run.task_title || run.task_id || "主频道"}</p>
+          <p className="change-history-channel">#{run.channel_name || run.channel_id} {run.task_title || run.task_id || "主频道"}</p>
           <ChangeSummary run={run} onLocate={locate} placement="project" />
           <ChangeLinks run={run} onLocate={locate} />
         </article>;

@@ -23,18 +23,18 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
         value={selected?.message.id ?? ""} onChange={event => onPick(options.find(item => item.message.id === event.currentTarget.value))}>
         <option value="">{required ? "请选择" : "不添加"}</option>
         {options.map(({ message, location: origin, author }) => {
-          const prefix = (message.subarea_id || "") !== location ? origin + " · " : "";
+          const prefix = (message.subarea_id || "") !== location ? origin + " " : "";
           const text = Array.from(message.content.trim().replace(/\s+/g, " ") || "无文字内容");
           const limit = selected?.message.id === message.id ? 24 : 120;
           return <option key={message.id} value={message.id}>
-            {prefix}{author} · {text.slice(0, limit).join("")}{text.length > limit && "…"}
+            {prefix}{author} {text.slice(0, limit).join("")}{text.length > limit && "…"}
           </option>;
         })}
       </select>
     </label>
     {selected && <details key={selected.message.id}>
-      <summary>{selected.location} · 核对原文</summary>
-      <p>{selected.author} · <time dateTime={selected.message.created_at}>{formatDateTime(selected.message.created_at)}</time></p>
+      <summary>{selected.location} 核对原文</summary>
+      <p>{selected.author} <time dateTime={selected.message.created_at}>{formatDateTime(selected.message.created_at)}</time></p>
       <p className="experience-source-text">{selected.message.content || "无文字内容"}</p>
     </details>}
     {error && <p role="alert">{error}</p>}
@@ -62,10 +62,10 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
   const locations = new Map([["", "主频道"]]);
   for (const task of tasks.data ?? []) {
     if (task.project_id === scope.project_id && task.channel_id === scope.channel_id) {
-      locations.set(task.id, `${task.title} · ${task.id.slice(0, 8)}`);
+      locations.set(task.id, `${task.title} ${task.id.slice(0, 8)}`);
     }
   }
-  if (subarea && !locations.has(subarea)) locations.set(subarea, "子区 · " + subarea.slice(0, 8));
+  if (subarea && !locations.has(subarea)) locations.set(subarea, "子区 " + subarea.slice(0, 8));
   const history = usePage<Message>(context, query(channel + "/history", { subarea_id: subarea }), undefined, true,
     "下一页消息", "回到消息首页");
   const messages = (history.data?.items ?? []).filter(message => message.project_id === scope.project_id &&

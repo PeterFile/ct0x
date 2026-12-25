@@ -19,7 +19,7 @@ function selectable(candidate: ProviderInstallations["candidates"][number]) {
 function candidateLabel(candidate: ProviderInstallations["candidates"][number]) {
   const version = candidate.version?.trim() ? candidate.version : "版本未知";
   const state = candidate.install === "incompatible" ? "（不兼容）" : candidate.install === "missing" ? "（未找到）" : "";
-  return version + " · " + candidate.path + state;
+  return version + " " + candidate.path + state;
 }
 
 export function ProviderSelector({ group, name, write, drafts, unchecked }: {
@@ -107,7 +107,7 @@ export function ProviderSelector({ group, name, write, drafts, unchecked }: {
       </label>
       <Submit label="保存选择" busy={write.busy || !available} />
       {requested?.path && ((picked && clipped) || (changed && missing)) &&
-        <p className="provider-path-review"><code>{requested.version && requested.version + " · "}{requested.path}</code></p>}
+        <p className="provider-path-review"><code>{requested.version && requested.version + " "}{requested.path}</code></p>}
       {checking ? <p role="status" className="provider-effect">
         {choice?.path ? "版本选择已保存，下次执行生效。" : "已恢复默认查找方式，下次执行生效。"}检测尚未完成。
       </p> : notice || <p className="provider-effect">{changed && !draft.path ? "保存后清除指定路径。" : ""}更换 Agent 版本后，下次执行生效。</p>}

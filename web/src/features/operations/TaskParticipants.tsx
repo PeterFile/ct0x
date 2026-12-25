@@ -217,7 +217,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
         </div>
         <ul className="participant-popover-list">
           {entries.map(entry => {
-            const detail = entry.status === entry.role ? "" : " · " + entry.status;
+            const detail = entry.status === entry.role ? "" : " " + entry.status;
             if (!entry.member) {
               return <li key={entry.id} className="participant-popover-item participant-popover-item-missing">
                 <span className="participant-avatar participant-avatar-missing" aria-hidden="true">

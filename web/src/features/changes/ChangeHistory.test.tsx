@@ -28,7 +28,7 @@ it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失�
   render(<ProjectChanges context={context} />);
   const row = await screen.findByRole("article");
   expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects/p/changes?limit=10"]);
-  expect(row).toHaveTextContent("#文档 · 改进搜索");
+  expect(row).toHaveTextContent("#文档 改进搜索");
   expect(row).toHaveTextContent("文档成员");
   expect(row).toHaveTextContent("已合入 main");
   expect(row.querySelector("time")).toHaveAttribute("datetime", run.created_at);
@@ -38,7 +38,7 @@ it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失�
   expect(context.onMessageJump).toHaveBeenNthCalledWith(1, { project_id: "p", channel_id: "docs", message_id: "reply" });
   expect(context.onMessageJump).toHaveBeenNthCalledWith(2, { project_id: "p", channel_id: "docs", message_id: "ask" });
   fireEvent.click(screen.getByText("下一页"));
-  await screen.findByText("#开发 · 改进搜索");
+  await screen.findByText("#开发 改进搜索");
   expect(request.mock.calls[1][0]).toContain("before=p%2B%2F%3D");
   expect(screen.queryByRole("button", { name: "定位成员消息" })).toBeNull();
   expect(screen.queryByText("定位")).toBeNull();
@@ -73,8 +73,8 @@ it("主频道小活保留来源消息，原目录变化不标为成员写入", a
   }] });
   render(<ProjectChanges context={panel(request)} />);
   const row = await screen.findByRole("article");
-  expect(row).toHaveTextContent("#开发 · 主频道");
-  expect(row).toHaveTextContent("原目录 · 运行期间观察到，归属不确定");
+  expect(row).toHaveTextContent("#开发 主频道");
+  expect(row).toHaveTextContent("原目录 运行期间观察到，归属不确定");
   expect(row).not.toHaveTextContent(/成员写入|已合入/);
   expect(within(row).getByRole("button", { name: "定位触发消息" })).toBeVisible();
 });
@@ -90,9 +90,9 @@ it("同页跨频道同名成员按身份区分，同尾号显示完整标识", a
   render(<ProjectChanges context={panel(load)} />);
   const rows = await screen.findAllByRole("article");
   expect(rows).toHaveLength(4);
-  expect(rows[0]).toHaveTextContent("编码成员 · dev-123456");
-  expect(rows[1]).toHaveTextContent("编码成员 · doc-123456");
-  expect(rows[2]).toHaveTextContent("编码成员 · 654321");
+  expect(rows[0]).toHaveTextContent("编码成员 dev-123456");
+  expect(rows[1]).toHaveTextContent("编码成员 doc-123456");
+  expect(rows[2]).toHaveTextContent("编码成员 654321");
   expect(rows[3]).toHaveTextContent("unknown");
   expect(rows[3]).toHaveTextContent("缺少原始时间");
   expect(within(rows[3]).queryByRole("button", { name: /定位/ })).toBeNull();

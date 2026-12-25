@@ -292,7 +292,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       onClose();
     }}>
     <header className="history-header">
-      <h2>{title || "搜索结果"}{queryLabel && <span tabIndex={0}> · {queryLabel}</span>}</h2>
+      <h2>{title || "搜索结果"}{queryLabel && <span tabIndex={0}> {queryLabel}</span>}</h2>
       {summary && <p role="status">{summary}</p>}
       {onClose && <button type="button" className="icon-button" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
         onClick={onClose}><Icon name="close" size={16} /></button>}

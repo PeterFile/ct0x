@@ -11,7 +11,7 @@ export type JournalContext = {
   inbox?: InboxChannel[];
 };
 
-const actions = { POST: "提交", PATCH: "修改", PUT: "保存", DELETE: "删除" };
+const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
   quotas: "额度", routing: "成员自动切换",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
@@ -64,7 +64,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
     task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
     session && `会话 ${session}`,
-  ].filter(Boolean).join(" · ") || (["skills", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
+  ].filter(Boolean).join(" ") || (["skills", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
   let action: string = actions[write.method];
   let summary = field("content") || field("name") || field("title") || field("reason");
@@ -76,7 +76,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   if (kind === "selection" && segments[0] === "providers") {
     const path = field("path");
     action = path ? "保存运行器选择" : "恢复默认查找方式";
-    summary = path ? [field("version"), path].filter(Boolean).join(" · ") : "清除指定路径，下次使用启动参数或自动查找。";
+    summary = path ? [field("version"), path].filter(Boolean).join(" ") : "清除指定路径，下次使用启动参数或自动查找。";
     warning = "重试会按原选择更改该 Agent 下次执行所用的运行器。";
     if (!segments[1] || typeof input.path !== "string") blocked = "运行器或路径信息缺失，请返回服务商核对。";
   } else if (kind === "configuration" && segments[0] === "providers") {
@@ -96,7 +96,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
   } else if (last === "project-experiences" && write.method === "POST") {
     action = "保存经验";
-    scope = [field("problem"), field("component"), field("applicable_version")].filter(Boolean).join(" · ");
+    scope = [field("problem"), field("component"), field("applicable_version")].filter(Boolean).join(" ");
     summary = [field("decision"), field("conditions")].filter(Boolean).join("\n");
     evidence = [
       "原始消息　" + (field("original_message_id") || "未知"),
@@ -121,7 +121,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "排队投递";
     const recipient = field("recipient_member_id");
     const name = memberName(recipient);
-    scope = "接收成员　" + (name === recipient ? recipient : name + " · " + recipient);
+    scope = "接收成员　" + (name === recipient ? recipient : name + " " + recipient);
     summary = "经验 ID　" + (decode(segments[3]) || "未知");
     warning = "按原频道和成员重试，系统会核对该成员能否查看来源。";
     if (!recipient) blocked = "缺少原接收成员，请回到项目经验核对。";
@@ -131,7 +131,7 @@ export function writeDetails(write: Write, context: JournalContext) {
       "核实原进程已退出后，重试可能建立替代会话。原记录和压缩覆盖位置将保留。";
     if (!session || !projectId || !channelId) blocked = "原会话范围不完整，请返回频道核对。";
   } else if (kind === "routing") {
-    summary = [input.auto_account ? "允许切换账号" : "不切换账号", input.auto_provider ? "允许切换服务商" : "不切换服务商"].join(" · ");
+    summary = [input.auto_account ? "允许切换账号" : "不切换账号", input.auto_provider ? "允许切换服务商" : "不切换服务商"].join(" ");
   } else if (kind === "quotas") {
     action = last === "refresh" ? "刷新" : last === "dismiss" ? "关闭提醒" : "保存监控设置";
   } else if (kind === "accounts") {
@@ -166,7 +166,7 @@ export function writeDetails(write: Write, context: JournalContext) {
       ids.length ? "原收件人　" + ids.map(memberName).join("、") : last === "reroute" ? "沿用上次安排" : "",
       Array.isArray(input.attachment_ids) && input.attachment_ids.length ? `${input.attachment_ids.length} 个附件` : "",
       Array.isArray(input.references) && input.references.length ? `${input.references.length} 项引用` : "",
-    ].filter(Boolean).join(" · ");
+    ].filter(Boolean).join(" ");
     evidence = [field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
   } else if (stopTask) {
@@ -200,7 +200,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (input.process && typeof input.process === "object") {
       const process = input.process as Record<string, unknown>;
       if (typeof process.pid === "number" && typeof process.started_at === "string") {
-        evidence = `进程 PID ${process.pid} · 启动于 ${process.started_at}`;
+        evidence = `进程 PID ${process.pid} 启动于 ${process.started_at}`;
       }
     }
     danger = true;
@@ -208,7 +208,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "委派工作";
     summary = field("question");
     scope = "原协作成员　" + memberName(field("delegate_member_id"));
-    warning = "按原请求核对登记结果。若尚未登记，将按当前有效分派提交。";
+    warning = "按原请求核对登记结果。若尚未登记，将按当前有效分派登记。";
     if (!field("delegate_member_id") || !summary.trim()) blocked = "原协作成员或问题缺失，请返回任务核对。";
   } else if (last === "handbacks") {
     action = "回交协调员";

@@ -55,7 +55,7 @@ function MemberIdentity({ member, template, avatar, onChange, busy, invalid }: {
         {invalid && <span id={description + "-name"} className="people-error" role="alert">请输入成员名称。</span>}
       </label>
       <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
-        label + (shape.id === "pumpkin" ? " · 固定橙色" : "") + " · 头像仅存此浏览器"}</small>
+        label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + "头像仅存此浏览器"}</small>
     </div>
     {open && <div className="avatar-editor">
       <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
@@ -228,7 +228,7 @@ export function MemberEditor({ initial, path, profiles, providers, catalog, onCl
   const groups = new Map<string, AgentProfile[]>();
   for (const item of options) {
     const vendor = item.model?.includes("/") ? item.model.split("/")[0] : "";
-    const key = [item.provider_id, vendor].filter(Boolean).join(" · ") || "其他";
+    const key = [item.provider_id, vendor].filter(Boolean).join(" ") || "其他";
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(item);
   }
@@ -481,10 +481,10 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     }} />}
     {[...active, ...former].map((member, index) => <Fragment key={member.id}>
       {(index === 0 || index === active.length) && <h3 ref={member.status === "left" ? formerHeading : undefined}>
-        {member.status === "active" ? `已加入 · ${active.length}` : `已退出 · ${former.length}`}
+        {member.status === "active" ? `已加入 ${active.length}` : `已退出 ${former.length}`}
       </h3>}
       <article className="member-row" data-status={member.status}
-        aria-label={member.status === "left" ? `${names.get(member.id)!.roster} · 已退出` : undefined}
+        aria-label={member.status === "left" ? `${names.get(member.id)!.roster} 已退出` : undefined}
         onContextMenuCapture={event => {
           if (member.status !== "active" || readOnly || busy || action) return;
           event.preventDefault();

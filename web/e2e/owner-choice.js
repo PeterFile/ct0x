@@ -23,11 +23,11 @@ async page => {
     const frame = card.locator(".owner-context");
     const text = await frame.innerText();
     if (!text.includes("请核实") || !text.includes("目标摘要") || text.includes("assign") ||
-        await card.getByText("选中成员并提交后将分派任务。", { exact: true }).count() !== 1) {
+        await card.getByText("选定成员并发送答复后，将分派任务。", { exact: true }).count() !== 1) {
       throw Error("拟办工作、原话或分派说明错误");
     }
     goals.push(text.includes("核对月报") ? "核对月报" : "核对周报");
-    const submit = button(card, "提交答复");
+    const submit = button(card, "确认答复");
     await card.getByRole("textbox").fill(note);
     if (await submit.isEnabled() || await card.locator("input:checked").count()) throw Error("未选择就允许分派");
     const choice = card.getByRole("radio", { name, exact: true });

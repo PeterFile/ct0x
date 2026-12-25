@@ -37,7 +37,7 @@ it("展开列表和定位不抢编辑，手动切换同版选择与补充，另�
   const list = within(screen.getByTestId("list"));
   const [chart, topic] = list.getAllByRole("article").map(el => within(el));
   expect(list.queryByRole("textbox")).toBeNull();
-  expect(chart.getByText("正文 · 未提交")).toBeVisible();
+  expect(chart.getByText("正文 未发送")).toBeVisible();
   fireEvent.click(chart.getByRole("button", { name: "定位原题" }));
   expect(locate).toHaveBeenCalledWith(item);
   expect(chat.getByRole("textbox")).toHaveValue("保留图注");
@@ -50,7 +50,7 @@ it("展开列表和定位不抢编辑，手动切换同版选择与补充，另�
   fireEvent.change(topic.getByRole("textbox"), { target: { value: "另一处" } });
   fireEvent.click(chat.getByRole("button", { name: "作答" }));
   expect(chat.getByRole("textbox")).toHaveValue("保留图注");
-  expect(screen.getAllByRole("button", { name: "提交答复" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: "确认答复" })).toHaveLength(1);
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -66,9 +66,9 @@ it("弹窗前景接续后关闭，原位置恢复，唯一回执同步到其他�
   view.rerender(panes(true));
   expect(chat.getByRole("textbox")).toHaveValue("图二");
   send.mockResolvedValueOnce({ ...item, status: "answered", answer_text: "图二" });
-  fireEvent.click(chat.getByRole("button", { name: "提交答复" }));
-  await chat.findByText("答复已保存 · 图二");
-  expect(within(screen.getByTestId("list")).getByText("答复已保存 · 图二")).toBeVisible();
+  fireEvent.click(chat.getByRole("button", { name: "确认答复" }));
+  await chat.findByText("答复已保存 图二");
+  expect(within(screen.getByTestId("list")).getByText("答复已保存 图二")).toBeVisible();
   expect(answer).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith("/api/v1/me/decisions/chart/answer", expect.objectContaining({ body: { version: 1, text: "图二" } }));
 });
@@ -77,7 +77,7 @@ it("不把另一版本回执当作本次已保存", async () => {
   render(panes(true));
   send.mockResolvedValueOnce({ ...item, status: "answered", version: 2 });
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "保留" } });
-  fireEvent.click(screen.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(screen.getByRole("button", { name: "确认答复" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("服务尚未确认作答");
   expect(screen.getByRole("textbox")).toHaveValue("保留");
   expect(answer).not.toHaveBeenCalled();

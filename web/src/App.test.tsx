@@ -263,7 +263,7 @@ it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草�
   render(<App />);
   const draft = await openChannel();
   fireEvent.change(draft, { target: { value: "保留草稿" } });
-  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Agent 设置" }));
   const dialog = within(screen.getByRole("dialog", { name: "编辑成员" }));
   expect(dialog.getByRole("button", { name: /选择 Agent 和模型/ })).toBeVisible();
@@ -290,11 +290,11 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
     source.send("activity", "", { ...scope, turn_id: "chat", member_id: author.id, sequence: 1, replace: true, state: "running", phase: "responding" });
     source.send("activity", "", { ...scope, turn_id: "job", member_id: author.id, sequence: 1, replace: true, state: "running", phase: "thinking" });
   });
-  const other = pane.getByRole("button", { name: "成员头像 林青 · 后端" });
+  const other = pane.getByRole("button", { name: "成员头像 林青 后端" });
   other.focus();
   expect(calls).toEqual([]);
   fireEvent.click(other);
-  const empty = within(screen.getByRole("menu", { name: "林青 · 后端" }));
+  const empty = within(screen.getByRole("menu", { name: "林青 后端" }));
   expect(empty.queryByText("历史记录")).toBeNull();
   expect(empty.queryByText("待答问题")).toBeNull();
   expect(calls).toEqual([]);
@@ -305,32 +305,32 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   fireEvent.keyDown(historyItem, { key: "Escape" });
   expect(screen.queryByRole("menu", { name: /林青.*的更多操作$/ })).toBeNull();
   expect(moreButton).toHaveFocus();
-  expect(screen.getByRole("menu", { name: "林青 · 后端" })).toBeVisible();
+  expect(screen.getByRole("menu", { name: "林青 后端" })).toBeVisible();
   fireEvent.keyDown(empty.getByRole("menuitem", { name: "设为「告警」的收件人" }), { key: "Escape" });
   expect(other).toHaveFocus();
 
   fireEvent.click(other);
   openMemberMore("成员工作记录");
-  expect(pane.getByRole("heading", { name: "林青 · 后端 · 工作记录" })).toBeVisible();
-  expect(pane.getAllByText("林青 · 后端")).toHaveLength(1);
+  expect(pane.getByRole("heading", { name: "林青 后端 工作记录" })).toBeVisible();
+  expect(pane.getAllByText("林青 后端")).toHaveLength(1);
   expect(await pane.findByText("暂无工作记录")).toBeVisible();
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
 
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
   fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
-  const rosterMember = pane.getByRole("button", { name: "查看成员 林青 · 前端" });
+  const rosterMember = pane.getByRole("button", { name: "查看成员 林青 前端" });
   expect(rosterMember).not.toHaveAttribute("title");
   fireEvent.click(rosterMember);
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
-  const menu = within(screen.getByRole("menu", { name: "林青 · 前端" }));
+  const menu = within(screen.getByRole("menu", { name: "林青 前端" }));
   expect(menu.queryByText("历史记录")).toBeNull();
   expect(menu.getAllByRole("menuitem", { name: "是否纳入周末样本？" })).toHaveLength(1);
   fireEvent.click(menu.getByRole("menuitem", { name: "是否纳入周末样本？" }));
   expect(await pane.findByRole("radio", { name: /只看工作日/ })).toBeVisible();
 
   const history = within(screen.getByRole("region", { name: "消息时间线" }));
-  expect(history.queryByRole("button", { name: "查看成员 林青 · 前端" })).toBeNull();
-  fireEvent.click(history.getByRole("button", { name: "成员头像 林青 · 前端" }));
+  expect(history.queryByRole("button", { name: "查看成员 林青 前端" })).toBeNull();
+  fireEvent.click(history.getByRole("button", { name: "成员头像 林青 前端" }));
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12"]);
   openMemberMore("成员工作记录");
   expect(await pane.findByRole("button", { name: /对照导出结果.*正在回复/ })).toBeVisible();
@@ -346,7 +346,7 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   const { calls } = memberWorkFixture();
   render(<App />);
   await openChannel();
-  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   openMemberMore("成员工作记录");
   const trigger = await screen.findByRole("button", { name: /修正列名.*追踪/ });
   await act(async () => { fireEvent.click(trigger); });
@@ -372,7 +372,7 @@ it("已观察到工具但没有时间记录时从成员历史定位日志，保�
   const { calls } = memberWorkFixture();
   render(<App />);
   await openChannel();
-  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   openMemberMore("成员工作记录");
   fireEvent.click(await screen.findByRole("button", { name: /对照导出结果.*追踪/ }));
   expect(await screen.findByRole("heading", { name: "运行时间线" })).toHaveFocus();
@@ -386,13 +386,13 @@ it("从成员历史翻页后打开选中轮次的真实用量，并保留日志�
   const { calls } = memberWorkFixture();
   render(<App />);
   await openChannel();
-  const sender = await screen.findByRole("button", { name: "成员头像 林青 · 前端" });
+  const sender = await screen.findByRole("button", { name: "成员头像 林青 前端" });
   fireEvent.click(sender);
   expect(calls).toEqual([]);
   openMemberMore("成员工作记录");
   const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
   fireEvent.click(await pane.findByRole("button", { name: "查看更早记录" }));
-  const usage = await pane.findByRole("button", { name: "用量 · 昨天的讨论" });
+  const usage = await pane.findByRole("button", { name: "用量 昨天的讨论" });
   expect(calls).toHaveLength(2);
   expect(sender.querySelector("[data-mood]")).toBeNull();
   expect(pane.getByRole("region", { name: "较早工作记录" })).toHaveFocus();
@@ -415,7 +415,7 @@ it("从资料卡更多菜单直接打开按该成员筛选的运行日志且不�
   const { calls } = memberWorkFixture();
   render(<App />);
   await openChannel();
-  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 · 前端" }));
+  fireEvent.click(await screen.findByRole("button", { name: "成员头像 林青 前端" }));
   openMemberMore("Agent 运行日志");
   expect(await screen.findByRole("heading", { name: "Agent 运行日志" })).toBeVisible();
   expect(screen.getByRole("combobox", { name: /按成员筛选/ })).toHaveValue(author.id);
@@ -470,7 +470,7 @@ describe("原生工作台", () => {
     options.dropNextWrite = true;
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     const pending = await screen.findByRole("region", { name: "待确认的原消息" });
-    expect(within(pending).getByRole("alert")).toHaveTextContent("原消息 · 发送结果未知");
+    expect(within(pending).getByRole("alert")).toHaveTextContent("原消息 发送结果未知");
     expect(screen.getByRole("button", { name: "重试原消息" })).toBeEnabled();
     fireEvent.change(input, { target: { value: "另一条后续草稿" } });
 
@@ -514,7 +514,7 @@ describe("原生工作台", () => {
     options.dropNextWrite = true;
     fireEvent.change(input, { target: { value: "重试同一条消息" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
-    const warning = "原消息 · 发送结果未知";
+    const warning = "原消息 发送结果未知";
     await screen.findByText(warning);
     expect(screen.getByRole("button", { name: "重试原消息" })).toBeEnabled();
     fireEvent.change(input, { target: { value: "这段暂不发送" } });
@@ -679,7 +679,7 @@ describe("原生工作台", () => {
       expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
       resize(390);
       expect(input).not.toBeVisible();
-      expect(screen.getByRole("button", { name: "任务" })).toHaveTextContent("#告警 · 任务");
+      expect(screen.getByRole("button", { name: "任务" })).toHaveTextContent("#告警 任务");
       fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
       expect(input).toBeVisible();
       expect(input).toHaveValue(content);
@@ -749,7 +749,7 @@ describe("原生工作台", () => {
     expect(input).toHaveValue("保留的回复");
     fireEvent.click(within(original).getByRole("button", { name: "回复" }));
     fireEvent.change(input, { target: { value: "保留的回复 @" } });
-    fireEvent.click(await screen.findByRole("button", { name: "林青 · 后端" }));
+    fireEvent.click(await screen.findByRole("button", { name: "林青 后端" }));
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     await waitFor(() => expect(writes[0]?.body).toEqual({ content: "保留的回复 @林青", reply_to_message_id: message.id, recipient_member_ids: ["m2"] }));
     fireEvent.click(await screen.findByRole("button", { name: message.content }));
@@ -764,13 +764,13 @@ describe("原生工作台", () => {
     const first = cards.find(card => card.closest('[aria-label="支付"]'))!;
     const second = cards.find(card => card.closest('[aria-label="结算"]'))!;
     fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
-    fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
+    fireEvent.click(within(first).getByRole("button", { name: "确认答复" }));
     await waitFor(() => expect(within(screen.getByRole("dialog", { name: "收件箱" })).getAllByRole("article")).toHaveLength(1));
     expect(writes[0]).toMatchObject({ path: `${base}/me/decisions/d1/answer`, body: { version: 4, option_index: 0 } });
     fireEvent.click(within(second).getByRole("button", { name: "到频道作答" }));
     const context = await screen.findByRole("complementary", { name: "频道详情" });
     fireEvent.change(within(context).getByRole("textbox", { name: "答复" }), { target: { value: "这次只看工作日" } });
-    fireEvent.click(within(context).getByRole("button", { name: "提交答复" }));
+    fireEvent.click(within(context).getByRole("button", { name: "确认答复" }));
     await waitFor(() => expect(within(context).queryByRole("button", { name: "待答问题" })).toBeNull());
     expect(within(context).queryByText("本频道暂无待决事项")).toBeNull();
     expect(writes[1]).toMatchObject({ path: `${base}/me/decisions/d2/answer`, body: { version: 4, text: "这次只看工作日" } });
@@ -803,7 +803,7 @@ describe("原生工作台", () => {
     fireEvent.click(settings());
     const selector = await screen.findByLabelText("默认接话人");
     await waitFor(() => expect(selector).toBeEnabled());
-    expect(within(selector).getByRole("option", { name: /林青 · 后端/ })).toHaveValue(duplicate.id);
+    expect(within(selector).getByRole("option", { name: /林青 后端/ })).toHaveValue(duplicate.id);
     expect(within(selector).getByRole("option", { name: "尚未指定" })).toBeDisabled();
     fireEvent.change(selector, { target: { value: duplicate.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -839,7 +839,7 @@ describe("原生工作台", () => {
     fireEvent.click(row.getByRole("button", { name: "重新安排" }));
     fireEvent.change(row.getByLabelText("重新安排给"), { target: { value: duplicate.id } });
     fireEvent.click(row.getByRole("button", { name: "确认安排" }));
-    await row.findByText("林青 · 后端 · 排队中");
+    await row.findByText("林青 后端 排队中");
     expect(screen.getAllByText(original.content)).toHaveLength(1);
     expect(writes[0]).toMatchObject({ path: `${c("p1")}/messages/${original.id}/reroute`, method: "POST", body: { recipient_member_ids: [duplicate.id] } });
   });
@@ -856,7 +856,7 @@ describe("原生工作台", () => {
     });
     fireEvent.change(input, { target: { value: "空导出也保留旧版表头" } });
     options.dropNextWrite = true;
-    fireEvent.click(await screen.findByRole("button", { name: "补充到林青 · 前端的当前回复" }));
+    fireEvent.click(await screen.findByRole("button", { name: "补充到林青 前端的当前回复" }));
     await screen.findByRole("button", { name: "重试原消息" });
     expect(screen.queryByRole("button", { name: /^补充到.*当前回复$/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试原消息" }));
@@ -939,16 +939,16 @@ describe("原生工作台", () => {
     const input = await openChannel();
     expect(screen.getByRole("button", { name: "频道侧栏" })).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-    fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 · 进行中" }));
+    fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 进行中" }));
     fireEvent.click(await screen.findByRole("button", { name: "更多任务操作" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "引用到“告警”草稿" }));
-    expect(screen.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "任务 修复旧版 CSV 导出列顺序" })).toBeVisible();
     fireEvent.change(input, { target: { value: "修到哪了" } });
     fireEvent.click(screen.getByRole("button", { name: "发送" }));
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     const sent = within((await timeline.findByText("修到哪了")).closest("article")!);
     expect(writes).toMatchObject([{ path: `${c("p1")}/messages`, method: "POST", body: { content: "修到哪了", references: [{ kind: "task", task_id: "t1" }] } }]);
-    fireEvent.click(sent.getByRole("button", { name: "任务 · 修复旧版 CSV 导出列顺序" }));
+    fireEvent.click(sent.getByRole("button", { name: "任务 修复旧版 CSV 导出列顺序" }));
     expect(await screen.findByRole("heading", { name: "修复旧版 CSV 导出列顺序" })).toBeVisible();
   });
 
@@ -996,7 +996,7 @@ describe("原生工作台", () => {
     const main = await openChannel();
     fireEvent.change(main, { target: { value: "频道草稿" } });
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
-    fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 ·/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 / }));
     const footer = within(await screen.findByRole("group", { name: "子区讨论" }));
     expect(footer.getByRole("form", { name: "发到 修复旧版 CSV 导出列顺序" })).toBeVisible();
     expect(main).toHaveAccessibleDescription("发到 #告警");
@@ -1055,8 +1055,8 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     const pane = within(screen.getByRole("complementary", { name: "频道详情" }));
-    const button = () => pane.getByRole("button", { name: "成员头像 林青 · 前端" });
-    const history = within(screen.getByRole("region", { name: "消息时间线" })).getByRole("button", { name: "成员头像 林青 · 前端" });
+    const button = () => pane.getByRole("button", { name: "成员头像 林青 前端" });
+    const history = within(screen.getByRole("region", { name: "消息时间线" })).getByRole("button", { name: "成员头像 林青 前端" });
     const portrait = history.innerHTML;
     const source = FakeSource.instances.at(-1)!;
     act(() => {
@@ -1066,7 +1066,7 @@ describe("原生工作台", () => {
       source.send("activity", "", { ...scope, turn_id: "parallel", sequence: 1, replace: true,
         member_id: author.id, state: "running", phase: "working", attempt_id: "parallel-task" });
     });
-    await waitFor(() => expect(button()).toHaveAccessibleDescription("等你回答 · 是否纳入周末样本？"));
+    await waitFor(() => expect(button()).toHaveAccessibleDescription("等你回答 是否纳入周末样本？"));
     expect(history.innerHTML).toBe(portrait);
     expect(history.querySelector("[data-mood]")).toBeNull();
     items[0].status = "answered";
@@ -1096,9 +1096,9 @@ describe("原生工作台", () => {
       source.send("activity", "", { ...frame, turn_id: "other", member_id: duplicate.id, tools: [{ ...tool, summary: "对照.md" }] });
     });
     expect(await pane.findByText("等你回答")).toBeVisible();
-    expect(pane.getByRole("button", { name: /林青 · 后端的实时步骤/ })).toHaveTextContent("对照.md");
+    expect(pane.getByRole("button", { name: /林青 后端的实时步骤/ })).toHaveTextContent("对照.md");
     const progress = within(screen.getByRole("region", { name: "回复进度" }));
-    const selected = /林青 · 前端 · 任务 work的实时步骤/;
+    const selected = /林青 前端 任务 work的实时步骤/;
     expect(progress.getByRole("button", { name: selected })).toHaveTextContent("方案.md");
     fireEvent.click(pane.getByRole("button", { name: selected }));
     const dialog = screen.getByRole("dialog", { name: selected });
@@ -1126,7 +1126,7 @@ describe("原生工作台", () => {
     const dialog = screen.getByRole("dialog", { name: "添加成员" });
     expect(within(dialog).queryByText("成员类型")).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭" }));
-    expect(await pane.findByRole("heading", { name: "已加入 · 2" })).toBeVisible();
+    expect(await pane.findByRole("heading", { name: "已加入 2" })).toBeVisible();
     expect(pane.queryByText("在线")).toBeNull();
     expect(pane.queryByText("正在执行")).toBeNull();
     const source = FakeSource.instances.at(-1)!;
@@ -1339,17 +1339,17 @@ describe("原生工作台", () => {
 
   it("正文、引用与回复预览共享可读的文件名、链接文本与代码", async () => {
     const { feed } = setup();
-    const content = "**十二月订单.csv** · [列名](https://example.test/columns) · `price * count`";
+    const content = "**十二月订单.csv** [列名](https://example.test/columns) `price * count`";
     feed[0] = { ...message, content };
     feed.push({ ...message, id: "answer", sequence: 2, content: "已核对", quote_excerpt: content, reply_to_message_id: message.id });
     render(<App />);
     await openChannel();
     const [source, reply] = await screen.findAllByRole("article");
-    const text = "十二月订单.csv · 列名 · price * count";
+    const text = "十二月订单.csv 列名 price * count";
     expect(source).toHaveTextContent(text);
     expect(within(reply).getByRole("button", { name: text })).toHaveTextContent(text);
     fireEvent.click(within(source).getByRole("button", { name: "回复" }));
-    expect(screen.getByRole("button", { name: "回复 林青 · 前端 · " + text })).toBeVisible();
+    expect(screen.getByRole("button", { name: "回复 林青 前端 " + text })).toBeVisible();
   });
 
   it("从本机目录新建项目，并逐页读取历史搜索结果", async () => {
@@ -1392,12 +1392,12 @@ it("待决作答后从已答回执回到频道中的同一条答复", async () =
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   const first = (await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article")).find(card => card.closest('[aria-label="支付"]'))!;
   fireEvent.click(within(first).getByRole("radio", { name: /只看工作日/ }));
-  fireEvent.click(within(first).getByRole("button", { name: "提交答复" }));
+  fireEvent.click(within(first).getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(within(screen.getByRole("dialog", { name: "收件箱" })).getAllByRole("article")).toHaveLength(1));
   const receipts = screen.queryByRole("tab", { name: "已答回执" });
   expect(receipts).not.toBeNull();
   fireEvent.click(receipts!);
-  const receipt = await screen.findByText("答复已保存 · 只看工作日");
+  const receipt = await screen.findByText("答复已保存 只看工作日");
   expect(reads.some(path => path.includes("status=answered"))).toBe(true);
   fireEvent.click(within(receipt.closest("article")!).getByRole("button", { name: "查看原频道答复" }));
   await waitFor(() => expect(screen.getByText("只看工作日").closest("article")).toHaveAttribute("data-located", "true"));
@@ -1416,7 +1416,7 @@ it("待答列表先显示含同版待确认的总数，点选后再接续原题�
   await waitFor(() => expect(toggle).toHaveTextContent("可答 1"));
   fireEvent.click(toggle);
   const row = await screen.findByRole("button", { name: "待答问题" });
-  expect(row).toHaveAccessibleDescription("共 2 项 · 可答 1 · 待确认 1");
+  expect(row).toHaveAccessibleDescription("共 2 项 可答 1 待确认 1");
   fireEvent.click(row);
   const panel = within(screen.getByRole("complementary", { name: "频道详情" }));
   expect(panel.getByRole("button", { name: "任务" })).toHaveAccessibleDescription("1 项可答");
@@ -1427,7 +1427,7 @@ it("待答列表先显示含同版待确认的总数，点选后再接续原题�
   fireEvent.click(row);
   fireEvent.click(row);
   expect(panel.queryByRole("textbox", { name: "答复" })).toBeNull();
-  expect(panel.getByText("未提交")).toBeVisible();
+  expect(panel.getByText("未发送")).toBeVisible();
   fireEvent.click(panel.getByRole("button", { name: "按日期排序？" }));
   expect(panel.getByRole("textbox", { name: "答复" })).toHaveValue("保留此稿");
   expect(writes).toEqual([]);
@@ -1442,7 +1442,7 @@ it("同页收件箱与原频道对同一版决定共享选项和答复草稿", a
   fireEvent.click(screen.getByRole("button", { name: "待答问题" }));
   const channel = within(screen.getByRole("complementary", { name: "频道详情" }));
   const title = await channel.findByRole("button", { name: items[0].question.text });
-  expect(channel.queryByRole("button", { name: "提交答复" })).toBeNull();
+  expect(channel.queryByRole("button", { name: "确认答复" })).toBeNull();
   fireEvent.click(title);
   expect(channel.getByRole("article", { name: "支付 / 告警" })).toHaveTextContent("主频道");
   fireEvent.click(await channel.findByRole("radio", { name: /方案甲/ }));
@@ -1455,7 +1455,7 @@ it("同页收件箱与原频道对同一版决定共享选项和答复草稿", a
   await closeInbox();
   expect(channel.getByRole("radio", { name: /方案乙/ })).toBeChecked();
   expect(channel.getByRole("textbox", { name: "答复" })).toHaveValue("改选乙");
-  fireEvent.click(channel.getByRole("button", { name: "提交答复" }));
+  fireEvent.click(channel.getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(writes[0]).toMatchObject({ body: { version: 4, option_index: 1, text: "改选乙" } }));
 });
 
@@ -1476,12 +1476,12 @@ it("另一入口先答复后，过期答复被拒绝，即使原卡片已移除�
   const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
   const original = await inbox.findByRole("article", { name: "支付 / 告警" });
   fireEvent.change(within(original).getByRole("textbox", { name: "答复" }), { target: { value: "包含周末" } });
-  fireEvent.click(within(original).getByRole("button", { name: "提交答复" }));
+  fireEvent.click(within(original).getByRole("button", { name: "确认答复" }));
   await waitFor(() => expect(original).not.toBeInTheDocument());
   expect(inbox.getByRole("alert")).toHaveTextContent("本次答复未生效");
   expect(inbox.getByRole("article", { name: "结算 / 告警" })).toBeVisible();
   fireEvent.click(inbox.getByRole("tab", { name: "已答回执" }));
-  expect(await inbox.findByText("答复已保存 · 排除周末")).toBeVisible();
+  expect(await inbox.findByText("答复已保存 排除周末")).toBeVisible();
   fireEvent.click(inbox.getByRole("button", { name: "关闭答复提示" }));
   expect(inbox.queryByRole("alert")).toBeNull();
 });
@@ -1495,7 +1495,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
   const question = { text: "这次使用哪套方案？", options: answers.map(({ label }) => ({ label })) };
   for (const item of items) item.question = question;
   const note = "周五前";
-  const expected = answers.map(({ label }) => `答复已保存 · ${label} · ${note}`);
+  const expected = answers.map(({ label }) => `答复已保存 ${label} ${note}`);
 
   async function readReceipts() {
     fireEvent.click(screen.getByRole("tab", { name: "已答回执" }));
@@ -1511,7 +1511,7 @@ it("业务决定的已答回执重新加载后仍显示所选方案和相同备�
     const card = within(await screen.findByRole("article", { name: origin }));
     fireEvent.click(card.getByRole("radio", { name: label }));
     fireEvent.change(card.getByRole("textbox", { name: "答复" }), { target: { value: note } });
-    fireEvent.click(card.getByRole("button", { name: "提交答复" }));
+    fireEvent.click(card.getByRole("button", { name: "确认答复" }));
     await waitFor(() => expect(screen.queryByRole("article", { name: origin })).not.toBeInTheDocument());
   }
   expect.soft(await readReceipts()).toEqual(expected);
@@ -1556,10 +1556,10 @@ it("已答回执按保存的业务选项区分同样的答复文字", async () =
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
   fireEvent.click(screen.getByRole("tab", { name: "已答回执" }));
   const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
-  const summaries = ["仅工作日 · 同意", "包含周末 · 同意"];
+  const summaries = ["仅工作日 同意", "包含周末 同意"];
   expect(cards).toHaveLength(summaries.length);
   for (const [i, summary] of summaries.entries()) {
-    expect.soft(cards[i]).toHaveTextContent(`答复已保存 · ${summary}`);
+    expect.soft(cards[i]).toHaveTextContent(`答复已保存 ${summary}`);
     expect.soft(cards[i]).not.toHaveTextContent(/internal-(task|answer)-id/);
   }
 });
@@ -2071,7 +2071,7 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   expect(title).toHaveAccessibleDescription("展开并在收件箱作答");
   expect(current.queryByRole("button", { name: "作答" })).toBeNull();
   fireEvent.click(title);
-  expect(current.getByRole("button", { name: "提交答复" })).toBeVisible();
+  expect(current.getByRole("button", { name: "确认答复" })).toBeVisible();
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });
 

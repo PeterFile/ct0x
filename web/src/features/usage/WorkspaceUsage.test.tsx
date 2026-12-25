@@ -23,7 +23,7 @@ const report: UsageReport = {
     project: [share("p2", "结算")],
     channel: [share("c4", "日常", { project_id: "p1", project_name: "支付" }), share("c7", "日常", { project_id: "p2", project_name: "结算" })],
     task: [share("t8", "导出年报")], member: [share("m3", "小雨")],
-    account: [share("account-1", "pi · 开发组")],
+    account: [share("account-1", "pi 开发组")],
     model: [share(call.model, call.model), share("", "")], session: [share("s5", "s5", { member_name: "小雨" })],
   },
 };
@@ -42,17 +42,17 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   const jump = openUsage(async () => ({ ...report, totals: { ...totals, estimated_costs: 0, estimated_usd: 0 } }));
   const summary = within(await screen.findByRole("group", { name: "累计用量" }));
   expect(summary.getByText("2,000")).toBeVisible();
-  expect(screen.getByText("8 次调用 · 2 条汇总")).toBeVisible();
+  expect(screen.getByText("8 次调用 2 条汇总")).toBeVisible();
   expect(screen.getByText("$0.00")).toBeVisible();
   expect(screen.getByText("未提供")).toBeVisible();
   expect(screen.queryByText(/轮差额/)).toBeNull();
   expect(screen.getByText("$0.0011")).toBeVisible();
   expect(screen.getByText("3 条")).toBeVisible();
   expect(screen.getByText("16 Token")).toBeVisible();
-  fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
-  expect(screen.getByText("账号 · 开发组")).toBeVisible();
-  expect(screen.getByText("任务 · 导出年报")).toBeVisible();
-  expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "会话 · s5")).toBeVisible();
+  fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
+  expect(screen.getByText("账号 开发组")).toBeVisible();
+  expect(screen.getByText("任务 导出年报")).toBeVisible();
+  expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "会话 s5")).toBeVisible();
   press("查看答复");
   press("定位消息");
   expect(jump.mock.calls).toEqual(["answer", "original"].map(message_id => [{ project_id: "p2", channel_id: "c7", message_id }]));
@@ -97,7 +97,7 @@ it("正数小于显示精度时写上界，保留明确的部分缓存写入及�
   expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("0 条");
   expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
   expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
-  fireEvent.click(screen.getByText("小雨 · local/模型 A+B"));
+  fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
   const time = screen.getByRole("region", { name: "用量明细" }).querySelector("time[datetime]")!;
   expect(time).toHaveAttribute("datetime", call.time);
   expect(time.closest("button")).toHaveAccessibleDescription(call.time);
@@ -161,12 +161,12 @@ it("重名排行保留原序与项目路径，前缀冲突时继续区分，按�
   const list = within(region);
   const rows = list.getAllByRole("button", { name: /小雨/ });
   expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 · 读书 · abcde1239，2,000 Token");
+  expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 读书 abcde1239，2,000 Token");
   expect(rows[1]).toHaveAccessibleDescription(second.id);
   expect(rows[1].querySelector(".usage-track i")).toHaveStyle({ width: "50%" });
   fireEvent.click(rows[1]);
   expect(queries.at(-1)?.get("member_id")).toBe(second.id);
-  expect(await screen.findByRole("button", { name: /移除.*小雨 · abcde1238/ })).toBeVisible();
+  expect(await screen.findByRole("button", { name: /移除.*小雨 abcde1238/ })).toBeVisible();
   const current = await screen.findByRole("button", { name: /第 2 名.*小雨/ });
   expect(current).toHaveAttribute("aria-current", "true");
   press(/第 1 名.*小雨/);
@@ -181,7 +181,7 @@ it("同成员会话不重复短标识，全零排行不绘制用量", async () =
   openUsage(async () => ({ ...report, rankings: { session: rows } }));
   const region = await screen.findByRole("region", { name: "用量排行" });
   fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
-  expect(within(region).getByRole("button", { name: "第 2 名，小雨 · abcdef122，0 Token" })).toBeVisible();
+  expect(within(region).getByRole("button", { name: "第 2 名，小雨 abcdef122，0 Token" })).toBeVisible();
   const bars = region.querySelectorAll(".usage-track i");
   expect(bars).toHaveLength(2);
   for (const bar of bars) expect(bar).toHaveStyle({ width: "0%" });
@@ -200,7 +200,7 @@ it("明细按游标翻页保持服务端总数，不给压缩汇总伪造调用�
   press("下一页");
   expect(await screen.findByText(/会话压缩/)).toBeVisible();
   expect(queries.at(-1)?.get("before")).toBe("page+2?");
-  expect(screen.getByText("8 次调用 · 2 条汇总")).toBeVisible();
+  expect(screen.getByText("8 次调用 2 条汇总")).toBeVisible();
   expect(screen.queryByText("定位消息")).toBeNull();
   fireEvent.click(screen.getByText(/会话压缩/));
   expect(screen.getByText("未知")).toBeVisible();
@@ -362,7 +362,7 @@ it("后页加载或失败仍可返回，重试保留原游标，回到首页时�
   expect(calls[2].toString()).toBe(calls[1].toString());
   expect(calls[2].get("before")).toBe("q+2?");
   press("上一页");
-  await screen.findByText("小雨 · local/模型 A+B");
+  await screen.findByText("小雨 local/模型 A+B");
   await act(async () => finish({ ...report, items: [] }));
   expect(screen.queryByText("此页已无记录。")).toBeNull();
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4));

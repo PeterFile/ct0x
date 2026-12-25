@@ -195,9 +195,9 @@ export function Tasks({ context, write }: ViewProps) {
         const key = "task" in item ? item.task.id : "todo:" + item.todo.id;
         const created = shortTimestamp(item.created);
         const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
-        const label = `${item.title} · ${item.label}`;
+        const label = `${item.title} ${item.label}`;
         const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
-        const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" · ");
+        const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" ");
         const kind = task ? undefined : taskId ? "关联任务" : "待办";
         const content = <span>
           <StatusMark state={item.state} />
@@ -209,12 +209,12 @@ export function Tasks({ context, write }: ViewProps) {
           {created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>}
         </span>;
         return <li className="task-row" key={key}>{taskId ?
-          <button type="button" aria-label={label} aria-description={kind ? `${kind} · ${info}` : info}
+          <button type="button" aria-label={label} aria-description={kind ? `${kind} ${info}` : info}
             aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
             onClick={() => setSelected(taskId)}
             onContextMenu={task && (event => openTaskContextMenu(task, event))}
             onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
-          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 · ${info}`}>{content}</div>}
+          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 ${info}`}>{content}</div>}
           {task && <button type="button" className="task-row-menu icon-button" aria-label={`任务操作 ${task.title}`}
             data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
             onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></button>}
@@ -228,7 +228,7 @@ export function Tasks({ context, write }: ViewProps) {
     : undefined;
 
   return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel={context.readOnly ? undefined : "新建任务"} showCreateLabel={!!empty}
-    createStatus={pendingDraft ? "未提交" : undefined} selected={selected} onSelect={setSelected} toolbar={
+    createStatus={pendingDraft ? "未保存" : undefined} selected={selected} onSelect={setSelected} toolbar={
       <div className="task-list-toolbar">
         <div className="task-list-search">
           <Icon name="search" size={14} />

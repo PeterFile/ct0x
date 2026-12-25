@@ -53,7 +53,7 @@ async page => {
       report.totals.calls !== 3 || report.totals.aggregates !== 2) throw new Error("累计消耗没有按当前会话读取");
   const logs = panel.getByRole("region", { name: "会话日志" });
   const records = logs.locator("summary");
-  await records.getByText(/2 轮 · 812,395 Token/).waitFor();
+  await records.getByText(/2 轮 812,395 Token/).waitFor();
   if (await records.count() !== 1 || await logs.getByRole("button", { name: "定位消息" }).count()) throw Error("原生会话被拆成了多条调用");
   await usage.getByText("812,420", { exact: true }).waitFor();
   await usage.getByText("用量构成与费用").click();
@@ -68,7 +68,7 @@ async page => {
   if (await panel.evaluate(node => node.scrollWidth > node.clientWidth)) throw new Error("会话页横向溢出");
   await page.screenshot({ path: "session-mobile.png" });
   await usage.getByText("用量构成与费用").click();
-  const details = usage.getByText("用量明细 · 5 条", { exact: true });
+  const details = usage.getByText("用量明细 5 条", { exact: true });
   const lines = usage.locator(".usage-record");
   if (await lines.count()) throw Error("未展开本代明细就出现了逐条记录");
   const readEntries = page.waitForResponse(r => {
@@ -120,7 +120,7 @@ async page => {
   if ((await panel.innerText()).includes("等待回执")) throw new Error("压缩已完成后仍显示等待回执");
   await usage.getByText("812,445", { exact: true }).waitFor();
   await page.screenshot({ path: "session-after.png" });
-  await records.getByText(/2 轮 · 812,395 Token/).waitFor();
+  await records.getByText(/2 轮 812,395 Token/).waitFor();
   const refreshed = page.waitForResponse(r => {
     const url = new URL(r.url());
     return r.ok() && url.pathname === "/api/v1/me/session-logs" && url.searchParams.get("session_id") === data.session_id;

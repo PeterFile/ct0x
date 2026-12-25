@@ -19,7 +19,7 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
   const author = data?.author_id;
   const member = context.members.find(person => person.id === author);
   const name = author === "user" ? "你" : member ? [member.name || "未命名成员", memberLabels(context.members).get(member.id)?.suffix]
-    .filter(Boolean).join(" · ") : author ? "成员 " + author : "成员";
+    .filter(Boolean).join(" ") : author ? "成员 " + author : "成员";
   return <details className="experience-report" open={open}>
     <summary onClick={event => {
       event.preventDefault();

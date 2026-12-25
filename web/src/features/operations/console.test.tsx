@@ -199,12 +199,12 @@ it("已请求取消的运行可以直接提交核验", async () => {
   fireEvent.click(reconcile!);
   expect(screen.getByText(/一级核验通过将结算本次运行并释放执行锁/)).toBeVisible();
   expect(screen.getByText("服务端确认进程已停止前会保留执行锁。")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "一级对账 · 核验进程" }));
+  fireEvent.click(screen.getByRole("button", { name: "一级对账 核验进程" }));
   const audit = await screen.findByText("receipt");
   expect(audit).not.toBeVisible();
   fireEvent.click(within(audit.closest("details")!).getByText("查看对账审计标识"));
   expect(audit).toBeVisible();
-  expect(screen.getAllByText("执行 turn · 崩溃后确认终止")).toHaveLength(1);
+  expect(screen.getAllByText("执行 turn 崩溃后确认终止")).toHaveLength(1);
   expect(screen.getByText("查看技术标识")).toBeVisible();
   expect(screen.queryByText("核对取消请求")).toBeNull();
   expect(request).toHaveBeenCalledWith(resolve, { method: "POST", body: { process, mode: "one_click_no_write_ops" } });
@@ -273,7 +273,7 @@ it("从回执进入对账时展开原轮核验，不自动提交或打开追踪"
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
     focusedRun={{ id: "turn", member: "worker", name: "数据成员", target: "reconcile" }} />);
   expect(await screen.findByText("核对原运行")).toHaveFocus();
-  expect(screen.getByRole("button", { name: "一级对账 · 核验进程" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "一级对账 核验进程" })).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
   expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
 });
@@ -318,20 +318,20 @@ it("全局日志按成员标识归组，同名序号跟随筛选，切换成员�
   });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest} />);
   const list = within(screen.getByRole("region", { name: "运行列表" }));
-  const row = await list.findByRole("button", { name: /^已完成.*年报.*小林 · 1.*有操作失败/ });
-  expect(list.getAllByRole("heading").map(heading => heading.textContent)).toEqual(["运行列表", "小林 · 1", "小林 · 2"]);
+  const row = await list.findByRole("button", { name: /^已完成.*年报.*小林 1.*有操作失败/ });
+  expect(list.getAllByRole("heading").map(heading => heading.textContent)).toEqual(["运行列表", "小林 1", "小林 2"]);
   expect(list.getAllByRole("list").map(group => within(group).getAllByRole("button").length)).toEqual([2, 1]);
   expect(list.getByRole("button", { name: /^结果未知.*周报/ })).toBeVisible();
   expect(row.querySelector("time")).toHaveTextContent(formatDateTime(first.created_at));
   expect(row.querySelector("time")).toHaveAttribute("datetime", first.created_at);
-  expect(list.getByRole("option", { name: "小林 · 2" })).toHaveValue("two");
+  expect(list.getByRole("option", { name: "小林 2" })).toHaveValue("two");
   fireEvent.click(row);
   expect(await screen.findByRole("heading", { name: "运行时间线" })).toBeVisible();
   expect(row).toHaveAttribute("aria-pressed", "true");
   const control = list.getByRole("combobox", { name: "按成员筛选" });
   expect(control).toHaveAccessibleDescription("跨频道");
   fireEvent.change(control, { target: { value: "two" } });
-  expect(await list.findByRole("button", { name: /^已请求取消.*日报.*小林 · 2/ })).toHaveAttribute("aria-pressed", "false");
+  expect(await list.findByRole("button", { name: /^已请求取消.*日报.*小林 2/ })).toHaveAttribute("aria-pressed", "false");
   expect(screen.queryByRole("region", { name: "运行详情" })).toBeNull();
   expect(control).toHaveFocus();
   expect(list.getAllByRole("list")).toHaveLength(1);
@@ -412,7 +412,7 @@ it.each([[failed], [missing], [failed + missing]])("按本批记录区分失败�
   expect(preview).toHaveTextContent("本批委派已交回 1 项，共 3 项。");
   expect(preview.textContent?.includes(failed)).toBe(flags.includes(failed));
   expect(preview.textContent?.includes("有分工已结束，尚未正式交回报告。")).toBe(flags.includes(missing));
-  expect(preview.textContent).toContain("尚未交回 · 保留目录…\n尚未交回 · 核对原件");
+  expect(preview.textContent).toContain("尚未交回 保留目录…\n尚未交回 核对原件");
   fireEvent.click(entry.getByRole("button", { name: "触发消息" }));
   expect(entry.getByText(/请核对未交付部分/).textContent).toBe(raw);
 });

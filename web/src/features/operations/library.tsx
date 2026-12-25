@@ -48,7 +48,7 @@ export function Skills({ context, write }: ViewProps) {
   const editor = useSkillDraft(context.scope, context.skillDrafts);
   const dirty = !!(editor.draft.name || editor.draft.content);
   const status = editor.draft.pending ? (write.busy ? undefined : "等待回执") :
-    editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未提交" : undefined;
+    editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
   function showSaved(id: string) {
     setSelected(current => current === selected ? id : current);
   }
@@ -186,7 +186,7 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
   function describe(item: WorkReport) {
     const text = Array.from(item.report.trim().replace(/\s+/g, " "));
     const limit = report?.id === item.id ? 24 : 120;
-    return formatDateTime(item.created_at) + " · " + text.slice(0, limit).join("") + (text.length > limit ? "…" : "");
+    return formatDateTime(item.created_at) + " " + text.slice(0, limit).join("") + (text.length > limit ? "…" : "");
   }
   return <details className="experience-work" open={expanded}>
     <summary onClick={event => {
@@ -195,7 +195,7 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
       setExpanded(current => !current);
     }}>
       关联任务与报告<small>（选填）</small>
-      {!expanded && task && <span>{task.title}{report && " · " + describe(report)}</span>}
+      {!expanded && task && <span>{task.title}{report && " " + describe(report)}</span>}
       {!expanded && unresolved && <span className="work-error">有未核实的关联</span>}
     </summary>
     {opened && <div className="experience-work-fields">
@@ -285,7 +285,7 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
       setNotice(undefined);
       const body: ShareExperienceInput = { channel_id: item.channel_id, recipient_member_id: recipient.id };
       const result = await write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, {
-        target: "「" + item.problem + "」 · " + channel + " → " + recipient.text,
+        target: "「" + item.problem + "」 " + channel + " → " + recipient.text,
         action: "发送经验", receipt: "所选经验已排队投递。",
       });
       if (result?.message?.id) {

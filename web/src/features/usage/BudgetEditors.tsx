@@ -20,11 +20,11 @@ export function targetLabels(ids: string[]) {
 
 export function limitName(limit: BudgetUsage, labels?: ReadonlyMap<string, string>) {
   if (limit.scope === "workspace") return scopes.workspace;
-  return [scopes[limit.scope], limit.target_name, labels?.get(limit.target_id) ?? limit.target_id].filter(Boolean).join(" · ");
+  return [scopes[limit.scope], limit.target_name, labels?.get(limit.target_id) ?? limit.target_id].filter(Boolean).join(" ");
 }
 
 export function rateName(rate: Pick<BudgetRate, "provider_id" | "model">) {
-  return rate.provider_id + " · " + (rate.model || "默认模型");
+  return rate.provider_id + " " + (rate.model || "默认模型");
 }
 
 export const amount = { type: "number", min: 0, max: 1000000, step: 0.000001, required: true };
@@ -46,7 +46,7 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
         <select required name="target_id" value={labels.has(selected) ? selected : ""} onChange={event => setSelected(event.target.value)}>
           <option value="" disabled>{targets.data?.items?.length ? "请选择" + label : "没有匹配的" + label}</option>
           {targets.data?.items?.map(item => <option key={item.id} value={item.id}>
-            {[item.name, item.project_name, item.channel_name, labels.get(item.id)].filter(Boolean).join(" · ")}
+            {[item.name, item.project_name, item.channel_name, labels.get(item.id)].filter(Boolean).join(" ")}
           </option>)}
         </select>
       </label>

@@ -65,7 +65,7 @@ function DraftMark({ questions }: { questions: Decision[] }) {
     return () => { for (const key of keys) window.removeEventListener(key, notify); };
   }, [questions]);
   const filled = useSyncExternalStore(subscribe, () => questions.some(hasDecisionDraft), () => false);
-  return filled ? <span className="subarea-draft">未提交</span> : null;
+  return filled ? <span className="subarea-draft">未发送</span> : null;
 }
 
 function Activity({ task, context, questions, expanded, children, toggle }: {

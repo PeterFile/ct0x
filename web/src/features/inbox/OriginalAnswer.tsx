@@ -57,10 +57,10 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
       <summary>查看原选项</summary>
       {question.options?.map((option, index) => <p key={index}>{choiceLabel(question, index)}
         {option.effect && !(question.action === "choose_owner" && option.effect === "assign") &&
-          !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " · " + option.effect}
+          !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " " + option.effect}
       </p>)}
       {question.items?.map(item => <div key={item.id}><strong>{item.text}</strong>
-        {item.options.map(option => <p key={option.id}>{[option.label, option.impact, option.recommended_reason].filter(Boolean).join(" · ")}</p>)}
+        {item.options.map(option => <p key={option.id}>{[option.label, option.impact, option.recommended_reason].filter(Boolean).join(" ")}</p>)}
       </div>)}
     </details> : null}
     <p role="status">{!allowed ? "原答复已无法核实，请查看最新事项和已答回执。" :

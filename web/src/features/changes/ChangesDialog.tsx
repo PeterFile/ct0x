@@ -38,7 +38,7 @@ export default function ChangesDialog({ trigger, run, onLocate, onClose }: Chang
   const { counts, source, label } = changeOverview(run);
   const project = useContext(ChangeProjects)?.find(item => item.id === run.project_id);
   const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && "任务 " + run.task_id)]
-    .filter(Boolean).join(" · ") || "项目 " + run.project_id;
+    .filter(Boolean).join(" ") || "项目 " + run.project_id;
   const countId = useId();
   const context = useScrollableContent<HTMLDivElement>(run);
   const files = useScrollableContent<HTMLElement>(run);
@@ -71,9 +71,9 @@ export default function ChangesDialog({ trigger, run, onLocate, onClose }: Chang
         <div>
           <h2>本次变更 <span id={countId}>{counts}</span></h2>
           <div className="change-context" ref={context}>
-            <p>执行者 <strong>{run.member_name || run.member_id}</strong> · <time dateTime={run.created_at}>
-              {date.getUTCFullYear() > 1 ? formatDateTime(run.created_at) : "执行时间未知"}</time> · {scope}</p>
-            <p ref={origin}>{source}{run.worktree_state === "released" && " · 工作树已释放"}</p>
+            <p>执行者 <strong>{run.member_name || run.member_id}</strong> <time dateTime={run.created_at}>
+              {date.getUTCFullYear() > 1 ? formatDateTime(run.created_at) : "执行时间未知"}</time> {scope}</p>
+            <p ref={origin}>{source}{run.worktree_state === "released" && " 工作树已释放"}</p>
             {run.continuation && <p>这里显示本轮差异。续办时可能已修改或删除本轮内容。</p>}
             {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
           </div>
@@ -84,14 +84,14 @@ export default function ChangesDialog({ trigger, run, onLocate, onClose }: Chang
       </header>
       <div className="worktree-review-body">
         <nav ref={files} className="worktree-review-files" aria-label="变更文件" data-shared-origin={sharedOrigin || undefined}>
-          <h3>{run.files.length} 个文件{conflicts && " · " + label}</h3>
+          <h3>{run.files.length} 个文件{conflicts && " " + label}</h3>
           <ul>{run.files.map(file => <li key={file.key}>
             <button type="button" aria-pressed={current.key === file.key} aria-describedby={sharedCount ? countId : undefined}
               onClick={() => setSelected(file.key)}>
               <span className="change-path">
                 {file.old_path && <span>{file.old_path} → </span>}{file.path}
-                {file.attribution === "conflict" ? <small>副本 · 有冲突</small> :
-                  <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} · </span>
+                {file.attribution === "conflict" ? <small>副本 有冲突</small> :
+                  <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} </span>
                     {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
               <small className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</small>

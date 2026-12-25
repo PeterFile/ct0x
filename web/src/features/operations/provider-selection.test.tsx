@@ -269,7 +269,7 @@ it.each([
   render(<OperationsPanel section="providers" revision={0} members={[]} request={request as ApiRequest} />);
   await open("Pi");
   const select = await screen.findByRole("combobox", { name: "Pi 版本与路径" });
-  const option = within(select).getByRole("option", { name: `版本未知 · ${candidatePath}` });
+  const option = within(select).getByRole("option", { name: `版本未知 ${candidatePath}` });
   const save = screen.getByRole("button", { name: "保存选择" });
   expect(option).toBeVisible();
   fireEvent.change(select, { target: { value: candidatePath } });

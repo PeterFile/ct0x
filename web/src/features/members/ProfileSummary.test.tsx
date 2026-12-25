@@ -12,8 +12,8 @@ it("浏览和管理模板时区分 Agent、模型及推理级别，缺失目录�
   const props = { profiles, providers: [], onMutation: vi.fn() };
   const { rerender } = render(<Profiles {...props} />);
   function verify() {
-    expect(screen.getByText("codex · 默认模型 · 默认推理")).toBeVisible();
-    const summary = screen.getByText("codex · org/group/model · 极高").closest(".profile-summary")!;
+    expect(screen.getByText("codex 默认模型 默认推理")).toBeVisible();
+    const summary = screen.getByText("codex org/group/model 极高").closest(".profile-summary")!;
     expect(summary).not.toHaveAttribute("title");
     expect(summary.querySelector("img")).toHaveAttribute("src", "/brands/codex-color.svg");
   }

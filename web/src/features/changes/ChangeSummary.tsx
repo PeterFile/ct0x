@@ -42,7 +42,7 @@ export function LineCounts({ files }: { files: FileChange[] }) {
 
 function destination(application: RunChanges["application"], branch?: string) {
   if (application === "applied") return "工作树已合入" + (branch ? " " + branch : "");
-  if (application === "confirmed") return "工作树合入待核对" + (branch ? " · 目标 " + branch : "");
+  if (application === "confirmed") return "工作树合入待核对" + (branch ? " 目标 " + branch : "");
   return "工作树未合入";
 }
 
@@ -51,7 +51,7 @@ function worktreeSource(run: RunChanges) {
   if (!run.continuation) return direct;
   const { application, branch } = run.continuation;
   const current = run.application === "applied" || run.application === "confirmed" ? "本轮" + direct : "本轮未直接合入";
-  return current + " · 续办" + destination(application, branch);
+  return current + " 续办" + destination(application, branch);
 }
 
 export function changeOverview(run: RunChanges) {
@@ -60,7 +60,7 @@ export function changeOverview(run: RunChanges) {
   const label = [
     conflicts && conflicts + " 个文件有冲突",
     changed.length && changed.length + " 个文件有变更",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" ");
   const source: string[] = [];
   if (conflicts) {
     source.push(changed.length ? "冲突文件未写入原目录" : "未写入原目录");
@@ -73,7 +73,7 @@ export function changeOverview(run: RunChanges) {
     source.push(attributed ? (run.member_name || run.member_id) + "的改动" : "运行期间观察到，归属不确定");
   }
   if (run.source === "native") source.push(statuses[run.run_state]);
-  return { label, source: source.filter(Boolean).join(" · "), counts: <LineCounts files={changed} /> };
+  return { label, source: source.filter(Boolean).join(" "), counts: <LineCounts files={changed} /> };
 }
 
 export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { placement?: ChangePlacement }) {

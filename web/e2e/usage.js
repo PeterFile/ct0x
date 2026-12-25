@@ -88,7 +88,7 @@ async page => {
   await budget.getByLabel("选择成员").selectOption({ value: report.items[0].member_id });
   await budget.getByLabel("预算上限（美元）").fill("1.5");
   await button(budget, "保存").click();
-  await budget.getByText(/成员日预算 · 小雨/).waitFor();
+  await budget.getByText(/成员日预算 小雨/).waitFor();
   await page.screenshot({ path: "budget-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   if (await budget.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("窄屏预算内容超出容器");
@@ -144,7 +144,7 @@ async page => {
   if (!await switcher.evaluate(el => el === document.activeElement)) throw Error("焦点未归还当前栏目");
   await usage.evaluate(region => { region.scrollTop = 0; });
   await page.screenshot({ path: "usage-mobile-summary.png" });
-  await ledger.getByText("小雨 · atlas/large").first().click();
+  await ledger.getByText("小雨 atlas/large").first().click();
   await ledger.getByText("2,410", { exact: true }).waitFor();
   const timestamp = ledger.locator("details[open] time").first();
   await timestamp.click();
@@ -153,7 +153,7 @@ async page => {
   await page.getByRole("tooltip").filter({ hasText: raw }).waitFor();
   await page.keyboard.press("Escape");
   if (!await timestamp.isVisible() || !await usage.isVisible()) throw Error("关闭时间提示时退出了明细");
-  await ledger.getByText("账号 · 本机配置", { exact: true }).first().waitFor();
+  await ledger.getByText("账号 本机配置", { exact: true }).first().waitFor();
   await button(ledger, "查看答复").waitFor();
   if (await usage.evaluate(region => region.scrollWidth > region.clientWidth)) throw Error("窄屏明细横向溢出");
   await button(ledger, "定位消息").first().focus();

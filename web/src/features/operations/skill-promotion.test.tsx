@@ -17,7 +17,7 @@ it("后台刷新同一草稿时保持展开和原选择，重新核实前不允�
   });
   const panel = () => <OperationsPanel section="skills" scope={scope} members={[]} revision={revision} request={request as ApiRequest} />;
   const { rerender } = render(panel());
-  fireEvent.click(await screen.findByRole("button", { name: "audit · 项目草稿" }));
+  fireEvent.click(await screen.findByRole("button", { name: "audit 项目草稿" }));
   fireEvent.click(await screen.findByText("提升为全局技能"));
   const check = screen.getByRole("checkbox");
   fireEvent.click(check);
@@ -68,7 +68,7 @@ it("频道分开保留未提交名称与原文，切回后核对回执和新快�
   edit();
   fireEvent.change(field("技能名称"), { target: { value: "  audit " } });
   fireEvent.change(field("SKILL.md 正文"), { target: { value: content } });
-  expect(screen.getByRole("heading", { name: /新建技能草稿.*尚未提交/ })).toBeVisible();
+  expect(screen.getByRole("heading", { name: /新建技能草稿.*尚未保存/ })).toBeVisible();
   view.rerender(panel("another"));
   edit();
   expect(field("技能名称")).toHaveValue("");
@@ -84,7 +84,7 @@ it("频道分开保留未提交名称与原文，切回后核对回执和新快�
   fireEvent.click(save());
   expect(save()).toBeDisabled();
   expect(field("SKILL.md 正文")).toBeDisabled();
-  expect(screen.getByText(/保存频道技能草稿，等待回执/)).toHaveTextContent("audit · #topic");
+  expect(screen.getByText(/保存频道技能草稿，等待回执/)).toHaveTextContent("audit #topic");
   expect(screen.queryByText("技能草稿已保存。")).toBeNull();
   fireEvent.submit(save().closest("form")!);
   expect(writes()).toEqual([[path, { method: "POST", body: { ...scope, name: "audit", content } }]]);
@@ -113,7 +113,7 @@ it("直接提交不能越过全局授权，归档再恢复必须重新核对", a
   const panel = (readOnly: boolean) => <OperationsPanel section="skills" scope={scope} readOnly={readOnly}
     archivedScope={readOnly ? "channel" : undefined} members={[]} revision={0} request={request as ApiRequest} />;
   const { rerender } = render(panel(false));
-  fireEvent.click(await screen.findByRole("button", { name: "audit · 项目草稿" }));
+  fireEvent.click(await screen.findByRole("button", { name: "audit 项目草稿" }));
   fireEvent.click(await screen.findByText("提升为全局技能"));
   const submit = () => screen.getByRole("button", { name: "确认提升" });
   fireEvent.submit(submit().closest("form")!);
@@ -158,14 +158,14 @@ it("同名快照切换时核实范围，正文为空与未提供分开，切换�
     return { items: [one, two, file] };
   });
   render(<OperationsPanel section="skills" scope={scope} revision={0} members={[]} request={read as ApiRequest} />);
-  const first = await screen.findByRole("button", { name: "整理 · 项目草稿" });
+  const first = await screen.findByRole("button", { name: "整理 项目草稿" });
   fireEvent.click(first);
   const detail = within(screen.getByRole("region", { name: "技能详情" }));
   expect((await detail.findByLabelText("技能正文")).textContent).toBe(one.content);
   fireEvent.click(detail.getByText("提升为全局技能"));
   fireEvent.click(detail.getByRole("checkbox"));
   expect(detail.getByRole("checkbox")).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "整理 · 项目草稿 · 名称冲突" }));
+  fireEvent.click(screen.getByRole("button", { name: "整理 项目草稿 名称冲突" }));
   expect(await detail.findByRole("alert")).toHaveTextContent("快照与所选技能或当前范围不符");
   expect(detail.queryByLabelText("技能正文")).toBeNull();
   expect(detail.queryByText("提升为全局技能")).toBeNull();
@@ -174,7 +174,7 @@ it("同名快照切换时核实范围，正文为空与未提供分开，切换�
   expect(await detail.findByLabelText("技能正文")).toBeEmptyDOMElement();
   fireEvent.click(detail.getByText("提升为全局技能"));
   expect(detail.getByRole("checkbox")).not.toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "整理 · 用户安装 · 来源缺失" }));
+  fireEvent.click(screen.getByRole("button", { name: "整理 用户安装 来源缺失" }));
   expect(await detail.findByText("来源缺失")).toBeVisible();
   expect(detail.queryByText(/快照保留|提升为全局技能/)).toBeNull();
   expect(detail.queryByLabelText("技能正文")).toBeNull();
@@ -194,11 +194,11 @@ it("在技能列表和详情区分归档版本，并显示可用于加载的快�
   });
   render(<OperationsPanel section="skills" scope={{ project_id: "export", channel_id: "csv" }}
     revision={0} members={[]} request={request as ApiRequest} />);
-  const row = await screen.findByRole("button", { name: "csv-check · 项目草稿 · 来源缺失" });
+  const row = await screen.findByRole("button", { name: "csv-check 项目草稿 来源缺失" });
   expect(row).not.toHaveTextContent("快照保留");
   fireEvent.click(row);
   expect(await screen.findByText("此版本需按快照 ID 加载。")).toBeVisible();
-  expect(screen.getByText("来源缺失 · 快照保留")).toBeVisible();
+  expect(screen.getByText("来源缺失 快照保留")).toBeVisible();
   expect(screen.getByText(archived.id)).not.toBeVisible();
   fireEvent.click(screen.getByText("查看技术标识"));
   expect(screen.getByText(archived.id)).toBeVisible();
@@ -231,7 +231,7 @@ it("将所选频道草稿的范围和版本 ID 发给全局技能提升入口", 
   });
 
   render(<OperationsPanel section="skills" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
-  fireEvent.click(await screen.findByRole("button", { name: "csv-check · 项目草稿" }));
+  fireEvent.click(await screen.findByRole("button", { name: "csv-check 项目草稿" }));
   fireEvent.click(await screen.findByText("提升为全局技能"));
   fireEvent.click(screen.getByLabelText("确认允许在全局技能库复用此正文"));
   fireEvent.click(screen.getByRole("button", { name: "确认提升" }));

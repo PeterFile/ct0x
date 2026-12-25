@@ -21,7 +21,7 @@ export function Patch({ data }: { data: WorktreeDiffPage }) {
   return <Diff viewType="unified" diffType={parsed.type} hunks={parsed.hunks}>
     {hunks => hunks.flatMap(hunk => [
       <Decoration key={`range:${hunk.content}`} contentClassName="worktree-review-range">
-        <span>原行 {hunk.oldStart || "—"} · 新行 {hunk.newStart || "—"}</span>
+        <span>原行 {hunk.oldStart || "—"} 新行 {hunk.newStart || "—"}</span>
       </Decoration>,
       <Hunk key={hunk.content} hunk={hunk} />,
     ])}

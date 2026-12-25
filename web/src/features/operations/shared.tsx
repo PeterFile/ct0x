@@ -194,7 +194,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     } catch (error) {
       const reason = errorText(error);
       const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
-      const text = notice ? notice.action + " · " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
+      const text = notice ? notice.action + " " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
       setStatus({ path, target, error: true, text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
@@ -218,7 +218,7 @@ export type Write = ReturnType<typeof useWrite>;
 export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
   const project = context.projectName || "当前项目";
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
-  const label = project + " · " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
+  const label = project + " " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
   const text = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
