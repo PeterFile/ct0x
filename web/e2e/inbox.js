@@ -78,6 +78,11 @@ async page => {
   if (!await inbox.getByRole("tab", { name: "提及" }).evaluate(node => node === document.activeElement)) throw Error("方向键未聚焦提及");
   await page.keyboard.press("Space");
   await text(inbox, "暂无未读提及").waitFor();
+  if (new URL(page.url()).hash !== "#aw?inbox=mentions") throw Error("提及标签没有独立链接");
+  await page.goBack();
+  await channel(payment).waitFor();
+  await page.goForward();
+  await text(inbox, "暂无未读提及").waitFor();
   await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
   await channel(payment, "数据分析").press("Enter");
   await text(inbox, question).waitFor();

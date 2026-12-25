@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
-import { Data, query, useRead, type PanelContext } from "../operations/shared";
+import { Data } from "../../ui/ReadState";
+import { query, useRead, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 
 export const scopes = { workspace: "工作区月预算", project: "项目月预算", member: "成员日预算", task: "任务总预算" };

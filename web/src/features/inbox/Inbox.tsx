@@ -11,7 +11,9 @@ import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope, Task 
 import { HandoverChoices, handoverContext, validHandover } from "./Handover";
 import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice } from "./OwnerChoices";
 import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
-import { Data, query, TechnicalFacts, usePage, useWrite } from "../operations/shared";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts } from "../../ui/RecordDisplay";
+import { query, usePage, useWrite } from "../operations/shared";
 import { projectMarks } from "../workspace/ProjectTree";
 import { groupInbox, inboxReadBody, inlineDecisionKind, questionTitle, type InboxRow, type InboxSummary, type InboxTab } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
@@ -436,6 +438,8 @@ const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处�
 const empty = { unread: "暂无未读消息", mentions: "暂无未读提及", pending: "暂无待决事项", answered: "暂无已答回执" };
 
 type InboxProps = {
+  activeTab?: InboxTab;
+  onTab?: (tab: InboxTab) => void;
   items?: Decision[];
   count: number;
   waiting: ReadonlySet<string>;
@@ -524,7 +528,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
 }
 
 export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
-  focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback }: InboxProps) {
+  focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
   const [target, setTarget] = useState(focused && answerDraftKey(focused));
   const [reminder, setReminder] = useState(!!focused);
   useEffect(() => {
@@ -532,7 +536,9 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     const timer = window.setTimeout(() => setReminder(false), 4500);
     return () => window.clearTimeout(timer);
   }, [reminder]);
-  const [tab, setTab] = useState<InboxTab>(() => focused || items?.length || !summary.unread ? "pending" : "unread");
+  const [localTab, setLocalTab] = useState<InboxTab>(() => focused || items?.length || !summary.unread ? "pending" : "unread");
+  const tab = activeTab ?? localTab;
+  const setTab = onTab ?? setLocalTab;
   const dialog = useRef<HTMLDialogElement>(null);
   const receipts = usePage<Decision>({ members: [], request, revision: receiptRevision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
   const decisions = tab === "answered" ? receipts.data?.items : items;

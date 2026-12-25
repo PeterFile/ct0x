@@ -520,13 +520,13 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
   expect(rule(".tree-project-toggle")).toContain("width: 8px;");
   expect(rule(".tree-project-button")).toContain("font-size: var(--text-small);");
   expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("color: var(--color-heading);");
-  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("font-weight: var(--weight-semibold);");
+  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).not.toContain("font-weight:");
   expect(rule(".tree-project-children")).toContain("padding: 2px 0 4px 20px;");
   expect(rule(".tree-project-children")).not.toContain("border-inline-start");
   expect(rule(".tree-project-children:empty")).toContain("display: none;");
   expect(rule(".tree-channel")).toContain("font-size: var(--text-compact);");
   expect(rule(".tree-channel")).toContain("font-weight: var(--weight-normal);");
-  expect(rule(".tree-scope-row[data-selected=true] .tree-channel")).toContain("font-weight: var(--weight-medium);");
+  expect(css).not.toMatch(/\.tree-scope-row\[data-selected=true\] \.tree-channel\s*\{[^}]*font-weight:/);
   expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 22px;");
   expect(rule(".tree-subarea")).toContain("font-size: var(--text-meta);");
   expect(rule(".tree-subarea::before")).toContain("border: solid var(--color-field-stroke);");

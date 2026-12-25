@@ -129,8 +129,13 @@
   touch-action: none;
   user-select: none;
 }
-.pane-divider:is(:hover, :focus-visible, :active) {
-  background: linear-gradient(var(--color-accent), var(--color-accent)) center / 2px 100% no-repeat;
+.pane-divider:is(:hover, :focus-visible, :active)::before {
+  content: "";
+  display: block;
+  margin-inline: auto;
+  width: 2px;
+  height: 100%;
+  background: var(--color-accent);
 }
 .ws-shell[data-subarea-split] .pane-divider {
   grid-area: 1 / 2 / -1 / 3;
@@ -532,9 +537,6 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .ws-settings-nav [aria-current], .project-tools [aria-expanded=true] {
   color: var(--color-heading);
   background: var(--color-selected);
-}
-.ws-settings-nav [aria-current] {
-  font-weight: var(--weight-medium);
 }
 .ws-settings-nav .back-to-list {
   margin-top: auto;

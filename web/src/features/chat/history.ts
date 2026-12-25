@@ -186,7 +186,7 @@ function subscribeAttention(change: () => void) {
 }
 
 function foreground() {
-  return !document.hidden && document.hasFocus() && !document.querySelector("dialog[open]");
+  return !document.hidden && document.hasFocus() && !document.querySelector("dialog[open], dialog[data-suspended]");
 }
 
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },

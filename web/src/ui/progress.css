@@ -95,36 +95,12 @@
   animation: progress-segment-wave 1.4s ease-in-out infinite;
 }
 
-.ui-progress[data-recovery="pending"] .ui-progress-track::after,
-.ui-progress[data-recovery="pending"] .ui-progress-segment::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, transparent 0%, var(--color-progress-sheen) 50%, transparent 100%);
-  animation: progress-recovery-pending 1.9s ease-in-out infinite;
-  pointer-events: none;
+.ui-progress[data-recovery="pending"] :is(.ui-progress-track, .ui-progress-segment) {
+  outline: 1px dashed var(--color-muted);
+  outline-offset: -1px;
 }
-.ui-progress[data-recovery="pending"] .ui-progress-segment::after {
-  animation-delay: inherit;
-}
-
-.ui-progress[data-recovery="restored"] .ui-progress-track,
-.ui-progress[data-recovery="restored"] .ui-progress-segment {
-  animation: progress-recovery-glow 1.15s var(--motion-ease) 1;
-}
-.ui-progress[data-recovery="restored"] .ui-progress-track::after,
-.ui-progress[data-recovery="restored"] .ui-progress-segment::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, transparent 0%, var(--color-progress-sheen) 50%, transparent 100%);
-  animation: progress-recovery-sheen 0.95s var(--motion-ease) 1 forwards;
-  pointer-events: none;
-}
-.ui-progress[data-recovery="restored"] .ui-progress-segment::after {
-  animation-delay: inherit;
+.ui-progress[data-recovery="restored"] {
+  --progress-color: var(--color-progress-success);
 }
 
 .ui-progress-circle {
@@ -172,21 +148,6 @@
   0%, 100% { opacity: 0; }
   50% { opacity: 1; }
 }
-@keyframes progress-recovery-pending {
-  0% { transform: translateX(-110%); opacity: 0.25; }
-  50% { opacity: 0.7; }
-  100% { transform: translateX(110%); opacity: 0.25; }
-}
-@keyframes progress-recovery-sheen {
-  0% { transform: translateX(-115%); opacity: 0; }
-  25% { opacity: 1; }
-  100% { transform: translateX(115%); opacity: 0; }
-}
-@keyframes progress-recovery-glow {
-  0% { box-shadow: 0 0 0 0 transparent; }
-  35% { box-shadow: 0 0 0 2px var(--color-progress-recover-glow); }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
 @keyframes progress-ring-spin {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
@@ -204,14 +165,5 @@
   }
   .ui-progress-spin {
     animation: none;
-  }
-  .ui-progress[data-recovery="pending"] .ui-progress-track::after,
-  .ui-progress[data-recovery="pending"] .ui-progress-segment::after,
-  .ui-progress[data-recovery="restored"] .ui-progress-track,
-  .ui-progress[data-recovery="restored"] .ui-progress-segment,
-  .ui-progress[data-recovery="restored"] .ui-progress-track::after,
-  .ui-progress[data-recovery="restored"] .ui-progress-segment::after {
-    animation: none;
-    opacity: 0;
   }
 }

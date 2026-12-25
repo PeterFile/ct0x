@@ -36,6 +36,8 @@ import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft"
 import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
+import { objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
+import type { InboxTab } from "./features/inbox/inboxData";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
@@ -55,6 +57,23 @@ const emptyDecisions: ReadonlyMap<string, Decision> = new Map();
 
 function readSubareaView(): SubareaView {
   return readLocal<unknown>(subareaViewKey, "full") === "split" ? "split" : "full";
+}
+
+function panelParams(panel: string | undefined, project?: string, channel?: string) {
+  const params = new URLSearchParams();
+  if (panel) {
+    params.set("panel", panel);
+    if (objectId(project) && objectId(channel)) {
+      params.set("project", project!);
+      params.set("channel", channel!);
+    }
+  }
+  return params;
+}
+
+function selectScope(current: Selection, scope: ReturnType<typeof readView>["scope"]) {
+  if (!scope || current.projectId === scope.project && current.channels[scope.project] === scope.channel) return current;
+  return { projectId: scope.project, channels: { ...current.channels, [scope.project]: scope.channel } };
 }
 
 const singleLayout = "(width < 44rem)";
@@ -119,18 +138,29 @@ function useChannelTasks(path: string, revision: number, live: boolean) {
 
 export function App({ Operations = OperationsPanel }: { Operations?: ComponentType<OperationsProps> } = {}) {
   useIconTips();
-  const [selection, setSelection] = useState(() => readLocal<Selection>(selectionKey, { channels: {} }));
+  const [initial] = useState(() => readView());
+  useLayoutEffect(() => {
+    if (!initial.inbox || history.state?.awDepth) return;
+    const params = panelParams(initial.panel, initial.scope?.project, initial.scope?.channel);
+    history.replaceState(history.state, "", viewLink(params));
+    params.set("inbox", initial.inbox);
+    pushView(params, 1);
+  }, [initial]);
+  const [selection, setSelection] = useState<Selection>(() => selectScope(readLocal<Selection>(selectionKey, { channels: {} }), initial.scope));
+  const exit = useRef<((leave: () => void) => void) | null>(null);
+  const restored = useRef(false);
+  const skipTabs = useRef<(() => void) | undefined>(undefined);
   const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
   const setSubareaView = useCallback((next: SubareaView) => {
     writeLocal(subareaViewKey, next);
     setSubareaViewState(next);
   }, []);
-  const [page, setPage] = useState<GlobalPage>();
+  const [page, setPage] = useState<GlobalPage | undefined>(initial.page);
   const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
   const manageChannel = useRef<(channel: Channel) => void>(null);
-  const [panel, setPanel] = useState<ActivePanel>();
+  const [panel, setPanel] = useState<ActivePanel | undefined>(initial.panel);
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
-  const [pane, setPane] = useState<"list" | "chat">(selection.projectId ? "chat" : "list");
+  const [pane, setPane] = useState<"list" | "chat">(selection.projectId || initial.panel ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
   const [mention, setMention] = useState<Target>();
@@ -146,7 +176,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [skillDrafts] = useState(createSkillDrafts);
   const [experienceDrafts] = useState(createExperienceDrafts);
   const [focusedDecision, setFocusedDecision] = useState<Pick<Decision, "id" | "version">>();
-  const [inbox, setInbox] = useState<{ focused?: Pick<Decision, "id" | "version">; prior: Element | null }>();
+  const [inbox, setInbox] = useState<{ tab: InboxTab; focused?: Pick<Decision, "id" | "version">; prior: Element | null } | undefined>(
+    initial.inbox ? { tab: initial.inbox, prior: null } : undefined,
+  );
   const [origins, setOrigins] = useState<{
     selection: Selection; pane: typeof pane; panel?: ActivePanel; page?: GlobalPage; path: string;
     focusedMember?: { path: string; member: Member };
@@ -391,12 +423,41 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openInbox(focused?: Pick<Decision, "id" | "version">) {
-    history.pushState({ inbox: true }, "");
-    setInbox({ focused, prior: document.activeElement });
+    const tab = focused || unresolved?.length || !summary.unread ? "pending" : "unread";
+    const params = panelParams(linkedPanel, projectId, channelId);
+    params.set("inbox", tab);
+    pushView(params, 1);
+    setInbox({ tab, focused, prior: document.activeElement });
+  }
+
+  function changeInboxTab(tab: InboxTab) {
+    if (!inbox || tab === inbox.tab) return;
+    const params = panelParams(linkedPanel, projectId, channelId);
+    params.set("inbox", tab);
+    pushView(params, (history.state?.awDepth ?? 0) + 1);
+    setInbox({ ...inbox, tab });
+  }
+
+  function closeInbox() {
+    if (history.state?.awDepth) history.go(-history.state.awDepth);
+    else {
+      const params = viewParams();
+      params.delete("inbox");
+      history.replaceState(null, "", viewLink(params));
+      setInbox(undefined);
+    }
   }
 
   function jumpFromInbox(target: Scope & { subarea_id?: string }, message: string, decision?: Pick<Decision, "id" | "version">) {
     if (!target.channel_id || !inbox) return;
+    const depth = history.state?.awDepth ?? 0;
+    if (depth > 1) {
+      skipTabs.current = () => jumpFromInbox(target, message, decision);
+      history.go(1 - depth);
+      return;
+    }
+    history.replaceState(null, "", viewLink(new URLSearchParams()));
+    restored.current = true;
     setOrigins([...origins, { selection, pane, panel, page, path, focusedMember, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
     navigate(target.project_id, target.channel_id, message, selection.channels, target.subarea_id);
@@ -422,15 +483,79 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setOrigins(origins.slice(0, -1));
   }
 
-  useEffect(() => {
-    if (!inbox && !origins.length) return;
+  const linkedPanel = panel === "member" ? "members" : panel;
+  const route = page ? "page=" + page : linkedPanel ? "panel=" + linkedPanel : "";
+  const lastRoute = useRef(route);
+  useLayoutEffect(() => {
+    const changed = lastRoute.current !== route;
+    lastRoute.current = route;
+    if (inbox) return;
+    const params = page ? new URLSearchParams(route) : panelParams(linkedPanel, projectId, channelId);
+    if (restored.current) {
+      restored.current = false;
+      if (!page && !readView().inbox) history.replaceState(history.state, "", viewLink(params));
+    } else if (changed) {
+      pushView(params);
+    } else if (linkedPanel && !page && channelId && readView().panel === linkedPanel) {
+      const url = viewLink(params);
+      if (url !== window.location.pathname + window.location.search + window.location.hash) history.replaceState(history.state, "", url);
+    }
+  }, [route, inbox, linkedPanel, page, projectId, channelId]);
+
+  useLayoutEffect(() => {
     function back() {
-      if (inbox) setInbox(undefined);
-      else returnFromInbox();
+      if (skipTabs.current) {
+        const jump = skipTabs.current;
+        skipTabs.current = undefined;
+        jump();
+        return;
+      }
+      const view = readView();
+      const tab = view.inbox;
+      if (tab) {
+        setInbox(current => ({ prior: current?.prior ?? document.activeElement, tab }));
+        return;
+      }
+      if (inbox) {
+        setInbox(undefined);
+        return;
+      }
+      if (origins.length) {
+        restored.current = true;
+        returnFromInbox();
+        return;
+      }
+      if (page === view.page && linkedPanel === view.panel && !view.scope) return;
+      function apply() {
+        restored.current = true;
+        cancelSearch();
+        setSelection(current => selectScope(current, view.scope));
+        setPage(view.page);
+        setPanel(view.panel);
+        setPane("chat");
+        setFocusedRun(undefined);
+        setFocusedMember(undefined);
+        setFocusedTask(undefined);
+        setFocusedDecision(undefined);
+        setJump(undefined);
+        setMention(undefined);
+        setTaskReference(undefined);
+      }
+      if (page && exit.current) {
+        const url = window.location.href;
+        const state = history.state;
+        let accepted = false;
+        exit.current(() => {
+          accepted = true;
+          history.replaceState(state, "", url);
+          apply();
+        });
+        if (!accepted) history.pushState(null, "", viewLink(new URLSearchParams(route)));
+      } else apply();
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
-  }, [inbox, origins]);
+  });
 
   useEffect(() => {
     if (returnFocus.current?.path !== path) return;
@@ -780,7 +905,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       setPanel(panel === key ? undefined : key);
       setPane("chat");
     }} /> : null;
-  const shell = <AppShell pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+  const shell = <AppShell settingsExit={exit} pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     alerts={treeAlerts}
     onUseChat={!mobile && path && pane === "list" ? () => setPane("chat") : undefined}
     onCloseSubarea={() => openSubarea(undefined)}
@@ -804,7 +929,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
       {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
-      focused={inbox.focused} onClose={() => history.back()} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
+      focused={inbox.focused} activeTab={inbox.tab} onTab={changeInboxTab} onClose={closeInbox} onRead={() => invalidate("inbox")} onJump={jumpFromInbox}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <div role="status">

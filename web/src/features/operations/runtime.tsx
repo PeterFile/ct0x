@@ -6,14 +6,16 @@ import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
-import type { StatusTone } from "../../ui/format";
+import { statusTone, timestamp, type StatusTone } from "../../ui/format";
+import { Check, Form, Submit } from "../../ui/FormControls";
+import { Data } from "../../ui/ReadState";
+import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
   ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,
 } from "../../api/types";
 import {
-  badgeTone, Check, Data, Facts, failure, Form, id, projectPath, query, RecordView, scopedQuery,
-  Submit, TechnicalFacts, timestamp, usePage, useRead, type PanelContext, type Write,
+  failure, id, projectPath, query, scopedQuery, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
@@ -474,7 +476,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
     {tracing && (verified ?
-      <OpenTrace run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
+      <OpenTrace trigger={direct ? timeline : entry} run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });
@@ -515,7 +517,7 @@ export function Reconcile({ context, write }: ViewProps) {
       {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
         <header>
           <h3>{attemptName(context, attempt)}</h3>
-          <span className="ui-badge" data-state={attempt.state} data-tone={badgeTone(attempt.state)}>{runStates[attempt.state]}</span>
+          <span className="ui-badge" data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</span>
         </header>
         <div className="attempt-meta">
           <span>执行 {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?

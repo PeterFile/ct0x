@@ -36,9 +36,17 @@ async page => {
   await shortcut.getByText("68%").waitFor();
   await shortcut.getByText("59%").waitFor();
   await page.screenshot({ path: "quota-sidebar.png" });
-  await shortcut.click();
+  await shortcut.press("Enter");
   const popover = page.getByRole("dialog", { name: "使用量" });
   await popover.waitFor();
+  if (!await popover.evaluate(node => node === document.activeElement)) throw Error("使用量面板未获得焦点");
+  await page.keyboard.press("Tab");
+  if (!await popover.evaluate(node => node.contains(document.activeElement) && node !== document.activeElement)) {
+    throw Error("键盘无法进入使用量面板操作区");
+  }
+  await page.keyboard.press("Escape");
+  if (await popover.count() || !await shortcut.evaluate(node => node === document.activeElement)) throw Error("退出面板未回到额度按钮");
+  await shortcut.click();
   await popover.getByText("5h 剩余").first().waitFor();
   await popover.getByText("周剩余").waitFor();
   await page.screenshot({ path: "quota-popover.png" });
@@ -61,5 +69,23 @@ async page => {
   await button("保存设置").click();
   await settings.getByText(/监控已关闭/).waitFor();
   if (report.threshold !== 78) throw Error("提醒线未保存");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  current.windows[0].resets_at = new Date(Date.now() - 60000).toISOString();
+  await page.reload();
+  await button("查看账号与额度").click();
+  await popover.getByText("待确认恢复", { exact: true }).waitFor();
+  const progress = popover.getByRole("progressbar", { name: "额度助手 5h 额度" });
+  if (await progress.getAttribute("aria-valuenow") !== "18") throw Error("重置到期不能提前恢复额度");
+  current.windows[0].used_percent = 0;
+  current.windows[0].resets_at = new Date(Date.now() + 7200000).toISOString();
+  await popover.getByRole("button", { name: "刷新 额度助手 额度" }).click();
+  await popover.getByText("+82% 已恢复").waitFor();
+  if (!await progress.evaluate(bar => {
+    const segments = [...bar.querySelectorAll(".ui-progress-segment")];
+    return bar.getAttribute("aria-valuenow") === "100" && segments.length === 5 &&
+      segments.every(part => part.clientWidth > 0 && Number(getComputedStyle(part).opacity) > 0);
+  })) throw Error("减少动态效果时恢复的额度不可见");
+  await page.screenshot({ path: "quota-restored.png" });
   return "quotas-e2e passed";
 }

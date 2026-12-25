@@ -339,7 +339,6 @@
 .worktree-review-task .worktree-review-files li button { min-height: 32px; }
 .worktree-review-task .worktree-review-files li button small { max-width: 46%; }
 .worktree-review-task .worktree-review-files li button span { white-space: pre-wrap; }
-.worktree-review-task .worktree-review-files li button[aria-pressed=true] { box-shadow: inset 2px 0 var(--color-accent); }
 .worktree-review-task .worktree-review-diff { min-height: 0; overscroll-behavior: contain; }
 .worktree-file-heading {
   position: sticky;

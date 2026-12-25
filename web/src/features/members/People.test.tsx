@@ -563,6 +563,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   const trigger = pickerTrigger();
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const search = pickerSearch();
+  expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
   expect(search).toHaveFocus();
   expect(screen.queryByRole("button", { name: /终端/ })).toBeNull();
   fireEvent.keyDown(search, { key: "ArrowDown" });
@@ -573,6 +574,8 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   pick("Codex");
   pick("应用选择");
   expect(trigger).toHaveTextContent("Codex");
+  expect(trigger).toHaveFocus();
+  expect(screen.getByLabelText("名称")).toHaveValue("蓝鲸");
   fireEvent.click(trigger);
   fireEvent.change(pickerSearch(), { target: { value: "PI" } });
   expect(screen.getByRole("button", { name: "Pi" })).toBeVisible();

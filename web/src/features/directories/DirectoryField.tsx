@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { ApiError, errorText, request } from "../../api/client";
 import type { ApiRequest } from "../../api/client";
@@ -16,31 +17,32 @@ type FieldProps = {
 };
 
 export function DirectoryField({ label, path, onSelect, disabled, read = request }: FieldProps) {
-  const [open, setOpen] = useState(false);
+  const [trigger, setTrigger] = useState<HTMLElement>();
   const hint = useId();
   return <div className="directory-field" data-selected-path={!!path || undefined}>
     <label>{label}（必选）
       <textarea rows={1} readOnly aria-required="true" disabled={disabled} value={path} placeholder="尚未选择"
-        aria-haspopup="dialog" aria-describedby={hint} onClick={() => setOpen(true)}
+        aria-haspopup="dialog" aria-describedby={hint} onClick={event => setTrigger(event.currentTarget)}
         onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== " ") return;
           event.preventDefault();
-          setOpen(true);
+          setTrigger(event.currentTarget);
         }} />
     </label>
-    <button type="button" disabled={disabled} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button type="button" disabled={disabled} aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
       <Icon name="folder" size={16} /> 浏览本机目录
     </button>
     <p id={hint} className="directory-hint">
       {!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。
     </p>
     <span aria-live="polite" className="sr-only">{path && `已选择目录 ${path}`}</span>
-    {open && createPortal(<DirectoryPicker initialPath={path || undefined} onSelect={onSelect} read={read}
-      onClose={() => setOpen(false)} />, document.body)}
+    {trigger && createPortal(<DirectoryPicker trigger={trigger} initialPath={path || undefined} onSelect={onSelect} read={read}
+      onClose={() => setTrigger(undefined)} />, document.body)}
   </div>;
 }
 
 type PickerProps = {
+  trigger: HTMLElement;
   initialPath?: string;
   onSelect: (path: string) => void;
   onClose: () => void;
@@ -58,7 +60,7 @@ function browseError(error: unknown) {
   return errorText(error);
 }
 
-function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) {
+function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: PickerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const locationId = useId();
@@ -69,9 +71,10 @@ function DirectoryPicker({ initialPath, onSelect, onClose, read }: PickerProps) 
   const [view, setView] = useState<DirectoryView>({ state: "loading" });
 
   useEffect(() => {
-    if (dialog.current && !dialog.current.open) dialog.current.showModal();
+    const restore = openDialogStep(dialog.current!, trigger);
     opening.current = false;
-  }, []);
+    return restore;
+  }, [trigger]);
 
   useEffect(() => {
     const controller = new AbortController();
