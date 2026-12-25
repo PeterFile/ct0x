@@ -154,14 +154,7 @@ function MemberNoticeText({ content, created, creator }: {
   const role = created?.role && `」（角色：${created.role}）`;
   const joined = "，已加入频道";
   if (role && created.role && (suffix === role || suffix === role + joined)) {
-    if (created.role.length > 36 || created.role.includes("\n")) {
-      return <>{parts}」{suffix === role + joined && joined}
-        <details className="notice-details"><summary>完整角色</summary><p>{created.role}</p></details>
-      </>;
-    }
-    return <>{parts}」<span className="member-notice-role">
-      <span className="sr-only">（角色：</span>{created.role}<span className="sr-only">）</span>
-    </span>{suffix === role + joined && joined}</>;
+    return <>{parts}」{suffix === role + joined && joined}</>;
   }
   if (cursor < content.length) parts.push(content.slice(cursor));
   return <>{parts}</>;
@@ -800,11 +793,13 @@ export function Chat({
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                   <span className="member-notice-mark" aria-hidden="true" />
                   <div className="message-body">
-                    <MemberNoticeText
-                      content={message.content}
-                      created={memberById.get(message.sender_id)}
-                      creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
-                    />{" "}
+                    <span className="member-notice-text">
+                      <MemberNoticeText
+                        content={message.content}
+                        created={memberById.get(message.sender_id)}
+                        creator={memberById.get(message.sender_id)?.creator_id ? memberById.get(memberById.get(message.sender_id)!.creator_id!) : undefined}
+                      />
+                    </span>
                     {timestamp}
                   </div>
                   <div className="message-actions">{actions}</div>
