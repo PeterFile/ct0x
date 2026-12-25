@@ -74,18 +74,18 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   });
   const view = render(chat());
   await waitFor(() => expect(calls.some(url => url.pathname.endsWith("/changes"))).toBe(true));
-  const trigger = await screen.findByRole("button", { name: /3 个文件有变更/ });
+  const trigger = await screen.findByRole("button", { name: /变更文件.*3/ });
   expect(trigger.closest("article")).toHaveTextContent(reply.content);
-  expect(trigger).toHaveTextContent("运行期间观察到");
   expect(trigger).toHaveTextContent("+2");
   expect(trigger).toHaveTextContent("−1");
-  expect(screen.getAllByRole("button", { name: /文件有变更/ })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /变更文件/ })).toHaveLength(1);
   const queries = calls.filter(url => url.pathname.endsWith("/changes"));
   expect(queries).toHaveLength(1);
   expect(queries[0].searchParams.get("message_ids")).toBe("r,other");
   expect(queries[0].searchParams.get("channel_id")).toBe("c");
   expect(calls.some(url => url.pathname.endsWith("/file"))).toBe(false);
   fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: /note\.txt/ }));
   const dialog = await screen.findByRole("dialog", { name: "本次变更" });
   expect(dialog).toHaveTextContent("小白");
   expect(dialog).toHaveTextContent("已合入 fix");
@@ -101,7 +101,7 @@ it("只在同频道同成员的正式回复下显示本轮，按需读文件，�
   revoked = true;
   view.rerender(chat(1));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(screen.queryByRole("button", { name: /文件有变更/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /变更文件/ })).toBeNull();
 });
 
 it("区分本轮差异和续办工作树的合入去向，待核对时不报成功", async () => {
@@ -174,7 +174,7 @@ it("按接口上限分批读取，不给普通聊天放空摘要", async () => {
   await waitFor(() => expect(batches).toHaveLength(2));
   expect(batches.every(group => group.length <= 50)).toBe(true);
   expect(new Set(batches.flat()).size).toBe(53);
-  expect(screen.queryByText(/文件有变更/)).toBeNull();
+  expect(screen.queryByText(/变更文件/)).toBeNull();
 });
 
 it("原目录观察不声称全部归属成员，超限部分不冒充零行，保留来源", async () => {
@@ -300,7 +300,8 @@ it("原目录下同名文件按目录切换，归档后立即清除整轮", asyn
     return Response.json({ items: [] });
   });
   const view = render(chat());
-  fireEvent.click(await screen.findByRole("button", { name: /2 个文件有变更.*运行期间观察到/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /变更文件.*2/ }));
+  fireEvent.click(screen.getByRole("button", { name: /目录 1\/note\.txt/ }));
   const dialog = await screen.findByRole("dialog", { name: "本次变更" });
   expect(await within(dialog).findByText("保留内容 0")).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: /目录 2\/note.txt/ }));
@@ -309,7 +310,7 @@ it("原目录下同名文件按目录切换，归档后立即清除整轮", asyn
   revoked = true;
   view.rerender(chat(1));
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(screen.queryByRole("button", { name: /文件有变更/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /变更文件/ })).toBeNull();
 });
 
 it("查看同一条成员消息的变更后，保留对原问题的答复草稿", async () => {
@@ -330,11 +331,12 @@ it("查看同一条成员消息的变更后，保留对原问题的答复草稿"
     return Response.json({ patch: "" });
   });
   render(chat(0, question));
-  const summary = await screen.findByRole("button", { name: /文件有变更/ });
+  const summary = await screen.findByRole("button", { name: /变更文件/ });
   fireEvent.click(screen.getByRole("button", { name: "回复" }));
   const input = screen.getByRole("textbox", { name: "消息" });
   fireEvent.change(input, { target: { value: "保留原格式" } });
   fireEvent.click(summary);
+  fireEvent.click(screen.getByRole("button", { name: /note\.txt/ }));
   fireEvent.click(await screen.findByRole("button", { name: "关闭变更" }));
   expect(input).toHaveValue("保留原格式");
   fireEvent.click(screen.getByRole("button", { name: "发送答复" }));
@@ -374,9 +376,9 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
     return Response.json({ patch: "" });
   });
   await act(async () => { render(chat(0, question)); });
-  const summary = await screen.findByRole("button", { name: /文件有变更/ });
+  const summary = await screen.findByRole("button", { name: /变更文件.*2/ });
   const row = within(screen.getByRole("article"));
-  expect(row.getByRole("button", { name: /2 个文件有变更.*运行期间观察到/ })).toBe(summary);
+  expect(row.getByRole("button", { name: /变更文件.*2/ })).toBe(summary);
   const card = row.getByRole("form", { name: question.question.text });
   fireEvent.click(within(card).getByRole("radio", { name: "是" }));
   fireEvent.change(within(card).getByRole("textbox"), { target: { value: "保留中文表头" } });
@@ -385,6 +387,7 @@ it("同条回复打开追踪与运行期间差异后，问题答案、中文草�
   await act(() => vi.dynamicImportSettled());
   fireEvent.click(await screen.findByRole("button", { name: "关闭追踪" }));
   fireEvent.click(summary);
+  fireEvent.click(row.getByRole("button", { name: /note\.txt/ }));
   await act(() => vi.dynamicImportSettled());
   const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
   expect(dialog.getByText(/运行前原目录已有改动/)).toBeVisible();

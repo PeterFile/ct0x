@@ -67,6 +67,7 @@
   --color-diff-del-edit: rgb(248 81 73 / 32%);
   --color-diff-select-bg: rgb(110 154 204 / 24%);
   --color-diff-line-select: rgb(255 255 255 / 5.5%);
+  --color-diffstat-empty: rgb(255 255 255 / 12%);
   --color-code-keyword: #c4a3e8;
   --color-code-string: #88cf9b;
   --color-code-number: #e8b07d;
@@ -149,6 +150,10 @@
   --motion-fast: 120ms;
   --motion-duration: 160ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --motion-changes-expand: 280ms;
+  --motion-changes-collapse: 230ms;
+  --motion-changes-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-changes-ease-out: cubic-bezier(0.4, 0, 0.2, 1);
   --control-height: 2.25rem;
   --control-height-sm: 1.875rem;
   --header-height: 44px;
@@ -167,5 +172,7 @@
   :root {
     --motion-fast: 0ms;
     --motion-duration: 0ms;
+    --motion-changes-expand: 0ms;
+    --motion-changes-collapse: 0ms;
   }
 }

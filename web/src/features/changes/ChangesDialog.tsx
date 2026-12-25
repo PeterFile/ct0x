@@ -34,7 +34,11 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   </section>;
 }
 
-export default function ChangesDialog({ trigger, run, onLocate, onClose }: ChangeProps & { trigger: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
+export default function ChangesDialog({ trigger, run, initialKey, onLocate, onClose }: ChangeProps & {
+  trigger: RefObject<HTMLButtonElement | null>;
+  initialKey?: string;
+  onClose: () => void;
+}) {
   const { counts, source, label } = changeOverview(run);
   const project = useContext(ChangeProjects)?.find(item => item.id === run.project_id);
   const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && "任务 " + run.task_id)]
@@ -46,7 +50,7 @@ export default function ChangesDialog({ trigger, run, onLocate, onClose }: Chang
   const dialog = useRef<HTMLDialogElement>(null);
   const origin = useRef<HTMLParagraphElement>(null);
   const [visible, setVisible] = useState(false);
-  const [selected, setSelected] = useState<string>();
+  const [selected, setSelected] = useState<string | undefined>(initialKey);
   const current = run.files.find(file => file.key === selected) ?? run.files[0];
   const single = run.files.length === 1;
   const sharedCount = single && current.attribution !== "conflict" && knownLines(current);
