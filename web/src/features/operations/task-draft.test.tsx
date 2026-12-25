@@ -32,6 +32,7 @@ it.each([{ channel_id: "other" }, { title: "不同的任务" }, { assignee_membe
 );
 
 async function start() {
+  history.replaceState(null, "", "/");
   localStorage.clear();
   const scope = { project_id: "studio", channel_id: "chat" };
   const member = { ...scope, id: "one", name: "林间", status: "active" };

@@ -118,7 +118,6 @@
 }
 .tree-project-row[data-active="true"] .tree-project-button {
   color: var(--color-heading);
-  font-weight: var(--weight-semibold);
 }
 .tree-project-button > span {
   flex: 1;
@@ -268,7 +267,6 @@
 }
 .tree-archive .tree-channel { font-weight: var(--weight-normal); }
 .tree-scope-row[data-selected=true] { background-color: var(--color-selected); }
-.tree-scope-row[data-selected=true] .tree-channel { font-weight: var(--weight-medium); }
 .tree-scope-row:is([data-selected=true], :hover, [data-menu-open="true"]) .tree-channel { color: var(--color-heading); }
 .tree-scope-row:is([data-selected=true], :hover, [data-menu-open="true"]) .tree-channel svg { color: var(--color-secondary); }
 .tree-scope-row .channel-settings {

@@ -159,12 +159,10 @@
 }
 .task-timeline-card[data-card-tone="danger"] {
   border-color: var(--color-danger-border);
-  box-shadow: inset 3px 0 0 var(--color-danger);
 }
 .task-timeline-card[data-card-tone="warning"] { border-color: var(--color-warning-border); }
 .task-timeline-card[data-card-tone="brand"] {
   border-color: var(--color-rule-strong);
-  box-shadow: inset 2px 0 0 var(--color-indicator);
 }
 .task-timeline-card[data-card-tone="success"] { border-color: var(--color-success-border); }
 .task-timeline-card-head {

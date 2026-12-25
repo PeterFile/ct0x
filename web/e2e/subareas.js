@@ -9,11 +9,11 @@ async page => {
   await button(page, "测试").click();
   await button(page, "群").click();
   const tip = page.getByRole("tooltip");
-  const checkTip = async (name, side) => {
+  const checkTip = async (name, side, text = name) => {
     const trigger = button(page, name);
     if (await trigger.getAttribute("title") !== null) throw Error(name + "仍使用浏览器默认提示");
     await trigger.hover();
-    await tip.filter({ hasText: name }).waitFor();
+    await tip.filter({ hasText: text }).waitFor();
     if (await tip.getAttribute("data-side") !== side) throw Error(name + "提示方向错误");
     const box = await tip.boundingBox();
     if (!box || box.x < 0 || box.y < 0 || box.x + box.width > 1280 || box.y + box.height > 800) throw Error(name + "提示超出窗口");
@@ -22,13 +22,13 @@ async page => {
   await inboxButton.hover();
   if (await inboxButton.getAttribute("title") || await inboxButton.getAttribute("data-tip") || !await inboxButton.getByText("收件箱", { exact: true }).isVisible()) throw Error("已具名的收件箱不应再有同名提示");
   await page.screenshot({ path: "inbox-tip.png" });
-  await checkTip("添加附件或引用文件、任务", "above");
+  await checkTip("添加附件或引用文件、任务", "above", "附件");
   await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
   await page.getByRole("form", { name: "发到 #群", exact: true }).getByText("发到 #群", { exact: true }).waitFor();
   await button(page, "子区").press("Enter");
   await menu.getByRole("searchbox").waitFor();
-  await checkTip("关闭子区", "below");
+  await checkTip("创建", "below");
   await page.screenshot({ path: "dialog-tip.png" });
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
@@ -40,6 +40,7 @@ async page => {
   await reference.press("Enter");
   const picker = page.getByRole("dialog", { name: "引用文件或任务", exact: true });
   await picker.getByRole("searchbox").waitFor();
+  if (await page.locator("dialog[open]").count() !== 1 || await menu.isVisible()) throw Error("选择引用时子区弹窗没有暂停");
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
   if (!await reference.evaluate(node => document.activeElement === node) || await menu.getByLabel("子区名称", { exact: true }).inputValue() !== "整理导出") {
@@ -67,7 +68,7 @@ async page => {
   await button(menu, "关闭子区").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
-  await button(inbox, "待我处理").click();
+  await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
   if (!await choice(inbox).isChecked()) throw Error("收件箱丢失了子区选项");
   await button(inbox, "关闭收件箱").click();
   await timeline.getByText("整理导出", { exact: true }).click();
@@ -150,7 +151,6 @@ async page => {
   const reloadWidths = async (area, sidebar) => {
     await page.reload();
     await split.waitFor();
-    await button(page, "频道侧栏").click();
     await context.waitFor();
     if (Math.abs((await split.boundingBox()).width - area) > 1 ||
         Math.abs((await context.boundingBox()).width - sidebar) > 1) throw Error("刷新后未分别恢复栏宽");

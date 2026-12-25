@@ -33,8 +33,8 @@ async page => {
   const response = page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/me/agent-runs/" + id) && r.ok());
   await history.getByRole("button", { name: /追踪.*已停止/ }).click();
   const run = await (await response).json();
-  await dialog.getByRole("button", { name: /^读取样例/ }).waitFor();
-  await dialog.getByRole("button", { name: /运行测试/ }).waitFor();
+  await dialog.getByRole("listitem").filter({ hasText: "读取样例" }).waitFor();
+  await dialog.getByRole("listitem").filter({ hasText: "运行测试" }).waitFor();
   await page.screenshot({ path: "mobile/member-trace.png" });
   await dialog.getByRole("button", { name: "定位触发消息" }).press("Enter");
   await dialog.waitFor({ state: "detached" });

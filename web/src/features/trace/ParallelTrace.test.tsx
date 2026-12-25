@@ -377,5 +377,5 @@ it("协作全程存在已终止轮次时状态徽章不误标为已完成", asyn
   });
   await openTrace();
   const dialog = screen.getByRole("dialog", { name: "追踪" });
-  expect(dialog.querySelector(".trace-status-pill")).toHaveTextContent("已终止");
+  expect(dialog.querySelector(".trace-status")).toHaveTextContent("已终止");
 });

@@ -299,9 +299,17 @@ details[open] > summary .usage-limits { display: none; }
   min-width: 0;
   min-height: 120px;
   align-items: stretch;
-  background: repeating-linear-gradient(to top, var(--color-rule) 0 1px, transparent 1px 25%);
+  position: relative;
   border-bottom: var(--border-rule);
 }
+.usage-chart::before, .usage-chart::after {
+  content: "";
+  position: absolute;
+  inset: 25% 0;
+  border-block: var(--border-rule);
+  pointer-events: none;
+}
+.usage-chart::after { inset: 50% 0 auto; border-bottom: 0; }
 .usage-chart button {
   position: relative;
   flex: 1;
@@ -327,6 +335,7 @@ details[open] > summary .usage-limits { display: none; }
 .usage-chart button[data-highlight=true] i { background: var(--color-mention); }
 @media (any-pointer: coarse) {
   .usage-trend .usage-chart-wrap { display: block; min-height: auto; }
+  .usage-chart::before, .usage-chart::after,
   .usage-trend .usage-peak, .usage-trend .usage-chart svg { display: none; }
   .usage-trend .usage-chart {
     display: grid;

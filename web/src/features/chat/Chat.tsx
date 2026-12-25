@@ -1,7 +1,8 @@
 import { StatusMark, TaskMark } from "../operations/StatusMark";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { handleMenuKey } from "../../ui/menuKeys";
 import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -332,6 +333,8 @@ export function Chat({
   const fileInput = useRef<HTMLInputElement>(null);
   const fileMenuWrap = useRef<HTMLDivElement>(null);
   const fileButton = useRef<HTMLButtonElement>(null);
+  const pickerId = useId();
+  const referenceLimitId = useId();
   const pickerList = useRef<HTMLDivElement>(null);
   const handledMention = useRef(0);
   const handledTaskReference = useRef(0);
@@ -440,26 +443,15 @@ export function Chat({
     setReferenceOpen(false);
   }, [path, subareaId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!fileMenuOpen) return;
     fileMenuWrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
     function onPointerDown(event: PointerEvent) {
       if (event.target instanceof Node && fileMenuWrap.current?.contains(event.target)) return;
       setFileMenuOpen(false);
     }
-    function onKeyDown(event: globalThis.KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      setFileMenuOpen(false);
-      fileButton.current?.focus();
-    }
     document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("keydown", onKeyDown, true);
-    };
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
   }, [fileMenuOpen]);
 
   useEffect(() => {
@@ -942,7 +934,7 @@ export function Chat({
           closePicker();
         }}>
           {pickerEmpty ? <div className="recipient-picker" role="group" aria-label={memberPicker ? "选择要提及的成员" : "选择要引用的任务"}>
-            <header className="picker-empty" id={memberPicker ? "mention-choices" : "task-reference-choices"}>
+            <header className="picker-empty" id={pickerId}>
               <span role="status">{memberPicker ? "没有其他匹配的成员" : "没有匹配的可引用任务"}</span>
               <button type="button" className="button-link" aria-description={memberPicker ? "关闭成员选择" : "关闭任务选择"}
                 onClick={closePicker}>关闭并保留文字</button>
@@ -955,10 +947,10 @@ export function Chat({
                 <Icon name="close" size={16} />
               </button>
             </header>
-            <div ref={pickerList} id="mention-choices">
+            <div ref={pickerList} id={pickerId}>
               {choices.map((member, index) => {
                 const entry = names.get(member.id);
-                return <button key={member.id} id={`mention-${index}`} type="button" aria-label={entry?.label}
+                return <button key={member.id} id={`${pickerId}-${index}`} type="button" aria-label={entry?.label}
                   data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
                   <Avatar id={member.id} size={24} />
                   <span>{entry?.name}<small>{entry?.label.slice(entry.name.length)}</small></span>
@@ -972,13 +964,13 @@ export function Chat({
                 <Icon name="close" size={16} />
               </button>
             </header>
-            <div ref={pickerList} id="task-reference-choices">
+            <div ref={pickerList} id={pickerId}>
               {referencesFull ? <span className="muted" role="status">文件和任务合计最多 16 项，请先移除已有引用。</span> :
                 taskCatalog.error && !taskCatalog.data ? <span className="muted" role="alert">任务读取失败：{taskCatalog.error}　关闭后重新输入 # 可重试。</span> :
                 !taskCatalog.data ? <span className="muted" role="status">正在读取任务…</span> :
                 taskChoices.map((task, index) => {
                   const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
-                  return <button key={task.id} id={`task-ref-${index}`} type="button"
+                  return <button key={task.id} id={`${pickerId}-${index}`} type="button"
                     data-selected={index === selected} onClick={() => chooseTask(task, taskPicker.token)}>
                     <span className="task-picker-title">{task.title}</span>
                     <small className="task-picker-meta"><TaskMark task={task} />{assignee ? `${assignee} ` : ""}{taskStatusLabel(task)}</small>
@@ -1074,28 +1066,27 @@ export function Chat({
                 }} onClick={() => setFileMenuOpen(open => !open)}>
                 <Icon name="paperclip" size={16} />
               </button>
-              {fileMenuOpen && <div className="composer-file-popover" role="menu" aria-label="文件操作" onKeyDown={event => {
-                if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
-                event.preventDefault();
-                const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled")];
-                const at = items.indexOf(document.activeElement as HTMLButtonElement);
-                const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : at + (event.key === "ArrowDown" ? 1 : -1);
-                items[(next + items.length) % items.length]?.focus();
-              }}>
-                <button type="button" role="menuitem" onClick={() => {
+              {fileMenuOpen && <div className="composer-file-popover">
+                <div role="menu" aria-label="文件操作" onKeyDown={event => handleMenuKey(event, () => {
                   setFileMenuOpen(false);
-                  textarea.current?.focus();
-                  fileInput.current?.click();
-                }}>
-                  <Icon name="plus" size={15} /><span>添加附件</span>
-                </button>
-                <button type="button" role="menuitem" disabled={referencesFull} onClick={() => {
-                  setFileMenuOpen(false);
-                  setReferenceOpen(true);
-                }}>
-                  <Icon name="file" size={15} /><span>引用文件或任务</span>
-                </button>
-                {referencesFull && <small role="status">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
+                  fileButton.current?.focus({ preventScroll: true });
+                })}>
+                  <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+                    setFileMenuOpen(false);
+                    textarea.current?.focus();
+                    fileInput.current?.click();
+                  }}>
+                    <Icon name="plus" size={15} /><span>添加附件</span>
+                  </button>
+                  <button type="button" role="menuitem" tabIndex={-1} disabled={referencesFull}
+                    aria-describedby={referencesFull ? referenceLimitId : undefined} onClick={() => {
+                    setFileMenuOpen(false);
+                    setReferenceOpen(true);
+                  }}>
+                    <Icon name="file" size={15} /><span>引用文件或任务</span>
+                  </button>
+                </div>
+                {referencesFull && <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
               </div>}
             </div>
             <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
@@ -1105,8 +1096,8 @@ export function Chat({
             }} />
             <textarea ref={textarea} aria-label={composerOnly ? "子区消息" : "消息"} aria-description={address}
               value={draft.content} placeholder={!draft.content && (hasContext || writing) ? "写消息" : placeholder} rows={1} onKeyDown={handleKey}
-              aria-controls={memberPicker ? "mention-choices" : taskPicker ? "task-reference-choices" : undefined}
-              aria-activedescendant={selected >= 0 ? `${memberPicker ? "mention" : "task-ref"}-${selected}` : undefined}
+              aria-controls={memberPicker || taskPicker ? pickerId : undefined}
+              aria-activedescendant={selected >= 0 ? `${pickerId}-${selected}` : undefined}
               onPaste={event => {
                 if (!event.clipboardData.files.length) return;
                 if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();

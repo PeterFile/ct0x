@@ -35,7 +35,7 @@ async source => {
         const panel = document.querySelector('dialog[open][aria-label="收件箱"]');
         if (!open || !panel) return;
         open.dialog ??= now();
-        const tab = panel.querySelector('[aria-pressed="true"]')?.getAttribute("aria-label");
+        const tab = panel.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute("aria-label");
         open.tab ??= tab;
         if (sample.pending) open.tabAfterPending ??= tab;
         if (panel.querySelector(".decision-form textarea:enabled:not([readonly])")) open.answerReady ??= now();
@@ -87,7 +87,7 @@ async source => {
       for (let i = 0; i < 2; i++) {
         await button("收件箱").click();
         const reading = i === 0 && pendingOnly;
-        const unreadTab = dialog.getByRole("button", { name: "未读消息", pressed: true });
+        const unreadTab = dialog.getByRole("tab", { name: "未读消息", selected: true });
         if (reading) {
           await page.waitForFunction(() => window.inboxTiming.opens[0]?.next);
           await unreadTab.waitFor();
@@ -104,7 +104,7 @@ async source => {
           await unreadTab.waitFor();
           await dialog.getByRole("button", { name: "在收件箱查看问题", exact: true }).click();
         } else await page.waitForFunction(index => window.inboxTiming.opens[index]?.next, i);
-        await dialog.getByRole("button", { name: "待我处理", pressed: true }).waitFor();
+        await dialog.getByRole("tab", { name: "待我处理", selected: true }).waitFor();
         for (const project of ["支付团队", "结算团队"]) {
           const section = dialog.getByRole("region", { name: project, exact: true });
           if (await section.locator('.inbox-expand[aria-description="1 项"]').count() !== 6) throw Error("项目待决数量错误");

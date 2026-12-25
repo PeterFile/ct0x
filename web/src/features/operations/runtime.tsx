@@ -476,7 +476,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
     {!tracing && <RunFiles run={run} files={files} />}
     {tracing && (verified ?
-      <OpenTrace run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
+      <OpenTrace trigger={direct ? timeline : entry} run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });

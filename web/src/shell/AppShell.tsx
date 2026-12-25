@@ -11,11 +11,12 @@ const connection = { connecting: "正在连接", offline: "连接中断，正在
 
 export function AppShell({
   projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
-  onNavigate, onList, onChat, onUseChat, onCloseSubarea,
+  onNavigate, onList, onChat, onUseChat, onCloseSubarea, settingsExit,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
   const settings = useRef<HTMLDialogElement>(null);
-  const exit = useRef<((leave: () => void) => void) | null>(null);
+  const localExit = useRef<((leave: () => void) => void) | null>(null);
+  const exit = settingsExit ?? localExit;
   const narrow = layout === "single";
   const listOnly = narrow && pane === "list";
   const projectsVisible = (layout === "full" || listOnly);
@@ -104,7 +105,7 @@ export function AppShell({
   }, []);
 
   useLayoutEffect(() => {
-    if (pageId && !settings.current?.open) settings.current?.showModal();
+    if (pageId && settings.current && !settings.current.open && !settings.current.dataset.suspended) settings.current.showModal();
     const prior = previous.current;
     previous.current = { destination, listOnly };
     if (prior.destination === destination) return;

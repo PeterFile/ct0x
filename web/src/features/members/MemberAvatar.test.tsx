@@ -50,6 +50,9 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "小林的更多操作" });
   expect(within(menu).getByRole("menuitem", { name: "成员工作记录" })).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(menu, { key: "End", keyCode: 229 });
+  expect(within(menu).getByRole("menuitem", { name: "成员工作记录" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "End" });
   expect(within(menu).getByRole("menuitem", { name: "Agent 运行日志" })).toHaveFocus();
   fireEvent.keyDown(menu, { key: "Escape" });

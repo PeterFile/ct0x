@@ -4,6 +4,7 @@ import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types
 import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
 import { ProviderIcon } from "../operations/ProviderIcon";
+import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import "./model-picker.css";
@@ -96,7 +97,6 @@ export function ModelFields({ providers, initial, owner, invalid, onApply }: {
           onApply?.();
         }
         setOpen(false);
-        trigger.current?.focus({ preventScroll: true });
       }} />, document.body)}
   </div>;
 }
@@ -144,11 +144,12 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
 
   useLayoutEffect(() => {
     const node = modal.current!;
-    if (!node.open) node.showModal();
+    const origin = anchor.getBoundingClientRect();
+    const restore = openDialogStep(node, anchor);
     search.current?.focus();
     node.querySelector<HTMLElement>('.picker-agents [aria-pressed=true]')?.scrollIntoView?.({ block: "nearest" });
     function position() {
-      const rect = anchor.getBoundingClientRect();
+      const rect = anchor.getClientRects().length ? anchor.getBoundingClientRect() : origin;
       const { offsetWidth: width, offsetHeight: height } = node;
       const below = rect.bottom + 6;
       const above = rect.top - height - 6;
@@ -164,6 +165,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", position);
+      restore();
     };
   }, [anchor]);
 

@@ -12,6 +12,35 @@ async page => {
   await button(page, "工作区设置").click();
   await button(page, "工作区用量").click();
   const report = await (await opened).json();
+  const rank = usage.getByLabel("排行维度");
+  await rank.waitFor();
+  const initial = page.url();
+  const dates = new URLSearchParams(new URL(initial).hash.slice(4));
+  if (dates.get("page") !== "usage" || !dates.has("from") || !dates.has("to")) throw Error("已应用日期没有写入链接");
+  await usage.getByLabel("开始日期").fill("2020-01-01");
+  if (page.url() !== initial) throw Error("未应用的日期进入链接");
+  await rank.selectOption("channel");
+  const shared = page.url();
+  if (!new URL(shared).hash.includes("rank=channel")) throw Error("排行维度没有写入链接");
+  const other = await page.context().browser().newPage();
+  const requests = [];
+  other.on("request", request => {
+    if (new URL(request.url()).pathname.startsWith("/api/v1/me/usage")) requests.push(request.method());
+  });
+  try {
+    await other.goto(shared);
+    const restored = other.getByLabel("排行维度");
+    await restored.waitFor();
+    if (await restored.inputValue() !== "channel" || await other.getByLabel("开始日期").inputValue() !== dates.get("from")) throw Error("新会话没有恢复用量条件");
+    await other.reload();
+    await restored.waitFor();
+    if (await restored.inputValue() !== "channel" || requests.join() !== "GET,GET") throw Error("刷新后用量读取次数或排行维度有误");
+  } finally {
+    await other.close();
+  }
+  await page.goBack();
+  await page.waitForFunction(() => document.querySelector('select[aria-label="排行维度"]')?.value === "member");
+  if (page.url() !== initial) throw Error("后退没有恢复排行");
   if (report.items.length !== 5 || report.days.length !== 7 || report.totals.calls !== 4 ||
     report.totals.aggregates !== 1 || report.totals.actual_usd !== 0.023 || report.totals.subscription_usd !== 0.00063 ||
     report.totals.estimated_usd !== 0.00451 || report.totals.unknown_costs !== 2) throw Error("工作区回执金额不一致");
@@ -133,6 +162,7 @@ async page => {
   if (!(await range.getAttribute("aria-label")).includes("atlas/large")) throw Error("下滚时丢失当前筛选");
   const top = (await page.locator(".ws-global").boundingBox()).y;
   if (Math.abs((await range.boundingBox()).y - top) > 1) throw Error("用量范围没有紧跟设置标题");
+  if (/atlas|large|本机配置/.test(decodeURIComponent(page.url()))) throw Error("敏感条件进入链接");
   await page.screenshot({ path: "usage-mobile.png" });
   await button(ledger, "定位消息").first().click();
   const message = page.locator('[data-message="' + target.message_id + '"][data-located=true]');

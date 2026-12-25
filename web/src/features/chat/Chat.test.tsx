@@ -2017,8 +2017,8 @@ it("输入 # 懒加载并筛选频道任务，键盘选择插入标题与结构�
   ]);
   expect(buttons[0]).toHaveAttribute("data-selected", "true");
   expect(buttons[2]).toHaveTextContent("林青 待开始");
-  expect(input).toHaveAttribute("aria-controls", "task-reference-choices");
-  expect(input).toHaveAttribute("aria-activedescendant", "task-ref-0");
+  expect(document.getElementById(input.getAttribute("aria-controls")!)).toContainElement(buttons[0]);
+  expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(buttons[0]);
 
   fireEvent.change(input, { target: { value: "请先看 #导出" } });
   const filtered = within(list).getAllByRole("button", { name: /导出/ });
@@ -2219,6 +2219,24 @@ it("聊天消息不渲染垂直引导线，头像按 48px 无框顶对齐渲染�
   expect(css).not.toMatch(/:has\([^)]*:has\(/);
 });
 
+it("两个编辑器的提及列表和当前候选各自关联", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => page(message)));
+  render(<>{chat([member])}{chat([member])}</>);
+  await screen.findAllByText(message.content);
+  const inputs = screen.getAllByRole("textbox", { name: "消息" });
+  for (const input of inputs) {
+    fireEvent.change(input, { target: { value: "请 @林" } });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+  }
+  const pickers = screen.getAllByRole("group", { name: "选择要提及的成员" });
+  expect(pickers).toHaveLength(2);
+  inputs.forEach((input, index) => {
+    const button = within(pickers[index]).getByRole("button", { name: "林青" });
+    expect(document.getElementById(input.getAttribute("aria-controls")!)).toContainElement(button);
+    expect(document.getElementById(input.getAttribute("aria-activedescendant")!)).toBe(button);
+  });
+});
+
 it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦点，点击外部关闭不抢回焦点", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
   openChat();
@@ -2234,6 +2252,9 @@ it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦�
   const menu = screen.getByRole("menu", { name: "文件操作" });
   const attach = within(menu).getByRole("menuitem", { name: "添加附件" });
   const reference = within(menu).getByRole("menuitem", { name: "引用文件或任务" });
+  expect(attach).toHaveFocus();
+  fireEvent.keyDown(attach, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(attach, { key: "ArrowDown", keyCode: 229 });
   expect(attach).toHaveFocus();
 
   fireEvent.keyDown(menu, { key: "ArrowDown" });
@@ -2280,7 +2301,8 @@ it("引用满 16 项时禁用引用入口、方向键跳过禁用项并保留可
   expect(attach).toBeEnabled();
   expect(attach).toHaveFocus();
   expect(reference).toBeDisabled();
-  expect(within(menu).getByRole("status")).toHaveTextContent("文件和任务合计最多 16 项，请先移除一个来源。");
+  expect(reference).toHaveAccessibleDescription("文件和任务合计最多 16 项，请先移除一个来源。");
+  expect(screen.getByRole("status", { name: "引用上限" })).toHaveTextContent("文件和任务合计最多 16 项，请先移除一个来源。");
 
   for (const key of ["ArrowDown", "ArrowUp", "End", "Home"]) {
     fireEvent.keyDown(menu, { key });

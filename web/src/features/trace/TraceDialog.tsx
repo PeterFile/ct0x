@@ -1,4 +1,4 @@
-import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type WheelEvent } from "react";
+import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -9,6 +9,7 @@ import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
+import { openDialogStep } from "../../ui/dialogStep";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
@@ -30,34 +31,6 @@ const stepIcons: Record<TraceStepIcon, IconName> = {
 };
 const ticks = [0, 0.25, 0.5, 0.75, 1];
 const replaySpeeds = [1, 2, 5, 10];
-
-const matrixCells: { x: number; y: number; group: string }[] = [];
-for (let r = 0; r < 5; r++) {
-  for (let c = 0; c < 5; c++) {
-    let group = "trace-mx-dim";
-    if (r === 2 && c === 2) group = "trace-mx-core";
-    else if ((r === 0 || r === 4) && (c === 0 || c === 4)) group = "trace-mx-corner";
-    else if ((r === 1 || r === 3) && (c === 1 || c === 3)) group = "trace-mx-diag";
-    else if ((r === 2 && (c === 1 || c === 3)) || (c === 2 && (r === 1 || r === 3))) group = "trace-mx-inner";
-    else if ((r === 2 && (c === 0 || c === 4)) || (c === 2 && (r === 0 || r === 4))) group = "trace-mx-outer";
-    matrixCells.push({ x: 1 + c * 3, y: 1 + r * 3, group });
-  }
-}
-
-function TraceMatrix({ className }: { className?: string }) {
-  const gradId = useId();
-  return <svg className={className ? `trace-matrix ${className}` : "trace-matrix"} width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-    <defs>
-      <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" className="trace-mx-stop-1" />
-        <stop offset="50%" className="trace-mx-stop-2" />
-        <stop offset="100%" className="trace-mx-stop-3" />
-      </linearGradient>
-    </defs>
-    {matrixCells.map((cell, index) => <rect key={index} x={cell.x} y={cell.y} width="2" height="2" rx="0.6"
-      className={cell.group} fill={cell.group === "trace-mx-dim" ? undefined : `url(#${gradId})`} />)}
-  </svg>;
-}
 
 type ProjectedRow = {
   row: Row;
@@ -109,6 +82,7 @@ type Props = {
   context?: PanelContext;
   graph?: RunTrace;
   files?: RunFiles;
+  trigger?: RefObject<HTMLElement | null>;
   initialRunID?: string;
   memberLabel?: string;
   onClose: () => void;
@@ -120,7 +94,7 @@ export default function TracePortal(props: Props) {
   return createPortal(<TraceDialog {...props} />, document.body);
 }
 
-export function TraceDialog({ run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
+export function TraceDialog({ trigger, run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -148,23 +122,23 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     if (current && (!current.channel_id || entry)) return runTrace(current, entry);
   }, [full, overview, current, entry]);
 
-  const statusPill = useMemo(() => {
+  const traceStatus = useMemo(() => {
     if (!trace) return undefined;
-    if (replaying) return { tone: "running" as const, label: "回放中", animated: true };
+    if (replaying) return { tone: "running" as const, label: "回放中" };
     const states = full ? (graph?.runs.map(item => item.state) ?? []) : current ? [current.state] : [];
     if (states.some(state => state === "running" || state === "starting" || state === "cancel_requested")) {
-      return { tone: "running" as const, label: "进行中", animated: true };
+      return { tone: "running" as const, label: "进行中" };
     }
     if (states.some(state => state === "failed" || state === "failed_reconciled")) {
-      return { tone: "failed" as const, label: "已失败", animated: false };
+      return { tone: "failed" as const, label: "已失败" };
     }
     if (states.some(state => state === "aborted" || state === "aborted_after_crash")) {
-      return { tone: "neutral" as const, label: "已终止", animated: false };
+      return { tone: "neutral" as const, label: "已终止" };
     }
-    if (states.some(state => state === "truncated")) return { tone: "neutral" as const, label: "输出截断", animated: false };
-    if (states.some(state => state === "unknown")) return { tone: "neutral" as const, label: "结果未知", animated: false };
-    if (states.some(state => state === "not_started")) return { tone: "neutral" as const, label: "未启动", animated: false };
-    return { tone: "done" as const, label: "已完成", animated: false };
+    if (states.some(state => state === "truncated")) return { tone: "neutral" as const, label: "输出截断" };
+    if (states.some(state => state === "unknown")) return { tone: "neutral" as const, label: "结果未知" };
+    if (states.some(state => state === "not_started")) return { tone: "neutral" as const, label: "未启动" };
+    return { tone: "done" as const, label: "已完成" };
   }, [trace, replaying, current, full, graph?.runs]);
 
   function inspect(id: string) {
@@ -181,14 +155,12 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
     search.current?.focus();
   }
 
-  useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
-  }, []);
+  useEffect(() => openDialogStep(dialog.current!, trigger?.current), [trigger]);
 
   return <dialog ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     onClose={event => {
-      if (event.target === event.currentTarget) onClose();
+      if (event.target === event.currentTarget && !event.currentTarget.dataset.suspended && !event.currentTarget.open) onClose();
     }} onKeyDown={event => {
       if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
       if (event.key === "Escape") event.stopPropagation();
@@ -211,9 +183,8 @@ export function TraceDialog({ run, context = standalone, graph: supplied, files,
         <span className="trace-title-group">
           <span className="trace-title-icon" aria-hidden="true"><Icon name="runs" size={15} /></span>
           <h2 id={title}>追踪</h2>
-          {statusPill && <span className="trace-status-pill" data-tone={statusPill.tone}>
-            {statusPill.animated ? <TraceMatrix /> : <i className="trace-status-dot" aria-hidden="true" />}
-            {statusPill.label}
+          {traceStatus && <span className="trace-status" data-tone={traceStatus.tone}>
+            {traceStatus.label}
           </span>}
         </span>
         {overview && <div className="trace-switch">
@@ -602,7 +573,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
         <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
         <span hidden={!errors.length} className="trace-failed">失败</span>
-        {replaying && <span className="trace-running-legend"><TraceMatrix />进行中</span>}
+        {replaying && <span className="trace-running-legend">进行中</span>}
       </div>
     </footer>
   </>;

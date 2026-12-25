@@ -37,7 +37,7 @@ async page => {
   await timeline.getByText("请沿用旧版列顺序。").waitFor();
   await input.fill("@小陈");
   await page.getByRole("group", { name: "选择要提及的成员" }).getByText("选择收件人", { exact: true }).waitFor();
-  await page.locator("#mention-choices").getByRole("button", { name: /小陈/ }).click();
+  await page.getByRole("group", { name: "选择要提及的成员" }).getByRole("button", { name: /小陈/ }).click();
   await send("@小陈 请帮我 Review 一下小李的修改");
   await timeline.getByText("建议保留金额列。").waitFor();
   await checkArea("已暂停");
@@ -86,10 +86,10 @@ async page => {
   if (await summary.count() !== 1 || await timeline.getByText("建议保留金额列。").count()) throw Error("短报重复或子区评审串入主频道");
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
-  await button(inbox, "未读消息").click();
+  await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
   await inbox.getByText("暂无未读消息", { exact: true }).waitFor();
   await page.screenshot({ path: "subarea-read.png" });
-  await button(inbox, "待我处理").click();
+  await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
   await inbox.getByText("使用哪个统计周期？", { exact: true }).first().waitFor();
   await button(inbox, "关闭收件箱").click();
   await button(page, "频道侧栏").click();

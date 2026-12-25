@@ -5,7 +5,7 @@ async page => {
   await button(page, "群").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
-  await button(inbox, "待我处理").click();
+  await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
   const card = inbox.getByRole("region", { name: "CLI 请求确认本次操作" });
   await card.getByText("执行 cp source.txt result.txt", { exact: true }).waitFor();
   await button(card, "拒绝本次").waitFor();
@@ -22,7 +22,7 @@ async page => {
   const original = answer.request().postDataJSON();
   if (original.permission !== "allow_once" || original.version !== saved.version || original.text) throw Error("未按当前版本明确授权");
   if (!saved.answer_id || saved.answer_progress !== "saved" || saved.question.facts) throw Error("未正确保存原生确认");
-  await button(inbox, "已答回执").click();
+  await inbox.getByRole("tab", { name: "已答回执", exact: true }).click();
   await inbox.getByText("答复已保存 仅允许本次", { exact: true }).waitFor();
   return "native-confirm-e2e passed";
 }

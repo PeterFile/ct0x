@@ -347,7 +347,6 @@
 .message-subarea .subarea-questions { padding: 2px 6px; min-height: 24px; }
 .message-subarea[data-located=true] {
   background: var(--color-brand-soft);
-  box-shadow: inset 3px 0 var(--color-indicator);
 }
 .subarea-entry .decision-card { margin: 8px 0 0; }
 .message-subarea .decision-card { margin: 8px 0 0; }

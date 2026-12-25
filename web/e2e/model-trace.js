@@ -18,6 +18,7 @@ async page => {
   await button(page, "查看追踪").click();
   const dialog = page.getByRole("dialog", { name: "追踪" });
   await dialog.waitFor();
+  if (await page.locator("dialog:modal").count() !== 1) throw Error("追踪叠加了模态窗口");
   const graph = await (await traced).json();
   const record = graph.runs.find(entry => entry.id === run.id);
   if (record?.member_id !== run.member_id || graph.project_id !== run.project_id || graph.channel_id !== run.channel_id) {
@@ -86,6 +87,13 @@ async page => {
     [...el.querySelectorAll("button, select, input")].some(item => item.getBoundingClientRect().right > window.innerWidth))) {
     throw Error("窄屏无法回放或内容越界");
   }
+  if (!await dialog.getByText("回放中", { exact: true }).isVisible() ||
+      !await rows.locator(".trace-track").first().evaluate(track => {
+        const cursor = getComputedStyle(track, "::before");
+        const grid = getComputedStyle(track, "::after");
+        return parseFloat(cursor.width) > 0 && parseFloat(cursor.left) > 0 &&
+          parseFloat(cursor.left) < track.clientWidth && grid.boxShadow !== "none";
+      })) throw Error("回放位置或时间刻度不可见");
   await page.screenshot({ path: "mobile.png" });
   await button(dialog, "结束重放").click();
   if (await entries.count() !== 4) throw Error("结束重放后未恢复全部步骤");

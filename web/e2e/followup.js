@@ -16,7 +16,7 @@ async page => {
     await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
     if (reference) {
       await button(menu, "引用文件或任务").click();
-      await button(page, "历史任务").click();
+      await page.getByRole("tab", { name: "历史任务" }).click();
       await page.getByRole("searchbox", { name: "搜索历史任务" }).fill(reference);
       await page.getByRole("dialog", { name: "引用文件或任务" }).getByRole("button", { name: new RegExp(reference) }).click();
       await button(menu, "移除引用 任务 " + reference).waitFor();

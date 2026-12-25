@@ -442,22 +442,22 @@ it("执行失败点只标一次失败，搜索仍指向该条执行回执且不�
   expect(trace.queryByLabelText("步骤详情")).toBeNull();
 });
 
-it("重放时同步跳动各项指标与状态徽章，结束后恢复终值", async () => {
+it("重放时同步更新各项指标与状态文字，结束后恢复终值", async () => {
   const detail = await open({ receipt });
   await showTrace(detail);
   const dialog = await screen.findByRole("dialog", { name: "追踪" });
   const trace = within(dialog);
   const usage = within(trace.getByLabelText("本轮用量"));
-  const pill = () => dialog.querySelector(".trace-status-pill")!;
+  const status = () => dialog.querySelector(".trace-status")!;
 
-  expect(pill()).toHaveTextContent("已完成");
-  expect(pill().querySelector(".trace-matrix")).toBeNull();
+  expect(status()).toHaveTextContent("已完成");
+  expect(status()).toHaveAttribute("data-tone", "done");
 
   vi.useFakeTimers();
   try {
     fireEvent.click(trace.getByRole("button", { name: "回放" }));
-    expect(pill()).toHaveTextContent("回放中");
-    expect(pill().querySelector(".trace-matrix")).not.toBeNull();
+    expect(status()).toHaveTextContent("回放中");
+    expect(status()).toHaveAttribute("data-tone", "running");
     expect(usage.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.00");
     expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("0");
     expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("0");
@@ -471,8 +471,8 @@ it("重放时同步跳动各项指标与状态徽章，结束后恢复终值", a
     expect(usage.getByText("模型调用").nextElementSibling).toHaveTextContent("≥ 1");
 
     act(() => vi.advanceTimersByTime(6500));
-    expect(pill()).toHaveTextContent("已完成");
-    expect(pill().querySelector(".trace-matrix")).toBeNull();
+    expect(status()).toHaveTextContent("已完成");
+    expect(status()).toHaveAttribute("data-tone", "done");
     expect(dialog.querySelector(".trace-running-legend")).toBeNull();
     expect(usage.getByText("费用").nextElementSibling).toHaveTextContent("估算 $0.003");
     expect(usage.getByText("Token").nextElementSibling).toHaveTextContent("943");

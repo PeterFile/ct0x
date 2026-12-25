@@ -50,6 +50,19 @@ async page => {
   await trigger.click();
   await channel(payment).waitFor();
   await channel(settlement).waitFor();
+  const pending = inbox.getByRole("tab", { name: "待我处理", selected: true });
+  const receipts = inbox.getByRole("tab", { name: "已答回执" });
+  const receiptReads = [];
+  const watchReceipts = request => {
+    if (new URL(request.url()).searchParams.get("status") === "answered") receiptReads.push(request.method());
+  };
+  page.on("request", watchReceipts);
+  await pending.press("End");
+  if (!await receipts.evaluate(node => node === document.activeElement)) throw Error("End 未聚焦已答回执");
+  await pending.waitFor();
+  await channel(payment).waitFor();
+  page.off("request", watchReceipts);
+  if (receiptReads.length) throw Error("浏览分类时提前读取已答回执");
   await page.screenshot({ path: "pending.png" });
   await page.keyboard.press("Escape");
   await checkReturn();
@@ -61,9 +74,16 @@ async page => {
   await page.goBack();
   await checkReturn();
   await trigger.click();
-  await button(inbox, "提及").click();
+  await pending.press("ArrowLeft");
+  if (!await inbox.getByRole("tab", { name: "提及" }).evaluate(node => node === document.activeElement)) throw Error("方向键未聚焦提及");
+  await page.keyboard.press("Space");
   await text(inbox, "暂无未读提及").waitFor();
-  await button(inbox, "未读消息").click();
+  if (new URL(page.url()).hash !== "#aw?inbox=mentions") throw Error("提及标签没有独立链接");
+  await page.goBack();
+  await channel(payment).waitFor();
+  await page.goForward();
+  await text(inbox, "暂无未读提及").waitFor();
+  await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
   await channel(payment, "数据分析").press("Enter");
   await text(inbox, question).waitFor();
   await text(inbox, "小夏").waitFor();
@@ -91,7 +111,7 @@ async page => {
   await page.setViewportSize({ width: 360, height: 760 });
   await button(page, "项目").click();
   await trigger.click();
-  await button(inbox, "未读消息").click();
+  await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
   await channel(payment, "长标题频道里的技术评审和跨项目协作记录与跟进事项").click();
   await text(inbox, question).waitFor();
   await previewVisible();
@@ -112,7 +132,7 @@ async page => {
     await other.goto(page.url());
     await select(other, payment);
     await trigger.click();
-    await button(inbox, "未读消息").click();
+    await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
     await channel(payment).click();
     await text(inbox, question).waitFor();
     let release;
@@ -145,10 +165,10 @@ async page => {
     await status("待我处理：12").waitFor();
     await input.focus();
     await trigger.click();
-    await button(inbox, "未读消息").click();
+    await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
     await text(inbox, late).waitFor();
     await page.screenshot({ path: "after-read-reload.png" });
-    await button(inbox, "待我处理").click();
+    await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
     await channel(payment).click();
     const card = inbox.getByRole("region", { name: payment, exact: true }).getByRole("article");
     await text(card, "主频道").waitFor();
@@ -183,7 +203,7 @@ async page => {
     await channel(payment).waitFor({ state: "hidden" });
     await channel(settlement).click();
     await text(inbox.getByRole("region", { name: settlement, exact: true }).getByRole("article"), question).waitFor();
-    await button(inbox, "已答回执").click();
+    await inbox.getByRole("tab", { name: "已答回执", exact: true }).click();
     const receipt = text(inbox, "答复已接收 只看工作日");
     await receipt.waitFor();
     if (await text(inbox, question).isVisible()) throw Error("已答问题没有默认折叠");

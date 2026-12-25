@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
 import { useRead, type PanelContext } from "../operations/shared";
+import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLink";
 import { Icon } from "../../Icon";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 import { Budgets } from "./Budgets";
 import { UsageTrend } from "./UsageTrend";
 
 type Period = { from: string; to: string };
-type RankedShare = UsageShare & { shortID?: string };
+type RankedShare = Pick<UsageShare, "id" | "name" | "project_id" | "project_name" | "channel_name" | "member_name"> & { shortID?: string };
 type Selection = Partial<Record<UsageDimension, RankedShare>>;
 const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" };
 const dimensions = Object.keys(labels) as UsageDimension[];
@@ -19,6 +20,46 @@ function recent(length: number): Period {
     return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("-");
   }
   return length ? { from: day(length - 1), to: day(0) } : { from: "", to: "" };
+}
+
+const linkedDimensions = ["project", "channel", "task", "member"] as const;
+
+function validDay(value: string | null): value is string {
+  if (!value || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) || value.startsWith("0000")) return false;
+  const day = new Date(value);
+  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
+}
+
+function readFilters() {
+  const params = readView().page === "usage" ? viewParams() : new URLSearchParams();
+  const from = params.get("from");
+  const to = params.get("to");
+  const period = validDay(from) && validDay(to) && from <= to ? { from, to } : recent(params.get("range") === "all" ? 0 : 7);
+  const dimension = dimensions.find(key => key === params.get("rank")) ?? "member";
+  const selection: Selection = {};
+  for (const key of linkedDimensions) {
+    const id = objectId(params.get(key));
+    if (id) selection[key] = { id, name: "", project_id: key === "channel" ? objectId(params.get("owner")) : undefined };
+  }
+  return { period, dimension, selection };
+}
+
+function linkFilters(period: Period, dimension: UsageDimension, selection: Selection, replace = false) {
+  if (readView().page !== "usage") return;
+  const params = new URLSearchParams({ page: "usage" });
+  if (period.from) {
+    params.set("from", period.from);
+    params.set("to", period.to);
+  } else params.set("range", "all");
+  if (dimension !== "member") params.set("rank", dimension);
+  for (const key of linkedDimensions) {
+    const id = objectId(selection[key]?.id);
+    if (id) params.set(key, id);
+  }
+  const owner = objectId(selection.channel?.project_id);
+  if (params.has("channel") && owner) params.set("owner", owner);
+  if (replace) window.history.replaceState(window.history.state, "", viewLink(params));
+  else pushView(params);
 }
 
 function dateLabel({ from, to }: Period) {
@@ -65,7 +106,7 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
   </div>;
 }
 
-function labelFor(dimension: UsageDimension, row: UsageShare) {
+function labelFor(dimension: UsageDimension, row: RankedShare) {
   return dimension === "session" ? `${row.member_name || "会话"} ${row.id.slice(0, 8)}` :
     row.name || (dimension === "model" ? "未报告模型" : row.id);
 }
@@ -161,24 +202,49 @@ function ledgerPath(period: Period, selection: Selection) {
 }
 
 export default function WorkspaceUsage({ context }: { context: PanelContext }) {
-  const [period, setPeriod] = useState(() => recent(7));
-  const [selection, setSelection] = useState<Selection>({});
-  const [dimension, setDimension] = useState<UsageDimension>("member");
+  const [initial] = useState(readFilters);
+  const [period, setPeriod] = useState(initial.period);
+  const [selection, setSelection] = useState(initial.selection);
+  const [dimension, setDimension] = useState(initial.dimension);
   const [history, setHistory] = useState<string[]>([]);
   const [lastPage, setLastPage] = useState<UsageReport>();
   const [scrolled, setScrolled] = useState(false);
   const controls = useRef<HTMLDivElement>(null);
   const report = useRef<HTMLDivElement>(null);
   const focus = useRef<UsageDimension | "ranking" | undefined>(undefined);
+  useEffect(() => {
+    linkFilters(initial.period, initial.dimension, initial.selection, true);
+    function restore() {
+      if (readView().page !== "usage") return;
+      const next = readFilters();
+      setPeriod(next.period);
+      setDimension(next.dimension);
+      setSelection(current => {
+        const updated = { ...current };
+        for (const key of linkedDimensions) {
+          if (current[key]?.id !== next.selection[key]?.id) updated[key] = next.selection[key];
+        }
+        return updated;
+      });
+      setLastPage(undefined);
+      setHistory([]);
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, [initial]);
   const before = history.at(-1);
   const path = ledgerPath(period, selection) + (before ? "&before=" + encodeURIComponent(before) : "");
   const { data, error, loading, retry } = useRead<UsageReport>(context, path);
   const current = data ?? lastPage;
   const countAll = current ? current.totals.calls + current.totals.aggregates : 0;
   const active = dimensions.filter(key => selection[key]);
-  const filters = active.map(key => filterLabel(key, selection[key]!));
+  function selected(key: UsageDimension) {
+    const value = selection[key]!;
+    return value.name ? value : current?.rankings[key]?.find(row => row.id === value.id) ?? value;
+  }
+  const filters = active.map(key => filterLabel(key, selected(key)));
   const applied = [dateLabel(period), ...filters].join(" ");
-  const member = selection.member;
+  const member = selection.member && selected("member");
   const source = member && [member.project_name || member.project_id, member.channel_name].filter(Boolean).join(" / ");
   const pinned = member ? labelFor("member", member) : filters[0] || "全部对象";
   const total = current && countAll ? count(totalTokens(current.totals)) + " Token" : "";
@@ -207,12 +273,14 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     controls.current?.scrollIntoView?.({ block: "start" });
   }
   function changePeriod(next: Period) {
+    linkFilters(next, dimension, selection);
     setPeriod(next);
     setLastPage(undefined);
     setHistory([]);
     if (!before && next.from === period.from && next.to === period.to && error) retry();
   }
   function changeSelection(next: Selection, to: UsageDimension | "ranking") {
+    linkFilters(period, dimension, next);
     focus.current = to;
     setSelection(next);
     setLastPage(undefined);
@@ -261,7 +329,10 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
         <UsageSummary totals={current.totals} />
         <div className="usage-analysis">
           <UsageTrend days={current.days} onChange={value => { changePeriod(value); goToControls(); }} />
-          <Ranking rankings={current.rankings} dimension={dimension} onSwitch={setDimension}
+          <Ranking rankings={current.rankings} dimension={dimension} onSwitch={value => {
+            linkFilters(period, value, selection);
+            setDimension(value);
+          }}
             selected={selection[dimension]?.id} onSelect={row => changeSelection({ ...selection, [dimension]: row }, dimension)} />
         </div>
         <section aria-label="用量明细" className="usage-list">

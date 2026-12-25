@@ -126,6 +126,7 @@ svg { flex: none; vertical-align: middle; }
 :where(input:not([type=radio], [type=checkbox], [type=file], [type=range]), textarea, select):enabled:hover {
   border-color: var(--color-field-stroke-hover);
 }
+:where(select, option, [role=menu], [role=menuitem], [role=option]) { font-family: var(--font-ui); }
 :where(select):enabled { cursor: pointer; }
 @supports (appearance: base-select) {
   select:not([multiple], [size]), select:not([multiple], [size])::picker(select) { appearance: base-select; }

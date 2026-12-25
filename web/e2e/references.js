@@ -18,7 +18,13 @@ async page => {
   await openReference();
   await button("项目原目录 docs/导出.md").click();
   await openReference();
-  await button("历史任务").click();
+  await page.keyboard.press("Shift+Tab");
+  const files = page.getByRole("tab", { name: "项目文件", selected: true });
+  if (!await files.evaluate(node => node === document.activeElement)) throw Error("未从文件搜索返回来源标签");
+  await page.keyboard.press("ArrowRight");
+  if (!await page.getByRole("tab", { name: "历史任务" }).evaluate(node => node === document.activeElement)) throw Error("方向键未聚焦历史任务");
+  await files.waitFor();
+  await page.keyboard.press("Enter");
   if (!await page.getByRole("searchbox", { name: "搜索历史任务" }).evaluate(node => node === document.activeElement)) throw Error("任务搜索未获焦点");
   await button("显示编号").click();
   await button("收起编号").click();

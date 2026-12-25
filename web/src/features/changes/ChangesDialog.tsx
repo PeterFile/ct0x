@@ -1,9 +1,10 @@
-import { useContext, useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { ChangeProjects } from "./ChangeProjects";
@@ -33,7 +34,7 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   </section>;
 }
 
-export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & { onClose: () => void }) {
+export default function ChangesDialog({ trigger, run, onLocate, onClose }: ChangeProps & { trigger: RefObject<HTMLButtonElement | null>; onClose: () => void }) {
   const { counts, source, label } = changeOverview(run);
   const project = useContext(ChangeProjects)?.find(item => item.id === run.project_id);
   const scope = [project?.name, run.channel_name && "#" + run.channel_name, run.task_title || (run.task_id && "任务 " + run.task_id)]
@@ -52,8 +53,8 @@ export default function ChangesDialog({ run, onLocate, onClose }: ChangeProps & 
   const sharedOrigin = visible && run.files.every(file => file.attribution && file.attribution !== "conflict");
   const date = new Date(run.created_at);
   const conflicts = run.files.some(file => file.attribution === "conflict");
+  useEffect(() => openDialogStep(dialog.current!, trigger.current), [trigger]);
   useEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
     if (!origin.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => {
       setVisible(entry.isIntersecting && entry.intersectionRatio === 1);
