@@ -40,6 +40,7 @@ async page => {
   await model.selectOption("lab/reason");
   await button("检测并连接 海燕", detail).click();
   await detail.getByRole("status").filter({ hasText: "已保存 海燕 模型选择" }).waitFor();
+  await button("关闭设置，返回聊天").click();
   await page.reload();
   await openDriver();
   await current.getByText("lab/reason", { exact: true }).waitFor();

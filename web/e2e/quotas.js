@@ -72,6 +72,7 @@ async page => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1440, height: 900 });
   current.windows[0].resets_at = new Date(Date.now() - 60000).toISOString();
+  await button("关闭设置，返回聊天").click();
   await page.reload();
   await button("查看账号与额度").click();
   await popover.getByText("待确认恢复", { exact: true }).waitFor();

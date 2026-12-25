@@ -9,10 +9,7 @@ async page => {
     await menu.getByLabel("子区名称", { exact: true }).fill(title);
     await menu.getByRole("combobox", { name: "负责人" }).selectOption({ label: owner });
     await button(menu, "创建并开始").click();
-    const current = area.locator(".subarea-current");
-    await current.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
-    await current.filter({ hasText: /已完成$/ }).waitFor();
-    if (await current.getAttribute("data-tip") !== "负责人 " + owner + " 已完成") throw Error("子区负责人或状态不符");
+    await area.getByRole("img", { name: "已完成", description: "负责人 " + owner, exact: true }).waitFor();
   };
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "测试").click();
