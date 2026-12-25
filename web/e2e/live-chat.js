@@ -399,14 +399,10 @@ async (page, checkAvatarFrames) => {
     if (await channelTools.getByLabel("更多", { exact: true }).count()) throw Error("仍展示更多菜单");
     const toolsBox = await channelTools.boundingBox();
     if (!toolsBox || toolsBox.x < 0 || toolsBox.x + toolsBox.width > width) throw Error("频道工具超出视口");
-    if (width === 390) {
-      await channelTools.getByRole("button", { name: "项目资料", exact: true }).click();
-      await page.getByRole("menuitem", { name: "项目变更", exact: true }).hover();
-    } else {
-      await page.getByRole("button", { name: "查看项目变更" }).hover();
-    }
+    await channelTools.getByRole("button", { name: "频道侧栏", exact: true }).click();
+    await page.getByRole("navigation", { name: "频道侧栏" }).getByRole("button", { name: "项目变更", exact: true }).hover();
     await page.screenshot({ path: `channel-tools-${width}.png` });
-    if (width === 390) await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: width === 390 ? "返回聊天" : "关闭详情", exact: true }).click();
   }
   for (const [width, height] of [[1440, 490], [390, 844]]) {
     await page.setViewportSize({ width, height });

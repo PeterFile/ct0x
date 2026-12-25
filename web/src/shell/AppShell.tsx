@@ -123,7 +123,7 @@ export function AppShell({
     }
     const section = shell.current?.querySelector<HTMLElement>(`#${sectionId}`);
     if (sectionId === "channel-chat" && origin.current && origin.current.getClientRects().length &&
-      (section?.contains(origin.current) || origin.current.closest(".project-tools") || origin.current.closest(".im-header-slot"))) {
+      (section?.contains(origin.current) || origin.current.closest(".im-header-slot"))) {
       origin.current.focus({ preventScroll: true });
       origin.current = null;
     } else if (section && !section.contains(document.activeElement)) {
@@ -159,11 +159,6 @@ export function AppShell({
 
   return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
     data-subarea-split={subareaVisible || undefined}
-    onClickCapture={event => {
-      if (event.target instanceof Element && event.target.closest(".project-tools")) {
-        origin.current = event.target.closest("button");
-      }
-    }}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
         event.target.closest(".channel-nav > button:not(.channel-search), .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();

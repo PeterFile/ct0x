@@ -47,11 +47,11 @@ export function MemberName({ id, children, distinguish }: { id?: string; childre
   </strong>;
 }
 
-export function Avatar({ id, size = 40, kind = "member", mood, pointer }: {
-  id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood; pointer?: { x: number; y: number } | null;
+export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: {
+  id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood; pointer?: { x: number; y: number } | null; once?: boolean | string;
 }) {
   const identity = useIdentity(id);
-  if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} seed={id} pointer={pointer} />;
+  if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} seed={id} pointer={pointer} once={once} />;
   const color = kind === "user" ? "#6571ef" : "#596379";
   return <svg width={size} height={size} viewBox="0 0 40 40" aria-hidden="true" className="avatar-art">
     <circle cx="20" cy="20" r="20" fill={color} />

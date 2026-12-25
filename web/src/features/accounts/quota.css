@@ -6,7 +6,7 @@
   gap: 2px;
 }
 .ws-utility .quota-shortcut {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   min-height: 28px;
   height: 28px;
@@ -21,9 +21,14 @@
   font-variant-numeric: tabular-nums;
   gap: 5px;
 }
-.ws-utility .quota-shortcut:hover,
+.ws-utility .quota-shortcut:hover:not(:disabled),
+.ws-utility .quota-shortcut:enabled:active,
 .ws-utility .quota-shortcut[aria-expanded="true"] {
-  background: var(--color-hover-strong);
+  background: transparent;
+  border-color: transparent;
+}
+.ws-utility .quota-shortcut:focus-visible {
+  background: var(--color-selected-strong);
   color: var(--color-heading);
 }
 .ws-utility .quota-shortcut[data-warning="true"] { color: var(--color-warning); }
@@ -107,6 +112,7 @@
   font-size: var(--text-micro);
 }
 .ws-utility .quota-bar-refresh {
+  margin-inline-start: auto;
   width: 24px;
   height: 24px;
   flex: none;

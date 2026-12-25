@@ -179,7 +179,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
             key={entry.id}
             className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
           >
-            <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} />
+            <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} once={entry.member ? task.id : undefined} />
           </span>
         ))}
         {overflow > 0 && <span className="participant-stack-overflow">+{overflow}</span>}

@@ -70,7 +70,7 @@ export function Skills({ context, write }: ViewProps) {
       {skills.controls}
       {!context.scope?.channel_id && <details className="skill-help">
         <summary>在哪里新建草稿</summary>
-        <p>进入频道，在顶栏打开「项目技能」，再选「新建技能草稿」。</p>
+        <p>进入频道，在频道侧栏打开「项目技能」，再选「新建技能草稿」。</p>
       </details>}
     </>}>
       {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>

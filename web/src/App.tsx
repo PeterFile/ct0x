@@ -14,7 +14,7 @@ import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { AppShell, journalHint } from "./shell/AppShell";
-import { ChannelInfo, ProjectTools, useChannelSpace } from "./shell/ChannelTools";
+import { ChannelInfo, useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { useExperienceShares, type ExperiencePage } from "./features/chat/ExperienceNotice";
@@ -44,6 +44,8 @@ const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志",
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
 const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
+const sidebarPanels = ["tasks", "members", "sessions", "changes", "experiences", "skills"] as const;
+type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
@@ -722,8 +724,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     observer.observe(element);
     return () => { observer.disconnect(); setCountVisible(false); };
   }, []);
-  const sidebarOpen = sidebarPage === "tasks" || sidebarPage === "members" || sidebarPage === "sessions";
-  function showSidebar(next: "tasks" | "members" | "sessions") {
+  const sidebarOpen = sidebarPage !== undefined && (sidebarPanels as readonly string[]).includes(sidebarPage);
+  function showSidebar(next: SidebarPanel) {
     setFocusedTask(undefined);
     setFocusedDecision(undefined);
     setPanel(next);
@@ -737,10 +739,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     sidebarNavigation.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
   }, [sidebarPage]);
   const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
-    {(["tasks", "members", "sessions"] as const).map(key => {
+    {sidebarPanels.map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
-      return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : "会话"} aria-pressed={sidebarPage === key}
+      return <button type="button" key={key} className="icon-button" aria-label={label}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
         aria-haspopup={scopeLabel ? "dialog" : undefined} aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
@@ -900,11 +903,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
   </nav> : null;
-  const projectTools = Operations && path ? <ProjectTools key={`${path}:tools`} labels={channelOperations} current={panel}
-    compact={mobile || space !== "wide"} select={key => {
-      setPanel(panel === key ? undefined : key);
-      setPane("chat");
-    }} /> : null;
   const shell = <AppShell settingsExit={exit} pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     alerts={treeAlerts}
     onUseChat={!mobile && path && pane === "list" ? () => setPane("chat") : undefined}
@@ -1028,7 +1026,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             if (panel === "history") historyInput.current?.focus({ preventScroll: true });
             else { setPanel("history"); setPane("chat"); }
           }}><Icon name="search" size={16} /></button>
-        {projectTools}
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
         {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip="侧栏"
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}

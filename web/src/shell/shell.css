@@ -266,44 +266,14 @@
 .channel-info p:first-child { font-size: var(--text-compact); color: var(--color-muted); }
 .channel-info p + p { margin-top: var(--space-2); }
 .channel-nav { gap: 4px; }
-.project-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding-inline: 5px;
-  margin-inline: 2px;
-  border-left: var(--border-rule);
-  border-right: var(--border-rule);
-}
 .channel-search-trigger {
   color: var(--color-muted);
-}
-.channel-nav .project-tools .project-tools-toggle {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: auto;
-  min-width: 30px;
-  gap: var(--space-1);
-  padding-inline: 6px;
-  font-size: var(--text-compact);
-}
-.project-tools-toggle[data-current] {
-  background: var(--color-hover);
-  color: var(--color-heading);
 }
 .channel-search-wrap { display: none; position: relative; flex: none; }
 @media (width >= 56rem) {
   @container main (width >= 500px) {
     .channel-nav .channel-search-wrap { display: block; }
     .channel-nav .channel-search-wrap + .channel-search-trigger { display: none; }
-  }
-}
-.channel-nav .project-tools > button:not(.project-tools-toggle) { display: none; }
-@media (width >= 44rem) {
-  @container main (width >= 670px) {
-    .channel-nav .project-tools .project-tools-toggle { display: none; }
-    .channel-nav .project-tools > button:not(.project-tools-toggle) { display: inline-flex; }
   }
 }
 .channel-search-form {
@@ -534,7 +504,7 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .ws-settings-nav button:hover { color: var(--color-heading); background: var(--color-hover); }
 .ws-settings-nav button:hover svg,
 .ws-settings-nav [aria-current] svg { color: var(--color-heading); }
-.ws-settings-nav [aria-current], .project-tools [aria-expanded=true] {
+.ws-settings-nav [aria-current] {
   color: var(--color-heading);
   background: var(--color-selected);
 }
@@ -613,7 +583,6 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .ws-shell :is(.im-chat, .im-context, .im-subarea-split, .ws-global, .ws-sidebar):focus { outline-offset: -2px; }
 @container main (max-width: 670px) {
   .channel-nav { gap: 2px; }
-  .project-tools { padding-inline: 3px; margin-inline: 1px; gap: 1px; }
 }
 @media (width < 44rem) {
   .ws-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -679,11 +648,22 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   white-space: nowrap;
 }
 @container main (max-width: 460px) {
-  .project-tools-toggle :is(span, svg:last-child) { display: none; }
   .ws-shell[data-subarea-split] .im-chat-header { gap: 2px; padding-inline: 6px; }
-  .project-tools { padding-inline: 2px; margin-inline: 0; }
 }
 
+.ws-shell[data-context=members] .im-context-header { gap: 4px; }
+.ws-shell[data-context=members] .channel-tabs { gap: 1px; }
+.ws-shell[data-context=members] .channel-tabs > button:not([aria-pressed=true]) {
+  min-width: 24px;
+  padding: 0 4px;
+}
+.ws-shell[data-context=members] .channel-tabs > button[aria-pressed=true] {
+  padding: 0 6px;
+}
+.ws-shell[data-context=members] .im-context-header .member-actions .icon-button {
+  width: 26px;
+  height: 26px;
+}
 .channel-tabs {
   display: flex;
   align-items: center;
@@ -697,9 +677,9 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
   justify-content: center;
   gap: 4px;
   width: auto;
-  min-width: 28px;
+  min-width: 26px;
   height: 28px;
-  padding: 0 7px;
+  padding: 0 5px;
   margin: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -714,8 +694,9 @@ input.channel-search-input::-webkit-search-cancel-button { display: none; }
 .channel-tabs > button[aria-pressed=true] {
   color: var(--color-heading);
   background: var(--color-selected);
+  padding: 0 7px;
   flex-shrink: 1;
-  min-width: 30px;
+  min-width: 28px;
 }
 .channel-tab-label {
   font-size: var(--text-compact);

@@ -134,7 +134,7 @@ it("全局可按关键字查快照，空范围和未命中分开，草稿入口�
   const list = within(screen.getByRole("region", { name: "技能列表" }));
   expect(await list.findByText("本页暂无可见的技能。")).toBeVisible();
   expect(list.queryByRole("heading", { name: "技能列表" })).toBeNull();
-  const hint = list.getByText(/顶栏打开「项目技能」/);
+  const hint = list.getByText(/频道侧栏打开「项目技能」/);
   expect(hint).not.toBeVisible();
   fireEvent.click(list.getByText("在哪里新建草稿"));
   expect(hint).toBeVisible();

@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { MemberIdentities } from "../../Avatar";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { MemberWork } from "../members/MemberWork";
 import { buildParticipants, TaskParticipants } from "./TaskParticipants";
@@ -284,4 +285,76 @@ it.each([
     expect(art).toHaveAttribute("height", "32");
     expect(art).toHaveAttribute("data-mood", expectedMood);
   }
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("任务详情成员组头像仅在进入任务时播放一次对应动作，结束后保持静止且点击浮层或同任务重绘不重复触发", async () => {
+  const pending = new Map<number, FrameRequestCallback>();
+  let tick = 0;
+  let id = 0;
+  const now = () => tick * 1000 / 60;
+  vi.spyOn(performance, "now").mockImplementation(now);
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+    pending.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (handle: number) => pending.delete(handle));
+  const advance = (frames: number) => {
+    for (let n = 0; n < frames; n++) {
+      tick++;
+      const callbacks = Array.from(pending.values());
+      pending.clear();
+      callbacks.forEach(callback => callback(now()));
+    }
+  };
+
+  const members = makeMembers(2);
+  const blockedTask: TaskDetails = { ...baseTask, status: "blocked" };
+  const activity = taskActivity({
+    ...blockedTask,
+    activity: [event("delegated", "m1", { target: "m2" })],
+  });
+  const context = { members, request: vi.fn(), revision: 1 };
+  const { rerender } = render(
+    <MemberIdentities members={members}>
+      <TaskParticipants task={blockedTask} activity={activity} context={context} />
+    </MemberIdentities>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
+  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(2));
+  expect(pending.size).toBe(2);
+
+  act(() => { advance(160); });
+  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0));
+  expect(pending.size).toBe(0);
+  for (const art of trigger.querySelectorAll(".participant-stack-avatar .avatar-art")) {
+    expect(art).not.toHaveAttribute("data-mood");
+  }
+
+  fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
+  rerender(
+    <MemberIdentities members={members}>
+      <TaskParticipants task={{ ...blockedTask }} activity={activity} context={context} />
+    </MemberIdentities>,
+  );
+  expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0);
+  expect(pending.size).toBe(0);
+
+  const nextTask: TaskDetails = { ...blockedTask, id: "t2", status: "completed" };
+  rerender(
+    <MemberIdentities members={members}>
+      <TaskParticipants task={nextTask} activity={activity} context={context} />
+    </MemberIdentities>,
+  );
+  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(2));
+  act(() => { advance(160); });
+  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0));
+  expect(pending.size).toBe(0);
 });

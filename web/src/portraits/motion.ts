@@ -10,19 +10,35 @@ declare module "@ronglecat/avatar-engine" {
   }
 }
 
-type Options = { shape: AvatarShape; color: string; state: string; size: number };
+type Options = {
+  shape: AvatarShape;
+  color: string;
+  state: string;
+  size: number;
+  once?: boolean;
+  onSettled?: () => void;
+};
 const pointerEvents = ["pointerenter", "pointermove", "pointerleave", "pointercancel"] as const;
+const ONCE_DURATION = 2.2;
+const FRONT_CLIP = { name: "front", duration: 0, tracks: {} };
 
 export function animate(host: SVGSVGElement, id: string, seed: string, options: Options, pointer?: { x: number; y: number } | null) {
   const driver = client.eo({ body: bodyFor(options.shape) });
   let transition: ReturnType<typeof shapeTransition> | undefined;
-  const machine = client.go(driver, options.state, {
-    seed: client.u_(seed), isCompact: options.size < COMPACT_SIZE, isResting: false,
-  });
+  const machineOptions: Parameters<typeof client.go>[2] & { firstPhase?: number } = {
+    seed: client.u_(seed),
+    isCompact: options.size < COMPACT_SIZE,
+    isResting: false,
+    ...(options.once ? { firstPhase: 0 } : {}),
+  };
+  const machine = client.go(driver, options.state, machineOptions);
   let paint = paintOf(options.color);
   let frame: number | undefined;
   let previous = 0;
   let hovered = false;
+  let onceElapsed = 0;
+  let settling = false;
+  let settled = false;
 
   function draw() {
     const mixed = transition?.render(options.size, paint, id);
@@ -42,17 +58,46 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
     if (elapsed >= 1000 / 60 - 1) {
       previous = now;
       if (!document.hidden) {
-        machine.advance(elapsed / 1000);
-        driver.advance(elapsed / 1000);
-        transition?.advance(elapsed / 1000);
-        draw();
+        const dt = elapsed / 1000;
+        if (options.once) {
+          if (!settling) {
+            machine.advance(dt);
+            driver.advance(dt);
+            onceElapsed += Math.min(dt, 0.1);
+            if (driver.loopCount >= 1 || onceElapsed >= ONCE_DURATION) {
+              settling = true;
+              machine.setResting(true);
+              driver.setMorph(null);
+              driver.holdFace(null);
+              (driver.load as (clip: unknown, opts?: { isPlaying?: boolean; phase?: number; transition?: string }) => void)(
+                FRONT_CLIP,
+                { isPlaying: false, transition: "bridge" },
+              );
+            }
+          } else {
+            driver.advance(dt);
+          }
+          transition?.advance(dt);
+          draw();
+          if (settling && driver.isSettled) {
+            settled = true;
+            frame = undefined;
+            options.onSettled?.();
+            return;
+          }
+        } else {
+          machine.advance(dt);
+          driver.advance(dt);
+          transition?.advance(dt);
+          draw();
+        }
       }
     }
     frame = requestAnimationFrame(tick);
   }
 
   function setVisible(visible: boolean) {
-    if (visible && frame === undefined) {
+    if (visible && !settled && frame === undefined) {
       previous = performance.now();
       frame = requestAnimationFrame(tick);
     } else if (!visible && frame !== undefined) {
@@ -84,12 +129,14 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
     setFollowing(hovered && options.state === "idle");
   }
 
-  for (const type of pointerEvents) host.addEventListener(type, trackHover);
-  if (pointer || host.matches(":hover")) {
-    hovered = true;
-    setFollowing(options.state === "idle");
-    if (pointer && options.state === "idle") {
-      driver.setGaze(client.fa(host.getBoundingClientRect(), pointer, 2));
+  if (!options.once) {
+    for (const type of pointerEvents) host.addEventListener(type, trackHover);
+    if (pointer || host.matches(":hover")) {
+      hovered = true;
+      setFollowing(options.state === "idle");
+      if (pointer && options.state === "idle") {
+        driver.setGaze(client.fa(host.getBoundingClientRect(), pointer, 2));
+      }
     }
   }
   const observer = typeof IntersectionObserver === "undefined" ? null :
@@ -105,9 +152,9 @@ export function animate(host: SVGSVGElement, id: string, seed: string, options: 
         transition.change(bodyFor(next.shape));
       }
       if (options.color !== next.color) paint = paintOf(next.color);
-      if (options.state !== next.state) {
+      if (options.state !== next.state && !settling) {
         machine.setState(next.state);
-        if (hovered) setFollowing(next.state === "idle");
+        if (hovered && !next.once) setFollowing(next.state === "idle");
       }
       if (options.size !== next.size) machine.setCompact(next.size < COMPACT_SIZE);
       options = next;

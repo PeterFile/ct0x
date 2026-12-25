@@ -15,7 +15,8 @@ async page => {
   }
   await button("测试").click();
   await button("群").click();
-  await button("查看项目经验").click();
+  await button("频道侧栏").click();
+  await button("项目经验").click();
   const search = page.getByRole("searchbox", { name: "问题、组件或版本" });
   await search.fill("  不存在的版本-000  ");
   await search.press("Enter");
@@ -155,7 +156,8 @@ async page => {
   for (const [label, text] of [["查看停用消息", "决定停用旧格式。"], ["查看确认消息", "确认适用旧导出器。"]]) {
     await button(label).click();
     await action.getByText(text, { exact: true }).waitFor();
-    await button("查看项目经验").click();
+    await button("频道侧栏").click();
+    await button("项目经验").click();
     await page.getByRole("button", { name: /旧版导出顺序/ }).click();
   }
   await button("查看原始消息").click();

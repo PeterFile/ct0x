@@ -144,37 +144,55 @@ function useEngine(enabled: boolean) {
   return engine;
 }
 
-type PortraitProps = { appearance: Appearance; size: number; mood?: AvatarMood; seed?: string; pointer?: { x: number; y: number } | null };
+type PortraitProps = {
+  appearance: Appearance;
+  size: number;
+  mood?: AvatarMood;
+  seed?: string;
+  pointer?: { x: number; y: number } | null;
+  once?: boolean | string;
+};
 
-export function Portrait({ appearance, size, mood, seed, pointer }: PortraitProps) {
+export function Portrait({ appearance, size, mood, seed, pointer, once }: PortraitProps) {
   const { shape, tint } = resolveAppearance(appearance);
   const id = useId();
   const host = useRef<SVGSVGElement>(null);
   const controller = useRef<ReturnType<Engine["animate"]>>(null);
-  const symbol = mood === "thinking" || mood === "waiting" || mood === "question" ? mood : undefined;
-  const action = mood === "working" || mood === "responding" ? mood : symbol;
-  const angles = usePose(action && shape.id);
-  const playing = usePlayback(host, mood && seed, !!pointer);
-  const engine = useEngine(!!mood && playing);
-  const live = !!engine && !!mood && playing;
   const motionSeed = seed || shape.id;
+  const playKey = once && mood ? `${motionSeed}:${mood}:${typeof once === "string" ? once : ""}` : undefined;
+  const [settledKey, setSettledKey] = useState<string>();
+  const settled = Boolean(playKey && settledKey === playKey);
+  const activeMood = settled ? undefined : mood;
+  const symbol = activeMood === "thinking" || activeMood === "waiting" || activeMood === "question" ? activeMood : undefined;
+  const action = activeMood === "working" || activeMood === "responding" ? activeMood : symbol;
+  const angles = usePose(action && shape.id);
+  const playing = usePlayback(host, !once && activeMood ? seed : undefined, !!pointer);
+  const engine = useEngine(!!activeMood && playing);
+  const live = !!engine && !!activeMood && playing;
 
   useLayoutEffect(() => () => {
     controller.current?.destroy();
     controller.current = null;
-  }, [live, motionSeed]);
+  }, [live, motionSeed, playKey]);
 
   useLayoutEffect(() => {
-    if (!live || !host.current) return;
-    const options = { shape: shape.id, color: tint.color, size, state: states[mood] };
+    if (!live || !host.current || !activeMood) return;
+    const options = {
+      shape: shape.id,
+      color: tint.color,
+      size,
+      state: states[activeMood],
+      once: Boolean(once),
+      onSettled: playKey ? () => setSettledKey(playKey) : undefined,
+    };
     if (controller.current) controller.current.update(options);
     else controller.current = engine.animate(host.current, id, motionSeed, options, pointer);
-  }, [live, engine, id, motionSeed, size, shape.id, tint.color, mood]);
+  }, [live, engine, id, motionSeed, size, shape.id, tint.color, activeMood, once, playKey]);
 
   const view = !live && shape.id === "blob" && !spheres[size] ? 40 : size;
   return <svg ref={host} width={size} height={size}
     viewBox={`0 0 ${view} ${view}`} aria-hidden="true"
-    className="avatar-art" data-shape={shape.id} data-mood={mood} fill={tint.color}>
+    className="avatar-art" data-shape={shape.id} data-mood={activeMood} fill={tint.color}>
     {!live && <g className="avatar-figure">
       {angles && action
         ? <Action angles={angles} mood={action} size={view} />
