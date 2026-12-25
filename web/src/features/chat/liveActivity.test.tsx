@@ -119,9 +119,9 @@ it("keeps a readable fragment without claiming it is still being generated while
   expect(activeAvatar).toHaveAttribute("aria-label", expect.stringContaining("导出开发"));
   expect(activeAvatar).toHaveAttribute("data-action", expect.stringContaining("导出开发"));
   expect(article.querySelector(".message-rail")).toBeNull();
-  const avatarArt = article.querySelector(".active-avatar .avatar-art");
-  expect(avatarArt).toHaveAttribute("width", "48");
-  expect(avatarArt).toHaveAttribute("height", "48");
+  const avatarArt = article.querySelector("header .active-avatar .avatar-art");
+  expect(avatarArt).toHaveAttribute("width", "32");
+  expect(avatarArt).toHaveAttribute("height", "32");
   for (const [index, phase] of ["awaiting_receipt", "checking_receipt"].entries()) {
     view.rerender(<LiveActivity {...props} activity={send(index + 2, { phase })} />);
     expect(screen.getByText("材料")).toBeVisible();
@@ -683,23 +683,26 @@ it("子区的待核对回执直接定位到原成员与原轮次，不自动确�
   expect(screen.queryByRole("button", { name: "核对原运行" })).toBeNull();
 });
 
-it("实时回复不渲染垂直引导线，成员头像与已结束片段头像均按 48px 无框顶对齐展示且时间右对齐", () => {
+it("实时回复不渲染垂直引导线，头像与名称及图形管理员标识同处标题行，标题与正文间距放大且时间右对齐", () => {
   const work = { revision: 0, readOnly: false, onRun: vi.fn(), onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
   const send = liveRun();
   const active = send(1, { text: "正在整理结果", phase: "working" });
   const view = render(<MemberWork value={work}>
-    <LiveActivity {...props} activity={active} />
+    <LiveActivity {...props} activity={active} administratorId="m1" />
   </MemberWork>);
   const article = screen.getByRole("article");
   expect(article.querySelector(".message-rail")).toBeNull();
-  const avatarButton = within(article).getByRole("button", { name: /成员头像 导出开发/ });
+  const header = article.querySelector("header")!;
+  expect(header.lastElementChild?.tagName).toBe("TIME");
+  const avatarButton = within(header as HTMLElement).getByRole("button", { name: /成员头像 导出开发/ });
   expect(avatarButton).toHaveClass("active-avatar");
   expect(avatarButton).not.toHaveAttribute("data-tip");
   const avatarArt = avatarButton.querySelector(".avatar-art")!;
-  expect(avatarArt).toHaveAttribute("width", "48");
-  expect(avatarArt).toHaveAttribute("height", "48");
-  const header = article.querySelector("header")!;
-  expect(header.lastElementChild?.tagName).toBe("TIME");
+  expect(avatarArt).toHaveAttribute("width", "32");
+  expect(avatarArt).toHaveAttribute("height", "32");
+  expect(header.querySelector("strong")).toHaveAttribute("data-member-tint", "gray");
+  expect(within(header as HTMLElement).queryByText("管理员")).toBeNull();
+  expect(within(header as HTMLElement).getByRole("img", { name: "管理员" })).toBeVisible();
   fireEvent.click(avatarButton);
   const menu = screen.getByRole("menu", { name: "导出开发" });
   expect(menu).toBeVisible();
@@ -712,12 +715,12 @@ it("实时回复不渲染垂直引导线，成员头像与已结束片段头像�
   </MemberWork>);
   const closedArticle = screen.getByRole("article");
   expect(closedArticle.querySelector(".message-rail")).toBeNull();
-  const closedArt = closedArticle.querySelector(":scope > .avatar-art")!;
-  expect(closedArt).toHaveAttribute("width", "48");
-  expect(closedArt).toHaveAttribute("height", "48");
+  const closedArt = closedArticle.querySelector("header .message-heading > .avatar-art")!;
+  expect(closedArt).toHaveAttribute("width", "32");
+  expect(closedArt).toHaveAttribute("height", "32");
 
   const css = readFileSync(resolve(import.meta.dirname, "live.css"), "utf8");
-  expect(css).toContain("grid-template-columns: 48px minmax(0, 1fr);");
-  expect(css).toContain("margin-bottom: 6px;");
+  expect(css).toContain("grid-template-columns: minmax(0, 1fr);");
+  expect(css).toContain("margin-bottom: var(--speaker-gap);");
   expect(css).toContain("margin-inline-start: auto;");
 });

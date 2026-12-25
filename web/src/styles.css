@@ -310,6 +310,25 @@ button.danger-ghost:hover:not(:disabled) {
   color: var(--color-heading);
 }
 .avatar-art:not([data-shape]) { border-radius: 50%; }
+strong[data-member-tint="black"] { color: var(--color-member-name-black); }
+strong[data-member-tint="brown"] { color: var(--color-member-name-brown); }
+strong[data-member-tint="red"] { color: var(--color-member-name-red); }
+strong[data-member-tint="orange"] { color: var(--color-member-name-orange); }
+strong[data-member-tint="yellow"] { color: var(--color-member-name-yellow); }
+strong[data-member-tint="green"] { color: var(--color-member-name-green); }
+strong[data-member-tint="cyan"] { color: var(--color-member-name-cyan); }
+strong[data-member-tint="blue"] { color: var(--color-member-name-blue); }
+strong[data-member-tint="violet"] { color: var(--color-member-name-violet); }
+strong[data-member-tint="magenta"] { color: var(--color-member-name-magenta); }
+strong[data-member-tint="gray"] { color: var(--color-member-name-gray); }
+.admin-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--color-warning);
+  line-height: 0;
+}
 
 :where(dialog) {
   padding: 0;

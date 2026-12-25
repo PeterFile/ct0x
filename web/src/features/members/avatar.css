@@ -581,5 +581,5 @@
 .active-avatar { display: inline-flex; flex: none; border-radius: 50%; }
 button.active-avatar { min-height: 0; padding: 0; border: 0; background: transparent; }
 button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: transparent; }
-.live-run > :is(.active-avatar, .member-avatar-menu) { margin-top: 0; align-self: start; }
+.live-run .message-heading > :is(.active-avatar, .member-avatar-menu) { margin-top: 0; align-self: center; }
 .live-progress > .member-avatar-menu { align-self: center; }

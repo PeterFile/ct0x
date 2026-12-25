@@ -1,11 +1,10 @@
 .live-run {
   display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  column-gap: var(--speaker-gap);
+  grid-template-columns: minmax(0, 1fr);
   row-gap: 4px;
-  margin-top: 8px;
+  margin-top: 16px;
   margin-inline: -8px;
-  padding: 4px 8px;
+  padding: 6px 8px;
   border-radius: var(--radius-sm);
   line-height: 22px;
   overflow-wrap: anywhere;
@@ -13,7 +12,7 @@
 }
 
 .live-run[data-compact="true"] { margin-top: 4px; }
-.live-run[data-compact="true"] > div { grid-column: 2; font-size: var(--text-compact); }
+.live-run[data-compact="true"] > div { grid-column: 1; font-size: var(--text-compact); }
 .live-controls {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -55,18 +54,19 @@
 .live-actions button[aria-busy=true] svg { display: none; }
 .live-actions button + button { gap: 0; }
 .live-run:is(:hover, :focus-within) { background: var(--color-message-hover); }
-.live-run > .avatar-art {
+.live-run .message-heading > .avatar-art {
   margin-top: 0;
-  width: 48px;
-  height: 48px;
+  width: 32px;
+  height: 32px;
+  flex: none;
 }
-.live-run > :is(.avatar-art, .active-avatar, .member-avatar-menu) {
-  grid-area: 1 / 1;
-  align-self: start;
+.live-run .message-heading > :is(.avatar-art, .active-avatar, .member-avatar-menu) {
+  align-self: center;
+  flex: none;
 }
 .live-run .active-avatar {
-  width: 48px;
-  height: 48px;
+  width: 32px;
+  height: 32px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -88,18 +88,36 @@
 .live-run .active-avatar:focus-visible {
   background: var(--color-selected-strong);
 }
-.live-run > div:not(.member-avatar-menu) { grid-area: 1 / 2; }
-.live-run:has(> .member-avatar-menu .active-avatar:hover:not(:disabled)) header time { color: var(--color-secondary); }
+.live-run > div { grid-area: 1 / 1; min-width: 0; }
+.live-run:has(.member-avatar-menu .active-avatar:hover:not(:disabled)) header time { color: var(--color-secondary); }
 .live-run header {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  row-gap: 2px;
+  gap: 8px;
   min-height: 24px;
 }
+.live-run .message-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.live-run .message-author {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
 .live-run:not([data-compact="true"]) header {
-  margin-bottom: 6px;
+  min-height: 32px;
+  margin-bottom: var(--speaker-gap);
+}
+.live-run header strong {
+  font-size: var(--text-body);
+  line-height: 22px;
+  font-weight: var(--weight-semibold);
 }
 .live-progress, .live-actions, .live-actions button, .live-status, .live-successes > summary {
   display: flex;

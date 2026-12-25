@@ -1,6 +1,6 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Avatar, MemberName } from "../../Avatar";
+import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
 import { MemberWork } from "../members/MemberWork";
 import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
@@ -360,14 +360,18 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     const failed = tools.filter(tool => tool.state === "failed").length;
     return <article className="live-run" data-state={run.state} data-turn={run.turn_id} data-part={first.order} data-compact={!text}
       key={run.turn_id}>
-      {text && (run.closed ? <Avatar id={run.member_id} size={48} /> :
-        <ActiveAvatar member={record} id={run.member_id} name={member} size={48} bodyTurn={progressKey(run)} />)}
       <div>
         <header>
-          <MemberName id={run.member_id}>{member}</MemberName>
-          {text && administratorId === run.member_id && <span className="app-badge" data-role="admin">管理员</span>}
-          {text && generating && <small className="live-generating">生成中</small>}
-          {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
+          <span className="message-heading">
+            {text && (run.closed ? <Avatar id={run.member_id} size={32} /> :
+              <ActiveAvatar member={record} id={run.member_id} name={member} size={32} bodyTurn={progressKey(run)} />)}
+            <span className="message-author">
+              <MemberName id={run.member_id} tinted>{member}</MemberName>
+              {text && administratorId === run.member_id && <AdminMark />}
+              {text && generating && <small className="live-generating">生成中</small>}
+              {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
+            </span>
+          </span>
           <time dateTime={new Date(first.at).toISOString()}>{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>
         {run.cropped && <small>仅显示最新片段</small>}

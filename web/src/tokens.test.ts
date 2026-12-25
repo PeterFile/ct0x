@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { tints } from "./portraits/appearance";
 
 const root = resolve(import.meta.dirname);
 const mainSource = readFileSync(resolve(root, "main.tsx"), "utf8");
@@ -175,6 +176,29 @@ describe("design tokens and base cascade", () => {
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-selected-strong")!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-brand")!)).toBeGreaterThanOrEqual(4.5);
     expect(contrastRatio(map.get("--color-heading")!, map.get("--color-brand-hover")!)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("provides distinct, readable avatar-tinted member name tokens for every avatar tint", () => {
+    const rootBlock = tokensSource.split("@media")[0];
+    const map = new Map([...rootBlock.matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]));
+    const panel = map.get("--color-panel")!;
+    const surface = map.get("--color-surface")!;
+    const bodyText = map.get("--color-text")!.toLowerCase();
+    const headingText = map.get("--color-heading")!.toLowerCase();
+
+    for (const tint of tints) {
+      const tokenName = `--color-member-name-${tint.id}`;
+      const value = map.get(tokenName);
+      expect(value, `missing ${tokenName}`).toMatch(/^#[0-9a-f]{6}$/i);
+      const rawAvatar = tint.color.length === 4
+        ? `#${tint.color[1]}${tint.color[1]}${tint.color[2]}${tint.color[2]}${tint.color[3]}${tint.color[3]}`
+        : tint.color;
+      expect(value!.toLowerCase(), `${tokenName} must differ from avatar color`).not.toBe(rawAvatar.toLowerCase());
+      expect(value!.toLowerCase(), `${tokenName} must differ from body text`).not.toBe(bodyText);
+      expect(value!.toLowerCase(), `${tokenName} must differ from heading text`).not.toBe(headingText);
+      expect(contrastRatio(value!, panel), `${tokenName} contrast on panel`).toBeGreaterThanOrEqual(7);
+      expect(contrastRatio(value!, surface), `${tokenName} contrast on surface`).toBeGreaterThanOrEqual(7);
+    }
   });
 
   it("distinguishes the current option from keyboard focus in native pickers", () => {

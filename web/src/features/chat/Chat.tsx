@@ -7,7 +7,7 @@ import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJou
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, RunChanges, Task } from "../../api/types";
-import { Avatar, MemberName } from "../../Avatar";
+import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
@@ -814,17 +814,20 @@ export function Chat({
                 data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
                 {message.reply_to_message_id && <MessageQuote id={message.reply_to_message_id} path={path} excerpt={excerpt}
                   source={message.quoted_source_kind} quoted={quoted} locate={timeline.locate} label={label} />}
-                {grouped || outgoing ? timestamp : sender ? <MemberAvatar member={sender} size={48} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
-                  <Avatar id={message.sender_id} size={48} kind={avatarKind(message.source_kind)} />}
+                {(grouped || outgoing) && timestamp}
                 <div className="message-body">
                   {grouped || outgoing ? <span className="sr-only">{label(message)}</span> : <header>
                     <span className="message-heading">
-                      {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
-                        {sender.name && (sender.role?.length ?? 0) > 36 ?
-                          <MemberName id={sender.id} distinguish>{sender.name}</MemberName> :
-                          <MemberName id={sender.id}>{label(message)}</MemberName>}
-                      </span> : <MemberName id={sender?.id}>{label(message)}</MemberName>}
-                      {message.source_kind === "member" && sender && sender.id === administratorId && <span className="app-badge" data-role="admin">管理员</span>}
+                      {sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
+                        <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
+                      <span className="message-author">
+                        {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
+                          {sender.name && (sender.role?.length ?? 0) > 36 ?
+                            <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
+                            <MemberName id={sender.id} tinted>{label(message)}</MemberName>}
+                        </span> : <MemberName id={sender?.id} tinted={Boolean(sender)}>{label(message)}</MemberName>}
+                        {message.source_kind === "member" && sender && sender.id === administratorId && <AdminMark />}
+                      </span>
                     </span>
                     {timestamp}
                   </header>}

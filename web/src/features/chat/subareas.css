@@ -312,7 +312,7 @@
 .subarea-row .subarea-questions { color: var(--color-muted); }
 .subarea-row .subarea-questions[data-pending=true] { color: var(--color-warning); }
 .message-subarea {
-  margin: 8px 0 4px calc(36px + var(--speaker-gap));
+  margin: 8px 0 4px 0;
   min-width: 0;
   border-radius: var(--radius-sm);
   transition: background-color var(--motion-fast) var(--motion-ease);
