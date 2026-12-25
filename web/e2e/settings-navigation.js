@@ -94,10 +94,11 @@ async page => {
         await page.keyboard.press("Shift+Tab");
         await page.keyboard.press("Shift+Tab");
         await focused(skip);
+        const currentUrl = page.url();
         await page.keyboard.press("Enter");
         await nav.waitFor({ state: "hidden" });
         await focused(section);
-        if (page.url() !== url || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
+        if (page.url() !== currentUrl || !await detail.isVisible()) throw Error("跳过导航没有保留当前详情");
       }
     }
     const frames = await section.evaluate(root => root.finishSettingsCheck());

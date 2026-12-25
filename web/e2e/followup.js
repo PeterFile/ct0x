@@ -4,10 +4,7 @@ async page => {
   const area = page.getByRole("region", { name: "当前子区" });
   const menu = page.getByRole("dialog", { name: "子区", exact: true });
   const completed = async owner => {
-    const active = area.locator(".subarea-current");
-    await active.locator(".subarea-current-owner").filter({ hasText: owner }).waitFor();
-    await active.filter({ hasText: /已完成$/ }).waitFor();
-    if (await active.getAttribute("data-tip") !== "负责人 " + owner + " 已完成") throw Error("子区负责人或状态不符");
+    await area.getByRole("img", { name: "已完成", description: "负责人 " + owner, exact: true }).waitFor();
   };
   const create = async (title, owner, reference) => {
     await button(page, "子区").click();
@@ -60,7 +57,7 @@ async page => {
   if (!await visible()) throw Error("再次进入详情没有看到最近交付");
   if (await button(detail, "最新活动").count()) throw Error("已在末尾仍提示跳转");
   await page.setViewportSize({ width: 1440, height: 540 });
-  await events.getByText("创建了任务").scrollIntoViewIfNeeded();
+  await events.locator("li").first().scrollIntoViewIfNeeded();
   await button(detail, "最新活动").click();
   if (!await visible()) throw Error("最新活动未定位到最后一次完成");
   await page.setViewportSize({ width: 1440, height: 900 });

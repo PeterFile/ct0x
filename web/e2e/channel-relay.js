@@ -228,7 +228,7 @@ async page => {
   const sender = article.getByRole("button", { name: /^成员头像 codex/ });
   if (await appearance(sender) !== chosen) throw new Error("重开后的消息头像未保留");
   if (await sender.locator("[data-mood]").count()) throw new Error("历史头像播放了实时动作");
-  await button("频道侧栏").click();
+  if (!await panel.isVisible()) await button("频道侧栏").click();
   await button("频道管理").click();
   if (await appearance(avatar) !== chosen) throw new Error("重开后的名单头像未保留");
   await edit();
