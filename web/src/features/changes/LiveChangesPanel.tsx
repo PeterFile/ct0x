@@ -1,0 +1,456 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type {
+  DiffPreview,
+  FileChange,
+  LiveChangeAction,
+  RunChanges,
+  WorkspaceChanges,
+  WorkspaceFileChange,
+  WorktreeDiffPage,
+} from "../../api/types";
+import { Icon, type IconName } from "../../Icon";
+import { Data } from "../../ui/ReadState";
+import { id, query, type ApiRequest, type PanelContext } from "../operations/shared";
+import { DiffStat, SignedCounts, splitFilePath } from "./DiffStat";
+import { extractDiffPreview } from "./diffPreview";
+import { useAnimatedCount } from "./useAnimatedCount";
+import { useWorkspaceChanges } from "./useWorkspaceChanges";
+import { WorkspaceFileDialog } from "./WorkspaceFileDialog";
+import "./live-changes.css";
+
+const actionLabels: Record<LiveChangeAction, string> = {
+  editing: "编辑中",
+  edited: "已编辑",
+  creating: "新建中",
+  created: "已新建",
+  deleting: "删除中",
+  deleted: "已删除",
+  reverted: "已还原",
+};
+
+const actionIcons: Record<LiveChangeAction, IconName> = {
+  editing: "write",
+  edited: "write",
+  creating: "filePlus",
+  created: "filePlus",
+  deleting: "fileMinus",
+  deleted: "fileMinus",
+  reverted: "restart",
+};
+
+function isActiveAction(action: LiveChangeAction) {
+  return action === "editing" || action === "creating" || action === "deleting";
+}
+
+function fileChangeToAction(type: FileChange["type"]): LiveChangeAction {
+  if (type === "add") return "created";
+  if (type === "delete") return "deleted";
+  return "edited";
+}
+
+function runToWorkspaceChanges(run: RunChanges): WorkspaceChanges {
+  return {
+    project_id: run.project_id,
+    is_git: Boolean(run.branch),
+    branch: run.branch,
+    live: false,
+    turn_id: run.run_id,
+    member_id: run.member_id,
+    member_name: run.member_name,
+    sequence: 0,
+    partial: run.partial,
+    files: run.files.map(file => ({
+      key: file.key,
+      path: file.path,
+      old_path: file.old_path,
+      action: fileChangeToAction(file.type),
+      additions: file.additions,
+      deletions: file.deletions,
+      binary: file.binary,
+      partial: file.partial,
+      run_id: run.run_id,
+    })),
+  };
+}
+
+function summarizeWorkspace(files: readonly WorkspaceFileChange[]) {
+  let count = 0;
+  let additions = 0;
+  let deletions = 0;
+  let maxTotal = 0;
+  for (const file of files) {
+    const total = file.additions + file.deletions;
+    if (total > maxTotal) maxTotal = total;
+    if (file.action === "reverted") continue;
+    count++;
+    if (!file.binary) {
+      additions += file.additions;
+      deletions += file.deletions;
+    }
+  }
+  return { count, additions, deletions, maxTotal };
+}
+
+function RowPreview({
+  projectId,
+  file,
+  expanded,
+  request,
+  onOpenFile,
+}: {
+  projectId: string;
+  file: WorkspaceFileChange;
+  expanded: boolean;
+  request: ApiRequest;
+  onOpenFile: (button: HTMLButtonElement) => void;
+}) {
+  const [fetched, setFetched] = useState<{ key: string; preview?: DiffPreview; loading?: boolean; error?: string }>();
+  const needsFetch = expanded && !file.preview && !file.binary && file.action !== "reverted" && Boolean(file.run_id);
+  const fetchId = `${file.run_id ?? ""}:${file.key}`;
+
+  useEffect(() => {
+    if (!needsFetch || !file.run_id) return;
+    const controller = new AbortController();
+    setFetched({ key: fetchId, loading: true });
+    const endpoint = query(`/api/v1/projects/${id(projectId)}/changes/${id(file.run_id)}/file`, { key: file.key });
+    request<WorktreeDiffPage>(endpoint, { signal: controller.signal }).then(
+      page => {
+        if (controller.signal.aborted) return;
+        setFetched({ key: fetchId, preview: extractDiffPreview(page.patch, 6), loading: false });
+      },
+      cause => {
+        if (controller.signal.aborted) return;
+        const message = typeof cause === "object" && cause !== null && "problem" in cause
+          ? (cause as { problem?: { message?: string } }).problem?.message || "无法读取差异预览。"
+          : "无法读取差异预览。";
+        setFetched({ key: fetchId, error: message, loading: false });
+      },
+    );
+    return () => controller.abort();
+  }, [needsFetch, fetchId, projectId, file.run_id, file.key, request]);
+
+  const currentFetch = fetched?.key === fetchId ? fetched : undefined;
+  const preview = file.preview ?? currentFetch?.preview;
+  const lines = preview?.lines ?? [];
+  const label = file.action === "reverted"
+    ? "已还原至变更前状态"
+    : file.binary
+      ? "二进制文件"
+      : preview?.start_line
+        ? `最近变更 · 第 ${preview.start_line} 行起`
+        : "最近变更";
+
+  return <div className="live-changes-preview-body">
+    <div className="live-changes-preview-bar">
+      <span className="live-changes-preview-label">{label}</span>
+      <button
+        type="button"
+        className="live-changes-open-btn"
+        tabIndex={expanded ? 0 : -1}
+        onClick={event => {
+          event.stopPropagation();
+          onOpenFile(event.currentTarget);
+        }}
+      >
+        打开文件
+      </button>
+    </div>
+    {currentFetch?.loading ? <p className="live-changes-preview-note" role="status">正在读取变更片段…</p> :
+      currentFetch?.error ? <p className="live-changes-preview-note" role="alert">{currentFetch.error}</p> :
+      file.binary ? <p className="live-changes-preview-note">二进制文件无法显示文本片段。</p> :
+      file.action === "reverted" ? <p className="live-changes-preview-note">此文件修改已撤销，不再计入总计行数。</p> :
+      lines.length > 0 ? <div className="live-changes-snippet" role="region" aria-label={`${file.path} 最近变更片段`}>
+        <table className="live-changes-code">
+          <tbody>
+            {lines.map((line, index) => {
+              const num = line.kind === "del" ? line.old_line : (line.new_line ?? line.old_line);
+              const sign = line.kind === "add" ? "+" : line.kind === "del" ? "−" : " ";
+              return <tr key={index} className="live-changes-code-line" data-kind={line.kind}>
+                <td className="live-changes-ln" aria-hidden="true">{num ?? ""}</td>
+                <td className="live-changes-sign" aria-hidden="true">{sign}</td>
+                <td className="live-changes-text">{line.text || " "}</td>
+              </tr>;
+            })}
+          </tbody>
+        </table>
+      </div> : <p className="live-changes-preview-note">暂无可显示的文本片段。</p>}
+  </div>;
+}
+
+function LiveChangeRow({
+  projectId,
+  file,
+  maxTotal,
+  animate,
+  entering,
+  expanded,
+  rowRef,
+  request,
+  onToggle,
+  onOpenFile,
+}: {
+  projectId: string;
+  file: WorkspaceFileChange;
+  maxTotal: number;
+  animate: boolean;
+  entering: boolean;
+  expanded: boolean;
+  rowRef?: (node: HTMLLIElement | null) => void;
+  request: ApiRequest;
+  onToggle: () => void;
+  onOpenFile: (button: HTMLButtonElement) => void;
+}) {
+  const previewId = useId();
+  const active = isActiveAction(file.action);
+  const reverted = file.action === "reverted";
+  const displayAdd = useAnimatedCount(file.additions, animate && !reverted);
+  const displayDel = useAnimatedCount(file.deletions, animate && !reverted);
+  const { dir, name } = splitFilePath(file.path);
+  const fullLabel = file.old_path ? `${file.old_path} → ${file.path}` : file.path;
+
+  return <li
+    ref={rowRef}
+    className="live-changes-entry"
+    data-entering={entering || undefined}
+    data-active={active || undefined}
+    data-expanded={expanded || undefined}
+    data-reverted={reverted || undefined}
+  >
+    <div className="live-changes-card">
+      {active && <span className="live-changes-shimmer" aria-hidden="true" />}
+      <button
+        type="button"
+        className="live-changes-row"
+        aria-expanded={expanded}
+        aria-controls={previewId}
+        onClick={onToggle}
+      >
+        <span className="live-changes-file" title={fullLabel}>
+          <Icon name={actionIcons[file.action]} size={15} className="live-changes-file-icon" />
+          <span className="live-changes-path">
+            {dir && <span className="live-changes-dir">{dir}</span>}
+            <span className="live-changes-name">{name}</span>
+          </span>
+        </span>
+        <span className="live-changes-action">
+          <span className="live-changes-badge" data-action={file.action}>
+            {actionLabels[file.action]}
+          </span>
+        </span>
+        <span className="live-changes-lines">
+          {file.binary ? <span className="live-changes-binary">二进制</span> : <>
+            <SignedCounts additions={displayAdd} deletions={displayDel} struck={reverted} />
+            <DiffStat additions={displayAdd} deletions={displayDel} scale="magnitude" maxTotal={maxTotal} muted={reverted} />
+          </>}
+        </span>
+      </button>
+      <div id={previewId} className="live-changes-preview-drawer" aria-hidden={!expanded}>
+        <div className="live-changes-preview-inner">
+          <RowPreview
+            projectId={projectId}
+            file={file}
+            expanded={expanded}
+            request={request}
+            onOpenFile={onOpenFile}
+          />
+        </div>
+      </div>
+    </div>
+  </li>;
+}
+
+export function LiveChangesView({
+  projectId,
+  data,
+  loading,
+  error,
+  animate,
+  enteringKeys,
+  request,
+  focusedRun,
+  focusedFilePath,
+  focusedFileKey,
+  focusTicket,
+  onClearFocus,
+  onRetry,
+}: {
+  projectId: string;
+  data?: WorkspaceChanges;
+  loading: boolean;
+  error?: string;
+  animate: boolean;
+  enteringKeys: ReadonlySet<string>;
+  request: ApiRequest;
+  focusedRun?: RunChanges;
+  focusedFilePath?: string;
+  focusedFileKey?: string;
+  focusTicket?: number;
+  onClearFocus?: () => void;
+  onRetry: () => void;
+}) {
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const [historicalMode, setHistoricalMode] = useState(false);
+  const [openFile, setOpenFile] = useState<{ path: string; runId?: string }>();
+  const openTrigger = useRef<HTMLButtonElement | null>(null);
+  const rowNodes = useRef(new Map<string, HTMLLIElement>());
+  const handledTicket = useRef<number | undefined>(undefined);
+
+  const liveFiles = data?.files ?? [];
+  const matchingLiveFile = useMemo(() => {
+    if (!focusedFilePath && !focusedFileKey) return undefined;
+    return liveFiles.find(item => item.path === focusedFilePath || (focusedFileKey && item.key === focusedFileKey));
+  }, [liveFiles, focusedFilePath, focusedFileKey]);
+
+  useEffect(() => {
+    if (!focusTicket || handledTicket.current === focusTicket) return;
+    if (loading && !data) return;
+    handledTicket.current = focusTicket;
+    if (matchingLiveFile) {
+      setHistoricalMode(false);
+      setSelectedKey(matchingLiveFile.key);
+      requestAnimationFrame(() => {
+        rowNodes.current.get(matchingLiveFile.key)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      });
+    } else if (focusedRun) {
+      setHistoricalMode(true);
+      const target = focusedRun.files.find(item => item.path === focusedFilePath || item.key === focusedFileKey) ?? focusedRun.files[0];
+      if (target) {
+        setSelectedKey(target.key);
+        requestAnimationFrame(() => {
+          rowNodes.current.get(target.key)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+        });
+      }
+    }
+  }, [focusTicket, loading, data, matchingLiveFile, focusedRun, focusedFilePath, focusedFileKey]);
+
+  useEffect(() => {
+    if (!focusedRun) setHistoricalMode(false);
+  }, [focusedRun]);
+
+  const effective = useMemo(() => {
+    if (historicalMode && focusedRun) return runToWorkspaceChanges(focusedRun);
+    return data;
+  }, [historicalMode, focusedRun, data]);
+
+  const files = effective?.files ?? [];
+  const totals = useMemo(() => summarizeWorkspace(files), [files]);
+  const shouldAnimateTotals = !historicalMode && animate;
+  const displayAdd = useAnimatedCount(totals.additions, shouldAnimateTotals);
+  const displayDel = useAnimatedCount(totals.deletions, shouldAnimateTotals);
+
+  const heading = historicalMode && focusedRun
+    ? (focusedRun.member_name || "历史轮次")
+    : effective?.is_git && effective.branch
+      ? effective.branch
+      : effective?.member_name || "当前变更";
+
+  const statusTone = effective?.live ? "working" : files.length > 0 ? "done" : "idle";
+  const statusText = effective?.live
+    ? "进行中"
+    : historicalMode
+      ? "历史轮次"
+      : effective?.is_git
+        ? (files.length > 0 ? "当前分支" : "工作区干净")
+        : (files.length > 0 ? "已完成" : "");
+
+  return <section className="live-changes" aria-label="实时变更列表">
+    {historicalMode && focusedRun && <div className="live-changes-banner" role="status">
+      <span>正在查看聊天历史轮次的变更</span>
+      <button type="button" className="button-link" onClick={() => {
+        setHistoricalMode(false);
+        setSelectedKey(undefined);
+        onClearFocus?.();
+      }}>返回当前变更</button>
+    </div>}
+
+    <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label="变更">
+      {effective && <>
+        <header className="live-changes-header">
+          <div className="live-changes-title-row">
+            <h3 className="live-changes-title" title={heading}>{heading}</h3>
+            {statusText && <span className="live-changes-status" data-state={statusTone}>
+              {statusTone === "working" && <i className="live-changes-dot" aria-hidden="true" />}
+              {statusTone === "done" && <Icon name="check" size={12} />}
+              {statusText}
+            </span>}
+          </div>
+          <p className="live-changes-totals">
+            {totals.count > 0 ? <>
+              <span>{totals.count} 个文件已变更</span>
+              <span className="live-changes-sep" aria-hidden="true">·</span>
+              <SignedCounts additions={displayAdd} deletions={displayDel} />
+            </> : effective.live ? <span>尚无文件变更</span> : <span>暂无文件变更</span>}
+            {effective.partial && <span className="live-changes-partial">部分记录</span>}
+          </p>
+        </header>
+
+        {files.length > 0 ? <>
+          <div className="live-changes-columns" aria-hidden="true">
+            <span>文件</span>
+            <span>操作</span>
+            <span>行数</span>
+          </div>
+          <ul className="live-changes-list">
+            {files.map(file => <LiveChangeRow
+              key={file.key}
+              projectId={projectId}
+              file={file}
+              maxTotal={totals.maxTotal}
+              animate={shouldAnimateTotals}
+              entering={!historicalMode && enteringKeys.has(file.key)}
+              expanded={selectedKey === file.key}
+              rowRef={node => {
+                if (node) rowNodes.current.set(file.key, node);
+                else rowNodes.current.delete(file.key);
+              }}
+              request={request}
+              onToggle={() => setSelectedKey(current => current === file.key ? undefined : file.key)}
+              onOpenFile={button => {
+                openTrigger.current = button;
+                setOpenFile({ path: file.path, runId: file.run_id });
+              }}
+            />)}
+          </ul>
+        </> : <p className="ops-empty live-changes-empty" role="status">
+          {effective.live ? "Agent 正在运行，写入文件后会在此实时展示。" :
+            effective.is_git ? "当前 Git 分支工作区暂无未提交变更。" : "本轮暂无文件变更。"}
+        </p>}
+      </>}
+    </Data>
+
+    {openFile && <WorkspaceFileDialog
+      projectId={projectId}
+      filePath={openFile.path}
+      runId={openFile.runId}
+      request={request}
+      trigger={openTrigger}
+      onClose={() => setOpenFile(undefined)}
+    />}
+  </section>;
+}
+
+export function LiveChangesPanel({ context }: { context: PanelContext }) {
+  const projectId = context.scope?.project_id ?? "";
+  const state = useWorkspaceChanges({
+    projectId,
+    revision: context.revision,
+    readOnly: context.readOnly,
+    request: context.request,
+  });
+
+  return <LiveChangesView
+    projectId={projectId}
+    data={state.data}
+    loading={state.loading}
+    error={state.error}
+    animate={state.animate}
+    enteringKeys={state.enteringKeys}
+    request={context.request}
+    focusedRun={context.focusedChange?.run}
+    focusedFilePath={context.focusedChange?.file.path}
+    focusedFileKey={context.focusedChange?.file.key}
+    focusTicket={context.focusedChange?.ticket}
+    onClearFocus={context.onClearFocusedChange}
+    onRetry={state.retry}
+  />;
+}

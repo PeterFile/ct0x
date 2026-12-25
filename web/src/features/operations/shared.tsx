@@ -3,7 +3,7 @@ import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { TaskDrafts } from "./task-draft";
 import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
-import type { Decision, ErrorResponse, Member, Page, Scope, Task, UnknownAttempt } from "../../api/types";
+import type { Decision, ErrorResponse, FileChange, Member, Page, RunChanges, Scope, Task, UnknownAttempt } from "../../api/types";
 
 type MessageOrigin = { project_id: string; channel_id: string; subarea_id?: string; message_id: string };
 
@@ -32,6 +32,8 @@ export interface PanelContext {
   focusedTask?: string;
   onTaskVisible?: (id?: string) => void;
   focusedRun?: { id?: string; member: string; name: string; target: "timeline" | "usage" | "reconcile" };
+  focusedChange?: { run: RunChanges; file: FileChange; ticket: number };
+  onClearFocusedChange?: () => void;
   taskDecisions?: Decision[];
   decisionGroup?: ReactNode;
   receiptGroup?: ReactNode;

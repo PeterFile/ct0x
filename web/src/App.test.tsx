@@ -137,6 +137,10 @@ function setup(providers: unknown[] = []) {
     if (path.endsWith("/members")) return page(path.startsWith(c("p1")) ? roster : []);
     if (path.endsWith("/policy")) return response({ ...scope, revision: 0, id: "default-policy" });
     if (path.endsWith("/changes")) return page([]);
+    if (path.endsWith("/workspace-changes")) {
+      const project_id = path.split("/").at(-2) ?? "p1";
+      return response({ project_id, is_git: false, live: false, sequence: 1, files: [] });
+    }
     if (path.endsWith("/messages")) {
       const after = Number(url.searchParams.get("after_sequence") ?? 0);
       if (path === `${c("p1")}/messages`) return page(feed.filter(item => item.sequence > after));
@@ -2320,4 +2324,85 @@ it("待你处理同时保留任务入口和独立问题，不重复显示等待�
   expect(group.getByRole("textbox", { name: "答复" })).toBeVisible();
   fireEvent.click(row);
   expect(await screen.findByRole("region", { name: "任务详情" })).toBeVisible();
+});
+
+it("在聊天内联变更中点击具体文件时打开右侧项目变更并展开该文件预览", async () => {
+  const { feed } = setup();
+  const memberMsg = {
+    ...scope,
+    id: "m-change",
+    sequence: 2,
+    source_kind: "member" as const,
+    sender_id: "u1",
+    content: "已更新计费逻辑。",
+    created_at: "2026-12-01T00:01:00Z",
+  };
+  feed.push(memberMsg);
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", async (source: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof source === "string" ? source : source.toString(), "http://localhost");
+    if (url.pathname.endsWith("/changes")) {
+      return Response.json({
+        items: [{
+          ...scope,
+          run_id: "turn-change",
+          run_state: "succeeded",
+          attempt_id: "",
+          task_id: "",
+          member_id: "u1",
+          member_name: "林岚",
+          trigger_message_id: "m1",
+          reply_message_id: "m-change",
+          created_at: memberMsg.created_at,
+          source: "native",
+          files: [
+            { key: "k-total", path: "src/cart/total.ts", type: "modify", additions: 12, deletions: 3 },
+            { key: "k-tax", path: "src/cart/tax.ts", type: "add", additions: 20, deletions: 0 },
+          ],
+        }],
+        next_cursor: "",
+      });
+    }
+    if (url.pathname.endsWith("/workspace-changes")) {
+      return Response.json({
+        project_id: "p1",
+        is_git: true,
+        branch: "feat/cart",
+        live: false,
+        sequence: 2,
+        files: [
+          {
+            key: "k-total",
+            path: "src/cart/total.ts",
+            action: "edited",
+            additions: 12,
+            deletions: 3,
+            preview: {
+              start_line: 10,
+              lines: [
+                { kind: "context", old_line: 10, new_line: 10, text: "export function total() {" },
+                { kind: "add", new_line: 11, text: "  return applyDiscount(sum);" },
+              ],
+            },
+          },
+          { key: "k-tax", path: "src/cart/tax.ts", action: "created", additions: 20, deletions: 0 },
+        ],
+      });
+    }
+    return origFetch(source, init);
+  });
+
+  render(<App />);
+  await openChannel();
+  const chatToggle = await screen.findByRole("button", { name: /变更文件.*2/ });
+  fireEvent.click(chatToggle);
+  fireEvent.click(screen.getByRole("button", { name: /src\/cart\/total\.ts/ }));
+
+  const aside = await screen.findByRole("region", { name: "项目变更" });
+  expect(await within(aside).findByText("feat/cart")).toBeVisible();
+  await waitFor(() => {
+    expect(within(aside).getByRole("button", { name: /total\.ts.*已编辑/ })).toHaveAttribute("aria-expanded", "true");
+  });
+  expect(within(aside).getByText("最近变更 · 第 10 行起")).toBeVisible();
+  expect(within(aside).getByText("return applyDiscount(sum);")).toBeVisible();
 });

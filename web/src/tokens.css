@@ -68,6 +68,12 @@
   --color-diff-select-bg: rgb(110 154 204 / 24%);
   --color-diff-line-select: rgb(255 255 255 / 5.5%);
   --color-diffstat-empty: rgb(255 255 255 / 12%);
+  --color-change-active-row: rgb(139 124 246 / 7%);
+  --color-change-active-bg: rgb(139 124 246 / 20%);
+  --color-change-active-text: #c2b8ff;
+  --color-change-active-dot: #a294fb;
+  --color-change-shimmer: rgb(186 176 255 / 16%);
+  --color-change-selected-border: #3b76f0;
   --color-code-keyword: #c4a3e8;
   --color-code-string: #88cf9b;
   --color-code-number: #e8b07d;

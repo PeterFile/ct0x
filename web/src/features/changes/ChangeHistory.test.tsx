@@ -1,129 +1,307 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
-import type { RunChanges } from "../../api/types";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RunChanges, WorkspaceChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest, PanelContext } from "../operations/shared";
 import { ProjectChanges } from "./ChangeHistory";
+import { extractDiffPreview } from "./diffPreview";
 
 stubDialogMethods();
 
-const scope = { project_id: "p", channel_id: "chat" };
-const run: RunChanges = {
-  ...scope, channel_name: "开发", task_id: "task", task_title: "改进搜索", member_id: "author", member_name: "编码成员",
-  run_id: "a", attempt_id: "try", run_state: "succeeded", created_at: "2026-12-02T03:04:05Z", source: "worktree",
-  trigger_message_id: "ask", reply_message_id: "reply", application: "applied", branch: "main",
-  files: [{ key: "k", path: "search.ts", type: "modify", additions: 2, deletions: 1 }],
-};
+class MockEventSource {
+  static instances: MockEventSource[] = [];
+  url: string;
+  onopen: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  closed = false;
+  listeners = new Map<string, Set<(event: MessageEvent<string>) => void>>();
 
-function panel(request: ApiRequest): PanelContext {
-  return { scope, request, revision: 0, members: [], onMessageJump: vi.fn() };
+  constructor(url: string) {
+    this.url = url;
+    MockEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: MessageEvent<string>) => void) {
+    if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+    this.listeners.get(type)!.add(listener);
+  }
+
+  emit(type: string, payload: unknown) {
+    const event = { data: JSON.stringify(payload) } as MessageEvent<string>;
+    for (const fn of this.listeners.get(type) ?? []) fn(event);
+  }
+
+  close() {
+    this.closed = true;
+  }
 }
 
-it("项目按需翻页，保留其他频道来源，不跨项目，不为缺失的成员消息生成链接", async () => {
-  const sibling = { ...run, channel_id: "docs", channel_name: "文档", member_name: "文档成员" };
-  const request = vi.fn(async (path: string) => path.includes("before=")
-    ? { items: [{ ...run, reply_message_id: undefined }], next_cursor: "" }
-    : { items: [sibling, { ...run, project_id: "other" }, { ...run, files: [] }], next_cursor: "p+/=" });
-  const context = panel(request as ApiRequest);
-  render(<ProjectChanges context={context} />);
-  const row = await screen.findByRole("article");
-  expect(request.mock.calls.map(([path]) => path)).toEqual(["/api/v1/projects/p/changes?limit=10"]);
-  expect(row).toHaveTextContent("#文档 改进搜索");
-  expect(row).toHaveTextContent("文档成员");
-  expect(row).toHaveTextContent("已合入 main");
-  expect(row.querySelector("time")).toHaveAttribute("datetime", run.created_at);
-  expect(within(row).getByText("定位")).toBeVisible();
-  fireEvent.click(within(row).getByRole("button", { name: "定位成员消息" }));
-  fireEvent.click(within(row).getByRole("button", { name: "定位触发消息" }));
-  expect(context.onMessageJump).toHaveBeenNthCalledWith(1, { project_id: "p", channel_id: "docs", message_id: "reply" });
-  expect(context.onMessageJump).toHaveBeenNthCalledWith(2, { project_id: "p", channel_id: "docs", message_id: "ask" });
-  fireEvent.click(screen.getByText("下一页"));
-  await screen.findByText("#开发 改进搜索");
-  expect(request.mock.calls[1][0]).toContain("before=p%2B%2F%3D");
-  expect(screen.queryByRole("button", { name: "定位成员消息" })).toBeNull();
-  expect(screen.queryByText("定位")).toBeNull();
-  expect(screen.getByText("定位触发消息")).toBeVisible();
-  fireEvent.click(screen.getByText("回到第一页"));
-  expect(await screen.findByText("文档成员")).toBeVisible();
+const scope = { project_id: "p", channel_id: "chat" };
+
+const settledWorkspace: WorkspaceChanges = {
+  project_id: "p",
+  is_git: true,
+  branch: "feat/checkout",
+  live: false,
+  sequence: 5,
+  files: [
+    {
+      key: "k1",
+      path: "src/cart/total.ts",
+      action: "edited",
+      additions: 48,
+      deletions: 22,
+      preview: {
+        start_line: 41,
+        lines: [
+          { kind: "context", old_line: 41, new_line: 41, text: "export function cartTotal(cart: Cart) {" },
+          { kind: "del", old_line: 42, text: "  const sub = sum(cart.items);" },
+          { kind: "add", new_line: 42, text: "  const sub = subtotal(cart.items);" },
+          { kind: "add", new_line: 43, text: "  return roundCents(sub);" },
+        ],
+      },
+    },
+    {
+      key: "k2",
+      path: "src/cart/discounts.ts",
+      action: "created",
+      additions: 71,
+      deletions: 0,
+    },
+    {
+      key: "k3",
+      path: "src/lib/legacy-coupons.ts",
+      action: "deleted",
+      additions: 0,
+      deletions: 23,
+    },
+    {
+      key: "k4",
+      path: "src/tmp/scratch.ts",
+      action: "reverted",
+      additions: 15,
+      deletions: 4,
+    },
+  ],
+};
+
+function panel(request: ApiRequest, extra: Partial<PanelContext> = {}): PanelContext {
+  return { scope, request, revision: 0, members: [], onMessageJump: vi.fn(), ...extra };
+}
+
+afterEach(() => {
+  MockEventSource.instances = [];
+  vi.unstubAllGlobals();
 });
 
-it("项目归档时先移除已打开的差异和来源，再等待新范围返回", async () => {
-  let complete: (value: unknown) => void;
-  const request = vi.fn().mockResolvedValueOnce({ items: [run] })
-    .mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
-  const context = panel(request);
-  vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
-  try {
-    const view = render(<ProjectChanges context={context} />);
-    fireEvent.click(await screen.findByRole("button", { name: /1 个文件有变更/ }));
-    await screen.findByRole("dialog");
-    view.rerender(<ProjectChanges context={{ ...context, changesAccessRevision: 1 }} />);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByText("编码成员")).toBeNull();
-    complete!({ items: [] });
-    expect(await screen.findByText("本页暂无可见的文件变更。")).toBeVisible();
-  } finally {
-    vi.unstubAllGlobals();
-  }
+describe("extractDiffPreview", () => {
+  it("extracts the last hunk's trailing changed lines with accurate line numbers", () => {
+    const patch = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,3 +1,3 @@",
+      "-first",
+      "+FIRST",
+      " keep",
+      "@@ -41,4 +41,5 @@",
+      " export function cartTotal(cart: Cart) {",
+      "-  const sub = sum(cart.items);",
+      "-  return sub - cart.coupon;",
+      "+  const sub = subtotal(cart.items);",
+      "+  const off = applyDiscounts(sub, cart);",
+      "+  return roundCents(sub - off);",
+    ].join("\n");
+    const preview = extractDiffPreview(patch, 6);
+    expect(preview).toEqual({
+      start_line: 41,
+      truncated: false,
+      lines: [
+        { kind: "context", old_line: 41, new_line: 41, text: "export function cartTotal(cart: Cart) {" },
+        { kind: "del", old_line: 42, text: "  const sub = sum(cart.items);" },
+        { kind: "del", old_line: 43, text: "  return sub - cart.coupon;" },
+        { kind: "add", new_line: 42, text: "  const sub = subtotal(cart.items);" },
+        { kind: "add", new_line: 43, text: "  const off = applyDiscounts(sub, cart);" },
+        { kind: "add", new_line: 44, text: "  return roundCents(sub - off);" },
+      ],
+    });
+  });
 });
 
-it("主频道小活保留来源消息，原目录变化不标为成员写入", async () => {
-  const request = vi.fn().mockResolvedValue({ items: [{
-    ...run, source: "native", task_id: "", task_title: "", attempt_id: "", application: undefined,
-  }] });
-  render(<ProjectChanges context={panel(request)} />);
-  const row = await screen.findByRole("article");
-  expect(row).toHaveTextContent("#开发 主频道");
-  expect(row).toHaveTextContent("原目录 运行期间观察到，归属不确定");
-  expect(row).not.toHaveTextContent(/成员写入|已合入/);
-  expect(within(row).getByRole("button", { name: "定位触发消息" })).toBeVisible();
-});
+describe("ProjectChanges (LiveChangesPanel)", () => {
+  it("renders already-completed git branch changes immediately without entrance animations, excluding reverted files from totals", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return settledWorkspace;
+      if (url.startsWith("/api/v1/projects/p/workspace-changes/file")) {
+        return {
+          path: "src/cart/total.ts",
+          content: "export function cartTotal() {\n  return 42;\n}\n",
+          patch: "diff --git a/src/cart/total.ts b/src/cart/total.ts\n--- a/src/cart/total.ts\n+++ b/src/cart/total.ts\n@@ -1 +1,3 @@\n-old\n+export function cartTotal() {\n+  return 42;\n+}\n",
+        };
+      }
+      throw new Error("unexpected " + url);
+    });
 
-it("同页跨频道同名成员按身份区分，同尾号显示完整标识", async () => {
-  const records = ["dev-123456", "doc-123456", "docs-654321"].map((member_id, index) => ({
-    ...run, run_id: String(index), member_id, channel_id: String(index),
-  }));
-  const load = vi.fn().mockResolvedValue({ items: [...records, {
-    ...run, member_name: " ", member_id: "unknown", run_id: "unknown", created_at: "缺少原始时间",
-    trigger_message_id: "", reply_message_id: undefined,
-  }] });
-  render(<ProjectChanges context={panel(load)} />);
-  const rows = await screen.findAllByRole("article");
-  expect(rows).toHaveLength(4);
-  expect(rows[0]).toHaveTextContent("编码成员 dev-123456");
-  expect(rows[1]).toHaveTextContent("编码成员 doc-123456");
-  expect(rows[2]).toHaveTextContent("编码成员 654321");
-  expect(rows[3]).toHaveTextContent("unknown");
-  expect(rows[3]).toHaveTextContent("缺少原始时间");
-  expect(within(rows[3]).queryByRole("button", { name: /定位/ })).toBeNull();
-});
+    const { container } = render(<ProjectChanges context={panel(request as ApiRequest)} />);
+    const region = await screen.findByRole("region", { name: "实时变更列表" });
+    expect(await screen.findByText("feat/checkout")).toBeVisible();
+    expect(region).toHaveTextContent("3 个文件已变更");
+    expect(region).toHaveTextContent("+119");
+    expect(region).toHaveTextContent("−45");
+    expect(region).not.toHaveTextContent("+134");
+    expect(container.querySelectorAll('[data-entering="true"]')).toHaveLength(0);
+    expect(container.querySelectorAll(".live-changes-shimmer")).toHaveLength(0);
 
-it("翻页失败仍可回首页，失去权限时不保留原页，重试不改范围或重复游标", async () => {
-  const load = vi.fn()
-    .mockResolvedValueOnce({ items: [run], next_cursor: "next" })
-    .mockResolvedValueOnce({ items: [{ ...run, member_name: "另一页" }], next_cursor: "last" })
-    .mockRejectedValueOnce({ status: 503, problem: { message: "服务暂不可用" } })
-    .mockResolvedValueOnce({ items: [run], next_cursor: "next" })
-    .mockRejectedValueOnce({ status: 403, problem: { message: "无权查看" } })
-    .mockResolvedValueOnce({ items: [], next_cursor: "next" });
-  render(<ProjectChanges context={panel(load)} />);
-  const list = screen.getByRole("region", { name: "项目变更记录" });
-  fireEvent.click(await screen.findByText("下一页"));
-  expect(await screen.findByText("另一页")).toBeVisible();
-  expect(list).toHaveFocus();
-  fireEvent.click(screen.getByText("下一页"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("服务暂不可用");
-  expect(screen.getByText("另一页")).toBeVisible();
-  fireEvent.click(screen.getByText("回到第一页"));
-  expect(await screen.findByText("编码成员")).toBeVisible();
-  fireEvent.click(screen.getByText("下一页"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("无权查看");
-  expect(screen.queryByText("编码成员")).toBeNull();
-  expect(screen.queryByText("本页暂无可见的文件变更。")).toBeNull();
-  fireEvent.click(screen.getByText("重新读取变更"));
-  expect(await screen.findByText("本页暂无可见的文件变更。")).toBeVisible();
-  expect(screen.queryByText("下一页")).toBeNull();
-  expect(screen.getByText("回到第一页")).toBeVisible();
-  expect(load.mock.calls.map(([url]) => new URL(url, "http://localhost").searchParams.get("before"))).toEqual(
-    [null, "next", "last", null, "next", "next"]);
+    const revertedRow = screen.getByRole("button", { name: /scratch\.ts.*已还原/ });
+    expect(revertedRow.querySelector(".change-line-counts")).toHaveAttribute("data-struck", "true");
+    expect(revertedRow).toHaveTextContent("+15");
+    expect(revertedRow).toHaveTextContent("−4");
+
+    const totalRow = screen.getByRole("button", { name: /total\.ts.*已编辑/ });
+    expect(totalRow.querySelector(".live-changes-dir")).toHaveTextContent("src/cart/");
+    expect(totalRow.querySelector(".live-changes-name")).toHaveTextContent("total.ts");
+    expect(totalRow).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(totalRow);
+    expect(totalRow).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("最近变更 · 第 41 行起")).toBeVisible();
+    expect(screen.getByText("const sub = subtotal(cart.items);")).toBeVisible();
+
+    const openButtons = screen.getAllByRole("button", { name: "打开文件" });
+    fireEvent.click(openButtons[0]);
+    const dialog = within(await screen.findByRole("dialog", { name: "查看文件 src/cart/total.ts" }));
+    expect(await dialog.findByText("return 42;")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "完整差异" }));
+    expect(await dialog.findByText("old")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭文件" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("streams live editing shimmer, ticking updates, and discards previous turn UI on next turn for non-git projects", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const request = vi.fn(async () => ({
+      project_id: "p",
+      is_git: false,
+      live: true,
+      turn_id: "turn-1",
+      member_name: "编码成员",
+      sequence: 1,
+      files: [],
+    } satisfies WorkspaceChanges));
+
+    const { container } = render(<ProjectChanges context={panel(request as ApiRequest)} />);
+    expect(await screen.findByText("进行中")).toBeVisible();
+    expect(MockEventSource.instances).toHaveLength(1);
+    const stream = MockEventSource.instances[0];
+
+    act(() => {
+      stream.emit("workspace_changes", {
+        project_id: "p",
+        is_git: false,
+        live: true,
+        turn_id: "turn-1",
+        member_name: "编码成员",
+        sequence: 2,
+        files: [
+          { key: "k1", path: "src/app.ts", action: "editing", additions: 10, deletions: 4 },
+        ],
+      } satisfies WorkspaceChanges);
+    });
+
+    const row = await screen.findByRole("button", { name: /app\.ts.*编辑中/ });
+    const entry = row.closest(".live-changes-entry")!;
+    expect(entry).toHaveAttribute("data-entering", "true");
+    expect(entry).toHaveAttribute("data-active", "true");
+    expect(entry.querySelector(".live-changes-shimmer")).not.toBeNull();
+
+    act(() => {
+      stream.emit("workspace_changes", {
+        project_id: "p",
+        is_git: false,
+        live: false,
+        turn_id: "turn-1",
+        member_name: "编码成员",
+        sequence: 3,
+        files: [
+          { key: "k1", path: "src/app.ts", action: "edited", additions: 26, deletions: 12 },
+        ],
+      } satisfies WorkspaceChanges);
+    });
+
+    expect(await screen.findByText("已完成")).toBeVisible();
+    expect(container.querySelectorAll(".live-changes-shimmer")).toHaveLength(0);
+
+    act(() => {
+      stream.emit("workspace_changes", {
+        project_id: "p",
+        is_git: false,
+        live: true,
+        turn_id: "turn-2",
+        member_name: "编码成员",
+        sequence: 4,
+        files: [],
+      } satisfies WorkspaceChanges);
+    });
+
+    expect(await screen.findByText("尚无文件变更")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /app\.ts/ })).toBeNull();
+  });
+
+  it("links from chat clicks to current live rows or falls back cleanly to historical run view", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const historicalRun: RunChanges = {
+      ...scope,
+      run_id: "old-turn",
+      run_state: "succeeded",
+      attempt_id: "",
+      task_id: "",
+      member_id: "m1",
+      member_name: "前端成员",
+      trigger_message_id: "t0",
+      reply_message_id: "m0",
+      created_at: "2026-12-25T09:00:00Z",
+      source: "native",
+      files: [
+        { key: "hist-1", path: "docs/old-note.md", type: "add", additions: 5, deletions: 0 },
+      ],
+    };
+
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return settledWorkspace;
+      if (url.includes("/changes/old-turn/file")) {
+        return { patch: "diff --git a/docs/old-note.md b/docs/old-note.md\n--- /dev/null\n+++ b/docs/old-note.md\n@@ -0,0 +1,2 @@\n+# Old Note\n+Saved in turn 1\n" };
+      }
+      throw new Error("unexpected " + url);
+    });
+
+    const onClear = vi.fn();
+    const view = render(<ProjectChanges context={panel(request as ApiRequest, {
+      focusedChange: {
+        run: { ...historicalRun, files: [{ key: "k1", path: "src/cart/total.ts", type: "modify", additions: 48, deletions: 22 }] },
+        file: { key: "k1", path: "src/cart/total.ts", type: "modify", additions: 48, deletions: 22 },
+        ticket: 1,
+      },
+      onClearFocusedChange: onClear,
+    })} />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /total\.ts.*已编辑/ })).toHaveAttribute("aria-expanded", "true");
+    });
+
+    view.rerender(<ProjectChanges context={panel(request as ApiRequest, {
+      focusedChange: {
+        run: historicalRun,
+        file: historicalRun.files[0],
+        ticket: 2,
+      },
+      onClearFocusedChange: onClear,
+    })} />);
+
+    expect(await screen.findByText("正在查看聊天历史轮次的变更")).toBeVisible();
+    expect(await screen.findByText("Saved in turn 1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "返回当前变更" }));
+    expect(onClear).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("feat/checkout")).toBeVisible();
+  });
 });
