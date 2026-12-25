@@ -339,10 +339,11 @@ export function QuotaPopover({
     };
 
     position();
+    popover.focus({ preventScroll: true });
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
     observer?.observe(popover);
 
-    const onPointerDown = (event: PointerEvent) => {
+    const dismissOutside = (event: Event) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
       if (popover.contains(target) || trayRef.current?.contains(target)) return;
@@ -357,12 +358,14 @@ export function QuotaPopover({
       onClose(true);
     };
 
-    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("pointerdown", dismissOutside, true);
+    window.addEventListener("focusin", dismissOutside, true);
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("resize", position);
     return () => {
       observer?.disconnect();
-      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("pointerdown", dismissOutside, true);
+      window.removeEventListener("focusin", dismissOutside, true);
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", position);
     };
@@ -390,6 +393,7 @@ export function QuotaPopover({
       ref={popoverRef}
       className="quota-popover"
       role="dialog"
+      tabIndex={-1}
       aria-label="使用量"
     >
       <header className="quota-popover-header">
@@ -623,6 +627,6 @@ export function QuotaPopover({
         </button>
       </footer>
     </div>,
-    document.body,
+    anchorRef.current?.closest("dialog[open]") ?? document.body,
   );
 }
