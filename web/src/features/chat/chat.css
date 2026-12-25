@@ -137,7 +137,9 @@
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .message.member-notice {
-  align-items: baseline;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
   margin-top: 8px;
   padding: 3px 8px;
   text-align: left;
@@ -146,17 +148,47 @@
   line-height: var(--leading-body);
   overflow-wrap: anywhere;
 }
-.member-notice-mark {
+.message.member-notice > .member-notice-mark {
+  grid-area: 2 / 1;
   justify-self: center;
-  align-self: start;
-  margin-block-start: calc(0.5lh - 3px);
+  align-self: center;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--color-spine);
 }
-.member-notice > .message-body { min-width: 0; }
-.member-notice-role { margin-inline-start: 6px; white-space: pre-wrap; }
+.message.member-notice > .message-body {
+  grid-area: 2 / 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 24px;
+}
+.member-notice-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.member-notice-text:has(.member-unavailable) {
+  white-space: normal;
+}
+.message.member-notice > .message-body > time {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-inline-start: auto;
+  opacity: var(--notice-time-opacity, 1);
+  pointer-events: var(--notice-time-pointer, auto);
+  transition:
+    color var(--motion-fast) var(--motion-ease),
+    opacity var(--motion-fast) var(--motion-ease);
+}
+.message.member-notice > .message-actions {
+  grid-area: 4 / 2;
+}
 .member-unavailable { color: var(--color-text); }
 .message-brief {
   display: flex;
@@ -550,11 +582,27 @@
     --header-time-opacity: 1;
     --header-time-pointer: auto;
   }
-  .member-notice > .message-body::before {
-    content: "";
-    float: inline-end;
-    width: 98px;
-    height: 25px;
+  .message.member-notice > .message-body > .member-notice-text {
+    padding-inline-end: 44px;
+  }
+  .message.member-notice > .message-actions:not(:has([role=status], [role=alert])) {
+    grid-row: 2;
+    align-self: center;
+    margin-top: 0;
+  }
+  .message.member-notice:hover > .message-body > time,
+  .message.member-notice:focus-within > .message-body > time {
+    --notice-time-opacity: 0;
+    --notice-time-pointer: none;
+  }
+  .message.member-notice:has(.message-actions [role=status], .message-actions [role=alert]) > .message-body > time,
+  .message.member-notice > .message-body > time:focus-within {
+    --notice-time-opacity: 1;
+    --notice-time-pointer: auto;
+  }
+  .message.member-notice:focus-within:has(> .message-body > time:focus-within) .message-actions {
+    opacity: 0;
+    pointer-events: none;
   }
   .message[data-grouped=true]:not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)) >
     .message-body:has(> .chat-markdown > p:first-child):has(> .message-route, > .message-decision) {

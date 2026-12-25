@@ -857,7 +857,8 @@ it("同名同职责且短标识相撞时姓名、头像和通知分别区分，�
   const view = (list: Member[]) => <MemberIdentities members={list}>{chat(list)}</MemberIdentities>;
   const mounted = render(view(members));
   const [line, first, grouped] = await screen.findAllByRole("article");
-  expect(line).toHaveTextContent(content);
+  expect(line).toHaveTextContent("林青创建了临时成员「林青」，已加入频道");
+  expect(line).not.toHaveTextContent("角色：");
   expect(within(line).queryByRole("button", { name: /查看成员/ })).toBeNull();
   const noticeNames = line.querySelectorAll("strong");
   expect(noticeNames).toHaveLength(2);
@@ -885,10 +886,10 @@ it("同名同职责且短标识相撞时姓名、头像和通知分别区分，�
   expect(within(first).getByRole("button", { name: /成员头像/ })).toBeDisabled();
   expect(within(first).queryByRole("button", { name: /查看成员/ })).toBeNull();
   expect(within(line).queryByRole("button", { name: /查看成员/ })).toBeNull();
-  expect(line).toHaveTextContent(content);
+  expect(line).toHaveTextContent("林青创建了临时成员「林青」，已加入频道");
 });
 
-it("只折叠完整匹配的长角色，不吞掉历史附言，不把子区成员写成加入频道", async () => {
+it("增员系统消息省略角色详情，不吞掉历史附言，不把子区成员写成加入频道", async () => {
   const role = "核对计划。".repeat(10);
   const created = { ...member, role, task_id: "task-1" };
   const content = "原创建人创建了临时成员「林青」（角色：" + role + "）";
@@ -897,24 +898,75 @@ it("只折叠完整匹配的长角色，不吞掉历史附言，不把子区成�
   render(chat([created]));
   const [first, second] = await screen.findAllByRole("article");
   expect(first).not.toHaveTextContent("已加入频道");
-  expect(within(first).getByText(role)).not.toBeVisible();
-  fireEvent.click(within(first).getByText("完整角色"));
-  expect(within(first).getByText(role)).toBeVisible();
+  expect(within(first).queryByText("完整角色")).toBeNull();
+  expect(first.querySelector("details.notice-details")).toBeNull();
+  expect(within(first).queryByText(role)).toBeNull();
+  expect(first.querySelector(".member-notice-text")).toHaveTextContent("原创建人创建了临时成员「林青」");
   expect(second).toHaveTextContent(content + "，等待复核");
   expect(within(second).queryByText("完整角色")).toBeNull();
 });
 
-it("增员系统消息保留原文并以纯文本展示创建人和新建成员名称", async () => {
+it("创建成员系统消息保持单行、省略完整角色折叠，并将时间固定在右侧", async () => {
+  const admin: Member = { ...member, id: "admin", name: "频道管理员" };
+  const longRole = "输出玩法规则、难度曲线、界面流程和视觉风格方案，供开发落地并持续跟进验收反馈。";
+  const designer: Member = {
+    ...member, id: "designer", name: "游戏策划与视觉", role: longRole,
+    lifecycle: "temporary", creator_id: admin.id, join_kind: "create",
+  };
+  const adminNotice: Message = {
+    ...message, id: "n1", sender_id: admin.id, source_kind: "platform", sequence: 1,
+    content: "已创建管理员 Bot「频道管理员」，已加入频道",
+  };
+  const createNotice: Message = {
+    ...message, id: "n2", sender_id: designer.id, source_kind: "platform", sequence: 2,
+    content: `频道管理员创建了临时成员「游戏策划与视觉」（角色：${longRole}），已加入频道`,
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => page(createNotice, adminNotice)));
+  render(chat([admin, designer]));
+  const [first, second] = await screen.findAllByRole("article");
+
+  for (const [row, expectedText] of [
+    [first, "新建的管理员「频道管理员」已加入频道"],
+    [second, "频道管理员创建了临时成员「游戏策划与视觉」，已加入频道"],
+  ] as const) {
+    expect(row).toHaveClass("member-notice");
+    expect(row.querySelector("details")).toBeNull();
+    expect(within(row).queryByText("完整角色")).toBeNull();
+    const body = row.querySelector(".message-body")!;
+    expect(body.children).toHaveLength(2);
+    expect(body.children[0]).toHaveClass("member-notice-text");
+    expect(body.children[0]).toHaveTextContent(expectedText);
+    expect(body.children[1].tagName).toBe("TIME");
+  }
+
+  const css = readFileSync(resolve(import.meta.dirname, "chat.css"), "utf8");
+  const rule = (selector: string) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const match = css.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, "m"));
+    expect(match, `missing rule ${selector}`).not.toBeNull();
+    return match![1];
+  };
+  expect(rule(".message.member-notice > .message-body")).toContain("display: flex;");
+  expect(rule(".member-notice-text")).toContain("white-space: nowrap;");
+  expect(rule(".member-notice-text")).toContain("text-overflow: ellipsis;");
+  expect(rule(".message.member-notice > .message-body > time")).toContain("margin-inline-start: auto;");
+  expect(css).toContain(".message.member-notice:hover > .message-body > time");
+  expect(css).not.toMatch(/:has\([^)]*:has\(/);
+});
+
+it("增员系统消息以单行纯文本展示创建人和新建成员名称并省略角色说明", async () => {
   const admin: Member = { ...member, id: "admin", name: "王五" };
   const temp: Member = { ...member, id: "temp", name: "数据工程师", role: "数据工程师", lifecycle: "temporary", creator_id: "admin", join_kind: "create" };
   const content = "王五创建了临时成员「数据工程师」（角色：数据工程师），已加入频道";
+  const expected = "王五创建了临时成员「数据工程师」，已加入频道";
   const notice: Message = { ...message, id: "n1", sender_id: temp.id, source_kind: "platform", sequence: 1, content };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path.endsWith("/policy") ? Response.json({}) : page(notice)));
   const view = render(chat([admin, temp]));
   const row = await screen.findByRole("article");
   expect(row).toHaveClass("message", "member-notice");
-  expect(row).toHaveTextContent(content);
-  expect(row.querySelector(".message-body")?.textContent?.startsWith(content)).toBe(true);
+  expect(row).toHaveTextContent(expected);
+  expect(row).not.toHaveTextContent("角色：");
+  expect(row.querySelector(".message-body")?.textContent?.startsWith(expected)).toBe(true);
   expect(within(row).queryByRole("button", { name: /查看成员/ })).toBeNull();
   const names = [...row.querySelectorAll("strong")];
   expect(names.map(node => node.textContent)).toEqual(["王五", "数据工程师"]);
@@ -928,12 +980,12 @@ it("增员系统消息保留原文并以纯文本展示创建人和新建成员�
 
   view.rerender(chat([admin, { ...temp, status: "left" }]));
   expect(within(row).queryByRole("button", { name: /查看成员/ })).toBeNull();
-  expect(row).toHaveTextContent(content);
+  expect(row).toHaveTextContent(expected);
 
   view.rerender(chat([admin, { ...temp, creator_id: undefined }]));
   expect(within(row).queryByRole("button", { name: /查看成员/ })).toBeNull();
   expect([...row.querySelectorAll("strong")].map(node => node.textContent)).toEqual(["数据工程师"]);
-  expect(row).toHaveTextContent(content);
+  expect(row).toHaveTextContent(expected);
 });
 
 it("流式回复和实时进度条中的成员名称不可点击且无悬停提示，头像仍可打开资料卡和提及菜单", async () => {
