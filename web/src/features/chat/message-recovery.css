@@ -1,5 +1,6 @@
-.message-recovery {
-  max-width: 35rem;
+.message-body .message-recovery {
+  width: 35rem;
+  max-width: 100%;
   margin-block: 6px;
   padding: 2px 0 2px 10px;
   border-inline-start: 2px solid var(--color-warning);
