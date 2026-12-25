@@ -180,7 +180,7 @@ export function AppShell({
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
         <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="设置" onClick={() => onNavigate("providers")}>
-          <Icon name="settings" size={16} />
+          <Icon name="settings" size={15} />
         </button>
         <QuotaShortcut onNavigate={onNavigate} />
         {status !== "live" && (listOnly || status === "connecting") &&

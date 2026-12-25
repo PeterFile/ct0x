@@ -269,6 +269,10 @@
   width: 32px;
   height: 32px;
 }
+.message-heading .avatar-art[data-shape] {
+  transform: scale(1.5);
+  transform-origin: center;
+}
 .message .member-avatar {
   width: 32px;
   height: 32px;

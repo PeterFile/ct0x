@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -1991,7 +1993,7 @@ it("频道搜索在宽度变化时就切换入口，保留未提交的检索和�
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("点击频道名查看归属并返回原稿，单栏侧栏可切换项目资料并返回聊天", async () => {
+it("频道标题为纯展示不含点击资料弹层，单栏侧栏可切换项目资料并返回聊天", async () => {
   const media = new EventTarget();
   let width = 1440;
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -2008,13 +2010,15 @@ it("点击频道名查看归属并返回原稿，单栏侧栏可切换项目资�
     </div>} />);
     const input = await openChannel();
     fireEvent.change(input, { target: { value: "跨栏草稿" } });
-    const name = screen.getByRole("button", { name: "查看频道资料，告警" });
-    fireEvent.click(name);
-    const info = within(screen.getByRole("dialog", { name: "频道资料" }));
-    expect(info.getByText("支付")).toBeVisible();
-    expect(info.getByText("告警")).toBeVisible();
-    fireEvent.click(info.getByRole("button", { name: "关闭频道资料" }));
-    expect(name).toHaveFocus();
+    const heading = screen.getByRole("heading", { name: "告警", level: 2 });
+    expect(heading).toHaveClass("channel-name");
+    expect(within(heading).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /查看频道资料/ })).toBeNull();
+    fireEvent.click(heading);
+    expect(screen.queryByRole("dialog", { name: "频道资料" })).toBeNull();
+    const shellCss = readFileSync(resolve(import.meta.dirname, "shell/shell.css"), "utf8");
+    expect(shellCss).not.toContain(".channel-name:hover");
+    expect(shellCss).not.toContain(".channel-info");
     act(() => { width = 390; media.dispatchEvent(new Event("change")); });
     const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
     expect(tools.queryByRole("button", { name: "项目资料" })).toBeNull();

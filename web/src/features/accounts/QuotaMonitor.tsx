@@ -222,7 +222,7 @@ export function QuotaShortcut({
                   {entry.hasReadableQuota && entry.externalRemaining !== undefined ? (
                     <span className="quota-chip-value">{formatRemainingPercent(entry.externalRemaining)}</span>
                   ) : (
-                    <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
+                    <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
                   )}
                 </span>
               );
@@ -230,7 +230,7 @@ export function QuotaShortcut({
             {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
           </span>
         ) : state.error ? (
-          <Icon name="alertTriangle" size={12} className="quota-chip-alert" />
+          <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
         ) : (
           <span className="quota-tray-placeholder">{!report ? "…" : "--"}</span>
         )}
@@ -253,7 +253,7 @@ export function QuotaShortcut({
           data-spinning={refreshingAll || undefined}
           onClick={() => void refreshEntries(refreshableEntries)}
         >
-          <Icon name="refresh" size={13} />
+          <Icon name="refresh" size={15} />
         </button>
       )}
 
