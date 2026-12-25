@@ -4,7 +4,7 @@ import { api, channelPath, pendingWrites, projectPath, readLocal, request, strea
 import type { Write } from "./api/client";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, AnswerInput, Channel, Decision, EventType, ExperienceInput, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
+import type { AgentProfile, AnswerInput, Channel, Decision, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
@@ -171,6 +171,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [detailFooter, setDetailFooter] = useState<HTMLDivElement | null>(null);
   const [focusedTask, setFocusedTask] = useState<{ id: string; ticket: number }>();
   const [focusedRun, setFocusedRun] = useState<PanelContext["focusedRun"]>();
+  const [focusedChange, setFocusedChange] = useState<{ path: string; run: RunChanges; file: FileChange; ticket: number }>();
   const [focusedMember, setFocusedMember] = useState<{ path: string; member: Member }>();
   const chatUploads = useChatUploads();
   const [composerPositions] = useState(() => new Map<string, ComposerPosition>());
@@ -353,6 +354,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(undefined);
     setFocusedMember(undefined);
     setFocusedTask(undefined);
+    setFocusedChange(undefined);
     setTaskReference(undefined);
     setFocusedDecision(undefined);
     setMention(undefined);
@@ -594,6 +596,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel("tasks");
   }
 
+  function openChangeFile(run: RunChanges, file: FileChange) {
+    setFocusedChange({ path, run, file, ticket: ++ticket.current });
+    setFocusedTask(undefined);
+    setFocusedMember(undefined);
+    setFocusedDecision(undefined);
+    setPanel("changes");
+    setPane("chat");
+  }
+
   function mentionMember(id: string) {
     setMention({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
     setFocusedMember(undefined);
@@ -728,6 +739,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function showSidebar(next: SidebarPanel) {
     setFocusedTask(undefined);
     setFocusedDecision(undefined);
+    if (next !== "changes") setFocusedChange(undefined);
     setPanel(next);
     setPane("chat");
   }
@@ -790,6 +802,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
     focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
     focusedRun={operations === "runs" ? focusedRun : undefined}
+    focusedChange={operations === "changes" && focusedChange?.path === path ? focusedChange : undefined}
+    onClearFocusedChange={operations === "changes" ? () => setFocusedChange(undefined) : undefined}
     taskDecisions={operations === "tasks" && !scopeArchived ? [
       ...(decisions.error ? [] : channelItems), ...(answers ?? []),
     ] : undefined}
@@ -864,7 +878,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
       taskReference={primary && taskReference?.path === path ? taskReference : undefined}
       onTaskReferenced={primary ? ticket => setTaskReference(current => current?.ticket === ticket ? undefined : current) : undefined}
-      onOpenTask={openTask} onOpenSubarea={openSubarea} tasksById={taskById}
+      onOpenTask={openTask} onOpenSubarea={openSubarea} onOpenChangeFile={openChangeFile} tasksById={taskById}
       uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === areaId)}
       onUpload={files => chatUploads.add(path, files, areaId)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}

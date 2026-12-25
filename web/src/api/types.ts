@@ -620,6 +620,64 @@ export interface WorktreeDiffPage {
   next_cursor?: string;
 }
 
+export type LiveChangeAction =
+  | "editing"
+  | "edited"
+  | "creating"
+  | "created"
+  | "deleting"
+  | "deleted"
+  | "reverted";
+
+export interface DiffPreviewLine {
+  kind: "context" | "add" | "del";
+  old_line?: number;
+  new_line?: number;
+  text: string;
+}
+
+export interface DiffPreview {
+  start_line?: number;
+  lines?: DiffPreviewLine[];
+  truncated?: boolean;
+}
+
+export interface WorkspaceFileChange {
+  key: string;
+  path: string;
+  old_path?: string;
+  action: LiveChangeAction;
+  additions: number;
+  deletions: number;
+  binary?: boolean;
+  partial?: boolean;
+  run_id?: ID;
+  preview?: DiffPreview;
+}
+
+export interface WorkspaceChanges {
+  project_id: ID;
+  is_git: boolean;
+  branch?: string;
+  live: boolean;
+  turn_id?: ID;
+  member_id?: ID;
+  member_name?: string;
+  sequence: number;
+  files: WorkspaceFileChange[];
+  partial?: boolean;
+}
+
+export interface WorkspaceFileContent {
+  path: string;
+  content?: string;
+  patch?: string;
+  binary?: boolean;
+  deleted?: boolean;
+  truncated?: boolean;
+  partial?: boolean;
+}
+
 export interface WorktreeApplyResult {
   branch: string;
   applied: boolean;
