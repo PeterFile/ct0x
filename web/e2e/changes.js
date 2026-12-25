@@ -23,7 +23,9 @@ async page => {
   await traceButton.waitFor();
   if (await answer.count() !== 1 || await answer.getByLabel("回复步骤").count() !== 1) throw new Error("同一回复的步骤或变更重复");
   const input = page.getByRole("textbox", { name: "消息", exact: true });
-  const traceVisible = () => traceButton.evaluate(node => {
+  const traceVisible = () => traceButton.evaluate(async node => {
+    const row = node.closest(".message-actions");
+    await Promise.all(row.getAnimations().map(animation => animation.finished));
     const visible = node.checkVisibility({ opacityProperty: true });
     const actions = getComputedStyle(node.closest(".message-actions"));
     if (visible !== (actions.pointerEvents !== "none") || actions.opacity !== (visible ? "1" : "0")) {
@@ -40,8 +42,8 @@ async page => {
   }
   await traceButton.click();
   const trace = page.getByRole("dialog", { name: "追踪" });
-  await trace.getByRole("button", { name: /编辑文件/ }).click({ timeout: 8000 });
-  await trace.getByLabel("步骤详情").waitFor();
+  await trace.getByRole("list", { name: "实际步骤" }).getByRole("listitem").filter({ hasText: "编辑文件" }).waitFor();
+  if (await trace.getByLabel("步骤详情").count()) throw Error("普通步骤不应另开详情");
   const traceChanges = trace.getByRole("button", { name: /5 个文件有变更/ });
   if (await traceChanges.innerText() !== overview || runReads.length || patches.length) throw Error("消息追踪没有复用本轮变更");
   await trace.getByRole("button", { name: "关闭追踪" }).click();
