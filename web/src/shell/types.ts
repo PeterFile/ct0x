@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ReactNode, RefObject } from "react";
 import type { IconName } from "../Icon";
 
 export type ShellNavigation = { id: IconName; label: string; reminder?: string };
@@ -14,6 +14,7 @@ export interface AppShellProps {
   contextId?: string;
   contextLabel?: string;
   pageId?: string;
+  settingsExit?: RefObject<((leave: () => void) => void) | null>;
   status: "connecting" | "live" | "offline";
   layout: "single" | "split" | "full";
   navigation: readonly ShellNavigation[];

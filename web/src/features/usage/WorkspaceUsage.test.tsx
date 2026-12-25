@@ -386,3 +386,34 @@ it("在后页激活日期段只替换日期，保留成员并回到日期与首�
   expect(queries[2].get("before")).toBe("details");
   expect(Object.fromEntries(queries[3])).toEqual({ member_id: "m3", limit: "20", from: "2026-06-14", to: "2026-06-14" });
 });
+
+it("恢复链接只读取已应用的日期和可分享的对象，不发送敏感筛选或草稿", async () => {
+  const id = "a".repeat(32);
+  history.replaceState(null, "", "/#aw?page=usage&from=2026-12-01&to=2026-12-03&rank=channel&project=" + id + "&account=private&model=local&session=secret");
+  const reads: URLSearchParams[] = [];
+  try {
+    openUsage(async query => { reads.push(query); return report; });
+    const rank = await screen.findByLabelText("排行维度");
+    expect(rank).toHaveValue("channel");
+    expect(reads).toHaveLength(1);
+    expect(Object.fromEntries(reads[0])).toEqual({ limit: "20", from: "2026-12-01", to: "2026-12-03", project_id: id });
+    const applied = location.hash;
+    expect(applied).not.toMatch(/private|local|secret/);
+    fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-29" } });
+    expect(location.hash).toBe(applied);
+    expect(reads).toHaveLength(1);
+    fireEvent.change(rank, { target: { value: "model" } });
+    expect(location.hash).toContain("rank=model");
+    expect(reads).toHaveLength(1);
+    act(() => {
+      history.replaceState(null, "", "/#aw?page=usage&from=2026-02-30&to=2026-12-03&rank=unknown");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(reads[1].get("from")).not.toBe("2026-02-30");
+    expect(reads[1].has("project_id")).toBe(false);
+    expect(await screen.findByLabelText("排行维度")).toHaveValue("member");
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});

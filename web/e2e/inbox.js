@@ -63,6 +63,11 @@ async page => {
   await trigger.click();
   await button(inbox, "提及").click();
   await text(inbox, "暂无未读提及").waitFor();
+  if (new URL(page.url()).hash !== "#aw?inbox=mentions") throw Error("提及标签没有独立链接");
+  await page.goBack();
+  await channel(payment).waitFor();
+  await page.goForward();
+  await text(inbox, "暂无未读提及").waitFor();
   await button(inbox, "未读消息").click();
   await channel(payment, "数据分析").press("Enter");
   await text(inbox, question).waitFor();
