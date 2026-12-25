@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useReducer, useState, ty
 import { createPlayback, Playback } from "./portraits/playback";
 import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
+import { Icon } from "./Icon";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
 
@@ -40,11 +41,19 @@ export function useIdentity(id: string): Identity {
   return useMemo(() => identities.get(id) ?? readAppearance(id), [identities, id]);
 }
 
-export function MemberName({ id, children, distinguish }: { id?: string; children: ReactNode; distinguish?: boolean }) {
+export function MemberName({ id, children, distinguish, tinted }: {
+  id?: string; children: ReactNode; distinguish?: boolean; tinted?: boolean;
+}) {
   const identity = useIdentity(id ?? "");
-  return <strong>
+  return <strong data-member-tint={tinted && id ? identity.tint.id : undefined}>
     {children}{distinguish && identity.suffix && ` ${identity.suffix}`}
   </strong>;
+}
+
+export function AdminMark() {
+  return <span className="admin-mark" role="img" aria-label="管理员" data-tip="管理员">
+    <Icon name="crown" size={14} />
+  </span>;
 }
 
 export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: {

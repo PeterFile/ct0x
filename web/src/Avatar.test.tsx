@@ -1,7 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import * as AvatarModule from "./Avatar";
-import { Avatar, defaultAppearance, MemberIdentities, readAppearance, saveAppearance } from "./Avatar";
+import { AdminMark, Avatar, defaultAppearance, MemberIdentities, MemberName, readAppearance, saveAppearance } from "./Avatar";
 
 const id = "avatar-test";
 const key = "aw:v1:avatar:" + id;
@@ -90,4 +90,25 @@ it("默认以 40px 渲染成员、用户与系统头像且不渲染或导出消�
     expect(svg).toHaveAttribute("height", "40");
   }
   expect(container.querySelector(".message-rail")).toBeNull();
+});
+
+it("MemberName 启用 tinted 时同步头像色系标记，AdminMark 以图形化皇冠标识管理员且不显示文字称号", () => {
+  const { container } = render(<MemberIdentities members={[]}>
+    <MemberName id={id} tinted>开发助手</MemberName>
+    <MemberName id={id}>中性名称</MemberName>
+    <AdminMark />
+  </MemberIdentities>);
+  const [tintedName, plainName] = container.querySelectorAll("strong");
+  expect(tintedName).toHaveAttribute("data-member-tint", "blue");
+  expect(plainName).not.toHaveAttribute("data-member-tint");
+
+  act(() => saveAppearance(id, defaultAppearance("b")));
+  expect(tintedName).toHaveAttribute("data-member-tint", "orange");
+
+  const badge = container.querySelector(".admin-mark")!;
+  expect(badge).toHaveAttribute("role", "img");
+  expect(badge).toHaveAttribute("aria-label", "管理员");
+  expect(badge).toHaveAttribute("data-tip", "管理员");
+  expect(badge.textContent).toBe("");
+  expect(badge.querySelector("svg")).not.toBeNull();
 });

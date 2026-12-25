@@ -75,6 +75,17 @@
   --color-code-attr: #dec281;
   --color-code-comment: #9595a0;
   --color-code-tag: #e58a90;
+  --color-member-name-black: #bfc4d0;
+  --color-member-name-brown: #c9a888;
+  --color-member-name-red: #e59aa2;
+  --color-member-name-orange: #e6b08a;
+  --color-member-name-yellow: #e2be7d;
+  --color-member-name-green: #88d1a9;
+  --color-member-name-cyan: #82cec4;
+  --color-member-name-blue: #8eb9eb;
+  --color-member-name-violet: #bea7eb;
+  --color-member-name-magenta: #e49bc2;
+  --color-member-name-gray: #b4b6c0;
   --color-trace-panel: #252527;
   --color-trace-surface: #1d1d1f;
   --color-trace-card-border: rgb(255 255 255 / 6.5%);
