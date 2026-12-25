@@ -51,6 +51,9 @@
   --color-accent: #9ab9d9;
   --color-mention: #d5e0ec;
   --color-mention-bg: rgb(154 185 217 / 13%);
+  --color-composer-skill-pill-bg: rgb(255 255 255 / 13%);
+  --color-composer-mention-pill-bg: #142546;
+  --color-composer-mention-pill-fg: #81aaf3;
   --color-waiting: #b6c8dc;
   --color-unread: #3a5675;
   --color-success: #3fb97c;
