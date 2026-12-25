@@ -6,7 +6,7 @@ import { handleMenuKey } from "../../ui/menuKeys";
 import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AnswerInput, Decision, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, RunChanges, Task } from "../../api/types";
+import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, RunChanges, Task } from "../../api/types";
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -23,7 +23,7 @@ import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeText } from "./routeLabels";
 import { useFeed, useScrollReveal, useTimeline } from "./history";
 import { useMessageRecovery } from "./MessageRecovery";
-import { ChangeSummary } from "../changes/ChangeSummary";
+import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { LiveActivity, RunControls, ReplyProgress, useRunStops } from "./LiveActivity";
 import { useReplies } from "./replies";
@@ -203,6 +203,7 @@ type Props = {
   onTaskReferenced?: (ticket: number) => void;
   onOpenTask: (id: string) => void;
   onOpenSubarea?: (id: string, origin?: string, notice?: string) => void;
+  onOpenChangeFile?: (run: RunChanges, file: FileChange) => void;
   onSent: (result: MessageResult) => void;
 };
 
@@ -214,7 +215,7 @@ export function Chat({
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
-  taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onSent, tasksById,
+  taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
@@ -771,7 +772,7 @@ export function Chat({
               const pointer = event.type === "contextmenu" && "clientX" in event && (event.clientX || event.clientY);
               const x = pointer && "clientX" in event ? event.clientX : rect.left;
               const y = pointer && "clientY" in event ? event.clientY : rect.bottom + 4;
-              const avoid = row.querySelector<HTMLElement>(".change-summary, .message-recovery, .decision-card, .message-reroute")
+              const avoid = row.querySelector<HTMLElement>(".chat-changes, .change-summary, .message-recovery, .decision-card, .message-reroute")
                 ?? row.querySelector<HTMLElement>(".message-body") ?? row;
               setMessageMenu({ id: message.id, x, y, anchor, avoid, groups });
             };
@@ -853,7 +854,7 @@ export function Chat({
                   </details>}
                   {!combined && references}
                   {files?.map(run =>
-                    <ChangeSummary key={run.run_id} run={run} onLocate={timeline.locate} placement="chat" />)}
+                    <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}

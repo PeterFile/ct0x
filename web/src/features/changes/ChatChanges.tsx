@@ -1,0 +1,107 @@
+import { useId, useMemo, useRef, useState } from "react";
+import { deferredDialog } from "../../ui/deferredView";
+import type { FileChange, RunChanges } from "../../api/types";
+import { Icon } from "../../Icon";
+import { knownLines } from "./ChangeSummary";
+import { DiffStat, SignedCounts } from "./DiffStat";
+import "./changes.css";
+
+const ChangesDialog = deferredDialog("变更", () => import("./ChangesDialog"));
+
+export type ChatChangesProps = {
+  run: RunChanges;
+  onLocate?: (messageId: string) => void;
+  onSelectFile?: (run: RunChanges, file: FileChange) => void;
+};
+
+function summarizeRun(files: FileChange[]) {
+  let additions = 0;
+  let deletions = 0;
+  let known = false;
+  let unknown = false;
+  for (const file of files) {
+    if (file.binary) continue;
+    if (!knownLines(file)) {
+      unknown = true;
+      continue;
+    }
+    known = true;
+    additions += file.additions;
+    deletions += file.deletions;
+  }
+  return { additions, deletions, known, unknown };
+}
+
+export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [dialogFile, setDialogFile] = useState<string>();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listId = useId();
+  const totals = useMemo(() => summarizeRun(run.files), [run.files]);
+
+  if (!run.files.length) return null;
+
+  function openFile(file: FileChange, button: HTMLButtonElement) {
+    if (onSelectFile) {
+      onSelectFile(run, file);
+      return;
+    }
+    triggerRef.current = button;
+    setDialogFile(file.key);
+  }
+
+  return <>
+    <section className="chat-changes" data-expanded={expanded || undefined} aria-label={`变更文件，共 ${run.files.length} 个`}>
+      <button
+        type="button"
+        className="chat-changes-toggle"
+        aria-expanded={expanded}
+        aria-controls={listId}
+        onClick={() => setExpanded(open => !open)}
+      >
+        <span className="chat-changes-heading">
+          <Icon name="fileCode" size={16} className="chat-changes-icon" />
+          <span className="chat-changes-title">变更文件</span>
+          <span className="chat-changes-count">{run.files.length}</span>
+          {run.partial && <span className="chat-changes-partial">部分记录</span>}
+        </span>
+        <span className="chat-changes-summary">
+          {totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
+            totals.unknown ? <span className="chat-changes-tag">行数未知</span> : null}
+          <Icon name="down" size={14} className="chat-changes-chevron" />
+        </span>
+      </button>
+      <div id={listId} className="chat-changes-drawer" aria-hidden={!expanded}>
+        <div className="chat-changes-drawer-inner">
+          <ul className="chat-changes-list">
+            {run.files.map(file => {
+              const label = file.old_path ? `${file.old_path} → ${file.path}` : file.path;
+              return <li key={file.key} className="chat-changes-item">
+                <button
+                  type="button"
+                  className="chat-changes-row"
+                  tabIndex={expanded ? 0 : -1}
+                  onClick={event => openFile(file, event.currentTarget)}
+                >
+                  <span className="chat-changes-path" title={label}>
+                    {file.old_path && <><span className="chat-changes-old">{file.old_path}</span><span className="chat-changes-old"> → </span></>}
+                    {file.path}
+                  </span>
+                  <span className="chat-changes-metrics">
+                    {file.binary ? <span className="chat-changes-tag">二进制</span> :
+                      knownLines(file) ? <>
+                        <SignedCounts additions={file.additions} deletions={file.deletions} />
+                        <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
+                      </> : <span className="chat-changes-tag">行数未知</span>}
+                  </span>
+                </button>
+              </li>;
+            })}
+          </ul>
+        </div>
+      </div>
+    </section>
+    {dialogFile && <ChangesDialog trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
+      onClose={() => setDialogFile(undefined)} />}
+  </>;
+}
