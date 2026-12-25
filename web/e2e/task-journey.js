@@ -60,7 +60,7 @@ async page => {
     const composer = other.getByRole("group", { name: "子区讨论" });
     const text = composer.getByRole("textbox");
     await text.fill("@小王");
-    await composer.getByRole("group", { name: "选择要提及的成员" }).getByText("选择收件人", { exact: true }).waitFor();
+    await composer.getByRole("group", { name: "选择要提及的成员" }).getByText("本频道 Bot", { exact: true }).waitFor();
     await composer.getByRole("group", { name: "选择要提及的成员" }).getByRole("button", { name: /小王/ }).click();
     await text.fill("@小王 请接手修改导出列顺序");
     await button(composer, "发送").click();

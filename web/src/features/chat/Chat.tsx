@@ -3,10 +3,10 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { handleMenuKey } from "../../ui/menuKeys";
-import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { ApiError, channelPath, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
-import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, MessageInput, MessageResult, Policy, RerouteMessageInput, RunChanges, Task } from "../../api/types";
+import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, MessageInput, MessageReference, MessageResult, Policy, RerouteMessageInput, RunChanges, SkillSnapshot, Task } from "../../api/types";
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -31,22 +31,48 @@ import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerDraftKey, answerQuote, canReply, clearSentAnswer, confirmedAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
-import { DraftFiles } from "./DraftFiles";
+import { ComposerFileTray } from "./ComposerFileTray";
+import { FileTypeIcon, fileBaseName } from "./FileTypeIcon";
+import { ComposerPopover, type ComposerPopoverGroup, type ComposerPopoverItem } from "./ComposerPopover";
+import { ComposerRichInput, type ComposerCompletionAnimation } from "./ComposerRichInput";
+import {
+  detectComposerTrigger,
+  extractChannelScope,
+  findAtomicTokenAtCaret,
+  findTokenReopenTrigger,
+  reconcileTokens,
+  removeTokenRange,
+  replaceTextRange,
+  type ComposerToken,
+  type ComposerTrigger,
+} from "./composerTokens";
 import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import { MessageReferences, ReferenceDialog, ReferenceList, SyncMessage } from "./References";
+import { skillSource } from "../operations/SkillRecord";
 import { taskStatusLabel } from "../operations/task-status";
 import "./chat.css";
 
 const maxReferences = 16;
-const mentionPattern = /(?:^|[\s\p{P}])@([^\s@\p{P}]*)$/u;
-const taskTriggerPattern = /(?:^|[\s\p{P}])#([^\s#]*)$/u;
-const urlPrefixPattern = /[a-z][a-z0-9+.-]*:\/\/\S*$/i;
-type TriggerToken = { start: number; end: number; filter: string };
+type FileRef = Extract<MessageReference, { kind: "file" }>;
 type Picker =
-  | { kind: "member"; mention?: TriggerToken; selected?: string }
-  | { kind: "task"; token: TriggerToken; selected?: string };
+  | { kind: "slash"; trigger: ComposerTrigger; selected?: string; reopenTokenId?: string }
+  | { kind: "at"; trigger?: ComposerTrigger; selected?: string; reopenTokenId?: string }
+  | { kind: "hash"; trigger: ComposerTrigger; selected?: string; reopenTokenId?: string };
+
+function fileDirectoryLabel(item: FileRef): string {
+  const slash = item.path.lastIndexOf("/");
+  if (slash <= 0) return item.copy_name;
+  return `${item.copy_name} · ${item.path.slice(0, slash)}`;
+}
+
+function memberDescription(member: Member, sharedLabel: string): string {
+  const parts = [member.role, member.model || member.provider_id].filter(Boolean);
+  if (parts.length) return parts.join(" · ");
+  if (sharedLabel) return sharedLabel;
+  return "频道成员";
+}
 
 const sourceLabels: Record<Message["source_kind"], string> = {
   local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
@@ -234,6 +260,10 @@ export function Chat({
   const [writing, setWriting] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [picker, setPicker] = useState<Picker | null>(null);
+  const [tokens, setTokens] = useState<ComposerToken[]>([]);
+  const [completion, setCompletion] = useState<ComposerCompletionAnimation | null>(null);
+  const [popoverAnchorLeft, setPopoverAnchorLeft] = useState(0);
+  const tokenCounterRef = useRef(0);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
   const feed = useFeed(path, messageRevision, activityFresh, subareaId);
@@ -329,7 +359,6 @@ export function Chat({
   const fileButton = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const referenceLimitId = useId();
-  const pickerList = useRef<HTMLDivElement>(null);
   const handledMention = useRef(0);
   const handledTaskReference = useRef(0);
   const composing = useRef<string | null>(null);
@@ -387,36 +416,157 @@ export function Chat({
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
   const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 ${id}`;
+  const channelScope = useMemo(() => extractChannelScope(path), [path]);
   const [taskCatalogState, setTaskCatalogState] = useState({ path: "", attempt: 0 });
   const taskAttempt = taskCatalogState.path === path ? taskCatalogState.attempt : 0;
   const taskCatalog = useCatalog<Task>(taskAttempt ? path + "/tasks" : "", receiptRevision + taskAttempt);
-  const memberPicker = picker?.kind === "member" ? picker : null;
-  const taskPicker = picker?.kind === "task" ? picker : null;
-  const options = (mention?: TriggerToken) => eligible.filter(member => !draft.recipients.includes(member.id) &&
-    (!mention?.filter || member.name?.toLowerCase().includes(mention.filter)));
-  const choices = memberPicker ? options(memberPicker.mention) : [];
+  const [skillCatalogState, setSkillCatalogState] = useState({ path: "", attempt: 0 });
+  const skillAttempt = skillCatalogState.path === path ? skillCatalogState.attempt : 0;
+  const skillCatalog = useCatalog<SkillSnapshot>(
+    skillAttempt ? query("/api/v1/skills", channelScope ?? {}) : "",
+    skillAttempt,
+  );
+
+  const slashPicker = picker?.kind === "slash" ? picker : null;
+  const atPicker = picker?.kind === "at" ? picker : null;
+  const hashPicker = picker?.kind === "hash" ? picker : null;
+  const reopenedToken = useMemo(
+    () => (picker?.reopenTokenId ? tokens.find(token => token.id === picker.reopenTokenId) : undefined),
+    [picker?.reopenTokenId, tokens],
+  );
+
+  const atPickerOpen = Boolean(atPicker);
+  const atFileQueryRaw = atPicker?.trigger?.query.trim() ?? "";
+  const [atFileTerm, setAtFileTerm] = useState("");
+  useEffect(() => {
+    if (!atPickerOpen || !atFileQueryRaw) {
+      setAtFileTerm("");
+      return;
+    }
+    const timer = window.setTimeout(() => setAtFileTerm(atFileQueryRaw), 120);
+    return () => window.clearTimeout(timer);
+  }, [atPickerOpen, atFileQueryRaw]);
+
   const referencesFull = (draft.references?.length ?? 0) >= maxReferences;
+  const fileSearchPath = atPicker && atFileTerm && !referencesFull
+    ? query(path + "/references", { q: atFileTerm, task_id: subareaId })
+    : "";
+  const fileSearch = useQuery<{ items: MessageReference[]; partial?: boolean }>(fileSearchPath, 0);
+
+  const filterSkills = useCallback((rawFilter: string) => {
+    const q = rawFilter.trim().toLowerCase();
+    const list = (skillCatalog.data ?? []).filter(skill =>
+      !q || skill.name.toLowerCase().includes(q) || skill.description.toLowerCase().includes(q),
+    );
+    return list.sort((a, b) => {
+      const aPrefix = q && a.name.toLowerCase().startsWith(q) ? 0 : 1;
+      const bPrefix = q && b.name.toLowerCase().startsWith(q) ? 0 : 1;
+      return aPrefix - bPrefix || a.name.localeCompare(b.name, "zh-CN");
+    });
+  }, [skillCatalog.data]);
+
+  const filterMembers = useCallback((rawFilter?: string, keepMemberId?: string) => {
+    const q = (rawFilter ?? "").trim().toLowerCase();
+    return eligible.filter(member =>
+      (member.id === keepMemberId || !draft.recipients.includes(member.id)) &&
+      (!q || member.name?.toLowerCase().includes(q) || member.role?.toLowerCase().includes(q) ||
+        member.model?.toLowerCase().includes(q)),
+    );
+  }, [draft.recipients, eligible]);
+
   const referencedTaskIds = useMemo(
     () => new Set((draft.references ?? []).flatMap(item => item.kind === "task" ? [item.task_id] : [])),
     [draft.references],
   );
-  const filterTasks = useCallback((filter: string) => (taskCatalog.data ?? [])
-    .filter(task => !referencedTaskIds.has(task.id) &&
-      (!filter || task.title.toLowerCase().includes(filter) || task.id.toLowerCase().includes(filter)))
-    .sort((a, b) => (Date.parse(b.preview?.created_at ?? b.created_at) || 0) - (Date.parse(a.preview?.created_at ?? a.created_at) || 0)),
-  [referencedTaskIds, taskCatalog.data]);
-  const taskChoices = useMemo(
-    () => taskPicker && !referencesFull ? filterTasks(taskPicker.token.filter) : [],
-    [filterTasks, referencesFull, taskPicker],
+  const referencedFileKeys = useMemo(
+    () => new Set((draft.references ?? []).flatMap(item => item.kind === "file" ? [`${item.copy_id}:${item.path}`] : [])),
+    [draft.references],
   );
-  const activeChoices = memberPicker ? choices : taskChoices;
-  const pickerEmpty = !!memberPicker && !choices.length || !!taskPicker && !referencesFull && !!taskCatalog.data && !taskChoices.length;
-  const selectedIndex = activeChoices.findIndex(item => item.id === picker?.selected);
-  const selected = taskPicker && !referencesFull && selectedIndex < 0 && taskChoices.length ? 0 : selectedIndex;
-  const plainMention = !memberPicker && !draft.recipients.length && hasMention(draft.content);
+  const mergedTasks = useMemo(() => {
+    const byId = new Map<string, Task>();
+    if (tasksById) {
+      for (const task of tasksById.values()) byId.set(task.id, task);
+    }
+    for (const task of taskCatalog.data ?? []) byId.set(task.id, task);
+    return Array.from(byId.values());
+  }, [tasksById, taskCatalog.data]);
+
+  const filterTasks = useCallback((rawFilter: string, keepTaskId?: string) => {
+    const q = rawFilter.trim().toLowerCase();
+    return mergedTasks
+      .filter(task => (task.id === keepTaskId || !referencedTaskIds.has(task.id)) &&
+        (!q || task.title.toLowerCase().includes(q) || task.id.toLowerCase().includes(q)))
+      .sort((a, b) => (Date.parse(b.preview?.created_at ?? b.created_at) || 0) - (Date.parse(a.preview?.created_at ?? a.created_at) || 0));
+  }, [mergedTasks, referencedTaskIds]);
+
+  const skillChoices = useMemo(
+    () => slashPicker ? filterSkills(slashPicker.trigger.query) : [],
+    [filterSkills, slashPicker],
+  );
+  const memberChoices = useMemo(
+    () => atPicker
+      ? filterMembers(atPicker.trigger?.query, reopenedToken?.kind === "member" ? reopenedToken.entityId : undefined)
+      : [],
+    [atPicker, filterMembers, reopenedToken],
+  );
+  const atTaskChoices = useMemo(
+    () => atPicker?.trigger && !referencesFull
+      ? filterTasks(atPicker.trigger.query, reopenedToken?.kind === "task" ? reopenedToken.entityId : undefined)
+      : [],
+    [atPicker, filterTasks, referencesFull, reopenedToken],
+  );
+  const atFileChoices = useMemo(() => {
+    if (!atPicker?.trigger || !atFileTerm || atFileTerm !== atFileQueryRaw || referencesFull) return [];
+    return (fileSearch.data?.items ?? []).filter(
+      (item): item is FileRef => item.kind === "file" && !referencedFileKeys.has(`${item.copy_id}:${item.path}`),
+    );
+  }, [atPicker, atFileTerm, atFileQueryRaw, fileSearch.data, referencedFileKeys, referencesFull]);
+  const hashTaskChoices = useMemo(
+    () => hashPicker && !referencesFull
+      ? filterTasks(hashPicker.trigger.query, reopenedToken?.kind === "task" ? reopenedToken.entityId : undefined)
+      : [],
+    [filterTasks, hashPicker, referencesFull, reopenedToken],
+  );
+
+  const fileReferences = useMemo(
+    () => (draft.references ?? []).filter((item): item is FileRef => item.kind === "file"),
+    [draft.references],
+  );
+  const inlineMemberIds = useMemo(
+    () => new Set(tokens.filter(token => token.kind === "member").map(token => token.entityId)),
+    [tokens],
+  );
+  const inlineTaskIds = useMemo(
+    () => new Set(tokens.filter(token => token.kind === "task").map(token => token.entityId)),
+    [tokens],
+  );
+  const barTaskReferences = useMemo(
+    () => (draft.references ?? []).filter(item => item.kind === "task" && !inlineTaskIds.has(item.task_id)),
+    [draft.references, inlineTaskIds],
+  );
+
+  const plainMentionText = useMemo(() => {
+    const atTokens = tokens.filter(token => token.text.startsWith("@"));
+    if (!atTokens.length) return draft.content;
+    const sorted = [...atTokens].sort((a, b) => a.start - b.start);
+    let result = "";
+    let cursor = 0;
+    for (const token of sorted) {
+      if (token.start > cursor) result += draft.content.slice(cursor, token.start);
+      result += " ";
+      cursor = Math.max(cursor, token.end);
+    }
+    if (cursor < draft.content.length) result += draft.content.slice(cursor);
+    return result;
+  }, [draft.content, tokens]);
+  const plainMention = !atPicker && !draft.recipients.length && hasMention(plainMentionText);
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
-  const pickerBlocked = !!memberPicker?.mention || !!taskPicker;
+  const visibleRecipients = useMemo(
+    () => draft.recipients.filter(id => invalid.includes(id) || checkingRecipients || checkFailed || !inlineMemberIds.has(id)),
+    [checkFailed, checkingRecipients, draft.recipients, inlineMemberIds, invalid],
+  );
+  const pickerBlocked = Boolean(slashPicker || atPicker?.trigger || hashPicker);
   const recipientBlocked = !!invalid.length || checkingRecipients || checkFailed || pickerBlocked;
   const label = (message: Quote) => {
     if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? sourceLabels.member;
@@ -433,6 +583,8 @@ export function Chat({
 
   useEffect(() => {
     setPicker(null);
+    setTokens([]);
+    setCompletion(null);
     setFileMenuOpen(false);
     setReferenceOpen(false);
   }, [path, subareaId]);
@@ -449,7 +601,7 @@ export function Chat({
   }, [fileMenuOpen]);
 
   useEffect(() => {
-    if (!policyAttempt && (picker?.kind === "member" || draft.recipients.length)) setPolicyAttempt(1);
+    if (!policyAttempt && (picker?.kind === "at" || draft.recipients.length)) setPolicyAttempt(1);
   }, [policyAttempt, picker, draft.recipients.length]);
 
   useEffect(() => {
@@ -493,61 +645,193 @@ export function Chat({
     });
   }
 
-  function openPicker(mention?: TriggerToken) {
-    const matches = options(mention);
-    const exact = mention?.filter && members.find(member => member.name?.toLowerCase() === mention.filter);
-    const first = exact || matches[0];
-    setPicker({ kind: "member", mention, selected: first && !names.get(first.id)?.shared ? first.id : undefined });
+  function ensureSkillCatalog(retryOnError = false) {
+    setSkillCatalogState(current => {
+      if (current.path === path && current.attempt > 0 && !(retryOnError && skillCatalog.error)) return current;
+      return { path, attempt: current.path === path ? current.attempt + 1 : 1 };
+    });
   }
 
-  function openTaskPicker(token: TriggerToken) {
-    const first = referencesFull ? undefined : filterTasks(token.filter)[0];
-    setPicker({ kind: "task", token, selected: first?.id });
-    if (!referencesFull) ensureTaskCatalog(!taskPicker);
-  }
-
-  function findTrigger(input: HTMLTextAreaElement) {
-    const end = input.selectionStart;
-    const before = input.value.slice(0, end);
-    const mention = mentionPattern.exec(before);
-    if (mention) {
-      openPicker({ start: end - mention[1].length - 1, end, filter: mention[1].toLowerCase() });
-      return;
+  function openAtPicker(trigger?: ComposerTrigger, reopenTokenId?: string, preselect?: string) {
+    const queryLower = trigger?.query.trim().toLowerCase() ?? "";
+    const keepMemberId = reopenTokenId
+      ? tokens.find(token => token.id === reopenTokenId && token.kind === "member")?.entityId
+      : undefined;
+    const matches = filterMembers(trigger?.query, keepMemberId);
+    const exact = queryLower && members.find(member => member.name?.toLowerCase() === queryLower);
+    const firstMember = exact || matches[0];
+    let selected: string | undefined = preselect;
+    if (!selected) {
+      if (firstMember) {
+        selected = !names.get(firstMember.id)?.shared ? `member:${firstMember.id}` : undefined;
+      } else if (trigger && !referencesFull) {
+        const firstTask = filterTasks(trigger.query)[0];
+        if (firstTask) selected = `task:${firstTask.id}`;
+      }
     }
-    const taskMatch = taskTriggerPattern.exec(before);
-    if (taskMatch) {
-      const start = end - taskMatch[1].length - 1;
-      const prev = start > 0 ? before[start - 1] : "";
-      if (prev !== "#" && prev !== "&" && prev !== "/" && !urlPrefixPattern.test(before.slice(0, start))) {
-        openTaskPicker({ start, end, filter: taskMatch[1].toLowerCase() });
+    setPicker({ kind: "at", trigger, selected, reopenTokenId });
+  }
+
+  function openSlashPicker(trigger: ComposerTrigger, reopenTokenId?: string, preselect?: string) {
+    const first = filterSkills(trigger.query)[0];
+    setPicker({ kind: "slash", trigger, selected: preselect ?? (first ? `skill:${first.id}` : undefined), reopenTokenId });
+    ensureSkillCatalog(!slashPicker);
+  }
+
+  function openHashPicker(trigger: ComposerTrigger, reopenTokenId?: string, preselect?: string) {
+    const first = referencesFull ? undefined : filterTasks(trigger.query)[0];
+    setPicker({ kind: "hash", trigger, selected: preselect ?? (first ? `task:${first.id}` : undefined), reopenTokenId });
+    if (!referencesFull) ensureTaskCatalog(!hashPicker);
+  }
+
+  function findTrigger(input: HTMLTextAreaElement, currentTokens: readonly ComposerToken[], deleted: boolean) {
+    const caret = input.selectionStart;
+    if (deleted) {
+      const reopened = findTokenReopenTrigger(input.value, currentTokens, caret);
+      if (reopened) {
+        const preselect = reopened.token.kind === "skill"
+          ? `skill:${reopened.token.entityId}`
+          : reopened.token.kind === "member"
+            ? `member:${reopened.token.entityId}`
+            : `task:${reopened.token.entityId}`;
+        if (reopened.trigger.kind === "slash") openSlashPicker(reopened.trigger, reopened.token.id, preselect);
+        else if (reopened.trigger.kind === "at") openAtPicker(reopened.trigger, reopened.token.id, preselect);
+        else openHashPicker(reopened.trigger, reopened.token.id, preselect);
         return;
       }
     }
-    setPicker(null);
-  }
-
-  function choose(member: Member, token?: TriggerToken) {
-    if (composing.current !== null) return;
-    const input = textarea.current;
-    if (input && token) input.setRangeText("@" + (member.name || "成员"), token.start, token.end, "end");
-    if (!draft.recipients.includes(member.id)) {
-      storeDraft({ ...draft, recipients: [...draft.recipients, member.id], content: input?.value ?? draft.content });
+    const trigger = detectComposerTrigger(input.value, caret);
+    if (!trigger) {
+      setPicker(null);
+      return;
     }
-    setPicker(null);
-    input?.focus();
+    if (trigger.kind === "slash") openSlashPicker(trigger);
+    else if (trigger.kind === "at") openAtPicker(trigger);
+    else openHashPicker(trigger);
   }
 
-  function chooseTask(task: Task, token: TriggerToken) {
-    if (composing.current !== null || referencesFull) return;
+  function commitInlineToken(
+    kind: ComposerToken["kind"],
+    entityId: string,
+    replacement: string,
+    trigger: ComposerTrigger,
+    reopenTokenId?: string,
+  ): { content: string; token: ComposerToken } {
     const input = textarea.current;
-    if (input) input.setRangeText("#" + task.title, token.start, token.end, "end");
-    const exists = draft.references?.some(item => item.kind === "task" && item.task_id === task.id);
+    const prevContent = input?.value ?? draft.content;
+    const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, replacement);
+    if (input) input.setRangeText(replacement, trigger.start, trigger.end, "end");
+    const tokenId = reopenTokenId ?? `tok-${++tokenCounterRef.current}`;
+    const token: ComposerToken = {
+      id: tokenId,
+      kind,
+      start: trigger.start,
+      end: trigger.start + replacement.length,
+      text: replacement,
+      entityId,
+    };
+    const baseTokens = reopenTokenId ? tokens.filter(item => item.id !== reopenTokenId) : tokens;
+    const shifted = reconcileTokens(prevContent, replaced.value, baseTokens);
+    setTokens([...shifted, token]);
+    setCompletion({ tokenId, prefixLength: trigger.end - trigger.start, startedAt: performance.now() });
+    return { content: input?.value ?? replaced.value, token };
+  }
+
+  function unbindReplacedToken(
+    baseDraft: Draft,
+    reopenTokenId?: string,
+    keepKind?: ComposerToken["kind"],
+    keepEntityId?: string,
+  ): { recipients: string[]; references?: MessageReference[] } {
+    if (!reopenTokenId) return { recipients: baseDraft.recipients, references: baseDraft.references };
+    const replaced = tokens.find(item => item.id === reopenTokenId);
+    if (!replaced) return { recipients: baseDraft.recipients, references: baseDraft.references };
+    const keepingSame = replaced.kind === keepKind && replaced.entityId === keepEntityId;
+    const stillReferenced = tokens.some(
+      item => item.id !== replaced.id && item.kind === replaced.kind && item.entityId === replaced.entityId,
+    );
+    if (keepingSame || stillReferenced) {
+      return { recipients: baseDraft.recipients, references: baseDraft.references };
+    }
+    if (replaced.kind === "member") {
+      return {
+        recipients: baseDraft.recipients.filter(id => id !== replaced.entityId),
+        references: baseDraft.references,
+      };
+    }
+    if (replaced.kind === "task") {
+      return {
+        recipients: baseDraft.recipients,
+        references: baseDraft.references?.filter(item => !(item.kind === "task" && item.task_id === replaced.entityId)),
+      };
+    }
+    return { recipients: baseDraft.recipients, references: baseDraft.references };
+  }
+
+  function chooseSkill(skill: SkillSnapshot, trigger: ComposerTrigger, reopenTokenId?: string) {
+    if (composing.current !== null) return;
+    const { content } = commitInlineToken("skill", skill.id, "/" + skill.name, trigger, reopenTokenId);
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "skill", skill.id);
+    storeDraft({ ...draft, ...unbound, content, ordinary: content ? draft.ordinary : undefined });
+    setPicker(null);
+    textarea.current?.focus();
+  }
+
+  function chooseMember(member: Member, trigger?: ComposerTrigger, reopenTokenId?: string) {
+    if (composing.current !== null) return;
+    let content = draft.content;
+    if (trigger) {
+      content = commitInlineToken("member", member.id, "@" + (member.name || "成员"), trigger, reopenTokenId).content;
+    }
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "member", member.id);
+    const recipients = unbound.recipients.includes(member.id) ? unbound.recipients : [...unbound.recipients, member.id];
+    storeDraft({ ...draft, recipients, references: unbound.references, content });
+    setPicker(null);
+    textarea.current?.focus();
+  }
+
+  function chooseTask(task: Task, trigger: ComposerTrigger, prefix: "@" | "#", reopenTokenId?: string) {
+    if (composing.current !== null) return;
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "task", task.id);
+    const baseRefs = unbound.references ?? [];
+    const exists = baseRefs.some(item => item.kind === "task" && item.task_id === task.id);
+    if (!exists && baseRefs.length >= maxReferences) return;
+    const { content } = commitInlineToken("task", task.id, prefix + task.title, trigger, reopenTokenId);
     const references = exists
-      ? draft.references
-      : [...(draft.references ?? []), { kind: "task" as const, task_id: task.id, title: task.title, revision: task.revision }];
+      ? baseRefs
+      : [...baseRefs, { kind: "task" as const, task_id: task.id, title: task.title, revision: task.revision }];
     storeDraft({
       ...draft,
-      content: input?.value ?? draft.content,
+      content,
+      recipients: unbound.recipients,
+      references,
+      quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
+    });
+    setPicker(null);
+    textarea.current?.focus();
+  }
+
+  function chooseFile(file: FileRef, trigger: ComposerTrigger, reopenTokenId?: string) {
+    if (composing.current !== null) return;
+    const unbound = unbindReplacedToken(draft, reopenTokenId);
+    const baseRefs = unbound.references ?? [];
+    const exists = baseRefs.some(
+      item => item.kind === "file" && item.copy_id === file.copy_id && item.path === file.path,
+    );
+    if (!exists && baseRefs.length >= maxReferences) return;
+    const input = textarea.current;
+    const prevContent = input?.value ?? draft.content;
+    const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, "");
+    if (input) input.setRangeText("", trigger.start, trigger.end, "end");
+    setTokens(current => {
+      const remaining = reopenTokenId ? current.filter(item => item.id !== reopenTokenId) : current;
+      return reconcileTokens(prevContent, replaced.value, remaining);
+    });
+    const references = exists ? baseRefs : [...baseRefs, file];
+    storeDraft({
+      ...draft,
+      content: input?.value ?? replaced.value,
+      recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
     });
@@ -555,9 +839,24 @@ export function Chat({
     input?.focus();
   }
 
+  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile });
+  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile };
+  const handleTriggerAnchor = useCallback((anchor: { left: number }) => {
+    setPopoverAnchorLeft(anchor.left);
+  }, []);
+
   function removeRecipient(id: string) {
+    setTokens(current => current.filter(token => !(token.kind === "member" && token.entityId === id)));
     storeDraft({ ...draft, recipients: draft.recipients.filter(item => item !== id) });
     setPicker(null);
+    textarea.current?.focus();
+  }
+
+  function removeReferenceItem(target: MessageReference) {
+    if (target.kind === "task") {
+      setTokens(current => current.filter(token => !(token.kind === "task" && token.entityId === target.task_id)));
+    }
+    storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== target) });
     textarea.current?.focus();
   }
 
@@ -566,23 +865,179 @@ export function Chat({
     textarea.current?.focus();
   }
 
+  const popoverGroups = useMemo<ComposerPopoverGroup[]>(() => {
+    if (slashPicker) {
+      return [{
+        id: "skills",
+        label: "技能",
+        items: skillChoices.map<ComposerPopoverItem>(skill => ({
+          id: `skill:${skill.id}`,
+          title: `/${skill.name}`,
+          description: skill.description || skillSource(skill),
+          ariaLabel: `/${skill.name}`,
+          icon: <Icon name="skills" size={18} />,
+          onSelect: () => selectHandlersRef.current.chooseSkill(skill, slashPicker.trigger, slashPicker.reopenTokenId),
+        })),
+      }];
+    }
+    if (atPicker) {
+      const groups: ComposerPopoverGroup[] = [];
+      if (memberChoices.length) {
+        groups.push({
+          id: "bots",
+          label: "本频道 Bot",
+          items: memberChoices.map<ComposerPopoverItem>(member => {
+            const entry = names.get(member.id);
+            const suffix = entry ? entry.label.slice(entry.name.length).trim() : "";
+            return {
+              id: `member:${member.id}`,
+              title: entry?.name ?? member.name ?? "成员",
+              description: memberDescription(member, suffix),
+              ariaLabel: entry?.label,
+              icon: <Avatar id={member.id} size={24} />,
+              onSelect: () => selectHandlersRef.current.chooseMember(member, atPicker.trigger, atPicker.reopenTokenId),
+            };
+          }),
+        });
+      }
+      if (atTaskChoices.length) {
+        groups.push({
+          id: "tasks",
+          label: "任务",
+          items: atTaskChoices.map<ComposerPopoverItem>(task => {
+            const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
+            return {
+              id: `task:${task.id}`,
+              title: task.title,
+              description: [taskStatusLabel(task), assignee].filter(Boolean).join(" · "),
+              icon: <TaskMark task={task} />,
+              onSelect: () => selectHandlersRef.current.chooseTask(task, atPicker.trigger!, "@", atPicker.reopenTokenId),
+            };
+          }),
+        });
+      }
+      if (atFileChoices.length) {
+        groups.push({
+          id: "files",
+          label: "文件",
+          items: atFileChoices.map<ComposerPopoverItem>(file => {
+            const base = fileBaseName(file.path);
+            return {
+              id: `file:${file.copy_id}:${file.path}`,
+              title: base,
+              description: fileDirectoryLabel(file),
+              ariaLabel: `${file.copy_name} ${file.path}`,
+              icon: <FileTypeIcon name={base} size={18} />,
+              onSelect: () => selectHandlersRef.current.chooseFile(file, atPicker.trigger!, atPicker.reopenTokenId),
+            };
+          }),
+        });
+      }
+      return groups;
+    }
+    if (hashPicker) {
+      return [{
+        id: "tasks",
+        label: "任务",
+        items: hashTaskChoices.map<ComposerPopoverItem>(task => {
+          const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
+          return {
+            id: `task:${task.id}`,
+            title: task.title,
+            description: [taskStatusLabel(task), assignee].filter(Boolean).join(" · "),
+            icon: <TaskMark task={task} />,
+            onSelect: () => selectHandlersRef.current.chooseTask(task, hashPicker.trigger, "#", hashPicker.reopenTokenId),
+          };
+        }),
+      }];
+    }
+    return [];
+  }, [slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names]);
+
+  const activeItems = useMemo(() => popoverGroups.flatMap(group => group.items), [popoverGroups]);
+  const selectedIndex = activeItems.findIndex(item => item.id === picker?.selected);
+  const autoSelectFirst = Boolean(
+    (slashPicker || hashPicker || (atPicker?.trigger && !memberChoices.some(m => names.get(m.id)?.shared))) &&
+    selectedIndex < 0 &&
+    activeItems.length,
+  );
+  const selected = autoSelectFirst ? 0 : selectedIndex;
+  const selectedItem = selected >= 0 ? activeItems[selected] : undefined;
+
+  const pickerAriaLabel = slashPicker ? "选择技能" : atPicker ? "选择要提及的成员" : "选择要引用的任务";
+  const popoverLoading = Boolean(
+    (slashPicker && !skillCatalog.data && !skillCatalog.error) ||
+    (hashPicker && !referencesFull && !taskCatalog.data && !taskCatalog.error) ||
+    (atPicker && !referencesFull && atFileQueryRaw && !activeItems.length && (atFileTerm !== atFileQueryRaw || (!fileSearch.data && !fileSearch.error))),
+  );
+  const popoverError = slashPicker && skillCatalog.error && !skillCatalog.data
+    ? `技能读取失败：${skillCatalog.error}`
+    : hashPicker && !referencesFull && taskCatalog.error && !taskCatalog.data
+      ? `任务读取失败：${taskCatalog.error}　关闭后重新输入 # 可重试。`
+      : undefined;
+  const popoverStatus = hashPicker && referencesFull
+    ? "文件和任务合计最多 16 项，请先移除已有引用。"
+    : popoverLoading
+      ? slashPicker ? "正在读取技能…" : atPicker ? "正在查找…" : "正在读取任务…"
+      : undefined;
+  const popoverEmpty = !activeItems.length && !popoverError && !popoverStatus
+    ? slashPicker
+      ? "没有匹配的技能"
+      : atPicker
+        ? "没有其他匹配的成员"
+        : "没有匹配的可引用任务"
+    : undefined;
+  const popoverCloseDescription = slashPicker ? "关闭技能选择" : atPicker ? "关闭成员选择" : "关闭任务选择";
+  const popoverFooterHint = atPicker && selected < 0 && activeItems.length
+    ? "↑↓ 选择，回车确认"
+    : "↑↓ 移动 · ↵ 选择 · esc 关闭";
+
+  const activeTrigger = slashPicker?.trigger ?? atPicker?.trigger ?? hashPicker?.trigger ?? null;
+
   function handleKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (composing.current !== null || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (picker && activeChoices.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    if (event.key === "Backspace" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      const input = event.currentTarget;
+      if (input.selectionStart === input.selectionEnd) {
+        const atomic = findAtomicTokenAtCaret(input.value, tokens, input.selectionStart);
+        if (atomic) {
+          event.preventDefault();
+          const removed = removeTokenRange(input.value, tokens, atomic);
+          input.setRangeText("", atomic.start, atomic.end, "end");
+          setTokens(removed.tokens);
+          setCompletion(null);
+          const nextRecipients = atomic.kind === "member" &&
+            !removed.tokens.some(item => item.kind === "member" && item.entityId === atomic.entityId)
+            ? draft.recipients.filter(id => id !== atomic.entityId)
+            : draft.recipients;
+          const nextReferences = atomic.kind === "task" &&
+            !removed.tokens.some(item => item.kind === "task" && item.entityId === atomic.entityId)
+            ? draft.references?.filter(ref => !(ref.kind === "task" && ref.task_id === atomic.entityId))
+            : draft.references;
+          const nextDraft = {
+            ...draft,
+            content: removed.value,
+            recipients: nextRecipients,
+            references: nextReferences,
+            ordinary: removed.value ? draft.ordinary : undefined,
+          };
+          storeDraft({ ...nextDraft, quote: matchAnswer(path, nextDraft, feed.items.at(-1), decisionsByMessage) });
+          setPicker(null);
+          return;
+        }
+      }
+    }
+    if (picker && activeItems.length && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       event.preventDefault();
-      const index = event.key === "ArrowUp" ? (selected <= 0 ? activeChoices.length - 1 : selected - 1) : (selected + 1) % activeChoices.length;
-      setPicker({ ...picker, selected: activeChoices[index].id });
-      pickerList.current?.querySelectorAll("button")[index]?.scrollIntoView?.({ block: "nearest" });
+      const index = event.key === "ArrowUp" ? (selected <= 0 ? activeItems.length - 1 : selected - 1) : (selected + 1) % activeItems.length;
+      setPicker({ ...picker, selected: activeItems[index].id });
       return;
     }
     if (event.key !== "Enter" || event.shiftKey || event.altKey) return;
     const modifier = event.metaKey || event.ctrlKey;
     if (picker && !modifier) {
       event.preventDefault();
-      if (selected >= 0 && !event.repeat) {
-        if (picker.kind === "member") choose(choices[selected], picker.mention);
-        else chooseTask(taskChoices[selected], picker.token);
-      }
+      if (selectedItem && !event.repeat) selectedItem.onSelect();
       return;
     }
     event.preventDefault();
@@ -608,7 +1063,11 @@ export function Chat({
           setFailure("服务尚未确认作答。");
           return;
         }
-        if (clearSentAnswer(answerPath, body) && alive.current) setDraft(emptyDraft);
+        if (clearSentAnswer(answerPath, body) && alive.current) {
+          setDraft(emptyDraft);
+          setTokens([]);
+          setCompletion(null);
+        }
         window.dispatchEvent(new CustomEvent(answerDraftKey(receipt), { detail: receipt }));
         onAnswer?.(receipt);
         return;
@@ -624,7 +1083,11 @@ export function Chat({
       };
       if (!body.content) return;
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
-      if (clearSentDraft(messagesPath, body) && alive.current) setDraft(emptyDraft);
+      if (clearSentDraft(messagesPath, body) && alive.current) {
+        setDraft(emptyDraft);
+        setTokens([]);
+        setCompletion(null);
+      }
       if (alive.current) {
         if (composerOnly) setSentMessage(result.message);
         add([result.message]);
@@ -668,8 +1131,12 @@ export function Chat({
   const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? "当前子区" : "当前频道");
   const address = `发到 ${destination}`;
   const placeholder = subareaId ? `给「${destination}」负责人发消息` : `给 ${destination} 发消息`;
-  const hasContext = draft.quote || draft.references?.length || plainMention || draft.recipients.length || draft.attachments?.length ||
-    uploads.length || (retryAnswer && !writing) || (failure && !original);
+  const hasFiles = Boolean(draft.attachments?.length || fileReferences.length || uploads.length);
+  const hasContext = Boolean(
+    draft.quote || barTaskReferences.length || plainMention || visibleRecipients.length ||
+    (checkFailed && !pending) || (!checkFailed && invalid.length) ||
+    (retryAnswer && !writing) || (failure && !original),
+  );
 
   const renderComposer = (node: ReactNode) => composerHost ? createPortal(node, composerHost) : node;
   function focusMessageAction(id: string) {
@@ -819,7 +1286,7 @@ export function Chat({
                 <div className="message-body">
                   {grouped || outgoing ? <span className="sr-only">{label(message)}</span> : <header>
                     <span className="message-heading">
-                      {sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => choose(sender)} /> :
+                      {sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
                         {sender && names.get(sender.id)?.shared ? <span className="shared-sender">
@@ -912,7 +1379,7 @@ export function Chat({
         }}>回到最新消息</button>
       </div>}
       {readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
-        <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} onSubmit={submit} onDragOver={event => {
+        <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} data-has-files={hasFiles || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
           event.dataTransfer.dropEffect = "copy";
@@ -932,196 +1399,198 @@ export function Chat({
           event.stopPropagation();
           closePicker();
         }}>
-          {pickerEmpty ? <div className="recipient-picker" role="group" aria-label={memberPicker ? "选择要提及的成员" : "选择要引用的任务"}>
-            <header className="picker-empty" id={pickerId}>
-              <span role="status">{memberPicker ? "没有其他匹配的成员" : "没有匹配的可引用任务"}</span>
-              <button type="button" className="button-link" aria-description={memberPicker ? "关闭成员选择" : "关闭任务选择"}
-                onClick={closePicker}>关闭并保留文字</button>
-            </header>
-          </div> : memberPicker ? <div className="recipient-picker" role="group" aria-label="选择要提及的成员">
-            <header>
-              <span>选择收件人</span>
-              {selected < 0 && <span className="picker-hint">↑↓ 选择，回车确认</span>}
-              <button type="button" className="icon-button" aria-label="关闭成员选择" onClick={closePicker}>
-                <Icon name="close" size={16} />
-              </button>
-            </header>
-            <div ref={pickerList} id={pickerId}>
-              {choices.map((member, index) => {
-                const entry = names.get(member.id);
-                return <button key={member.id} id={`${pickerId}-${index}`} type="button" aria-label={entry?.label}
-                  data-selected={index === selected} onClick={() => choose(member, memberPicker.mention)}>
-                  <Avatar id={member.id} size={24} />
-                  <span>{entry?.name}<small>{entry?.label.slice(entry.name.length)}</small></span>
-                </button>;
-              })}
-            </div>
-          </div> : taskPicker && <div className="recipient-picker" role="group" aria-label="选择要引用的任务">
-            <header>
-              <span>引用任务</span>
-              <button type="button" className="icon-button" aria-label="关闭任务选择" onClick={closePicker}>
-                <Icon name="close" size={16} />
-              </button>
-            </header>
-            <div ref={pickerList} id={pickerId}>
-              {referencesFull ? <span className="muted" role="status">文件和任务合计最多 16 项，请先移除已有引用。</span> :
-                taskCatalog.error && !taskCatalog.data ? <span className="muted" role="alert">任务读取失败：{taskCatalog.error}　关闭后重新输入 # 可重试。</span> :
-                !taskCatalog.data ? <span className="muted" role="status">正在读取任务…</span> :
-                taskChoices.map((task, index) => {
-                  const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
-                  return <button key={task.id} id={`${pickerId}-${index}`} type="button"
-                    data-selected={index === selected} onClick={() => chooseTask(task, taskPicker.token)}>
-                    <span className="task-picker-title">{task.title}</span>
-                    <small className="task-picker-meta"><TaskMark task={task} />{assignee ? `${assignee} ` : ""}{taskStatusLabel(task)}</small>
-                  </button>;
-                })}
-            </div>
-          </div>}
-          {!!hasContext && <div className="composer-context">
-            {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
-              <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
-                <Icon name="reply" size={16} />
-                <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} {replyPreview || "查看原消息"}</span>
-              </button>
-              {target && <button type="button" className="button-link" onClick={() => {
-                storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
-                textarea.current?.focus();
-              }}>作为普通消息</button>}
-              <button type="button" className="icon-button" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
-                onClick={() => {
-                  storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
+          <ComposerPopover
+            open={Boolean(picker)}
+            id={pickerId}
+            ariaLabel={pickerAriaLabel}
+            groups={popoverGroups}
+            selectedId={selectedItem?.id}
+            anchorLeft={popoverAnchorLeft}
+            placement="above"
+            emptyText={popoverEmpty}
+            statusText={popoverStatus}
+            errorText={popoverError}
+            footerHint={popoverFooterHint}
+            onHighlight={itemId => setPicker(current => current ? { ...current, selected: itemId } : null)}
+            onClose={closePicker}
+            closeLabel="关闭并保留文字"
+            closeDescription={popoverCloseDescription}
+          />
+          <ComposerFileTray
+            draft={draft}
+            uploads={uploads}
+            fileReferences={fileReferences}
+            retryAnswer={!!retryAnswer}
+            onPreview={setPreview}
+            onRemoveAttachment={index => {
+              storeDraft({ ...draft, attachments: draft.attachments?.filter((_, at) => index !== at) });
+              textarea.current?.focus();
+            }}
+            onRemoveReference={removeReferenceItem}
+            onRetryUpload={onRetryUpload}
+            onRemoveUpload={key => { onRemoveUpload(key); textarea.current?.focus(); }}
+          />
+          <div className="composer-shell">
+            {!!hasContext && <div className="composer-context">
+              {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
+                <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
+                  <Icon name="reply" size={16} />
+                  <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} {replyPreview || "查看原消息"}</span>
+                </button>
+                {target && <button type="button" className="button-link" onClick={() => {
+                  storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
                   textarea.current?.focus();
-                }}>
-                <Icon name="close" size={16} />
-              </button>
-            </div>}
-            {target && (waitingForCard || questionChanged || expired || answeredHere) && <div className="mention-hint" role="status">
-              {answeredHere ? "原题已答复，草稿已保留。" : waitingForCard ? "原答复尚未确认，请在问题卡核对。" :
-                expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
-              {waitingForCard && sameQuestion && <button type="button" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</button>}
-            </div>}
-            <ReferenceList items={draft.references} onOpenTask={onOpenTask}
-              onRemove={item => storeDraft({ ...draft, references: draft.references?.filter(ref => ref !== item) })} />
-            {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
-              <button type="button" onClick={() => { openPicker(); textarea.current?.focus(); }}>选择收件人</button>
-            </div>}
-            {!!draft.recipients.length && <div className="composer-recipients" role="group" aria-label="指定成员">
-              收件人{draft.recipients.map(id =>
-                <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
-                  onClick={() => removeRecipient(id)}>
-                  @{recipientName(id)}{invalid.includes(id) && !checkFailed && " 无法指定"}<Icon name="close" size={14} />
-                </button>)}
-              {checkingRecipients && <span role="status">正在核对收件人…</span>}
-            </div>}
-            {checkFailed && !pending && <div className="button-row">
-              <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
-              <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
-            </div>}
-            {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">收件人{invalid.map(recipientName).join("、")}当前无法指定。</span>请移除或重新选择不可用的收件人。</p>}
-            <DraftFiles draft={draft} path={path} uploads={uploads} retryAnswer={!!retryAnswer} onPreview={setPreview}
-              onRemove={index => {
-                storeDraft({ ...draft, attachments: draft.attachments?.filter((_, at) => index !== at) });
-                textarea.current?.focus();
-              }}
-              onRetryUpload={onRetryUpload}
-              onRemoveUpload={key => { onRemoveUpload(key); textarea.current?.focus(); }} />
-            {retryAnswer && !writing && <div className="pending-message" role="status">
-              <strong>待确认的原答复</strong>
-              {sameQuestion && <button type="button" className="button-link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
-                {questionSummary(sameQuestion.question)}
-              </button>}
-              <p>{retryAnswer.text}</p>
-              <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
-                retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅发送原答复，保留新草稿。"}</span>
-            </div>}
-            {failure && !original && <p role="alert">{failure}</p>}
-          </div>}
-          {original && !writing && <section className="original-message" aria-label="待确认的原消息">
-            <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} 发送结果未知</strong>
-              <span>原请求只读，重试不含新草稿</span>
-            </header>
-            <div className="original-content" tabIndex={0}>
-              {original.steer_turn_id && <p>原运行 {original.steer_turn_id}</p>}
-              {!!original.recipient_member_ids?.length && <p>原收件人 {original.recipient_member_ids.map(recipientName).join("、")}</p>}
-              {original.reply_to_message_id && <p className="original-reply">
-                原回复对象 {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
-              </p>}
-              {!!original.references?.length && <div role="group" aria-label="原引用，只读">
-                <ReferenceList items={original.references} />
-              </div>}
-              <MessageContent content={original.content} path={path} onPreview={setPreview} />
-            </div>
-            {failure && <p role="alert">{failure}</p>}
-          </section>}
-          {(drafted || hasContext || writing || original) && <div className="composer-destination">{address}</div>}
-          <div className="composer-line">
-            <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
-              if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
-            }}>
-              <button ref={fileButton} type="button" className="icon-button" aria-label="添加附件或引用文件、任务"
-                data-tip="附件" aria-haspopup="menu" aria-expanded={fileMenuOpen}
-                onKeyDown={event => {
-                  if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
-                }} onClick={() => setFileMenuOpen(open => !open)}>
-                <Icon name="paperclip" size={16} />
-              </button>
-              {fileMenuOpen && <div className="composer-file-popover">
-                <div role="menu" aria-label="文件操作" onKeyDown={event => handleMenuKey(event, () => {
-                  setFileMenuOpen(false);
-                  fileButton.current?.focus({ preventScroll: true });
-                })}>
-                  <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-                    setFileMenuOpen(false);
+                }}>作为普通消息</button>}
+                <button type="button" className="icon-button" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
+                  onClick={() => {
+                    storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
                     textarea.current?.focus();
-                    fileInput.current?.click();
                   }}>
-                    <Icon name="plus" size={15} /><span>添加附件</span>
-                  </button>
-                  <button type="button" role="menuitem" tabIndex={-1} disabled={referencesFull}
-                    aria-describedby={referencesFull ? referenceLimitId : undefined} onClick={() => {
-                    setFileMenuOpen(false);
-                    setReferenceOpen(true);
-                  }}>
-                    <Icon name="file" size={15} /><span>引用文件或任务</span>
-                  </button>
-                </div>
-                {referencesFull && <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
+                  <Icon name="close" size={16} />
+                </button>
               </div>}
+              {target && (waitingForCard || questionChanged || expired || answeredHere) && <div className="mention-hint" role="status">
+                {answeredHere ? "原题已答复，草稿已保留。" : waitingForCard ? "原答复尚未确认，请在问题卡核对。" :
+                  expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
+                {waitingForCard && sameQuestion && <button type="button" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</button>}
+              </div>}
+              <ReferenceList items={barTaskReferences} onOpenTask={onOpenTask} onRemove={removeReferenceItem} />
+              {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
+                <button type="button" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>选择收件人</button>
+              </div>}
+              {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label="指定成员">
+                收件人{visibleRecipients.map(id =>
+                  <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
+                    onClick={() => removeRecipient(id)}>
+                    @{recipientName(id)}{invalid.includes(id) && !checkFailed && " 无法指定"}<Icon name="close" size={14} />
+                  </button>)}
+                {checkingRecipients && <span role="status">正在核对收件人…</span>}
+              </div>}
+              {checkFailed && !pending && <div className="button-row">
+                <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
+                <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
+              </div>}
+              {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">收件人{invalid.map(recipientName).join("、")}当前无法指定。</span>请移除或重新选择不可用的收件人。</p>}
+              {retryAnswer && !writing && <div className="pending-message" role="status">
+                <strong>待确认的原答复</strong>
+                {sameQuestion && <button type="button" className="button-link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
+                  {questionSummary(sameQuestion.question)}
+                </button>}
+                <p>{retryAnswer.text}</p>
+                <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
+                  retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅发送原答复，保留新草稿。"}</span>
+              </div>}
+              {failure && !original && <p role="alert">{failure}</p>}
+            </div>}
+            {original && !writing && <section className="original-message" aria-label="待确认的原消息">
+              <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} 发送结果未知</strong>
+                <span>原请求只读，重试不含新草稿</span>
+              </header>
+              <div className="original-content" tabIndex={0}>
+                {original.steer_turn_id && <p>原运行 {original.steer_turn_id}</p>}
+                {!!original.recipient_member_ids?.length && <p>原收件人 {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+                {original.reply_to_message_id && <p className="original-reply">
+                  原回复对象 {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+                </p>}
+                {!!original.references?.length && <div role="group" aria-label="原引用，只读">
+                  <ReferenceList items={original.references} />
+                </div>}
+                <MessageContent content={original.content} path={path} onPreview={setPreview} />
+              </div>
+              {failure && <p role="alert">{failure}</p>}
+            </section>}
+            {(composerHost || composerOnly) && (drafted || hasContext || hasFiles || writing || original) && <div className="composer-destination">{address}</div>}
+            <div className="composer-line">
+              <ComposerRichInput
+                textareaRef={textarea}
+                value={draft.content}
+                placeholder={!draft.content && (hasContext || hasFiles || writing) ? "写消息" : placeholder}
+                ariaLabel={composerOnly ? "子区消息" : "消息"}
+                ariaDescription={address}
+                ariaControls={picker ? pickerId : undefined}
+                ariaActiveDescendant={selected >= 0 ? `${pickerId}-${selected}` : undefined}
+                tokens={tokens}
+                activeTrigger={activeTrigger}
+                completion={completion}
+                onCompletionSettled={tokenId => setCompletion(current => current?.tokenId === tokenId ? null : current)}
+                onTriggerAnchor={handleTriggerAnchor}
+                onKeyDown={handleKey}
+                onPaste={event => {
+                  if (!event.clipboardData.files.length) return;
+                  if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
+                  onUpload(event.clipboardData.files);
+                }}
+                onCompositionStart={event => { composing.current = event.currentTarget.value; setPicker(null); }}
+                onCompositionEnd={event => {
+                  const prev = composing.current ?? "";
+                  const nextVal = event.currentTarget.value;
+                  const caret = event.currentTarget.selectionStart;
+                  const reopenedBySpace = prev.length - nextVal.length === 1 && /\s/.test(prev[caret] ?? "");
+                  if (nextVal !== prev) findTrigger(event.currentTarget, tokens, reopenedBySpace);
+                  composing.current = null;
+                }}
+                onChange={event => {
+                  const content = event.currentTarget.value;
+                  const caret = event.currentTarget.selectionStart;
+                  const reopenedBySpace = draft.content.length - content.length === 1 && /\s/.test(draft.content[caret] ?? "");
+                  const nextTokens = reconcileTokens(draft.content, content, tokens);
+                  setTokens(nextTokens);
+                  if (completion) setCompletion(null);
+                  if (composing.current === null) findTrigger(event.currentTarget, nextTokens, reopenedBySpace);
+                  const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
+                  storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
+                }}
+              />
+              <div className="composer-toolbar">
+                <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
+                  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
+                }}>
+                  <button ref={fileButton} type="button" className="icon-button composer-add-button" aria-label="添加附件或引用文件、任务"
+                    data-tip="附件" aria-haspopup="menu" aria-expanded={fileMenuOpen}
+                    onKeyDown={event => {
+                      if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
+                    }} onClick={() => setFileMenuOpen(open => !open)}>
+                    <Icon name="plus" size={18} />
+                  </button>
+                  {fileMenuOpen && <div className="composer-file-popover">
+                    <div role="menu" aria-label="文件操作" onKeyDown={event => handleMenuKey(event, () => {
+                      setFileMenuOpen(false);
+                      fileButton.current?.focus({ preventScroll: true });
+                    })}>
+                      <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
+                        setFileMenuOpen(false);
+                        textarea.current?.focus();
+                        fileInput.current?.click();
+                      }}>
+                        <Icon name="plus" size={15} /><span>添加附件</span>
+                      </button>
+                      <button type="button" role="menuitem" tabIndex={-1} disabled={referencesFull}
+                        aria-describedby={referencesFull ? referenceLimitId : undefined} onClick={() => {
+                        setFileMenuOpen(false);
+                        setReferenceOpen(true);
+                      }}>
+                        <Icon name="file" size={15} /><span>引用文件或任务</span>
+                      </button>
+                    </div>
+                    {referencesFull && <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
+                  </div>}
+                </div>
+                <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
+                  const input = event.currentTarget;
+                  if (input.files?.length) onUpload(input.files);
+                  input.value = "";
+                }} />
+                {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
+                  {retryAnswer ? "在此核对" : "在此作答"}
+                </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
+                  aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
+                  {pending || writing || answering ? actionLabel : <>
+                    <span className="send-new-label" aria-hidden="true">发新消息</span>
+                    <Icon name="up" size={16} />
+                  </>}
+                </button>}
+              </div>
             </div>
-            <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
-              const input = event.currentTarget;
-              if (input.files?.length) onUpload(input.files);
-              input.value = "";
-            }} />
-            <textarea ref={textarea} aria-label={composerOnly ? "子区消息" : "消息"} aria-description={address}
-              value={draft.content} placeholder={!draft.content && (hasContext || writing) ? "写消息" : placeholder} rows={1} onKeyDown={handleKey}
-              aria-controls={memberPicker || taskPicker ? pickerId : undefined}
-              aria-activedescendant={selected >= 0 ? `${pickerId}-${selected}` : undefined}
-              onPaste={event => {
-                if (!event.clipboardData.files.length) return;
-                if (!event.clipboardData.getData("text/plain") && !event.clipboardData.getData("text/html")) event.preventDefault();
-                onUpload(event.clipboardData.files);
-              }}
-              onCompositionStart={event => { composing.current = event.currentTarget.value; setPicker(null); }}
-              onCompositionEnd={event => {
-                if (event.currentTarget.value !== composing.current) findTrigger(event.currentTarget);
-                composing.current = null;
-              }}
-              onChange={event => {
-                if (composing.current === null) findTrigger(event.currentTarget);
-                const content = event.currentTarget.value;
-                const next = { ...draft, content, ordinary: content ? draft.ordinary : undefined };
-                storeDraft({ ...next, quote: matchAnswer(path, next, feed.items.at(-1), decisionsByMessage) });
-              }} />
-            {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
-              {retryAnswer ? "在此核对" : "在此作答"}
-            </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
-              aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
-              {pending || writing || answering ? actionLabel : <>
-                <span className="send-new-label" aria-hidden="true">发新消息</span>
-                <Icon name="up" size={16} />
-              </>}
-            </button>}
           </div>
         </form>}
     </div>)}

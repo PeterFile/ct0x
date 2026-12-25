@@ -48,7 +48,7 @@
 .composer-popover-scroll {
   overflow-y: auto;
   overflow-x: hidden;
-  max-height: 264px;
+  max-height: 254px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--color-scrollbar) transparent;

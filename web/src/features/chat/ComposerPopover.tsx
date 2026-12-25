@@ -48,7 +48,7 @@ interface PopoverSnapshot {
 }
 
 const exitDurationMs = 135;
-const maxScrollHeightPx = 264;
+const maxScrollHeightPx = 254;
 const popoverWidthPx = 312;
 
 function prefersReducedMotion(): boolean {
