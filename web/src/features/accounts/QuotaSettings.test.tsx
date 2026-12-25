@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
@@ -537,4 +539,14 @@ it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
   const initialQuotaReads = fetchMock.mock.calls.filter(([url]) => url === quotasPath).length;
   await act(async () => { vi.advanceTimersByTime(65000); });
   expect(fetchMock.mock.calls.filter(([url]) => url === quotasPath).length).toBe(initialQuotaReads);
+});
+
+it("左下角模型余额入口贴合内容且悬停和展开不显示大范围背景高亮，保留键盘焦点样式", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "quota.css"), "utf8");
+  const shortcut = css.match(/\.ws-utility\s+\.quota-shortcut\s*\{([^}]*)\}/)?.[1] ?? "";
+  expect(shortcut).toMatch(/flex:\s*0\s+1\s+auto/);
+  expect(shortcut).toMatch(/background:\s*transparent/);
+  expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:hover:not\(:disabled\),\s*\.ws-utility\s+\.quota-shortcut:enabled:active,\s*\.ws-utility\s+\.quota-shortcut\[aria-expanded="true"\]\s*\{[^}]*background:\s*transparent/);
+  expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:focus-visible\s*\{[^}]*background:\s*var\(--color-selected-strong\)/);
+  expect(css).toMatch(/\.ws-utility\s+\.quota-bar-refresh\s*\{[^}]*margin-inline-start:\s*auto/);
 });

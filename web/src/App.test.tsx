@@ -590,8 +590,10 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(screen.getByRole("complementary", { name: "频道详情" })).toBeVisible();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
-    const tabTips: Record<string, string | undefined> = { 任务: "任务", 频道管理: undefined, 会话: "会话" };
-    for (const name of ["任务", "频道管理", "会话"]) {
+    const tabTips: Record<string, string | undefined> = {
+      任务: "任务", 频道管理: undefined, 会话: "会话", 项目变更: "变更", 项目经验: "经验", 项目技能: "技能",
+    };
+    for (const name of ["任务", "频道管理", "会话", "项目变更", "项目经验", "项目技能"]) {
       const tab = tabs.getByRole("button", { name });
       if (tabTips[name]) expect(tab).toHaveAttribute("data-tip", tabTips[name]);
       else expect(tab).not.toHaveAttribute("data-tip");
@@ -605,6 +607,12 @@ describe("原生工作台", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
     fireEvent.click(screen.getByRole("button", { name: "会话" }));
     expect(screen.getByRole("region", { name: "会话" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "项目变更" }));
+    expect(screen.getByRole("region", { name: "项目变更" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "项目经验" }));
+    expect(screen.getByRole("region", { name: "项目经验" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "项目技能" }));
+    expect(screen.getByRole("region", { name: "项目技能" })).toBeVisible();
     fireEvent.change(input, { target: { value: "成员确认前保留" } });
     fireEvent.click(screen.getByRole("button", { name: "任务" }));
     expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
@@ -620,15 +628,15 @@ describe("原生工作台", () => {
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     const tasks = await screen.findByRole("button", { name: "任务", pressed: true });
-    const sessions = screen.getByRole("button", { name: "会话" });
+    const skills = screen.getByRole("button", { name: "项目技能" });
     tasks.focus();
     const before = reads.slice();
     fireEvent.keyDown(tasks, { key: "ArrowLeft" });
-    expect(sessions).toHaveFocus();
+    expect(skills).toHaveFocus();
     expect(tasks).toHaveAttribute("aria-pressed", "true");
     expect(reads).toEqual(before);
-    fireEvent.click(sessions);
-    expect(screen.getByRole("button", { name: "会话", pressed: true })).toHaveFocus();
+    fireEvent.click(skills);
+    expect(screen.getByRole("button", { name: "项目技能", pressed: true })).toHaveFocus();
   });
 
   it("鼠标查看成员时继续写作，输入法取消候选字不会关闭详情", async () => {
@@ -1979,7 +1987,7 @@ it("频道搜索在宽度变化时就切换入口，保留未提交的检索和�
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘选择和退出", async () => {
+it("点击频道名查看归属并返回原稿，单栏侧栏可切换项目资料并返回聊天", async () => {
   const media = new EventTarget();
   let width = 1440;
   vi.stubGlobal("matchMedia", (query: string) => ({
@@ -1989,7 +1997,8 @@ it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘�
   }));
   try {
     const { writes } = setup();
-    render(<App Operations={({ section, closeLabel, onClose }) => <div>
+    render(<App Operations={({ navigation, section, closeLabel, onClose }) => <div>
+      {navigation}
       <span>资料面板 {section}</span>
       <button type="button" onClick={onClose}>{closeLabel}</button>
     </div>} />);
@@ -2004,17 +2013,17 @@ it("点击频道名查看归属并返回原稿，单栏项目资料可用键盘�
     expect(name).toHaveFocus();
     act(() => { width = 390; media.dispatchEvent(new Event("change")); });
     const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
-    const trigger = tools.getByRole("button", { name: "项目资料" });
+    expect(tools.queryByRole("button", { name: "项目资料" })).toBeNull();
     expect(tools.getByRole("button", { name: "搜索历史" })).toBeVisible();
     expect(tools.getByRole("button", { name: "子区" })).toBeVisible();
-    expect(tools.getByRole("button", { name: "频道侧栏" })).toBeVisible();
-    fireEvent.click(trigger);
-    const popup = screen.getByRole("menu", { name: "项目资料" });
-    expect(within(popup).getAllByRole("menuitem")).toHaveLength(3);
-    fireEvent.keyDown(popup, { key: "Escape" });
-    expect(trigger).toHaveFocus();
-    fireEvent.click(trigger);
-    fireEvent.click(screen.getByRole("menuitem", { name: "项目经验" }));
+    const sidebarTrigger = tools.getByRole("button", { name: "频道侧栏" });
+    expect(sidebarTrigger).toBeVisible();
+    fireEvent.click(sidebarTrigger);
+    const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
+    expect(tabs.getByRole("button", { name: "项目变更" })).toBeVisible();
+    expect(tabs.getByRole("button", { name: "项目经验" })).toBeVisible();
+    expect(tabs.getByRole("button", { name: "项目技能" })).toBeVisible();
+    fireEvent.click(tabs.getByRole("button", { name: "项目经验" }));
     expect(screen.getByText("资料面板 experiences")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
     expect(input).toHaveValue("跨栏草稿");
@@ -2030,15 +2039,10 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   await openChannel();
   const tools = within(screen.getByRole("navigation", { name: "频道工具" }));
   expect(tools.queryByLabelText("更多")).toBeNull();
+  expect(tools.queryByRole("region", { name: "项目资料" })).toBeNull();
   expect(screen.queryByRole("button", { name: /策略|目录授权|终端/ })).toBeNull();
   const search = tools.getByRole("searchbox");
   expect(search.compareDocumentPosition(tools.getByRole("button", { name: "子区" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  const projectRegion = within(tools.getByRole("region", { name: "项目资料" }));
-  for (const [label, tip] of [["项目变更", "变更"], ["项目经验", "经验"], ["项目技能", "技能"]] as const) {
-    const tool = projectRegion.getByRole("button", { name: "查看" + label });
-    expect(tool).toHaveAttribute("data-tip", tip);
-    expect(tool).toHaveTextContent(/^$/);
-  }
   const inboxButton = screen.getByRole("button", { name: "收件箱" });
   expect(inboxButton).not.toHaveAttribute("data-tip");
   expect(inboxButton).not.toHaveAttribute("title");
@@ -2047,6 +2051,14 @@ it("频道保留默认接话人，不再提供目录授权或审批策略", asyn
   expect(sidebar.queryByRole("region", { name: "项目资料" })).toBeNull();
   expect(sidebar.queryByText("本地用户")).toBeNull();
   expect(sidebar.queryByText("在线")).toBeNull();
+  fireEvent.click(tools.getByRole("button", { name: "频道侧栏" }));
+  const rightTabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
+  for (const [label, tip] of [["项目变更", "变更"], ["项目经验", "经验"], ["项目技能", "技能"]] as const) {
+    const tool = rightTabs.getByRole("button", { name: label });
+    expect(tool).toHaveAttribute("data-tip", tip);
+    expect(tool).toHaveTextContent(/^$/);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "关闭详情" }));
   fireEvent.click(screen.getByRole("button", { name: "管理频道 告警" }));
   await waitFor(() => expect(screen.getByLabelText("默认接话人")).toBeEnabled());
   expect(reads.filter(path => path.includes("/workspace-grants"))).toEqual([]);
@@ -2127,11 +2139,12 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   fireEvent(modal, new Event("cancel", { cancelable: true }));
   expect(modal).not.toBeInTheDocument();
   expect(settings).toHaveFocus();
-  const projects = within(screen.getByRole("region", { name: "项目资料" }));
-  expect(projects.getByRole("button", { name: "查看项目经验" })).toBeVisible();
-  expect(projects.getByRole("button", { name: "查看项目技能" })).toBeVisible();
-  expect(screen.getByRole("navigation", { name: "频道工具" }).contains(screen.getByRole("region", { name: "项目资料" }))).toBe(true);
+  expect(screen.queryByRole("region", { name: "项目资料" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  const rightTabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
+  expect(rightTabs.getByRole("button", { name: "项目变更" })).toBeVisible();
+  expect(rightTabs.getByRole("button", { name: "项目经验" })).toBeVisible();
+  expect(rightTabs.getByRole("button", { name: "项目技能" })).toBeVisible();
   expect(await screen.findByRole("region", { name: "任务列表" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "查看频道成果" })).toBeNull();
 });

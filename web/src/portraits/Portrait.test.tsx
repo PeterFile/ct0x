@@ -486,3 +486,43 @@ it("带初始悬停坐标挂载时立即朝向指针，离开后停止跟随", a
   expect(host.innerHTML).toBe(reference.innerHTML);
   driver.destroy();
 });
+
+it("once 模式仅在进入时播放短暂对应动作，平滑回到静止姿态后停止帧循环且悬停不重播", async () => {
+  const clock = frameClock();
+  const { container, rerender } = render(
+    <MemberIdentities members={[]}>
+      <Avatar id="a" size={32} mood="blocked" once="t1" />
+    </MemberIdentities>,
+  );
+  const host = container.querySelector(".avatar-art")!;
+  await waitFor(() => expect(host.querySelector(":scope > svg")).toBeInTheDocument());
+  expect(host).toHaveAttribute("data-mood", "blocked");
+  expect(clock.pending.size).toBe(1);
+
+  act(() => { clock.advance(160); });
+  await waitFor(() => expect(host.querySelector(":scope > svg")).toBeNull());
+  expect(host).not.toHaveAttribute("data-mood");
+  expect(host.querySelector(".avatar-figure")).toBeInTheDocument();
+  expect(clock.pending.size).toBe(0);
+
+  fireEvent.pointerEnter(host, { pointerType: "mouse" });
+  rerender(
+    <MemberIdentities members={[]}>
+      <Avatar id="a" size={32} mood="blocked" once="t1" />
+    </MemberIdentities>,
+  );
+  expect(host.querySelector(":scope > svg")).toBeNull();
+  expect(clock.pending.size).toBe(0);
+
+  rerender(
+    <MemberIdentities members={[]}>
+      <Avatar id="a" size={32} mood="waiting" once="t2" />
+    </MemberIdentities>,
+  );
+  await waitFor(() => expect(host.querySelector(":scope > svg")).toBeInTheDocument());
+  expect(host).toHaveAttribute("data-mood", "waiting");
+  act(() => { clock.advance(200); });
+  await waitFor(() => expect(host.querySelector(":scope > svg")).toBeNull());
+  expect(host).not.toHaveAttribute("data-mood");
+  expect(clock.pending.size).toBe(0);
+});

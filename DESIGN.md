@@ -66,9 +66,9 @@ The [app shell](web/src/shell/AppShell.tsx) gives the project tree, channel, spl
 On desktop, treat the conversation and right pane as one continuous work area. Round the exposed outer corners and use a single internal divider. Avoid shadows around individual columns. Reduce outer margins on small screens to preserve reading width.
 
 - **Project tree.** Place the workspace name and project actions at the top and settings at the bottom. Keep a text label for the inbox. Show the pending write notice only while a write lacks confirmation. Indent channels under projects. Show only the current subarea beneath its parent channel.
-- **Channel header.** Keep the name visible. Shorten the description before hiding controls for search, project changes, experience, skills, subareas or the right pane. Show search results in the right pane with enough context to recognize a match. Open the result in its source channel or subarea and let the user dismiss the highlight.
+- **Channel header.** Keep the name visible. Shorten the description before hiding controls for search, subareas or the right pane. Show search results in the right pane with enough context to recognize a match. Open the result in its source channel or subarea and let the user dismiss the highlight.
 - **Subareas.** Open a searchable list below the header button. Lead with the title and latest message. Put participants and time second. A subarea fills the conversation pane by default. In split view, leave an 8px gap between conversations and round the exposed top corners. Each conversation keeps its own composer, draft, unread count and reading position.
-- **Right pane.** Open on tasks. Give tasks, channel management and sessions one row of icon tabs and one close button. Keep the width stable across tabs. Reuse the visible subarea composer when its task details open.
+- **Right pane.** Open on tasks. Give tasks, channel management, sessions, project changes, experience and skills one row of icon tabs and one close button. Keep the width stable across tabs. Reuse the visible subarea composer when its task details open.
 
 Keep the current message in view as the window narrows. These rules in [App.tsx](web/src/App.tsx) and [shell.css](web/src/shell/shell.css) apply together.
 
