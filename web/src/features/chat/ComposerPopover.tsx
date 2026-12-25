@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
 import "./composer-popover.css";
 
@@ -91,49 +91,29 @@ export function ComposerPopover({
   const springYRef = useRef<SpringState>({ value: 0, velocity: 0 });
   const springHRef = useRef<SpringState>({ value: 48, velocity: 0 });
   const hasHighlightRef = useRef(false);
-  const [closing, setClosing] = useState<PopoverSnapshot | null>(null);
+  const lastSnapshotRef = useRef<PopoverSnapshot | null>(null);
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [exiting, setExiting] = useState(false);
   const [scrollHeightPx, setScrollHeightPx] = useState<number | undefined>(undefined);
   const [clampedLeft, setClampedLeft] = useState(anchorLeft);
   const [highlightVisible, setHighlightVisible] = useState(false);
 
-  const lastSnapshotRef = useRef<PopoverSnapshot | null>(null);
   const reduced = prefersReducedMotion();
 
-  const nonEmptyGroups = groups.filter(group => group.items.length > 0);
-  const totalItems = nonEmptyGroups.reduce((sum, group) => sum + group.items.length, 0);
+  const nonEmptyGroups = useMemo(
+    () => groups.filter(group => group.items.length > 0),
+    [groups],
+  );
+  const totalItems = useMemo(
+    () => nonEmptyGroups.reduce((sum, group) => sum + group.items.length, 0),
+    [nonEmptyGroups],
+  );
+  const layoutKey = useMemo(
+    () => nonEmptyGroups.map(group => `${group.id}:${group.items.map(item => item.id).join(",")}`).join("|"),
+    [nonEmptyGroups],
+  );
 
-  useEffect(() => {
-    if (open) {
-      setClosing(null);
-      lastSnapshotRef.current = {
-        ariaLabel,
-        groups: nonEmptyGroups,
-        selectedId,
-        anchorLeft: clampedLeft,
-        placement,
-        emptyText,
-        statusText,
-        errorText,
-        footerHint,
-      };
-      return;
-    }
-    hasHighlightRef.current = false;
-    setHighlightVisible(false);
-    if (!lastSnapshotRef.current || reduced) {
-      setClosing(null);
-      return;
-    }
-    setClosing(lastSnapshotRef.current);
-    const timer = window.setTimeout(() => {
-      setClosing(null);
-      lastSnapshotRef.current = null;
-    }, exitDurationMs);
-    return () => window.clearTimeout(timer);
-  }, [open, reduced]);
-
-  useEffect(() => {
-    if (!open) return;
+  if (open) {
     lastSnapshotRef.current = {
       ariaLabel,
       groups: nonEmptyGroups,
@@ -145,7 +125,33 @@ export function ComposerPopover({
       errorText,
       footerHint,
     };
-  }, [open, ariaLabel, nonEmptyGroups, selectedId, clampedLeft, placement, emptyText, statusText, errorText, footerHint]);
+  }
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (!open && !reduced && lastSnapshotRef.current) {
+      setExiting(true);
+    } else if (open) {
+      setExiting(false);
+    }
+  }
+
+  useEffect(() => {
+    if (open) return;
+    hasHighlightRef.current = false;
+    setHighlightVisible(false);
+    if (!exiting) {
+      setScrollHeightPx(undefined);
+      lastSnapshotRef.current = null;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setExiting(false);
+      setScrollHeightPx(undefined);
+      lastSnapshotRef.current = null;
+    }, exitDurationMs);
+    return () => window.clearTimeout(timer);
+  }, [open, exiting]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -156,24 +162,27 @@ export function ComposerPopover({
     } else {
       setClampedLeft(0);
     }
-  }, [open, anchorLeft, totalItems]);
+  }, [open, anchorLeft, layoutKey]);
 
   useLayoutEffect(() => {
     if (!open || !scrollRef.current || !itemsRef.current) return;
     const natural = itemsRef.current.scrollHeight;
     if (natural > 0) {
-      setScrollHeightPx(Math.min(natural, maxScrollHeightPx));
+      const next = Math.min(natural, maxScrollHeightPx);
+      setScrollHeightPx(current => (current === next ? current : next));
     }
-  }, [open, nonEmptyGroups, statusText, errorText, emptyText]);
+  }, [open, layoutKey, statusText, errorText, emptyText]);
 
   useLayoutEffect(() => {
-    if (!open || !selectedId) {
+    if (!open || !selectedId || totalItems === 0) {
+      hasHighlightRef.current = false;
       setHighlightVisible(false);
       return;
     }
     const row = itemRefs.current.get(selectedId);
     const highlight = highlightRef.current;
     if (!row || !highlight) {
+      hasHighlightRef.current = false;
       setHighlightVisible(false);
       return;
     }
@@ -208,45 +217,10 @@ export function ComposerPopover({
     };
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [open, selectedId, totalItems, reduced]);
+  }, [open, selectedId, layoutKey, totalItems, reduced]);
 
-  if (!open) {
-    if (!closing) return null;
-    return (
-      <div
-        className="composer-popover"
-        data-state="closing"
-        data-placement={closing.placement}
-        aria-hidden="true"
-        style={{ "--popover-x": `${closing.anchorLeft}px` } as React.CSSProperties}
-      >
-        <div className="composer-popover-scroll" style={scrollHeightPx ? { height: `${scrollHeightPx}px` } : undefined}>
-          <div className="composer-popover-items">
-            {closing.groups.map(group => (
-              <div key={group.id} className="composer-popover-group">
-                <div className="composer-popover-group-label">{group.label}</div>
-                {group.items.map(item => (
-                  <div
-                    key={item.id}
-                    className="composer-popover-item"
-                    data-ghost-selected={item.id === closing.selectedId || undefined}
-                  >
-                    <span className="composer-popover-item-icon">{item.icon}</span>
-                    <span className="composer-popover-item-text">
-                      <span className="composer-popover-item-title">{item.title}</span>
-                      {item.description && <span className="composer-popover-item-desc">{item.description}</span>}
-                    </span>
-                    {item.id === closing.selectedId && <ReturnKeyGlyph />}
-                  </div>
-                ))}
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="composer-popover-footer">{closing.footerHint}</div>
-      </div>
-    );
-  }
+  const snapshot = open ? lastSnapshotRef.current : exiting ? lastSnapshotRef.current : null;
+  if (!snapshot) return null;
 
   let flatIndex = 0;
 
@@ -254,32 +228,51 @@ export function ComposerPopover({
     <div
       ref={containerRef}
       className="composer-popover"
-      role="group"
-      aria-label={ariaLabel}
-      data-state="open"
-      data-placement={placement}
-      style={{ "--popover-x": `${clampedLeft}px` } as React.CSSProperties}
+      role={open ? "group" : undefined}
+      aria-label={open ? snapshot.ariaLabel : undefined}
+      aria-hidden={open ? undefined : true}
+      data-state={open ? "open" : "closing"}
+      data-placement={snapshot.placement}
+      style={{ "--popover-x": `${open ? clampedLeft : snapshot.anchorLeft}px` } as React.CSSProperties}
     >
       <div
         ref={scrollRef}
-        id={id}
+        id={open ? id : undefined}
         className="composer-popover-scroll"
         style={scrollHeightPx ? { height: `${scrollHeightPx}px` } : undefined}
       >
         <div ref={itemsRef} className="composer-popover-items">
-          <div
-            ref={highlightRef}
-            className="composer-popover-highlight"
-            data-visible={highlightVisible || undefined}
-            aria-hidden="true"
-          />
-          {nonEmptyGroups.length > 0 ? (
-            nonEmptyGroups.map(group => (
+          {open && (
+            <div
+              ref={highlightRef}
+              className="composer-popover-highlight"
+              data-visible={highlightVisible || undefined}
+              aria-hidden="true"
+            />
+          )}
+          {snapshot.groups.length > 0 ? (
+            snapshot.groups.map(group => (
               <div key={group.id} className="composer-popover-group">
                 <div className="composer-popover-group-label">{group.label}</div>
                 {group.items.map(item => {
+                  const selected = item.id === snapshot.selectedId;
+                  if (!open) {
+                    return (
+                      <div
+                        key={item.id}
+                        className="composer-popover-item"
+                        data-ghost-selected={selected || undefined}
+                      >
+                        <span className="composer-popover-item-icon">{item.icon}</span>
+                        <span className="composer-popover-item-text">
+                          <span className="composer-popover-item-title">{item.title}</span>
+                          {item.description && <span className="composer-popover-item-desc">{item.description}</span>}
+                        </span>
+                        {selected && <ReturnKeyGlyph />}
+                      </div>
+                    );
+                  }
                   const index = flatIndex++;
-                  const selected = item.id === selectedId;
                   return (
                     <button
                       key={item.id}
@@ -289,10 +282,12 @@ export function ComposerPopover({
                       }}
                       id={`${id}-${index}`}
                       type="button"
+                      tabIndex={-1}
                       className="composer-popover-item"
                       aria-label={item.ariaLabel}
                       data-selected={selected}
                       onMouseEnter={() => onHighlight?.(item.id)}
+                      onFocus={() => onHighlight?.(item.id)}
                       onMouseDown={event => event.preventDefault()}
                       onClick={item.onSelect}
                     >
@@ -309,14 +304,20 @@ export function ComposerPopover({
             ))
           ) : (
             <div className="composer-popover-state">
-              {errorText ? (
-                <span className="composer-popover-error" role="alert">{errorText}</span>
-              ) : statusText ? (
-                <span className="composer-popover-status" role="status">{statusText}</span>
-              ) : emptyText ? (
+              {snapshot.errorText ? (
+                <span className="composer-popover-error" role={open ? "alert" : undefined} title={snapshot.errorText}>
+                  {snapshot.errorText}
+                </span>
+              ) : snapshot.statusText ? (
+                <span className="composer-popover-status" role={open ? "status" : undefined} title={snapshot.statusText}>
+                  {snapshot.statusText}
+                </span>
+              ) : snapshot.emptyText ? (
                 <Fragment>
-                  <span className="composer-popover-status" role="status">{emptyText}</span>
-                  {onClose && closeLabel && (
+                  <span className="composer-popover-status" role={open ? "status" : undefined} title={snapshot.emptyText}>
+                    {snapshot.emptyText}
+                  </span>
+                  {open && onClose && closeLabel && (
                     <button
                       type="button"
                       className="button-link composer-popover-close"
@@ -333,8 +334,8 @@ export function ComposerPopover({
         </div>
       </div>
       <div className="composer-popover-footer">
-        <span>{footerHint}</span>
-        {errorText && onClose && closeLabel && (
+        <span className="composer-popover-footer-hint" title={snapshot.footerHint}>{snapshot.footerHint}</span>
+        {open && snapshot.errorText && onClose && closeLabel && (
           <button
             type="button"
             className="button-link composer-popover-close"

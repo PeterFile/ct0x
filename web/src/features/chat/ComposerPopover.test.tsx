@@ -71,6 +71,7 @@ describe("ComposerPopover", () => {
     const buttons = within(dialog).getAllByRole("button");
     expect(buttons).toHaveLength(3);
     expect(buttons[0]).toHaveAttribute("id", "picker-1-0");
+    expect(buttons[0]).toHaveAttribute("tabindex", "-1");
     expect(buttons[1]).toHaveAttribute("id", "picker-1-1");
     expect(buttons[1]).toHaveAttribute("data-selected", "true");
 
@@ -82,9 +83,11 @@ describe("ComposerPopover", () => {
     const css = readFileSync(resolve(import.meta.dirname, "composer-popover.css"), "utf8");
     expect(css).toContain("white-space: nowrap;");
     expect(css).toContain("text-overflow: ellipsis;");
+    expect(css).toContain(".composer-popover-footer-hint");
+    expect(css).toContain("background: var(--color-selected-strong);");
   });
 
-  it("keeps a non-interactive exit ghost during close animation while removing the accessible group immediately", () => {
+  it("keeps the same scroll container mounted during close animation and preserves empty state ghost", () => {
     vi.useFakeTimers();
     const { container, rerender } = render(
       <ComposerPopover
@@ -96,6 +99,8 @@ describe("ComposerPopover", () => {
       />,
     );
     expect(screen.getByRole("group", { name: "选择技能" })).toBeVisible();
+    const scrollBefore = container.querySelector<HTMLDivElement>(".composer-popover-scroll")!;
+    scrollBefore.scrollTop = 42;
 
     rerender(
       <ComposerPopover
@@ -108,17 +113,42 @@ describe("ComposerPopover", () => {
     );
 
     expect(screen.queryByRole("group", { name: "选择技能" })).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
     const ghost = container.querySelector('.composer-popover[data-state="closing"]');
     expect(ghost).not.toBeNull();
     expect(ghost).toHaveAttribute("aria-hidden", "true");
+    const scrollDuringClose = container.querySelector<HTMLDivElement>(".composer-popover-scroll")!;
+    expect(scrollDuringClose).toBe(scrollBefore);
+    expect(scrollDuringClose.scrollTop).toBe(42);
 
     act(() => {
       vi.advanceTimersByTime(150);
     });
     expect(container.querySelector(".composer-popover")).toBeNull();
+
+    rerender(
+      <ComposerPopover
+        open
+        id="picker-2"
+        ariaLabel="选择技能"
+        groups={[]}
+        emptyText="没有匹配的技能"
+      />,
+    );
+    expect(screen.getByText("没有匹配的技能")).toBeVisible();
+    rerender(
+      <ComposerPopover
+        open={false}
+        id="picker-2"
+        ariaLabel="选择技能"
+        groups={[]}
+        emptyText="没有匹配的技能"
+      />,
+    );
+    expect(container.querySelector('.composer-popover[data-state="closing"]')).toHaveTextContent("没有匹配的技能");
   });
 
-  it("slides the floating highlight indicator via spring frames when active item changes", () => {
+  it("slides the floating highlight indicator via spring frames when active item or group layout changes", () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", vi.fn((cb: FrameRequestCallback) => {
       frames.push(cb);
@@ -164,5 +194,28 @@ describe("ComposerPopover", () => {
     }
     expect(highlight.style.getPropertyValue("--highlight-y")).toBe("76px");
     expect(highlight.style.getPropertyValue("--highlight-h")).toBe("48px");
+
+    Object.defineProperty(buttons[1], "offsetTop", { value: 124, configurable: true });
+    const reordered: ComposerPopoverGroup[] = [
+      groups[1],
+      { ...groups[0], items: [groups[0].items[1], groups[0].items[0]] },
+    ];
+    rerender(
+      <ComposerPopover
+        open
+        id="picker-3"
+        ariaLabel="选择要提及的成员"
+        groups={reordered}
+        selectedId="bot-2"
+      />,
+    );
+    expect(frames.length).toBeGreaterThan(0);
+    for (let i = 0; i < 20 && frames.length; i++) {
+      now += 16.67;
+      act(() => {
+        frames.shift()?.(now);
+      });
+    }
+    expect(highlight.style.getPropertyValue("--highlight-y")).toBe("124px");
   });
 });
