@@ -1446,8 +1446,6 @@
 }
 .chat-file-preview .ui-dialog-footer a:hover { text-decoration: underline; }
 
-.draft-files { display: grid; gap: 6px; min-width: 0; }
-.draft-files > small { color: var(--color-secondary); font-size: var(--text-meta); }
 .chat-attachments {
   display: flex;
   flex-wrap: wrap;

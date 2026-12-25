@@ -2588,3 +2588,112 @@ it("胶囊后删去尾随空格重新打开候选框，再次按退格整块删�
   await within(screen.getByRole("region", { name: "消息时间线" })).findByText("请确认版本说明");
   expect(writes.map(write => write.body)).toEqual([{ content: "请确认版本说明" }]);
 });
+
+it("从 @ 选择任务不误报普通 @ 提示，跨类型替换重开胶囊正确解绑旧绑定，且保留并发附件更新、防抖清空与 16 项上限空态", async () => {
+  const writes: unknown[] = [];
+  const task: Task = {
+    ...scope,
+    id: "t-sync",
+    title: "核对导出口径",
+    status: "running",
+    revision: 2,
+    assignee_member_id: member.id,
+  };
+  const matchingBot: Member = { ...whale, role: "核对导出口径" };
+  const whaleFile = {
+    kind: "file" as const,
+    copy_id: "copy-1",
+    copy_name: "项目原目录",
+    path: "sheets/蓝鲸.xlsx",
+  };
+  const teaFile = {
+    kind: "file" as const,
+    copy_id: "copy-1",
+    copy_name: "项目原目录",
+    path: "sheets/tea-towel-reorder.xlsx",
+  };
+  const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/policy")) return Response.json({});
+    if (url.includes("/references")) {
+      const q = new URL(url, "http://localhost").searchParams.get("q") ?? "";
+      if (q.includes("蓝鲸")) return Response.json({ items: [whaleFile] });
+      if (q.includes("tea")) return Response.json({ items: [teaFile] });
+      return Response.json({ items: [] });
+    }
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      writes.push(body);
+      return Response.json({ message: { ...message, ...body, id: "m-cross", sequence: 2, source_kind: "local_user_chat" }, deliveries: [] });
+    }
+    return page(message);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  const view = render(
+    <Chat
+      {...chat([matchingBot, member]).props}
+      tasksById={new Map([[task.id, task]])}
+    />,
+  );
+  await screen.findByText(message.content);
+
+  const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "@核对", selectionStart: 3, selectionEnd: 3 } });
+  const picker = screen.getByRole("group", { name: "选择要提及的成员" });
+  fireEvent.click(within(picker).getByRole("button", { name: /^核对导出口径/ }));
+  expect(input).toHaveValue("@核对导出口径");
+  expect(screen.queryByText(/未指定收件人/)).toBeNull();
+
+  fireEvent.change(input, { target: { value: "@核对导出口径 ", selectionStart: 8, selectionEnd: 8 } });
+  fireEvent.change(input, { target: { value: "@核对导出口径", selectionStart: 7, selectionEnd: 7 } });
+  const reopenedTask = screen.getByRole("group", { name: "选择要提及的成员" });
+  const draftKey = "aw:v1:draft:/api/v1/projects/p1/channels/c1";
+  const currentStored = JSON.parse(localStorage.getItem(draftKey) || "{}");
+  localStorage.setItem(draftKey, JSON.stringify({
+    ...currentStored,
+    attachments: [{ id: "att-bg", markdown: "[note.txt](/api/v1/projects/p1/channels/c1/attachments/att-bg/content)" }],
+  }));
+  act(() => {
+    window.dispatchEvent(new Event("aw:draft-changed"));
+  });
+  fireEvent.click(within(reopenedTask).getByRole("button", { name: /^蓝鲸/ }));
+  await readyToSend();
+  expect(input).toHaveValue("@蓝鲸");
+  expect(screen.getByRole("button", { name: "note.txt" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /移除引用 任务/ })).toBeNull();
+
+  fireEvent.change(input, { target: { value: "@蓝鲸 ", selectionStart: 4, selectionEnd: 4 } });
+  fireEvent.change(input, { target: { value: "@蓝鲸", selectionStart: 3, selectionEnd: 3 } });
+  const reopenedBot = screen.getByRole("group", { name: "选择要提及的成员" });
+  const whaleFileBtn = await within(reopenedBot).findByRole("button", { name: "项目原目录 sheets/蓝鲸.xlsx" });
+  fireEvent.click(whaleFileBtn);
+  expect(input).toHaveValue("");
+  expect(screen.queryByRole("button", { name: /移除收件人/ })).toBeNull();
+  expect(within(screen.getByRole("list", { name: "聊天框文件与附件" })).getByText("蓝鲸.xlsx")).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "核对 @tea", selectionStart: 7, selectionEnd: 7 } });
+  const filePicker = screen.getByRole("group", { name: "选择要提及的成员" });
+  expect(await within(filePicker).findByRole("button", { name: "项目原目录 sheets/tea-towel-reorder.xlsx" })).toBeVisible();
+  fireEvent.change(input, { target: { value: "核对 @other", selectionStart: 9, selectionEnd: 9 } });
+  expect(within(filePicker).queryByRole("button", { name: /tea-towel-reorder\.xlsx/ })).toBeNull();
+  fireEvent.keyDown(input, { key: "Escape" });
+
+  fireEvent.change(input, { target: { value: "最终发送正文", selectionStart: 6, selectionEnd: 6 } });
+  await readyToSend();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await within(screen.getByRole("region", { name: "消息时间线" })).findByText("最终发送正文");
+  expect(writes).toEqual([{
+    content: "最终发送正文\n\n[note.txt](/api/v1/projects/p1/channels/c1/attachments/att-bg/content)",
+    attachment_ids: ["att-bg"],
+    references: [whaleFile],
+  }]);
+
+  view.unmount();
+  const fullRefs = Array.from({ length: 16 }, (_, i) => ({ kind: "task", task_id: `ref-${i}`, title: `任务 ${i}` }));
+  localStorage.setItem(draftKey, JSON.stringify({ content: "", recipients: [], references: fullRefs }));
+  render(<Chat {...chat([whale]).props} />);
+  await screen.findByText(message.content);
+  const fullInput = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
+  fireEvent.change(fullInput, { target: { value: "@不存在文件", selectionStart: 6, selectionEnd: 6 } });
+  expect(screen.getByText("没有其他匹配的成员")).toBeVisible();
+  expect(screen.queryByText("正在查找…")).toBeNull();
+});

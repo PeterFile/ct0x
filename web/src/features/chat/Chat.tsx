@@ -435,16 +435,17 @@ export function Chat({
     [picker?.reopenTokenId, tokens],
   );
 
+  const atPickerOpen = Boolean(atPicker);
   const atFileQueryRaw = atPicker?.trigger?.query.trim() ?? "";
   const [atFileTerm, setAtFileTerm] = useState("");
   useEffect(() => {
-    if (!atPicker || !atFileQueryRaw) {
+    if (!atPickerOpen || !atFileQueryRaw) {
       setAtFileTerm("");
       return;
     }
     const timer = window.setTimeout(() => setAtFileTerm(atFileQueryRaw), 120);
     return () => window.clearTimeout(timer);
-  }, [atPicker, atFileQueryRaw]);
+  }, [atPickerOpen, atFileQueryRaw]);
 
   const referencesFull = (draft.references?.length ?? 0) >= maxReferences;
   const fileSearchPath = atPicker && atFileTerm && !referencesFull
@@ -515,11 +516,11 @@ export function Chat({
     [atPicker, filterTasks, referencesFull, reopenedToken],
   );
   const atFileChoices = useMemo(() => {
-    if (!atPicker?.trigger || !atFileTerm || referencesFull) return [];
+    if (!atPicker?.trigger || !atFileTerm || atFileTerm !== atFileQueryRaw || referencesFull) return [];
     return (fileSearch.data?.items ?? []).filter(
       (item): item is FileRef => item.kind === "file" && !referencedFileKeys.has(`${item.copy_id}:${item.path}`),
     );
-  }, [atPicker, atFileTerm, fileSearch.data, referencedFileKeys, referencesFull]);
+  }, [atPicker, atFileTerm, atFileQueryRaw, fileSearch.data, referencedFileKeys, referencesFull]);
   const hashTaskChoices = useMemo(
     () => hashPicker && !referencesFull
       ? filterTasks(hashPicker.trigger.query, reopenedToken?.kind === "task" ? reopenedToken.entityId : undefined)
@@ -544,7 +545,21 @@ export function Chat({
     [draft.references, inlineTaskIds],
   );
 
-  const plainMention = !atPicker && !draft.recipients.length && hasMention(draft.content);
+  const plainMentionText = useMemo(() => {
+    const atTokens = tokens.filter(token => token.text.startsWith("@"));
+    if (!atTokens.length) return draft.content;
+    const sorted = [...atTokens].sort((a, b) => a.start - b.start);
+    let result = "";
+    let cursor = 0;
+    for (const token of sorted) {
+      if (token.start > cursor) result += draft.content.slice(cursor, token.start);
+      result += " ";
+      cursor = Math.max(cursor, token.end);
+    }
+    if (cursor < draft.content.length) result += draft.content.slice(cursor);
+    return result;
+  }, [draft.content, tokens]);
+  const plainMention = !atPicker && !draft.recipients.length && hasMention(plainMentionText);
   const checkingRecipients = !!draft.recipients.length && (!policyAttempt || !("revision" in policy) || policy.revision !== policyRevision + policyAttempt);
   const checkFailed = !!draft.recipients.length && !checkingRecipients && !!policy.error;
   const visibleRecipients = useMemo(
@@ -722,46 +737,73 @@ export function Chat({
     return { content: input?.value ?? replaced.value, token };
   }
 
+  function unbindReplacedToken(
+    baseDraft: Draft,
+    reopenTokenId?: string,
+    keepKind?: ComposerToken["kind"],
+    keepEntityId?: string,
+  ): { recipients: string[]; references?: MessageReference[] } {
+    if (!reopenTokenId) return { recipients: baseDraft.recipients, references: baseDraft.references };
+    const replaced = tokens.find(item => item.id === reopenTokenId);
+    if (!replaced) return { recipients: baseDraft.recipients, references: baseDraft.references };
+    const keepingSame = replaced.kind === keepKind && replaced.entityId === keepEntityId;
+    const stillReferenced = tokens.some(
+      item => item.id !== replaced.id && item.kind === replaced.kind && item.entityId === replaced.entityId,
+    );
+    if (keepingSame || stillReferenced) {
+      return { recipients: baseDraft.recipients, references: baseDraft.references };
+    }
+    if (replaced.kind === "member") {
+      return {
+        recipients: baseDraft.recipients.filter(id => id !== replaced.entityId),
+        references: baseDraft.references,
+      };
+    }
+    if (replaced.kind === "task") {
+      return {
+        recipients: baseDraft.recipients,
+        references: baseDraft.references?.filter(item => !(item.kind === "task" && item.task_id === replaced.entityId)),
+      };
+    }
+    return { recipients: baseDraft.recipients, references: baseDraft.references };
+  }
+
   function chooseSkill(skill: SkillSnapshot, trigger: ComposerTrigger, reopenTokenId?: string) {
     if (composing.current !== null) return;
     const { content } = commitInlineToken("skill", skill.id, "/" + skill.name, trigger, reopenTokenId);
-    storeDraft({ ...draft, content, ordinary: content ? draft.ordinary : undefined });
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "skill", skill.id);
+    storeDraft({ ...draft, ...unbound, content, ordinary: content ? draft.ordinary : undefined });
     setPicker(null);
     textarea.current?.focus();
   }
 
   function chooseMember(member: Member, trigger?: ComposerTrigger, reopenTokenId?: string) {
     if (composing.current !== null) return;
-    const replaced = reopenTokenId ? tokens.find(item => item.id === reopenTokenId && item.kind === "member") : undefined;
     let content = draft.content;
     if (trigger) {
       content = commitInlineToken("member", member.id, "@" + (member.name || "成员"), trigger, reopenTokenId).content;
     }
-    const baseRecipients = replaced && replaced.entityId !== member.id &&
-      !tokens.some(item => item.id !== replaced.id && item.kind === "member" && item.entityId === replaced.entityId)
-      ? draft.recipients.filter(id => id !== replaced.entityId)
-      : draft.recipients;
-    const recipients = baseRecipients.includes(member.id) ? baseRecipients : [...baseRecipients, member.id];
-    storeDraft({ ...draft, recipients, content });
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "member", member.id);
+    const recipients = unbound.recipients.includes(member.id) ? unbound.recipients : [...unbound.recipients, member.id];
+    storeDraft({ ...draft, recipients, references: unbound.references, content });
     setPicker(null);
     textarea.current?.focus();
   }
 
   function chooseTask(task: Task, trigger: ComposerTrigger, prefix: "@" | "#", reopenTokenId?: string) {
-    if (composing.current !== null || referencesFull) return;
-    const replaced = reopenTokenId ? tokens.find(item => item.id === reopenTokenId && item.kind === "task") : undefined;
-    const { content } = commitInlineToken("task", task.id, prefix + task.title, trigger, reopenTokenId);
-    const baseRefs = replaced && replaced.entityId !== task.id &&
-      !tokens.some(item => item.id !== replaced.id && item.kind === "task" && item.entityId === replaced.entityId)
-      ? (draft.references ?? []).filter(item => !(item.kind === "task" && item.task_id === replaced.entityId))
-      : (draft.references ?? []);
+    if (composing.current !== null) return;
+    const unbound = unbindReplacedToken(draft, reopenTokenId, "task", task.id);
+    const baseRefs = unbound.references ?? [];
     const exists = baseRefs.some(item => item.kind === "task" && item.task_id === task.id);
+    if (!exists && baseRefs.length >= maxReferences) return;
+    const { content } = commitInlineToken("task", task.id, prefix + task.title, trigger, reopenTokenId);
     const references = exists
       ? baseRefs
       : [...baseRefs, { kind: "task" as const, task_id: task.id, title: task.title, revision: task.revision }];
     storeDraft({
       ...draft,
       content,
+      recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
     });
@@ -769,26 +811,39 @@ export function Chat({
     textarea.current?.focus();
   }
 
-  function chooseFile(file: FileRef, trigger: ComposerTrigger) {
-    if (composing.current !== null || referencesFull) return;
+  function chooseFile(file: FileRef, trigger: ComposerTrigger, reopenTokenId?: string) {
+    if (composing.current !== null) return;
+    const unbound = unbindReplacedToken(draft, reopenTokenId);
+    const baseRefs = unbound.references ?? [];
+    const exists = baseRefs.some(
+      item => item.kind === "file" && item.copy_id === file.copy_id && item.path === file.path,
+    );
+    if (!exists && baseRefs.length >= maxReferences) return;
     const input = textarea.current;
     const prevContent = input?.value ?? draft.content;
     const replaced = replaceTextRange(prevContent, trigger.start, trigger.end, "");
     if (input) input.setRangeText("", trigger.start, trigger.end, "end");
-    setTokens(current => reconcileTokens(prevContent, replaced.value, current));
-    const exists = draft.references?.some(
-      item => item.kind === "file" && item.copy_id === file.copy_id && item.path === file.path,
-    );
-    const references = exists ? draft.references : [...(draft.references ?? []), file];
+    setTokens(current => {
+      const remaining = reopenTokenId ? current.filter(item => item.id !== reopenTokenId) : current;
+      return reconcileTokens(prevContent, replaced.value, remaining);
+    });
+    const references = exists ? baseRefs : [...baseRefs, file];
     storeDraft({
       ...draft,
       content: input?.value ?? replaced.value,
+      recipients: unbound.recipients,
       references,
       quote: draft.quote?.answer?.automatic ? undefined : draft.quote,
     });
     setPicker(null);
     input?.focus();
   }
+
+  const selectHandlersRef = useRef({ chooseSkill, chooseMember, chooseTask, chooseFile });
+  selectHandlersRef.current = { chooseSkill, chooseMember, chooseTask, chooseFile };
+  const handleTriggerAnchor = useCallback((anchor: { left: number }) => {
+    setPopoverAnchorLeft(anchor.left);
+  }, []);
 
   function removeRecipient(id: string) {
     setTokens(current => current.filter(token => !(token.kind === "member" && token.entityId === id)));
@@ -821,7 +876,7 @@ export function Chat({
           description: skill.description || skillSource(skill),
           ariaLabel: `/${skill.name}`,
           icon: <Icon name="skills" size={18} />,
-          onSelect: () => chooseSkill(skill, slashPicker.trigger, slashPicker.reopenTokenId),
+          onSelect: () => selectHandlersRef.current.chooseSkill(skill, slashPicker.trigger, slashPicker.reopenTokenId),
         })),
       }];
     }
@@ -840,7 +895,7 @@ export function Chat({
               description: memberDescription(member, suffix),
               ariaLabel: entry?.label,
               icon: <Avatar id={member.id} size={24} />,
-              onSelect: () => chooseMember(member, atPicker.trigger, atPicker.reopenTokenId),
+              onSelect: () => selectHandlersRef.current.chooseMember(member, atPicker.trigger, atPicker.reopenTokenId),
             };
           }),
         });
@@ -856,7 +911,7 @@ export function Chat({
               title: task.title,
               description: [taskStatusLabel(task), assignee].filter(Boolean).join(" · "),
               icon: <TaskMark task={task} />,
-              onSelect: () => chooseTask(task, atPicker.trigger!, "@", atPicker.reopenTokenId),
+              onSelect: () => selectHandlersRef.current.chooseTask(task, atPicker.trigger!, "@", atPicker.reopenTokenId),
             };
           }),
         });
@@ -873,7 +928,7 @@ export function Chat({
               description: fileDirectoryLabel(file),
               ariaLabel: `${file.copy_name} ${file.path}`,
               icon: <FileTypeIcon name={base} size={18} />,
-              onSelect: () => chooseFile(file, atPicker.trigger!),
+              onSelect: () => selectHandlersRef.current.chooseFile(file, atPicker.trigger!, atPicker.reopenTokenId),
             };
           }),
         });
@@ -891,7 +946,7 @@ export function Chat({
             title: task.title,
             description: [taskStatusLabel(task), assignee].filter(Boolean).join(" · "),
             icon: <TaskMark task={task} />,
-            onSelect: () => chooseTask(task, hashPicker.trigger, "#", hashPicker.reopenTokenId),
+            onSelect: () => selectHandlersRef.current.chooseTask(task, hashPicker.trigger, "#", hashPicker.reopenTokenId),
           };
         }),
       }];
@@ -913,7 +968,7 @@ export function Chat({
   const popoverLoading = Boolean(
     (slashPicker && !skillCatalog.data && !skillCatalog.error) ||
     (hashPicker && !referencesFull && !taskCatalog.data && !taskCatalog.error) ||
-    (atPicker && atFileQueryRaw && !activeItems.length && (atFileTerm !== atFileQueryRaw || (!fileSearch.data && !fileSearch.error))),
+    (atPicker && !referencesFull && atFileQueryRaw && !activeItems.length && (atFileTerm !== atFileQueryRaw || (!fileSearch.data && !fileSearch.error))),
   );
   const popoverError = slashPicker && skillCatalog.error && !skillCatalog.data
     ? `技能读取失败：${skillCatalog.error}`
@@ -1008,7 +1063,11 @@ export function Chat({
           setFailure("服务尚未确认作答。");
           return;
         }
-        if (clearSentAnswer(answerPath, body) && alive.current) setDraft(emptyDraft);
+        if (clearSentAnswer(answerPath, body) && alive.current) {
+          setDraft(emptyDraft);
+          setTokens([]);
+          setCompletion(null);
+        }
         window.dispatchEvent(new CustomEvent(answerDraftKey(receipt), { detail: receipt }));
         onAnswer?.(receipt);
         return;
@@ -1454,7 +1513,7 @@ export function Chat({
                 activeTrigger={activeTrigger}
                 completion={completion}
                 onCompletionSettled={tokenId => setCompletion(current => current?.tokenId === tokenId ? null : current)}
-                onTriggerAnchor={anchor => setPopoverAnchorLeft(anchor.left)}
+                onTriggerAnchor={handleTriggerAnchor}
                 onKeyDown={handleKey}
                 onPaste={event => {
                   if (!event.clipboardData.files.length) return;
