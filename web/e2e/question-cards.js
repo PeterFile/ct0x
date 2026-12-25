@@ -73,7 +73,7 @@ async page => {
   const other = await page.context().browser().newPage();
   try {
     other.setDefaultTimeout(12000);
-    await other.goto(page.url());
+    await other.goto(new URL("/", page.url()).href);
     await select(other);
     const second = form(chat(other));
     await first(second);
