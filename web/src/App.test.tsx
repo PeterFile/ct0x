@@ -810,9 +810,11 @@ describe("原生工作台", () => {
     await waitFor(() => expect(screen.queryByLabelText("默认接话人")).not.toBeInTheDocument());
     await waitFor(() => expect(reads.filter(path => path.startsWith(p("p1") + "/channels?"))).toHaveLength(2));
     fireEvent.click(settings());
-    expect(await screen.findByLabelText("默认接话人")).toHaveValue(duplicate.id);
+    const secondSelector = await screen.findByLabelText("默认接话人");
+    expect(secondSelector).toHaveValue(duplicate.id);
+    await waitFor(() => expect(secondSelector).toBeEnabled());
     expect(screen.queryByRole("option", { name: "按需安排" })).toBeNull();
-    fireEvent.change(screen.getByLabelText("默认接话人"), { target: { value: author.id } });
+    fireEvent.change(secondSelector, { target: { value: author.id } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(writes).toMatchObject([
       { path: c("p1"), method: "PATCH", body: { default_chat_member_id: duplicate.id } },
