@@ -145,7 +145,7 @@ describe("ComposerPopover", () => {
         emptyText="没有匹配的技能"
       />,
     );
-    expect(container.querySelector('.composer-popover[data-state="closing"]')).toHaveTextContent("没有匹配的技能");
+    expect(container.querySelector(".composer-popover")).toBeNull();
   });
 
   it("slides the floating highlight indicator via spring frames when active item or group layout changes", () => {

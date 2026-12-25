@@ -129,7 +129,7 @@ export function ComposerPopover({
 
   if (open !== prevOpen) {
     setPrevOpen(open);
-    if (!open && !reduced && lastSnapshotRef.current) {
+    if (!open && !reduced && lastSnapshotRef.current && lastSnapshotRef.current.groups.length > 0) {
       setExiting(true);
     } else if (open) {
       setExiting(false);
