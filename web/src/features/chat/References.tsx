@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { openDialogStep } from "../../ui/dialogStep";
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
@@ -85,14 +86,15 @@ export function MessageReferences({ message, latest, task, subareaId, names, onO
   </>;
 }
 
-function PickerDialog({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+function PickerDialog({ title, children, close, trigger }: { trigger?: HTMLElement | null; title: string; children: ReactNode; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const node = dialog.current;
     if (!node || node.open) return;
-    node.showModal();
+    const restore = openDialogStep(node, trigger);
     node.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-  }, []);
+    return restore;
+  }, [trigger]);
   return createPortal(<dialog className="ui-dialog reference-picker" ref={dialog} aria-label={title} onClose={close}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header"><h2>{title}</h2>
@@ -199,13 +201,13 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   </>;
 }
 
-export function ReferenceDialog(props: Omit<PickerProps, "label"> & { onClose: () => void }) {
+export function ReferenceDialog(props: Omit<PickerProps, "label"> & { trigger?: HTMLElement | null; onClose: () => void }) {
   const [kind, setKind] = useState<"file" | "task">("file");
   function choose(item: MessageReference) {
     props.onSelect(item);
     props.onClose();
   }
-  return <PickerDialog title="引用文件或任务" close={props.onClose}>
+  return <PickerDialog title="引用文件或任务" close={props.onClose} trigger={props.trigger}>
     <div className="button-row reference-tabs">
       <button type="button" aria-pressed={kind === "file"} onClick={() => setKind("file")}>项目文件</button>
       <button type="button" aria-pressed={kind === "task"} onClick={() => setKind("task")}>历史任务</button>
@@ -233,7 +235,7 @@ export function ReferencePicker(props: PickerProps) {
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </button>
-    {open && <ReferenceDialog {...props} onClose={() => { returning.current = true; setOpen(false); }} />}
+    {open && <ReferenceDialog {...props} trigger={trigger.current} onClose={() => { returning.current = true; setOpen(false); }} />}
   </>;
 }
 

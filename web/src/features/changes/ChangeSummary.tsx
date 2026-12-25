@@ -92,6 +92,6 @@ export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { plac
       </span>
       <Icon name="expand" size={14} />
     </button>
-    {open && <ChangesDialog run={run} onLocate={onLocate} onClose={() => setOpen(false)} />}
+    {open && <ChangesDialog trigger={ref} run={run} onLocate={onLocate} onClose={() => setOpen(false)} />}
   </>;
 }

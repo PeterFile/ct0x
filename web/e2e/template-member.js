@@ -24,6 +24,15 @@ async page => {
   await form.locator("textarea[name=skills]").fill(" csv，check,\n review ");
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+  await picker.waitFor();
+  if (await page.locator("dialog:modal").count() !== 1) throw Error("模型选择叠加了模态窗口");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await picker.getByRole("searchbox").press("Escape");
+  await picker.waitFor({ state: "hidden" });
+  if (!await form.locator(".model-trigger").evaluate(el => document.activeElement === el) ||
+      await roleField.inputValue() !== "核实数据。" || writes.length) throw Error("取消模型选择丢失焦点、修改草稿或提前写入");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await form.locator(".model-trigger").click();
   await button(picker, "test").click();
   await button(picker, "应用选择").click();
   if (writes.length) throw Error("选择 Agent 就提交了模板");

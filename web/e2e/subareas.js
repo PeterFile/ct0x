@@ -40,6 +40,7 @@ async page => {
   await reference.press("Enter");
   const picker = page.getByRole("dialog", { name: "引用文件或任务", exact: true });
   await picker.getByRole("searchbox").waitFor();
+  if (await page.locator("dialog[open]").count() !== 1 || await menu.isVisible()) throw Error("选择引用时子区弹窗没有暂停");
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
   if (!await reference.evaluate(node => document.activeElement === node) || await menu.getByLabel("子区名称", { exact: true }).inputValue() !== "整理导出") {
@@ -150,7 +151,6 @@ async page => {
   const reloadWidths = async (area, sidebar) => {
     await page.reload();
     await split.waitFor();
-    await button(page, "频道侧栏").click();
     await context.waitFor();
     if (Math.abs((await split.boundingBox()).width - area) > 1 ||
         Math.abs((await context.boundingBox()).width - sidebar) > 1) throw Error("刷新后未分别恢复栏宽");
