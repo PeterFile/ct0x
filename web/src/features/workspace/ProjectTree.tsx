@@ -98,6 +98,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     hasChatDraft(readLocal(draftStorageKey(channelLocation(channel)), emptyDraft)),
   ).map(channel => channel.id)), [channels, draftRevision]);
   const [folded, setFolded] = useState(false);
+  const [archivedChannelsOpen, setArchivedChannelsOpen] = useState(false);
+  const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
   const emptyProjects = !error && projects?.length === 0;
   const modal = useRef<HTMLDialogElement>(null);
   const [channelProject, setChannelProject] = useState<Project>();
@@ -118,7 +120,18 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   useEffect(() => {
     setChannelMenu(null);
     setMenuError("");
+    setArchivedChannelsOpen(false);
   }, [projectId]);
+
+  useEffect(() => {
+    if (channels?.some(channel => channel.archived_at && channel.id === channelId)) {
+      setArchivedChannelsOpen(true);
+    }
+  }, [channels, channelId]);
+
+  useEffect(() => {
+    if (current?.archived_at) setArchivedProjectsOpen(true);
+  }, [current?.archived_at]);
 
   useEffect(() => {
     if (form) {
@@ -314,7 +327,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         {!channels && !error && <p role="status">正在读取频道…</p>}
         {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
         {firstChannel && <button type="button" className="empty-create" onClick={() => show("channel")}>创建第一个频道</button>}
-        {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannels.some(channel => channel.id === channelId)}>
+        {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannelsOpen}
+          onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)}>
           <summary>已归档频道<Icon name="down" size={13} /></summary>
           {archivedChannels.map(renderChannel)}
         </details>}
@@ -353,7 +367,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <div className="tree-section-label">项目</div>
           {activeProjects.map(renderProject)}
         </>}
-        {archivedProjects.length > 0 && <details className="archived-projects" open={!!current?.archived_at}>
+        {archivedProjects.length > 0 && <details className="archived-projects" open={archivedProjectsOpen}
+          onToggle={event => setArchivedProjectsOpen(event.currentTarget.open)}>
           <summary><Icon name="down" size={13} />已归档项目</summary>
           {archivedProjects.map(renderProject)}
         </details>}

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { pendingWrites, subscribeJournal } from "../../api/client";
@@ -20,7 +20,9 @@ type Props = {
 export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSlot, returnFocusRef, onClose }: Props) {
   const [reason, setReason] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+  const summaryId = useId();
   const composing = useRef(false);
   const closed = useRef(true);
   const succeeded = useRef(false);
@@ -34,7 +36,10 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     closed.current = false;
     succeeded.current = false;
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
+    if (element && !element.open) {
+      element.showModal();
+      cancelButton.current?.focus({ preventScroll: true });
+    }
   }, [open]);
 
   useLayoutEffect(() => {
@@ -56,7 +61,8 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     returnFocusRef?.current?.focus({ preventScroll: true });
   }
 
-  function close() {
+  function close(force = false) {
+    if (!force && write.busy) return;
     const element = dialog.current;
     if (element?.open) element.close();
     else handleClose();
@@ -70,7 +76,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     if (receipt) {
       succeeded.current = true;
       setReason("");
-      close();
+      close(true);
     }
   }
 
@@ -81,6 +87,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
       ref={dialog}
       className="ui-dialog task-stop-dialog"
       aria-label="停止任务"
+      aria-describedby={summaryId}
       onClose={event => {
         if (event.currentTarget === event.target) handleClose();
       }}
@@ -104,13 +111,13 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     >
       <header className="ui-dialog-header">
         <h3>停止任务</h3>
-        <button type="button" className="icon-button" aria-label="关闭停止任务" onClick={close}>
+        <button type="button" className="icon-button" aria-label="关闭停止任务" disabled={write.busy} onClick={() => close()}>
           <Icon name="close" size={16} />
         </button>
       </header>
       <div className="ui-dialog-body task-stop">
         <strong>停止整个“{task.title}”任务</strong>
-        <p>将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。</p>
+        <p id={summaryId}>将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。</p>
         <label>停止原因（选填）
           <textarea name="reason" rows={2} value={reason} readOnly={write.busy || unknown}
             onCompositionStart={() => { composing.current = true; }}
@@ -121,7 +128,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
         {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" onClick={close}>取消</button>
+        <button ref={cancelButton} type="button" className="button-secondary" disabled={write.busy} onClick={() => close()}>取消</button>
         <button type="button" className="danger-solid" disabled={write.busy || refreshing || unknown} onClick={() => void confirm()}>
           确认停止任务
         </button>

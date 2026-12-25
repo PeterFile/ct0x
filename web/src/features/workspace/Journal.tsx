@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Icon } from "../../Icon";
-import { errorText, readJournal, request, type Write } from "../../api/client";
+import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
 import type { AnswerInput } from "../../api/types";
 import { confirmedAnswer } from "../chat/answers";
 import { writeDetails, type JournalContext } from "./writeDetails";
@@ -97,7 +97,12 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
                 {detail.evidence && <code>{detail.evidence}</code>}
               </details>
             </div>
-            {!detail.blocked && <button type="button" className={detail.danger ? "danger" : "button-secondary"}
+            {detail.blocked ? <button type="button" className="button-secondary" disabled={!!busy} onClick={() => {
+              dismissWrite(write.key);
+              setFailure("");
+              setReceipt("");
+              refresh();
+            }}>清除失效记录</button> : <button type="button" className={detail.danger ? "danger" : "button-secondary"}
               disabled={!!busy} onClick={() => void retry(write)}>
               {busy === write.key ? "确认中…" : "重试原请求"}
             </button>}

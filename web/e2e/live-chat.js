@@ -183,7 +183,7 @@ async (page, checkAvatarFrames) => {
   const failedReply = published.getByRole("button", { name: /查看追踪.*1 个步骤.*1 个失败/ });
   await failedReply.click();
   const trace = page.getByRole("dialog", { name: "追踪" });
-  await trace.getByRole("button", { name: /go test.*失败/ }).waitFor();
+  await trace.getByRole("listitem").filter({ hasText: /go test/ }).filter({ hasText: "失败" }).waitFor();
   await page.keyboard.press("Escape");
   await trace.waitFor({ state: "detached" });
   if (await timeline.getByText(answer, { exact: true }).count() !== 1 || await timeline.getByText("1 个失败", { exact: true }).count() !== 1) {

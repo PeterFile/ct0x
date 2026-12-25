@@ -292,6 +292,11 @@ it("仅对声明 data-tip 的控件显示悬停和聚焦提示，离开、滚动
   fireEvent.keyUp(area, { key: "Tab" });
   vi.advanceTimersByTime(300);
   expect(screen.getByRole("tooltip")).toHaveTextContent("子区");
+  fireEvent.pointerOut(area);
+  area.setAttribute("aria-expanded", "true");
+  fireEvent.pointerOver(area);
+  vi.advanceTimersByTime(300);
+  expect(screen.queryByRole("tooltip")).toBeNull();
   view.unmount();
   expect(screen.queryByRole("tooltip")).toBeNull();
 });

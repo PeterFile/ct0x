@@ -105,7 +105,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
         {toolbar ?? <h3>{listLabel}</h3>}
         {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
-        </button> : <button ref={create} type="button" className="primary" disabled={createDisabled} onClick={() => onSelect(null)}>
+        </button> : <button ref={create} type="button" className={selected === null ? "button-secondary" : "primary"} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
         </button>)}
       </div>}

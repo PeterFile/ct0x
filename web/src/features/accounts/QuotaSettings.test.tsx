@@ -522,3 +522,19 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   expect(pendingWrites()).toEqual([]);
   expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 });
+
+it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const pausedReport: QuotaReport = { ...report, monitoring: false, alerts: [] };
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url === quotasPath) return Response.json(pausedReport);
+    if (url === "/api/v1/providers") return Response.json(providers);
+    throw new Error(url);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<QuotaMonitor revision={0}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor>);
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(quotasPath, expect.anything()));
+  const initialQuotaReads = fetchMock.mock.calls.filter(([url]) => url === quotasPath).length;
+  await act(async () => { vi.advanceTimersByTime(65000); });
+  expect(fetchMock.mock.calls.filter(([url]) => url === quotasPath).length).toBe(initialQuotaReads);
+});

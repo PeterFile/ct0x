@@ -371,6 +371,38 @@ it("成员日志的错误、错配和空页分开，后页回到原筛选并允�
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path, path, path + "&before=empty", path, logs]);
 });
 
+it("运行日志按成员筛选写入链接并支持回退恢复与非法值忽略", async () => {
+  const memberA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  const memberB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  const members = [
+    { ...scope, id: memberA, name: "小甲", status: "active" as const, join_kind: "manual" as const, created_at: at(0) },
+    { ...scope, id: memberB, name: "小乙", status: "active" as const, join_kind: "manual" as const, created_at: at(0) },
+  ];
+  const calls: string[] = [];
+  const request = vi.fn(async (url: string, options?: { method?: string }) => {
+    if (options?.method && options.method !== "GET") throw new Error("unexpected write");
+    calls.push(url);
+    return page();
+  });
+  history.replaceState(null, "", "/#aw?page=runs&member=" + memberA);
+  const first = render(<OperationsPanel section="runs" revision={0} members={members} request={request as ApiRequest} />);
+  const select = screen.getByRole("combobox", { name: "按成员筛选" });
+  expect(select).toHaveValue(memberA);
+  expect(calls[0]).toContain("member_id=" + memberA);
+  fireEvent.change(select, { target: { value: memberB } });
+  expect(location.hash).toBe("#aw?page=runs&member=" + memberB);
+  history.replaceState(null, "", "/#aw?page=runs&member=" + memberA);
+  act(() => { window.dispatchEvent(new PopStateEvent("popstate")); });
+  expect(select).toHaveValue(memberA);
+  first.unmount();
+
+  history.replaceState(null, "", "/#aw?page=runs&member=not-valid");
+  const invalid = render(<OperationsPanel section="runs" revision={0} members={members} request={request as ApiRequest} />);
+  expect(screen.getByRole("combobox", { name: "按成员筛选" })).toHaveValue("");
+  invalid.unmount();
+  history.replaceState(null, "", "/");
+});
+
 const follow = "整体交付尚未确认。请对照用户原始需求和已有报告，补派或接手遗漏的工作，集成并验证。已完成的部分无需重做。交回完整结果或说明阻塞原因。";
 const instruction = "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。";
 const missing = "有执行结束后缺少正式交回。";

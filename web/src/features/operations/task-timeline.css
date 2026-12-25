@@ -193,8 +193,9 @@
   color: var(--color-heading);
 }
 .task-timeline-card-identity .member-name-trigger:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+  outline: none;
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
 }
 .task-timeline-card-actor {
   display: inline-flex;
@@ -284,4 +285,14 @@
 .task-activity-title button:hover {
   background: var(--color-hover);
   color: var(--color-heading);
+}
+@media (pointer: coarse) {
+  .task-timeline-card-identity .member-name-trigger,
+  .task-timeline-card-actions button,
+  .task-activity-title button {
+    min-height: 44px;
+  }
+}
+@media (forced-colors: active) {
+  .task-timeline-card-identity .member-name-trigger:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 }

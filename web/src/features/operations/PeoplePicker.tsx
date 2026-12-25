@@ -149,7 +149,9 @@ export function PeoplePicker(props: Props) {
       </select>
     </div>
     <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
-      data-tip="搜索" data-tip-side="above" aria-description="按名称或角色搜索" onClick={() => {
+      data-tip="搜索" data-tip-side="above" aria-description="按名称或角色搜索"
+      onMouseDown={event => event.preventDefault()}
+      onClick={() => {
         if (open) return close();
         setHighlight(value || results("")[0]?.id || "");
         setQuery("");

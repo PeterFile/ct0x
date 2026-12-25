@@ -124,9 +124,11 @@ describe("design tokens and base cascade", () => {
     }
   });
 
-  it("keeps fills solid and selection from changing text metrics", () => {
+  it("keeps fills solid, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
     for (const file of cssFiles) {
       expect(file.source, file.name).not.toMatch(/(?:linear|radial|conic)-gradient\(/i);
+      expect(file.source, file.name).not.toMatch(/\btext-transform\s*:\s*uppercase\b/i);
+      expect(file.source, file.name).not.toMatch(/\bbox-shadow\s*:[^;]*\binset\s+-?[23]px\s+0\s+var\(--color-/);
       for (const [, selector, rules] of file.source.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
         if (/\[(?:aria-(?:pressed|selected|current)|data-(?:active|selected))\b/.test(selector)) {
           expect(rules, file.name + selector).not.toMatch(/\bfont(?:-weight)?\s*:/);
