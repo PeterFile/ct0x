@@ -68,7 +68,7 @@ async page => {
   await button(menu, "关闭子区").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
-  await button(inbox, "待我处理").click();
+  await inbox.getByRole("tab", { name: "待我处理", exact: true }).click();
   if (!await choice(inbox).isChecked()) throw Error("收件箱丢失了子区选项");
   await button(inbox, "关闭收件箱").click();
   await timeline.getByText("整理导出", { exact: true }).click();

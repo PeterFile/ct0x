@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
+import { Tabs } from "../../ui/Tabs";
 import { Icon } from "../../Icon";
 import { TaskMark } from "../operations/StatusMark";
 import { taskStatusLabel } from "../operations/task-status";
@@ -208,13 +209,12 @@ export function ReferenceDialog(props: Omit<PickerProps, "label"> & { trigger?: 
     props.onClose();
   }
   return <PickerDialog title="引用文件或任务" close={props.onClose} trigger={props.trigger}>
-    <div className="button-row reference-tabs">
-      <button type="button" aria-pressed={kind === "file"} onClick={() => setKind("file")}>项目文件</button>
-      <button type="button" aria-pressed={kind === "task"} onClick={() => setKind("task")}>历史任务</button>
-    </div>
-    {kind === "file" ? <FileChoices {...props} onSelect={choose} /> :
-      <TaskChoices path={props.path} selected={props.selected} choose={task =>
-        choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
+    <Tabs label="引用来源" labels={{ file: "项目文件", task: "历史任务" }} value={kind} onChange={setKind}
+      className="button-row reference-tabs" panelClassName="reference-panel">
+      {kind === "file" ? <FileChoices {...props} onSelect={choose} /> :
+        <TaskChoices path={props.path} selected={props.selected} choose={task =>
+          choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
+    </Tabs>
   </PickerDialog>;
 }
 

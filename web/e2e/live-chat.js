@@ -269,9 +269,9 @@ async (page, checkAvatarFrames) => {
 
   await page.getByRole("button", { name: "收件箱", exact: true }).click();
   const inbox = page.getByRole("dialog", { name: "收件箱", exact: true });
-  await inbox.getByRole("button", { name: "待我处理" }).click();
+  await inbox.getByRole("tab", { name: "待我处理" }).click();
   await inbox.getByText("暂无待决事项", { exact: true }).waitFor();
-  await inbox.getByRole("button", { name: "已答回执" }).click();
+  await inbox.getByRole("tab", { name: "已答回执" }).click();
   if (await inbox.getByText(/验收|拒收|接纳提交/).count()) throw new Error("任务完成后产生了额外的回执");
   await page.screenshot({ path: "task-inbox.png" });
   await inbox.getByRole("button", { name: "关闭收件箱", exact: true }).click();

@@ -84,7 +84,7 @@ async page => {
   await button(page, "项目").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
-  await button(inbox, "已答回执").click();
+  await inbox.getByRole("tab", { name: "已答回执", exact: true }).click();
   await inbox.getByText("工作已恢复 · 我选 CSV", { exact: true }).waitFor();
   await inbox.getByText("工作已恢复 · 只看工作日", { exact: true }).click();
   await inbox.getByText("纳入周末样本吗？", { exact: true }).waitFor();

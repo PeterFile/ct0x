@@ -9,6 +9,7 @@ import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
+import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
@@ -728,14 +729,23 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(next);
     setPane("chat");
   }
-  const navigation = sidebarOpen && <nav className="channel-tabs" aria-label="频道侧栏">
+  const sidebarNavigation = useRef<HTMLElement>(null);
+  const restoreNavigation = useRef(false);
+  useLayoutEffect(() => {
+    if (!restoreNavigation.current) return;
+    restoreNavigation.current = false;
+    sidebarNavigation.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+  }, [sidebarPage]);
+  const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
     {(["tasks", "members", "sessions"] as const).map(key => {
       const label = key === "members" ? "频道管理" : channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} · ` : "";
       return <button type="button" key={key} className="icon-button" aria-label={label} data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : "会话"} aria-pressed={sidebarPage === key}
         aria-haspopup={scopeLabel ? "dialog" : undefined} aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
-          if (sidebarPage !== key) showSidebar(key);
-          else if (scopeLabel) setInfo({ path, source: event.currentTarget });
+          if (sidebarPage !== key) {
+            restoreNavigation.current = document.activeElement === event.currentTarget;
+            showSidebar(key);
+          } else if (scopeLabel) setInfo({ path, source: event.currentTarget });
         }}>
         <Icon name={key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
