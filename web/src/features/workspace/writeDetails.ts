@@ -1,4 +1,5 @@
 import { getAnswerPath, type Write } from "../../api/client";
+import { isPublicationAction, publicationActions } from "../../api/publication";
 import type { AnswerInput, Channel, Decision, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 
@@ -17,6 +18,7 @@ const resources: Record<string, string> = {
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   repositories: "项目仓库",
+  publication: "GitHub 发布",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息", "dead-letters": "死信",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
@@ -252,6 +254,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (!version) blocked = "缺少原工作树版本，请回到任务重新读取变更。";
     evidence = field("message");
     danger = true;
+  } else if (last === "publication") {
+    const operation = field("action");
+    if (isPublicationAction(operation)) action = publicationActions[operation];
+    blocked = "请先在任务工作树中核对 GitHub 状态。此处不重发操作，清除记录不会撤销远端变更。";
   } else if (last === "discard") {
     warning = "将丢弃整个工作树，包括未跟踪和已忽略的内容，无法撤销。仅按已核对的范围重试。";
     summary = field("confirmation");

@@ -42,6 +42,11 @@ func (f publicationFixture) runGit(t *testing.T, dir string, args ...string) str
 
 func newPublicationFixture(t *testing.T) publicationFixture {
 	t.Helper()
+	return newPublicationFixtureWithTitle(t, "修改 task-manager __ghp_fixtureOnly__ _github_pat_fixtureOnly_ _sk-fixtureOnly_")
+}
+
+func newPublicationFixtureWithTitle(t *testing.T, title string) publicationFixture {
+	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +64,7 @@ func newPublicationFixture(t *testing.T) publicationFixture {
 	f.fixture = newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), f.source)
 	owner := f.member(t, "编码", domain.Permanent)
 	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{
-		Title:            "修改 task-manager __ghp_fixtureOnly__ _github_pat_fixtureOnly_ _sk-fixtureOnly_",
+		Title:            title,
 		AssigneeMemberID: owner.ID, Kind: domain.CodingTask,
 	}, key("write request"))
 	if err != nil {

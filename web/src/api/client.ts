@@ -1,3 +1,4 @@
+import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
 import type {
   AgentProfile, Attachment, Attempt, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
@@ -108,6 +109,10 @@ export function subscribeJournal(update: () => void) {
 }
 
 function journalEntry(write: Write) {
+  if (write.method === "POST" && write.path.endsWith("/worktree/publication")) {
+    const action = (write.body as { action?: unknown })?.action;
+    return { ...write, body: isPublicationAction(action) ? { action } : undefined };
+  }
   if (write.method !== "POST" || write.path !== api + "/skill-imports") return write;
   const body = write.body as SkillImportInput | undefined;
   if (!body || !("location" in body) || (body.kind === "git" && /^https:\/\//i.test(body.location))) return write;
@@ -512,8 +517,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     return fetchJSON<T>(path, path === api + "/skill-imports/preview" ? { ...options, key: key || crypto.randomUUID() } : options);
   }
   if (isPrivateWrite(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
+  const publication = method === "POST" && path.endsWith("/worktree/publication");
+  if (publication && (body as { action?: string })?.action !== "refresh" && pendingWrites().some(item => item.path === path)) {
+    throw new ApiError(409, { code: "conflict", message: "已有发布操作待核对，请先刷新 GitHub 状态。" });
+  }
   const previous = key ? pendingWrites().find(item => item.key === key)
-    : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
+    : publication ? undefined : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
@@ -564,6 +573,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     return value;
   }, error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) record(write, true);
+    else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
   }).finally(() => inFlight.delete(write.key));
   inFlight.set(write.key, result);
