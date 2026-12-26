@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,7 +355,7 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 				return unknownPTYReceipt(receipt), nil, true, failure
 			}
 			if result == "" {
-				return unknownPTYReceipt(receipt), nil, true, io.ErrUnexpectedEOF
+				return unknownPTYReceipt(receipt), nil, true, protocolEOF{}
 			}
 			if !exit.OutputComplete || !stream.complete() || exit.Code == nil ||
 				(result != domain.RunSucceeded || *exit.Code != 0) && (result != domain.RunFailed || *exit.Code != 1) {

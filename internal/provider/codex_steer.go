@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"io"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -221,7 +220,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		}
 		if !ok {
 			if t.terminal == nil {
-				return io.ErrUnexpectedEOF
+				return protocolEOF{}
 			}
 			return nil
 		}
