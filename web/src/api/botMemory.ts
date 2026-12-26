@@ -29,10 +29,15 @@ export type MemoryItem = MemoryFields & Pick<BotDocument, "origin" | "updated_at
   issue?: "expired" | "conflict";
 };
 
+export type MemorySuggestion = { id: string } & (
+  { reason: "duplicate"; keep_id: string } | { reason: "expired"; keep_id?: never }
+);
+
 export type BotMemory = {
   bot_id: string;
   revision: string;
   items: MemoryItem[];
+  organization?: MemorySuggestion[];
   conflict?: boolean;
   can_undo?: boolean;
 };
@@ -45,9 +50,10 @@ export type MemoryAction = { base_revision: string } & (
   { action: "save"; id?: string } & MemoryFields |
   { action: "resolve"; id: string } & MemoryFields |
   { action: "remove"; id: string } |
+  { action: "organize"; selections: MemorySuggestion[] } |
   { action: "undo" }
 );
-export type MemoryWrite = { key: string; body: MemoryAction };
+export type MemoryWrite = { key: string; body: MemoryAction; expected?: MemoryItem[] };
 
 function memoryPath(bot: string) {
   return api + "/bots/" + encodeURIComponent(bot) + "/memory";
@@ -65,6 +71,44 @@ function validSource(value: MemorySource) {
   return !!value && [value.candidate_id, value.project_id, value.channel_id, value.member_id, value.turn_id, value.source].every(nonempty) &&
     (value.message_id === undefined || nonempty(value.message_id)) &&
     typeof value.created_at === "string" && Number.isFinite(Date.parse(value.created_at));
+}
+
+function sameExpiry(a?: string, b?: string) {
+  const fraction = (value: string) => (value.match(/\.(\d+)/)?.[1] ?? "").padEnd(9, "0");
+  return a === b || !!a && !!b && Date.parse(a) === Date.parse(b) && fraction(a) === fraction(b);
+}
+
+export function sameMemoryItem(a: MemoryItem, b: MemoryItem) {
+  return a.id === b.id && a.content === b.content && a.project_id === b.project_id && a.channel_id === b.channel_id &&
+    sameExpiry(a.expires_at, b.expires_at) && a.revoked === b.revoked && a.origin === b.origin &&
+    a.source_revision === b.source_revision && a.updated_at === b.updated_at && JSON.stringify(a.source) === JSON.stringify(b.source);
+}
+
+function validOrganization({ items, organization, conflict }: BotMemory) {
+  if (organization === undefined) return true;
+  if (!Array.isArray(organization) || conflict && organization.length > 0) return false;
+  const positions = new Map(items.map((item, index) => [item.id, index]));
+  const suggested = new Set<string>();
+  let last = -1;
+  for (const suggestion of organization) {
+    const index = positions.get(suggestion?.id);
+    if (index === undefined || index <= last || items[index].revoked ||
+        Object.keys(suggestion).some(key => !["id", "reason", "keep_id"].includes(key))) return false;
+    last = index;
+    const item = items[index];
+    suggested.add(item.id);
+    if (suggestion.reason === "expired") {
+      if (suggestion.keep_id !== undefined || item.issue !== "expired" || !item.expires_at) return false;
+      continue;
+    }
+    if (suggestion.reason !== "duplicate" || item.issue || suggested.has(suggestion.keep_id)) return false;
+    const earlier = positions.get(suggestion.keep_id);
+    if (earlier === undefined || earlier >= index) return false;
+    const keep = items[earlier];
+    if (keep.revoked || keep.issue || keep.content !== item.content || keep.project_id !== item.project_id ||
+        keep.channel_id !== item.channel_id || !sameExpiry(keep.expires_at, item.expires_at)) return false;
+  }
+  return true;
 }
 
 export function validCandidates(page: CandidatePage, bot: string, status: MemoryCandidate["status"]) {
@@ -93,7 +137,7 @@ function valid(value: BotMemory, bot: string) {
       (item.channel_id === undefined || typeof item.channel_id === "string" && (!item.channel_id || !!item.project_id)) &&
       (item.expires_at === undefined || typeof item.expires_at === "string" && Number.isFinite(Date.parse(item.expires_at))) &&
       (item.issue === undefined || item.issue === "expired" || item.issue === "conflict")) &&
-    new Set(value.items.map(item => item.id)).size === value.items.length;
+    new Set(value.items.map(item => item.id)).size === value.items.length && validOrganization(value);
 }
 
 export async function readMemory(bot: string, signal: AbortSignal) {
@@ -108,13 +152,26 @@ export function memoryContent(value: string) {
   return value.replace(/\r\n?/g, "\n").replace(/^\n+|\n+$/g, "");
 }
 
-function matches({ items, revision, conflict }: BotMemory, body: MemoryAction) {
+function matches({ items, revision, conflict, can_undo }: BotMemory, body: MemoryAction, expectedItems?: MemoryItem[]) {
   if (body.action === "reject") {
     return revision === body.base_revision && !items.some(item => item.source?.candidate_id === body.candidate_id);
   }
   if (conflict || revision === body.base_revision) return false;
   if (body.action === "undo") return true;
   if (body.action === "remove") return !items.some(item => item.id === body.id);
+  if (body.action === "organize") {
+    if (!can_undo || !body.selections.length) return false;
+    const remaining = new Map(items.map(item => [item.id, item]));
+    for (const { id, keep_id } of body.selections) {
+      if (remaining.has(id)) return false;
+      if (keep_id) {
+        const keep = remaining.get(keep_id);
+        if (!keep || keep.revoked || keep.issue === "conflict") return false;
+      }
+    }
+    return !expectedItems || expectedItems.length === items.length && expectedItems.every((expected, index) =>
+      sameMemoryItem(expected, items[index]) && (expected.issue === "conflict") === (items[index].issue === "conflict"));
+  }
   const expected = memoryContent(body.content);
   return items.some(item => item.origin === "editor" && !item.revoked && item.source_revision === revision &&
     (body.action !== "approve" || item.source?.candidate_id === body.candidate_id) && memoryContent(item.content) === expected &&
@@ -122,9 +179,9 @@ function matches({ items, revision, conflict }: BotMemory, body: MemoryAction) {
     (item.expires_at ? Date.parse(item.expires_at) : null) === (body.expires_at ? Date.parse(body.expires_at) : null));
 }
 
-export async function writeMemory(bot: string, { key, body }: MemoryWrite) {
+export async function writeMemory(bot: string, { key, body, expected }: MemoryWrite) {
   const value = await request<BotMemory>(memoryPath(bot) + "/actions", { method: "POST", key, body });
-  if (!valid(value, bot) || !matches(value, body)) {
+  if (!valid(value, bot) || !matches(value, body, expected)) {
     throw new ApiError(0, { code: "unavailable", message: "记忆回执与原请求不符，请核对最新内容。" });
   }
   return value;

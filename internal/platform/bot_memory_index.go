@@ -31,6 +31,10 @@ func memoryForDocument(r domain.Reader, doc domain.BotDocument, at time.Time) (d
 	if err != nil {
 		return domain.BotMemory{}, err
 	}
+	return indexedMemory(doc, index, at), nil
+}
+
+func indexedMemory(doc domain.BotDocument, index domain.MemoryIndex, at time.Time) domain.BotMemory {
 	out := domain.BotMemory{
 		BotID: doc.BotID, Revision: doc.Revision, Items: make([]domain.MemoryItem, 0, len(index.Entries)),
 		Conflict: doc.Conflict || index.Broken || doc.InvalidBackup != "",
@@ -46,7 +50,7 @@ func memoryForDocument(r domain.Reader, doc domain.BotDocument, at time.Time) (d
 		}
 		out.Items = append(out.Items, item)
 	}
-	return out, nil
+	return out
 }
 
 func matchMemoryEntries(doc, previous domain.BotDocument, prior domain.MemoryIndex, edit *domain.MemoryWrite) domain.MemoryIndex {
@@ -126,7 +130,7 @@ func indexBotMemory(tx domain.Transaction, doc domain.BotDocument, edit *domain.
 		if err != nil {
 			return err
 		}
-		restored.UndoRevision, restored.UndoID = "", ""
+		restored.UndoRevision, restored.UndoID, restored.UndoOrganization = "", "", nil
 		return tx.InsertMemoryIndex(doc.BotID, doc.Revision, restored)
 	}
 	var previous domain.BotDocument
@@ -141,6 +145,10 @@ func indexBotMemory(tx domain.Transaction, doc domain.BotDocument, edit *domain.
 		if err != nil {
 			return err
 		}
+	}
+	if edit != nil && edit.Organization != nil {
+		_, index := organizedMemory(previous, prior, edit.Organization)
+		return tx.InsertMemoryIndex(doc.BotID, doc.Revision, index)
 	}
 	index := matchMemoryEntries(doc, previous, prior, edit)
 	var target *domain.MemoryEntry

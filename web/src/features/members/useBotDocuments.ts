@@ -1,7 +1,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
-import { readMemory, writeMemory, type BotMemory, type CandidateQuery, type MemoryAction,
+import { readMemory, sameMemoryItem, writeMemory, type BotMemory, type CandidateQuery, type MemoryAction,
   type MemoryFields, type MemoryItem, type MemoryWrite, type PendingCandidate } from "../../api/botMemory";
 
 type FileState<Disk = BotDocument, Draft = { base: BotDocument; content: string }, Write = DocumentWrite> = {
@@ -15,7 +15,8 @@ type FileState<Disk = BotDocument, Draft = { base: BotDocument; content: string 
 export type MemoryDraft = MemoryFields & { revision: string; invalidDate?: boolean } & (
   { original?: MemoryItem; candidate?: never } | { original?: never; candidate: PendingCandidate }
 );
-export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite> & { view?: CandidateQuery };
+export type MemoryPreview = { base: BotMemory; checked: ReadonlySet<string>; stale?: boolean };
+export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite> & { view?: CandidateQuery; preview?: MemoryPreview };
 
 export function changedMemory(draft: MemoryDraft) {
   const original = draft.candidate ?? draft.original;
@@ -73,10 +74,11 @@ export function useBotDocuments(bot: string) {
             const previous = current.disk;
             const same = previous?.revision === latest.revision && previous.conflict === latest.conflict &&
               previous.can_undo === latest.can_undo && previous.items.length === latest.items.length &&
-              previous.items.every((item, index) =>
-                item.issue === latest.items[index].issue && item.revoked === latest.items[index].revoked);
+              JSON.stringify(previous.organization) === JSON.stringify(latest.organization) &&
+              previous.items.every((item, index) => item.issue === latest.items[index].issue && sameMemoryItem(item, latest.items[index]));
             if (same && !current.readError) return current;
             return { ...current, disk: latest, readError: undefined,
+              preview: !same && current.preview ? { ...current.preview, stale: true } : current.preview,
               result: !same && current.result?.kind === "saved" ? undefined : current.result };
           });
           return;
@@ -173,19 +175,25 @@ export function useBotDocuments(bot: string) {
   }
 
   function manage(open: boolean) {
-    if (kind !== "memory" || saving.current || pending || draft || memory?.draft || memory?.result?.kind === "pending") return;
+    if (kind !== "memory" || saving.current || pending || draft || memory?.draft || memory?.preview || memory?.result?.kind === "pending") return;
     update(() => ({}));
     setMemory(open ? {} : undefined);
   }
 
   function editMemory(next?: MemoryDraft) {
-    if (saving.current || memory?.result?.kind === "pending") return;
+    if (saving.current || memory?.preview || memory?.result?.kind === "pending") return;
     setMemory(current => current && { ...current, draft: next, result: undefined });
   }
 
   function browseMemory(view?: CandidateQuery) {
-    if (saving.current || memory?.draft || memory?.result?.kind === "pending") return;
+    if (saving.current || memory?.draft || memory?.preview || memory?.result?.kind === "pending") return;
     setMemory(current => current && { ...current, view, result: undefined });
+  }
+
+  function previewMemory(preview?: MemoryPreview) {
+    if (saving.current || memory?.draft || memory?.view || memory?.result?.kind === "pending") return;
+    setMemory(current => !current || preview && (current.preview?.stale || current.disk !== memory?.disk) ? current :
+      { ...current, preview, result: undefined });
   }
 
   function saveMemory(action: MemoryAction | "retry") {
@@ -193,13 +201,20 @@ export function useBotDocuments(bot: string) {
     const retry = memory.result?.kind === "pending" ? memory.result.write : undefined;
     if (action !== "retry" && (retry || memory.readError || memory.disk?.revision !== action.base_revision ||
         memory.disk.conflict && action.action !== "reject")) return;
-    const write = action === "retry" ? retry : { key: crypto.randomUUID(), body: action };
+    if (action !== "retry" && memory.preview && (action.action !== "organize" || memory.preview.stale)) return;
+    const write: MemoryWrite | undefined = action === "retry" ? retry : { key: crypto.randomUUID(), body: action };
     if (!write) return;
+    if (action !== "retry" && action.action === "organize") {
+      const preview = memory.preview;
+      if (!preview || !action.selections.length) return;
+      write.expected = preview.base.items.filter(item => !preview.checked.has(item.id));
+    }
     return writing(async () => {
       const saved = await writeMemory(bot, write);
       const body = write.body;
       const removed = body.action === "remove" && memory.disk?.items.find(item => item.id === body.id);
       const messages = { approve: "已批准为参考", reject: "已拒绝建议", save: "记忆已保存", resolve: "记忆已核对",
+        organize: body.action === "organize" ? "已整理 " + body.selections.length + " 条记忆，可撤销上次操作。" : "",
         remove: removed && removed.source && !removed.revoked ? "已撤销批准" : "记忆已删除", undo: "已撤销上次操作" };
       setMemory({ disk: saved, result: { kind: "saved", message: messages[write.body.action] } });
       if (action === "retry") reload();
@@ -208,11 +223,12 @@ export function useBotDocuments(bot: string) {
       const message = errorText(error);
       const stale = status === 409 || status === 412;
       setMemory(current => current && { ...current, readError: stale ? "正在核对最新磁盘版本…" : current.readError,
+        preview: stale && current.preview ? { ...current.preview, stale: true } : current.preview,
         result: status >= 400 && status < 500 ? { kind: "error", message } : { kind: "pending", message, write } });
       if (stale) reload();
     });
   }
 
   return { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
-    memory: managing ? memory : undefined, manage, browseMemory, editMemory, saveMemory };
+    memory: managing ? memory : undefined, manage, browseMemory, editMemory, previewMemory, saveMemory };
 }

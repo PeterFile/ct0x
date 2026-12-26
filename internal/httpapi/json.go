@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -21,9 +22,10 @@ const MaxJSONBodyBytes = 1 << 20
 // and duplicate validation belong to each route, not to this decoder.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	body, ok := readBody(w, r, true)
-	if !ok {
-		return false
-	}
+	return ok && decodeJSONBody(w, body, dst)
+}
+
+func decodeJSONBody(w http.ResponseWriter, body []byte, dst any) bool {
 	if DecodeStrictJSONObject(body, dst) {
 		return true
 	}
@@ -32,10 +34,14 @@ func DecodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 }
 
 func readBody(w http.ResponseWriter, r *http.Request, required bool) ([]byte, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, MaxJSONBodyBytes))
+	return readBoundedBody(w, r, required, MaxJSONBodyBytes)
+}
+
+func readBoundedBody(w http.ResponseWriter, r *http.Request, required bool, limit int64) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		WriteError(w, http.StatusRequestEntityTooLarge, "invalid", "请求体不能超过 1 MiB")
+		WriteError(w, http.StatusRequestEntityTooLarge, "invalid", fmt.Sprintf("请求体不能超过 %d MiB", limit>>20))
 		return nil, false
 	}
 	if err != nil {

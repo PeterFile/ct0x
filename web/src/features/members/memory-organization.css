@@ -1,0 +1,33 @@
+.memory-organization, .memory-retained {
+  grid-template-columns: minmax(0, 1fr);
+}
+.memory-organization-actions {
+  position: sticky;
+  top: 0;
+  padding-block: var(--space-2);
+  background: var(--color-panel);
+  font-size: var(--text-compact);
+  font-variant-numeric: tabular-nums;
+}
+.memory-organization-actions p { flex-basis: 100%; }
+.memory-organization :is(input, summary) { scroll-margin-top: calc(var(--control-height) + var(--space-5)); }
+.memory-organization label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+  border-radius: var(--radius-sm);
+}
+.memory-organization label:hover { background: var(--color-hover); }
+.memory-organization label:has(:focus-visible) { background: var(--color-selected-strong); }
+.memory-retained {
+  display: grid;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-5);
+  font-size: var(--text-compact);
+}
+@media (pointer: coarse) {
+  .memory-organization label { min-height: 44px; }
+}

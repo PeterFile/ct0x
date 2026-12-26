@@ -17,23 +17,31 @@ type MemoryItem struct {
 }
 
 type BotMemory struct {
-	BotID    ID           `json:"bot_id"`
-	Revision string       `json:"revision"`
-	Items    []MemoryItem `json:"items"`
-	Conflict bool         `json:"conflict,omitempty"`
-	CanUndo  bool         `json:"can_undo,omitempty"`
+	Organization []MemorySuggestion `json:"organization,omitempty"`
+	BotID        ID                 `json:"bot_id"`
+	Revision     string             `json:"revision"`
+	Items        []MemoryItem       `json:"items"`
+	Conflict     bool               `json:"conflict,omitempty"`
+	CanUndo      bool               `json:"can_undo,omitempty"`
+}
+
+type MemorySuggestion struct {
+	ID     ID     `json:"id"`
+	Reason string `json:"reason"`
+	KeepID ID     `json:"keep_id,omitempty"`
 }
 
 type MemoryAction struct {
-	CandidateID   ID         `json:"candidate_id,omitempty"`
-	ConfirmGlobal bool       `json:"confirm_global,omitempty"`
-	BaseRevision  string     `json:"base_revision"`
-	Action        string     `json:"action"`
-	ID            ID         `json:"id,omitempty"`
-	Content       string     `json:"content,omitempty"`
-	ProjectID     ID         `json:"project_id,omitempty"`
-	ChannelID     ID         `json:"channel_id,omitempty"`
-	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	Selections    []MemorySuggestion `json:"selections,omitempty"`
+	CandidateID   ID                 `json:"candidate_id,omitempty"`
+	ConfirmGlobal bool               `json:"confirm_global,omitempty"`
+	BaseRevision  string             `json:"base_revision"`
+	Action        string             `json:"action"`
+	ID            ID                 `json:"id,omitempty"`
+	Content       string             `json:"content,omitempty"`
+	ProjectID     ID                 `json:"project_id,omitempty"`
+	ChannelID     ID                 `json:"channel_id,omitempty"`
+	ExpiresAt     *time.Time         `json:"expires_at,omitempty"`
 }
 
 type MemoryEntry struct {
@@ -44,16 +52,23 @@ type MemoryEntry struct {
 }
 
 type MemoryIndex struct {
-	Entries      []MemoryEntry
-	Broken       bool
-	UndoRevision string
-	UndoID       ID
+	UndoOrganization *MemoryOrganization `json:",omitempty"`
+	Entries          []MemoryEntry
+	Broken           bool
+	UndoRevision     string
+	UndoID           ID
+}
+
+type MemoryOrganization struct {
+	At         time.Time
+	Selections []MemorySuggestion
 }
 
 type MemoryWrite struct {
-	CandidateID ID `json:",omitempty"`
-	PreviousID  ID
-	Entry       *MemoryEntry
+	Organization *MemoryOrganization `json:",omitempty"`
+	CandidateID  ID                  `json:",omitempty"`
+	PreviousID   ID
+	Entry        *MemoryEntry
 }
 
 type MemoryReader interface {

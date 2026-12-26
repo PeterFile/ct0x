@@ -1,11 +1,12 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandidate,
   type MemoryFields, type MemoryItem, type PendingCandidate } from "../../api/botMemory";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
+import { MemoryOrganization, useMemoryPage } from "./MemoryOrganization";
 import { ScopeFields, useMemoryScopes, type Scopes } from "./MemoryScopes";
-import { changedMemory, type MemoryDraft, type MemoryState } from "./useBotDocuments";
+import { changedMemory, type MemoryDraft, type MemoryPreview, type MemoryState } from "./useBotDocuments";
 import "./memory-entries.css";
 
 function localTime(iso?: string) {
@@ -23,7 +24,7 @@ function scopePurpose({ channel_id, project_id }: MemoryFields) {
     "此 Bot 在所有项目和私聊中都能参考。";
 }
 
-function MemoryInfo({ item, scopes, duplicate }: { item: MemoryItem; scopes: Scopes; duplicate?: boolean }) {
+function MemoryInfo({ item, scopes, duplicate, retained }: { item: MemoryItem; scopes: Scopes; duplicate?: boolean; retained?: boolean }) {
   return <>
     <div className="document-version">
       {item.revoked ? <strong className="document-conflict">{duplicate ? "重复副本不生效" : "已撤销 · 副本不生效"}</strong> :
@@ -31,7 +32,7 @@ function MemoryInfo({ item, scopes, duplicate }: { item: MemoryItem; scopes: Sco
       <strong>{scopes.label(item)}</strong>
       <span>{expiry(item.expires_at)}</span>
     </div>
-    <p className="memory-text">{item.content}</p>
+    {!retained && <p className="memory-text">{item.content}</p>}
     <div className="document-version">
       <span>{documentSources[item.origin]}</span>
       <span>来源版本 <code>{item.source_revision}</code></span>
@@ -41,7 +42,9 @@ function MemoryInfo({ item, scopes, duplicate }: { item: MemoryItem; scopes: Sco
   </>;
 }
 
-function actionFor(draft: MemoryDraft): MemoryAction {
+type EntryAction = Exclude<MemoryAction, { action: "organize" }>;
+
+function actionFor(draft: MemoryDraft): EntryAction {
   const { candidate, original, content, revision, project_id, channel_id, expires_at } = draft;
   const base = { base_revision: revision, content: memoryContent(content), expires_at };
   if (candidate) return { ...base, action: "approve", candidate_id: candidate.candidate_id,
@@ -51,7 +54,7 @@ function actionFor(draft: MemoryDraft): MemoryAction {
     { ...fields, action: "save", id: original?.id };
 }
 
-type Confirmation = { action: "discard" } | MemoryAction;
+type Confirmation = { action: "discard" } | EntryAction;
 
 function Impact({ choice, original, candidate, scopes }: {
   choice: Confirmation; original?: MemoryItem; candidate?: MemoryCandidate; scopes: Scopes;
@@ -89,6 +92,7 @@ type Props = {
   state: MemoryState;
   browse: (view?: CandidateQuery) => void;
   edit: (draft?: MemoryDraft) => void;
+  preview: (next?: MemoryPreview) => void;
   save: (action: MemoryAction | "retry") => void;
   busy: boolean;
   exiting: boolean;
@@ -97,14 +101,19 @@ type Props = {
   editor: RefObject<HTMLTextAreaElement | null>;
 };
 
-export function MemoryEntries({ state, browse, edit, save, busy, exiting, refresh, reload, editor }: Props) {
+export function MemoryEntries({ state, browse, edit, preview, save, busy, exiting, refresh, reload, editor }: Props) {
   const { disk, draft, result, readError, view } = state;
+  const page = useMemoryPage(disk?.items ?? []);
   const candidates = useCandidates(refresh, disk?.bot_id, view);
   const scopes = useMemoryScopes(disk?.items, draft, view && candidates.page?.items);
   const [choice, setChoice] = useState<Confirmation>();
   const [selected, setSelected] = useState<string>();
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
+  const organize = useRef<HTMLButtonElement>(null);
+  const undo = useRef<HTMLButtonElement>(null);
+  const wasOrganizing = useRef(false);
+  const organizing = !!state.preview;
   const conflictNotice = useRef<HTMLParagraphElement>(null);
   const conflictReason = useId();
   const expiryInput = useRef<HTMLInputElement>(null);
@@ -118,7 +127,8 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
   const invalidScope = !scopes.loading && !scopes.error && !!draft && (
     !!draft.project_id && !scopes.projects.has(draft.project_id) || !!draft.channel_id && !scopes.channels?.has(draft.channel_id));
   const original = choice && "id" in choice ? disk?.items.find(item => item.id === choice.id) : undefined;
-  const currentSources = new Set(disk?.items.flatMap(item => item.source && !item.revoked ? [item.source.candidate_id] : []));
+  const currentSources = useMemo(() => new Set(disk?.items.flatMap(item =>
+    item.source && !item.revoked ? [item.source.candidate_id] : [])), [disk?.items]);
   const revoking = choice?.action === "remove" && original?.source && !original.revoked;
   const reviewID = choice?.action === "reject" ? choice.candidate_id : draft?.candidate?.candidate_id;
   const candidate = candidates.page?.items.find(item => item.candidate_id === reviewID);
@@ -136,13 +146,20 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
       setChoice(undefined);
       return;
     }
-    if (choice) cancel.current?.focus();
+    if (organizing) {
+      wasOrganizing.current = true;
+      (retry.current ?? cancel.current)?.focus();
+    } else if (wasOrganizing.current) {
+      wasOrganizing.current = false;
+      returning.current = false;
+      ((result?.kind === "saved" ? undo.current : organize.current) ?? add.current)?.focus();
+    } else if (choice) cancel.current?.focus();
     else if (returning.current) {
       returning.current = false;
       const previous = trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : undefined;
       (retry.current ?? editor.current ?? previous ?? active.current ?? add.current)?.focus();
     }
-  }, [choice, busy, exiting, draft, editor, result]);
+  }, [choice, busy, exiting, draft, editor, result, organizing]);
 
   function start(item?: MemoryItem) {
     if (!disk || locked) return;
@@ -235,6 +252,9 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
           <button type="button" className="button-link" ref={retry} onClick={() => submit("retry")}>重试原请求</button></>}
       </div>}
       {busy ? <p role="status">正在保存…</p> : result?.kind === "saved" && <p role="status">{result.message}</p>}
+      {state.preview ? <MemoryOrganization preview={state.preview}
+        update={preview} cancel={cancel} save={save} pending={pending} disabled={locked || unavailable}
+        info={(item, retained) => <MemoryInfo item={item} scopes={scopes} retained={retained} />} /> :
       <fieldset className="ws-stack" disabled={!!choice || pending}>
         {!draft && <MemoryCandidates disk={disk} scopes={scopes} candidates={candidates} view={view} browse={browse} active={active}
           actions={item => <div className="button-row">
@@ -313,14 +333,20 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
           <div className="page-heading">
             <span className="document-purpose">仅供此 Bot 参考。已过期或待核对的记忆暂不生效。</span>
             <div className="button-row">
-              {disk.can_undo && <button type="button" className="button-secondary" disabled={locked}
+              {!!disk.organization?.length && <button type="button" className="button-secondary" ref={organize}
+                disabled={locked || unavailable} onClick={() => preview({ base: disk,
+                  checked: new Set(disk.organization?.filter(item => item.reason === "duplicate").map(item => item.id)) })}>
+                整理记忆</button>}
+              {disk.can_undo && <button type="button" className="button-secondary" ref={undo} disabled={locked}
                 onClick={event => { trigger.current = event.currentTarget; setChoice({ action: "undo", base_revision: disk.revision }); }}>
                 撤销上次操作</button>}
               <button type="button" className="primary" ref={add} disabled={locked} onClick={() => start()}>新增记忆</button>
             </div>
           </div>
           {!disk.items.length && !disk.conflict && <p className="document-purpose">暂无记忆，可新增条目或直接编辑原文。</p>}
-          {disk.items.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (index + 1)} key={item.id}>
+          {page.controls && <div className="memory-organization-actions">{page.controls}</div>}
+          {page.visible.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (page.start + index + 1)}
+            ref={index === 0 ? page.first : undefined} key={item.id}>
             <MemoryInfo item={item} scopes={scopes}
               duplicate={item.revoked && !!item.source && currentSources.has(item.source.candidate_id)} />
             <div className="button-row">
@@ -334,7 +360,7 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
             </div>
           </article>)}
         </>}
-      </fieldset>
+      </fieldset>}
     </>}
   </section>;
 }
