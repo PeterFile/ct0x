@@ -465,3 +465,69 @@ func TestPublicationGrantRevocationAndInterruptedPush(t *testing.T) {
 	}
 	f.expectWrites(t, "push")
 }
+
+func TestPublicationNewAttemptAfterFailedPreflight(t *testing.T) {
+	f := newPublicationFixture(t)
+	first := f.preview(t, domain.PublicationPush)
+	f.remote(t, first)
+	f.write(t, "fail", "")
+	failed := f.perform(t, domain.PublicationPush, first.Confirmation, "offline")
+	if failed.Status != "failed" || failed.Version == 0 {
+		t.Fatalf("missing failed preflight %+v", failed)
+	}
+	if err := os.Remove(filepath.Join(f.commands, "fail")); err != nil {
+		t.Fatal(err)
+	}
+	f.expectWrites(t, "")
+	f.runGit(t, f.source, "remote", "set-url", "origin", "https://github.com/acme/task-manager.git")
+	corrected := f.preview(t, domain.PublicationPush)
+	if corrected.Repository != "acme/task-manager" || corrected.Confirmation == first.Confirmation {
+		t.Fatal("new origin did not require fresh confirmation")
+	}
+	if _, err := f.s.PublishWorktree(f.ctx, f.scope.ProjectID, f.attempt.ID, domain.PublicationInput{Action: domain.PublicationPush, Confirmation: first.Confirmation}, key("old-target")); !errors.Is(err, domain.Conflict) {
+		t.Fatal("old confirmation crossed repositories")
+	}
+	if _, err := f.s.PublishGrantedWorktreeForTest(f.ctx, f.scope.ProjectID, f.attempt.ID, domain.PublicationPush, key("old-grant"), func(domain.Reader, domain.WorktreePublication) error { return nil }); !errors.Is(err, domain.Forbidden) {
+		t.Fatal("prompt crossed repositories")
+	}
+	f.expectWrites(t, "")
+	f.runGit(t, f.source, "remote", "set-url", "origin", "https://github.com/fixture/example.git")
+	prior := failed.WorktreePublication
+	prior.AttemptID = "previous"
+	prior.Head = strings.Repeat("a", 40)
+	prior.Revision = strings.Repeat("b", 64)
+	save := func(record domain.WorktreePublication) {
+		t.Helper()
+		prior.Version++
+		record.Version = prior.Version
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveWorktreePublication(record) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, change := range []func(*domain.WorktreePublication){
+		func(p *domain.WorktreePublication) { p.Status = "pending" },
+		func(p *domain.WorktreePublication) { p.Status = "uncertain" },
+		func(p *domain.WorktreePublication) { p.Repository = "other/repo"; p.PreflightOnly = false },
+		func(p *domain.WorktreePublication) { p.RemoteHead = strings.Repeat("c", 40) },
+		func(p *domain.WorktreePublication) { p.PublishedHead = p.Head },
+	} {
+		blocked := prior
+		change(&blocked)
+		save(blocked)
+		if _, err := f.s.WorktreePublication(f.ctx, f.scope.ProjectID, f.attempt.ID, domain.PublicationPush); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("unsafe attempt rebound %+v %v", blocked, err)
+		}
+	}
+	prior.Base = "obsolete"
+	prior.Repository = "acme/disk-utils"
+	save(prior)
+	next := f.preview(t, domain.PublicationPush)
+	if next.Repository != first.Repository || next.Base != first.Base || next.AttemptID != f.attempt.ID || next.Head != first.Head || next.Revision != first.Revision || next.Confirmation == first.Confirmation {
+		t.Fatal("new preview did not bind the latest sealed attempt")
+	}
+	result := f.perform(t, domain.PublicationPush, next.Confirmation, "retry")
+	if result.Status != "succeeded" || result.PublishedHead != next.Head {
+		t.Fatalf("retry failed %+v", result)
+	}
+	f.expectWrites(t, "push")
+}

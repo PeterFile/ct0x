@@ -25,13 +25,14 @@ var (
 	publicationRequiresPR     = domain.Problem{Code: domain.PreconditionFailed, Message: "请先创建并核对本次任务的 PR"}
 	publicationRequiresChecks = domain.Problem{Code: domain.PreconditionFailed, Message: "请先刷新 PR，核对提交、持续集成、未解决的评审和 GitHub 合并限制"}
 	publicationBranch         = regexp.MustCompile(`^[^\x00-\x20~^:?*\[\]\\]{1,256}$`)
-	publicationSensitive      = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|git@|www\.)[^\s]+|(?:github_pat_|gh[pousr]_|sk-)[a-z0-9_-]+|(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|\S+)|\bbearer\s+\S+`)
+	publicationSensitive      = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|git@|www\.)[^\s]+|\b(?:github_pat_|gh[pousr]_|sk-)[a-z0-9_-]+|(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|\S+)|\bbearer\s+\S+`)
 )
 
 type publicationPlan struct {
 	state       worktreeReviewState
 	git         *workspacefs.PublicationGit
 	publication domain.WorktreePublication
+	retargeted  bool
 }
 
 type publicationGrant func(domain.Reader, domain.WorktreePublication) error
@@ -104,10 +105,22 @@ func (s *Service) openPublication(ctx context.Context, project, attempt domain.I
 
 func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, attempt domain.ID, action domain.PublicationAction) error {
 	p, state, git := &plan.publication, plan.state, plan.git
+	base := worktreeBranch(state.seal.Branch)
+	changedTarget := p.Repository != git.Repository || p.Base != base
+	retry := p.PreflightOnly && p.Status == "failed" && p.PublishedHead == "" && p.RemoteHead == "" && p.PullRequest == 0 && p.PRState == "" &&
+		(action == "" || action == domain.PublicationPush) && (p.AttemptID != attempt || changedTarget && p.Revision == state.seal.Revision)
+	if retry {
+		if p.Repository != git.Repository && p.RepositoryID != "" {
+			return publicationChanged
+		}
+		plan.retargeted = changedTarget
+		p.Repository, p.Base, p.RemoteBase = git.Repository, base, ""
+		p.Status, p.Message, p.Action = "ready", "", ""
+	}
 	if p.Repository != git.Repository || publicationText(p.Repository) != p.Repository || p.RepositoryKey != git.Key || p.Scope != state.turn.Scope || p.TaskID != state.attempt.TaskID {
 		return publicationChanged
 	}
-	if p.Version > 0 && (action == "" || action == domain.PublicationRefresh || action == domain.PublicationImport) {
+	if p.Version > 0 && !retry && (action == "" || action == domain.PublicationRefresh || action == domain.PublicationImport) {
 		if action == domain.PublicationImport && p.PullRequest == 0 {
 			return publicationRequiresPR
 		}
@@ -120,13 +133,12 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 	if err != nil {
 		return err
 	}
-	base := worktreeBranch(state.seal.Branch)
 	if !strings.HasPrefix(state.seal.Branch, "refs/heads/") || !publicationBranch.MatchString(base) ||
 		publicationText(base) != base || base == p.Branch || (p.Base != "" && p.Base != base) {
 		return publicationChanged
 	}
 	same := p.AttemptID == attempt && p.Revision == state.seal.Revision
-	if p.Version > 0 && !same && (action != domain.PublicationPush || p.PublishedHead != p.Head || p.RemoteHead != p.Head ||
+	if p.Version > 0 && !same && !retry && (action != domain.PublicationPush || p.PublishedHead != p.Head || p.RemoteHead != p.Head ||
 		state.seal.BaseCommit != p.Head || (p.PRState != "" && p.PRState != "OPEN")) {
 		return publicationChanged
 	}
@@ -262,6 +274,9 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 		}
 		idem = *prior
 	} else if grant != nil {
+		if plan.retargeted {
+			return out, domain.Forbidden
+		}
 		p.Action = in.Action
 		if err := s.read(ctx, func(r domain.Reader) error { return grant(r, p) }); err != nil {
 			return out, err
@@ -300,6 +315,8 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 		}
 	}
 	p.Action = in.Action
+	p.PreflightOnly = p.Status == "failed" && idem.RecordID == "" && !errors.Is(remoteErr, errGitHubBinding) &&
+		(plan.publication.Version == 0 || plan.publication.PreflightOnly)
 	if p.Status == "succeeded" && p.RemoteHead == p.Head {
 		p.PublishedHead = p.Head
 	}
@@ -311,6 +328,7 @@ func (s *Service) writePublication(ctx context.Context, plan publicationPlan, re
 	if plan.git.CheckOrigin(ctx) != nil {
 		return p, publicationChanged
 	}
+	p.PreflightOnly = false
 	p.Status, p.Action, p.Message = "pending", action, "发布结果待核对，请刷新远端状态"
 	p.CanMerge = false
 	p.Version++

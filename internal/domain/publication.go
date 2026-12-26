@@ -37,6 +37,7 @@ type WorktreePublication struct {
 	Unresolved    int               `json:"unresolved"`
 	MergeState    string            `json:"merge_state,omitempty"`
 	MergeMethod   string            `json:"merge_method,omitempty"`
+	PreflightOnly bool              `json:"preflight_only,omitempty"`
 	CanMerge      bool              `json:"can_merge"`
 	Action        PublicationAction `json:"action,omitempty"`
 	Status        string            `json:"status"`
