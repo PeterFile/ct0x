@@ -234,7 +234,11 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   }, [initial]);
   const before = history.at(-1);
   const path = ledgerPath(period, selection) + (before ? "&before=" + encodeURIComponent(before) : "");
-  const { data, error, loading, retry } = useRead<UsageReport>(context, path);
+  const { data: reportData, error: readError, loading, retry } = useRead<UsageReport>(context, path);
+  const mismatch = reportData?.items?.some(row => row.direct_chat_id && (row.channel_id || row.member_id || row.task_id ||
+    selection.channel || selection.member || selection.task || selection.project && selection.project.id !== row.project_id));
+  const data = mismatch ? undefined : reportData;
+  const error = mismatch ? "用量明细与当前筛选范围不符。" : readError;
   const current = data ?? lastPage;
   const countAll = current ? current.totals.calls + current.totals.aggregates : 0;
   const active = dimensions.filter(key => selection[key]);

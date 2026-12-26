@@ -1,4 +1,5 @@
 import { channelPath, getAnswerPath, pendingWrites, readLocal, streamKey } from "../../api/client";
+import { directChatsPath, validDirectWrite } from "../../api/directChats";
 import type { AnswerInput, Decision, Message, MessageInput } from "../../api/types";
 import { clearSentDraft, draftStorageKey, emptyDraft, type Draft, type Quote } from "./draft";
 
@@ -51,6 +52,7 @@ export function matchAnswer(path: string, draft: Draft, latest?: Message, decisi
 export function pendingChatWrite(path: string, subareaId?: string) {
   return pendingWrites().find(write => {
     if (write.method !== "POST") return false;
+    if (path.startsWith(directChatsPath)) return write.path === path + "/messages" && validDirectWrite(write);
     if (write.path === path + "/messages") return (write.body as MessageInput | undefined)?.subarea_id === subareaId;
     const source = (write.body as AnswerInput | undefined)?.chat_source;
     return !!source && write.path.endsWith("/answer") && channelPath(source) === path && source.subarea_id === subareaId;

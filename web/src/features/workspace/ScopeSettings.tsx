@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { errorText, request } from "../../api/client";
+import { projectChatWarning } from "./writeDetails";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
@@ -203,6 +204,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
           <div className="tree-delete-copy" id={info}>
             <p>将永久删除{type === "project" ? "项目、全部频道及其中的消息、任务和附件" : "频道及其中的消息、任务和附件"}。</p>
             <p>审计记录与本机项目目录会保留。</p>
+            {type === "project" && <p>{projectChatWarning}</p>}
           </div>
           <label>
             <span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>

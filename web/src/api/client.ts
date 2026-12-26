@@ -1,4 +1,5 @@
 import { matchesImport, matchesSkillImport } from "./skills";
+import { confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
 import type {
   AgentProfile, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
@@ -168,10 +169,14 @@ function fetchJSON<T>(path: string, { body, ...options }: RequestOptions): Promi
   return sendJSON<T>(path, body == null ? options : { ...options, body: JSON.stringify(body), contentType: "application/json" });
 }
 
-export function uploadAttachment(path: string, file: File, key: string) {
-  return sendJSON<Attachment>(query(path + "/attachments", { name: file.name }), {
+export async function uploadAttachment(path: string, file: File, key: string) {
+  const attachment = await sendJSON<Attachment>(query(path + "/attachments", { name: file.name }), {
     method: "POST", body: file, contentType: "application/octet-stream", key,
   });
+  if (path.startsWith(directChatsPath) && (!attachment?.id || !attachment.direct_chat_id || directPath(attachment.direct_chat_id) !== path || attachment.channel_id)) {
+    throw new ApiError(0, { code: "unavailable", message: "附件回执与当前私聊不符，请重试上传。" });
+  }
+  return attachment;
 }
 
 export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {
@@ -524,6 +529,8 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  const direct = path.startsWith(directChatsPath);
+  if (direct && !validDirectWrite(write)) throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
   if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
@@ -537,6 +544,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (active) return active as Promise<T>;
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    if (direct && !confirmedDirectWrite(write, value)) {
+      throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
+    }
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);

@@ -13,13 +13,17 @@ type ordinaryKernelExit struct {
 }
 
 func (s *Service) checkOrdinaryProcess(ctx context.Context, job run, e domain.ProviderEvent) error {
-	boot, gated := strings.CutPrefix(job.turn.Process.BootID, gatedLaunchBootPrefix)
+	return checkLaunchProcess(ctx, job.node, job.route.ProviderID, job.turn.Process.BootID, e)
+}
+
+func checkLaunchProcess(ctx context.Context, node *executionNode, providerID, launch string, e domain.ProviderEvent) error {
+	boot, gated := strings.CutPrefix(launch, gatedLaunchBootPrefix)
 	process := *e.Process
 	if !gated || boot == "" || process.BootID != boot || process.PID <= 1 || process.PGID != process.PID ||
-		process.StartedAt == "" || !e.Selection.Bound() || e.Selection.ID != job.route.ProviderID {
+		process.StartedAt == "" || !e.Selection.Bound() || e.Selection.ID != providerID {
 		return domain.PreconditionFailed
 	}
-	state, err := job.node.Transport.Inspect(ctx, job.route.ProviderID, process)
+	state, err := node.Transport.Inspect(ctx, providerID, process)
 	if err != nil {
 		return err
 	}

@@ -10,6 +10,8 @@ import { ContextMenu } from "../../ui/ContextMenu";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
+import { directPath } from "../../api/directChats";
+import { DirectChats, type DirectList } from "./DirectChats";
 
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
@@ -18,6 +20,7 @@ type Props = {
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
   notifications?: ReactNode;
+  direct?: DirectList;
   onOpenMembers?: () => void;
   projects?: Project[];
   channels?: Channel[];
@@ -70,7 +73,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -94,9 +97,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       window.removeEventListener(draftChanged, refreshDrafts);
     };
   }, []);
-  const chatDrafts = useMemo(() => new Set(channels?.filter(channel =>
-    hasChatDraft(readLocal(draftStorageKey(channelLocation(channel)), emptyDraft)),
-  ).map(channel => channel.id)), [channels, draftRevision]);
+  const chatDrafts = useMemo(() => {
+    const paths = [...(channels ?? []).map(channelLocation), ...(direct?.chats ?? []).map(chat => directPath(chat.id))];
+    return new Set(paths.filter(path => hasChatDraft(readLocal(draftStorageKey(path), emptyDraft))));
+  }, [channels, direct?.chats, draftRevision]);
   const [folded, setFolded] = useState(false);
   const [archivedChannelsOpen, setArchivedChannelsOpen] = useState(false);
   const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
@@ -237,7 +241,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     const path = channelLocation(channel);
     const count = counts.get(channel.id) ?? 0;
     const unread = inbox?.channelUnread.get(path) ?? 0;
-    const chatDraft = chatDrafts.has(channel.id);
+    const chatDraft = chatDrafts.has(path);
     const taskDraft = hasTaskDraft?.(path);
     const archived = Boolean(current?.archived_at || channel.archived_at);
     const description = [archived && "已归档", unread && `${unread} 条未读`, count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
@@ -354,6 +358,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       {notifications}
       <nav aria-label="项目与频道" className="project-tree channel-list">
         {alerts}
+        {direct && <DirectChats list={direct} projects={projects} drafts={chatDrafts} />}
         {!projects && !error && <p role="status">正在读取项目…</p>}
         {notice && <p role="status" className="ui-callout tree-notice">
           <span>{notice}</span>

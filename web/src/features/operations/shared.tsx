@@ -5,7 +5,10 @@ import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, FileChange, Member, Page, RunChanges, Scope, Task, UnknownAttempt } from "../../api/types";
 
-type MessageOrigin = { project_id: string; channel_id: string; subarea_id?: string; message_id: string };
+type MessageOrigin = { message_id: string } & (
+  | { project_id: string; channel_id: string; subarea_id?: string }
+  | { direct_chat_id: string }
+);
 
 export type ApiRequest = <T>(path: string, options?: {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

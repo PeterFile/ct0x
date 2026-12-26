@@ -351,6 +351,7 @@ type ReplySteps struct {
 }
 
 type Message struct {
+	DirectChatID ID                 `json:"direct_chat_id,omitempty"`
 	References   []MessageReference `json:"references,omitempty"`
 	SubareaEntry bool               `json:"subarea_entry,omitempty"`
 	Background   bool               `json:"-"`

@@ -12,6 +12,8 @@ import (
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const directChatsPath = "/api/v1/direct-chats"
+const directChatPath = directChatsPath + "/{chat}"
 const worktreePublicationPath = attemptPath + "/worktree/publication"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
@@ -515,7 +517,32 @@ func restRoutes(s domain.Service) []Route {
 			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 
-		attachmentUploadRoute(s),
+		localAccountRoute(read(directChatsPath, pageFields, func(q request) (domain.Page[domain.DirectChat], error) {
+			return s.DirectChats(q.ctx, q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatsPath, "", http.StatusCreated, func(q request, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
+			return s.CreateDirectChat(q.ctx, in, m)
+		})),
+		localAccountRoute(read(directChatPath+"/messages", pageFields+" after_sequence message_id", func(q request) (domain.Page[domain.Message], error) {
+			return s.DirectHistory(q.ctx, q.id("chat"), q.history)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/messages", "", http.StatusCreated, func(q request, in domain.DirectMessageInput, m domain.Mutation) (domain.MessageResult, error) {
+			return s.SendDirectMessage(q.ctx, q.id("chat"), in, m)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/read", "", http.StatusOK, func(q request, in domain.DirectReadInput, m domain.Mutation) (domain.DirectChat, error) {
+			return s.ReadDirectChat(q.ctx, q.id("chat"), in, m)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/reconcile", "", http.StatusOK, func(q request, in domain.DirectReconcileInput, m domain.Mutation) (domain.DirectReconcileResult, error) {
+			return s.ReconcileDirectChat(q.ctx, q.id("chat"), in, m)
+		})),
+		localAccountRoute(read(directChatPath+"/activity", "", func(q request) (domain.DirectActivity, error) {
+			return s.DirectActivity(q.ctx, q.id("chat"))
+		})),
+		localAccountRoute(attachmentUploadRoute(s, directChatPath)),
+		localAccountRoute(read(directChatPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
+			return s.DirectAttachmentContent(q.ctx, q.id("chat"), q.id("attachment"))
+		})),
+		attachmentUploadRoute(s, channelPath),
 		read(channelPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
 			return s.AttachmentContent(q.ctx, q.scope, q.id("attachment"))
 		}),

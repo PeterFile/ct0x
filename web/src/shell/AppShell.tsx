@@ -10,7 +10,7 @@ export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
-  projects, header, chat, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
+  projects, header, chat, chatLabel, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
   onNavigate, onList, onChat, onUseChat, onCloseSubarea, settingsExit,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
@@ -245,7 +245,7 @@ export function AppShell({
     </dialog>}
     <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
-      <section id="channel-chat" className="im-chat" aria-label="频道聊天" tabIndex={-1} hidden={!chatVisible}
+      <section id="channel-chat" className="im-chat" aria-label={chatLabel ?? "频道聊天"} tabIndex={-1} hidden={!chatVisible}
         onFocusCapture={event => { if (event.currentTarget !== event.target) onUseChat?.(); }}
         onClickCapture={event => { captureOrigin(event.target); onUseChat?.(); }}>
         {status === "offline" && chatVisible && !pageId && <p className="connection-warning" role="status">{connection.offline}</p>}

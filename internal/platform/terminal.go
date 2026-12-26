@@ -146,7 +146,11 @@ func (s *Service) checkRunCapacity(tx domain.Transaction, activeTurns int) error
 	if err != nil {
 		return err
 	}
-	if active+activeTerminals >= s.cfg.MaxActive {
+	direct, err := tx.CountActiveDirectTurns()
+	if err != nil {
+		return err
+	}
+	if active+activeTerminals+direct >= s.cfg.MaxActive {
 		return domain.Unavailable
 	}
 	return nil

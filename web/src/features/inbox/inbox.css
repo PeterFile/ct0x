@@ -187,7 +187,7 @@
 }
 .inbox-expand:hover:not(:disabled) { background: var(--color-hover-strong); }
 .inbox-expand:focus-visible { outline-offset: -2px; }
-.inbox-expand > svg {
+.inbox-expand[aria-expanded] > svg {
   color: var(--color-muted);
   flex: none;
   transform: rotate(-90deg);

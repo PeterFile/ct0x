@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
 import { avatarKey, readAppearance, resolveAppearance, storedAppearance, type Appearance } from "./portraits/appearance";
-import type { Member } from "./api/types";
+import type { DirectChat, Member } from "./api/types";
 import { Icon } from "./Icon";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
@@ -12,7 +12,7 @@ export { defaultAppearance, readAppearance, readAvatarDraft, resolveAppearance, 
 type Identity = Appearance & { suffix?: string; identifier?: string };
 const Identities = createContext<ReadonlyMap<string, Identity>>(new Map());
 
-export function MemberIdentities({ members, children }: { members: Member[]; children: ReactNode }) {
+export function MemberIdentities({ members, direct, children }: { members: Member[]; direct?: DirectChat; children: ReactNode }) {
   const [playback] = useState(createPlayback);
   const [revision, refresh] = useReducer(value => value + 1, 0);
   useEffect(() => {
@@ -34,8 +34,9 @@ export function MemberIdentities({ members, children }: { members: Member[]; chi
       const appearance = bot_id ? resolveAppearance(storedAppearance(bot_id, avatar)) : readAppearance(id);
       assigned.set(id, { ...appearance, suffix, identifier });
     }
+    if (direct) assigned.set(direct.bot_id, resolveAppearance(storedAppearance(direct.bot_id, direct.bot_avatar)));
     return assigned;
-  }, [members, revision]);
+  }, [members, direct, revision]);
   return <Identities value={identities}><Playback value={playback}>{children}</Playback></Identities>;
 }
 
