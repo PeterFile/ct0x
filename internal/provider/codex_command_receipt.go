@@ -52,33 +52,36 @@ func isCodexRawFunction(frame codexFrame) bool {
 		bytes.Contains(frame.Params, []byte(`"function_call`))
 }
 
-func (t *codexTurnEvents) observeRawCommand(params json.RawMessage) {
+func (t *codexTurnEvents) observeRawCommand(params json.RawMessage) error {
 	if t.terminal != nil || t.activity.event == nil || t.thread == "" || t.turn == "" {
-		return
+		return nil
 	}
 	var thread, turn string
 	var item json.RawMessage
 	if decodeExactJSONObject(params, map[string]any{"threadId": &thread, "turnId": &turn, "item": &item}, true) != nil || thread != t.thread || turn != t.turn {
-		return
+		return nil
 	}
 	var kind, id, name, output string
 	if decodeExactJSONObject(item, map[string]any{"type": &kind, "call_id": &id, "name": &name, "output": &output}, true) != nil || (kind != "function_call" && kind != "function_call_output") {
-		return
+		return nil
 	}
 	entry := t.commandReceipts.entry(id)
 	if entry == nil || entry.skip {
-		return
+		return nil
 	}
 	if kind == "function_call" {
 		if name != "exec_command" {
 			entry.skip = true
-			return
+			return nil
 		}
 		if !entry.requested {
 			entry.requested = true
 			t.commandReceipts.ordered = append(t.commandReceipts.ordered, entry)
+			if !entry.started {
+				return t.publishCommandReceipt(entry, domain.LiveToolPending)
+			}
 		}
-		return
+		return nil
 	}
 	code := 0
 	if match := codexCommandFailure.FindStringSubmatch(output); match != nil {
@@ -88,20 +91,24 @@ func (t *codexTurnEvents) observeRawCommand(params json.RawMessage) {
 		code = 0
 	}
 	entry.answered, entry.exitCode = true, code
+	return nil
+}
+
+func (t *codexTurnEvents) publishCommandReceipt(entry *codexCommandReceipt, state domain.LiveToolState) error {
+	tool := domain.ProviderToolActivity{Key: entry.id, Kind: domain.LiveCommand, State: state}
+	tool.Name = "commandExecution"
+	if state == domain.LiveToolFailed {
+		tool.Error = traceErrorText(nil, &entry.exitCode)
+	}
+	return t.activity.emit(domain.ProviderActivity{Tool: &tool})
 }
 
 func (t *codexTurnEvents) publishMissingCommands() error {
 	for _, entry := range t.commandReceipts.ordered {
-		if entry.skip || entry.started && entry.exitCode == 0 {
+		if entry.skip || entry.exitCode == 0 {
 			continue
 		}
-		tool := domain.ProviderToolActivity{Key: entry.id, Kind: domain.LiveCommand, State: domain.LiveToolPending}
-		tool.Name = "commandExecution"
-		if entry.exitCode > 0 {
-			tool.State = domain.LiveToolFailed
-			tool.Error = traceErrorText(nil, &entry.exitCode)
-		}
-		if err := t.activity.emit(domain.ProviderActivity{Tool: &tool}); err != nil {
+		if err := t.publishCommandReceipt(entry, domain.LiveToolFailed); err != nil {
 			return err
 		}
 	}

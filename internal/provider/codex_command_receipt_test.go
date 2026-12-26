@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
 )
 
@@ -49,18 +50,50 @@ func codexCommandEvents(t *testing.T, frames ...codexFrame) []domain.ProviderAct
 func TestCodexRawCommandFailureReceipt(t *testing.T) {
 	first, second := rawCodexCommand("first"), rawCodexCommand("second")
 	result := rawCodexResult("first", "71")
-	if got := codexCommandEvents(t, first, result); len(got) != 0 {
+	if got := codexCommandEvents(t, first, result); len(got) != 1 || got[0].Tool.State != domain.LiveToolPending || got[0].Phase != "" {
 		t.Fatal("原始事件抢先覆盖了结构化结果")
 	}
 	events := codexCommandEvents(t, first, first, rawCodexResult("second", "1"), second, result, result, finishCodexCommands(""), rawCodexResult("first", "22"))
-	if len(events) != 2 {
-		t.Fatalf("期望两项工具回执，实际 %d", len(events))
+	if len(events) != 4 || events[0].Tool.State != domain.LiveToolPending || events[1].Tool.State != domain.LiveToolPending {
+		t.Fatalf("期望两条待核对和两条失败回执，实际 %d", len(events))
 	}
 	for i, want := range []string{"退出码 71", "退出码 1"} {
-		a := events[i]
-		if a.Phase != "" || a.Tool.Kind != domain.LiveCommand || a.Tool.State != domain.LiveToolFailed || a.Tool.Name != "commandExecution" || a.Tool.Error != want ||
+		a := events[i+2]
+		if a.Tool.Key != events[i].Tool.Key || a.Phase != "" || a.Tool.Kind != domain.LiveCommand || a.Tool.State != domain.LiveToolFailed || a.Tool.Name != "commandExecution" || a.Tool.Error != want ||
 			a.Tool.Summary != "" || a.Tool.Detail != "" || a.Tool.Operation != "" {
 			t.Errorf("未按请求顺序仅保留本轮未重复的命令失败，序号 %d", i)
+		}
+	}
+}
+
+func codexToolHistory(t *testing.T, frames ...codexFrame) []domain.LiveToolActivity {
+	t.Helper()
+	bus := coordination.NewEvents()
+	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
+	for _, event := range codexCommandEvents(t, frames...) {
+		bus.PublishLiveActivity(scope, "turn", "member", event)
+	}
+	return bus.ActivityReceipt(scope, "turn", "member", "", nil).Tools
+}
+
+func TestCodexRawCommandMixedOrder(t *testing.T) {
+	var frames []codexFrame
+	for i := range 16 {
+		id := fmt.Sprintf("previous%d", i)
+		frames = append(frames, rawCodexCommand(id), rawCodexResult(id, "71"))
+	}
+	latest := codexFrame{Method: "item/completed", Params: json.RawMessage(`{"threadId":"thread","turnId":"turn","item":{"type":"commandExecution","id":"latest","status":"completed","command":"git diff","exitCode":0}}`)}
+	frames = append(frames, rawCodexCommand("latest"), latest, rawCodexResult("latest", "0"), finishCodexCommands(""))
+	tools := codexToolHistory(t, frames...)
+	if len(tools) != 17 {
+		t.Fatalf("应有 17 条独立工具记录，实际 %d 条", len(tools))
+	}
+	if tools[16].State != domain.LiveToolSucceeded || tools[16].Detail != "git diff" {
+		t.Fatal("较早的失败挤掉了交接包中的最新成功")
+	}
+	for _, tool := range tools[:16] {
+		if tool.State != domain.LiveToolFailed || tool.Error != "退出码 71" || tool.Uncertain {
+			t.Fatal("命令的失败回执没有落到原来的位置")
 		}
 	}
 }
@@ -74,8 +107,8 @@ func TestCodexRawCommandKeepsStructuredReceipt(t *testing.T) {
 		{structured, call, out, finishCodexCommands("")},
 		{call, out, finishCodexCommands(item)},
 	} {
-		events := codexCommandEvents(t, frames...)
-		if len(events) != 1 || events[0].Tool.State != domain.LiveToolSucceeded || events[0].Tool.Detail != "git diff" {
+		events := codexToolHistory(t, frames...)
+		if len(events) != 1 || events[0].State != domain.LiveToolSucceeded || events[0].Detail != "git diff" || events[0].Uncertain {
 			t.Fatalf("结构化工具记录被覆盖或重复，条数 %d", len(events))
 		}
 	}
@@ -132,8 +165,8 @@ func TestCodexRawCommandPreservesStartedAndBounds(t *testing.T) {
 		frames []codexFrame
 		want   int
 	}{
-		{[]codexFrame{call, started}, 1},
-		{[]codexFrame{call, started, result}, 2},
+		{[]codexFrame{call, started}, 2},
+		{[]codexFrame{call, started, result}, 3},
 	} {
 		var seen []domain.ProviderToolActivity
 		turn := codexTurnEvents{thread: "thread", turn: "turn"}
@@ -148,7 +181,7 @@ func TestCodexRawCommandPreservesStartedAndBounds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if len(seen) != tc.want || seen[0].State != domain.LiveToolRunning || tc.want == 2 && (seen[1].State != domain.LiveToolFailed || seen[0].Key != seen[1].Key || seen[1].Error != "退出码 71") {
+		if len(seen) != tc.want || seen[0].State != domain.LiveToolPending || seen[1].State != domain.LiveToolRunning || tc.want == 3 && (seen[2].State != domain.LiveToolFailed || seen[0].Key != seen[2].Key || seen[2].Error != "退出码 71") {
 			t.Fatal("已有执行活动的命令未在原调用下核对")
 		}
 	}
@@ -162,7 +195,7 @@ func TestCodexRawCommandPreservesStartedAndBounds(t *testing.T) {
 		frames = append(frames, rawCodexCommand(fmt.Sprintf("c%d", i)))
 	}
 	events := codexCommandEvents(t, append(frames, finishCodexCommands(""))...)
-	if len(events) != 256 || events[0].Tool.Error != "退出码 71" {
+	if len(events) != 257 || events[256].Tool.Error != "退出码 71" || events[256].Tool.Key != events[0].Tool.Key {
 		t.Fatal("超量调用挤掉已确认结果或突破限制")
 	}
 }

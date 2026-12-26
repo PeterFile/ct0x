@@ -224,8 +224,7 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 
 func (t *codexTurnEvents) consume(frame codexFrame) error {
 	if isCodexRawFunction(frame) {
-		t.observeRawCommand(frame.Params)
-		return nil
+		return t.observeRawCommand(frame.Params)
 	}
 	transient := codexActivityFrame(frame.Method)
 	switch frame.Method {
