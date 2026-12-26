@@ -11,6 +11,7 @@ import (
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
+const botMemoryPath = "/api/v1/bots/{bot}/memory"
 
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
@@ -107,6 +108,12 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
 			return s.Bot(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(read(botMemoryPath, "", func(q request) (domain.BotMemory, error) {
+			return s.BotMemory(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(change(http.MethodPost, botMemoryPath+"/actions", "", http.StatusOK, func(q request, body domain.MemoryAction, m domain.Mutation) (domain.BotMemory, error) {
+			return s.ApplyMemoryAction(q.ctx, q.id("bot"), body, m)
 		})),
 		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {
 			return s.BotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")))

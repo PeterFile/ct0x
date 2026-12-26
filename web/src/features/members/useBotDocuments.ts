@@ -1,14 +1,25 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
+import { readMemory, writeMemory, type BotMemory, type MemoryAction, type MemoryFields, type MemoryItem, type MemoryWrite } from "../../api/botMemory";
 
-type FileState = {
-  disk?: BotDocument;
-  draft?: { base: BotDocument; content: string };
+type FileState<Disk = BotDocument, Draft = { base: BotDocument; content: string }, Write = DocumentWrite> = {
+  disk?: Disk;
+  draft?: Draft;
   readError?: string;
   result?: { kind: "saved"; message: string } | { kind: "error"; message: string } |
-    { kind: "pending"; message: string; write: DocumentWrite } | { kind: "stale" };
+    { kind: "pending"; message: string; write: Write } | { kind: "stale" };
 };
+
+export type MemoryDraft = MemoryFields & { revision: string; original?: MemoryItem; invalidDate?: boolean };
+export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite>;
+
+export function changedMemory(draft: MemoryDraft) {
+  const original = draft.original;
+  return !!draft.invalidDate || draft.content !== (original?.content ?? "") ||
+    draft.project_id !== original?.project_id || draft.channel_id !== original?.channel_id ||
+    draft.expires_at !== original?.expires_at;
+}
 
 const kinds = Object.keys(documentNames) as DocumentKind[];
 
@@ -22,6 +33,8 @@ function editingContent(value: string, base: string) {
 export function useBotDocuments(bot: string) {
   const [kind, select] = useState<DocumentKind>("user");
   const [files, setFiles] = useState<Partial<Record<DocumentKind, FileState>>>({});
+  const [memory, setMemory] = useState<MemoryState>();
+  const managing = kind === "memory" && !!memory;
   const [refresh, reload] = useReducer(value => value + 1, 0);
   const [busy, setBusy] = useState(false);
   const reading = useRef<AbortController | null>(null);
@@ -31,6 +44,8 @@ export function useBotDocuments(bot: string) {
   const pending = result?.kind === "pending" ? result.write : undefined;
   const waiting = kinds.filter(key => files[key]?.result?.kind === "pending").map(key => documentNames[key]);
   const dirty = kinds.filter(key => files[key]?.draft && files[key]?.result?.kind !== "pending").map(key => documentNames[key]);
+  if (memory?.result?.kind === "pending") waiting.push("记忆条目");
+  else if (memory?.draft && changedMemory(memory.draft)) dirty.push("记忆条目");
   const warnOnClose = !!(dirty.length || waiting.length || busy);
   const conflict = !!disk && (disk.conflict || result?.kind === "stale" || !!draft && draft.base.revision !== disk.revision);
 
@@ -47,6 +62,21 @@ export function useBotDocuments(bot: string) {
       const controller = new AbortController();
       reading.current = controller;
       try {
+        if (managing) {
+          const latest = await readMemory(bot, controller.signal);
+          if (controller.signal.aborted) return;
+          setMemory(current => {
+            if (!current) return current;
+            const previous = current.disk;
+            const same = previous?.revision === latest.revision && previous.conflict === latest.conflict &&
+              previous.can_undo === latest.can_undo && previous.items.length === latest.items.length &&
+              previous.items.every((item, index) => item.issue === latest.items[index].issue);
+            if (same && !current.readError) return current;
+            return { ...current, disk: latest, readError: undefined,
+              result: !same && current.result?.kind === "saved" ? undefined : current.result };
+          });
+          return;
+        }
         const latest = await readDocument(bot, kind, controller.signal);
         if (controller.signal.aborted) return;
         update(current => {
@@ -57,7 +87,9 @@ export function useBotDocuments(bot: string) {
             result: !same && current.result?.kind === "saved" ? undefined : current.result };
         });
       } catch (error) {
-        if (!controller.signal.aborted) update(current => ({ ...current, readError: errorText(error) }));
+        if (controller.signal.aborted) return;
+        if (managing) setMemory(current => current && { ...current, readError: "记忆读取失败，" + errorText(error) });
+        else update(current => ({ ...current, readError: errorText(error) }));
       } finally {
         if (reading.current === controller) reading.current = null;
       }
@@ -73,7 +105,7 @@ export function useBotDocuments(bot: string) {
       reading.current?.abort();
       reading.current = null;
     };
-  }, [bot, kind, refresh]);
+  }, [bot, kind, refresh, managing]);
 
   useEffect(() => {
     if (!warnOnClose) return;
@@ -90,7 +122,20 @@ export function useBotDocuments(bot: string) {
       result: result?.kind === "stale" ? result : undefined }));
   }
 
-  async function save(action: "edit" | "disk" | "retry" | BotDocument) {
+  async function writing(send: () => Promise<void>) {
+    saving.current = true;
+    reading.current?.abort();
+    reading.current = null;
+    setBusy(true);
+    try {
+      await send();
+    } finally {
+      saving.current = false;
+      setBusy(false);
+    }
+  }
+
+  function save(action: "edit" | "disk" | "retry" | BotDocument) {
     if (!disk || saving.current || (action !== "retry" && (pending || file.readError))) return;
     const restore = typeof action === "object" ? action : action === "disk" && disk.missing ? disk : undefined;
     if (action === "disk" && !disk.conflict) {
@@ -105,16 +150,12 @@ export function useBotDocuments(bot: string) {
       expected: restore ?? { path: disk.path, content },
     };
     if (!write) return;
-    saving.current = true;
-    reading.current?.abort();
-    reading.current = null;
-    setBusy(true);
-    try {
+    return writing(async () => {
       const saved = await writeDocument(bot, kind, write);
       const message = "restore_revision" in write.body ? "已恢复历史版本" : "文档已保存";
       update(() => ({ disk: saved, result: { kind: "saved", message } }));
       if (action === "retry") reload();
-    } catch (error) {
+    }).catch(error => {
       const status = error instanceof ApiError ? error.status : 0;
       const message = errorText(error);
       if (status === 409 || status === 412) {
@@ -124,11 +165,41 @@ export function useBotDocuments(bot: string) {
         update(current => ({ ...current, result: status >= 400 && status < 500 ?
           { kind: "error", message } : { kind: "pending", message, write } }));
       }
-    } finally {
-      saving.current = false;
-      setBusy(false);
-    }
+    });
   }
 
-  return { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload };
+  function manage(open: boolean) {
+    if (kind !== "memory" || saving.current || pending || draft || memory?.draft || memory?.result?.kind === "pending") return;
+    update(() => ({}));
+    setMemory(open ? {} : undefined);
+  }
+
+  function editMemory(next?: MemoryDraft) {
+    if (saving.current || memory?.result?.kind === "pending") return;
+    setMemory(current => current && { ...current, draft: next, result: undefined });
+  }
+
+  function saveMemory(action: MemoryAction | "retry") {
+    if (!managing || saving.current) return;
+    const retry = memory.result?.kind === "pending" ? memory.result.write : undefined;
+    if (action !== "retry" && (retry || memory.readError || memory.disk?.conflict || memory.disk?.revision !== action.base_revision)) return;
+    const write = action === "retry" ? retry : { key: crypto.randomUUID(), body: action };
+    if (!write) return;
+    return writing(async () => {
+      const saved = await writeMemory(bot, write);
+      const messages = { save: "记忆已保存", resolve: "记忆已核对", remove: "记忆已删除", undo: "已撤销上次操作" };
+      setMemory({ disk: saved, result: { kind: "saved", message: messages[write.body.action] } });
+      if (action === "retry") reload();
+    }).catch(error => {
+      const status = error instanceof ApiError ? error.status : 0;
+      const message = errorText(error);
+      const stale = status === 409 || status === 412;
+      setMemory(current => current && { ...current, readError: stale ? "正在核对最新磁盘版本…" : current.readError,
+        result: status >= 400 && status < 500 ? { kind: "error", message } : { kind: "pending", message, write } });
+      if (stale) reload();
+    });
+  }
+
+  return { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload,
+    memory: managing ? memory : undefined, manage, editMemory, saveMemory };
 }

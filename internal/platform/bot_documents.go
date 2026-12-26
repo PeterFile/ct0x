@@ -98,11 +98,12 @@ func (s *Service) ensureBotDocuments(ctx context.Context, bots []domain.Bot, inc
 	if len(bots) == 0 {
 		return
 	}
-	roots, err := s.documentProjectRoots(ctx)
+	roots, err := s.openDocumentRoots(ctx)
 	if err != nil {
 		slog.Warn("未能核对私密文档位置，打开时将重试")
 		return
 	}
+	defer roots.data.Close()
 	for i, bot := range bots {
 		for _, kind := range []domain.BotDocumentKind{domain.UserDocument, domain.SoulDocument, domain.MemoryDocument} {
 			if ctx.Err() != nil {
@@ -118,8 +119,13 @@ func (s *Service) ensureBotDocuments(ctx context.Context, bots []domain.Bot, inc
 	}
 }
 
-func (s *Service) documentProjectRoots(ctx context.Context) ([]string, error) {
-	return view(ctx, s, func(r domain.Reader) ([]string, error) {
+type documentRoots struct {
+	data     *workspacefs.Root
+	projects []string
+}
+
+func (s *Service) openDocumentRoots(ctx context.Context) (documentRoots, error) {
+	projects, err := view(ctx, s, func(r domain.Reader) ([]string, error) {
 		var roots []string
 		q := domain.PageQuery{Limit: 200}
 		for {
@@ -138,6 +144,14 @@ func (s *Service) documentProjectRoots(ctx context.Context) ([]string, error) {
 			q.Before = page.NextCursor
 		}
 	})
+	if err != nil {
+		return documentRoots{}, err
+	}
+	root, err := workspacefs.Open(s.cfg.DataDir, s.dataIdentity)
+	if err != nil {
+		return documentRoots{}, documentError(err)
+	}
+	return documentRoots{data: root, projects: projects}, nil
 }
 
 type documentEdit func(botDocument, domain.BotDocument) (domain.BotDocument, error)
@@ -146,14 +160,15 @@ func (s *Service) withBotDocument(ctx context.Context, id domain.ID, kind domain
 	if _, err := s.Bot(ctx, id); err != nil {
 		return domain.BotDocument{}, err
 	}
-	roots, err := s.documentProjectRoots(ctx)
+	roots, err := s.openDocumentRoots(ctx)
 	if err != nil {
 		return domain.BotDocument{}, err
 	}
+	defer roots.data.Close()
 	return s.accessDocument(ctx, id, kind, roots, edit)
 }
 
-func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.BotDocumentKind, roots []string, edit documentEdit) (domain.BotDocument, error) {
+func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.BotDocumentKind, roots documentRoots, edit documentEdit) (domain.BotDocument, error) {
 	key := domain.BotDocumentKey{BotID: id, Kind: kind}
 	if kind == domain.UserDocument {
 		key.BotID = ""
@@ -162,32 +177,34 @@ func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.
 		return domain.BotDocument{}, domain.Invalid
 	}
 	dir := filepath.Dir(filepath.Join(s.cfg.DataDir, key.RelativePath()))
-	for _, root := range roots {
+	for _, root := range roots.projects {
 		if documentDirectoriesOverlap(root, dir) {
 			return domain.BotDocument{}, documentOverlap
 		}
 	}
 	release := s.guardFiles("documents:" + dir)
 	defer release()
-	disk, err := workspacefs.OpenBotDocument(s.cfg.DataDir, s.dataIdentity, key)
+	disk, err := roots.data.OpenBotDocument(key)
 	if err != nil {
 		return domain.BotDocument{}, documentError(err)
 	}
 	defer disk.Close()
 	doc := botDocument{service: s, key: key, disk: disk}
 	current, err := doc.reconcile(ctx)
+	var invalidBackup string
+	if cursor, ok := s.documentScans.Load(key); ok {
+		if issue := cursor.(documentScan).invalid; issue != "" {
+			invalidBackup = disk.BackupPath(issue)
+		}
+	}
 	if err == nil && edit != nil {
+		current.InvalidBackup = invalidBackup
 		current, err = edit(doc, current)
 	}
 	if err != nil {
 		return domain.BotDocument{}, err
 	}
-	current.Path = disk.Path
-	if cursor, ok := s.documentScans.Load(key); ok {
-		if issue := cursor.(documentScan).invalid; issue != "" {
-			current.InvalidBackup = disk.BackupPath(issue)
-		}
-	}
+	current.Path, current.InvalidBackup = disk.Path, invalidBackup
 	return current, nil
 }
 
@@ -227,6 +244,7 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 	var current domain.BotDocument
 	var pending *domain.DocumentWrite
 	var backups []domain.DocumentBackup
+	var initializeMemory bool
 	cursor, _ := d.service.documentScans.Load(d.key)
 	scan, _ := cursor.(documentScan)
 	err := d.service.read(ctx, func(r domain.Reader) error {
@@ -234,6 +252,13 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 		current, err = r.BotDocumentVersion(d.key, "")
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
+		}
+		if current.Revision != "" && d.key.Kind == domain.MemoryDocument {
+			indexed, err := r.MemoryIndexed(d.key.BotID)
+			if err != nil {
+				return err
+			}
+			initializeMemory = !indexed
 		}
 		pending, err = r.PendingDocumentWrite(d.key)
 		if err != nil {
@@ -244,6 +269,15 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 	})
 	if err != nil {
 		return current, err
+	}
+	if initializeMemory {
+		if err := d.service.db.Update(ctx, func(tx domain.Transaction) error {
+			original := current
+			original.ParentRevision = ""
+			return indexBotMemory(tx, original, nil)
+		}); err != nil {
+			return current, err
+		}
 	}
 	if pending != nil {
 		current, err = d.finish(ctx, *pending)
@@ -301,7 +335,7 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 					return err
 				}
 			}
-			return tx.InsertDocumentVersion(current)
+			return insertCurrentDocument(tx, current, nil)
 		})
 	}
 	if err == nil {

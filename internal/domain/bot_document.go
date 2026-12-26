@@ -81,6 +81,7 @@ type DocumentFile struct {
 }
 
 type DocumentWrite struct {
+	Memory          *MemoryWrite `json:",omitempty"`
 	Request         IdempotencyRecord
 	BaseRevision    string
 	Original        DocumentFile

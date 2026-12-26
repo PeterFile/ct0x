@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
 )
 
@@ -19,7 +20,7 @@ type botSessionRef struct {
 }
 
 type botConversation interface {
-	skillScope(*domain.Member) (domain.Scope, bool)
+	sessionScope(*domain.Member) (domain.Scope, bool)
 }
 
 type channelConversation struct {
@@ -28,7 +29,7 @@ type channelConversation struct {
 	TaskID   domain.ID
 }
 
-func (c channelConversation) skillScope(member *domain.Member) (domain.Scope, bool) {
+func (c channelConversation) sessionScope(member *domain.Member) (domain.Scope, bool) {
 	return c.Scope, member != nil && member.ID == c.MemberID && (member.TaskID == "" || member.TaskID == c.TaskID)
 }
 
@@ -38,7 +39,7 @@ type subareaConversation struct {
 	SubareaID domain.ID
 }
 
-func (c subareaConversation) skillScope(member *domain.Member) (domain.Scope, bool) {
+func (c subareaConversation) sessionScope(member *domain.Member) (domain.Scope, bool) {
 	return c.Scope, member != nil && member.ID == c.MemberID && member.TaskID == "" && c.SubareaID != ""
 }
 
@@ -47,7 +48,7 @@ type directConversation struct {
 	ConversationID domain.ID
 }
 
-func (c directConversation) skillScope(member *domain.Member) (domain.Scope, bool) {
+func (c directConversation) sessionScope(member *domain.Member) (domain.Scope, bool) {
 	return domain.Scope{}, member == nil && c.OwnerID != "" && c.ConversationID != ""
 }
 
@@ -58,8 +59,8 @@ type branchConversation struct {
 	AnchorID         domain.ID
 }
 
-func (c branchConversation) skillScope(member *domain.Member) (domain.Scope, bool) {
-	scope, ok := c.directConversation.skillScope(member)
+func (c branchConversation) sessionScope(member *domain.Member) (domain.Scope, bool) {
+	scope, ok := c.directConversation.sessionScope(member)
 	return scope, ok && c.ParentID != "" && c.ParentID != c.ConversationID && c.ParentGeneration > 0 && c.AnchorID != ""
 }
 
@@ -79,12 +80,14 @@ type botSessionData struct {
 	singleUse  domain.ID
 	nativeNode domain.ExecutionNodeID
 	skills     func(domain.PageQuery) (domain.Page[domain.SkillSnapshot], error)
+	references func(botSessionRef, domain.Scope) []botSessionReference
 }
 
 type preparedBotSession struct {
 	role        string
 	model       domain.BotModel
 	skillIDs    []domain.ID
+	references  []contextpack.BotReference
 	botRevision string
 	generation  int64
 	progress    sessionProgress
@@ -115,7 +118,7 @@ func prepareBotSession(expected botSessionRef, read func() (botSessionData, erro
 	if ref.Generation <= 0 || ref.Generation != expected.Generation {
 		return result, domain.PreconditionFailed
 	}
-	scope, valid := ref.Conversation.skillScope(data.member)
+	scope, valid := ref.Conversation.sessionScope(data.member)
 	if !valid || data.member == nil && ref.BotID == "" {
 		return result, domain.Forbidden
 	}
@@ -146,15 +149,23 @@ func prepareBotSession(expected botSessionRef, read func() (botSessionData, erro
 		}
 	}
 	if ref.BotID != "" {
+		var refs []botSessionReference
+		if data.references != nil {
+			refs = data.references(ref, scope)
+			for _, item := range refs {
+				result.references = append(result.references, item.BotReference)
+			}
+		}
 		serialized, err := json.Marshal(struct {
-			Identity botSessionRef
-			Role     string
-			Model    domain.BotModel
-			Skills   []domain.ID
-			Route    domain.ExecutionRoute
-			Provider domain.ProviderSelection
-			Account  string
-		}{ref, result.role, result.model, result.skillIDs, data.route, data.status.Selection(), data.status.Connection.AccountProvider})
+			Identity   botSessionRef
+			Role       string
+			Model      domain.BotModel
+			Skills     []domain.ID
+			Route      domain.ExecutionRoute
+			Provider   domain.ProviderSelection
+			Account    string
+			References []botSessionReference `json:",omitempty"`
+		}{ref, result.role, result.model, result.skillIDs, data.route, data.status.Selection(), data.status.Connection.AccountProvider, refs})
 		if err != nil {
 			return preparedBotSession{}, err
 		}

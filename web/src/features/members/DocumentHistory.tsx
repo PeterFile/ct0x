@@ -5,11 +5,11 @@ import { useQuery } from "../../api/queries";
 import type { Page } from "../../api/types";
 import { timestamp } from "../../ui/format";
 
-const sources = { initial: "初始文档", disk: "磁盘编辑", editor: "界面编辑", restore: "历史恢复", conflict: "冲突副本" };
+export const documentSources = { initial: "初始文档", disk: "磁盘编辑", editor: "界面编辑", restore: "历史恢复", conflict: "冲突副本" };
 
 export function DocumentVersion({ file }: { file: BotDocument }) {
   return <span className="document-version">
-    <span>{sources[file.origin]}</span>
+    <span>{documentSources[file.origin]}</span>
     <span>版本 <code>{file.revision}</code></span>
     {timestamp(file.updated_at)}
     {file.restore_revision && <span>恢复自 <code>{file.restore_revision}</code></span>}

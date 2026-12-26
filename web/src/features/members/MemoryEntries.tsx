@@ -1,0 +1,260 @@
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { memoryContent, type MemoryAction, type MemoryItem } from "../../api/botMemory";
+import { formatDateTime, timestamp } from "../../ui/format";
+import { documentSources } from "./DocumentHistory";
+import { ScopeFields, useMemoryScopes, type Scopes } from "./MemoryScopes";
+import { changedMemory, type MemoryDraft, type MemoryState } from "./useBotDocuments";
+import "./memory-entries.css";
+
+function localTime(iso?: string) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function expiry(iso?: string) {
+  return iso ? formatDateTime(iso) + " 到期" : "长期有效";
+}
+
+function MemoryInfo({ item, scopes }: { item: MemoryItem; scopes: Scopes }) {
+  return <>
+    <div className="document-version">
+      {item.issue && <strong className="document-conflict">{item.issue === "expired" ? "已过期" : "待核对"}</strong>}
+      <strong>{scopes.label(item)}</strong>
+      <span>{expiry(item.expires_at)}</span>
+    </div>
+    <p className="memory-text">{item.content}</p>
+    <div className="document-version">
+      <span>{documentSources[item.origin]}</span>
+      <span>来源版本 <code>{item.source_revision}</code></span>
+      {timestamp(item.updated_at)}
+    </div>
+  </>;
+}
+
+function actionFor(draft: MemoryDraft): MemoryAction {
+  const { original, content, revision, project_id, channel_id, expires_at } = draft;
+  const fields = { base_revision: revision, content: memoryContent(content), project_id, channel_id, expires_at };
+  return original?.issue === "conflict" ? { ...fields, action: "resolve", id: original.id } :
+    { ...fields, action: "save", id: original?.id };
+}
+
+type Confirmation = { action: "discard" } | MemoryAction;
+
+function Impact({ choice, original, scopes }: { choice: Confirmation; original?: MemoryItem; scopes: Scopes }) {
+  if (choice.action === "discard") return <>将放弃这条记忆尚未保存的修改。</>;
+  if (choice.action === "undo") return <>将撤销版本 <code>{choice.base_revision}</code> 的上次记忆操作，
+    恢复当时的原文、适用范围、期限和来源。之前移除的记忆可能重新生效。</>;
+  if (choice.action === "remove") return <>将从 MEMORY.md 删除这条记忆，{original && scopes.label(original)}将不再引用它。
+    <span className="memory-text">{original?.content}</span></>;
+  return <>将替换原记忆。原范围为 {original && scopes.label(original)}，{expiry(original?.expires_at)}。
+    保存后适用于 {scopes.label(choice)}，{expiry(choice.expires_at)}。
+    {!choice.project_id && "此 Bot 在其他项目和私聊中也能参考。"}
+    <span className="memory-text">{choice.content}</span></>;
+}
+
+const actions = { save: "确认保存", resolve: "确认保存", remove: "确认删除", undo: "确认撤销", discard: "放弃草稿" };
+
+type Props = {
+  state: MemoryState;
+  edit: (draft?: MemoryDraft) => void;
+  save: (action: MemoryAction | "retry") => void;
+  busy: boolean;
+  reload: () => void;
+  editor: RefObject<HTMLTextAreaElement | null>;
+};
+
+export function MemoryEntries({ state, edit, save, busy, reload, editor }: Props) {
+  const { disk, draft, result, readError } = state;
+  const scopes = useMemoryScopes(disk?.items, draft);
+  const [choice, setChoice] = useState<Confirmation>();
+  const [selected, setSelected] = useState<string>();
+  const cancel = useRef<HTMLButtonElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const conflictNotice = useRef<HTMLParagraphElement>(null);
+  const conflictReason = useId();
+  const expiryInput = useRef<HTMLInputElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const pending = result?.kind === "pending";
+  const stale = !!draft && draft.revision !== disk?.revision;
+  const locked = !!readError || !!disk?.conflict || pending;
+  const invalidScope = !scopes.loading && !scopes.error && !!draft && (
+    !!draft.project_id && !scopes.projects.has(draft.project_id) || !!draft.channel_id && !scopes.channels?.has(draft.channel_id));
+  const original = choice && "id" in choice ? disk?.items.find(item => item.id === choice.id) : undefined;
+  const target = stale ? disk?.items.find(item => item.id === draft.original?.id) : undefined;
+  const changed = choice && choice.action !== "discard" && choice.base_revision !== disk?.revision;
+  const unavailable = scopes.loading || !!scopes.error || invalidScope;
+  const tooLarge = draft && new TextEncoder().encode(draft.content).length > 65536;
+  const invalid = !draft?.content.trim() || draft.invalidDate || tooLarge;
+
+  useLayoutEffect(() => {
+    if (busy) return;
+    if (choice) cancel.current?.focus();
+    else if (returning.current) {
+      returning.current = false;
+      (retry.current ?? editor.current ?? (trigger.current?.isConnected ? trigger.current : add.current))?.focus();
+    }
+  }, [choice, busy, draft, editor, result]);
+
+  function start(item?: MemoryItem) {
+    if (!disk || locked) return;
+    const { content = "", project_id, channel_id, expires_at } = item ?? {};
+    setSelected(item?.id);
+    trigger.current = null;
+    returning.current = true;
+    edit({ original: item, revision: disk.revision, content, project_id, channel_id, expires_at });
+  }
+
+  function dismiss() {
+    returning.current = true;
+    setChoice(undefined);
+  }
+
+  function stop() {
+    if (draft && changedMemory(draft)) setChoice({ action: "discard" });
+    else {
+      returning.current = true;
+      edit();
+    }
+  }
+
+  function confirm() {
+    if (!choice || changed) return;
+    dismiss();
+    if (choice.action === "discard") edit();
+    else save(choice);
+  }
+
+  function submit(action: MemoryAction | "retry") {
+    returning.current = true;
+    save(action);
+  }
+
+  function changeExpiry(value: string, valid: boolean) {
+    if (!draft) return;
+    const date = value ? new Date(value) : undefined;
+    const iso = date && Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+    edit({ ...draft, expires_at: iso, invalidDate: !valid || localTime(iso) !== value });
+  }
+
+  return <section aria-label="记忆条目" className="memory-entries ws-stack" onKeyDown={event => {
+    if (event.key === "Escape" && event.target instanceof HTMLSelectElement) {
+      event.stopPropagation();
+      return;
+    }
+    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+        (!choice && (!draft || pending))) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (choice) dismiss();
+    else stop();
+  }}>
+    {readError && <div role="alert">{readError}
+      <button type="button" className="button-link" onClick={reload}>重新读取记忆</button>
+    </div>}
+    {!disk && !readError && <p role="status">正在读取记忆…</p>}
+    {disk && <>
+      {disk.conflict && <p role="alert" className="document-conflict">
+        MEMORY.md 有冲突，已暂停使用。{draft && !pending && "请先复制草稿并取消编辑。"}
+        请返回「编辑原文」核对磁盘内容和成对的条目标记。
+      </p>}
+      {scopes.loading && <p role="status">正在读取项目和频道…</p>}
+      {scopes.error && <div role="alert">项目或频道读取失败，{scopes.error}
+        <button type="button" className="button-link" onClick={scopes.retry}>重新读取范围</button>
+      </div>}
+      {choice && <div className="template-exit">
+        <p role="alert">{changed ? "文档已变更，请重新核对。" :
+          <Impact choice={choice} original={original} scopes={scopes} />}</p>
+        <div className="button-row">
+          <button type="button" className="button-secondary" ref={cancel} onClick={dismiss}>{draft ? "继续编辑" : "取消"}</button>
+          {!changed && <button type="button" className={choice.action === "save" || choice.action === "resolve" ? "primary" : "danger"}
+            disabled={choice.action !== "discard" && (locked || !!draft && unavailable)} onClick={confirm}>{actions[choice.action]}</button>}
+        </div>
+      </div>}
+      {!busy && (pending || result?.kind === "error") && <div role="alert">{result.message}
+        {pending && <>原请求仅在本次编辑期间保留。
+          <button type="button" className="button-link" ref={retry} onClick={() => submit("retry")}>重试原请求</button></>}
+      </div>}
+      {busy ? <p role="status">正在保存…</p> : result?.kind === "saved" && <p role="status">{result.message}</p>}
+      <fieldset className="ws-stack" disabled={!!choice || pending}>
+        {draft ? <div className="ws-form">
+          {stale && !pending && <div className="ws-stack">
+            <p role="alert" className="document-conflict" tabIndex={-1} ref={conflictNotice}>
+              文档已变更，草稿已保留。请核对最新内容后再保存。
+            </p>
+            {target ? <div className="memory-item"><h4>最新记忆</h4><MemoryInfo item={target} scopes={scopes} /></div> :
+              draft.original && <p>找不到原条目。请先复制草稿，再取消编辑并核对列表。</p>}
+            {(!draft.original || target) && <div className="button-row">
+              <button type="button" disabled={locked} onClick={() => {
+                returning.current = true;
+                edit({ ...draft, revision: disk.revision, original: target });
+              }}>
+                保留草稿并按最新版本编辑</button>
+            </div>}
+          </div>}
+          {draft.original && <div className="memory-item">
+            <h4>{draft.original.issue === "conflict" ? "待核对的记忆暂不生效，请确认内容、范围和期限。" : "原记忆"}</h4>
+            <MemoryInfo item={draft.original} scopes={scopes} />
+          </div>}
+          <label className="ws-field">记忆内容
+            <textarea rows={5} ref={editor} spellCheck={false} autoComplete="off" value={draft.content}
+              onChange={event => edit({ ...draft, content: event.currentTarget.value })} />
+          </label>
+          <ScopeFields draft={draft} edit={edit} scopes={scopes} />
+          {invalidScope && <p role="alert">原项目或频道不可用，请重新选择范围。</p>}
+          <div className="memory-expiry">
+            <label className="ws-field">到期时间
+              <input type="datetime-local" ref={expiryInput} value={localTime(draft.expires_at)} aria-invalid={draft.invalidDate || undefined}
+                onChange={event => changeExpiry(event.currentTarget.value, event.currentTarget.validity.valid)} />
+            </label>
+            {(draft.expires_at || draft.invalidDate) && <button type="button" className="button-link"
+              onClick={() => { changeExpiry("", true); expiryInput.current?.focus(); }}>清除期限</button>}
+          </div>
+          <p className="document-purpose">使用本地时间，留空长期有效。
+            {draft.expires_at && Date.parse(draft.expires_at) <= Date.now() && "保存后这条记忆将标为已过期。"}
+            {draft.channel_id ? "仅在此频道和子区中参考。" : draft.project_id ? "仅在此项目的频道和子区中参考。" :
+              "此 Bot 在所有项目和私聊中都能参考。"}</p>
+          {draft.invalidDate && <p role="alert">请填写有效的本地日期和时间。</p>}
+          {tooLarge && <p role="alert">文档不能超过 64 KiB，请缩短内容。</p>}
+          {stale && !pending && <div className="document-conflict">
+            <span id={conflictReason}>文档已变更，请先核对。</span>
+            <button type="button" className="button-link" onClick={() => {
+              conflictNotice.current?.focus();
+              conflictNotice.current?.scrollIntoView?.({ block: "center" });
+            }}>查看最新内容</button>
+          </div>}
+          <div className="button-row">
+            <button type="button" className="button-secondary" onClick={stop}>取消编辑</button>
+            <button type="button" className="primary" disabled={locked || stale || invalid || unavailable}
+              aria-describedby={stale && !pending ? conflictReason : undefined}
+              onClick={() => draft.original ? setChoice(actionFor(draft)) : submit(actionFor(draft))}>保存记忆</button>
+          </div>
+        </div> : <>
+          <div className="page-heading">
+            <span className="document-purpose">仅供此 Bot 参考。已过期或待核对的记忆暂不生效。</span>
+            <div className="button-row">
+              {disk.can_undo && <button type="button" className="button-secondary" disabled={locked}
+                onClick={event => { trigger.current = event.currentTarget; setChoice({ action: "undo", base_revision: disk.revision }); }}>
+                撤销上次操作</button>}
+              <button type="button" className="primary" ref={add} disabled={locked} onClick={() => start()}>新增记忆</button>
+            </div>
+          </div>
+          {!disk.items.length && !disk.conflict && <p className="document-purpose">暂无记忆，可新增条目或直接编辑原文。</p>}
+          {disk.items.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (index + 1)} key={item.id}>
+            <MemoryInfo item={item} scopes={scopes} />
+            <div className="button-row">
+              <button type="button" className="button-link" disabled={locked}
+                ref={item.id === selected ? trigger : undefined} onClick={() => start(item)}>
+                {item.issue === "conflict" ? "核对记忆" : "编辑记忆"}</button>
+              <button type="button" className="danger-ghost" disabled={locked}
+                onClick={event => { trigger.current = event.currentTarget;
+                  setChoice({ action: "remove", base_revision: disk.revision, id: item.id }); }}>删除记忆</button>
+            </div>
+          </article>)}
+        </>}
+      </fieldset>
+    </>}
+  </section>;
+}

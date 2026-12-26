@@ -61,7 +61,8 @@ export function query(path: string, values: object) {
 }
 
 function isDocumentWrite(path: string, method?: string) {
-  return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path);
+  return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
+    method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/actions$/.test(path);
 }
 
 const journalKey = "aw:v1:writes";
