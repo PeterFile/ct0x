@@ -92,10 +92,7 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 	parent := filepath.Join(s.cfg.DataDir, "worktrees")
 	sourceBase := tree.BaseCommit
 	if job.continuation != nil {
-		sourceBase, err = workspacefs.ResolveWorktreeBase(ctx, repo.RootPath)
-		if err != nil {
-			return setupRecheck
-		}
+		sourceBase = job.continuation.SourceHead()
 	}
 	check := func(r domain.Reader) error {
 		return verifySetupLaunch(r, job, repo, treeID, tree, root.ResourceKey)

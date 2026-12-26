@@ -21,11 +21,18 @@ import (
 const boundaryRunner = "agent-workspace-provider-boundary"
 
 type linuxBoundaryPolicy struct {
-	GateFD     int      `json:"gate_fd,omitempty"`
-	LockParent string   `json:"lock_parent,omitempty"`
-	ReadOnly   []string `json:"ro,omitempty"`
-	ReadExec   []string `json:"rx,omitempty"`
-	ReadWrite  []string `json:"rw,omitempty"`
+	GateFD     int                   `json:"gate_fd,omitempty"`
+	LockParent string                `json:"lock_parent,omitempty"`
+	ReadOnly   []string              `json:"ro,omitempty"`
+	ReadExec   []string              `json:"rx,omitempty"`
+	ReadWrite  []string              `json:"rw,omitempty"`
+	Markers    []linuxWorktreeMarker `json:"markers,omitempty"`
+}
+
+type linuxWorktreeMarker struct {
+	Path   string
+	Device uint64
+	Inode  uint64
 }
 
 func boundaryLandlockABI() int {
@@ -165,6 +172,7 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 	appendUniquePaths(&policy.ReadExec, spec.installFiles...)
 
 	tempForbidden := append(slices.Clone(writeForbidden), spec.readOnlyRoots...)
+	tempForbidden = append(tempForbidden, spec.worktreeMarkers...)
 	tempGranted := false
 	for _, tmp := range expandBoundaryPaths([]string{"/tmp", "/var/tmp", os.TempDir()}) {
 		if !boundaryContainsAny(tmp, tempForbidden) && !boundaryContainedByAny(tmp, writeForbidden) {
@@ -204,6 +212,14 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		}
 	}
 
+	for _, path := range spec.worktreeMarkers {
+		var stat unix.Stat_t
+		if !slices.Contains(policy.ReadWrite, filepath.Dir(path)) || unix.Lstat(path, &stat) != nil ||
+			stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 {
+			return boundaryResult{}, domain.Invalid
+		}
+		policy.Markers = append(policy.Markers, linuxWorktreeMarker{Path: path, Device: uint64(stat.Dev), Inode: stat.Ino})
+	}
 	if spec.directoryLock != "" {
 		policy.LockParent = filepath.Dir(spec.directoryLock)
 		if boundaryContainedByAny(policy.LockParent, policy.ReadWrite) {
@@ -221,24 +237,30 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 	cmd.Path = "/proc/self/exe"
 	cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
 	result := boundaryResult{Enforcement: domain.BoundaryEnforced}
-	if policy.LockParent != "" {
+	if policy.LockParent != "" || len(policy.Markers) != 0 {
 		launcher, err := os.Executable()
 		if err != nil {
 			return boundaryResult{}, err
 		}
 		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
-			return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读登录视图"}, nil
-		}
-		view := strings.TrimSuffix(spec.directoryLock, ".lock")
-		if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
-			return boundaryResult{}, domain.Invalid
+			return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读文件视图"}, nil
 		}
 		cmd.Path = "/usr/bin/bwrap"
 		args := []string{cmd.Path, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"}
 		for _, path := range policy.ReadWrite {
 			args = append(args, "--bind", path, path)
 		}
-		args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view, "--chdir", cmd.Dir, "--", launcher)
+		if policy.LockParent != "" {
+			view := strings.TrimSuffix(spec.directoryLock, ".lock")
+			if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
+				return boundaryResult{}, domain.Invalid
+			}
+			args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view)
+		}
+		for _, marker := range policy.Markers {
+			args = append(args, "--ro-bind", marker.Path, marker.Path)
+		}
+		args = append(args, "--chdir", cmd.Dir, "--", launcher)
 		cmd.Args = append(args, cmd.Args[1:]...)
 		result.gate = boundaryWorkerGate(len(args)+1, policy)
 	}
@@ -246,6 +268,18 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 }
 
 func applyLinuxBoundary(policy linuxBoundaryPolicy) error {
+	if len(policy.Markers) > 0 && policy.GateFD < 3 {
+		return domain.Invalid
+	}
+	for _, marker := range policy.Markers {
+		var stat unix.Stat_t
+		var mount unix.Statfs_t
+		if unix.Lstat(marker.Path, &stat) != nil || stat.Mode&unix.S_IFMT != unix.S_IFREG || stat.Nlink != 1 ||
+			uint64(stat.Dev) != marker.Device || stat.Ino != marker.Inode ||
+			unix.Statfs(marker.Path, &mount) != nil || mount.Flags&unix.ST_RDONLY == 0 {
+			return domain.Invalid
+		}
+	}
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	if errno != 0 {
 		return errno

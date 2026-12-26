@@ -41,6 +41,9 @@ func (job run) sourceChanges(ctx context.Context) map[string]bool {
 	var base string
 	if tree := job.attempt.Worktree; tree != nil {
 		base = tree.BaseCommit
+		if job.continuation != nil {
+			base = job.continuation.SourceHead()
+		}
 	} else if marker, err := os.Lstat(filepath.Join(root.LocalPath, ".git")); err != nil || !(marker.IsDir() || marker.Mode().IsRegular()) {
 		return nil
 	}

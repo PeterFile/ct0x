@@ -1,6 +1,9 @@
 package domain
 
-import "context"
+import (
+	"context"
+	"regexp"
+)
 
 type LivePhase string
 
@@ -113,4 +116,22 @@ type LiveActivityFrame struct {
 type LiveActivityBus interface {
 	SubscribeLiveActivity(context.Context, Scope) (<-chan struct{}, error)
 	LiveActivityFrames(Scope, map[ID]uint64) []LiveActivityFrame
+}
+
+var (
+	secretBearerPattern   = regexp.MustCompile(`(?i)\bBearer\s+(?:'[^']*'|"[^"]*"|[^\s'",;]+)`)
+	secretOpenAIPattern   = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{12,}`)
+	secretGitHubPattern   = regexp.MustCompile(`\bgh[pous]_[A-Za-z0-9_]{12,}`)
+	secretKeyValuePattern = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*)(?:(?i:bearer)\s+)?(?:'[^']*'|"[^"]*"|[^\s'",;]+)`)
+)
+
+func RedactInlineSecrets(text string) string {
+	if text == "" {
+		return text
+	}
+	text = secretBearerPattern.ReplaceAllString(text, "Bearer [已脱敏]")
+	text = secretOpenAIPattern.ReplaceAllString(text, "[已脱敏]")
+	text = secretGitHubPattern.ReplaceAllString(text, "[已脱敏]")
+	text = secretKeyValuePattern.ReplaceAllString(text, "${1}${2}[已脱敏]")
+	return text
 }

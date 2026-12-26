@@ -198,6 +198,7 @@ type Props = {
   path: string;
   subareaId?: string;
   onLocate?: (message: Message) => void;
+  onDeadLetters?: (trigger: HTMLButtonElement, messageId: string) => void;
   tasksById?: ReadonlyMap<string, Task>;
   renderSubarea?: (id: string) => ReactNode;
   members: Member[];
@@ -237,7 +238,7 @@ type Props = {
 };
 
 export function Chat({
-  channelName, administratorId, path, subareaId, onLocate, renderSubarea, members, messageRevision,
+  channelName, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision,
   experienceShares, onOpenExperience,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly = false,
@@ -1339,7 +1340,7 @@ export function Chat({
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
                   {(message.route?.status !== "clarification" || !decisionsByMessage || decision) &&
                     <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
-                      message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly}
+                      message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly} onDeadLetters={onDeadLetters}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {canDecision && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}
                     aria-description={action && "到侧栏查看待决事项"}>
@@ -1676,7 +1677,7 @@ function MessageActions({ feedback, onCopy, onReply, onMenu, expanded }: {
   </>;
 }
 
-function MessageRouting({ message, recovery, hasDecision, action, members, memberNames, path, readOnly, onRerouted }: {
+function MessageRouting({ message, recovery, hasDecision, action, members, memberNames, path, readOnly, onRerouted, onDeadLetters }: {
   hasDecision: boolean;
   action?: string;
   recovery?: ReactNode;
@@ -1686,18 +1687,22 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   path: string;
   readOnly: boolean;
   onRerouted: (result: MessageResult) => void;
+  onDeadLetters?: Props["onDeadLetters"];
 }) {
   const route = message.route;
   if (!route) return null;
 
   const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
-  const canReroute = !readOnly && route.status === "unavailable" &&
-    !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state));
+  const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const outcomes = route.delivery_outcomes;
+  const consumed = route.work_input_state === "processed" || route.work_input_state === "received";
+  const failed = route.status === "unavailable" || route.steer_state === "unknown" || (!consumed && route.queue_state === "suppressed") ||
+    outcomes?.some(item => !["delivered", "queued", "steered", "collecting", "awaiting_decision"].includes(item.status) &&
+      !(item.status === "suppressed" && consumed));
   const showOutcomes = outcomes && (outcomes.length > 1 || (outcomes.length > 0 && !!message.recipient_member_ids?.length) || outcomes.some(item =>
     item.reason || !["delivered", "queued", "steered"].includes(item.status)));
-  if (!text && !showOutcomes && !recovery && !canReroute) return null;
+  if (!text && !showOutcomes && !recovery && !canReroute && !failed) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
     {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
@@ -1706,13 +1711,17 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
       {explanation && <details key={explanation}><summary>安排详情</summary><p>{explanation}</p></details>}
     </div>}
     {recovery}
-    {canReroute && <RerouteMessage key={endpoint} endpoint={endpoint} memberNames={memberNames} onRerouted={onRerouted}
+    {canReroute && <RerouteMessage key={route.failure_id ?? endpoint} endpoint={endpoint} failureId={route.failure_id}
+      memberNames={memberNames} onRerouted={onRerouted}
       members={members.filter(member => !member.task_id || member.task_id === message.task_id)} />}
+    {failed && onDeadLetters && <button type="button" className="message-decision" aria-haspopup="dialog"
+      onClick={event => onDeadLetters(event.currentTarget, message.id)}>查看死信</button>}
   </>;
 }
 
-function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
+function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted }: {
   endpoint: string;
+  failureId?: string;
   members: Member[];
   memberNames: RecipientNames;
   onRerouted: (result: MessageResult) => void;
@@ -1730,7 +1739,8 @@ function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
   const retryBody = pending?.body as RerouteMessageInput | undefined;
   const original = retryBody?.recipient_member_ids;
   const valid = !pending || !!retryBody && typeof retryBody === "object" && !Array.isArray(retryBody) &&
-    Object.keys(retryBody).every(key => key === "recipient_member_ids") &&
+    Object.keys(retryBody).every(key => key === "recipient_member_ids" || key === "failure_id") &&
+    (retryBody.failure_id === undefined || typeof retryBody.failure_id === "string" && !!retryBody.failure_id) &&
     (original === undefined || Array.isArray(original) && original.every(id => typeof id === "string" && !!id));
   const missing = !!recipient && !members.some(member => member.id === recipient);
   const name = (id: string) => memberNames.get(id)?.recipient ?? "成员 " + id;
@@ -1747,7 +1757,7 @@ function RerouteMessage({ endpoint, members, memberNames, onRerouted }: {
       setFailure("原安排记录已变化，请先到「写入待确认」核对。");
       return;
     }
-    const body = retryBody ?? (recipient ? { recipient_member_ids: [recipient] } : {});
+    const body = retryBody ?? { failure_id: failureId, recipient_member_ids: recipient ? [recipient] : undefined };
     setBusy(true);
     setFailure("");
     try {

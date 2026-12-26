@@ -1,5 +1,5 @@
 import { StatusMark } from "./StatusMark";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
@@ -7,14 +7,18 @@ import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
+import { deferredDialog } from "../../ui/deferredView";
 import { RecordView } from "../../ui/RecordDisplay";
 import { DecisionCard } from "../inbox/Inbox";
+import { ProfileSummary } from "../members/ProfileSummary";
+import { pendingWrites, subscribeJournal } from "../../api/client";
+import { validModel } from "../../api/executorSwitch";
 import type {
-  ChannelTodo, Decision, Member, Scope,
+  Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
   Task, TaskDetails, WorkDelegation,
 } from "../../api/types";
 import {
-  channelPath, id, usePage, useRead, type PanelContext, type Write,
+  channelPath, failure, id, usePage, useRead, type PanelContext, type Write,
 } from "./shared";
 import { useCatalog } from "../../api/queries";
 import "../chat/channel-todos.css";
@@ -23,6 +27,8 @@ import { hasTaskContent, useTaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
 import { TaskDependencies } from "./TaskDependencies";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
+
+const TaskWorktrees = deferredDialog("任务工作树", () => import("./TaskWorktrees"));
 
 export const runStates = {
   starting: "正在启动",
@@ -39,7 +45,7 @@ export const runStates = {
 } as const;
 
 type ViewProps = { context: PanelContext; write: Write };
-type TaskProps = ViewProps & { path: string; task: TaskDetails };
+type TaskProps = ViewProps & { path: string; task: TaskDetails; refreshing: boolean; reload: () => void };
 type TaskMenu = { task: Task; x: number; y: number; trigger: HTMLButtonElement | null };
 
 function quoteLabel(context: PanelContext) {
@@ -296,7 +302,7 @@ export function Tasks({ context, write }: ViewProps) {
       <button type="button" className="button-link" disabled={detail.loading} onClick={detail.retry}>重新读取任务详情</button>
     </div> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
-        refreshing={detail.loading || !!detail.error} />}
+        refreshing={detail.loading || !!detail.error} reload={detail.retry} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
@@ -390,18 +396,45 @@ function useActivityScroll(timelineCount: number, question: string | undefined, 
   return { body, showLatest, onScroll, behind };
 }
 
-function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps & { refreshing: boolean }) {
+function RetrySwitch({ task, path, write, refreshing, reload }: Omit<TaskProps, "context">) {
+  const description = useId();
+  const endpoint = path + "/attempts";
+  const pending = () => pendingWrites().some(item => item.method === "POST" && item.path === endpoint);
+  const unknown = useSyncExternalStore(subscribeJournal, pending);
+  const retry = task.retry_executor_switch;
+  if (task.status !== "failed" || task.startable !== true || task.pause_state || !task.active_attempt_id ||
+      retry?.status !== "ready" || !retry.id || !retry.turn_id || !validModel(retry.target)) return null;
+  const body: AttemptInput = { switch_id: retry.id, active_attempt_id: task.active_attempt_id };
+  return <section className="ui-callout" data-tone="warning" aria-label="切换未启动">
+    <div id={description}>
+      <strong>切换未启动</strong>
+      <p>目标 Agent 未接收本轮工作。解决启动问题后，可按原选择重试。</p>
+      <ProfileSummary profile={retry.target} providers={[]} />
+    </div>
+    {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原重试请求。</p>}
+    <div className="button-row">
+      <button type="button" className="button-secondary" aria-describedby={description}
+        disabled={refreshing || write.busy || unknown} onClick={() => {
+          if (pending()) return;
+          void write.send<Attempt>(endpoint, "POST", body, "已请求重试切换，请查看任务活动。",
+            error => { if (failure(error).status === 409) reload(); });
+        }}>重试切换</button>
+    </div>
+  </section>;
+}
+
+function TaskDetailsView({ task, path, context, write, refreshing, reload }: TaskProps) {
   useLayoutEffect(() => {
     context.onTaskVisible?.(task.id);
     return () => context.onTaskVisible?.();
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
-  const [stopOpen, setStopOpen] = useState(false);
+  const [dialog, setDialog] = useState<"stop" | "worktrees">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!canStop) setStopOpen(false);
-  }, [canStop]);
+    if (!canStop && dialog === "stop") setDialog(undefined);
+  }, [canStop, dialog]);
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
@@ -423,7 +456,8 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
   const timelineCount = useMemo(() => buildTimelineEntries(activity.rows).length, [activity.rows]);
   const question = [...decisions.values()].find(item => item.status === "open");
   const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
-  const moreActions: TaskMoreActions | undefined = (context.onDiscussTask || canStop) ? {
+  const moreActions: TaskMoreActions = {
+    worktrees: { onSelect: () => setDialog("worktrees") },
     ...(context.onDiscussTask ? {
       quote: {
         label: quoteLabel(context),
@@ -432,10 +466,10 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
     } : {}),
     ...(canStop ? {
       stop: {
-        onSelect: () => setStopOpen(true),
+        onSelect: () => setDialog("stop"),
       },
     } : {}),
-  } : undefined;
+  };
   return <>
     <TaskOverview task={task} activity={activity} context={context} moreActions={moreActions} moreTriggerRef={moreTriggerRef}
       dependencies={<TaskDependencies task={task} context={context} write={write} />}
@@ -454,8 +488,12 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
       </div>}
       {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />
+      {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
+        refreshing={refreshing} reload={reload} />}
     </div>
-    <StopTaskDialog open={stopOpen && canStop} task={task} path={path} write={write} refreshing={refreshing}
-      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setStopOpen(false)} />
+    {dialog === "worktrees" && <TaskWorktrees task={task} path={path} context={context} write={write} refreshing={refreshing}
+      trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
+    <StopTaskDialog open={dialog === "stop" && canStop} task={task} path={path} write={write} refreshing={refreshing}
+      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setDialog(undefined)} />
   </>;
 }

@@ -140,7 +140,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				mux.ServeHTTP(w, r)
 				return
 			}
-			if pattern == worktreePatchPath || pattern == worktreeThreeWayPath || pattern == worktreeThreeWayDiffPath || pattern == worktreeDiscardPath {
+			if pattern == worktreePatchPath || pattern == worktreeThreeWayPath || pattern == worktreeThreeWayDiffPath || pattern == worktreeDiscardPath || pattern == worktreePublicationPath {
 				timeout = worktreePatchTimeout
 			}
 		}
@@ -153,7 +153,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				timeout = worktreePatchTimeout
 			case messagesPath:
 				timeout = messageRequestTimeout
-			case worktreeDiscardPath:
+			case worktreeDiscardPath, worktreePublicationPath:
 				timeout = worktreePatchTimeout
 			}
 		}

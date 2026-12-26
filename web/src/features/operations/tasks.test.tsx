@@ -6,7 +6,7 @@ import { AppShell } from "../../shell/AppShell";
 import { MemberWork } from "../members/MemberWork";
 import type { ApiRequest } from "./shared";
 
-it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更多菜单中只保留引用入口，隐藏停止任务，返回列表时恢复焦点", async (status, label) => {
+it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更多菜单中保留引用和工作树入口，隐藏停止任务，返回列表时恢复焦点", async (status, label) => {
   const scope = { project_id: "project", channel_id: "channel" };
   const path = "/api/v1/projects/project/channels/channel/tasks";
   const task = { ...scope, id: "report", title: "核对样例", status, revision: 2, startable: false,
@@ -32,7 +32,7 @@ it.each([["completed", "已完成"], ["stopped", "已停止"]])("任务%s在更�
   expect(more.textContent).toBe("");
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "工作树"]);
   expect(within(menu).queryByRole("menuitem", { name: "停止任务" })).toBeNull();
   expect(request.mock.calls.some(([endpoint]) => /\/(attempts|verifica|submissions|reviews)/.test(endpoint))).toBe(false);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
@@ -63,7 +63,7 @@ it.each([
   expect(pane.queryByRole("button", { name: "任务管理" })).toBeNull();
   fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树", "停止任务"]);
 });
 
 it("交接只显示当前任务当前修订的问题，过期后不允许作答", async () => {
@@ -170,7 +170,7 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.queryByRole("button", { name: "补齐统计脚本 已完成" })).toBeNull();
 });
 
-it("任务详情直接展示目标，纯图标更多菜单仅包含引用与停止，无可用操作时隐藏按钮", async () => {
+it("任务详情直接展示目标，更多菜单提供工作树，任务完成后保留审阅入口", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   let task = {
     ...scope, id: "t1", title: "修复导出排序", description: "按旧版模板顺序导出所有字段\n目标摘要：修复导出排序", requirement: "按旧版模板顺序",
@@ -201,7 +201,7 @@ it("任务详情直接展示目标，纯图标更多菜单仅包含引用与停�
 
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "停止任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "工作树", "停止任务"]);
   expect(within(menu).getAllByRole("separator")).toHaveLength(1);
   fireEvent.click(within(menu).getByRole("menuitem", { name: "在频道引用任务" }));
   expect(discuss).toHaveBeenCalledExactlyOnceWith({ id: "t1", title: "修复导出排序" });
@@ -210,7 +210,8 @@ it("任务详情直接展示目标，纯图标更多菜单仅包含引用与停�
   rerender(<OperationsPanel section="tasks" scope={scope} focusedTask="t1" revision={1} members={[]}
     request={request as ApiRequest} />);
   expect(await pane.findByText("已完成")).toBeVisible();
-  expect(pane.queryByRole("button", { name: "更多任务操作" })).toBeNull();
+  fireEvent.click(pane.getByRole("button", { name: "更多任务操作" }));
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树"]);
 });
 
 it("任务列表支持右键与键盘上下文菜单，可引用、定位原话、查看详情并在按 Esc 时恢复焦点", async () => {

@@ -33,8 +33,9 @@ type messageRouteEvaluation struct {
 }
 
 type messageRouteFacts struct {
-	Proposal *routeproposal.Proposal    `json:"proposal,omitempty"`
-	Route    domain.MessageRouteReceipt `json:"route"`
+	Recovered bool                       `json:"recovered,omitempty"`
+	Proposal  *routeproposal.Proposal    `json:"proposal,omitempty"`
+	Route     domain.MessageRouteReceipt `json:"route"`
 }
 
 type chatRouteSetup struct {

@@ -261,3 +261,74 @@ probe sleep 0
 		}
 	}
 }
+
+func TestRepositorySetupPublishedContinuation(t *testing.T) {
+	requireRepositorySandbox(t)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	for _, mode := range []string{"same", "changed"} {
+		t.Run(mode, func(t *testing.T) {
+			base, w, a := newSetupTask(t, "cp .env.example .env\n", true)
+			w.fixture, w.task.ID = base, a.TaskID
+			publicationFile(t, filepath.Join(w.root, ".gitignore"), ".env\n")
+			publicationFile(t, filepath.Join(w.root, ".env.example"), "source")
+			w.git(t, "add", ".gitignore", ".env.example")
+			w.git(t, "commit", "-qm", "inputs")
+			source := w.git(t, "rev-parse", "HEAD")
+			w.startAnswerRuns(t)
+			first := w.next(t)
+			<-w.p.runs
+			w.owner.ID = first.identity.MemberID
+			check := func(root, name, want string) {
+				t.Helper()
+				if got, err := os.ReadFile(filepath.Join(root, name)); err != nil || string(got) != want {
+					t.Fatalf("工作树文件 %s 不符合预期 %v", name, err)
+				}
+			}
+			check(first.request.CWD, ".env", "source")
+			publicationFile(t, filepath.Join(first.request.CWD, ".env.example"), "published")
+			if mode == "changed" {
+				publicationFile(t, filepath.Join(first.request.CWD, domain.DefaultRepositorySetupPath), "printf changed > unexpected\n")
+			}
+			f, _ := pushTaskRun(t, &w, first, false)
+			p := openTaskReview(t, &w, f)
+			if p.Head == source || p.Parent != source || p.PublishedHead != p.Head {
+				t.Fatal("测试没有建立独立的发布基线")
+			}
+			if mode == "changed" {
+				if _, err := w.s.AddWorkInput(w.ctx, w.scope, a.TaskID, domain.WorkInput{Content: "根据评审继续"}, key("review")); err != nil {
+					t.Fatal(err)
+				}
+				id := setupResumeAttempt(t, base, a)
+				turn := failedSetupTurn(t, base, id)
+				if turn.AcceptedAt != nil || !strings.Contains(turn.Reason, "重新预览") {
+					t.Fatalf("已发布脚本变化后未停止续做 %s", turn.Reason)
+				}
+				dir := filepath.Join(w.serviceConfig.DataDir, "worktrees", string(id))
+				if f.runGit(t, dir, "rev-parse", "HEAD") != p.Head {
+					t.Fatal("未核对已发布提交中的脚本")
+				}
+				for _, name := range []string{".env", "unexpected"} {
+					if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+						t.Fatalf("未通过核对就执行了脚本 %s", name)
+					}
+				}
+			} else {
+				next := continueReview(t, &w, p, "根据评审继续")
+				if next.request.CWD == first.request.CWD || f.runGit(t, next.request.CWD, "rev-parse", "HEAD") != p.Head {
+					t.Fatal("续做没有使用已发布提交的新工作树")
+				}
+				check(next.request.CWD, ".env", "published")
+				check(next.request.CWD, "work.txt", "reviewed")
+				checkSetupAudit(t, base, next.identity.AttemptID, "setup_succeeded")
+				w.complete(t, next)
+			}
+			check(first.request.CWD, ".env", "source")
+			check(w.root, ".env.example", "source")
+			if _, err := os.Stat(filepath.Join(w.root, ".env")); !errors.Is(err, os.ErrNotExist) || w.git(t, "rev-parse", "HEAD") != source {
+				t.Fatal("续做改写了源仓")
+			}
+			f.expectWrites(t, "push create")
+		})
+	}
+}

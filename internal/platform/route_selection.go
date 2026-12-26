@@ -211,6 +211,24 @@ func (s *Service) selectRoute(r domain.Reader, node *executionNode, member domai
 }
 
 func (s *Service) compactionRoute(r domain.Reader, node *executionNode, member domain.Member, session domain.Session) (domain.ExecutionRoute, error) {
+	if session.TaskID != "" {
+		task, err := r.Task(session.Scope, session.TaskID)
+		if err != nil {
+			return domain.ExecutionRoute{}, err
+		}
+		if task.Assignment != nil && task.Assignment.MemberID == member.ID {
+			x, err := r.CurrentExecutorSwitch(task.Assignment.ID)
+			if err != nil {
+				return domain.ExecutionRoute{}, err
+			}
+			if x.Status == domain.SwitchApplied && sessionMatchesRoute(session, x.Route()) {
+				if !x.Matches(task) {
+					return domain.ExecutionRoute{}, staleExecutorSwitch
+				}
+				return x.Route(), s.checkExecutorBinding(r, node, member, &x)
+			}
+		}
+	}
 	primary, err := s.executionRoute(r, node, member)
 	if err != nil || sessionMatchesRoute(session, primary) {
 		return primary, err

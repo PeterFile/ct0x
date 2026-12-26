@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -40,6 +41,7 @@ type normalizedBoundary struct {
 	readOnlyRoots    []string
 	writableRoots    []string
 	protectedHomes   []string
+	worktreeMarkers  []string
 	installTrees     []string
 	installFiles     []string
 }
@@ -63,6 +65,22 @@ func validateRunBoundary(b *domain.RunBoundary) error {
 			if !checkPath(p) {
 				return domain.Invalid
 			}
+		}
+	}
+	for i, marker := range b.WorktreeMarkers {
+		root := filepath.Dir(marker)
+		if !checkPath(marker) || marker != filepath.Join(root, ".git") ||
+			i == 0 && root != b.ProjectWorkDir || i > 0 && !slices.Contains(b.WritableRoots, root) ||
+			slices.Contains(b.WorktreeMarkers[:i], marker) {
+			return domain.Invalid
+		}
+		real, err := filepath.EvalSymlinks(marker)
+		if err != nil || real != marker {
+			return domain.Invalid
+		}
+		info, err := os.Lstat(marker)
+		if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+			return domain.Invalid
 		}
 	}
 	return nil
@@ -179,6 +197,7 @@ func normalizeBoundary(cmd *exec.Cmd, boundary *domain.RunBoundary, launch bound
 		readOnlyRoots:    expandBoundaryPaths(boundary.ReadOnlyRoots, launch.ReadOnlyRoots),
 		writableRoots:    expandBoundaryPaths(boundary.WritableRoots, launch.WritableRoots),
 		protectedHomes:   expandBoundaryPaths(boundary.ProtectedHomes, launch.ProtectedHomes, hostProtected),
+		worktreeMarkers:  boundary.WorktreeMarkers,
 		installTrees:     expandBoundaryPaths(installTrees),
 		installFiles:     expandBoundaryPaths(installFiles),
 	}

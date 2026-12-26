@@ -390,6 +390,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 	var cleanup func()
 	var launch *openCodeLaunch
 	var fence *sandboxFence
+	var gate *workerGate
 	var err error
 	if localModel {
 		launch, req, err = prepareOpenCodeLaunch(ctx, d, req)
@@ -397,7 +398,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return receipt, err
 		}
 		defer launch.close()
-		cmd, req.CWD = launch.command, launch.work
+		cmd, req.CWD, gate = launch.command, launch.work, launch.gate
 		if req.Boundary != nil {
 			receipt.BoundaryEnforcement = domain.BoundaryEnforced
 		}
@@ -409,6 +410,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		}
 		defer plan.revoke()
 		cmd, req, cleanup = plan.cmd, plan.request, plan.cleanup
+		gate = plan.boundary.gate
 		receipt.BoundaryEnforcement, receipt.BoundaryReason = plan.boundary.Enforcement, plan.boundary.Reason
 		if !d.direct() {
 			fence, err = attachPolicySandboxFence(cmd)
@@ -436,7 +438,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		}
 	}
 	run := &adapterExecution{claim: sha256.Sum256([]byte(req.ClaimToken)), cancel: make(chan struct{})}
-	w, err := startWire(ctx, cmd, func(e domain.ProviderEvent) error {
+	w, err := startWorkerWire(ctx, cmd, func(e domain.ProviderEvent) error {
 		id := *e.Process
 		if launch != nil && launch.fence != nil {
 			if err := launch.stage(id); err != nil {
@@ -457,7 +459,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return errAdapterCancelRequested
 		}
 		return checkExecutable()
-	})
+	}, gate, scanWireFrames)
 	if err != nil {
 		d.forget(receipt.Process)
 		if errors.Is(err, errAdapterCancelRequested) {

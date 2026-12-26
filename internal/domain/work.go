@@ -189,8 +189,9 @@ type TaskEvent struct {
 }
 
 type TaskDetails struct {
-	Warnings []TaskDependencyWarning `json:"warnings,omitempty"`
-	Activity []TaskEvent             `json:"activity,omitempty"`
+	RetryExecutorSwitch *ExecutorSwitch         `json:"retry_executor_switch,omitempty"`
+	Warnings            []TaskDependencyWarning `json:"warnings,omitempty"`
+	Activity            []TaskEvent             `json:"activity,omitempty"`
 	Task
 	HandoverPending bool               `json:"handover_pending,omitempty"`
 	Startable       bool               `json:"startable"`

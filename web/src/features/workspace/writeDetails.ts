@@ -1,4 +1,5 @@
 import { getAnswerPath, type Write } from "../../api/client";
+import { isPublicationAction, publicationActions } from "../../api/publication";
 import type { AnswerInput, Channel, Decision, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 
@@ -17,12 +18,14 @@ const resources: Record<string, string> = {
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   repositories: "项目仓库",
+  publication: "GitHub 发布",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
-  discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
+  discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息", "dead-letters": "死信",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   dependencies: "任务依赖", restore: "恢复任务",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
+  "executor-switch": "切换 Agent 和模型",
 };
 
 function decode(value?: string) {
@@ -206,6 +209,15 @@ export function writeDetails(write: Write, context: JournalContext) {
       warning = "重试可能取消任务。";
       danger = true;
     }
+  } else if (kind === "dead-letters") {
+    const items = Array.isArray(input.items) ? input.items : [];
+    action = input.action === "archive" ? "归档死信" : items.some(item => item?.recipient_member_ids?.length) ? "改派并重放" : "重放死信";
+    summary = items.map(item => [item?.id, Array.isArray(item?.recipient_member_ids) &&
+      item.recipient_member_ids.map(memberName).join("、")].filter(Boolean).join(" · ")).join("\n");
+    warning = input.action === "archive" ? "归档后仍可查询原文和历史。" : "重试沿用原目标和处理记录。请到死信中心核对投递结果。";
+    if (last !== "actions" || !["replay", "archive"].includes(field("action")) || !items.length || items.some(item => !item?.id)) {
+      blocked = "处理记录不完整，请到死信中心核对。";
+    }
   } else if (last === "messages" || last === "reroute") {
     const ids = Array.isArray(input.recipient_member_ids) ? input.recipient_member_ids.filter(id => typeof id === "string") : [];
     scope = [
@@ -216,6 +228,14 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = [field("queue_turn_id") && "排队轮次　" + field("queue_turn_id"),
       field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+  } else if (kind === "executor-switch") {
+    const force = field("action") === "force";
+    action = force ? "立即切换" : field("action") === "cancel" ? "取消等待" : "等待本轮结束后切换";
+    const model = input.target as Record<string, unknown> | undefined;
+    summary = [model?.provider_id, model?.model, model?.thinking_level].filter(value => typeof value === "string").join(" ");
+    evidence = ["原运行　" + field("turn_id"), field("switch_id") && "切换请求　" + field("switch_id")].filter(Boolean).join("\n");
+    if (force) warning = "重试可能中断本轮工作。确认原进程退出后才能接续。";
+    danger = force;
   } else if (last === "restore" && taskId) {
     action = field("cancelled_at") ? "恢复任务" : "重试任务";
     warning = "重试可能启动新一轮执行，请核对任务的最新状态。";
@@ -233,16 +253,24 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "请求取消本轮执行";
     warning = "仅请求取消本轮执行。最终状态请查执行记录。";
     danger = true;
+  } else if (last === "attempts" && taskId && field("switch_id")) {
+    action = "重试切换";
+    evidence = "切换请求　" + field("switch_id") + "\n原执行　" + field("active_attempt_id");
+    warning = "按原切换目标重试。请先核对任务是否已开始新的执行。";
   } else if (last === "attempts" && taskId) {
     action = "启动新一轮执行";
     warning = "重试原请求可能启动新一轮执行。请先核对任务和已有记录。";
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :
-      input.mode ? "可能继续写入原先确认的当前分支。" : "核对合回回执时可能继续写入原目标分支。";
+      write.worktreeBranch ? `可能继续写入原目标分支 ${write.worktreeBranch}。` : "请在任务工作树中重新读取变更并核对原目标分支。";
     if (!version) blocked = "缺少原工作树版本，请回到任务重新读取变更。";
     evidence = field("message");
     danger = true;
+  } else if (last === "publication") {
+    const operation = field("action");
+    if (isPublicationAction(operation)) action = publicationActions[operation];
+    blocked = "请先在任务工作树中核对 GitHub 状态。此处不重发操作，清除记录不会撤销远端变更。";
   } else if (last === "discard") {
     warning = "将丢弃整个工作树，包括未跟踪和已忽略的内容，无法撤销。仅按已核对的范围重试。";
     summary = field("confirmation");

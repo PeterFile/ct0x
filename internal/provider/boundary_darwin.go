@@ -180,6 +180,7 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 
 	var dataParents, finalDenyWriteDirs []string
 	protDirs, finalDenyWriteFiles := splitExistingFilesAndDirs(spec.protectedHomes)
+	finalDenyWriteFiles = append(finalDenyWriteFiles, spec.worktreeMarkers...)
 	for _, protected := range protDirs {
 		if spec.protectsDataParent(protected) {
 			dataParents = append(dataParents, protected)

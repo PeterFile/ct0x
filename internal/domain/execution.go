@@ -101,7 +101,10 @@ type Worktree struct {
 	State      WorktreeState `json:"state"`
 }
 
-type AttemptInput struct{}
+type AttemptInput struct {
+	SwitchID        ID `json:"switch_id,omitempty"`
+	ActiveAttemptID ID `json:"active_attempt_id,omitempty"`
+}
 
 type WorktreeReview struct {
 	Branch          string             `json:"branch"`
@@ -389,12 +392,13 @@ const (
 )
 
 type RunBoundary struct {
-	DataDir        string   `json:"data_dir,omitempty"`
-	HostRepoRoot   string   `json:"host_repo_root,omitempty"`
-	ProjectWorkDir string   `json:"project_work_dir,omitempty"`
-	ReadOnlyRoots  []string `json:"read_only_roots,omitempty"`
-	WritableRoots  []string `json:"writable_roots,omitempty"`
-	ProtectedHomes []string `json:"protected_homes,omitempty"`
+	DataDir         string   `json:"data_dir,omitempty"`
+	HostRepoRoot    string   `json:"host_repo_root,omitempty"`
+	ProjectWorkDir  string   `json:"project_work_dir,omitempty"`
+	ReadOnlyRoots   []string `json:"read_only_roots,omitempty"`
+	WritableRoots   []string `json:"writable_roots,omitempty"`
+	ProtectedHomes  []string `json:"protected_homes,omitempty"`
+	WorktreeMarkers []string `json:"worktree_markers,omitempty"`
 }
 
 func (b *RunBoundary) Fingerprint() string {
@@ -402,12 +406,13 @@ func (b *RunBoundary) Fingerprint() string {
 		return ""
 	}
 	normalized := RunBoundary{
-		DataDir:        b.DataDir,
-		HostRepoRoot:   b.HostRepoRoot,
-		ProjectWorkDir: b.ProjectWorkDir,
-		ReadOnlyRoots:  slices.Clone(b.ReadOnlyRoots),
-		WritableRoots:  slices.Clone(b.WritableRoots),
-		ProtectedHomes: slices.Clone(b.ProtectedHomes),
+		DataDir:         b.DataDir,
+		HostRepoRoot:    b.HostRepoRoot,
+		ProjectWorkDir:  b.ProjectWorkDir,
+		ReadOnlyRoots:   slices.Clone(b.ReadOnlyRoots),
+		WritableRoots:   slices.Clone(b.WritableRoots),
+		ProtectedHomes:  slices.Clone(b.ProtectedHomes),
+		WorktreeMarkers: slices.Clone(b.WorktreeMarkers),
 	}
 	slices.Sort(normalized.ReadOnlyRoots)
 	normalized.ReadOnlyRoots = slices.Compact(normalized.ReadOnlyRoots)

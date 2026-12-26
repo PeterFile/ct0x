@@ -56,9 +56,11 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 		return err
 	}
 	if wake.Scope != turn.Scope || wake.State != domain.WakeupSettled || wake.TaskID != task.ID || wake.AssignmentID != a.AssignmentID ||
-		wake.MemberID != turn.MemberID || wake.AttemptID != a.ID || wake.DeliveryID != turn.DeliveryID ||
-		(a.ActorID != turn.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
+		wake.MemberID != turn.MemberID || wake.AttemptID != a.ID || wake.DeliveryID != turn.DeliveryID {
 		return domain.PreconditionFailed
+	}
+	if err := verifyAttemptActor(r, a, wake); err != nil {
+		return err
 	}
 	if turn.Receipt.NativeWorker != nil {
 		worker, err := matchedNativeWorker(r, turn, turn.Receipt)

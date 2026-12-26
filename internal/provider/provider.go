@@ -264,9 +264,9 @@ func newManagedProcesses() managedProcesses {
 	return managedProcesses{managedRuns: make(map[domain.ProcessIdentity]*adapterExecution)}
 }
 
-func (p *managedProcesses) startManaged(ctx context.Context, cmd *exec.Cmd, binding *executableBinding, claimToken string, event func(domain.ProviderEvent) error, receipt *domain.ExecutionReceipt) (*wire, *adapterExecution, error) {
+func (p *managedProcesses) startManaged(ctx context.Context, cmd *exec.Cmd, gate *workerGate, binding *executableBinding, claimToken string, event func(domain.ProviderEvent) error, receipt *domain.ExecutionReceipt) (*wire, *adapterExecution, error) {
 	run := &adapterExecution{claim: sha256.Sum256([]byte(claimToken)), cancel: make(chan struct{})}
-	w, err := startWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
+	w, err := startWorkerWire(ctx, cmd, binding.launchGate(func(e domain.ProviderEvent) error {
 		id := *e.Process
 		p.runMu.Lock()
 		if p.closed {
@@ -285,7 +285,7 @@ func (p *managedProcesses) startManaged(ctx context.Context, cmd *exec.Cmd, bind
 			return errAdapterCancelRequested
 		}
 		return nil
-	}))
+	}), gate, scanWireFrames)
 	if err != nil {
 		p.forget(receipt.Process, run)
 	}

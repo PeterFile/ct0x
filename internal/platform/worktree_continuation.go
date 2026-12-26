@@ -25,7 +25,15 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		return nil, worktreeContinuationBlocked
 	}
 	if state.application.State == domain.WorktreeApplicationApplied || state.attempt.Worktree.State == domain.WorktreeReleased {
-		job.previousWorktree = ""
+		next, base, err := s.publicationContinuation(ctx, state, job.previousWorktree, workspacefs.WorktreeDiff{})
+		if err != nil {
+			return nil, err
+		}
+		if next == nil {
+			job.previousWorktree = ""
+		} else {
+			job.continuation, job.wakeup.BaseCommit, job.previousRevision = next, base, state.seal.Revision
+		}
 		return s.createWorktree(ctx, *job, useVolume)
 	}
 	if state.attempt.State == domain.RunNotStarted {
@@ -57,6 +65,12 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 				return textExcerpt(strings.ReplaceAll(worktreeBranch(ref), "/", " › "), 120)
 			}
 			reason = fmt.Sprintf("上一轮 Git 分支为 %s，当前分支为 %s。", branch(state.seal.Branch), branch(preview.Branch))
+		} else if next, base, err := s.publicationContinuation(ctx, state, job.previousWorktree, diff); err != nil {
+			reason = err.Error()
+			return err
+		} else if next != nil {
+			job.continuation, job.wakeup.BaseCommit = next, base
+			return nil
 		} else if !preview.Changed {
 			return nil
 		}
@@ -110,24 +124,40 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	if state.application.State == domain.WorktreeApplicationConfirmed {
 		return state, domain.PreconditionFailed
 	}
+	if a.Worktree.State == domain.WorktreeReleased && state.application.State != domain.WorktreeApplicationApplied &&
+		job.executor != nil && job.executor.WakeupID == job.wakeup.ID {
+		return state, worktreeContinuationBlocked
+	}
 	if a.Worktree.State == domain.WorktreeReleased || state.application.State == domain.WorktreeApplicationApplied {
-		return state, nil
+		records, err := r.ContinuationPublications(t.Scope, a.TaskID)
+		if err != nil || len(records) == 0 {
+			return state, err
+		}
 	}
 	interrupted, err := r.InterruptedByPause(a)
 	if err != nil {
 		return state, err
 	}
+	if x := job.executor; x != nil && x.WakeupID == job.wakeup.ID {
+		if x.AttemptID != a.ID || x.TurnID != t.ID {
+			return state, domain.PreconditionFailed
+		}
+		if err := verifyExecutorSwitch(r, job); err != nil {
+			return state, err
+		}
+		interrupted = true
+	}
 	continuable := a.State == domain.RunSucceeded && a.CancelRequestedAt == nil && t.CancelRequestedAt == nil ||
 		interrupted && t.CancelRequestedAt != nil && (a.State == domain.RunAborted || a.State == domain.RunSucceeded)
 	source := job.worktreeSourceRoot()
-	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive ||
+	if source.ID == "" || source.ResolvedRoot != state.nodeRoot ||
 		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
 		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
 		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision ||
 		t.State != a.State || t.Receipt == nil || t.Receipt.State != a.State {
 		return state, domain.PreconditionFailed
 	}
-	if interrupted && a.State == domain.RunNotStarted {
+	if interrupted && a.State == domain.RunNotStarted && a.Worktree.State == domain.WorktreeActive {
 		if err := verifyPausedSetup(r, job, state); err != nil {
 			return state, err
 		}
@@ -137,14 +167,18 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	if err := verifyWorktreeLaunch(r, job, source); err != nil {
 		return state, err
 	}
-	if err := checkWorktreeIdle(r, state); err != nil {
-		return state, err
+	if a.Worktree.State != domain.WorktreeReleased {
+		if err := checkWorktreeIdle(r, state); err != nil {
+			return state, err
+		}
 	}
 	wake, err := r.Wakeup(t.WakeupID)
 	if err != nil || wake.Scope != t.Scope || wake.State != domain.WakeupSettled || wake.AttemptID != a.ID || wake.TaskID != a.TaskID ||
-		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID ||
-		(a.ActorID != t.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
+		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID {
 		return state, domain.PreconditionFailed
+	}
+	if err := verifyAttemptActor(r, a, wake); err != nil {
+		return state, err
 	}
 	match, err := r.WorktreeContinuationMatches(job.wakeup, a)
 	if err != nil || !match {
@@ -167,6 +201,9 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 	}
 	if !bound(source.ResolvedRoot, source.ResourceKey) {
 		return domain.Forbidden
+	}
+	if a.Worktree.State == domain.WorktreeReleased {
+		return nil
 	}
 	if state.volume != nil {
 		if !matchingDarwinAuthor(t, a, *state.volume, t.Receipt) || !bound(a.Worktree.Path, state.volume.ResourceKey) {
