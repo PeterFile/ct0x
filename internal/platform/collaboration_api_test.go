@@ -18,10 +18,11 @@ import (
 )
 
 type taskRun struct {
-	request  domain.RunRequest
-	identity domain.ExecutionIdentity
-	release  chan struct{}
-	outcome  chan domain.RunState
+	request     domain.RunRequest
+	identity    domain.ExecutionIdentity
+	release     chan struct{}
+	outcome     chan domain.RunState
+	interrupted chan domain.WriteEvidence
 }
 
 type collaborationFixture struct {
@@ -83,7 +84,7 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 			return domain.ExecutionReceipt{}, err
 		}
 		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, NativeSessionID: native, AcceptedAt: &at, FinishedAt: &at}
-		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1)}
+		run := taskRun{request: req, release: make(chan struct{}), outcome: make(chan domain.RunState, 1), interrupted: make(chan domain.WriteEvidence, 1)}
 		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
 		if err != nil {
 			return receipt, err
@@ -92,6 +93,8 @@ func collaborationSetupWithWait(t *testing.T, workspaceWrite bool, description s
 		f.running <- run
 		select {
 		case receipt.State = <-run.outcome:
+		case receipt.WriteEvidence = <-run.interrupted:
+			receipt.State = domain.RunUnknown
 		case <-run.release:
 		case <-ctx.Done():
 		}

@@ -45,7 +45,8 @@ func (r repository) RootBudgetUsage(scope domain.Scope, root, actor, recipient d
 	if err := row.Scan(&usage.DirectedWakeups, &usage.PairWakeups); err != nil {
 		return usage, err
 	}
-	rows, err := r.tx.QueryContext(r.ctx, `SELECT DISTINCT t.id,t.state,t.created_at,t.updated_at
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT DISTINCT t.id,t.state,t.created_at,t.updated_at,
+		CASE WHEN t.state IN ('unknown','failed_reconciled','aborted_after_crash') THEN `+confirmedExit+` END
 		FROM root_budget_deliveries a JOIN wakeups w ON w.delivery_id=a.delivery_id
 		JOIN turn_wakeups tw ON tw.wakeup_id=w.id JOIN turns t ON t.id=tw.turn_id
 		WHERE a.project_id=? AND a.channel_id=? AND a.root_message_id=? AND t.state<>'not_started'`, scope.ProjectID, scope.ChannelID, root)
@@ -57,14 +58,18 @@ func (r repository) RootBudgetUsage(scope domain.Scope, root, actor, recipient d
 		var id domain.ID
 		var state domain.RunState
 		var start, end time.Time
-		if err := rows.Scan(&id, &state, when(&start), when(&end)); err != nil {
+		var exited *time.Time
+		if err := rows.Scan(&id, &state, when(&start), when(&end), maybeWhen(&exited)); err != nil {
 			return usage, err
 		}
 		usage.Turns++
-		if scheduler.Active(state) {
+		if scheduler.Active(state) && exited == nil {
 			end = at
 		} else {
 			usage.FinishedTurns++
+		}
+		if exited != nil {
+			end = *exited
 		}
 		usage.RunTime += max(0, end.Sub(start))
 	}

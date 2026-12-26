@@ -162,7 +162,7 @@ export type MemberWorkItem = {
 } & (
   | { kind: "turn"; section: "turns" | "history"; state: RunState; task_id?: ID }
   | { kind: "task"; section: "tasks" | "history"; state: TaskStatus; task_id: ID }
-  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
+  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "waiting_dependencies" | "reported" | "suppressed"; task_id: ID }
 );
 
 export interface Policy extends Scope {
@@ -205,7 +205,16 @@ export interface SubareaInput extends TaskInput {
   references?: MessageReference[];
 }
 
-export interface MessageInput {
+export interface RunTarget {
+  task_id: ID;
+  turn_id: ID;
+  member_id: ID;
+  state: RunState;
+  steerable: boolean;
+  delegated: boolean;
+}
+
+export type MessageInput = {
   subarea_id?: ID;
   references?: MessageReference[];
   attachment_ids?: ID[];
@@ -213,7 +222,18 @@ export interface MessageInput {
   reply_to_message_id?: ID;
   recipient_member_ids?: ID[];
   task_id?: ID;
-  steer_turn_id?: ID;
+} & (
+  | { queue_turn_id?: ID; steer_turn_id?: never }
+  | { steer_turn_id: ID; queue_turn_id?: never }
+);
+
+export interface RecipientDeliveryOutcome {
+  recipient_member_id: ID;
+  status: "delivered" | "queued" | "steered" | "suppressed" | "awaiting_decision" | "duplicate_in_turn" | "branch_closed"
+    | "recipient_unavailable" | "budget_exhausted" | "circuit_open" | "hop_limit" | "repeated" | "policy_changed"
+    | "collecting" | "task_state_disallowed" | "driver_unsupported" | "failed";
+  delivery_id?: ID;
+  reason?: string;
 }
 
 export interface MessageRoute {
@@ -221,7 +241,8 @@ export interface MessageRoute {
   status: "pending" | "resolved" | "clarification" | "unavailable";
   detail?: string;
   recipient_member_ids?: ID[];
-  queue_state?: "queued" | "processing" | "awaiting_reconciliation" | "settled";
+  queue_state?: "queued" | "processing" | "awaiting_reconciliation" | "settled" | "suppressed";
+  delivery_outcomes?: RecipientDeliveryOutcome[];
   steer_state?: MessageSteerState;
 }
 
@@ -289,6 +310,8 @@ export interface InboxMessage extends Message {
 }
 
 export interface MessageResult {
+  delivery_outcomes?: RecipientDeliveryOutcome[];
+  delivery_notice?: string;
   message: Message;
   deliveries: Delivery[];
   decision?: Decision;
@@ -754,6 +777,7 @@ export interface ObservedPhase {
 }
 
 export interface ExecutionReceipt {
+  interruption?: "idle_timeout" | "repeated_activity" | "tool_timeout" | "receipt_timeout" | "driver_disconnected";
   tools?: import("./liveActivity").LiveTool[];
   tools_cropped?: boolean;
   phases?: ObservedPhase[];
@@ -1188,6 +1212,7 @@ export type REST = {
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
   "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
+  "GET /api/v1/me/run-targets": Query<Required<Scope>, Page<RunTarget>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
@@ -1254,11 +1279,26 @@ export const memberMCP = {
 type ToolWrite = { idempotency_key: string };
 
 export interface DelegationInput {
+  depends_on?: ID[];
   delegate_member_id: ID;
   question: string;
 }
 
+export interface TaskArtifactFile {
+  path: string;
+  size_bytes: number;
+  sha256?: string;
+}
+
 export interface WorkDelegation extends Scope, DelegationInput {
+  prerequisite_report_ids?: ID[];
+  dependency_failure?: string;
+  state?: "queued" | "running" | "waiting_dependencies" | "waiting_for_children" | "reported" | "failed" | "missing_handback"
+    | "awaiting_reconciliation" | "suppressed";
+  execution_reason?: string;
+  attention_reason?: string;
+  turn_id?: ID;
+  artifacts?: TaskArtifactFile[];
   execution_state?: RunState;
   id: ID;
   task_id: ID;
@@ -1281,10 +1321,13 @@ export interface WorkDelegation extends Scope, DelegationInput {
 }
 
 export interface HandbackInput {
+  ready_for_dependents?: boolean;
+  outcome?: "partial" | "blocked" | "completed";
   report: string;
 }
 
 export interface WorkReport extends Scope, HandbackInput {
+  artifacts?: TaskArtifactFile[];
   id: ID;
   task_id: ID;
   task_revision: number;
@@ -1320,13 +1363,14 @@ export interface MemberTools {
     }, ChannelTodo>;
   list_members: Command<PageQuery, Page<Member>>;
   create_member: Command<ToolWrite & Pick<MemberInput, "name" | "role" | "profile_id" | "task_id">, Member>;
-  send_message: Command<ToolWrite & { as_reply?: boolean; forward_question?: boolean } & Omit<MessageInput, "references" | "subarea_id" | "task_id" | "steer_turn_id" | "attachment_ids">, MessageResult>;
+  send_message: Command<ToolWrite & { as_reply?: boolean; forward_question?: boolean } & Omit<MessageInput, "references" | "subarea_id" | "task_id" | "steer_turn_id" | "queue_turn_id" | "attachment_ids">, MessageResult>;
   read_attachment: Command<{ attachment_id: ID; offset?: number; length?: number }, AttachmentContent>;
   read_history: Command<PageQuery & {
     message_id?: ID; source_id?: ID; query?: string; kind?: HistoryRecord["kind"]; around?: number; offset?: number;
   }, Page<HistoryRecord>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title"> & {
+    depends_on?: ID[];
     handoff?: string;
     handoff_files?: string[];
     source_message_id?: ID;
@@ -1343,6 +1387,13 @@ export interface MemberTools {
     report_turn_id?: ID;
     report_delegation_id?: ID;
     latest_report?: string;
+    outcome?: TaskStatus;
+    attempt_state?: RunState;
+    attempt_reason?: string;
+    needs_reconciliation?: boolean;
+    delegations?: WorkDelegation[];
+    artifact_read_dir?: string;
+    artifacts?: TaskArtifactFile[];
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;

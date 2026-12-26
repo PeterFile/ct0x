@@ -207,7 +207,8 @@ export function writeDetails(write: Write, context: JournalContext) {
       Array.isArray(input.attachment_ids) && input.attachment_ids.length ? `${input.attachment_ids.length} 个附件` : "",
       Array.isArray(input.references) && input.references.length ? `${input.references.length} 项引用` : "",
     ].filter(Boolean).join(" ");
-    evidence = [field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
+    evidence = [field("queue_turn_id") && "排队轮次　" + field("queue_turn_id"),
+      field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
   } else if (stopTask) {
     action = "停止整个任务";
@@ -275,6 +276,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = input.archived ? "归档" : "恢复";
     if (input.archived) warning = "归档后只能查看历史记录。";
   }
+  if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id) action = "创建并开始";
   if ((project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {

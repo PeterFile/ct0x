@@ -68,7 +68,11 @@ func TestBackupProviderCancellationAndRecovery(t *testing.T) {
 				if cancelled == "" || cancelled != req.ClaimToken {
 					t.Error("进程回调或取消请求返回时未收到当前轮次的取消信号")
 				}
-				return domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, nil
+				receipt := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}
+				if phase == "before process" {
+					receipt.WriteEvidence = domain.WriteInputNotSent
+				}
+				return receipt, nil
 			}
 			f.message(t, domain.MessageInput{Content: "切换备用服务商", RecipientMemberIDs: []domain.ID{member.ID}}, key("send"))
 			if req := nextRun(t, f.p); req.ProviderID != "claude" || member.ProviderID != "codex" {
@@ -95,7 +99,10 @@ func TestBackupProviderCancellationAndRecovery(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			waitProviderRun(t, f, member.ID, domain.RunAbortedAfterCrash)
+			recovered := waitProviderRun(t, f, member.ID, domain.RunAbortedAfterCrash)
+			if phase == "before process" && (recovered.Receipt == nil || recovered.Receipt.WriteEvidence != domain.WriteInputNotSent || recovered.ProcessExitedAt == nil) {
+				t.Fatal("自动核对缺少未发送输入或原进程退出的证明")
+			}
 		})
 	}
 }

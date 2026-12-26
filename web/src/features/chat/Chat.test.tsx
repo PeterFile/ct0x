@@ -654,7 +654,7 @@ it("普通路由不产生状态行，保留异常、补充和排队的独立事�
     { status: "resolved", queue_state: "awaiting_reconciliation" },
     { status: "resolved", steer_state: "unknown" },
     { status: "resolved", steer_state: "accepted" },
-    { status: "resolved", steer_state: "rejected" },
+    { status: "resolved", steer_state: "rejected", queue_state: "queued" },
     { status: "resolved", queue_state: "queued", recipient_member_ids: ["a"] },
   ];
   const items: Message[] = routes.map((route, index) => ({ ...message, id: "r"+index, source_kind: "local_user_chat",
@@ -2699,4 +2699,86 @@ it("从 @ 选择任务不误报普通 @ 提示，跨类型替换重开胶囊正�
   fireEvent.change(fullInput, { target: { value: "@不存在文件", selectionStart: 6, selectionEnd: 6 } });
   expect(screen.getByText("没有其他匹配的成员")).toBeVisible();
   expect(screen.queryByText("正在查找…")).toBeNull();
+});
+
+it("子区默认保留换人等任务指令，显式选定的运行随草稿恢复", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/messages") && options?.method === "POST") {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      return Response.json({ message: { ...message, ...body, id: "sent-" + writes.length, sequence: writes.length, source_kind: "local_user_chat" } });
+    }
+    return page();
+  }));
+  const props: Parameters<typeof Chat>[0] = { ...chat([member]).props, subareaId: "area", runTargets: {
+    items: [{ task_id: "area", turn_id: "owner", member_id: "a", state: "running", delegated: false, steerable: true }],
+    retry: vi.fn(), loading: false, failed: false,
+  } };
+  const first = render(<Chat {...props} />);
+  const choose = () => screen.getByRole("combobox", { name: "消息目标" });
+  const field = () => screen.getByRole("textbox", { name: "消息" });
+  expect(choose()).toHaveValue("");
+  fireEvent.change(field(), { target: { value: "交给其他成员" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(field()).toHaveValue(""));
+  expect(writes).toEqual([{ content: "交给其他成员", subarea_id: "area" }]);
+  fireEvent.change(choose(), { target: { value: "owner" } });
+  fireEvent.change(field(), { target: { value: "补充一项" } });
+  first.unmount();
+  const view = render(<Chat {...props} />);
+  expect(choose()).toHaveValue("owner");
+  expect(field()).toHaveValue("补充一项");
+  view.rerender(<Chat {...props} runTargets={props.runTargets && { ...props.runTargets, failed: true }} />);
+  expect(screen.getByText(/暂时无法核对当前运行/)).toBeVisible();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(writes).toHaveLength(1);
+  view.rerender(<Chat {...props} />);
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(writes[1]).toEqual({ content: "补充一项", subarea_id: "area", queue_turn_id: "owner" }));
+});
+
+it("插话回落结束时收件人和消息状态不再显示排队", async () => {
+  const notes: Message[] = (["delivered", "failed"] as const).map((status, index) => ({
+    ...message, sequence: index + 1, id: "fallback-" + index, content: "补充要求" + index,
+    source_kind: "local_user_chat", sender_id: "user", recipient_member_ids: [member.id],
+    route: { status: "resolved", steer_state: "rejected", queue_state: "settled",
+      delivery_outcomes: [{ recipient_member_id: member.id, status, reason: index ? "成员未确认接收此消息" : "" }] },
+  }));
+  vi.stubGlobal("fetch", vi.fn(async () => page(...notes)));
+  openChat();
+  const rows = await screen.findAllByLabelText("消息路由状态");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toHaveTextContent("成员已收到后续消息");
+  expect(rows[0]).toHaveTextContent("林青 已投递");
+  expect(rows[1]).toHaveTextContent("后续投递失败");
+  expect(rows[1]).toHaveTextContent("林青 投递失败 · 成员未确认接收此消息");
+  for (const row of rows) expect(row).not.toHaveTextContent(/排队|已排到下一轮|已补充到当前轮/);
+});
+
+it("委派目标切回普通聊天后手动补充到当前对话只清除已发送的草稿", async () => {
+  const posts: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith("/policy")) return Response.json({ ...scope, revision: 1 });
+    if (init.method !== "POST") return page();
+    const body = JSON.parse(String(init.body));
+    posts.push(body);
+    return Response.json({ message: { ...message, ...body, sender_id: "user", source_kind: "local_user_chat" }, deliveries: [] });
+  }));
+  const activity = applyLiveActivity(new Map(), JSON.stringify({ ...scope, turn_id: "chat", member_id: member.id,
+    sequence: 1, replace: true, state: "running", phase: "responding", steerable: true }), "p1", "c1");
+  render(<Chat {...chat([member]).props} activity={activity} activityFresh mention={{ id: member.id, ticket: 1 }} runTargets={{
+    items: [{ task_id: "task", turn_id: "work", member_id: member.id, state: "running", delegated: true, steerable: true }],
+    retry: vi.fn(), loading: false, failed: false,
+  }} />);
+  const chooser = await screen.findByRole("combobox", { name: "消息目标" });
+  expect(chooser).toHaveValue("work");
+  fireEvent.change(chooser, { target: { value: "" } });
+  const field = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(field, { target: { value: "补充一条新信息" } });
+  const steer = await screen.findByRole("button", { name: "补充到林青的当前回复" });
+  await waitFor(() => expect(steer).toBeEnabled());
+  fireEvent.click(steer);
+  await waitFor(() => expect(posts).toEqual([{ content: "补充一条新信息", recipient_member_ids: [member.id], steer_turn_id: "chat" }]));
+  await waitFor(() => expect(field).toHaveValue(""));
 });

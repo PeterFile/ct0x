@@ -18,6 +18,7 @@ const POPOVER_GAP = 6;
 const participantStates: Partial<Record<string, MarkState>> = {
   执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
   已回报: "completed", 已交付: "completed", 已回交: "transferred", 受阻: "blocked", 待核对: "awaiting_review",
+  等待依赖: "queued", 等待子委派: "queued", 未交回: "blocked", 已停止: "stopped",
   已终止: "stopped", 已中断: "stopped", 未启动: "queued", 输出截断: "partial", 取消中: "stopped",
 };
 

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { SkillSnapshot } from "../../api/types";
 import OperationsPanel from ".";
@@ -481,6 +481,10 @@ it("项目归档后仍能查阅历史，无法导入、更新或回滚", async (
 });
 
 it("Git 内容未变时可更新提交，历史保留首次归档提交，恢复时校验当前提交", async () => {
+  const expectCurrentCommit = (commit: string) => waitFor(() => {
+    const field = screen.getByText("当前提交").parentElement!;
+    expect(within(field).getByText(commit)).toBeVisible();
+  });
   const next = { ...project, commit: "third-commit" };
   let current = project;
   const request = vi.fn(async (path: string, options?: Options) => {
@@ -506,7 +510,7 @@ it("Git 内容未变时可更新提交，历史保留首次归档提交，恢复
   expect(await screen.findByText("仅更新 Git 提交")).toBeVisible();
   fireEvent.click(button("确认更新"));
   expect(await screen.findByText("Git 提交已更新，正文和资源未变。")).toBeVisible();
-  expect(await screen.findByText("third-commit")).toBeVisible();
+  await expectCurrentCommit("third-commit");
   expect(screen.queryByRole("button", { name: "确认更新" })).toBeNull();
   fireEvent.click(button("检查更新"));
   expect(await screen.findByText("已是最新版本")).toBeVisible();
@@ -517,7 +521,7 @@ it("Git 内容未变时可更新提交，历史保留首次归档提交，恢复
   fireEvent.click(button("恢复首次提交"));
   fireEvent.click(button("确认回滚"));
   expect(await screen.findByText("已恢复首次归档提交，正文和资源未变。")).toBeVisible();
-  expect(await screen.findByText("first-commit")).toBeVisible();
+  await expectCurrentCommit("first-commit");
   expect(request.mock.calls.find(([path]) => path === imports)?.[1]?.body).toStrictEqual({
     project_id: "p", snapshot_id: "two", commit: "third-commit",
     items: [{ name: "audit", content_sha256: "first", snapshot_id: "two", current_id: "two", current_commit: "first-commit" }],

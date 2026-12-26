@@ -1215,3 +1215,20 @@
   .task-overview { scrollbar-gutter: auto; }
   .task-body { scrollbar-gutter: auto; }
 }
+
+.delegation-progress {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.delegation-progress li { display: grid; gap: 2px; }
+.delegation-progress strong { color: var(--color-heading); font-weight: 500; }
+.delegation-progress li:is([data-state="awaiting_reconciliation"], [data-state="missing_handback"], [data-state="failed"]) strong {
+  color: var(--color-warning);
+}
+.delegation-progress summary { cursor: pointer; padding: 4px 0; }
