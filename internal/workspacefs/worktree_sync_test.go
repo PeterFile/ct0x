@@ -1,0 +1,114 @@
+package workspacefs
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestWorktreeSyncProtectsOriginals(t *testing.T) {
+	for _, mode := range []string{"clean", "included", "conflict", "dirty", "moved", "interrupted"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			source, parent := threeWayRepository(t, "sha1")
+			writeWorktreeFile(t, source, "draft", "base\n")
+			reviewGit(t, source, "add", ".")
+			reviewGit(t, source, "commit", "-m", "base")
+			old, err := CreateWorktree(ctx, source, parent, "old", "")
+			must(t, err)
+			writeWorktreeFile(t, old.Path, "draft", "reviewed\n")
+			writeWorktreeFile(t, source, "upstream", "new\n")
+			if mode == "conflict" {
+				writeWorktreeFile(t, source, "draft", "conflict\n")
+			} else if mode == "included" {
+				writeWorktreeFile(t, source, "draft", "reviewed\n")
+			}
+			reviewGit(t, source, "add", ".")
+			reviewGit(t, source, "commit", "-m", "upstream")
+			if mode == "dirty" {
+				writeWorktreeFile(t, source, "upstream", "local\n")
+			}
+			index := filepath.Join(source, ".git", "index")
+			before, err := os.ReadFile(index)
+			must(t, err)
+			head := reviewGit(t, source, "rev-parse", "HEAD")
+			next := domain.Worktree{Path: filepath.Join(parent, "next"), BaseCommit: head, State: domain.WorktreeActive}
+			var bound string
+			_, err = VisitWorktreeDiff(ctx, source, parent, "old", old, func(p WorktreePreview, diff WorktreeDiff) error {
+				return diff.VisitThreeWay(ctx, source, p.Branch, func(m WorktreeThreeWay, files WorktreeMergeDiff) error {
+					if mode == "moved" {
+						reviewGit(t, source, "commit", "--allow-empty", "-m", "drift")
+						head = reviewGit(t, source, "rev-parse", "HEAD")
+						before, err = os.ReadFile(index)
+						must(t, err)
+					}
+					initial, err := files.Sync(parent, "next", next, "", func(key string) error {
+						bound = key
+						if mode == "interrupted" {
+							return domain.Conflict
+						}
+						return nil
+					})
+					switch mode {
+					case "conflict", "moved", "dirty":
+						want := ErrWorktreeReviewChanged
+						if mode == "dirty" {
+							want = ErrWorktreeDirty
+						}
+						if !errors.Is(err, want) || bound != "" {
+							t.Fatalf("unsafe sync: %v, %q", err, bound)
+						}
+						if _, err := os.Lstat(next.Path); !errors.Is(err, os.ErrNotExist) {
+							t.Fatalf("unexpected candidate: %v", err)
+						}
+					case "interrupted":
+						if !errors.Is(err, domain.Conflict) || bound == "" {
+							t.Fatalf("missing registration: %v, %q", err, bound)
+						}
+						if _, err := files.Sync(parent, "next", next, bound, nil); err == nil {
+							t.Fatal("unverified candidate was promoted")
+						}
+						inventory, err := InspectWorktreeDiscard(ctx, source, parent, "next", next)
+						must(t, err)
+						must(t, PrepareWorktreeDiscard(ctx, source, parent, "next", next, inventory.Target))
+						must(t, FinishWorktreeDiscard(ctx, source, parent, "next", next, inventory.Target))
+					default:
+						must(t, err)
+						if bound == "" || initial.Tree != m.Tree || initial.BaseCommit != m.Target || initial.Branch != p.Branch || initial.Changed != (mode == "clean") {
+							t.Fatalf("invalid candidate %+v", initial)
+						}
+						if mode == "clean" {
+							if _, err := git(ctx, source, "cat-file", "-e", m.Tree); err == nil {
+								t.Fatal("merged objects leaked into source")
+							}
+							again, err := files.Sync(parent, "next", next, bound, nil)
+							must(t, err)
+							if again != initial {
+								t.Fatalf("changed on retry %+v", again)
+							}
+							writeWorktreeFile(t, next.Path, "draft", "later\n")
+							if _, err := files.Sync(parent, "next", next, bound, nil); !errors.Is(err, ErrWorktreeReviewChanged) {
+								t.Fatalf("reused changed candidate: %v", err)
+							}
+						} else {
+							must(t, ReleaseWorktree(ctx, source, parent, "next", next))
+						}
+					}
+					return nil
+				})
+			})
+			must(t, err)
+			data, err := os.ReadFile(filepath.Join(old.Path, "draft"))
+			must(t, err)
+			after, err := os.ReadFile(index)
+			must(t, err)
+			if string(data) != "reviewed\n" || !bytes.Equal(before, after) || reviewGit(t, source, "rev-parse", "HEAD") != head || (reviewGit(t, source, "status", "--porcelain") != "") != (mode == "dirty") {
+				t.Fatal("source or original worktree changed")
+			}
+		})
+	}
+}
