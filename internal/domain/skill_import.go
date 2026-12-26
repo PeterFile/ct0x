@@ -29,9 +29,10 @@ type SkillPreviewInput struct {
 }
 
 type SkillPreviewItem struct {
-	Skill         SkillSnapshot `json:"skill"`
-	CurrentID     ID            `json:"current_id,omitempty"`
-	CurrentCommit string        `json:"current_commit,omitempty"`
+	Skill             SkillSnapshot `json:"skill"`
+	CurrentID         ID            `json:"current_id,omitempty"`
+	CurrentCommit     string        `json:"current_commit,omitempty"`
+	DirectoryRevision string        `json:"directory_revision,omitempty"`
 }
 
 type SkillImportPreview struct {
@@ -41,11 +42,12 @@ type SkillImportPreview struct {
 }
 
 type SkillImportSelection struct {
-	SnapshotID    ID     `json:"snapshot_id"`
-	Name          string `json:"name"`
-	ContentSHA256 string `json:"content_sha256"`
-	CurrentID     ID     `json:"current_id,omitempty"`
-	CurrentCommit string `json:"current_commit,omitempty"`
+	SnapshotID        ID      `json:"snapshot_id"`
+	Name              string  `json:"name"`
+	ContentSHA256     string  `json:"content_sha256"`
+	CurrentID         ID      `json:"current_id,omitempty"`
+	CurrentCommit     string  `json:"current_commit,omitempty"`
+	DirectoryRevision *string `json:"directory_revision,omitempty"`
 }
 
 type SkillImportInput struct {

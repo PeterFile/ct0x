@@ -59,7 +59,14 @@ func previewImport(t *testing.T, f fixture, input domain.SkillPreviewInput) (dom
 	preview := libraryResponse[domain.SkillImportPreview](t, response, 200)
 	request := domain.SkillImportInput{SkillPreviewInput: input, Commit: preview.Commit}
 	for _, item := range preview.Items {
-		request.Items = append(request.Items, domain.SkillImportSelection{SnapshotID: item.Skill.ID, Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256, CurrentID: item.CurrentID, CurrentCommit: item.CurrentCommit})
+		choice := domain.SkillImportSelection{
+			SnapshotID: item.Skill.ID, Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256,
+			CurrentID: item.CurrentID, CurrentCommit: item.CurrentCommit,
+		}
+		if item.DirectoryRevision != "" {
+			choice.DirectoryRevision = &item.DirectoryRevision
+		}
+		request.Items = append(request.Items, choice)
 	}
 	return preview, request
 }

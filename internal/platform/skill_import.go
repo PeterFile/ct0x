@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -82,17 +83,33 @@ func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (
 	return preview, nil
 }
 
-func importStatus(r domain.Reader, record domain.SkillSnapshot) (domain.SkillPreviewItem, error) {
-	var err error
-	record.Conflict, err = r.SkillImportConflict(record.ProjectID, record.Name, record.SourceURI)
+func importStatus(r domain.Reader, in domain.SkillPreviewInput, item skills.ImportedSkill, commit string) (status domain.SkillPreviewItem, watch domain.LocalSkillWatch, err error) {
+	record := importedRecord(in.ProjectID, item, commit)
+	status.Skill = record
+	status.Skill.Conflict, err = r.SkillImportConflict(record.ProjectID, record.Name, record.SourceURI)
 	if err != nil {
-		return domain.SkillPreviewItem{}, err
+		return status, watch, err
 	}
 	current, err := r.SkillSourceLatest(domain.Scope{ProjectID: record.ProjectID}, record.Source, record.SourceURI)
-	if err != nil && !errors.Is(err, domain.NotFound) {
-		return domain.SkillPreviewItem{}, err
+	if errors.Is(err, domain.NotFound) {
+		return status, watch, nil
 	}
-	return domain.SkillPreviewItem{Skill: record, CurrentID: current.ID, CurrentCommit: current.Commit}, nil
+	status.CurrentID, status.CurrentCommit = current.ID, current.Commit
+	if err != nil || item.Source.Kind != domain.LocalSkillImport {
+		return status, watch, err
+	}
+	watch, err = r.LocalSkillWatch(record.SourceURI)
+	if err != nil || watch.DirectoryID == "" || watch.DirectoryID == item.DirectoryID {
+		return status, watch, err
+	}
+	if in.SnapshotID != "" || item.DirectoryID == "" {
+		return status, watch, changedImport
+	}
+	status.DirectoryRevision = hash(strings.Join([]string{
+		record.SourceURI, string(current.ID), watch.DirectoryID, strconv.FormatInt(watch.Generation, 10),
+		item.DirectoryID, string(record.ID),
+	}, "\x00"))
+	return status, watch, nil
 }
 
 func (s *Service) PreviewSkills(ctx context.Context, in domain.SkillPreviewInput) (domain.SkillImportPreview, error) {
@@ -103,7 +120,7 @@ func (s *Service) PreviewSkills(ctx context.Context, in domain.SkillPreviewInput
 	preview := domain.SkillImportPreview{SkillImportSource: displaySource(batch.Source), Commit: batch.Commit}
 	err = s.read(ctx, func(r domain.Reader) error {
 		for _, item := range batch.Items {
-			status, err := importStatus(r, importedRecord(in.ProjectID, item, batch.Commit))
+			status, _, err := importStatus(r, in, item, batch.Commit)
 			if err != nil {
 				return err
 			}
@@ -157,7 +174,19 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 	if err != nil || replay {
 		return result, err
 	}
+	replacing := false
+	for _, choice := range in.Items {
+		if choice.DirectoryRevision != nil {
+			if *choice.DirectoryRevision == "" || in.SnapshotID != "" || in.Kind != domain.LocalSkillImport || choice.CurrentID == "" {
+				return result, changedImport
+			}
+			replacing = true
+		}
+	}
 	batch, err := s.readImport(ctx, in.SkillPreviewInput)
+	if replacing && errors.Is(err, domain.Invalid) {
+		return result, changedImport
+	}
 	if err != nil {
 		return result, err
 	}
@@ -189,15 +218,20 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 			}
 		}
 		for i, item := range selected {
-			record := importedRecord(in.ProjectID, item, batch.Commit)
-			status, err := importStatus(tx, record)
+			status, watch, err := importStatus(tx, in.SkillPreviewInput, item, batch.Commit)
 			if err != nil {
 				return result, err
 			}
-			if status.CurrentID != in.Items[i].CurrentID || status.CurrentCommit != in.Items[i].CurrentCommit {
+			choice := in.Items[i]
+			revision := ""
+			if choice.DirectoryRevision != nil {
+				revision = *choice.DirectoryRevision
+			}
+			if status.CurrentID != choice.CurrentID || status.CurrentCommit != choice.CurrentCommit || status.DirectoryRevision != revision {
 				return result, changedImport
 			}
-			if status.Skill.Conflict {
+			record := status.Skill
+			if record.Conflict {
 				return result, domain.Problem{Code: domain.Conflict, Message: "这个范围内已有同名技能，请核对来源后重新预览"}
 			}
 			if err := tx.SaveSkillImportSource(in.ProjectID, record.SourceURI, item.Source); err != nil {
@@ -208,12 +242,8 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 				return result, err
 			}
 			if item.Source.Kind == domain.LocalSkillImport {
-				watch, err := tx.LocalSkillWatch(record.SourceURI)
-				if err != nil {
-					return result, err
-				}
 				enable := in.WatchLocal != nil && *in.WatchLocal
-				if item.DirectoryID == "" && (enable || watch.DirectoryID != "") {
+				if item.DirectoryID == "" && enable {
 					return result, unavailableWatch
 				}
 				if watch.ObservedSHA256 != nil || enable {
