@@ -242,6 +242,7 @@ function memberWorkFixture() {
       return page([
         { ...stamp, id: "chat", kind: "turn", section: "turns", state: "running", title: "对照导出结果" },
         { ...stamp, id: "job", kind: "turn", section: "turns", state: "running", title: "修正列名", task_id: "t1" },
+        { ...stamp, id: "testing", kind: "delegation", section: "tasks", state: "waiting_dependencies", task_id: "t1", title: "验收测试" },
         { ...stamp, id: "part", kind: "delegation", section: "tasks", state: "active", task_id: "t1", title: "核查两个样本" },
       ], "older");
     }
@@ -464,6 +465,7 @@ it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并�
   expect(await pane.findByRole("button", { name: /对照导出结果.*正在回复/ })).toBeVisible();
   expect(pane.getByRole("button", { name: /修正列名.*正在思考/ })).toBeVisible();
   expect(calls).toEqual([c("p1") + "/members/m2/work?limit=12", c("p1") + "/members/m1/work?limit=12"]);
+  expect(pane.getByRole("button", { name: "验收测试 受托 等待依赖" })).toBeVisible();
   fireEvent.click(pane.getByRole("button", { name: /核查两个样本.*受托/ }));
   const task = within(await screen.findByRole("region", { name: "任务详情" }));
   expect(await task.findByText("修复旧版 CSV 导出列顺序")).toBeVisible();

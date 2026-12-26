@@ -162,7 +162,7 @@ export type MemberWorkItem = {
 } & (
   | { kind: "turn"; section: "turns" | "history"; state: RunState; task_id?: ID }
   | { kind: "task"; section: "tasks" | "history"; state: TaskStatus; task_id: ID }
-  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "reported" | "suppressed"; task_id: ID }
+  | { kind: "delegation"; section: "tasks" | "history"; state: "active" | "waiting_dependencies" | "reported" | "suppressed"; task_id: ID }
 );
 
 export interface Policy extends Scope {
@@ -777,7 +777,7 @@ export interface ObservedPhase {
 }
 
 export interface ExecutionReceipt {
-  interruption?: "idle_timeout" | "repeated_activity" | "tool_timeout" | "driver_disconnected";
+  interruption?: "idle_timeout" | "repeated_activity" | "tool_timeout" | "receipt_timeout" | "driver_disconnected";
   tools?: import("./liveActivity").LiveTool[];
   tools_cropped?: boolean;
   phases?: ObservedPhase[];
@@ -1279,13 +1279,21 @@ export interface DelegationInput {
   question: string;
 }
 
+export interface TaskArtifactFile {
+  path: string;
+  size_bytes: number;
+  sha256?: string;
+}
+
 export interface WorkDelegation extends Scope, DelegationInput {
+  prerequisite_report_ids?: ID[];
+  dependency_failure?: string;
   state?: "queued" | "running" | "waiting_dependencies" | "waiting_for_children" | "reported" | "failed" | "missing_handback"
     | "awaiting_reconciliation" | "suppressed";
   execution_reason?: string;
   attention_reason?: string;
   turn_id?: ID;
-  artifacts?: { path: string; size_bytes: number }[];
+  artifacts?: TaskArtifactFile[];
   execution_state?: RunState;
   id: ID;
   task_id: ID;
@@ -1308,10 +1316,13 @@ export interface WorkDelegation extends Scope, DelegationInput {
 }
 
 export interface HandbackInput {
+  ready_for_dependents?: boolean;
+  outcome?: "partial" | "blocked" | "completed";
   report: string;
 }
 
 export interface WorkReport extends Scope, HandbackInput {
+  artifacts?: TaskArtifactFile[];
   id: ID;
   task_id: ID;
   task_revision: number;
@@ -1354,6 +1365,7 @@ export interface MemberTools {
   }, Page<HistoryRecord>>;
   publish_run_explanation: Command<ToolWrite & { text: string }, { turn_id: ID; text: string; created_at: Timestamp }>;
   create_task: Command<ToolWrite & Pick<TaskInput, "title"> & {
+    depends_on?: ID[];
     handoff?: string;
     handoff_files?: string[];
     source_message_id?: ID;
@@ -1370,6 +1382,13 @@ export interface MemberTools {
     report_turn_id?: ID;
     report_delegation_id?: ID;
     latest_report?: string;
+    outcome?: TaskStatus;
+    attempt_state?: RunState;
+    attempt_reason?: string;
+    needs_reconciliation?: boolean;
+    delegations?: WorkDelegation[];
+    artifact_read_dir?: string;
+    artifacts?: TaskArtifactFile[];
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
