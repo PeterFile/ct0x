@@ -166,7 +166,7 @@ func (q *piQuestions) read(w *wire, frame *piFrame, steering *piSteering) error 
 			select {
 			case incoming, ok := <-w.incoming:
 				if !ok {
-					return io.ErrUnexpectedEOF
+					return w.incomingError()
 				}
 				raw, err = incoming, nil
 			default:

@@ -40,7 +40,7 @@ func TestPiWorkerWaitsForItsOwnLaunchPermit(t *testing.T) {
 			t.Error("启动许可未绑定实际的进程组长")
 		}
 		return rejected
-	}, run.boundary.gate)
+	}, run.boundary.gate, scanPiFrames)
 	if w != nil || !errors.Is(err, rejected) || id.PID == 0 {
 		t.Fatalf("启动许可失败 %v", err)
 	}

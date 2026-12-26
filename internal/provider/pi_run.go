@@ -367,7 +367,7 @@ func (p *piDriver) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return forward(e)
 		}
 	}
-	w, err := startWorkerWire(ctx, cmd, bind, run.boundary.gate)
+	w, err := startWorkerWire(ctx, cmd, bind, run.boundary.gate, scanPiFrames)
 	if err != nil {
 		if err == executableChanged {
 			return w != nil, err
