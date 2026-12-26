@@ -170,6 +170,7 @@ type codexItem struct {
 type codexTurnEvents struct {
 	thread, turn      string
 	permissionFailure string
+	staleApproval     bool
 	commands          map[string]commandOperation
 	approvalIDs       map[string][sha256.Size]byte
 	reasoningDeltas   map[string]bool
@@ -481,6 +482,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 	}
 	if err := c.observeTurn(&t, req.OpenQuestion); err != nil {
 		return err
+	}
+	if t.staleApproval && t.permissionFailure == "" && (t.terminal.Status != "interrupted" || !cancelRequested(c.interrupt)) {
+		t.permissionFailure = approvalBlocked
 	}
 	if t.permissionFailure != "" {
 		r.State, r.Reason = domain.RunFailed, t.permissionFailure

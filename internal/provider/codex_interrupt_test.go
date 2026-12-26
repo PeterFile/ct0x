@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ func TestCodexInterruptFixture(t *testing.T) {
 	mode := os.Args[separator+1]
 	input := json.NewDecoder(os.Stdin)
 	var steerID json.RawMessage
+	cancelNow := json.RawMessage(`{"method":"item/agentMessage/delta","params":{"threadId":"session","turnId":"turn","itemId":"activity","delta":"cancel-now"}}`)
+	interrupted := json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"interrupted"}}}`)
 	for {
 		var frame codexFrame
 		if err := input.Decode(&frame); err == io.EOF {
@@ -41,12 +44,28 @@ func TestCodexInterruptFixture(t *testing.T) {
 			reply(`{"thread":{"id":"session","ephemeral":false,"status":{"type":"idle"}}}`)
 		case "turn/start":
 			reply(`{"turn":{"id":"turn","status":"inProgress"}}`)
-			if mode == "question" || mode == "answer" {
+			switch {
+			case mode == "question" || mode == "answer":
 				emit(json.RawMessage(codexAskFrame))
+			case strings.HasPrefix(mode, "approval"):
+				emit(json.RawMessage(permissionStart))
+				emit(json.RawMessage(permissionRequest))
+			}
+		case "":
+			if !frame.matchesID(14) || string(frame.Result) != `{"decision":"cancel"}` {
+				os.Exit(6)
+			}
+			switch mode {
+			case "approval-late":
+				emit(cancelNow)
+			case "approval-stale":
+				emit(interrupted)
+			default:
+				os.Exit(7)
 			}
 		case "turn/steer":
 			steerID = frame.ID
-			emit(json.RawMessage(`{"method":"item/agentMessage/delta","params":{"threadId":"session","turnId":"turn","itemId":"activity","delta":"steering"}}`))
+			emit(cancelNow)
 		case "turn/interrupt":
 			if _, err := os.Stat("interrupt"); !os.IsNotExist(err) || os.WriteFile("interrupt", frame.Params, 0600) != nil {
 				os.Exit(3)
@@ -76,8 +95,8 @@ func TestCodexInterruptFixture(t *testing.T) {
 				emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"other","status":"interrupted"}}}`))
 				os.Exit(0)
 			}
-			emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"interrupted"}}}`))
-			if mode == "bad-exit" {
+			emit(interrupted)
+			if mode == "bad-exit" || mode == "approval-bad-exit" {
 				os.Exit(5)
 			}
 		default:
@@ -94,6 +113,13 @@ func TestCodexInterrupt(t *testing.T) {
 		{"interrupted", domain.RunAborted},
 		{"question", domain.RunAborted},
 		{"answer", domain.RunAborted},
+		{"approval", domain.RunAborted},
+		{"approval-bad-exit", domain.RunUnknown},
+		{"approval-open", domain.RunAborted},
+		{"approval-late", domain.RunAborted},
+		{"approval-allow", domain.RunAborted},
+		{"approval-stale", domain.RunFailed},
+		{"approval-forbidden", domain.RunFailed},
 		{"steer", domain.RunAborted},
 		{"shutdown", domain.RunAborted},
 		{"completed", domain.RunSucceeded},
@@ -133,8 +159,15 @@ func TestCodexInterrupt(t *testing.T) {
 				}
 			}
 			closed := 0
-			if tc.mode == "question" || tc.mode == "answer" {
-				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+			if tc.mode == "question" || tc.mode == "answer" || strings.HasPrefix(tc.mode, "approval") {
+				req.OpenQuestion = func(_ context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
+					if q.Permission != strings.HasPrefix(tc.mode, "approval") {
+						t.Fatalf("unexpected permission prompt=%t", q.Permission)
+					}
+					if tc.mode == "approval-open" {
+						cancelTurn()
+						return domain.NativePrompt{}, domain.PreconditionFailed
+					}
 					ready := make(chan struct{})
 					if tc.mode == "question" {
 						cancelTurn()
@@ -142,12 +175,23 @@ func TestCodexInterrupt(t *testing.T) {
 						close(ready)
 					}
 					return domain.NativePrompt{Ready: ready, Close: func() {
-						if _, err := os.Stat(filepath.Join(req.CWD, "interrupt")); err != nil {
+						if _, err := os.Stat(filepath.Join(req.CWD, "interrupt")); err != nil && tc.mode != "approval-stale" {
 							t.Error("prompt closed before the server received turn/interrupt")
 						}
 						closed++
 					}, Claim: func(context.Context) (domain.NativeAnswer, error) {
-						cancelTurn()
+						if tc.mode != "approval-late" && tc.mode != "approval-stale" {
+							cancelTurn()
+						}
+						switch tc.mode {
+						case "approval-allow":
+							return domain.NativeAnswer{Permission: domain.AllowOnce}, nil
+						case "approval-forbidden":
+							return domain.NativeAnswer{}, domain.Forbidden
+						}
+						if q.Permission {
+							return domain.NativeAnswer{}, domain.PreconditionFailed
+						}
 						return domain.NativeAnswer{Text: "must not be sent"}, nil
 					}}, nil
 				}
@@ -168,7 +212,7 @@ func TestCodexInterrupt(t *testing.T) {
 				if e.Process != nil {
 					id = *e.Process
 				}
-				if e.Activity != nil && e.Activity.Text == "steering" {
+				if e.Activity != nil && e.Activity.Text == "cancel-now" {
 					cancelTurn()
 				}
 				if e.AcceptedAt == nil || req.OpenQuestion != nil {
@@ -195,13 +239,20 @@ func TestCodexInterrupt(t *testing.T) {
 			}
 			var params map[string]string
 			raw, readErr := os.ReadFile(filepath.Join(req.CWD, "interrupt"))
-			if readErr != nil || json.Unmarshal(raw, &params) != nil || len(params) != 2 || params["threadId"] != "session" || params["turnId"] != "turn" {
+			if tc.mode == "approval-stale" {
+				if !os.IsNotExist(readErr) {
+					t.Fatal("an expired approval requested a turn interrupt")
+				}
+			} else if readErr != nil || json.Unmarshal(raw, &params) != nil || len(params) != 2 || params["threadId"] != "session" || params["turnId"] != "turn" {
 				t.Fatalf("turn/interrupt params=%s err=%v", raw, readErr)
+			}
+			if tc.want == domain.RunFailed && r.Reason != approvalBlocked {
+				t.Fatalf("permission failure reason=%q", r.Reason)
 			}
 			if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
 				t.Fatalf("process=%s err=%v", state, err)
 			}
-			if req.OpenQuestion != nil && closed != 1 {
+			if req.OpenQuestion != nil && tc.mode != "approval-open" && closed != 1 {
 				t.Fatalf("prompt closed %d times", closed)
 			}
 			if tc.mode == "completed" && r.Text != "finished" {
