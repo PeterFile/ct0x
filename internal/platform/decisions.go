@@ -258,7 +258,11 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 				return d, domain.Problem{Code: domain.PreconditionFailed, Message: "原成员暂时无法接单，请重新选择负责人"}
 			}
 			request.AssigneeMemberID = worker
-			if _, err := admitTask(tx, events, p, request, answer, admissionAuthority{source: answer.ID, kind: domain.ExplicitAuthority, generation: 1}); err != nil {
+			task, err := admitTask(tx, events, p, request, answer, admissionAuthority{source: answer.ID, kind: domain.ExplicitAuthority, generation: 1})
+			if err != nil {
+				return d, err
+			}
+			if err := attachPublicationOwner(tx, events, source, task); err != nil {
 				return d, err
 			}
 		case domain.HandoverTask:

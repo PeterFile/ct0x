@@ -1,0 +1,54 @@
+package domain
+
+import "time"
+
+type PublicationRequestState string
+
+const (
+	PublicationWaiting PublicationRequestState = "waiting"
+	PublicationReady   PublicationRequestState = "ready"
+	PublicationSettled PublicationRequestState = "settled"
+)
+
+type PublicationTarget struct {
+	RepositoryID  ID
+	Name          string
+	Revision      int64
+	NodeID        ExecutionNodeID
+	RootKey       string
+	RepositoryKey string
+	Repository    string
+	Branch        string
+	TreeID        ID
+	Seal          WorktreeSeal
+	Head          string
+}
+
+type PublicationSource string
+
+const (
+	PublicationInitial   PublicationSource = "task"
+	PublicationFollowup  PublicationSource = "input"
+	PublicationCompleted PublicationSource = "completed"
+)
+
+type PublicationRequest struct {
+	Scope
+	SourceMessageID ID
+	Source          PublicationSource
+	SourceHash      string
+	InputTurnID     ID
+	TaskID          ID
+	TaskRevision    int64
+	MandateID       ID
+	Generation      int64
+	AssignmentID    ID
+	AttemptID       ID
+	TurnID          ID
+	Action          PublicationAction
+	Target          PublicationTarget
+	State           PublicationRequestState
+	ExpiresAt       time.Time
+	Result          string
+	Version         int64
+}

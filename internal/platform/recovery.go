@@ -124,6 +124,9 @@ func startAttempt(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		if scheduler.Active(previous.State) {
 			return a, domain.Conflict
 		}
+		if err := revokePublication(tx, events, scope, id); err != nil {
+			return a, err
+		}
 	}
 	if _, err := taskAuthority(tx, scope, t); err != nil {
 		return a, err
@@ -214,6 +217,11 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		a, t, err := execution(tx, project, id)
 		if err != nil {
 			return a, err
+		}
+		if a.TaskID != "" {
+			if err := revokePublication(tx, events, domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID); err != nil {
+				return a, err
+			}
 		}
 		if a.State == domain.RunCancelRequested && t.ID != "" {
 			return a, nil

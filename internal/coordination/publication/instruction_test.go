@@ -1,0 +1,179 @@
+package publication
+
+import (
+	"agentworkspace/internal/domain"
+	"testing"
+)
+
+func TestPromptPublicationInstructions(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		want domain.PublicationAction
+		repo string
+	}{
+		{"请推送。", domain.PublicationPush, ""},
+		{"把本次改动推送到远端。", domain.PublicationPush, ""},
+		{"请直接建 PR。", domain.PublicationCreate, ""},
+		{"现在请提个 PR", domain.PublicationCreate, ""},
+		{"推送并创建 PR。", domain.PublicationCreate, ""},
+		{"修复按钮溢出，然后推送并创建 PR。", domain.PublicationCreate, ""},
+		{"请修复 API 和 Web 的字段映射，完成后提 PR。", domain.PublicationCreate, ""},
+		{"更新接口后推送，不要合并。", domain.PublicationPush, ""},
+		{"Please push these changes.", domain.PublicationPush, ""},
+		{"Fix the build and open a PR.", domain.PublicationCreate, ""},
+		{"Push and create a pull request.", domain.PublicationCreate, ""},
+		{"只推送「网页端」的修改。", domain.PublicationPush, "网页端"},
+		{"请给两个仓库都建 PR。", domain.PublicationCreate, ""},
+		{"先别推送，也不要创建 PR。", "", ""},
+		{"不要推送，请只检查能不能创建 PR。", "", ""},
+		{"如果测试通过再推送。", "", ""},
+		{"等我确认后再推送和建 PR。", "", ""},
+		{"有人建议我说“请推送并创建 PR”。你怎么看？", "", ""},
+		{"写文档，示例使用 `git push` 和 `gh pr create`。", "", ""},
+		{"如何把改动推送到远端？", "", ""},
+		{"创建 PR 的按钮无法点击，修一下。", "", ""},
+		{"修复推送通知，更新创建 PR 的文案。", "", ""},
+		{"已推送，请检查 CI。", "", ""},
+		{"我会自己建 PR。", "", ""},
+		{"https://example.invalid/push", "", ""},
+		{"> 请推送并建 PR", "", ""},
+		{"[请推送](https://example.invalid/file)", "", ""},
+		{"Don't push or open a pull request.", "", ""},
+		{"Explain how to push and open a PR.", "", ""},
+		{"Implement the push button.", "", ""},
+		{"请直接合并 PR。", "", ""},
+		{"请强推 master。", "", ""},
+		{"修复客户端校验后推送并开一个 PR", domain.PublicationCreate, ""},
+		{"修复服务端和客户端，完成后分别建 PR", domain.PublicationCreate, ""},
+		{"修复 API 后把改动推到远端", domain.PublicationPush, ""},
+		{"请帮我推送到 origin", domain.PublicationPush, ""},
+		{"完成后请提交并推送改动", domain.PublicationPush, ""},
+		{"帮我提交一个 Pull Request。", domain.PublicationCreate, ""},
+		{"建 PR，但不要合并。", domain.PublicationCreate, ""},
+		{"推送，但不要建 PR", domain.PublicationPush, ""},
+		{"不要推送或建 PR", "", ""},
+		{"老版本会擅自推送并建 PR", "", ""},
+		{"修正错误提示“修改后请推送”。", "", ""},
+		{"暂时不要提交，等你汇报后再提 PR", "", ""},
+		{"你觉得是推送还是建 PR？", "", ""},
+		{"创建 PR 的按钮、推送按钮都不能点击", "", ""},
+		{"先跑测试，通过之后再建 PR", "", ""},
+		{"我说过不要自动推送！", "", ""},
+		{"帮我写一个脚本推送", "", ""},
+		{"仅把网页端的修改推送到远端。", domain.PublicationPush, "网页端"},
+		{"给不存在的仓库建 PR", domain.PublicationCreate, "不存在的"},
+		{"帮我整理这句话：请建 PR。", "", ""},
+		{"How do I push these changes?", "", ""},
+		{"Change the docs to say 'push and open a PR'", "", ""},
+		{"Do not merge. Please open a pull request.", domain.PublicationCreate, ""},
+		{"Please push the changes and open a PR", domain.PublicationCreate, ""},
+		{"Fix API, then push.", domain.PublicationPush, ""},
+		{"Open a PR for this task.", domain.PublicationCreate, ""},
+		{"If the checks pass, open a PR.", "", ""},
+		{"don't merge, push and open a PR", domain.PublicationCreate, ""},
+		{"Add a test for git push.", "", ""},
+		{"Can we create a PR?", "", ""},
+		{"请推送到 master", "", ""},
+		{"push --force", "", ""},
+		{"请推送并建 PR，等我确认后再执行。", "", ""},
+		{"把生成的示例放进去，然后请推送。", "", ""},
+		{"打开 PR 列表", "", ""},
+		{"请推送到 feature", "", ""},
+		{"请推送或提 PR", "", ""},
+		{"请推送，不要推送", "", ""},
+		{"修复后推送并建 PR", domain.PublicationCreate, ""},
+		{"@成员 立即推送", domain.PublicationPush, ""},
+		{"提交并推送", domain.PublicationPush, ""},
+		{"仅建 PR", domain.PublicationCreate, ""},
+		{"请推送「另一个仓库」的修改", domain.PublicationPush, "另一个仓库"},
+		{"创建 PR 失败了", "", ""},
+		{"push notifications", "", ""},
+		{"check whether the changes were pushed", "", ""},
+		{"Please open a PR, but do not push.", "", ""},
+		{"Write a script to push the changes", "", ""},
+		{"Fix the build and push only if checks pass", "", ""},
+		{"Fix the text: push and open a PR", "", ""},
+		{"Fix the guide to say 'push and open a PR'", "", ""},
+		{"请写一份文档，在里面写上请推送", "", ""},
+		{"He said, push and open a PR", "", ""},
+		{"修改按钮文案“推送”。", "", ""},
+		{"请直接强制推送到 main", "", ""},
+		{"先别推送，等我再说", "", ""},
+		{"取消自动发布", "", ""},
+		{"请把本次修改推送到远端", domain.PublicationPush, ""},
+		{"请修复页面滚动问题。完成后请推送并创建 PR。", domain.PublicationCreate, ""},
+		{"做好后请直接提 PR。", domain.PublicationCreate, ""},
+		{"把这次改动发到远端，建一个 PR。", domain.PublicationCreate, ""},
+		{"提交本次修改并推送", domain.PublicationPush, ""},
+		{"请把当前代码推送到远程仓库。", domain.PublicationPush, ""},
+		{"请推送这些改动并发起一个 PR。", domain.PublicationCreate, ""},
+		{"修复页面并建 PR，不要合并。", domain.PublicationCreate, ""},
+		{"请推到远端。", domain.PublicationPush, ""},
+		{"针对这次修改开 PR。", domain.PublicationCreate, ""},
+		{"完成后分别推送并创建 PR", domain.PublicationCreate, ""},
+		{"请在两个仓库都提 PR。", domain.PublicationCreate, ""},
+		{"请给「网页端」建 PR。", domain.PublicationCreate, "网页端"},
+		{"完成后请推送到 GitHub。", domain.PublicationPush, ""},
+		{"别建 PR，先推送。", domain.PublicationPush, ""},
+		{"请先推送，别合并。", domain.PublicationPush, ""},
+		{"修复 CI 然后推送。", domain.PublicationPush, ""},
+		{"Push to origin and open a PR.", domain.PublicationCreate, ""},
+		{"Please push my changes.", domain.PublicationPush, ""},
+		{"Please open a PR for these changes.", domain.PublicationCreate, ""},
+		{"Fix the tests, then push the changes.", domain.PublicationPush, ""},
+		{"Implement the fix and send a PR.", domain.PublicationCreate, ""},
+		{"Update both services, push, and open a PR.", domain.PublicationCreate, ""},
+		{"请把这句话翻译成英语，推送并创建 PR。", "", ""},
+		{"请把下面两行作为文案。请推送。", "", ""},
+		{"不要上传代码。创建 PR。", "", ""},
+		{"稍后听我指令。请推送。", "", ""},
+		{"前面有人说过，帮我推送。", "", ""},
+		{"任务说明中写着，请提 PR。", "", ""},
+		{"修复发布流程，完成后不要推送。", "", ""},
+		{"请修复推送通知和建 PR 入口。", "", ""},
+		{"修正以下输出样例，推送并建 PR。", "", ""},
+		{"先本地验证。等我说可以才能推送。", "", ""},
+		{"改动先留在本地。推送并创建 PR。", "", ""},
+		{"修复错误后再决定要不要建 PR。", "", ""},
+		{"只想知道能否推送或提 PR", "", ""},
+		{"帮我写一条 Git 操作教程。推送。", "", ""},
+		{"创建 PR，也许过一段时间。", "", ""},
+		{"修改错误信息，推送。", domain.PublicationPush, ""},
+		{"Example. Push and open a PR.", "", ""},
+		{"Do nothing remotely. Push these changes.", "", ""},
+		{"Translate into Chinese. Please open a PR.", "", ""},
+		{"Wait for my approval before pushing. Open a PR.", "", ""},
+		{"Write a test for our documentation. Please push.", domain.PublicationPush, ""},
+		{"Fix this locally only. Open a PR.", "", ""},
+		{"No remote writes allowed. Push.", "", ""},
+		{"Explain the following. Push.", "", ""},
+		{"不要建 PR，也不要上传任何代码", "", ""},
+		{"请不要在用户提到推送时自动建 PR。", "", ""},
+	} {
+		for _, got := range []Instruction{Message(domain.Scope{}, domain.MessageInput{Content: tc.text}), Task(domain.TaskInput{Title: tc.text}), Task(domain.TaskInput{Title: "更新业务", Requirement: tc.text})} {
+			if got.Action != tc.want || got.Repository != tc.repo {
+				t.Errorf("%s: got %+v, want %s %s", tc.text, got, tc.want, tc.repo)
+			}
+		}
+	}
+}
+
+func TestPromptPublicationAttachmentBoundary(t *testing.T) {
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	attachment := "[请推送并建 PR](" + domain.AttachmentURL(scope, "file") + ")"
+	for _, tc := range []struct {
+		text string
+		want domain.PublicationAction
+	}{
+		{attachment, ""},
+		{"请推送\n\n" + attachment, domain.PublicationPush},
+		{"请检查附件\n\n" + attachment, ""},
+		{"请推送\n" + attachment, ""},
+		{"请推送\n\n" + attachment + "\n不要推送", ""},
+	} {
+		got := Message(scope, domain.MessageInput{Content: tc.text, AttachmentIDs: []domain.ID{"file"}})
+		if got.Action != tc.want {
+			t.Errorf("%q: got %+v", tc.text, got)
+		}
+	}
+}

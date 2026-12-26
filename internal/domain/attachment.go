@@ -27,3 +27,7 @@ type ToolReadAttachmentInput struct {
 	Offset       int64 `json:"offset,omitempty"`
 	Length       int   `json:"length,omitempty"`
 }
+
+func AttachmentURL(scope Scope, id ID) string {
+	return "/api/v1/projects/" + string(scope.ProjectID) + "/channels/" + string(scope.ChannelID) + "/attachments/" + string(id) + "/content"
+}

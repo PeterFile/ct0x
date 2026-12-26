@@ -297,6 +297,10 @@ type Reader interface {
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
+	PublicationRequest(Scope, ID) (PublicationRequest, error)
+	ActivePublicationRequest(Scope, ID) (PublicationRequest, error)
+	NextPublicationRequest() (PublicationRequest, error)
+	PublicationWorkInput(PublicationRequest) (WorkInput, error)
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
@@ -391,6 +395,7 @@ type Transaction interface {
 	InsertTurn(Turn) error
 	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
+	SavePublicationRequest(PublicationRequest) error
 	SaveWorktreePublication(WorktreePublication) error
 	ReserveReviewComment(WorktreePublication, string, string, ID) (bool, error)
 	InsertTurnWakeup(ID, ID) error
