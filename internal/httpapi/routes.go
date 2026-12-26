@@ -112,7 +112,13 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read(botMemoryPath, "", func(q request) (domain.BotMemory, error) {
 			return s.BotMemory(q.ctx, q.id("bot"))
 		})),
+		localAccountRoute(read(botMemoryPath+"/candidates", pageFields+" status", func(q request) (domain.MemoryCandidatePage, error) {
+			return s.BotMemoryCandidates(q.ctx, q.id("bot"), q.query.Get("status"), q.page)
+		})),
 		localAccountRoute(change(http.MethodPost, botMemoryPath+"/actions", "", http.StatusOK, func(q request, body domain.MemoryAction, m domain.Mutation) (domain.BotMemory, error) {
+			if (body.Action == "approve" || body.Action == "reject") && body.CandidateID != "" && q.r.Header.Get("Origin") == "" {
+				return domain.BotMemory{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面审核候选记忆"}
+			}
 			return s.ApplyMemoryAction(q.ctx, q.id("bot"), body, m)
 		})),
 		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {

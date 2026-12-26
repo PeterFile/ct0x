@@ -23,10 +23,25 @@ type activitySink struct {
 }
 
 type activityRedaction struct {
-	pending string
+	pending         string
+	memoryProposals map[string]bool
 }
 
 func (r *activityRedaction) apply(activity *domain.ProviderActivity, token string) {
+	if tool := activity.Tool; tool != nil && (tool.Operation == domain.ToolProposeMemory || r.memoryProposals[tool.Key] ||
+		tool.Name == "aw_member_propose_memory" || tool.Name == "mcp__aw_member__propose_memory") {
+		if tool.State == domain.LiveToolFailed || tool.State == domain.LiveToolSucceeded {
+			delete(r.memoryProposals, tool.Key)
+		} else {
+			if r.memoryProposals == nil {
+				r.memoryProposals = make(map[string]bool)
+			}
+			r.memoryProposals[tool.Key] = true
+		}
+		activity.Tool = &domain.ProviderToolActivity{
+			Key: tool.Key, Kind: domain.LiveConnector, State: tool.State, Operation: domain.ToolProposeMemory,
+		}
+	}
 	if token != "" && activity.Tool != nil &&
 		(strings.Contains(activity.Tool.Detail, token) || strings.Contains(activity.Tool.Error, token)) {
 		tool := *activity.Tool

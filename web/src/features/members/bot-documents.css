@@ -79,7 +79,7 @@
 .document-versions button[aria-pressed=false]:not(:hover, :focus-visible) { background: transparent; }
 .document-versions button > span + span { flex: none; }
 .document-versions button code { user-select: none; }
-.document-history pre {
+.document-history pre, .document-diff {
   overflow: auto;
   overscroll-behavior: contain;
   max-height: 15rem;

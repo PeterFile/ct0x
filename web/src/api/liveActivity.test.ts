@@ -41,6 +41,17 @@ it("关闭帧先到也呈现失败，旧版重放按身份去重并隐藏底层�
   expect(closed.get("t1")?.parts).toMatchObject([{ kind: "tool", tool: { name: "发送消息" } }, { kind: "receipt" }]);
 });
 
+it("记忆提议只展示操作和状态，失败也不回显内容与出处", () => {
+  const tools = [
+    { ...send, operation: "propose_memory" },
+    { kind: "tool", index: 2, name: "mcp__aw_member__propose_memory" },
+  ].map(tool => ({ ...tool, state: "failed", summary: "private", detail: "未审核的内容", error: "资料第 9 页" }));
+  const result = update(new Map(), { sequence: 1, replace: true, tools });
+  const parts = result.get("t1")?.parts;
+  expect(parts).toMatchObject(tools.map(() => ({ kind: "tool", tool: { name: "提交记忆建议", state: "failed" } })));
+  expect(JSON.stringify(parts)).not.toMatch(/private|未审核的内容|资料第 9 页/);
+});
+
 it("刷新后每份回执留在所属工具的时间位置，后续失败不会被推到聊天末尾", () => {
   let runs: ReadonlyMap<string, LiveRunActivity> = new Map();
   for (const n of [1, 2]) {

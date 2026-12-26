@@ -43,3 +43,41 @@
 @container (max-width: 30rem) {
   .memory-scopes { grid-template-columns: minmax(0, 1fr); }
 }
+.memory-views { gap: var(--space-1); }
+.memory-views button {
+  font-size: var(--text-compact);
+  padding-inline: var(--space-2);
+  border-color: transparent;
+}
+.memory-views button[aria-pressed=false]:not(:hover, :focus-visible) {
+  color: var(--color-secondary);
+  background: transparent;
+}
+.memory-views button span {
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  padding: 0 var(--space-1);
+  background: var(--color-selected-strong);
+  border-radius: var(--radius-control);
+}
+.memory-source { min-width: 0; }
+.memory-source summary {
+  color: var(--color-secondary);
+  width: fit-content;
+  padding-block: var(--space-2);
+}
+.memory-source > div {
+  gap: var(--space-2);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.memory-source .document-version code { white-space: normal; }
+.memory-entries .memory-approval { color: var(--color-text); }
+.memory-entries .template-exit, .memory-entries .template-exit .ws-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+.memory-entries .document-diff > span {
+  width: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

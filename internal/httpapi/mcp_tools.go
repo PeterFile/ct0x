@@ -379,6 +379,7 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolConfirmWorkInputArgs](domain.ToolConfirmWorkInput),
 	makeTool[domain.ToolReadTaskProgressInput](domain.ToolReadTaskProgress),
 	makeTool[domain.ToolProposeDecisionInput](domain.ToolProposeTaskDecision),
+	makeTool[domain.ToolProposeMemoryInput](domain.ToolProposeMemory),
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills),

@@ -52,6 +52,24 @@ func TestMCPDecodeFieldLevelChineseErrors(t *testing.T) {
 		wants []string
 	}{
 		{
+			name:  "proposal cannot supply an identity",
+			tool:  "propose_memory",
+			args:  `{"idempotency_key":"k1","content":"候选","source":"第 8 页","bot_id":"other"}`,
+			wants: []string{"bot_id", "未知"},
+		},
+		{
+			name:  "proposal needs a source",
+			tool:  "propose_memory",
+			args:  `{"idempotency_key":"k1","content":"候选"}`,
+			wants: []string{"source", "必填"},
+		},
+		{
+			name:  "proposal cannot replace a source",
+			tool:  "propose_memory",
+			args:  `{"idempotency_key":"k1","content":"候选","source":"第 8 页","source":"第 9 页"}`,
+			wants: []string{"source", "重复"},
+		},
+		{
 			name:  "unknown field artifacts on handback_work",
 			tool:  "handback_work",
 			args:  `{"idempotency_key":"k1","task_id":"t1","report":"结论","artifacts":[]}`,

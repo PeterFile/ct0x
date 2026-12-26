@@ -48,7 +48,7 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		},
 		BaseRevision: in.BaseRevision, Original: current.File, RestoreRevision: in.RestoreRevision,
 	}
-	var replay bool
+	var alreadySaved bool
 	err = d.service.db.Update(ctx, func(tx domain.Transaction) error {
 		prior, err := tx.ReserveIdempotency(write.Request)
 		if err != nil {
@@ -62,11 +62,19 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 			if receipt.Revision != current.Revision {
 				return documentChanged
 			}
-			replay = true
+			alreadySaved = true
 			return nil
 		}
 		if in.BaseRevision != current.Revision {
 			return documentChanged
+		}
+		if action != nil && action.Action == "reject" {
+			if err := tx.ReviewMemoryCandidate(d.key.BotID, action.CandidateID, "", now()); err != nil {
+				return err
+			}
+			alreadySaved = true
+			write.Request.Result, _ = json.Marshal(documentReceipt{Revision: current.Revision})
+			return tx.CompleteIdempotency(write.Request)
 		}
 		if current.Conflict && !in.ResolveConflict {
 			return documentConflict
@@ -86,7 +94,7 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		}
 		return tx.SaveDocumentWrite(d.key, write)
 	})
-	if err != nil || replay {
+	if err != nil || alreadySaved {
 		return current, err
 	}
 	var candidate domain.DocumentFile
@@ -158,7 +166,7 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 			}
 		}
 		if !conflict {
-			if err := checkMemoryScope(tx, write.Memory); errors.Is(err, domain.NotFound) || errors.Is(err, domain.Conflict) {
+			if err := finishMemoryWrite(tx, current, write.Memory); errors.Is(err, domain.NotFound) || errors.Is(err, domain.Conflict) {
 				current.Conflict, conflict = true, true
 			} else if err != nil {
 				return err
