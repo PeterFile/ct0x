@@ -192,7 +192,25 @@ func (s *Service) refreshBotMembers(tx domain.Transaction, events *[]domain.Even
 		applyBot(&member.MemberInput, bot)
 		member.Avatar = &bot.Avatar
 		if provider != member.ProviderID && member.AssignedAccount.AccountID != "" {
-			return domain.Problem{Code: domain.Conflict, Message: "请先在频道中更换此 Bot 的固定账号，或为该频道单独指定原来的 Agent"}
+			project, err := tx.Project(scope.ProjectID)
+			if err != nil {
+				return err
+			}
+			channel, err := tx.Channel(scope)
+			if err != nil {
+				return err
+			}
+			restore := ""
+			switch {
+			case project.ArchivedAt != nil && channel.ArchivedAt != nil:
+				restore = "先恢复项目和频道，再"
+			case project.ArchivedAt != nil:
+				restore = "先恢复项目，再"
+			case channel.ArchivedAt != nil:
+				restore = "先恢复频道，再"
+			}
+			return domain.Problem{Code: domain.Conflict, Message: "项目「" + project.Name + "」的频道「" + channel.Name +
+				"」为此 Bot 绑定了固定账号。请" + restore + "在该频道选择「跟随默认账号」，或单独指定原来的 Agent。"}
 		}
 		if err := requireActiveScope(tx, scope); err == archivedScope {
 			continue

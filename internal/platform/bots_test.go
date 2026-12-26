@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -237,7 +238,7 @@ func TestBotRespectsChannelAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	account := domain.ProviderAccount{ID: "fixed", Label: "工作", ProviderID: "test", Priority: 1, Revision: 1, AuthRevision: 1}
+	account := domain.ProviderAccount{ID: "fixed", Label: "私有账号名", ProviderID: "test", Priority: 1, Revision: 1, AuthRevision: 1}
 	policy := domain.AccountPolicy{AccountID: account.ID}
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		if err := tx.SaveProviderAccount(account); err != nil {
@@ -261,8 +262,38 @@ func TestBotRespectsChannelAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit := domain.BotInput{Name: "换服务商", Role: "核对", ProviderID: "other"}
-	if _, err := f.s.SaveBot(f.ctx, bot.ID, edit, key("switch")); !errors.Is(err, domain.Conflict) {
-		t.Fatalf("允许沿用其他服务商的固定账号 %v", err)
+	checkConflict := func(recovery string) {
+		t.Helper()
+		_, err := f.s.SaveBot(f.ctx, bot.ID, edit, key("switch"))
+		if !errors.Is(err, domain.Conflict) {
+			t.Fatalf("允许沿用其他服务商的固定账号 %v", err)
+		}
+		for _, detail := range []string{"项目「测试」", "频道「群」", "跟随默认账号", "原来的 Agent", recovery} {
+			if !strings.Contains(err.Error(), detail) {
+				t.Fatalf("账号冲突缺少 %q，得到 %v", detail, err)
+			}
+		}
+		if strings.Contains(err.Error(), account.Label) || strings.Contains(err.Error(), string(account.ID)) ||
+			recovery == "" && strings.Contains(err.Error(), "恢复") {
+			t.Fatalf("账号冲突暴露账号或错误提示恢复 %v", err)
+		}
+	}
+	checkConflict("")
+	archived := true
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive-channel")); err != nil {
+		t.Fatal(err)
+	}
+	checkConflict("先恢复频道")
+	if _, err := f.s.UpdateProject(f.ctx, f.scope.ProjectID, domain.ScopeUpdate{Archived: &archived}, key("archive-project")); err != nil {
+		t.Fatal(err)
+	}
+	checkConflict("先恢复项目和频道")
+	archived = false
+	if _, err := f.s.UpdateProject(f.ctx, f.scope.ProjectID, domain.ScopeUpdate{Archived: &archived}, key("restore-project")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("restore-channel")); err != nil {
+		t.Fatal(err)
 	}
 	unchanged, err := f.s.Bot(f.ctx, bot.ID)
 	if err != nil || unchanged.ProviderID != "test" || unchanged.Name != bot.Name {
