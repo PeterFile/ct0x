@@ -136,7 +136,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
-	s.wg.Go(func() { s.reconcileInterruptedChats(ctx) })
+	s.wg.Go(func() { s.reconcileInterruptedRuns(ctx) })
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)
@@ -275,7 +275,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		if err := s.checkRunCapacity(tx, len(active)); err != nil {
+		if err := s.checkRunCapacity(tx, occupiedSlots(active)); err != nil {
 			return err
 		}
 		w, err := tx.Wakeup(id)
@@ -878,7 +878,10 @@ func (s *Service) execute(ctx context.Context, job run) {
 	defer cancel()
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
-		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账"}
+		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账", WriteEvidence: receipt.WriteEvidence}
+		if receipt.State == domain.RunNotStarted && receipt.AcceptedAt == nil {
+			frozen.WriteEvidence = domain.WriteInputNotSent
+		}
 		freezeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
 		if freezeErr := s.finishRun(freezeCtx, job, frozen, plan); freezeErr != nil {
@@ -1409,7 +1412,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
+			if receipt.WriteEvidence != "" || scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {

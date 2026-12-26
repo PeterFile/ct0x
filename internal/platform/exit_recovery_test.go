@@ -2,7 +2,6 @@ package platform_test
 
 import (
 	"context"
-	"encoding/json"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +10,42 @@ import (
 )
 
 func TestInterruptedExecutionRecovery(t *testing.T) {
+	t.Run("safe_delegate_notifies_the_owner_once", func(t *testing.T) {
+		f := collaborationSetup(t, false)
+		owner := f.next(t)
+		run := f.p.run
+		f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+			receipt, err := run(ctx, req, emit)
+			if receipt.State == domain.RunUnknown {
+				receipt.WriteEvidence = domain.WriteNoneConfirmed
+			}
+			return receipt, err
+		}
+		f.requestDelegation(t)
+		delegate := f.next(t)
+		close(owner.release)
+		f.waitForSettled(t, owner.identity.TurnID)
+		f.p.inspect.Store(domain.ProcessAbsent)
+		delegate.outcome <- domain.RunUnknown
+		reply := f.next(t)
+		if reply.identity.MemberID != owner.identity.MemberID || reply.identity.TaskID != f.task.ID || reply.identity.TurnID == owner.identity.TurnID {
+			t.Fatalf("失败结果没有送回原任务的负责人 %v", reply.identity.TurnID)
+		}
+		recovered, err := f.s.AgentRun(f.ctx, delegate.identity.TurnID)
+		if err != nil || recovered.State != domain.RunFailedReconciled || recovered.Reconciliation == nil {
+			t.Fatalf("委派退出没有核对记录 %v %v", recovered.State, err)
+		}
+		close(reply.release)
+		f.waitForSettled(t, reply.identity.TurnID)
+		reopenFixture(t, &f.fixture)
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		runs, err := f.s.AgentRuns(f.ctx, f.scope, f.child.ID, domain.PageQuery{})
+		if err != nil || len(runs.Items) != 1 || runs.Items[0].State != domain.RunFailedReconciled {
+			t.Fatalf("重启后已核对的委派状态异常 %v", err)
+		}
+	})
 	for _, tc := range []struct {
 		name       string
 		task, safe bool
@@ -31,9 +66,7 @@ func TestInterruptedExecutionRecovery(t *testing.T) {
 				if calls.Add(1) > 1 {
 					r.State, r.NativeSessionID, r.FinishedAt, r.Text = domain.RunSucceeded, "next", &at, "独立任务已完成"
 				} else if tc.safe {
-					if err := json.Unmarshal([]byte(`{"write_evidence":"no_writes"}`), &r); err != nil {
-						return r, err
-					}
+					r.WriteEvidence = domain.WriteNoneConfirmed
 				}
 				return r, emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: r.NativeSessionID})
 			}

@@ -38,6 +38,9 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 	defer func() {
 		p.runMu.Lock()
 		if !p.closeCodex(req.SessionID, run) {
+			if r.State == domain.RunNotStarted {
+				r.WriteEvidence = domain.WriteInputNotSent
+			}
 			r.State = domain.RunUnknown
 		}
 		p.runMu.Unlock()

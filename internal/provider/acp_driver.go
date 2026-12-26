@@ -50,6 +50,9 @@ func (a *acpDriver) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult
 		return adapterResult{state: domain.RunNotStarted}, domain.Invalid
 	}
 	defer a.questions.close()
+	if req.Prompt != "" {
+		a.receipt.WriteEvidence = domain.WriteInputNotSent
+	}
 	init, err := a.initialize(a.spec.agentName != "")
 	if err != nil {
 		return acpSetupError(err)
@@ -107,6 +110,7 @@ func (a *acpDriver) run(req domain.RunRequest, mcp *acpMCPServer) (adapterResult
 	if req.Prompt == "" {
 		return a.compact()
 	}
+	a.receipt.WriteEvidence = ""
 	return a.prompt(req)
 }
 

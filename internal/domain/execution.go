@@ -282,7 +282,15 @@ type Usage struct {
 	OutputTokens    int64 `json:"output_tokens"`
 }
 
+type WriteEvidence string
+
+const (
+	WriteInputNotSent  WriteEvidence = "input_not_sent"
+	WriteNoneConfirmed WriteEvidence = "no_writes"
+)
+
 type ExecutionReceipt struct {
+	WriteEvidence               WriteEvidence                `json:"write_evidence,omitempty"`
 	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
@@ -306,8 +314,9 @@ type ExecutionReceipt struct {
 }
 
 type Turn struct {
-	AcceptedNativeID string `json:"-"`
-	ID               ID     `json:"id"`
+	ProcessExitedAt  *time.Time `json:"process_exited_at,omitempty"`
+	AcceptedNativeID string     `json:"-"`
+	ID               ID         `json:"id"`
 	Scope
 	TaskID            ID                `json:"task_id,omitempty"`
 	ContextThrough    int64             `json:"context_through"`

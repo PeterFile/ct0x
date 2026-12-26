@@ -101,7 +101,7 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 		if err != nil {
 			return domain.TerminalRun{}, err
 		}
-		if err := s.checkRunCapacity(tx, len(active)); err != nil {
+		if err := s.checkRunCapacity(tx, occupiedSlots(active)); err != nil {
 			return domain.TerminalRun{}, err
 		}
 		at := now()
@@ -125,6 +125,16 @@ func (s *Service) StartTerminal(ctx context.Context, scope domain.Scope, in doma
 		s.executeTerminal(runCtx, driver, run, in, live)
 	})
 	return run, nil
+}
+
+func occupiedSlots(turns []domain.Turn) int {
+	count := 0
+	for _, t := range turns {
+		if t.State != domain.RunUnknown || t.ProcessExitedAt == nil {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Service) checkRunCapacity(tx domain.Transaction, activeTurns int) error {

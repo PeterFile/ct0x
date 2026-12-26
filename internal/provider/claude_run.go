@@ -543,6 +543,7 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 		}
 		_ = exitCode
 		cleanRuntime = false
+		r.WriteEvidence = domain.WriteInputNotSent
 		r.State, r.Reason = domain.RunUnknown, "Claude Code 初始化中断，等待对账"
 		return r, false, err
 	}

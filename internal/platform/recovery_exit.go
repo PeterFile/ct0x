@@ -9,7 +9,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (s *Service) reconcileInterruptedChats(ctx context.Context) {
+func (s *Service) reconcileInterruptedRuns(ctx context.Context) {
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	for ctx.Err() == nil {
@@ -18,11 +18,11 @@ func (s *Service) reconcileInterruptedChats(ctx context.Context) {
 		})
 		if err == nil {
 			for _, turn := range turns {
-				if turn.TaskID == "" && turn.State == domain.RunUnknown && turn.Process.PID > 1 &&
+				if turn.ProcessExitedAt == nil && turn.State == domain.RunUnknown && turn.Process.PID > 1 &&
 					turn.Process.PID == turn.Process.PGID && turn.Process.BootID != "" && turn.Process.StartedAt != "" {
-					if err := s.reconcileInterruptedChat(ctx, turn); err != nil && ctx.Err() == nil &&
+					if err := s.reconcileInterruptedRun(ctx, turn); err != nil && ctx.Err() == nil &&
 						!errors.Is(err, domain.NotFound) && !errors.Is(err, domain.PreconditionFailed) {
-						slog.Warn("聊天对账未完成", "turn_id", turn.ID, "error", err)
+						slog.Warn("运行对账未完成", "turn_id", turn.ID, "error", err)
 					}
 				}
 			}
@@ -35,7 +35,7 @@ func (s *Service) reconcileInterruptedChats(ctx context.Context) {
 	}
 }
 
-func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.Turn) error {
+func (s *Service) reconcileInterruptedRun(ctx context.Context, expected domain.Turn) error {
 	driver, err := view(ctx, s, func(r domain.Reader) (processDriver, error) {
 		if err := requireRecoverableExecution(r, expected.Scope, expected.ID); err != nil {
 			return processDriver{}, err
@@ -49,18 +49,18 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 	if err != nil || state != domain.ProcessAbsent {
 		return err
 	}
-	finalState := domain.RunFailedReconciled
-	reason := "已核对进程组退出，本轮回复未完成"
+	var finalState domain.RunState
+	reason := "已核实进程退出且无未确认的写入，本轮未完成"
 	if expected.CancelRequestedAt != nil {
-		finalState, reason = domain.RunAbortedAfterCrash, "已核对进程组退出，取消已生效"
+		reason = "已核实进程退出且无未确认的写入，取消已生效"
 	}
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		turn, err := tx.Turn(expected.ID)
 		if err != nil {
 			return err
 		}
-		if turn.State != domain.RunUnknown || turn.TaskID != "" || turn.SessionID != expected.SessionID ||
-			turn.Process != expected.Process || turn.ClaimToken != expected.ClaimToken {
+		if turn.State != domain.RunUnknown || turn.ProcessExitedAt != nil || turn.SessionID != expected.SessionID ||
+			turn.Process != expected.Process || turn.ClaimToken != expected.ClaimToken || !turn.UpdatedAt.Equal(expected.UpdatedAt) {
 			return domain.PreconditionFailed
 		}
 		if err := requireRecoverableExecution(tx, turn.Scope, turn.ID); err != nil {
@@ -72,12 +72,26 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 			}
 			return domain.PreconditionFailed
 		}
-		claims, err := tx.Claims(turn.ID)
-		if err != nil {
+		attempt, err := tx.TurnAttempt(turn.ID)
+		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err
 		}
-		if len(claims) != 0 {
-			return domain.PreconditionFailed
+		volume, err := readWorktreeVolume(tx, turn, attempt.ID)
+		if err != nil || volume != nil {
+			return err
+		}
+		at := now()
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: domain.Platform,
+			Type: "process_exit_verified", EntityType: "turn", EntityID: turn.ID, CreatedAt: at, Payload: auditPayload(turn.Process)}); err != nil {
+			return err
+		}
+		if !noUnverifiedWrites(turn) || attempt.Worktree != nil {
+			emit(events, domain.EventTurn, turn.Scope, turn.ID)
+			return nil
+		}
+		finalState = domain.RunFailedReconciled
+		if turn.CancelRequestedAt != nil {
+			finalState = domain.RunAbortedAfterCrash
 		}
 		batch, err := tx.TurnWakeups(turn.ID)
 		if err != nil {
@@ -87,7 +101,6 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 		for _, wake := range batch {
 			wakes = append(wakes, wake.ID)
 		}
-		at := now()
 		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: domain.Platform,
 			Type: "execution_reconciled", EntityType: "turn", EntityID: turn.ID, CreatedAt: at,
 			Payload: auditPayload(struct {
@@ -98,17 +111,32 @@ func (s *Service) reconcileInterruptedChat(ctx context.Context, expected domain.
 			return err
 		}
 		turn.State, turn.Reason, turn.UpdatedAt = finalState, reason, at
-		if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
-			return err
-		}
-		if err := settleRunBatch(tx, events, turn, domain.WakeupSettled); err != nil {
-			return err
-		}
-		emit(events, domain.EventTurn, turn.Scope, turn.ID)
-		return nil
+		return settleReconciledRun(tx, events, turn)
 	}); err != nil {
 		return err
 	}
-	s.events.FinishLiveActivity(expected.ID, finalState, reason)
+	if finalState != "" {
+		s.events.FinishLiveActivity(expected.ID, finalState, reason)
+	}
 	return nil
+}
+
+func noUnverifiedWrites(t domain.Turn) bool {
+	r := t.Receipt
+	if r == nil || r.State != domain.RunUnknown || r.Process != t.Process || r.ToolsCropped || r.NativeWorker != nil || r.WorktreeVolumeLease != nil {
+		return false
+	}
+	switch r.WriteEvidence {
+	case domain.WriteInputNotSent:
+		return t.AcceptedAt == nil && r.AcceptedAt == nil && len(r.Tools) == 0 && r.Usage == nil && t.ReplyMessageID == ""
+	case domain.WriteNoneConfirmed:
+		for _, tool := range r.Tools {
+			if tool.Kind != domain.LiveRead || tool.Uncertain {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
 }
