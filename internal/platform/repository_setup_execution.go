@@ -3,6 +3,7 @@ package platform
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -40,12 +41,15 @@ func (record setupRecord) audit(tx domain.Transaction, turn domain.Turn, state s
 		EntityType: "repository_setup", EntityID: turn.ID, Type: state, Payload: auditPayload(record), CreatedAt: now()})
 }
 
-func interruptedSetup(r domain.Reader, t *domain.Turn) (bool, error) {
+func interruptedSetup(r domain.Reader, t *domain.Turn, a domain.Attempt) (bool, error) {
 	events, err := r.RepositorySetupEvents(t.Scope, t.ID)
 	if err != nil || len(events) == 0 {
 		return false, err
 	}
 	last := events[len(events)-1]
+	if len(a.RepositoryWorktrees) != 0 && last.Type == "setup_succeeded" && validSetupReceipts(events, a.RepositoryWorktrees) {
+		return false, nil
+	}
 	var record setupRecord
 	if last.ActorID != domain.Platform || json.Unmarshal(last.Payload, &record) != nil {
 		return false, domain.PreconditionFailed
@@ -187,7 +191,7 @@ func verifySetupLaunch(r domain.Reader, job run, repo domain.ProjectRepository, 
 	if err != nil || current != repo || current.SetupTrust == "" {
 		return setupRecheck
 	}
-	source := domain.ProjectRoot{ID: repo.ID, NodeID: repo.NodeID, MemberID: job.member.ID, ResolvedRoot: repo.RootPath, ResourceKey: repo.ResourceKey}
+	source := repositorySource(repo, job.member.ID)
 	if err := verifyWorktreeLaunch(r, job, source); err != nil {
 		return err
 	}
@@ -196,12 +200,27 @@ func verifySetupLaunch(r domain.Reader, job run, repo domain.ProjectRepository, 
 	}
 	a, err := r.TurnAttempt(job.turn.ID)
 	if err != nil || a.ID != job.attempt.ID || a.State != domain.RunStarting || a.CancelRequestedAt != nil ||
-		treeID != a.ID || a.Worktree == nil || *a.Worktree != tree {
+		a.Worktree == nil || treeID != job.treeID || tree.State != domain.WorktreeActive {
 		return domain.PreconditionFailed
+	}
+	if job.repository.ID == "" {
+		if treeID != a.ID || *a.Worktree != tree {
+			return domain.PreconditionFailed
+		}
+	} else {
+		trees := a.RepositoryWorktrees
+		if len(trees) == 0 || len(trees) > len(job.repositories) || trees[0].ID != a.ID || trees[0].Worktree == nil || *trees[0].Worktree != *a.Worktree {
+			return domain.PreconditionFailed
+		}
+		current := trees[len(trees)-1]
+		if current.ID != treeID || current.RepositoryID != repo.ID || current.Worktree == nil || *current.Worktree != tree ||
+			job.repositories[len(trees)-1].repository.ID != repo.ID {
+			return domain.PreconditionFailed
+		}
 	}
 	wake, err := r.Wakeup(job.wakeup.ID)
 	if err != nil || wake.Scope != job.turn.Scope || wake.MemberID != job.member.ID || wake.AssignmentID != a.AssignmentID ||
-		wake.AttemptID != a.ID || wake.TaskID != a.TaskID || wake.State != domain.WakeupClaimed || !wake.UseWorktree || wake.BaseCommit != tree.BaseCommit {
+		wake.AttemptID != a.ID || wake.TaskID != a.TaskID || wake.State != domain.WakeupClaimed || !wake.UseWorktree || wake.BaseCommit != a.Worktree.BaseCommit {
 		return domain.PreconditionFailed
 	}
 	roots, err := r.TurnExecutionRoots(job.turn.ID)
@@ -236,13 +255,89 @@ func verifyPausedSetup(r domain.Reader, job run, state worktreeReviewState) erro
 	if err != nil {
 		return err
 	}
-	var record setupRecord
-	if len(events) != 2 || events[0].ActorID != domain.Platform || events[1].ActorID != domain.Platform ||
-		events[0].Type != "setup_started" || events[1].Type != "setup_failed" || !bytes.Equal(events[0].Payload, events[1].Payload) ||
-		json.Unmarshal(events[0].Payload, &record) != nil || record.RepositoryID != job.worktreeSourceRoot().ID ||
-		record.TreeID != job.previousWorktree || record.Commit != a.Worktree.BaseCommit ||
-		record.Process.PID <= 1 || record.Process.PID != record.Process.PGID || record.Process.BootID == "" || record.Process.StartedAt == "" {
+	trees := a.RepositoryWorktrees
+	if len(job.repositories) == 0 {
+		trees = []domain.RepositoryWorktree{{ID: job.previousWorktree, RepositoryID: job.worktreeSourceRoot().ID, Worktree: a.Worktree}}
+	} else if err := verifyPausedRepositories(r, job, state); err != nil {
+		return err
+	}
+	if !validSetupReceipts(events, trees) || events[len(events)-1].Type != "setup_failed" && len(trees) >= len(job.repositories) {
 		return domain.PreconditionFailed
+	}
+	return nil
+}
+
+func validSetupReceipts(events []domain.AuditEvent, trees []domain.RepositoryWorktree) bool {
+	if len(events) == 0 || len(events)%2 != 0 || len(events)/2 > len(trees) {
+		return false
+	}
+	next := 0
+	for i := 0; i < len(events); i += 2 {
+		start, end := events[i], events[i+1]
+		var record setupRecord
+		if start.ActorID != domain.Platform || end.ActorID != domain.Platform || start.Type != "setup_started" ||
+			!bytes.Equal(start.Payload, end.Payload) || json.Unmarshal(start.Payload, &record) != nil ||
+			start.ID != domain.ID("setup-"+string(record.TreeID)) || record.Process.PID <= 1 || record.Process.PID != record.Process.PGID ||
+			record.Process.BootID == "" || record.Process.StartedAt == "" || len(record.SHA256) != 64 {
+			return false
+		}
+		if _, err := hex.DecodeString(record.SHA256); err != nil {
+			return false
+		}
+		for next < len(trees) && trees[next].ID != record.TreeID {
+			next++
+		}
+		if next == len(trees) || trees[next].RepositoryID != record.RepositoryID || trees[next].Worktree == nil ||
+			trees[next].Worktree.BaseCommit != record.Commit || trees[next].Worktree.State != domain.WorktreeActive {
+			return false
+		}
+		next++
+		if end.Type != "setup_succeeded" && (end.Type != "setup_failed" || i+2 != len(events) || next != len(trees)) {
+			return false
+		}
+	}
+	return true
+}
+
+func verifyPausedRepositories(r domain.Reader, job run, state worktreeReviewState) error {
+	a, t := state.attempt, state.turn
+	trees := a.RepositoryWorktrees
+	if job.pausedWorktree != a.ID || len(trees) == 0 || len(trees) > len(job.repositories) || trees[0].ID != a.ID {
+		return domain.PreconditionFailed
+	}
+	roots, err := r.TurnExecutionRoots(t.ID)
+	if err != nil {
+		return err
+	}
+	for i, target := range job.repositories {
+		source := repositorySource(target.repository, t.MemberID)
+		if i >= len(trees) {
+			if !slices.ContainsFunc(roots, func(root domain.TurnExecutionRoot) bool {
+				return root.Scope == t.Scope && root.AttemptID == a.ID && root.MemberID == t.MemberID && root.NodeID == source.NodeID &&
+					root.SourceRootID == source.ID && root.DelegationID == "" && root.ResolvedRoot == source.ResolvedRoot && root.ResourceKey == source.ResourceKey
+			}) {
+				return domain.Forbidden
+			}
+			continue
+		}
+		tree := trees[i]
+		if tree.RepositoryID != source.ID || tree.Worktree == nil || tree.Worktree.State != domain.WorktreeActive {
+			return domain.PreconditionFailed
+		}
+		if i == 0 {
+			continue
+		}
+		prior, err := readWorktreeReview(r, a.ProjectID, tree.ID)
+		if err != nil || prior.attempt.ID != a.ID || prior.turn.ID != t.ID || prior.repository == nil || prior.repository.ID != source.ID ||
+			prior.seal.Revision != "" || prior.application.State != "" || prior.volume != nil {
+			return domain.PreconditionFailed
+		}
+		if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, tree.ID); err != nil {
+			return err
+		}
+		if err := verifyContinuationRoots(r, prior, source); err != nil {
+			return err
+		}
 	}
 	return nil
 }

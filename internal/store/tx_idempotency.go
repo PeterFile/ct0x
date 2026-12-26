@@ -155,7 +155,9 @@ func (r repository) scopedAuditEvents(scope domain.Scope, entity string, id doma
 		FROM audit_events INDEXED BY idx_audit_events_entity
 		WHERE entity_type=? AND entity_id=? AND project_id=? AND channel_id=?`
 	order := " ORDER BY seq LIMIT 5"
-	if latest {
+	if entity == "repository_setup" {
+		order = " ORDER BY seq"
+	} else if latest {
 		order = " ORDER BY seq DESC LIMIT 5"
 	}
 	return readList(r, func(row scanner) (a domain.AuditEvent, err error) {

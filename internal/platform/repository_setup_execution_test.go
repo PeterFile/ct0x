@@ -604,7 +604,7 @@ func TestRepositorySetupContinuation(t *testing.T) {
 	requireRepositorySandbox(t)
 	base, f, a := newSetupTask(t, "printf once >> counter\n", true)
 	f.fixture, f.task.ID = base, a.TaskID
-	f.startAnswerRuns(t)
+	startAnswerWorkspace(t, &f)
 	first := f.next(t)
 	question := f.ask(t, first, "继续吗")
 	f.complete(t, first)

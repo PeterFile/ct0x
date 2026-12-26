@@ -49,7 +49,7 @@ func TestRepositorySetupFreshContinuation(t *testing.T) {
 			write(f.root, "removed", "original")
 			f.git(t, "add", ".")
 			f.git(t, "commit", "-qm", "inputs")
-			f.startAnswerRuns(t)
+			startAnswerWorkspace(t, &f)
 			first := f.next(t)
 			<-f.p.runs
 			old := first.request.CWD
@@ -275,7 +275,7 @@ func TestRepositorySetupPublishedContinuation(t *testing.T) {
 			w.git(t, "add", ".gitignore", ".env.example")
 			w.git(t, "commit", "-qm", "inputs")
 			source := w.git(t, "rev-parse", "HEAD")
-			w.startAnswerRuns(t)
+			startAnswerWorkspace(t, &w)
 			first := w.next(t)
 			<-w.p.runs
 			w.owner.ID = first.identity.MemberID

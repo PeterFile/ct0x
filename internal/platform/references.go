@@ -37,21 +37,27 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 	}
 	source := domain.ProjectRoot{NodeID: project.NodeID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
 	if id != project.ID {
-		a, err := r.Attempt(scope.ProjectID, id)
+		state, err := readWorktreeReview(r, scope.ProjectID, id)
+		a := state.attempt
 		if err != nil || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
 			return referenceCopy{}, staleReference
 		}
 		task, err := r.Task(scope, a.TaskID)
-		if err != nil || (task.ActiveAttemptID != id && task.CompletedAttemptID != id) {
+		if err != nil || (task.ActiveAttemptID != a.ID && task.CompletedAttemptID != a.ID) {
 			return referenceCopy{}, staleReference
 		}
 		name = "子区工作树 · " + textExcerpt(task.Title, 90) + " · " + string(id[:min(len(id), 8)])
+		sourceID := project.ID
+		if state.repository != nil {
+			sourceID = state.repository.ID
+			name = state.repository.Name + " · " + name
+		}
 		roots, err := r.TurnExecutionRoots(a.TurnID)
 		if err != nil {
 			return referenceCopy{}, err
 		}
 		index := slices.IndexFunc(roots, func(root domain.TurnExecutionRoot) bool {
-			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceRootID == project.ID &&
+			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceRootID == sourceID &&
 				root.ResolvedRoot == a.Worktree.Path && root.DelegationID == ""
 		})
 		if index < 0 {
@@ -76,13 +82,20 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 			return nil, err
 		}
 		var copies []referenceCopy
-		if project.RootPath != "" {
+		var task domain.TaskDetails
+		if taskID != "" {
+			task, err = r.Task(scope, taskID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if len(task.RepositoryIDs) == 0 && project.RootPath != "" {
 			origin, err := fileCopy(r, scope, scope.ProjectID)
 			if err != nil {
 				return nil, err
 			}
 			copies = append(copies, origin)
-		} else if dir := s.projectWorkDir(project); dir != "" {
+		} else if dir := s.projectWorkDir(project); len(task.RepositoryIDs) == 0 && dir != "" {
 			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
 				origin, err := fileCopy(r, scope, scope.ProjectID)
 				if err != nil {
@@ -92,10 +105,6 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 			}
 		}
 		if taskID != "" {
-			task, err := r.Task(scope, taskID)
-			if err != nil {
-				return nil, err
-			}
 			id := task.ActiveAttemptID
 			if id == "" {
 				id = task.CompletedAttemptID
@@ -105,8 +114,15 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 				if err != nil {
 					return nil, err
 				}
-				if a.Worktree != nil && a.Worktree.State == domain.WorktreeActive {
-					tree, err := fileCopy(r, scope, id)
+				trees := a.RepositoryWorktrees
+				if len(trees) == 0 && len(task.RepositoryIDs) == 0 {
+					trees = []domain.RepositoryWorktree{{ID: id, Worktree: a.Worktree}}
+				}
+				for _, row := range trees {
+					if row.Worktree == nil || row.Worktree.State != domain.WorktreeActive {
+						continue
+					}
+					tree, err := fileCopy(r, scope, row.ID)
 					if err != nil {
 						return nil, err
 					}

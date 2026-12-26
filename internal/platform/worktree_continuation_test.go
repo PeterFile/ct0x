@@ -42,11 +42,11 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 			t.Fatal(err)
 		}
 	}
-	f.startAnswerRuns(t)
+	startAnswerWorkspace(t, f)
 	return f
 }
 
-func (f *answerWorkspace) startAnswerRuns(t *testing.T) {
+func startAnswerWorkspace(t *testing.T, f *answerWorkspace) {
 	t.Helper()
 	f.running = make(chan taskRun, 1)
 	f.wait = 20 * time.Second
