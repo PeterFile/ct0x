@@ -14,6 +14,7 @@ export type JournalContext = {
 };
 
 const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: "删除" };
+export const directReconcileWarning = "之前的操作可能已生效。系统核实进程已退出后，才会将本轮标记为失败，不会重发原消息。排队的消息可能继续执行，未确认的费用仍需核对。";
 const resources: Record<string, string> = {
   quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
@@ -85,6 +86,12 @@ export function writeDetails(write: Write, context: JournalContext) {
   let danger = write.method === "DELETE";
   if (direct) {
     action = last === "direct-chats" ? "新建私聊" : last === "read" ? "更新已读位置" : "发送私聊消息";
+    if (last === "reconcile") {
+      action = "核对私聊执行";
+      scope = "原轮次　" + field("turn_id");
+      warning = directReconcileWarning;
+      danger = true;
+    }
     evidence = [field("through_message_id") && "读到消息　" + field("through_message_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
     if (!validDirectWrite(write)) blocked = "私聊请求的范围或内容无效，请核对原请求。";

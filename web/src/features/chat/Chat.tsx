@@ -1366,7 +1366,8 @@ export function Chat({
         </LiveActivity>
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
-          <DirectActivity chat={direct} revision={messageRevision + Number(activityFresh)} visible={visible} refresh={onDirectChange} onPreview={setPreview} />
+          <DirectActivity chat={direct} messages={feed.items} revision={messageRevision + Number(activityFresh)}
+            visible={visible} refresh={onDirectChange} onPreview={setPreview} />
         </>}
         {changed.error && <div className="button-row history-state" role="alert">
           <span>本页消息的文件变更读取失败</span>

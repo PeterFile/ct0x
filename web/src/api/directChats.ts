@@ -1,10 +1,10 @@
 import type { Write } from "./client";
-import type { DirectChat, DirectChatInput, Message, MessageInput, MessageResult } from "./types";
+import type { DirectChat, DirectChatInput, DirectReconciliation, Message, MessageInput, MessageResult } from "./types";
 
 export const directChatsPath = "/api/v1/direct-chats";
 export const directPath = (id: string) => directChatsPath + "/" + encodeURIComponent(id);
 
-function validId(value: unknown) {
+export function validId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(value);
 }
 
@@ -16,8 +16,9 @@ export function validDirectWrite({ method, path, body }: Pick<Write, "method" | 
     return only("bot_id", "title", "project_id") && validId(bot_id) && typeof title === "string" &&
       (project_id === undefined || validId(project_id));
   }
-  const match = path.match(/^\/api\/v1\/direct-chats\/([a-zA-Z0-9_-]+)\/(messages|read)$/);
+  const match = path.match(/^\/api\/v1\/direct-chats\/([a-zA-Z0-9_-]+)\/(messages|read|reconcile)$/);
   if (!match) return false;
+  if (match[2] === "reconcile") return only("turn_id") && validId((body as DirectReconciliation).turn_id);
   if (match[2] === "read") return only("through_message_id") && validId((body as DirectChat).through_message_id);
   const { content, reply_to_message_id, attachment_ids } = body as MessageInput;
   return only("content", "reply_to_message_id", "attachment_ids") && typeof content === "string" && !!content.trim() &&
@@ -32,6 +33,11 @@ export function inDirectChat(message: Message, path: string) {
 }
 
 export function confirmedDirectWrite({ path, body }: Write, result: unknown) {
+  if (path.endsWith("/reconcile")) {
+    const receipt = result as DirectReconciliation | undefined;
+    return receipt?.state === "failed" && receipt.turn_id === (body as DirectReconciliation).turn_id &&
+      validId(receipt.direct_chat_id) && directPath(receipt.direct_chat_id) + "/reconcile" === path;
+  }
   if (path.endsWith("/messages")) {
     const message = (result as MessageResult | undefined)?.message;
     const input = body as MessageInput;

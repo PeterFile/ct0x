@@ -45,8 +45,28 @@ it.each([
   ["a/messages", { content: "正文", attachment_ids: [""] }],
   ["a/messages", { content: "正文", references: [{ kind: "task" }] }],
   ["a/read", { through_message_id: "" }],
+  ["a/reconcile", { turn_id: " " }],
+  ["a/reconcile", { turn_id: "turn", state: "failed" }],
+  ["a/reconcile", { turn_id: "turn", direct_chat_id: "b" }],
   ["b/../a/messages", { content: "正文" }],
 ])("不重放范围或字段异常的私聊写入 %s", async (suffix, body) => {
   await expect(request(path + "/" + suffix, { ...post, key: "original", body })).rejects.toThrow(/私聊/);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("核对回执只接受原私聊原轮次的失败记录，错配或缺失时保留原请求", async () => {
+  const target = path + "/a/reconcile";
+  const body = { turn_id: "turn" };
+  const receipt = { direct_chat_id: "a", turn_id: "turn", state: "failed" };
+  for (const invalid of [null, {}, { ...receipt, direct_chat_id: "b" }, { ...receipt, turn_id: "old" },
+    { ...receipt, state: "succeeded" }, { ...receipt, state: "unknown" }]) {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(invalid));
+    await expect(request(target, { ...post, body })).rejects.toThrow(/回执/);
+    expect(pendingWrites()).toEqual([{ ...post, path: target, body, key: expect.any(String) }]);
+  }
+  const [pending] = pendingWrites();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(receipt));
+  await expect(request(target, pending)).resolves.toEqual(receipt);
+  expect(pendingWrites()).toEqual([]);
+  expect(new Set(vi.mocked(fetch).mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key")))).toEqual(new Set([pending.key]));
 });

@@ -173,9 +173,16 @@ export interface DirectChat extends DirectChatInput {
 
 export interface DirectActivity {
   turn_id?: ID;
+  message_id?: ID;
   state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
   text?: string;
   reason?: string;
+}
+
+export interface DirectReconciliation {
+  direct_chat_id: ID;
+  turn_id: ID;
+  state: "failed";
 }
 
 export interface BotOverrides {
@@ -1333,6 +1340,7 @@ export type REST = {
   "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
   "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
   "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
+  "POST /api/v1/direct-chats/{chat}/reconcile": Command<{ turn_id: ID }, DirectReconciliation>;
   "POST /api/v1/direct-chats/{chat}/read": Command<{ through_message_id: ID }, DirectChat>;
   "POST /api/v1/direct-chats/{chat}/attachments": Command<Blob, Attachment> & { query: { name: string } };
   "GET /api/v1/direct-chats/{chat}/attachments/{attachment}/content": Response<AttachmentContent>;

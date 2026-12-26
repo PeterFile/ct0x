@@ -1,9 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { errorText, pendingWrites, request } from "../../api/client";
-import { directPath } from "../../api/directChats";
+import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
-import type { DirectActivity as Activity, DirectChat, Message } from "../../api/types";
+import type { DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
+import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
 import { MessageContent, type PreviewReference } from "./MessageContent";
 
@@ -12,12 +14,71 @@ const statuses = {
   failed: "执行失败", aborted: "执行中断", unknown: "执行结果未知",
 };
 
-export function DirectActivity({ chat, revision, visible, refresh, onPreview }: {
-  chat: DirectChat; revision: number; visible: boolean; refresh: () => void; onPreview: (preview: PreviewReference) => void;
+function ReconcileDirect({ chat, turn, fresh, onSettled }: {
+  chat: DirectChat; turn: string; fresh: boolean; onSettled: (turn: string) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+
+  function close() {
+    dialog.current?.close();
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  async function confirm() {
+    if (busy || !fresh || !dialog.current?.open) return;
+    setBusy(true);
+    setFailure("");
+    try {
+      const receipt = await request<DirectReconciliation>(directPath(chat.id) + "/reconcile", {
+        method: "POST", body: { turn_id: turn },
+      });
+      if (!dialog.current?.open) return;
+      close();
+      onSettled(receipt.turn_id);
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="live-progress">
+    <button ref={trigger} type="button" className="button-link live-review" disabled={!fresh} onClick={() => {
+      dialog.current?.showModal();
+      cancel.current?.focus();
+    }}>核对私聊执行</button>
+    {createPortal(<dialog className="ui-dialog" ref={dialog} aria-label="核对私聊执行" onCancel={event => {
+      event.preventDefault();
+      if (!busy) close();
+    }}>
+      <header className="ui-dialog-header"><h2>核对私聊执行</h2></header>
+      <div className="ui-dialog-body ws-stack">
+        <strong className="scope-confirm-name">{chat.title} · {chat.bot_name}</strong>
+        <p>{directReconcileWarning}</p>
+        <small className="scope-confirm-name">原轮次　{turn}</small>
+        {failure && <p role="alert">{failure}</p>}
+      </div>
+      <footer className="ui-dialog-footer">
+        <button ref={cancel} type="button" className="button-secondary" disabled={busy} onClick={close}>取消</button>
+        <button type="button" className="danger" disabled={busy || !fresh} onClick={confirm}>{busy ? "正在核对…" : "确认标记为失败"}</button>
+      </footer>
+    </dialog>, document.body)}
+  </div>;
+}
+
+export function DirectActivity({ chat, messages, revision, visible, refresh, onPreview }: {
+  chat: DirectChat; messages: Message[]; revision: number; visible: boolean; refresh: () => void; onPreview: (preview: PreviewReference) => void;
 }) {
   const path = directPath(chat.id);
   const [tick, poll] = useReducer(value => value + 1, 0);
-  const { data, error } = useQuery<Activity>(visible ? path + "/activity" : "", revision + tick);
+  const [confirmed, setConfirmed] = useState("");
+  const snapshot = useQuery<Activity>(visible ? path + "/activity" : "", revision + tick);
+  const { data, error } = snapshot;
+  const fresh = "revision" in snapshot && snapshot.revision === revision + tick;
   const state = data?.state;
   const active = state === "queued" || state === "starting" || state === "running";
   const running = useRef<string | undefined>(undefined);
@@ -29,10 +90,20 @@ export function DirectActivity({ chat, revision, visible, refresh, onPreview }: 
     const timer = window.setTimeout(poll, 500);
     return () => window.clearTimeout(timer);
   }, [data, active, error, refresh]);
-  if (!visible || !error && (!state || state === "succeeded")) return null;
+  useEffect(() => {
+    if (!confirmed) return;
+    const timer = window.setTimeout(() => setConfirmed(""), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmed]);
+  const publishedId = data?.message_id;
+  const published = (state === "failed" || state === "aborted") && publishedId &&
+    messages.some(message => message.id === publishedId && message.source_kind === "platform");
+  const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
+  if (!visible || !error && !confirmed && !showRun) return null;
   return <section className="live-activity" aria-label="当前运行">
+    {confirmed && <p role="status" className="history-state">已将本轮标记为失败，未重发原消息。</p>}
     {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <button type="button" className="button-link" onClick={poll}>重新读取</button></p>}
-    {state && state !== "succeeded" && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
+    {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
       <div>
         <header>
           <span className="message-heading">
@@ -45,6 +116,9 @@ export function DirectActivity({ chat, revision, visible, refresh, onPreview }: 
         </header>
         {data.text && <MessageContent content={data.text} path={path} onPreview={onPreview} />}
         {data.reason && <p role="alert" className="live-reason">{data.reason}</p>}
+        {!error && state === "unknown" && validId(data.turn_id) &&
+          <ReconcileDirect key={data.turn_id} chat={chat} turn={data.turn_id} fresh={fresh}
+            onSettled={turn => { setConfirmed(turn); refresh(); }} />}
       </div>
     </article>}
   </section>;
