@@ -31,9 +31,12 @@ func piSteerFixture(scan *bufio.Scanner, mode string) {
 	case "pi-steer-late":
 		emit(map[string]string{"type": "agent_end"})
 	}
+	if mode == "pi-steer-early" {
+		emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": input.Message}})
+	}
 	emit(ack)
 	emit(map[string]any{"type": "tool_execution_end", "toolName": "read", "toolCallId": "reading", "isError": false})
-	if mode != "pi-steer-queued-only" && mode != "pi-steer-rejected" {
+	if mode != "pi-steer-queued-only" && mode != "pi-steer-rejected" && mode != "pi-steer-early" {
 		text := input.Message
 		if mode == "pi-steer-changed" {
 			text = "不同的指令"
@@ -41,6 +44,16 @@ func piSteerFixture(scan *bufio.Scanner, mode string) {
 		emit(map[string]any{"type": "message_end", "message": map[string]any{
 			"role": "user", "content": []any{map[string]string{"type": "text", "text": text}},
 		}})
+	}
+	if mode == "pi-steer-consumed" {
+		firstID := input.ID
+		if !scan.Scan() || json.Unmarshal(scan.Bytes(), &input) != nil || input.ID == firstID ||
+			input.Type != "steer" || input.Message != "再加一条" {
+			os.Exit(41)
+		}
+		ack["id"] = input.ID
+		emit(ack)
+		emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": input.Message}})
 	}
 }
 
@@ -50,6 +63,7 @@ func TestPiSteerBindsInputToActiveTurn(t *testing.T) {
 		outcome domain.SteerOutcome
 	}{
 		{"pi-steer-consumed", domain.SteerAccepted},
+		{"pi-steer-early", domain.SteerAccepted},
 		{"pi-steer-rejected", domain.SteerRejected},
 		{"pi-steer-handled", domain.SteerUnknown},
 		{"pi-steer-wrong-id", domain.SteerUnknown},
@@ -75,8 +89,14 @@ func TestPiSteerBindsInputToActiveTurn(t *testing.T) {
 			go func() {
 				var runErr error
 				result, runErr = driver.Run(ctx, req, func(ev domain.ProviderEvent) error {
-					if ev.Activity != nil && ev.Activity.Tool != nil && ev.Activity.Tool.State == domain.LiveToolRunning {
-						started <- struct{}{}
+					if ev.Activity != nil && ev.Activity.Tool != nil {
+						if ev.Activity.Tool.State == domain.LiveToolRunning {
+							started <- struct{}{}
+						} else if tc.mode == "pi-steer-late" {
+							if _, ok := driver.ActiveSteerTarget(req.SessionID, req.ClaimToken); ok {
+								t.Error("steer target remained open after agent_end")
+							}
+						}
 					}
 					return nil
 				})
@@ -102,9 +122,24 @@ func TestPiSteerBindsInputToActiveTurn(t *testing.T) {
 			if got := driver.Steer(ctx, stale); got.Outcome != domain.SteerRejected {
 				t.Fatalf("stale target: %+v", got)
 			}
+			stopped, stop := context.WithCancel(ctx)
+			stop()
+			if got := driver.Steer(stopped, in); got.Outcome != domain.SteerRejected {
+				t.Fatalf("cancelled before send: %+v", got)
+			}
 			got := driver.Steer(ctx, in)
 			if got.Outcome != tc.outcome || (got.Outcome == domain.SteerAccepted && got.NativeTurnID != target.NativeTurnID) {
 				t.Errorf("steer = %+v, want %s", got, tc.outcome)
+			}
+			if tc.mode == "pi-steer-consumed" {
+				if repeated := driver.Steer(ctx, in); repeated != got {
+					t.Errorf("retry changed the receipt: %+v", repeated)
+				}
+				another := in
+				another.MessageID, another.Text = "message-2", "再加一条"
+				if receipt := driver.Steer(ctx, another); receipt != got {
+					t.Errorf("second message: %+v", receipt)
+				}
 			}
 			if err := <-done; err != nil || result.State != domain.RunSucceeded || result.Text != "答复" {
 				t.Fatalf("original task: %+v %v", result, err)
@@ -116,7 +151,7 @@ func TestPiSteerBindsInputToActiveTurn(t *testing.T) {
 				t.Fatal("late request not rejected")
 			}
 			cold := testRegistry(t, paths, dir)
-			if got := cold.ReconcileSteer(ctx, in); (got.Outcome == domain.SteerAccepted) != (tc.outcome == domain.SteerAccepted) {
+			if got := cold.ReconcileSteer(ctx, in); got.Outcome != tc.outcome {
 				t.Fatalf("recovered receipt: %+v", got)
 			}
 			changed := in

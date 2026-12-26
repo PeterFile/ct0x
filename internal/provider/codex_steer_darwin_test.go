@@ -68,12 +68,9 @@ func TestInstalledCodexSteer(t *testing.T) {
 		t.Fatalf("fixture executable version = %q, want 0.172.0", binding.selection.Version)
 	}
 
-	for _, lostReceipt := range []bool{false, true} {
-		name := "matching-receipt"
-		if lostReceipt {
-			name = "lost-receipt"
-		}
+	for _, name := range []string{"matching-receipt", "lost-receipt", "single-use"} {
 		t.Run(name, func(t *testing.T) {
+			lostReceipt := name == "lost-receipt"
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			root := canonicalPath(t.TempDir())
 			host := filepath.Join(root, "host")
@@ -111,7 +108,7 @@ env_key="AW_SYNTHETIC_KEY"
 
 			req := domain.RunRequest{
 				ProviderID: "codex", CWD: root, SessionID: "steer-fixture", ClaimToken: "steer-fixture-claim",
-				Model: darwinOrdinaryTestModel, Prompt: "Test the synthetic first input",
+				Model: darwinOrdinaryTestModel, Prompt: "Test the synthetic first input", SingleUse: name == "single-use",
 			}
 			probe, stopProbe := startDarwinSteerFixture(t, ctx, binding, root, req)
 			challenge := codexProtocol{w: probe}

@@ -155,13 +155,13 @@ func (q *piQuestions) close() {
 	}
 }
 
-func (q *piQuestions) read(w *wire, frame *piFrame) error {
+func (q *piQuestions) read(w *wire, frame *piFrame, steering *piSteering) error {
 	for {
 		var ready <-chan struct{}
 		if q.current != nil {
 			ready = q.current.prompt.Ready
 		}
-		raw, err := w.next(ready)
+		raw, err := steering.next(w, ready)
 		if errors.Is(err, errAdapterCancelRequested) {
 			select {
 			case incoming, ok := <-w.incoming:

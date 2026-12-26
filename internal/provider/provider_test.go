@@ -408,7 +408,9 @@ func TestProviderFixture(t *testing.T) {
 					os.Exit(0)
 				}
 			}
-			emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": "only new input"}})
+			if !strings.HasPrefix(mode, "pi-steer-") {
+				emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": "only new input"}})
+			}
 			for i, arg := range args {
 				if arg == "--session-dir" {
 					if err := os.WriteFile(filepath.Join(args[i+1], "fixture.jsonl"), []byte("{\"type\":\"session\",\"id\":\"native-1\"}\n"), 0600); err != nil {

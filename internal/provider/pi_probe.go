@@ -57,6 +57,7 @@ func (p *piDriver) probePi(ctx context.Context, _ string, binding *executableBin
 		return
 	}
 	s.Install, s.MCPToolRoute = domain.InstallPresent, true
+	s.ObservedCapabilities.AppendInput = state.canSteer()
 	s.Connection.ResolvedModel = state.model()
 	defaultModel := configured
 	if useRPCModel {
