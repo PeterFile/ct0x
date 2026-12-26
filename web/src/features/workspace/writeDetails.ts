@@ -1,10 +1,12 @@
 import { getAnswerPath, type Write } from "../../api/client";
-import type { AnswerInput, Channel, Decision, InboxChannel, Member, Project, Task } from "../../api/types";
+import { validDirectWrite } from "../../api/directChats";
+import type { AnswerInput, Channel, Decision, DirectChat, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 
 export type JournalContext = {
   projects?: Project[];
   channels?: Channel[];
+  directChats?: DirectChat[];
   decisions?: Decision[];
   tasks?: Task[];
   members?: Member[];
@@ -13,7 +15,7 @@ export type JournalContext = {
 
 const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
-  quotas: "额度", routing: "成员自动切换", bots: "Bot",
+  quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
@@ -42,7 +44,9 @@ export function writeDetails(write: Write, context: JournalContext) {
   const same = decision?.version === answer.version ? decision : undefined;
   const localWatch = segments[0] === "skills" && last === "local-watch" && write.method === "PUT";
   const skill = localWatch || ((segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST");
-  const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
+  const direct = segments[0] === "direct-chats";
+  const chat = direct ? context.directChats?.find(item => item.id === segments[1]) : undefined;
+  const projectId = direct ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
   const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
     kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
@@ -57,6 +61,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    direct && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : segments[1] ? "私聊 " + segments[1] : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
@@ -72,10 +77,17 @@ export function writeDetails(write: Write, context: JournalContext) {
   let summary = field("content") || field("name") || field("title") || field("reason");
   let warning = "";
   let blocked = "";
+  let unavailable = "";
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "bots") {
+  if (direct) {
+    action = last === "direct-chats" ? "新建私聊" : last === "read" ? "更新已读位置" : "发送私聊消息";
+    evidence = [field("through_message_id") && "读到消息　" + field("through_message_id"),
+      field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+    if (!validDirectWrite(write)) blocked = "私聊请求的范围或内容无效，请核对原请求。";
+    else if (segments[1] && !chat || projectId && (!project || project.archived_at)) unavailable = "暂时无法核对原私聊或项目，请重新读取后重试。";
+  } else if (kind === "bots") {
     action = write.method === "POST" ? "新建 Bot" : "编辑 Bot";
     if (write.method === "PUT") warning = "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。";
   } else if (kind === "members" && field("bot_id")) {
@@ -279,8 +291,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id) action = "创建并开始";
-  if ((project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
+  if (!direct && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }
-  return { target, resource, action, summary, version, warning, danger, blocked, question: same?.question, scope, evidence };
+  return { target, resource, action, summary, version, warning, danger, blocked, unavailable, question: same?.question, scope, evidence };
 }

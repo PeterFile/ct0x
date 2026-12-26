@@ -114,6 +114,32 @@ export interface Bot extends BotInput {
   updated_at: Timestamp;
 }
 
+export interface DirectChatInput {
+  bot_id: ID;
+  title: string;
+  project_id?: ID;
+}
+
+export interface DirectChat extends DirectChatInput {
+  id: ID;
+  bot_name: string;
+  bot_avatar: BotAvatar;
+  project_name?: string;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  unread: number;
+  through_message_id?: ID;
+  first_unread_message_id?: ID;
+  last_message_id?: ID;
+}
+
+export interface DirectActivity {
+  turn_id?: ID;
+  state?: "queued" | "starting" | "running" | "succeeded" | "failed" | "aborted" | "unknown";
+  text?: string;
+  reason?: string;
+}
+
 export interface BotOverrides {
   role?: string;
   model?: Pick<BotInput, "provider_id" | "model" | "thinking_level">;
@@ -177,6 +203,7 @@ export interface Policy extends Scope {
 }
 
 export interface Attachment extends Scope {
+  direct_chat_id?: ID;
   id: ID;
   name: string;
   media_type: string;
@@ -266,6 +293,7 @@ export interface ReplySteps {
 }
 
 export interface Message extends Scope {
+  direct_chat_id?: ID;
   subarea_id?: ID;
   subarea_entry?: boolean;
   references?: MessageReference[];
@@ -1147,7 +1175,7 @@ export interface ProjectExperience extends ExperienceInput {
 }
 
 export type EventType =
-  | "project" | "channel" | "message" | "delivery" | "member" | "policy"
+  | "project" | "channel" | "direct_chat" | "message" | "delivery" | "member" | "policy"
   | "session" | "turn" | "task" | "decision" | "inbox"
   | "skill" | "experience" | "agent_profile" | "bot" | "provider" | "terminal" | "reset";
 
@@ -1212,6 +1240,14 @@ export type REST = {
   "GET /api/v1/bots/{bot}": Response<Bot>;
   "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
+  "GET /api/v1/direct-chats": Paged<DirectChat>;
+  "POST /api/v1/direct-chats": Command<DirectChatInput, DirectChat>;
+  "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
+  "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
+  "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
+  "POST /api/v1/direct-chats/{chat}/read": Command<{ through_message_id: ID }, DirectChat>;
+  "POST /api/v1/direct-chats/{chat}/attachments": Command<Blob, Attachment> & { query: { name: string } };
+  "GET /api/v1/direct-chats/{chat}/attachments/{attachment}/content": Response<AttachmentContent>;
   "GET /api/v1/projects": Paged<Project>;
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;

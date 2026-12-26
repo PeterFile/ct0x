@@ -41,10 +41,10 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     setTarget(detail.target);
     setReceipt("");
     const saved = readJournal()?.find(item => item.key === write.key);
-    if (detail.blocked || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
+    if (detail.blocked || detail.unavailable || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         saved.skillCommit !== write.skillCommit || saved.experienceChannel !== write.experienceChannel ||
         JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
-      setFailure(detail.blocked || "原请求已变化，请重新核对本浏览器的暂存记录。");
+      setFailure(detail.blocked || detail.unavailable || "原请求已变化，请重新核对本浏览器的暂存记录。");
       refresh();
       return;
     }
@@ -91,6 +91,7 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
               {detail.summary && <OriginalText value={detail.summary} />}
               {detail.warning && <p className="write-warning">{detail.warning}</p>}
               {detail.blocked && <p role="status">{detail.blocked}</p>}
+              {detail.unavailable && <p role="status">{detail.unavailable}</p>}
               <details>
                 <summary>请求详情</summary>
                 <code>{write.method} {write.path}</code>
@@ -104,7 +105,7 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
               setReceipt("");
               refresh();
             }}>清除失效记录</button> : <button type="button" className={detail.danger ? "danger" : "button-secondary"}
-              disabled={!!busy} onClick={() => void retry(write)}>
+              disabled={!!busy || !!detail.unavailable} onClick={() => void retry(write)}>
               {busy === write.key ? "确认中…" : "重试原请求"}
             </button>}
           </article>;

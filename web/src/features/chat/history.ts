@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
-import { channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { directChatsPath, inDirectChat } from "../../api/directChats";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
 
-export function history(path: string, values: HistoryQuery, signal?: AbortSignal) {
-  return request<Page<Message>>(query(path, { limit, ...values }), { signal });
+export function messageLookup(path: string) {
+  return path + (path.startsWith(directChatsPath) ? "/messages" : "/history");
+}
+
+export function inChat(message: Message, path: string) {
+  return path.startsWith(directChatsPath) ? inDirectChat(message, path) : channelPath(message) === path;
+}
+
+export async function history(path: string, values: HistoryQuery, signal?: AbortSignal) {
+  const page = await request<Page<Message>>(query(path, { limit, ...values }), { signal });
+  if (path.startsWith(directChatsPath) && page.items?.some(item => !inDirectChat(item, path.slice(0, -"/messages".length)))) {
+    throw new ApiError(0, { code: "unavailable", message: "收到的消息与当前私聊不符。" });
+  }
+  return page;
 }
 
 function merge(first: Message[], second: Message[]) {
@@ -97,7 +110,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
       const ids = [...unsettled.current];
       for (let i = 0; i < ids.length && !controller.signal.aborted; i += 8) {
         const group = ids.slice(i, i + 8);
-        const pages = await Promise.allSettled(group.map(message_id => history(`${path}/history`, { message_id }, controller.signal)));
+        const pages = await Promise.allSettled(group.map(message_id => history(messageLookup(path), { message_id }, controller.signal)));
         if (controller.signal.aborted) return;
         const messages = pages.flatMap((result, index) => result.status === "fulfilled"
           ? result.value.items?.filter(message => message.id === group[index]) ?? []
@@ -190,7 +203,7 @@ function foreground() {
 }
 
 export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
-  subareaId?: string, onLocate?: (message: Message) => void, layoutSignal?: string) {
+  subareaId?: string, onLocate?: (message: Message) => void, layoutSignal?: string, firstUnread?: string) {
   const { ready, items, loadAround } = feed;
   const location = streamKey(path, subareaId);
   const key = `aw:v1:position:${location}`;
@@ -219,10 +232,11 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     return () => document.removeEventListener("click", dismiss, true);
   }, [located]);
   const [failure, setFailure] = useState<{ id: string; reason: string }>();
-  const [target, setTarget] = useState<MessageAnchor | null>(saved === "latest" ? null : saved);
+  const [target, setTarget] = useState<MessageAnchor | null>(saved !== "latest" ? saved : firstUnread ? { message: firstUnread, offset: 0 } : null);
   const [handled, setHandled] = useState(0);
   const active = useSyncExternalStore(subscribeAttention, foreground);
-  const reading = visible && active && ready && following && !target && (!jump || jump.ticket === handled);
+  const attentive = visible && active && ready && !target && (!jump || jump.ticket === handled);
+  const reading = attentive && following;
   useEffect(() => {
     if (reading && last > readThrough) {
       writeLocal(readKey, last);
@@ -308,9 +322,9 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   useEffect(() => {
     if (!missing) return;
     const controller = new AbortController();
-    void history(`${path}/history`, { message_id: missing }, controller.signal).then(page => {
+    void history(messageLookup(path), { message_id: missing }, controller.signal).then(page => {
       if (controller.signal.aborted) return;
-      const source = page.items?.find(item => item.id === missing && channelPath(item) === path);
+      const source = page.items?.find(item => item.id === missing && inChat(item, path));
       if (source && source.subarea_id !== subareaId && onLocate) {
         setLocated("");
         setTarget(null);
@@ -392,7 +406,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     restore();
   }
 
-  return { list, stream, rememberScroll, locate, located, following, reading, latest, failure, unread };
+  return { list, stream, rememberScroll, locate, located, following, reading, attentive, latest, failure, unread };
 }
 
 const scrollRevealMs = 900;

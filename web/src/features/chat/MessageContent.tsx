@@ -43,7 +43,7 @@ function readableText(node: Nodes): string {
 
 export function plainMessageExcerpt(content: string) {
   const complete = content.replace(/(\]\(\/api\/v1\/[^\s()]*)$/i, "$1)");
-  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/projects\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
+  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/(?:projects|direct-chats)\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
 }
 
 function webURL(url?: string) {

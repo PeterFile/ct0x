@@ -19,7 +19,8 @@ export function readView(params = viewParams()) {
   const channel = panel && objectId(params.get("channel"));
   const scope = project && channel ? { project, channel } : undefined;
   const inbox = !page ? tabs.find(key => key === params.get("inbox")) : undefined;
-  return { page, panel, scope, inbox };
+  const direct = panel ? undefined : objectId(params.get("direct"));
+  return { page, panel, scope, inbox, direct };
 }
 
 export function viewLink(params: URLSearchParams) {

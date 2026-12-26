@@ -15,8 +15,8 @@ function matching<T extends AgentProfile | Bot>(items: T[] | undefined, provider
     providers.find(agent => agent.id === item.provider_id)?.display_name].join(" ").toLowerCase().includes(term)) ?? [];
 }
 
-export function BotPortrait({ bot }: { bot: Bot }) {
-  return <Portrait appearance={storedAppearance(bot.id, bot.avatar)} size={32} seed={bot.id} />;
+export function BotPortrait({ bot, size = 32 }: { bot: Pick<Bot, "id" | "avatar">; size?: number }) {
+  return <Portrait appearance={storedAppearance(bot.id, bot.avatar)} size={size} seed={bot.id} />;
 }
 
 export function CatalogStatus({ label, error, loading, retry }: {
