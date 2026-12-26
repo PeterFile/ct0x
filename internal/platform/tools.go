@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -327,8 +329,17 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		})
 	case domain.ToolReadAttachment:
 		in, ok := call.Input.(domain.ToolReadAttachmentInput)
-		if !ok || in.AttachmentID == "" || in.Offset < 0 || in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes {
+		if !ok {
 			return nil, domain.Invalid
+		}
+		if in.AttachmentID == "" {
+			return nil, domain.Problem{Code: domain.Invalid, Message: "参数 attachment_id 不能为空，请指定要读取的附件 ID"}
+		}
+		if in.Offset < 0 {
+			return nil, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 offset 不能为负数，当前值为 %d", in.Offset)}
+		}
+		if in.Length < 0 || in.Length > domain.MaxWorkspaceReadChunkBytes {
+			return nil, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 length 超出允许范围：当前值为 %d，允许范围为 1 到 %d 字节", in.Length, domain.MaxWorkspaceReadChunkBytes)}
 		}
 		return s.readAttachment(ctx, id, in)
 	case domain.ToolReadHistory:
@@ -341,11 +352,14 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		})
 	case domain.ToolReadTaskProgress:
 		in, ok := call.Input.(domain.ToolReadTaskProgressInput)
-		if !ok || in.TaskID == "" {
+		if !ok {
 			return nil, domain.Invalid
 		}
+		if in.TaskID == "" {
+			return nil, domain.Problem{Code: domain.Invalid, Message: "参数 task_id 不能为空，请指定要查询的任务 ID"}
+		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			return readTaskProgress(r, a, in)
+			return readTaskProgress(r, s.cfg.DataDir, a, in)
 		})
 	case domain.ToolCoordinateTask:
 		in, ok := call.Input.(domain.ToolCoordinateTaskInput)
@@ -428,7 +442,10 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		}
 		return memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.RunExplanation, error) {
 			if strings.TrimSpace(in.Text) == "" {
-				return domain.RunExplanation{}, domain.Invalid
+				return domain.RunExplanation{}, domain.Problem{Code: domain.Invalid, Message: "参数 text 不能为空，请填写简明公开说明"}
+			}
+			if len(in.Text) > 1024 {
+				return domain.RunExplanation{}, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 text 超过 1024 UTF-8 字节上限（当前 %d 字节，%d 字符），请精简说明", len(in.Text), utf8.RuneCountInString(in.Text))}
 			}
 			out := domain.RunExplanation{TurnID: a.turn.ID, Text: in.Text, CreatedAt: now()}
 			emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
@@ -459,7 +476,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if in.TaskID != a.task.ID {
 				return domain.WorkDelegation{}, domain.Forbidden
 			}
-			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput, "")
+			return s.delegateWork(tx, events, a, a.member.ID, rootBudgetDelegation, in.DelegationInput, "")
 		})
 	case domain.ToolHandbackWork:
 		in, ok := call.Input.(domain.ToolHandbackInput)
@@ -470,7 +487,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if in.TaskID != a.task.ID {
 				return domain.WorkReport{}, domain.Forbidden
 			}
-			return handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
+			return s.handbackWork(tx, events, a, a.member.ID, in.DelegationID, in.HandbackInput)
 		})
 	case domain.ToolSearchSkills:
 		in, ok := call.Input.(domain.ToolSearchSkillsInput)
@@ -478,7 +495,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			page, err := r.Skills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			page, err := r.AvailableSkills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
 			for i := range page.Items {
 				page.Items[i].Content = ""
 			}
@@ -547,17 +564,28 @@ func (s *Service) readTool(ctx context.Context, id domain.ExecutionIdentity, nam
 
 func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolProposeDecisionInput) (domain.Decision, error) {
 	var d domain.Decision
-	if strings.TrimSpace(in.Question) == "" || (in.Recommended != nil && (*in.Recommended < 0 || *in.Recommended >= len(in.Options))) {
-		return d, domain.Invalid
+	if strings.TrimSpace(in.Question) == "" {
+		return d, domain.Problem{Code: domain.Invalid, Message: "参数 question 不能为空，请填写需要用户决策的问题说明"}
 	}
 	if len(in.Items) != 0 {
-		if len(in.Options) != 0 || in.Recommended != nil || (a.task.ID == "" && in.TaskID != "") ||
-			len(in.Question)+len(auditPayload(in.Items)) > maxChatMessageBytes {
-			return d, domain.Invalid
+		if len(in.Options) != 0 || in.Recommended != nil {
+			return d, domain.Problem{Code: domain.Invalid, Message: "使用参数 items 提多题决策时，必须省略顶层 options 和 recommended"}
+		}
+		if a.task.ID == "" && in.TaskID != "" {
+			return d, domain.Problem{Code: domain.Invalid, Message: "非任务执行轮次中使用 items 提决策时，不能指定 task_id"}
+		}
+		if total := len(in.Question) + len(auditPayload(in.Items)); total > maxChatMessageBytes {
+			return d, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 question 与 items 合计超过 %d UTF-8 字节上限（当前 %d 字节），请精简问题和选项", maxChatMessageBytes, total)}
 		}
 		if err := validateQuestionItems(in.Items); err != nil {
 			return d, err
 		}
+	}
+	if in.Recommended != nil && (*in.Recommended < 0 || *in.Recommended >= len(in.Options)) {
+		if len(in.Options) == 0 {
+			return d, domain.Problem{Code: domain.Invalid, Message: "未提供顶层 options 时不能传入参数 recommended"}
+		}
+		return d, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 recommended=%d 超出 options 索引范围（共 %d 项，允许 0 到 %d）", *in.Recommended, len(in.Options), len(in.Options)-1)}
 	}
 	if a.delegation != nil || in.TaskID != a.task.ID {
 		return d, domain.Forbidden
@@ -598,7 +626,7 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 		in.Content = discussionBody(in.Content)
 	}
 	if strings.TrimSpace(in.Content) == "" {
-		return domain.MessageResult{}, domain.Invalid
+		return domain.MessageResult{}, domain.Problem{Code: domain.Invalid, Message: "参数 content 不能为空，请填写消息正文（如需静默转交原问题，请将 forward_question 设为 true）"}
 	}
 	recipients := discussionRecipients(in.RecipientMemberIDs)
 	switch a.discussion {
@@ -606,7 +634,7 @@ func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a
 		return domain.MessageResult{}, domain.Problem{Code: domain.PreconditionFailed, Message: "请直接回复讨论结论"}
 	case privateDiscussion, reviewOpinion:
 		if in.ReplyToMessageID != "" && in.ReplyToMessageID != a.trigger.ID {
-			return domain.MessageResult{}, domain.Invalid
+			return domain.MessageResult{}, domain.Problem{Code: domain.Invalid, Message: "当前私下讨论轮次中参数 reply_to_message_id 只能留空或指向本轮触发消息"}
 		}
 		return s.relayOpinion(tx, events, a.turn, a.trigger, in.Content, recipients)
 	}
@@ -660,11 +688,14 @@ func requireTaskHistoryMessage(r domain.Reader, scope domain.Scope, task, messag
 
 func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolCreateTaskInput) (domain.MessageResult, error) {
 	var out domain.MessageResult
-	if a.wakeup.TaskID != "" || strings.TrimSpace(in.Title) == "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
+	if a.wakeup.TaskID != "" || !toolActive(a.turn) || a.turn.AcceptedAt == nil {
 		return out, domain.Forbidden
 	}
+	if strings.TrimSpace(in.Title) == "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 title 不能为空，请填写简洁的任务与子区标题"}
+	}
 	if in.RequirementMessageID != "" && in.RequirementQuote == "" {
-		return out, domain.Invalid
+		return out, domain.Problem{Code: domain.Invalid, Message: "提供参数 requirement_message_id 时必须同时提供 requirement_quote（逐字摘录用户补充要求）"}
 	}
 	wakeups, err := tx.TurnWakeups(a.turn.ID)
 	if err != nil {
@@ -712,8 +743,14 @@ func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event,
 	}
 	var handoff *domain.Message
 	if progress := strings.TrimSpace(in.Handoff); progress != "" || len(in.HandoffFiles) > 0 {
-		if progress == "" || len(progress) > 4096 || len(in.HandoffFiles) > 16 {
-			return out, domain.Invalid
+		if progress == "" {
+			return out, domain.Problem{Code: domain.Invalid, Message: "提供参数 handoff_files 时必须同时提供非空的 handoff 交接说明"}
+		}
+		if len(progress) > 4096 {
+			return out, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 handoff 超过 4096 UTF-8 字节上限（当前 %d 字节，%d 字符），请精简交接说明", len(progress), utf8.RuneCountInString(progress))}
+		}
+		if len(in.HandoffFiles) > 16 {
+			return out, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 handoff_files 最多包含 16 个文件（当前 %d 个），请只保留最相关文件", len(in.HandoffFiles))}
 		}
 		handoff = &domain.Message{SenderID: a.member.ID, SourceKind: domain.SourceMember, Content: "主频道交接：" + progress}
 		for _, path := range in.HandoffFiles {
@@ -726,6 +763,14 @@ func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event,
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
 		out.Delegation, err = s.splitChatWork(tx, events, a, source, *out.Task, in)
+		if err == nil && out.Delegation != nil && out.Delegation.Status == "budget_exhausted" && out.Delegation.DelegateMemberID != "" {
+			out.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{{
+				RecipientMemberID: out.Delegation.DelegateMemberID,
+				Status:            domain.DeliveryOutcomeBudgetExhausted,
+				Reason:            out.Delegation.Notice,
+			}}
+			out.DeliveryNotice = summarizeDeliveryNotice(out.DeliveryOutcomes)
+		}
 	} else if err == nil && len(in.DependsOn) != 0 {
 		return domain.MessageResult{}, domain.Problem{Code: domain.Invalid, Message: "参数 depends_on 仅用于同一任务的后续分工，请先指定负责人，再为其他成员设置依赖"}
 	}

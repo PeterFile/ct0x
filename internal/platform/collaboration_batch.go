@@ -185,11 +185,12 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if err != nil {
 		return err
 	}
-	activity, stopped, err := prepareRootBudgetChild(tx, events, author, author.MemberID, rootBudgetFollowup, p)
-	if err == nil && stopped != "" && waitingOwner {
+	p = discussionPolicy(delegationPolicy(p, task))
+	activity, stop, err := prepareRootBudgetChild(tx, events, author, author.MemberID, rootBudgetFollowup, p)
+	if err == nil && stop.stopped() && waitingOwner {
 		return suppressOwnerDependencies(tx, events, task, author.ID)
 	}
-	if err != nil || stopped != "" {
+	if err != nil || stop.stopped() {
 		return err
 	}
 	reason := "delegation_report"

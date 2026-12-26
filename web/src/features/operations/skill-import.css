@@ -1,0 +1,29 @@
+.ops .skill-import :is(form, article) { gap: var(--space-2); }
+.ops .skill-import h3 { margin: 0; font-size: var(--text-title); }
+.ops .skill-import h4 { margin: 0; }
+.skill-import .skill-target {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+}
+.skill-import code,
+.skill-import input:not([type=checkbox]) { font-family: var(--font-mono); }
+.ops .skill-import .ops-check {
+  padding: var(--space-1) var(--space-2);
+  margin-inline-start: calc(-1 * var(--space-2));
+  background: transparent;
+  border: 0;
+  min-height: var(--control-height);
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+}
+.ops .skill-import .ops-check:has(:disabled) { color: var(--color-secondary); cursor: default; }
+.ops .skill-import .ops-check:has(:focus-visible) { background: var(--color-selected-strong); }
+.ops .skill-import button { scroll-margin-block-end: var(--space-4); }
+.ops .skill-import .button-link { justify-self: start; padding-inline: 0; }
+.skill-import .skill-destination { color: var(--color-secondary); }
+.skill-import article { padding-block-end: var(--space-2); }
+.skill-import :is(input, code) { min-width: 0; }
+@media (pointer: coarse) {
+  .ops .skill-import :is(input:not([type=checkbox]), select, button, .ops-check, summary) { min-height: 44px; }
+}

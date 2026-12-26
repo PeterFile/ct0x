@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -13,8 +14,7 @@ const maxChatMessageBytes = 256 << 10
 const maxChatRecipients = 64
 
 func validMessageInput(in domain.MessageInput) bool {
-	return len(in.Content) <= maxChatMessageBytes && utf8.ValidString(in.Content) && strings.TrimSpace(in.Content) != "" &&
-		len(in.RecipientMemberIDs) <= maxChatRecipients && len(in.AttachmentIDs) <= 64
+	return validateMessageInput(in) == nil
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
@@ -94,10 +94,32 @@ func validRecipientIDs(ids []domain.ID) bool {
 	return true
 }
 
+func validateMessageInput(in domain.MessageInput) error {
+	if !utf8.ValidString(in.Content) {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 content 必须是有效的 UTF-8 字符串"}
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 content 不能为空"}
+	}
+	if len(in.Content) > maxChatMessageBytes {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 content 超过 %d UTF-8 字节上限（当前 %d 字节），请精简消息内容", maxChatMessageBytes, len(in.Content))}
+	}
+	if len(in.RecipientMemberIDs) > maxChatRecipients {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 recipient_member_ids 最多指定 %d 位成员（当前 %d 位）", maxChatRecipients, len(in.RecipientMemberIDs))}
+	}
+	if len(in.AttachmentIDs) > 64 {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 attachment_ids 最多包含 64 个附件（当前 %d 个）", len(in.AttachmentIDs))}
+	}
+	if !validRecipientIDs(in.RecipientMemberIDs) {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 recipient_member_ids 包含空值、前后空白或超过 256 字节的成员 ID"}
+	}
+	return nil
+}
+
 func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.MessageInput, actor domain.ID, kind domain.SourceKind) (domain.MessageResult, error) {
 	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
-	if !validMessageInput(in) || !validRecipientIDs(in.RecipientMemberIDs) {
-		return out, domain.Invalid
+	if err := validateMessageInput(in); err != nil {
+		return out, err
 	}
 	quote, err := loadRouteQuote(tx, scope, in.ReplyToMessageID)
 	if err != nil {

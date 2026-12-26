@@ -3,9 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
@@ -15,11 +19,13 @@ type toolDefinition struct {
 	Name          domain.ToolName
 	Schema        toolSchema
 	CatalogSchema toolSchema
-	decode        func(json.RawMessage) (any, bool)
+	decode        func(json.RawMessage) (any, error)
 }
 
 type toolSchema struct {
-	validate             func(string) bool
+	validate             func(path, value string) string
+	serviceValues        []string
+	optional             bool
 	Type                 string                 `json:"type"`
 	Description          string                 `json:"description,omitempty"`
 	Properties           *map[string]toolSchema `json:"properties,omitempty"`
@@ -36,16 +42,54 @@ func makeTool[T any](name domain.ToolName) toolDefinition {
 	schema := schemaFor(typ, true)
 	return toolDefinition{
 		Name: name, Schema: schema, CatalogSchema: schemaFor(typ, false),
-		decode: func(raw json.RawMessage) (any, bool) {
-			var input T
+		decode: func(raw json.RawMessage) (any, error) {
+			if !utf8.Valid(raw) {
+				return nil, domain.Problem{Code: domain.Invalid, Message: "工具参数必须是有效的 UTF-8 编码"}
+			}
 			decoder := json.NewDecoder(bytes.NewReader(raw))
 			decoder.UseNumber()
-			if !utf8.Valid(raw) || !schema.accepts(decoder) || json.Unmarshal(raw, &input) != nil {
-				return nil, false
+			if msg := schema.accepts(decoder, ""); msg != "" {
+				return nil, domain.Problem{Code: domain.Invalid, Message: msg}
 			}
-			return input, true
+			if _, err := decoder.Token(); err != io.EOF {
+				return nil, domain.Problem{Code: domain.Invalid, Message: "工具参数必须是单个有效的 JSON 对象，不能包含多余内容"}
+			}
+			var input T
+			if err := json.Unmarshal(raw, &input); err != nil {
+				return nil, domain.Problem{Code: domain.Invalid, Message: "工具参数无法反序列化为目标结构，请检查字段类型和格式"}
+			}
+			return input, nil
 		},
 	}
+}
+
+func validateKeyField(path, value string) string {
+	if value == "" {
+		return fmt.Sprintf("参数 %s 不能为空，请提供 1 到 128 UTF-8 字节的非空幂等键（不含空格、逗号、制表符或控制字符）", path)
+	}
+	if !utf8.ValidString(value) {
+		return fmt.Sprintf("参数 %s 必须是有效的 UTF-8 字符串", path)
+	}
+	if len(value) > 128 {
+		return fmt.Sprintf("参数 %s 超过 128 UTF-8 字节上限（当前 %d 字节），请缩短后重试", path, len(value))
+	}
+	if strings.ContainsAny(value, " ,\t") || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return fmt.Sprintf("参数 %s 格式无效，不能包含空格、逗号、制表符或控制字符", path)
+	}
+	return ""
+}
+
+func validateCursorField(path, value string) string {
+	if !utf8.ValidString(value) {
+		return fmt.Sprintf("参数 %s 必须是有效的 UTF-8 字符串", path)
+	}
+	if len(value) > 2048 {
+		return fmt.Sprintf("参数 %s 超过 2048 UTF-8 字节上限（当前 %d 字节），请传入有效的分页游标", path, len(value))
+	}
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return fmt.Sprintf("参数 %s 不能包含控制字符，请直接传入上一次返回的 next_cursor", path)
+	}
+	return ""
 }
 
 func schemaFor(t reflect.Type, descriptions bool) toolSchema {
@@ -71,20 +115,25 @@ func schemaFor(t reflect.Type, descriptions bool) toolSchema {
 			}
 			switch name {
 			case "around":
-				child.Maximum = 10
+				child.Minimum, child.Maximum = 1, 10
 			case "limit":
 				child.Minimum, child.Maximum = 1, 200
+				if t == reflect.TypeFor[domain.ToolReadHistoryInput]() {
+					child.Maximum = 50
+				}
 			case "before", "after":
-				child.validate = func(value string) bool { return bounded(value, 2048) }
+				child.validate = validateCursorField
 			case "length":
 				child.Minimum, child.Maximum = 1, domain.MaxWorkspaceReadChunkBytes
 			case "idempotency_key":
-				child.validate = validKey
+				child.validate = validateKeyField
 			}
-			fields[name] = child
-			if options != "omitempty" {
+			if options == "omitempty" {
+				child.optional = true
+			} else {
 				schema.Required = append(schema.Required, name)
 			}
+			fields[name] = child
 		}
 		return schema
 	case reflect.Slice:
@@ -120,11 +169,27 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 		switch name {
 		case "action":
 			field.Enum = []string{"append", "pause", "resume"}
+			field.serviceValues = []string{"cancel"}
 			field.Description = "Use append to add a requirement. Reopen a completed task only on explicit request. Use pause to request a pause and resume when the user asks to continue. In a subarea, only append is available."
 		case "source_message_id":
 			field.Description = "Both append and resume require the ID of the user's original message from this turn."
 		case "correction":
 			field.Description = "Optional course correction for pause only."
+		}
+	case reflect.TypeFor[domain.ToolDelegateInput]():
+		if name == "question" {
+			field.Description = "Describe the request in at most 4096 UTF-8 bytes and cite shared files relative to task_artifacts.read_dir."
+		}
+	case reflect.TypeFor[domain.ToolHandbackInput]():
+		switch name {
+		case "delegation_id":
+			field.Description = "Required for delegates returning a delegated contribution; task owners must omit delegation_id."
+		case "outcome":
+			field.Enum = []string{string(domain.TaskPartial), string(domain.TaskBlocked), string(domain.TaskCompleted)}
+			field.serviceValues = []string{string(domain.TaskReview)}
+			field.Description = "Task owners only: partial, blocked, or completed (omitted means partial). Delegates must omit outcome."
+		case "report":
+			field.Description = "Concise conclusion, evidence, and paths relative to task_artifacts.read_dir. Limited to 8192 UTF-8 bytes (not characters)."
 		}
 	case reflect.TypeFor[domain.ToolReadHistoryInput]():
 		switch name {
@@ -135,6 +200,14 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 			field.Description = "Filter by source type. Omit to search all types with query."
 		case "around":
 			field.Description = "For a message or execution record, include 1 to 10 entries on each side in the same conversation or run."
+		case "limit":
+			field.Description = "Maximum records per page from 1 to 50 (default 12)."
+		case "source_id":
+			field.Description = "Exact record identifier in <kind>:<id> format (message:<id>, task:<id>, report:<id>, execution:<id>, or experience:<id>). Omit query and before."
+		case "message_id":
+			field.Description = "Shortcut to read one message record by ID. Omit source_id, query, and before."
+		case "offset":
+			field.Description = "Rune offset for continuing a truncated record read with source_id or message_id."
 		}
 	case reflect.TypeFor[domain.ToolProposeDecisionInput]():
 		switch name {
@@ -153,62 +226,143 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 	}
 }
 
-func (s toolSchema) accepts(decoder *json.Decoder) bool {
+func fieldLabel(path string) string {
+	if path == "" {
+		return "参数"
+	}
+	return "参数 " + path
+}
+
+func tokenTypeLabel(token json.Token) string {
+	switch v := token.(type) {
+	case nil:
+		return "null"
+	case bool:
+		return "boolean"
+	case json.Number:
+		return "number"
+	case string:
+		return "string"
+	case json.Delim:
+		if v == '{' {
+			return "object"
+		}
+		if v == '[' {
+			return "array"
+		}
+		return string(v)
+	default:
+		return fmt.Sprintf("%T", token)
+	}
+}
+
+func (s toolSchema) accepts(decoder *json.Decoder, path string) string {
+	label := fieldLabel(path)
 	token, err := decoder.Token()
 	if err != nil {
-		return false
+		return fmt.Sprintf("%s JSON 格式无效，请检查语法后重试", label)
 	}
 	switch s.Type {
 	case "object":
 		if token != json.Delim('{') {
-			return false
+			return fmt.Sprintf("%s 必须是 JSON 对象（object），当前为 %s", label, tokenTypeLabel(token))
 		}
 		seen := make(map[string]bool)
 		for decoder.More() {
 			key, err := decoder.Token()
 			name, ok := key.(string)
-			if err != nil || !ok || seen[name] {
-				return false
+			if err != nil || !ok {
+				return fmt.Sprintf("%s 包含无效的字段名，请检查 JSON 对象格式", label)
+			}
+			childPath := name
+			if path != "" {
+				childPath = path + "." + name
+			}
+			if seen[name] {
+				return fmt.Sprintf("参数 %s 重复出现，每个字段只能提供一次", childPath)
 			}
 			child, ok := (*s.Properties)[name]
-			if !ok || !child.accepts(decoder) {
-				return false
+			if !ok {
+				allowed := make([]string, 0, len(*s.Properties))
+				for k := range *s.Properties {
+					allowed = append(allowed, k)
+				}
+				slices.Sort(allowed)
+				return fmt.Sprintf("参数 %s 为未知字段，请移除该字段。可用字段为 %s", childPath, strings.Join(allowed, "、"))
+			}
+			if msg := child.accepts(decoder, childPath); msg != "" {
+				return msg
 			}
 			seen[name] = true
 		}
+		var missing []string
 		for _, name := range s.Required {
 			if !seen[name] {
-				return false
+				if path != "" {
+					missing = append(missing, path+"."+name)
+				} else {
+					missing = append(missing, name)
+				}
 			}
 		}
-		_, err = decoder.Token()
-		return err == nil
+		if len(missing) > 0 {
+			return fmt.Sprintf("%s 缺少必填字段：%s，请补充后重试", label, strings.Join(missing, "、"))
+		}
+		if _, err = decoder.Token(); err != nil {
+			return fmt.Sprintf("%s 缺少对象结束符，请检查 JSON 语法", label)
+		}
+		return ""
 	case "array":
 		if token != json.Delim('[') {
-			return false
+			return fmt.Sprintf("%s 必须是数组（array），当前为 %s", label, tokenTypeLabel(token))
 		}
-		for decoder.More() {
-			if !s.Items.accepts(decoder) {
-				return false
+		for i := 0; decoder.More(); i++ {
+			itemPath := fmt.Sprintf("%s[%d]", path, i)
+			if msg := s.Items.accepts(decoder, itemPath); msg != "" {
+				return msg
 			}
 		}
-		_, err = decoder.Token()
-		return err == nil
+		if _, err = decoder.Token(); err != nil {
+			return fmt.Sprintf("%s 缺少数组结束符，请检查 JSON 语法", label)
+		}
+		return ""
 	case "integer":
 		number, ok := token.(json.Number)
 		if !ok {
-			return false
+			return fmt.Sprintf("%s 必须是整数（integer），当前为 %s", label, tokenTypeLabel(token))
 		}
 		n, err := strconv.ParseInt(string(number), 10, 64)
-		return err == nil && n >= int64(s.Minimum) && (s.Maximum == 0 || n <= int64(s.Maximum))
+		if err != nil {
+			return fmt.Sprintf("%s 必须是有效整数，当前值 %q 无法解析为整数", label, string(number))
+		}
+		if n < int64(s.Minimum) || (s.Maximum != 0 && n > int64(s.Maximum)) {
+			if s.Maximum != 0 {
+				return fmt.Sprintf("%s 超出允许范围：当前值为 %d，允许范围为 %d 到 %d", label, n, s.Minimum, s.Maximum)
+			}
+			return fmt.Sprintf("%s 不能小于 %d，当前值为 %d", label, s.Minimum, n)
+		}
+		return ""
 	case "boolean":
-		_, ok := token.(bool)
-		return ok
+		if _, ok := token.(bool); !ok {
+			return fmt.Sprintf("%s 必须是布尔值（boolean），当前为 %s", label, tokenTypeLabel(token))
+		}
+		return ""
 	case "string":
 		text, ok := token.(string)
-		return ok && (s.validate == nil || s.validate(text))
+		if !ok {
+			return fmt.Sprintf("%s 必须是字符串（string），当前为 %s", label, tokenTypeLabel(token))
+		}
+		if len(s.Enum) > 0 && !(s.optional && text == "") {
+			if !slices.Contains(s.Enum, text) && !slices.Contains(s.serviceValues, text) {
+				return fmt.Sprintf("%s 取值 %q 无效，允许值为：%s", label, text, strings.Join(s.Enum, "、"))
+			}
+		}
+		if s.validate != nil {
+			return s.validate(path, text)
+		}
+		return ""
 	default:
-		return false
+		return fmt.Sprintf("%s 类型不受支持", label)
 	}
 }
 
@@ -228,6 +382,6 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills),
-	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill),
+	makeTool[skillRead](domain.ToolLoadSkill),
 	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft),
 }

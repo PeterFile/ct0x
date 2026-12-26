@@ -1,6 +1,6 @@
 import type { InboxTab } from "./features/inbox/inboxData";
 
-const pages = ["profiles", "journal", "usage", "runs", "skills", "providers", "accounts", "reconcile"] as const;
+const pages = ["bots", "profiles", "journal", "usage", "runs", "skills", "providers", "accounts", "reconcile"] as const;
 const panels = ["tasks", "sessions", "members", "decisions", "changes", "skills", "experiences", "history"] as const;
 const tabs = ["pending", "unread", "mentions", "answered"] as const satisfies readonly InboxTab[];
 

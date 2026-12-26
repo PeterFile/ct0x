@@ -3,8 +3,10 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/scheduler"
@@ -32,13 +34,29 @@ func (s *Service) Delegations(ctx context.Context, scope domain.Scope, id domain
 		if _, err := r.Task(scope, id); err != nil {
 			return domain.Page[domain.WorkDelegation]{}, err
 		}
-		return r.Delegations(scope, id, q)
+		page, err := r.Delegations(scope, id, q)
+		if err != nil {
+			return page, err
+		}
+		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, id); err == nil {
+			for i := range page.Items {
+				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].AssignmentID, page.Items[i].ID))
+			}
+		}
+		return page, nil
 	})
 }
 
 func (s *Service) WorkReport(ctx context.Context, scope domain.Scope, task, report domain.ID) (domain.WorkReport, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.WorkReport, error) {
-		return r.WorkReport(scope, task, report)
+		out, err := r.WorkReport(scope, task, report)
+		if err != nil {
+			return out, err
+		}
+		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, task); err == nil {
+			out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
+		}
+		return out, nil
 	})
 }
 
@@ -47,7 +65,16 @@ func (s *Service) WorkReports(ctx context.Context, scope domain.Scope, id domain
 		if _, err := r.Task(scope, id); err != nil {
 			return domain.Page[domain.WorkReport]{}, err
 		}
-		return r.WorkReports(scope, id, q)
+		page, err := r.WorkReports(scope, id, q)
+		if err != nil {
+			return page, err
+		}
+		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, id); err == nil {
+			for i := range page.Items {
+				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].AssignmentID, page.Items[i].DelegationID))
+			}
+		}
+		return page, nil
 	})
 }
 
@@ -57,7 +84,7 @@ func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return domain.WorkDelegation{}, err
 		}
-		return s.delegateWork(tx, events, a, domain.LocalUser, in, "")
+		return s.delegateWork(tx, events, a, domain.LocalUser, rootBudgetDelegation, in, "")
 	})
 }
 
@@ -67,7 +94,7 @@ func (s *Service) HandbackWork(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return domain.WorkReport{}, err
 		}
-		return handbackWork(tx, events, a, domain.LocalUser, "", in)
+		return s.handbackWork(tx, events, a, domain.LocalUser, "", in)
 	})
 }
 
@@ -128,7 +155,7 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 	return nil
 }
 
-func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, in domain.DelegationInput, reservedID domain.ID) (domain.WorkDelegation, error) {
+func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, kind rootBudgetChildKind, in domain.DelegationInput, reservedID domain.ID) (domain.WorkDelegation, error) {
 	var out domain.WorkDelegation
 	if (a.delegation == nil && a.attempt.ID == "") || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
 		return out, domain.Forbidden
@@ -136,8 +163,17 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if (a.attempt.ID != "" && terminatedDelegationOwnerState(a.attempt.State)) || terminatedDelegationOwnerState(a.turn.State) {
 		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "负责人当前执行已结束，需开始新的执行才能发起委派。"}
 	}
-	if strings.TrimSpace(in.Question) == "" || len(in.Question) > 4096 {
-		return out, domain.Invalid
+	if in.DelegateMemberID == "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 delegate_member_id 不能为空，请指定受托成员 ID"}
+	}
+	if strings.TrimSpace(in.Question) == "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 question 不能为空，请明确说明需要受托成员解决的问题与上下文"}
+	}
+	if len(in.Question) > 4096 {
+		return out, domain.Problem{
+			Code:    domain.Invalid,
+			Message: fmt.Sprintf("参数 question 超过 4096 UTF-8 字节上限（当前 %d 字节，%d 字符），请精简问题或将长上下文写入任务产物目录（task_artifacts.write_dir）后引用相对路径", len(in.Question), utf8.RuneCountInString(in.Question)),
+		}
 	}
 	a.policy = delegationPolicy(a.policy, a.task)
 	if !preparationAllowed(a.policy) {
@@ -203,12 +239,16 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err := s.delegationEligibility(tx, target, a.task.ID); err != nil {
 		return out, err
 	}
-	activity, reason, err := prepareRootBudgetChild(tx, events, a.turn, target.ID, rootBudgetDelegation, a.policy)
+	budgetActor := a.member.ID
+	if kind == rootBudgetCoordinatorSplit && author != "" {
+		budgetActor = author
+	}
+	activity, stop, err := prepareRootBudgetActorChild(tx, events, a.turn, budgetActor, target.ID, kind, a.policy)
 	if err != nil {
 		return out, err
 	}
-	if reason != "" {
-		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, Status: "budget_exhausted", Notice: reason}, nil
+	if stop.stopped() {
+		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, DelegateMemberID: target.ID, Status: "budget_exhausted", Notice: stop.reason}, nil
 	}
 	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, in.Question)
 	if err != nil {
@@ -251,23 +291,34 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	return out, nil
 }
 
-func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, author, delegationID domain.ID, in domain.HandbackInput) (domain.WorkReport, error) {
+func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a access, author, delegationID domain.ID, in domain.HandbackInput) (domain.WorkReport, error) {
 	var out domain.WorkReport
-	if a.task.ID == "" || (a.delegation != nil && a.delegation.ID != delegationID) ||
-		(a.delegation == nil && (delegationID != "" || a.attempt.ID == "")) {
+	if a.task.ID == "" || (a.delegation == nil && a.attempt.ID == "") {
 		return out, domain.Forbidden
+	}
+	if a.delegation != nil && a.delegation.ID != delegationID {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "参数 delegation_id 必须与本轮委派编号一致，请使用当前任务上下文中的 delegation_id"}
+	}
+	if a.delegation == nil && delegationID != "" {
+		return out, domain.Problem{Code: domain.Forbidden, Message: "任务负责人交回报告时请省略 delegation_id"}
 	}
 	if a.delegation != nil && a.delegation.Status == "reported" {
 		return out, domain.Conflict
 	}
-	if strings.TrimSpace(in.Report) == "" || len(in.Report) > 8192 {
-		return out, domain.Invalid
+	if strings.TrimSpace(in.Report) == "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 report 不能为空，请填写简明结论、关键证据及产物相对路径"}
+	}
+	if len(in.Report) > 8192 {
+		return out, domain.Problem{
+			Code:    domain.Invalid,
+			Message: fmt.Sprintf("参数 report 超过 8192 UTF-8 字节上限（当前 %d 字节，%d 个 Unicode 码点）。请将详细设计、分析过程、日志或截图写入任务产物目录（task_artifacts.write_dir），在 report 中仅保留简明结论、关键证据和产物相对路径后重试。", len(in.Report), utf8.RuneCountInString(in.Report)),
+		}
 	}
 	if in.ReadyForDependents && (delegationID != "" || in.Outcome == domain.TaskBlocked) {
 		return out, domain.Problem{Code: domain.Invalid, Message: "参数 ready_for_dependents 仅供负责人在产出已可供下游使用时设置，受托或受阻时请移除此字段"}
 	}
 	if delegationID != "" && in.Outcome != "" {
-		return out, domain.Invalid
+		return out, domain.Problem{Code: domain.Invalid, Message: "受托成员交回委派结果时不能传入参数 outcome，请移除 outcome 后重试"}
 	}
 	if delegationID == "" {
 		switch in.Outcome {
@@ -275,7 +326,7 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 			in.Outcome = domain.TaskPartial
 		case domain.TaskCompleted, domain.TaskPartial, domain.TaskBlocked:
 		default:
-			return out, domain.Problem{Code: domain.Invalid, Message: "请说明工作是部分完成、受阻还是已完成"}
+			return out, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 outcome=%q 无效，任务负责人仅允许填写 partial、blocked 或 completed（留空默认为 partial）", in.Outcome)}
 		}
 	}
 	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, "成员已交回工作报告")
@@ -343,6 +394,9 @@ func handbackWork(tx domain.Transaction, events *[]domain.Event, a access, autho
 	}
 	if err := tx.InsertWorkReport(out); err != nil {
 		return out, err
+	}
+	if readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID); err == nil {
+		out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
 	}
 	emit(events, domain.EventTask, out.Scope, out.TaskID)
 	return out, nil

@@ -1,9 +1,12 @@
 package store
 
 import (
+	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -87,27 +90,67 @@ func historyKey(h historyRow) []string {
 	return []string{stamp(h.CreatedAt), h.Kind, string(h.ID)}
 }
 
+func invalidHistory(format string, args ...any) error {
+	return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf(format, args...)}
+}
+
 func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistoryInput) (domain.Page[domain.HistoryRecord], error) {
 	out := domain.Page[domain.HistoryRecord]{Items: []domain.HistoryRecord{}}
-	if in.MessageID != "" {
-		if in.SourceID != "" {
-			return out, domain.Invalid
-		}
-		in.SourceID = "message:" + string(in.MessageID)
+	if in.MessageID != "" && in.SourceID != "" {
+		return out, invalidHistory("参数 message_id 与 source_id 不能同时提供，请只保留其中一个（读取消息推荐直接传 message_id）")
 	}
-	if in.AfterSequence != 0 {
-		if in.AfterSequence < 0 || in.SourceID != "" || in.Kind != "" && in.Kind != "message" {
-			return out, domain.Invalid
+	if in.AfterSequence < 0 {
+		return out, invalidHistory("参数 after_sequence 不能为负数，当前值为 %d", in.AfterSequence)
+	}
+	if in.AfterSequence > 0 {
+		if in.MessageID != "" {
+			return out, invalidHistory("参数 after_sequence 不能与 message_id 同时使用；按序号增量拉取公开消息时请省略 message_id")
+		}
+		if in.SourceID != "" {
+			return out, invalidHistory("参数 after_sequence 不能与 source_id 同时使用；按序号增量拉取公开消息时请省略 source_id")
+		}
+		if in.Kind != "" && in.Kind != "message" {
+			return out, invalidHistory("参数 after_sequence 仅支持读取公开消息，不能与 kind=%q 同时使用；请将 kind 设为 message 或省略 kind", in.Kind)
 		}
 		in.Kind = "message"
 	}
-	kind, id, exact := strings.Cut(in.SourceID, ":")
-	if in.Offset < 0 || in.Offset > 0 && !exact || len(in.Query) > 2048 || in.Around < 0 || in.Around > 10 || (in.Around > 0 && !exact) ||
-		(in.SourceID != "" && (!exact || id == "" || kind == "" || in.Before != "" || in.Query != "" || in.Kind != "" && kind != in.Kind)) {
-		return out, domain.Invalid
+	if in.Offset < 0 {
+		return out, invalidHistory("参数 offset 不能为负数，当前值为 %d", in.Offset)
 	}
-	if exact {
+	if in.Around < 0 || in.Around > 10 {
+		return out, invalidHistory("参数 around 超出允许范围：当前值为 %d，允许范围为 0 到 10", in.Around)
+	}
+	if len(in.Query) > 2048 {
+		return out, invalidHistory("参数 query 超过 2048 UTF-8 字节上限（当前 %d 字节），请缩短检索词", len(in.Query))
+	}
+	if in.Limit < 0 || in.Limit > 50 {
+		return out, invalidHistory("参数 limit 超出允许范围：当前值为 %d，允许范围为 1 到 50", in.Limit)
+	}
+	fromMessageID := in.MessageID != ""
+	if fromMessageID {
+		in.SourceID = "message:" + string(in.MessageID)
+	}
+	kind, id, exact := strings.Cut(in.SourceID, ":")
+	if in.SourceID != "" {
+		if !exact || kind == "" || id == "" {
+			return out, invalidHistory("参数 source_id=%q 格式无效，必须使用 <kind>:<id> 格式（如 message:<id>、task:<id>、report:<id>、execution:<id>、experience:<id>）", in.SourceID)
+		}
+		if in.Before != "" {
+			return out, invalidHistory("精确读取单条记录时（已提供 source_id 或 message_id），不能同时传入分页参数 before，请移除 before")
+		}
+		if in.Query != "" {
+			return out, invalidHistory("精确读取单条记录时（已提供 source_id 或 message_id），不能同时传入检索参数 query；全文检索请省略 source_id 和 message_id")
+		}
+		if in.Kind != "" && kind != in.Kind {
+			return out, invalidHistory("参数 source_id 的类型 %q 与 kind=%q 不一致，请省略 kind 或保持二者一致", kind, in.Kind)
+		}
 		in.Kind = kind
+	}
+	if in.Offset > 0 && !exact {
+		return out, invalidHistory("参数 offset 仅用于精确读取单条长记录，必须同时提供 source_id 或 message_id")
+	}
+	if in.Around > 0 && !exact {
+		return out, invalidHistory("参数 around 仅用于查看指定记录的上下文，必须同时提供 source_id 或 message_id")
 	}
 	args := []any{scope.ProjectID, scope.ChannelID}
 	terms := strings.Fields(strings.ToLower(in.Query))
@@ -115,7 +158,7 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 		in.Kind = "message"
 	}
 	if len(terms) > 16 {
-		return out, domain.Invalid
+		return out, invalidHistory("参数 query 包含 %d 个检索词，超过最多 16 个词的限制，请精简关键词", len(terms))
 	}
 	var sources []string
 	if in.Kind == "" || in.Kind == "message" {
@@ -149,7 +192,10 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 		sources = append(sources, historyExecutions)
 	}
 	if len(sources) == 0 {
-		return out, domain.Invalid
+		if exact && !fromMessageID {
+			return out, invalidHistory("参数 source_id 的类型前缀 %q 无效，允许前缀为：message、task、report、execution、experience", kind)
+		}
+		return out, invalidHistory("参数 kind=%q 无效，允许值为：message、task、report、execution、experience", in.Kind)
 	}
 	records := `WITH records(kind,id,created_at,author,task,subarea,turn,origin,report,content,incomplete,pos,experience_sources) AS (` + strings.Join(sources, " UNION ALL ") + ") "
 	query := records + "SELECT * FROM records WHERE 1=1"
@@ -158,15 +204,16 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 		if err != nil {
 			return out, err
 		}
+		totalRunes := utf8.RuneCountInString(anchor.Content)
 		if !anchor.window(in.Offset, 32768) {
-			return out, domain.Invalid
+			return out, invalidHistory("参数 offset=%d 超出记录字符长度（共 %d 个字符），请使用不超过记录长度的 offset 或上一次返回的 next_offset", in.Offset, totalRunes)
 		}
 		out.Items = append(out.Items, anchor.HistoryRecord)
 		if in.Around == 0 {
 			return out, nil
 		}
 		if kind != "execution" && kind != "message" {
-			return out, domain.Invalid
+			return out, invalidHistory("参数 around 仅支持 message 和 execution 类型记录，当前记录类型为 %q，请移除 around 参数", kind)
 		}
 		for side, order := range []string{"pos < ? ORDER BY pos DESC", "pos > ? ORDER BY pos ASC"} {
 			rows, err := readList(r, scanHistoryRow, query+" AND subarea=? AND turn=? AND "+order+" LIMIT ?", scope.ProjectID, scope.ChannelID, anchor.SubareaID, anchor.TurnID, anchor.position, in.Around)
@@ -196,6 +243,9 @@ func (r repository) ChannelHistory(scope domain.Scope, in domain.ToolReadHistory
 	for {
 		rows, err := readPage(r, scanHistoryRow, page, historyKey, query, "created_at, kind, id", args...)
 		if err != nil {
+			if errors.Is(err, domain.Invalid) && page.Before != "" {
+				return out, invalidHistory("参数 before 分页游标无效，请直接传入上一次返回的 next_cursor 或省略 before")
+			}
 			return out, err
 		}
 		for _, row := range rows.Items {

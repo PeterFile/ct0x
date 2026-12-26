@@ -84,7 +84,7 @@ func TestPiQuestionOnlyAcceptsBoundDialogs(t *testing.T) {
 				req.OpenQuestion = nil
 			}
 			var receipt domain.ExecutionReceipt
-			if err := runPi(w, req, state, &receipt, nil, false); err != nil || receipt.State != domain.RunAborted {
+			if err := runPi(w, req, state, &receipt, nil, false, nil); err != nil || receipt.State != domain.RunAborted {
 				t.Fatalf("停止回执异常 %s %v", receipt.State, err)
 			}
 			w.input.Close()
@@ -148,7 +148,7 @@ func TestPiQuestionReplyEvidence(t *testing.T) {
 			}}
 			var receipt domain.ExecutionReceipt
 			end := make(chan error, 1)
-			go func() { end <- runPi(w, req, state, &receipt, nil, false); w.input.Close() }()
+			go func() { end <- runPi(w, req, state, &receipt, nil, false, nil); w.input.Close() }()
 			var request, reply, extra piRPCReply
 			if err := reader.Decode(&request); err != nil || request.Type != "prompt" {
 				t.Fatalf("请求未发送 %v", err)
