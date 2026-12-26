@@ -3,6 +3,7 @@ package platform
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -34,7 +35,7 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 	if len(in.HandoffFiles) > 0 {
 		return nil, domain.Problem{Code: domain.Invalid, Message: "协作成员使用独立目录，请将文件交给总负责人，在分工中说明接口和交付要求"}
 	}
-	req := domain.DelegationInput{DelegateMemberID: in.AssigneeMemberID, Question: strings.TrimSpace(in.Title + "\n" + in.Handoff)}
+	req := domain.DelegationInput{DependsOn: in.DependsOn, DelegateMemberID: in.AssigneeMemberID, Question: strings.TrimSpace(in.Title + "\n" + in.Handoff)}
 	if len(req.Question) > 4096 {
 		return nil, domain.Invalid
 	}
@@ -44,6 +45,18 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 	}
 	for _, result := range prior {
 		if result.DelegateMemberID == req.DelegateMemberID && result.Question == req.Question {
+			if !slices.Equal(result.DependsOn, req.DependsOn) {
+				return nil, domain.Problem{Code: domain.Conflict, Message: "该分工已登记，请勿用不同的 depends_on 重复派工"}
+			}
+			if result.ID != "" {
+				current, err := tx.Delegation(source.Scope, result.ID)
+				if err == nil {
+					return &current, nil
+				}
+				if !errors.Is(err, domain.NotFound) {
+					return nil, err
+				}
+			}
 			return &result, nil
 		}
 	}
@@ -59,7 +72,10 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 		if err = s.delegationEligibility(tx, target, task.ID); err != nil {
 			return nil, err
 		}
-		result = domain.WorkDelegation{Scope: source.Scope, TaskID: task.ID, AssignmentID: task.Assignment.ID, OwnerMemberID: owner.ID, DelegateMemberID: req.DelegateMemberID, Question: req.Question, Status: "queued"}
+		if err := validatePrerequisites(req.DependsOn, "", prior); err != nil {
+			return nil, err
+		}
+		result = domain.WorkDelegation{ID: newID(), DelegationPrerequisites: domain.DelegationPrerequisites{DependsOn: req.DependsOn}, Scope: source.Scope, TaskID: task.ID, AssignmentID: task.Assignment.ID, OwnerMemberID: owner.ID, DelegateMemberID: req.DelegateMemberID, Question: req.Question, Status: "queued"}
 	} else {
 		a, err := localCollaboration(tx, source.Scope, task.ID)
 		if err != nil {
@@ -68,8 +84,8 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 		if !toolActive(a.turn) && a.turn.State != domain.RunStarting {
 			return nil, domain.PreconditionFailed
 		}
-		result, err = s.delegateWork(tx, events, a, admin.member.ID, rootBudgetCoordinatorSplit, req)
-		if err != nil || result.Status != "active" {
+		result, err = s.delegateWork(tx, events, a, admin.member.ID, rootBudgetCoordinatorSplit, req, "")
+		if err != nil || result.ID == "" {
 			return &result, err
 		}
 	}
@@ -100,13 +116,20 @@ func (s *Service) launchAssignmentRequests(tx domain.Transaction, events *[]doma
 		if d.Status != "queued" {
 			continue
 		}
+		if d.ID != "" {
+			if _, err := tx.Delegation(scope, d.ID); err == nil {
+				continue
+			} else if !errors.Is(err, domain.NotFound) {
+				return err
+			}
+		}
 		var reason string
 		if teamCoordinator(a.policy, d.AuthorID) && memberAllowsTool(a.member, domain.ToolDelegateWork) {
-			result, err := s.delegateWork(tx, events, a, d.AuthorID, rootBudgetCoordinatorSplit, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question})
-			if err == nil && result.Status == "active" {
+			result, err := s.delegateWork(tx, events, a, d.AuthorID, rootBudgetCoordinatorSplit, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question, DependsOn: d.DependsOn}, d.ID)
+			if err == nil && result.ID != "" {
 				continue
 			}
-			if err != nil && !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.Conflict) && !errors.Is(err, domain.NotFound) {
+			if err != nil && !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.Conflict) && !errors.Is(err, domain.NotFound) && !errors.Is(err, domain.Invalid) {
 				return err
 			}
 			reason = result.Notice

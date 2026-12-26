@@ -31,7 +31,22 @@ const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
 
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
+const pendingDelegationHandover = `wakeups.reason='delegation_report' AND EXISTS(SELECT 1 ` + decisionFrom + `
+	WHERE d.kind='handover' AND d.project_id=wakeups.project_id AND d.channel_id=wakeups.channel_id
+		AND d.task_id=wakeups.task_id AND d.assignment_id=wakeups.assignment_id AND ` + pendingDecisionFilter + `)`
+
+func (r repository) DelegationHandoverPending(id domain.ID) (bool, error) {
+	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM wakeups WHERE id=? AND `+pendingDelegationHandover+`)`, id, nowUTC())
+}
+
 var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + `
+	AND NOT (` + pendingDelegationHandover + `)
+	AND (wakeups.reason NOT LIKE 'delegation:%' OR NOT EXISTS(
+		SELECT 1 FROM task_work_delegations d
+		JOIN tasks t ON t.id=d.task_id AND t.revision=d.task_revision AND t.status='open'
+		JOIN assignments a ON a.id=d.assignment_id AND a.status='active'
+		JOIN mandates m ON m.id=d.mandate_id AND m.status='active' AND m.authority_generation=d.authority_generation
+		WHERE d.delivery_id=wakeups.delivery_id AND ` + waitingDelegation + `))
 	AND (wakeups.reason<>'task_input' OR NOT EXISTS(SELECT 1 FROM wakeups seed
 		WHERE seed.project_id=wakeups.project_id AND seed.channel_id=wakeups.channel_id AND seed.task_id=wakeups.task_id
 			AND seed.assignment_id=wakeups.assignment_id AND seed.member_id=wakeups.member_id
@@ -83,7 +98,7 @@ func (r repository) WakeupQueue(n int, after domain.Wakeup, providers ...domain.
 			}
 			query += ")"
 		}
-		rows, err := readList(r, scanWakeup, query+wakeupLaneTail, append(args, n)...)
+		rows, err := readList(r, scanWakeup, query+wakeupLaneTail, append(args, nowUTC(), n)...)
 		if err != nil {
 			return nil, err
 		}

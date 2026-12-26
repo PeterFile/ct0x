@@ -39,7 +39,7 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 		work += " For explicit requests to extend existing work, append the user's original message from this turn to the relevant active subarea."
 	}
 	if memberAllowsTool(member, domain.ToolCreateTask) {
-		work += " Assign substantial, independent work. For a multi-part request choose one integration owner, then assign distinct contributions under the same source. If dispatch fails, try an eligible alternative within scope or ensure the owner takes over. When handing off a growing job, describe progress and remaining work."
+		work += " Assign substantial, independent work. For a multi-part request choose one integration owner, then assign distinct contributions under the same source. Use depends_on for dependent work, including [\"owner\"] for tests that need the owner's working build. Do not start a separate chat to wait for results. If dispatch fails, try an eligible alternative within scope or ensure the owner takes over. When handing off a growing job, describe progress and remaining work."
 		if project {
 			work += " Reference relevant files in the original directory and preserve drafts."
 		}
@@ -313,7 +313,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				} else {
 					ownerToolPrompt += " Teammates use separate working directories. Integrate their contributions into your own workspace."
 				}
-				ownerToolPrompt += " If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
+				ownerToolPrompt += " If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. Use depends_on for prerequisites. When your output is ready for dependent work, include its location in a partial handback and set ready_for_dependents=true. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					ownerToolPrompt += " To request another teammate, give channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
@@ -658,12 +658,14 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		}
 		req.TaskArtifacts = artifacts
 		type childReportContext struct {
-			DelegationID domain.ID `json:"delegation_id"`
-			MemberID     domain.ID `json:"member_id"`
-			Report       string    `json:"report"`
-			ReportID     domain.ID `json:"report_id"`
+			ArtifactPaths []string  `json:"artifact_paths,omitempty"`
+			DelegationID  domain.ID `json:"delegation_id"`
+			MemberID      domain.ID `json:"member_id"`
+			Report        string    `json:"report"`
+			ReportID      domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
+			Prerequisites       []childReportContext      `json:"prerequisite_reports,omitempty"`
 			TaskID              domain.ID                 `json:"task_id"`
 			TaskRevision        int64                     `json:"task_revision"`
 			DelegationID        domain.ID                 `json:"delegation_id,omitempty"`
@@ -693,6 +695,19 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			delegate.trigger = source
 		}
 		snapshot.AvailableTools = delegate.availableTools(false, false)
+		if w.Reason == delegationPrefix+string(d.ID) {
+			for _, id := range d.PrerequisiteReportIDs {
+				report, err := r.WorkReport(w.Scope, task.ID, id)
+				if err != nil {
+					return err
+				}
+				input := childReportContext{DelegationID: report.DelegationID, MemberID: report.MemberID, Report: textExcerpt(report.Report, 2000), ReportID: report.ID}
+				for _, file := range report.Artifacts {
+					input.ArtifactPaths = append(input.ArtifactPaths, file.Path)
+				}
+				snapshot.Prerequisites = append(snapshot.Prerequisites, input)
+			}
+		}
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err

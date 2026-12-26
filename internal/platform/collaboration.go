@@ -84,7 +84,7 @@ func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return domain.WorkDelegation{}, err
 		}
-		return s.delegateWork(tx, events, a, domain.LocalUser, rootBudgetDelegation, in)
+		return s.delegateWork(tx, events, a, domain.LocalUser, rootBudgetDelegation, in, "")
 	})
 }
 
@@ -155,7 +155,7 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 	return nil
 }
 
-func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, kind rootBudgetChildKind, in domain.DelegationInput) (domain.WorkDelegation, error) {
+func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, kind rootBudgetChildKind, in domain.DelegationInput, reservedID domain.ID) (domain.WorkDelegation, error) {
 	var out domain.WorkDelegation
 	if (a.delegation == nil && a.attempt.ID == "") || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
 		return out, domain.Forbidden
@@ -206,6 +206,21 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 		}
 		parentID = a.delegation.ID
 	}
+	if len(in.DependsOn) > 0 {
+		prior, err := tx.Delegations(a.turn.Scope, a.task.ID, domain.PageQuery{Limit: 100})
+		if err != nil {
+			return out, err
+		}
+		visible := make([]domain.WorkDelegation, 0, len(prior.Items))
+		for _, d := range prior.Items {
+			if d.AssignmentID == a.task.Assignment.ID && d.TaskRevision == a.task.Revision && d.MandateID == a.task.Mandate.ID && d.AuthorityGeneration == a.task.Mandate.AuthorityGeneration {
+				visible = append(visible, d)
+			}
+		}
+		if err := validatePrerequisites(in.DependsOn, parentID, visible); err != nil {
+			return out, err
+		}
+	}
 	maxDelegations := delegationLimit(a.policy)
 	count, err := tx.DelegationCount(a.turn.Scope, a.task.ID)
 	if err != nil {
@@ -239,7 +254,10 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err != nil {
 		return out, err
 	}
-	out = domain.WorkDelegation{ID: newID(), Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision,
+	if reservedID == "" {
+		reservedID = newID()
+	}
+	out = domain.WorkDelegation{ID: reservedID, Scope: a.turn.Scope, TaskID: a.task.ID, TaskRevision: a.task.Revision,
 		AssignmentID: a.task.Assignment.ID, MandateID: a.task.Mandate.ID, AuthorityGeneration: a.task.Mandate.AuthorityGeneration,
 		OwnerMemberID: a.task.Assignment.MemberID, ParentDelegationID: parentID, DelegatorMemberID: a.member.ID, Depth: depth,
 		AuthorID: author, AuthorTurnID: a.turn.ID, AuthorAttemptID: a.attempt.ID, DelegateMemberID: target.ID, Question: in.Question,
@@ -255,6 +273,19 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	}
 	if err := tx.InsertDelegation(out); err != nil {
 		return out, err
+	}
+	if len(in.DependsOn) != 0 {
+		out.DependsOn, out.Status = in.DependsOn, domain.DelegationWaiting
+		if err := recordDependencyState(tx, out); err != nil {
+			return out, err
+		}
+		if err := settleDelegationAuthors(tx, events, a.task, a.turn, a.wakeup, false); err != nil {
+			return out, err
+		}
+		out, err = tx.Delegation(out.Scope, out.ID)
+		if err != nil {
+			return out, err
+		}
 	}
 	emit(events, domain.EventTask, out.Scope, out.TaskID)
 	return out, nil
@@ -282,6 +313,9 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 			Code:    domain.Invalid,
 			Message: fmt.Sprintf("参数 report 超过 8192 UTF-8 字节上限（当前 %d 字节，%d 个 Unicode 码点）。请将详细设计、分析过程、日志或截图写入任务产物目录（task_artifacts.write_dir），在 report 中仅保留简明结论、关键证据和产物相对路径后重试。", len(in.Report), utf8.RuneCountInString(in.Report)),
 		}
+	}
+	if in.ReadyForDependents && (delegationID != "" || in.Outcome == domain.TaskBlocked) {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 ready_for_dependents 仅供负责人在产出已可供下游使用时设置，受托或受阻时请移除此字段"}
 	}
 	if delegationID != "" && in.Outcome != "" {
 		return out, domain.Problem{Code: domain.Invalid, Message: "受托成员交回委派结果时不能传入参数 outcome，请移除 outcome 后重试"}
@@ -319,7 +353,13 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 		out.Kind, out.DeliveryID = "delivered", delivery.ID
 		emit(events, domain.EventDelivery, delivery.Scope, delivery.ID)
 	} else {
-		if a.policy.CoordinatorMemberID == a.member.ID && author == a.member.ID {
+		stage := in.ReadyForDependents && in.Outcome == domain.TaskPartial
+		if stage {
+			out.Kind, out.CoordinatorMemberID = "handback", a.policy.CoordinatorMemberID
+			if out.CoordinatorMemberID == "" {
+				out.CoordinatorMemberID = a.member.ID
+			}
+		} else if a.policy.CoordinatorMemberID == a.member.ID && author == a.member.ID {
 			out.Kind, out.CoordinatorMemberID = "handback", a.member.ID
 		} else {
 			if a.policy.CoordinatorMemberID == "" || a.policy.CoordinatorMemberID == a.member.ID {
@@ -339,19 +379,25 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 			out.Kind, out.CoordinatorMemberID, out.DeliveryID = "handback", coordinator.ID, d.ID
 		}
 		out.Outcome = in.Outcome
-		if out.Outcome != domain.TaskCompleted {
+		if !stage && out.Outcome != domain.TaskCompleted {
 			label := map[domain.TaskStatus]string{domain.TaskPartial: "部分完成", domain.TaskBlocked: "受阻"}[out.Outcome]
 			if _, err := recordAnnouncement(tx, events, a.turn.Scope, a.task.ID, a.member.ID, domain.SourceMember, label+"，请在子区查看交付情况。"); err != nil {
 				return out, err
 			}
 		}
 	}
+	out.ReadyForDependents = in.ReadyForDependents || out.Outcome == domain.TaskCompleted
 	if err := tx.InsertWorkReport(out); err != nil {
 		return out, err
 	}
-	if readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID); err == nil {
-		out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
+	readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID)
+	if err != nil {
+		return out, err
 	}
+	if err := recordTaskOutput(tx, readDir, out); err != nil {
+		return out, err
+	}
+	out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
 	emit(events, domain.EventTask, out.Scope, out.TaskID)
 	return out, nil
 }
@@ -566,6 +612,9 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 		return d, s.delegationEligibility(r, member, task.ID)
 	}
 	if d.Status != "active" {
+		if d.Status == domain.DelegationWaiting {
+			return d, domain.Conflict
+		}
 		return d, domain.PreconditionFailed
 	}
 	chain, err := delegationLineage(r, d)

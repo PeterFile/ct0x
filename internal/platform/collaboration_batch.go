@@ -3,6 +3,7 @@ package platform
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -29,33 +30,17 @@ func settleDelegationBatches(tx domain.Transaction, events *[]domain.Event, turn
 		task.Assignment.ID != wake.AssignmentID || task.Mandate.Status != domain.MandateActive {
 		return nil
 	}
-	delegations, err := tx.Delegations(turn.Scope, task.ID, domain.PageQuery{Limit: 100})
-	if err != nil {
-		return err
-	}
-	if err := scheduleDelegationBatch(tx, events, turn, task, delegations.Items, delegationOutcome{}); err != nil {
-		return err
-	}
-	d, ok := strings.CutPrefix(wake.Reason, delegationPrefix)
-	if !ok {
-		d, ok = strings.CutPrefix(wake.Reason, delegationReportPrefix)
-	}
-	if !ok {
-		return nil
-	}
-	delegation, err := tx.Delegation(turn.Scope, domain.ID(d))
-	if err != nil {
-		return err
-	}
-	author, err := tx.Turn(delegation.AuthorTurnID)
-	if err != nil {
-		return err
-	}
-	outcome := unfinishedDelegation(delegation, turn, delegations.Items)
-	return scheduleDelegationBatch(tx, events, author, task, delegations.Items, outcome)
+	return settleDelegationAuthors(tx, events, task, turn, wake, false)
 }
 
 func settleSuppressedDelegation(tx domain.Transaction, events *[]domain.Event, w domain.Wakeup) error {
+	if author, ok := strings.CutPrefix(string(w.ID), domain.DelegationInterimIDPrefix); ok && w.Reason == "delegation_report" {
+		task, err := tx.Task(w.Scope, w.TaskID)
+		if err != nil || task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil || task.Assignment.ID != w.AssignmentID {
+			return err
+		}
+		return suppressOwnerDependencies(tx, events, task, domain.ID(author))
+	}
 	id, direct := strings.CutPrefix(w.Reason, delegationPrefix)
 	if !direct {
 		var ok bool
@@ -79,15 +64,43 @@ func settleSuppressedDelegation(tx domain.Transaction, events *[]domain.Event, w
 		d.DelegateMemberID != w.MemberID || d.AssignmentID != w.AssignmentID || direct && d.DeliveryID != w.DeliveryID {
 		return nil
 	}
-	author, err := tx.Turn(d.AuthorTurnID)
+	return settleDelegationAuthors(tx, events, task, domain.Turn{}, w, true)
+}
+
+func settleDelegationAuthors(tx domain.Transaction, events *[]domain.Event, task domain.TaskDetails, turn domain.Turn, wake domain.Wakeup, suppressed bool) error {
+	delegations, err := settlePrerequisites(tx, events, task)
 	if err != nil {
 		return err
 	}
-	batch, err := tx.Delegations(w.Scope, w.TaskID, domain.PageQuery{Limit: 100})
-	if err != nil {
-		return err
+	var seen []domain.ID
+	for _, d := range delegations {
+		if d.AssignmentID != task.Assignment.ID || d.TaskRevision != task.Revision || slices.Contains(seen, d.AuthorTurnID) {
+			continue
+		}
+		seen = append(seen, d.AuthorTurnID)
+		author, err := tx.Turn(d.AuthorTurnID)
+		if err != nil {
+			return err
+		}
+		var outcome delegationOutcome
+		for _, item := range delegations {
+			if item.AuthorTurnID == author.ID && wake.Reason == delegationReportPrefix+string(item.ID) {
+				if suppressed {
+					outcome.failed = true
+				} else {
+					outcome = unfinishedDelegation(item, turn, delegations)
+				}
+			}
+		}
+		if err := scheduleDelegationBatch(tx, events, author, task, delegations, outcome); err != nil {
+			return err
+		}
 	}
-	return scheduleDelegationBatch(tx, events, author, task, batch.Items, delegationOutcome{failed: true})
+	return nil
+}
+
+func canSummarizeReport(d domain.WorkDelegation) bool {
+	return d.Status == "reported" && (d.ExecutionState == domain.RunRunning || d.ExecutionState == domain.RunStarting || d.ExecutionState == domain.RunSucceeded)
 }
 
 func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, author domain.Turn, task domain.TaskDetails, delegations []domain.WorkDelegation, outcome delegationOutcome) error {
@@ -98,7 +111,8 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if _, err := tx.Wakeup(id); !errors.Is(err, domain.NotFound) {
 		return err
 	}
-	var reported, total int
+	var reported, total, pending int
+	var waitingOwner, running bool
 	var parent domain.ID
 	for _, d := range delegations {
 		if d.AuthorTurnID != author.ID || d.AssignmentID != task.Assignment.ID {
@@ -106,8 +120,28 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 		}
 		parent = d.ParentDelegationID
 		total++
-		if d.Status == "reported" {
+		if d.Status == domain.DelegationWaiting {
+			waitingOwner = waitingOwner || slices.Contains(d.DependsOn, domain.OwnerPrerequisite)
+			pending++
+			continue
+		}
+		if d.RetryPending() {
+			pending++
+			running = true
+			continue
+		}
+		if canSummarizeReport(d) {
 			reported++
+			running = running || scheduler.Active(d.ExecutionState)
+			continue
+		}
+		if d.Status == "reported" {
+			if scheduler.Active(d.ExecutionState) {
+				pending++
+				running = true
+				continue
+			}
+			outcome.failed = true
 			continue
 		}
 		if d.Status == "suppressed" {
@@ -122,10 +156,33 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 			terminal := unfinishedDelegation(d, latest, delegations)
 			outcome.failed = outcome.failed || terminal.failed
 			outcome.missingHandoff = outcome.missingHandoff || terminal.missingHandoff
+			if terminal.failed || terminal.missingHandoff {
+				continue
+			}
 		}
+		running = true
+		pending++
 	}
-	if total == 0 || (!outcome.failed && !outcome.missingHandoff && reported != total) {
+	if total == 0 {
 		return nil
+	}
+	interim := domain.ID(domain.DelegationInterimIDPrefix + string(author.ID))
+	if pending > 0 {
+		if waitingOwner && running || !waitingOwner && !outcome.failed && !outcome.missingHandoff {
+			return nil
+		}
+		if parent == "" {
+			id = interim
+			if _, err := tx.Wakeup(id); !errors.Is(err, domain.NotFound) {
+				return err
+			}
+		}
+	} else if prior, err := tx.Wakeup(interim); err == nil && prior.State == domain.WakeupPending {
+		if err := suppressWake(tx, events, prior); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, domain.NotFound) {
+		return err
 	}
 	member, err := tx.Member(author.Scope, author.MemberID)
 	if err != nil {
@@ -140,6 +197,9 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	}
 	p = discussionPolicy(delegationPolicy(p, task))
 	activity, stop, err := prepareRootBudgetChild(tx, events, author, author.MemberID, rootBudgetFollowup, p)
+	if err == nil && stop.stopped() && waitingOwner {
+		return suppressOwnerDependencies(tx, events, task, author.ID)
+	}
 	if err != nil || stop.stopped() {
 		return err
 	}
@@ -148,6 +208,9 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 		reason = delegationReportPrefix + string(parent)
 	}
 	summary := fmt.Sprintf("委派结果已汇总，已交回 %d 项，共 %d 项。", reported, total)
+	if waitingOwner {
+		summary += " 下游委派正在等待负责人产出。请整合已交回的工作，准备好可用版本后调用 handback_work，设置 outcome=partial 和 ready_for_dependents=true，说明产物位置和使用方法，然后结束本轮。无法提供时说明阻塞原因。"
+	}
 	if outcome.failed {
 		summary += "至少一项执行失败。"
 	}
@@ -157,8 +220,11 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if outcome.failed || outcome.missingHandoff {
 		summary += "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。"
 		for _, d := range delegations {
-			if d.AuthorTurnID == author.ID && d.AssignmentID == task.Assignment.ID && d.Status != "reported" {
+			if d.AuthorTurnID == author.ID && d.AssignmentID == task.Assignment.ID && !canSummarizeReport(d) {
 				summary += "\n尚未交回：" + textExcerpt(d.Question, 500)
+				if d.DependencyFailure != "" {
+					summary += "（" + d.DependencyFailure + "）"
+				}
 			}
 		}
 	}

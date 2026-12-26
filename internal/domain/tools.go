@@ -203,6 +203,7 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
+	DependsOn            []ID     `json:"depends_on,omitempty"`
 	Handoff              string   `json:"handoff,omitempty"`
 	HandoffFiles         []string `json:"handoff_files,omitempty"`
 	SourceMessageID      ID       `json:"source_message_id,omitempty"`
@@ -230,11 +231,24 @@ type ToolDelegateInput struct {
 }
 
 type DelegationInput struct {
+	DependsOn        []ID   `json:"depends_on,omitempty"`
 	DelegateMemberID ID     `json:"delegate_member_id"`
 	Question         string `json:"question"`
 }
 
+const (
+	OwnerPrerequisite ID = "owner"
+	DelegationWaiting    = "waiting_dependencies"
+)
+
+type DelegationPrerequisites struct {
+	DependsOn             []ID   `json:"depends_on,omitempty"`
+	PrerequisiteReportIDs []ID   `json:"prerequisite_report_ids,omitempty"`
+	DependencyFailure     string `json:"dependency_failure,omitempty"`
+}
+
 type WorkDelegation struct {
+	DelegationPrerequisites
 	ExecutionState RunState `json:"execution_state,omitempty"`
 	State          string   `json:"state,omitempty"`
 	ID             ID       `json:"id"`
@@ -270,6 +284,10 @@ type WorkDelegation struct {
 	Notice              string             `json:"notice,omitempty"`
 }
 
+func (d WorkDelegation) RetryPending() bool {
+	return d.ExecutionState == RunNotStarted && d.WakeupState == WakeupPending
+}
+
 func (d WorkDelegation) DirectDelegator() ID {
 	if d.DelegatorMemberID != "" {
 		return d.DelegatorMemberID
@@ -285,31 +303,37 @@ type ToolHandbackInput struct {
 }
 
 type HandbackInput struct {
-	Outcome TaskStatus `json:"outcome,omitempty"`
-	Report  string     `json:"report"`
+	ReadyForDependents bool       `json:"ready_for_dependents,omitempty"`
+	Outcome            TaskStatus `json:"outcome,omitempty"`
+	Report             string     `json:"report"`
+}
+
+type WorkOutput struct {
+	ReadyForDependents bool               `json:"ready_for_dependents,omitempty"`
+	Artifacts          []TaskArtifactFile `json:"artifacts,omitempty"`
 }
 
 type WorkReport struct {
+	WorkOutput
 	Outcome TaskStatus `json:"outcome,omitempty"`
 	ID      ID         `json:"id"`
 	Scope
-	TaskID              ID                 `json:"task_id"`
-	TaskRevision        int64              `json:"task_revision"`
-	DelegationID        ID                 `json:"delegation_id,omitempty"`
-	AssignmentID        ID                 `json:"assignment_id"`
-	MandateID           ID                 `json:"mandate_id"`
-	MemberID            ID                 `json:"member_id"`
-	AuthorID            ID                 `json:"author_id"`
-	AuthorTurnID        ID                 `json:"author_turn_id"`
-	AuthorAttemptID     ID                 `json:"author_attempt_id,omitempty"`
-	Kind                string             `json:"kind"`
-	Report              string             `json:"report"`
-	NoticeMessageID     ID                 `json:"notice_message_id,omitempty"`
-	CreatedAt           time.Time          `json:"created_at"`
-	DeliveryID          ID                 `json:"delivery_id,omitempty"`
-	CoordinatorMemberID ID                 `json:"coordinator_member_id,omitempty"`
-	AuthorityGeneration int64              `json:"authority_generation"`
-	Artifacts           []TaskArtifactFile `json:"artifacts,omitempty"`
+	TaskID              ID        `json:"task_id"`
+	TaskRevision        int64     `json:"task_revision"`
+	DelegationID        ID        `json:"delegation_id,omitempty"`
+	AssignmentID        ID        `json:"assignment_id"`
+	MandateID           ID        `json:"mandate_id"`
+	MemberID            ID        `json:"member_id"`
+	AuthorID            ID        `json:"author_id"`
+	AuthorTurnID        ID        `json:"author_turn_id"`
+	AuthorAttemptID     ID        `json:"author_attempt_id,omitempty"`
+	Kind                string    `json:"kind"`
+	Report              string    `json:"report"`
+	NoticeMessageID     ID        `json:"notice_message_id,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	DeliveryID          ID        `json:"delivery_id,omitempty"`
+	CoordinatorMemberID ID        `json:"coordinator_member_id,omitempty"`
+	AuthorityGeneration int64     `json:"authority_generation"`
 }
 
 const MaxWorkspaceReadChunkBytes = 1 << 17

@@ -349,6 +349,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if task.PauseState != "" {
 				return domain.Conflict
 			}
+			if w.Reason == "delegation_report" {
+				held, err := tx.DelegationHandoverPending(w.ID)
+				if err != nil {
+					return err
+				}
+				if held {
+					return domain.Conflict
+				}
+			}
 			if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppress()
@@ -360,7 +369,19 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 			if task.Assignment.MemberID != member.ID {
-				_, err := s.delegationForLaunch(tx, w, task, p, member)
+				d, err := s.delegationForLaunch(tx, w, task, p, member)
+				if err == nil && w.Reason == delegationPrefix+string(d.ID) {
+					if err := s.verifyPrerequisiteFiles(tx, d); err != nil {
+						if !errors.Is(err, invalidPrerequisiteFile) {
+							return err
+						}
+						if err := suppressDependency(tx, &d, invalidPrerequisiteFile.Message); err != nil {
+							return err
+						}
+						emit(events, domain.EventTask, w.Scope, w.TaskID)
+						return settleSuppressedDelegation(tx, events, w)
+					}
+				}
 				if errors.Is(err, domain.Conflict) {
 					return domain.Conflict
 				} else if err != nil {
@@ -604,6 +625,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		batch[0] = w
 		if err := claimRunBatch(tx, turn, batch); err != nil {
 			return err
+		}
+		if w.Reason == "authorized_work" && w.RetryOfTurnID != "" {
+			if err := tx.RebindRetriedDelegations(w, turn); err != nil {
+				return err
+			}
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		subarea := w.TaskID

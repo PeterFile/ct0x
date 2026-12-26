@@ -140,7 +140,11 @@ func (r repository) linkTrace(trace *domain.RunTrace, rows []traceRow) error {
 			trace.Links = append(trace.Links, domain.TraceLink{Kind: domain.TraceDiscussion, SourceID: row.MessageID, FromRunID: parent.ID,
 				ToRunID: row.ID, MemberID: row.MemberID, State: "claimed", CreatedAt: row.queued, FinishedAt: &row.CreatedAt})
 		}
-		if author, ok := strings.CutPrefix(string(row.wake), domain.DelegationBatchIDPrefix); ok {
+		author, batch := strings.CutPrefix(string(row.wake), domain.DelegationBatchIDPrefix)
+		if !batch {
+			author, batch = strings.CutPrefix(string(row.wake), domain.DelegationInterimIDPrefix)
+		}
+		if batch {
 			if source, ok := runs[domain.ID(author)]; ok && source.TaskID == row.TaskID && source.MemberID == row.MemberID {
 				resumed[source.ID] = row
 				trace.Links = append(trace.Links, domain.TraceLink{Kind: domain.TraceResume, SourceID: row.MessageID, FromRunID: source.ID,

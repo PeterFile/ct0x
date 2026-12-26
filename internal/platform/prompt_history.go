@@ -57,7 +57,7 @@ func taskBoardDelegations(r domain.Reader, scope domain.Scope, taskID domain.ID,
 			continue
 		}
 		switch d.State {
-		case "queued", "running", "waiting_for_children":
+		case "queued", "running", "waiting_for_children", domain.DelegationWaiting:
 			summary.Pending++
 		case "failed", "missing_handback", "suppressed":
 			summary.Failed++

@@ -16,6 +16,7 @@ const (
 )
 
 const DelegationBatchIDPrefix = "delegation-batch-"
+const DelegationInterimIDPrefix = "delegation-interim-"
 
 type Wakeup struct {
 	ID ID
@@ -228,6 +229,7 @@ type Reader interface {
 	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
+	DelegationHandoverPending(ID) (bool, error)
 	PendingAttemptWakeup(Attempt) (Wakeup, error)
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)
@@ -408,6 +410,7 @@ type Transaction interface {
 	InsertExplanation(Scope, ID, string, RunExplanation) error
 	SaveExperience(ProjectExperience) error
 	InsertDelegation(WorkDelegation) error
+	RebindRetriedDelegations(Wakeup, Turn) error
 	InsertWorkReport(WorkReport) error
 	InsertDiscussion(Discussion) error
 	InsertDiscussionEvent(DiscussionEvent) error

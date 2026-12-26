@@ -219,14 +219,19 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.ExpiresAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
+const waitingDelegation = `(SELECT event_type FROM audit_events WHERE entity_type='delegation_gate' AND entity_id=d.delivery_id
+     AND project_id=d.project_id AND channel_id=d.channel_id ORDER BY seq DESC LIMIT 1)='` + domain.DelegationWaiting + `'`
+
 const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
 		WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
-		THEN 'suppressed' ELSE 'active' END`
+		THEN 'suppressed' WHEN ` + waitingDelegation + ` THEN '` + domain.DelegationWaiting + `' ELSE 'active' END`
 
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
+		COALESCE((SELECT payload_json FROM audit_events WHERE entity_type='delegation_gate' AND entity_id=d.delivery_id
+			AND project_id=d.project_id AND channel_id=d.channel_id ORDER BY seq DESC LIMIT 1),'{}'),
 		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
 		COALESCE(t.state,''),COALESCE(t.id,''),
 		COALESCE(NULLIF(t.reason,''),NULLIF(t.receipt_json,'')->>'reason',''),COALESCE(t.claim_token,''),
@@ -267,7 +272,7 @@ func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
+		jsonInto(&d.DelegationPrerequisites), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
 		&d.ExecutionState, &d.TurnID, &d.ExecutionReason, &claimToken, &d.WakeupState, &d.ReportID,
 		maybeWhen(&d.StartedAt), maybeWhen(&d.FinishedAt), &hasChild)
 	if err != nil {
@@ -293,6 +298,10 @@ func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
 		return fallback
 	}
 	switch {
+	case d.Status == domain.DelegationWaiting:
+		d.State, d.Notice = domain.DelegationWaiting, "等待依赖的工作交回"
+	case d.RetryPending():
+		d.State, d.Notice = "queued", "本轮尚未启动，已排队重试"
 	case d.ExecutionState == domain.RunUnknown:
 		d.State = "awaiting_reconciliation"
 		d.NeedsAttention = true
@@ -313,6 +322,9 @@ func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
 		d.State = "suppressed"
 		d.NeedsAttention = true
 		d.AttentionReason = reasonOr("委派唤醒已被抑制，未执行")
+		if d.DependencyFailure != "" {
+			d.Notice, d.AttentionReason = d.DependencyFailure, d.DependencyFailure
+		}
 	case d.ExecutionState == domain.RunSucceeded:
 		if hasChild {
 			d.State = "waiting_for_children"
@@ -347,7 +359,7 @@ func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error)
 func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID domain.ID) ([]domain.WorkReport, error) {
 	query, args := `SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 		d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
-		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,''
+		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,'','{}'
 		FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
 		LEFT JOIN deliveries dl ON dl.id=r.delivery_id
@@ -384,12 +396,14 @@ const workReportSelect = `WITH reports(id,project_id,channel_id,task_id,task_rev
  SELECT id,project_id,channel_id,task_id,task_revision,'',assignment_id,mandate_id,authority_generation,owner_member_id,
  author_id,author_turn_id,author_attempt_id,coordinator_member_id,'handback',summary,notice_message_id,COALESCE(delivery_id,''),created_at,outcome
  FROM task_owner_reports WHERE task_id=?3 AND project_id=?1 AND channel_id=?2
- ) SELECT * FROM reports WHERE 1=1`
+ ) SELECT *,COALESCE((SELECT payload_json FROM audit_events WHERE entity_type='work_report' AND entity_id=reports.id
+ AND event_type='output' AND project_id=reports.project_id AND channel_id=reports.channel_id ORDER BY seq DESC LIMIT 1),'{}')
+ FROM reports WHERE 1=1`
 
 func scanWorkReport(row scanner) (w domain.WorkReport, err error) {
 	err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 		&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome)
+		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome, jsonInto(&w.WorkOutput))
 	return
 }
 
@@ -400,6 +414,23 @@ func (r repository) WorkReport(s domain.Scope, task, report domain.ID) (domain.W
 func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
 	return readPage(r, scanWorkReport, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) },
 		workReportSelect, "created_at, id", s.ProjectID, s.ChannelID, task)
+}
+
+func (r repository) RebindRetriedDelegations(w domain.Wakeup, turn domain.Turn) error {
+	return r.exec(`UPDATE task_work_delegations AS d SET author_turn_id=?1, author_attempt_id=?2
+  WHERE d.author_turn_id=?3 AND d.parent_delegation_id IS NULL AND d.task_id=?4
+    AND d.project_id=?5 AND d.channel_id=?6 AND d.assignment_id=?7 AND d.owner_member_id=?8
+    AND EXISTS(SELECT 1 FROM turns prior JOIN turns current ON current.wakeup_id=prior.wakeup_id
+        AND current.delivery_id=prior.delivery_id AND current.member_id=prior.member_id
+        AND current.task_id=prior.task_id AND current.project_id=prior.project_id AND current.channel_id=prior.channel_id
+      JOIN wakeups wake ON wake.id=current.wakeup_id AND wake.member_id=d.owner_member_id
+        AND wake.reason='authorized_work' AND wake.assignment_id=d.assignment_id AND wake.task_id=d.task_id
+        AND wake.state='claimed' AND wake.attempt_id=?2
+      JOIN attempts a ON a.id=?2 AND a.turn_id=current.id AND a.task_revision=d.task_revision
+        AND a.assignment_id=d.assignment_id AND a.task_id=d.task_id
+      WHERE prior.id=?3 AND prior.state='not_started' AND prior.accepted_at IS NULL
+        AND current.id=?1 AND current.state='starting')`,
+		turn.ID, w.AttemptID, w.RetryOfTurnID, w.TaskID, w.ProjectID, w.ChannelID, w.AssignmentID, w.MemberID)
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {
