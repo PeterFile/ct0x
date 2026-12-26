@@ -143,6 +143,13 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 		return publicationChanged
 	}
 	if !same {
+		if p.PublishedHead != "" {
+			source, err := git.VerifiedSource(ctx, *p)
+			if err != nil || p.Status != "succeeded" || p.TaskRevision != state.attempt.TaskRevision {
+				return publicationChanged
+			}
+			p.SourceHead = source
+		}
 		p.Base, p.Revision, p.AttemptID, p.TaskRevision = base, state.seal.Revision, attempt, state.attempt.TaskRevision
 		p.Title = textExcerpt(strings.Join(strings.Fields(publicationText(task.Title)), " "), 180)
 		if p.Title == "" {

@@ -24,6 +24,7 @@ type WorktreePublication struct {
 	Base          string            `json:"base"`
 	Branch        string            `json:"branch"`
 	Parent        string            `json:"parent"`
+	SourceHead    string            `json:"source_head,omitempty"`
 	Tree          string            `json:"tree"`
 	Head          string            `json:"head"`
 	Title         string            `json:"title"`

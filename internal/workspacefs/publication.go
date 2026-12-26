@@ -198,17 +198,23 @@ func (g *PublicationGit) Contains(ctx context.Context, base, head string) bool {
 	return g.git(ctx, "merge-base", "--is-ancestor", base, head).Run() == nil
 }
 
+func publicationRef(p domain.WorktreePublication) string {
+	return "refs/agent-workspace/publications/" + string(p.TaskID) + "/" + p.Head
+}
+
+func (g *PublicationGit) hasPin(ctx context.Context, p domain.WorktreePublication) bool {
+	ref := publicationRef(p)
+	raw, err := worktreeGitResult(g.git(ctx, "--git-dir="+filepath.Dir(g.repo.objects),
+		"for-each-ref", "--format=%(refname) %(objectname) %(symref)", ref))
+	return err == nil && raw == ref+" "+p.Head+" \n"
+}
+
 func (g *PublicationGit) Pin(ctx context.Context, p domain.WorktreePublication) error {
 	if g.VerifyCommit(ctx, p) != nil || !worktreeID.MatchString(string(p.TaskID)) || g.CheckOrigin(ctx) != nil {
 		return ErrWorktreeReviewChanged
 	}
 	dir := filepath.Dir(g.repo.objects)
-	ref := "refs/agent-workspace/publications/" + string(p.TaskID) + "/" + p.Head
-	read := func() bool {
-		value, err := worktreeGitResult(g.git(ctx, "--git-dir="+dir, "show-ref", "--verify", "--hash", ref))
-		return err == nil && strings.TrimSpace(value) == p.Head
-	}
-	if read() {
+	if g.hasPin(ctx, p) {
 		return nil
 	}
 	pack := threeWayPack(func(args ...string) *exec.Cmd { return g.git(ctx, args...) }, p.Head)
@@ -217,12 +223,41 @@ func (g *PublicationGit) Pin(ctx context.Context, p domain.WorktreePublication) 
 	if err := transferThreeWayPack(pack, unpack); err != nil {
 		return ErrWorktreeReviewChanged
 	}
-	update := g.git(ctx, "--git-dir="+dir, "update-ref", "--no-deref", ref, p.Head, "")
+	update := g.git(ctx, "--git-dir="+dir, "update-ref", "--no-deref", publicationRef(p), p.Head, "")
 	update.Env = g.localEnv()
-	if err := update.Run(); err != nil && !read() {
+	if err := update.Run(); err != nil && !g.hasPin(ctx, p) {
 		return ErrWorktreeReviewChanged
 	}
 	return nil
+}
+
+func (g *PublicationGit) VerifiedSource(ctx context.Context, p domain.WorktreePublication) (string, error) {
+	if g.Repository != p.Repository || g.Key != p.RepositoryKey || !worktreeID.MatchString(string(p.TaskID)) ||
+		g.VerifyCommit(ctx, p) != nil || !g.hasPin(ctx, p) || g.CheckOrigin(ctx) != nil {
+		return "", ErrWorktreeReviewChanged
+	}
+	if p.SourceHead == "" {
+		p.SourceHead = p.Parent
+	}
+	return checkApplyTarget(g.LocalContext(ctx), g.repo.source, "refs/heads/"+p.Base, p.SourceHead, p.Head)
+}
+
+func (g *PublicationGit) Continuation(ctx context.Context, scratch string, p domain.WorktreePublication, diff WorktreeDiff) (*WorktreeContinuation, error) {
+	source, err := g.VerifiedSource(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if diff.tree == "" || diff.tree == p.Tree {
+		diff = WorktreeDiff{base: p.Head, tree: p.Tree, command: func(args ...string) *exec.Cmd { return g.git(ctx, args...) }}
+	} else if diff.base != p.Head {
+		return nil, ErrWorktreeReviewChanged
+	}
+	next, err := diff.Continuation(scratch, "refs/heads/"+p.Base)
+	if err != nil {
+		return nil, err
+	}
+	next.sourceHead = source
+	return next, nil
 }
 
 type publicationGitHub struct {
