@@ -13,6 +13,24 @@ var (
 	publicationRemoteChanged       = domain.Problem{Code: domain.PreconditionFailed, Message: "无法确认远端分支或 PR 仍与上次发布一致，已保留任务记录和原有变更，请刷新发布状态后再续做"}
 )
 
+func publicationBase(p domain.WorktreePublication) (domain.WorktreePublication, bool) {
+	if p.PublishedHead == "" || p.RemoteHead != p.PublishedHead || p.PreflightOnly ||
+		!(p.PullRequest == 0 && p.PRState == "" || p.PullRequest > 0 && p.PRState == "OPEN") {
+		return p, false
+	}
+	if p.PublishedHead == p.Head {
+		return p, p.Status == "succeeded"
+	}
+	prior := p.PublishedTree
+	if p.Status != "failed" || p.Parent != p.PublishedHead || p.SourceHead == "" ||
+		prior == nil || prior.AttemptID == "" || prior.Revision == "" {
+		return p, false
+	}
+	p.AttemptID, p.Revision = prior.AttemptID, prior.Revision
+	p.Head, p.Parent, p.Tree = p.PublishedHead, prior.Parent, prior.Tree
+	return p, true
+}
+
 func (s *Service) publicationContinuation(ctx context.Context, state worktreeReviewState, treeID domain.ID, diff workspacefs.WorktreeDiff) (*workspacefs.WorktreeContinuation, string, error) {
 	scope, task := state.turn.Scope, state.attempt.TaskID
 	records, err := view(ctx, s, func(r domain.Reader) ([]domain.WorktreePublication, error) {
@@ -34,6 +52,10 @@ func (s *Service) publicationContinuation(ctx context.Context, state worktreeRev
 				return nil, "", publicationContinuationBlocked
 			}
 			continue
+		}
+		p, ok := publicationBase(p)
+		if !ok {
+			return nil, "", publicationContinuationBlocked
 		}
 		if err := s.read(ctx, func(r domain.Reader) error {
 			return checkPublicationSource(r, state, treeID, p)
@@ -72,8 +94,6 @@ func (s *Service) publicationContinuation(ctx context.Context, state worktreeRev
 
 func checkPublicationSource(r domain.Reader, state worktreeReviewState, treeID domain.ID, p domain.WorktreePublication) error {
 	if p.Scope != state.turn.Scope || p.TaskID != state.attempt.TaskID || p.TaskRevision != state.attempt.TaskRevision || p.RepositoryID == "" ||
-		p.Status != "succeeded" || p.RemoteHead != p.Head || p.PublishedHead != p.Head ||
-		!(p.PullRequest == 0 && p.PRState == "" || p.PullRequest > 0 && p.PRState == "OPEN") ||
 		p.Branch != "worktree/"+string(p.TaskID) || state.seal.Branch != "refs/heads/"+p.Base {
 		return publicationContinuationBlocked
 	}

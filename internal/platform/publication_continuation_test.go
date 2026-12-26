@@ -450,3 +450,98 @@ func TestPublicationReviewRetryAfterFailedPreflight(t *testing.T) {
 	}
 	f.expectWrites(t, "push create push")
 }
+
+func TestPublicationReviewRecovery(t *testing.T) {
+	for _, mode := range []string{"input", "pin", "head", "pending", "uncertain", "drift"} {
+		t.Run(mode, func(t *testing.T) {
+			w, f, published := reviewTask(t, false)
+			fix := continueReview(t, w, published, "按评审修正")
+			publicationFile(t, filepath.Join(fix.request.CWD, "fix.txt"), "fix")
+			w.complete(t, fix)
+			f.attempt.ID = fix.identity.AttemptID
+			preview := func() domain.PublicationView {
+				t.Helper()
+				p, err := f.s.WorktreePublication(f.ctx, published.ProjectID, f.attempt.ID, domain.PublicationPush)
+				if err != nil || p.Confirmation == "" || p.Parent != published.Head || p.PullRequest != published.PullRequest {
+					t.Fatal("无法预览同一 PR 的续改", err)
+				}
+				return p
+			}
+			first := preview()
+			f.write(t, "fail", "")
+			if failed := f.perform(t, domain.PublicationPush, first.Confirmation, "offline"); failed.Status != "failed" {
+				t.Fatal("断网时未记录预检失败")
+			}
+			if err := os.Remove(filepath.Join(f.commands, "fail")); err != nil {
+				t.Fatal(err)
+			}
+			failed := f.perform(t, domain.PublicationRefresh, "", "refresh-old-head")
+			if failed.Status != "failed" || failed.RemoteHead != published.Head || failed.PublishedHead != published.Head || failed.Head != first.Head {
+				t.Fatal("刷新未保留待推送提交和原发布版本")
+			}
+			f.expectWrites(t, "push create")
+			remote := filepath.Join(f.commands, "remote")
+			if mode == "input" {
+				next := continueReview(t, w, published, "再补一项测试")
+				data, err := os.ReadFile(filepath.Join(next.request.CWD, "fix.txt"))
+				if err != nil || string(data) != "fix" || f.runGit(t, next.request.CWD, "rev-parse", "HEAD") != published.Head {
+					t.Fatal("预检失败后续改没有保留待推送的变更和已发布父提交", err)
+				}
+				publicationFile(t, filepath.Join(next.request.CWD, "case.txt"), "test")
+				w.complete(t, next)
+				f.attempt.ID = next.identity.AttemptID
+				retry := preview()
+				if retry.Head == first.Head || retry.Confirmation == first.Confirmation {
+					t.Fatal("追加输入后仍沿用旧提交或旧确认")
+				}
+				if _, err := f.s.PublishWorktree(f.ctx, published.ProjectID, f.attempt.ID, domain.PublicationInput{
+					Action: domain.PublicationPush, Confirmation: first.Confirmation,
+				}, key("old-confirmation")); !errors.Is(err, domain.Conflict) {
+					t.Fatal("追加输入后仍接受旧确认", err)
+				}
+				f.expectWrites(t, "push create")
+				f.stageReviewPush(t, published, retry)
+				result := f.perform(t, domain.PublicationPush, retry.Confirmation, "after-input")
+				if result.Status != "succeeded" || result.PullRequest != published.PullRequest ||
+					f.runGit(t, remote, "rev-parse", published.Branch+"^") != published.Head ||
+					f.runGit(t, remote, "show", published.Branch+":fix.txt") != "fix" ||
+					f.runGit(t, remote, "show", published.Branch+":case.txt") != "test" {
+					t.Fatal("原 PR 没有收到合并两次修改的快进提交", result.Message)
+				}
+				f.expectWrites(t, "push create push")
+				return
+			}
+			retry := preview()
+			f.stageReviewPush(t, published, retry)
+			switch mode {
+			case "pin":
+				w.git(t, "update-ref", "-d", "refs/agent-workspace/publications/"+string(published.TaskID)+"/"+published.Head, published.Head)
+			case "head":
+				w.git(t, "commit", "--allow-empty", "-qm", "changed")
+			case "pending", "uncertain", "drift":
+				record := failed.WorktreePublication
+				record.Version++
+				if mode == "drift" {
+					record.RemoteHead = published.Parent
+				} else {
+					record.Status = mode
+				}
+				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error { return tx.SaveWorktreePublication(record) }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.s.WorktreePublication(f.ctx, published.ProjectID, f.attempt.ID, domain.PublicationPush); !errors.Is(err, domain.Conflict) {
+				t.Errorf("来源变化后仍签发重试确认，错误 %v", err)
+			}
+			if _, err := f.s.PublishWorktree(f.ctx, published.ProjectID, f.attempt.ID, domain.PublicationInput{
+				Action: domain.PublicationPush, Confirmation: retry.Confirmation,
+			}, key("changed-source")); !errors.Is(err, domain.Conflict) {
+				t.Errorf("来源变化后仍接受原确认，错误 %v", err)
+			}
+			if f.runGit(t, remote, "rev-parse", published.Branch) != published.Head {
+				t.Error("未经重新核对就改写了远端分支")
+			}
+			f.expectWrites(t, "push create")
+		})
+	}
+}

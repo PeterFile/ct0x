@@ -12,6 +12,13 @@ const (
 	PublicationImport  PublicationAction = "import"
 )
 
+type PublishedTree struct {
+	AttemptID ID     `json:"attempt_id"`
+	Revision  string `json:"revision"`
+	Parent    string `json:"parent"`
+	Tree      string `json:"tree"`
+}
+
 type WorktreePublication struct {
 	Scope
 	TaskID        ID                `json:"task_id"`
@@ -29,6 +36,7 @@ type WorktreePublication struct {
 	Head          string            `json:"head"`
 	Title         string            `json:"title"`
 	PublishedHead string            `json:"published_head,omitempty"`
+	PublishedTree *PublishedTree    `json:"published_tree,omitempty"`
 	RemoteHead    string            `json:"remote_head,omitempty"`
 	RemoteBase    string            `json:"remote_base,omitempty"`
 	PullRequest   int               `json:"pull_request,omitempty"`
