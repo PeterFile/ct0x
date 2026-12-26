@@ -4,12 +4,16 @@ import "agentworkspace/internal/domain"
 
 func (s *Service) executionRoute(r domain.Reader, node *executionNode, member domain.Member) (domain.ExecutionRoute, error) {
 	route := domain.ExecutionRoute{ProviderID: member.ProviderID, Model: member.Model, ThinkingLevel: member.ThinkingLevel}
-	if selected := member.AssignedAccount.AccountID; selected != "" {
+	return s.resolveExecutionRoute(r, node, route, member.AssignedAccount.AccountID)
+}
+
+func (s *Service) resolveExecutionRoute(r domain.Reader, node *executionNode, route domain.ExecutionRoute, selected domain.ID) (domain.ExecutionRoute, error) {
+	if selected != "" {
 		account, err := r.ProviderAccount(selected)
 		if err != nil {
 			return route, err
 		}
-		if node.ID != s.defaultNode || account.ProviderID != member.ProviderID || s.accountSpec(member.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, selected) == "" {
+		if node.ID != s.defaultNode || account.ProviderID != route.ProviderID || s.accountSpec(route.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, selected) == "" {
 			return route, domain.PreconditionFailed
 		}
 		route.AccountID, route.AccountRevision = selected, account.AuthRevision
@@ -23,8 +27,8 @@ func (s *Service) executionRoute(r domain.Reader, node *executionNode, member do
 		return route, err
 	}
 	for _, account := range accounts {
-		if account.ProviderID == member.ProviderID && account.Default {
-			if s.accountSpec(member.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, account.ID) == "" {
+		if account.ProviderID == route.ProviderID && account.Default {
+			if s.accountSpec(route.ProviderID) == nil || account.Paused || account.AuthRevision <= 0 || domain.AccountHome(s.cfg.DataDir, account.ID) == "" {
 				return route, domain.PreconditionFailed
 			}
 			route.AccountID, route.AccountRevision = account.ID, account.AuthRevision

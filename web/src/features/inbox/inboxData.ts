@@ -1,5 +1,5 @@
 import { channelPath, streamKey } from "../../api/client";
-import type { Decision, DecisionQuestion, InboxChannel, Message, Scope } from "../../api/types";
+import type { Decision, DecisionQuestion, DirectChat, InboxChannel, Message, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
   if (kind !== "decision") return;
@@ -47,11 +47,12 @@ export function inboxReadBody(channels: InboxChannel[]) {
   return { channels: channels.map(({ project_id, channel_id, subarea_id, through_message_id }) => ({ project_id, channel_id, subarea_id, through_message_id })) };
 }
 
-export function summarizeInbox(channels: InboxChannel[] = []) {
+export function summarizeInbox(channels: InboxChannel[] = [], chats: DirectChat[] = []) {
   const projects = new Map<string, number>();
   const channelUnread = new Map<string, number>();
   const byPath = new Map<string, InboxChannel>();
-  let unread = 0;
+  const direct = chats.filter(chat => chat.unread > 0);
+  let unread = direct.reduce((total, chat) => total + chat.unread, 0);
   let mentions = 0;
   for (const channel of channels) {
     projects.set(channel.project_id, (projects.get(channel.project_id) ?? 0) + channel.unread);
@@ -61,7 +62,7 @@ export function summarizeInbox(channels: InboxChannel[] = []) {
     unread += channel.unread;
     mentions += channel.mentions;
   }
-  return { channels, channelUnread, byPath, projects, unread, mentions };
+  return { channels, direct, channelUnread, byPath, projects, unread, mentions };
 }
 
 export type InboxSummary = ReturnType<typeof summarizeInbox>;

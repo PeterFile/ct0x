@@ -7,7 +7,9 @@ import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
-import type { AnswerInput, Decision, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
+import type { AnswerInput, Decision, DirectChat, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
+import { directPath } from "../../api/directChats";
+import { BotPortrait } from "../members/Bots";
 import { HandoverChoices, handoverContext, validHandover } from "./Handover";
 import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice } from "./OwnerChoices";
 import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
@@ -454,6 +456,8 @@ type InboxProps = {
   focused?: Pick<Decision, "id" | "version">;
   onOrigin: (decision: Decision) => void;
   onJump: (scope: Scope, message: string) => void;
+  onDirect?: (id: string, message: string) => void;
+  directError?: string;
   onAnswer: Props["onAnswer"];
   feedback?: ReactNode;
   onRead: () => void;
@@ -528,7 +532,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
 }
 
 export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
-  focused, onOrigin, onJump, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
+  focused, onOrigin, onJump, onDirect, directError, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
   const [target, setTarget] = useState(focused && answerDraftKey(focused));
   const [reminder, setReminder] = useState(!!focused);
   useEffect(() => {
@@ -543,6 +547,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   const receipts = usePage<Decision>({ members: [], request, revision: receiptRevision }, tab === "answered" ? `${api}/me/pending-decisions?status=answered` : "");
   const decisions = tab === "answered" ? receipts.data?.items : items;
   const messages = tab === "unread" || tab === "mentions";
+  const direct = tab === "unread" ? summary.direct : [];
   const failure = messages ? messageError : tab === "answered" ? receipts.error : error;
   const missing = !failure && tab === "pending" && target && items && !items.some(item => answerDraftKey(item) === target);
   function clearTarget() {
@@ -574,19 +579,26 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     };
   }, []);
 
-  function markRead(channels: InboxChannel[], source?: InboxChannel) {
-    if (write.busy || !channels.length) return;
-    const body = inboxReadBody(channels);
-    const label = source ? [source.project_name, source.channel_name, source.subarea_name].filter(Boolean).join(" / ") : "全部未读消息";
+  async function markRead(source?: InboxChannel | DirectChat) {
+    if (write.busy) return;
+    const channels = source ? "channel_id" in source ? [source] : [] : summary.channels;
+    const chats = source ? "bot_id" in source ? [source] : [] : direct;
+    const targets = [
+      ...(channels.length ? [{ path: `${api}/me/inbox/read`, body: inboxReadBody(channels) }] : []),
+      ...chats.map(chat => ({ path: directPath(chat.id) + "/read", body: { through_message_id: chat.last_message_id } })),
+    ];
+    const label = !source ? "全部未读消息" : "bot_id" in source ? "私聊 " + source.title :
+      [source.project_name, source.channel_name, source.subarea_name].filter(Boolean).join(" / ");
     setMark(label);
     setResult(undefined);
-    void write.send(`${api}/me/inbox/read`, "POST", body, () => {
-      setResult("saved");
-      return source ? `${label} 已标为已读` : "已标为已读";
-    }, error => {
-      setResult(error instanceof ApiError && (!error.status || error.status >= 500) ? "unknown" : "failed");
-      if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
-    });
+    for (const { path, body } of targets) {
+      const saved = await write.send(path, "POST", body, source ? `${label} 已标为已读` : "已标为已读", error => {
+        setResult(error instanceof ApiError && (!error.status || error.status >= 500) ? "unknown" : "failed");
+        if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
+      });
+      if (saved === undefined) return;
+    }
+    setResult("saved");
   }
 
   return <dialog ref={dialog} className="inbox-popover" aria-label="收件箱"
@@ -595,8 +607,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     <div className="inbox-panel">
       <header>
         <h1>收件箱</h1>
-        {tab === "unread" && summary.unread > 0 && !failure && <button type="button" className="inbox-all" disabled={write.busy}
-          onClick={() => markRead(summary.channels)}><Icon name="check" size={14} />全部标为已读</button>}
+        {tab === "unread" && summary.unread > 0 && !failure && !directError && <button type="button" className="inbox-all" disabled={write.busy}
+          onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</button>}
         <button type="button" className="icon-button" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
       <Tabs focusPanel label="收件箱分类" labels={tabs} counts={totals} value={tab} feedback={feedback}
@@ -608,10 +620,26 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           {write.feedback}
           {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
         </>)}
+        {tab === "unread" && directError && <p role="alert">私聊未读消息读取失败，{directError}</p>}
+        {direct.length > 0 && <section className="inbox-project" aria-label="私聊">
+          <h2><strong>私聊</strong></h2>
+          {direct.map(chat => <div className="inbox-row" key={chat.id}>
+            <button type="button" className="inbox-expand" aria-label={`私聊 ${chat.title}`}
+              aria-description={`${chat.bot_name}，${chat.unread} 条未读`}
+              onClick={() => onDirect?.(chat.id, chat.first_unread_message_id ?? chat.last_message_id!)}>
+              <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
+              <strong>{chat.title}</strong>
+              <span className="inbox-count">{chat.unread}</span>
+            </button>
+            <button type="button" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
+              onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</button>
+          </div>)}
+        </section>}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
           retry={tab === "answered" ? receipts.retry : undefined} loading={receipts.loading}>
           {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
-          {!failure && !missing && sections.size === 0 && <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
+          {!failure && !missing && sections.size === 0 && !direct.length && !(tab === "unread" && directError) &&
+            <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>
               <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
@@ -626,7 +654,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
               const selected = row.decisions.some(item => answerDraftKey(item) === target);
               return <ChannelRow key={path} row={row} tab={tab} busy={write.busy}
                 expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
-                onMark={tab === "unread" && channel ? () => markRead([channel], channel) : undefined}>
+                onMark={tab === "unread" && channel ? () => void markRead(channel) : undefined}>
                 {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
                   decisions={items} onDecision={decision => { setTarget(answerDraftKey(decision)); setTab("pending"); }} /> :
                   <InboxDecisions row={row} summary={summary} target={target} reminder={reminder} onChoose={clearTarget}
