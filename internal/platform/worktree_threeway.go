@@ -62,7 +62,7 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 	visit func(workspacefs.WorktreePreview, domain.WorktreeMergePlan, domain.WorktreeMergeBinding, workspacefs.WorktreeMergeDiff) error,
 ) error {
 	_, err := s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
-		if !preview.Changed || worktreeSealFromPreview(state.attempt.ID, preview, state.volume).Revision != state.seal.Revision {
+		if !preview.Changed || worktreeSealFromPreview(state.treeID, preview, state.volume).Revision != state.seal.Revision {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		return diff.VisitThreeWay(ctx, state.root, preview.Branch, func(merge workspacefs.WorktreeThreeWay, files workspacefs.WorktreeMergeDiff) error {
@@ -130,7 +130,7 @@ func (s *Service) prepareThreeWayApplication(ctx context.Context, state worktree
 				return workspacefs.ErrWorktreeReviewChanged
 			}
 			var err error
-			commit, err = workspacefs.PrepareThreeWayWorktreeCommit(ctx, state.root, state.attempt.ID, application, files.Promote)
+			commit, err = workspacefs.PrepareThreeWayWorktreeCommit(ctx, state.root, state.treeID, application, files.Promote)
 			return err
 		})
 	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, domain.Conflict) {

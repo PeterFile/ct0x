@@ -83,9 +83,17 @@ func Summarize(scope domain.Scope, prior *Summary, messages []domain.Message) (S
 	return summary, nil
 }
 
+type RepositoryTarget struct {
+	ID         domain.ID `json:"id"`
+	Name       string    `json:"name"`
+	Path       string    `json:"path"`
+	BaseCommit string    `json:"base_commit"`
+}
+
 type WorktreeTarget struct {
-	Path        string `json:"path"`
-	Instruction string `json:"instruction"`
+	Repositories []RepositoryTarget `json:"repositories,omitempty"`
+	Path         string             `json:"path"`
+	Instruction  string             `json:"instruction"`
 }
 
 type Teammate struct {
