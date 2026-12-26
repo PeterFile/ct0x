@@ -55,7 +55,7 @@ func readPublicationOwner(r domain.Reader, state worktreeReviewState) (domain.Ta
 	if err != nil {
 		return task, err
 	}
-	if task.Status != domain.TaskCompleted || state.turn.Receipt == nil || state.turn.Receipt.FinishedAt == nil ||
+	if !state.current() || task.Status != domain.TaskCompleted || state.turn.Receipt == nil || state.turn.Receipt.FinishedAt == nil ||
 		state.seal.Revision == "" || state.application.State == domain.WorktreeApplicationConfirmed {
 		return task, publicationNotReady
 	}
@@ -71,6 +71,9 @@ func (s *Service) openPublication(ctx context.Context, project, attempt domain.I
 		state, err := readWorktreeReview(r, project, attempt)
 		if err != nil {
 			return state, err
+		}
+		if state.synced != nil && state.synced.Status == domain.WorktreeSyncPending {
+			return state, publicationNotReady
 		}
 		return state, requireActiveScope(r, state.turn.Scope)
 	})
@@ -176,7 +179,7 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 			return publicationNotReady
 		}
 		_, err = s.visitAttemptWorktree(git.LocalContext(ctx), state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
-			if !preview.Changed || worktreeSealFromPreview(state.attempt.ID, preview, state.volume) != state.seal {
+			if !preview.Changed || worktreeSealFromPreview(state.treeID, preview, state.volume) != state.seal {
 				return publicationChanged
 			}
 			head, err := git.Prepare(ctx, diff, *state.turn.Receipt.FinishedAt, p.Title)

@@ -107,6 +107,7 @@ type AttemptInput struct {
 }
 
 type WorktreeReview struct {
+	SyncPreview     bool               `json:"sync_preview"`
 	Branch          string             `json:"branch"`
 	Revision        string             `json:"revision"`
 	Files           []WorktreeDiffFile `json:"files"`
@@ -185,6 +186,8 @@ type WorktreeMergePath struct {
 }
 
 type WorktreeMergePlan struct {
+	SyncAllowed  bool                `json:"sync_allowed"`
+	SyncReason   string              `json:"sync_reason,omitempty"`
 	Version      string              `json:"version"`
 	Branch       string              `json:"branch"`
 	BaseCommit   string              `json:"base_commit"`

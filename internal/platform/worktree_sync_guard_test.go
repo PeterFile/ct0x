@@ -23,12 +23,12 @@ func (r syncPublicationReader) WorktreePublication(scope domain.Scope, task doma
 
 func TestWorktreeSyncRequiresPublishedParent(t *testing.T) {
 	scope := domain.Scope{ProjectID: "project", ChannelID: "channel"}
-	p := domain.WorktreePublication{Scope: scope, TaskID: "task", RepositoryKey: "repo", Status: "success",
+	p := domain.WorktreePublication{Scope: scope, TaskID: "task", RepositoryKey: "repo", Status: "succeeded",
 		Head: "verified", PublishedHead: "verified", RemoteHead: "verified", PullRequest: 1, PRState: "OPEN"}
 	check := func(repository, target string, want error) {
 		t.Helper()
 		merge := domain.WorktreeMergeBinding{Repository: repository, Parent: target}
-		if err := checkSyncPublication(syncPublicationReader{publication: p}, scope, "task", merge); !errors.Is(err, want) {
+		if _, err := readSyncPublication(syncPublicationReader{publication: p}, scope, "task", merge); !errors.Is(err, want) {
 			t.Fatalf("%s %s: %v, want %v", repository, target, err, want)
 		}
 	}
@@ -37,7 +37,7 @@ func TestWorktreeSyncRequiresPublishedParent(t *testing.T) {
 	check("repo", "verified", nil)
 	p.Status = "uncertain"
 	check("repo", "verified", domain.PreconditionRequired)
-	p.Status, p.PRState = "success", "CLOSED"
+	p.Status, p.PRState = "succeeded", "CLOSED"
 	check("repo", "verified", domain.Conflict)
 	p.PRState, p.RemoteHead = "OPEN", "other"
 	check("repo", "verified", domain.Conflict)

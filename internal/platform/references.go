@@ -37,12 +37,13 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 	}
 	source := domain.ProjectRoot{NodeID: project.NodeID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
 	if id != project.ID {
-		a, err := r.Attempt(scope.ProjectID, id)
-		if err != nil || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
+		state, err := selectWorktree(r, scope.ProjectID, id)
+		a := state.attempt
+		if err != nil || !state.current() || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
 			return referenceCopy{}, staleReference
 		}
 		task, err := r.Task(scope, a.TaskID)
-		if err != nil || (task.ActiveAttemptID != id && task.CompletedAttemptID != id) {
+		if err != nil || (task.ActiveAttemptID != a.ID && task.CompletedAttemptID != a.ID) {
 			return referenceCopy{}, staleReference
 		}
 		name = "子区工作树 · " + textExcerpt(task.Title, 90) + " · " + string(id[:min(len(id), 8)])
@@ -50,14 +51,25 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 		if err != nil {
 			return referenceCopy{}, err
 		}
+		original := a.Worktree.Path
+		if state.synced != nil {
+			original = state.original.Path
+		}
 		index := slices.IndexFunc(roots, func(root domain.TurnExecutionRoot) bool {
 			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceRootID == project.ID &&
-				root.ResolvedRoot == a.Worktree.Path && root.DelegationID == ""
+				root.ResolvedRoot == original && root.DelegationID == ""
 		})
 		if index < 0 {
 			return referenceCopy{}, staleReference
 		}
 		source.ResolvedRoot, source.ResourceKey = a.Worktree.Path, roots[index].ResourceKey
+		if record := state.synced; record != nil {
+			seal, err := r.WorktreeSeal(scope.ProjectID, id)
+			if err != nil || record.OriginalKey != source.ResourceKey || verifySyncHistory(r, *record, seal) != nil {
+				return referenceCopy{}, staleReference
+			}
+			source.ResourceKey = record.RootKey
+		}
 	}
 	node, err := checkedProjectRoot(r, source)
 	if err != nil {
@@ -104,6 +116,9 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 				a, err := r.Attempt(scope.ProjectID, id)
 				if err != nil {
 					return nil, err
+				}
+				if current := currentSync(a, scope.ProjectID); current != nil {
+					id, a.Worktree = current.TreeID, &current.Worktree
 				}
 				if a.Worktree != nil && a.Worktree.State == domain.WorktreeActive {
 					tree, err := fileCopy(r, scope, id)

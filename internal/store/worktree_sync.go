@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS worktree_syncs (
 		REFERENCES attempts(id,task_id,project_id,channel_id,task_revision) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_worktree_sync_attempt ON worktree_syncs(attempt_id,seq);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_worktree_sync_previous ON worktree_syncs(previous_tree_id) WHERE status<>'pending';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worktree_sync_pending ON worktree_syncs(attempt_id,repository_id)
 	WHERE status='pending' AND worktree_state='active';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_worktree_sync_current ON worktree_syncs(attempt_id,repository_id)

@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"context"
 	"errors"
 
 	"agentworkspace/internal/domain"
@@ -76,23 +77,52 @@ func requireSyncAttempt(r domain.Reader, state worktreeReviewState, task domain.
 	return verifyAttemptActor(r, a, wake)
 }
 
-func checkSyncPublication(r domain.Reader, scope domain.Scope, task domain.ID, merge domain.WorktreeMergeBinding) error {
+func readSyncPublication(r domain.Reader, scope domain.Scope, task domain.ID, merge domain.WorktreeMergeBinding) (domain.WorktreePublication, error) {
+	var none domain.WorktreePublication
 	p, err := r.WorktreePublication(scope, task, merge.Repository)
 	if errors.Is(err, domain.NotFound) {
-		return nil
+		return none, nil
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
 	if p.Status == "pending" || p.Status == "uncertain" {
-		return domain.Problem{Code: domain.PreconditionRequired, Message: "此仓库有待核对的发布，请先刷新原发布状态"}
+		return none, domain.Problem{Code: domain.PreconditionRequired, Message: "此仓库有待核对的发布，请先刷新原发布状态"}
 	}
 	if p.PreflightOnly && p.Status == "failed" && p.PublishedHead == "" && p.RemoteHead == "" && p.PullRequest == 0 && p.PRState == "" {
-		return nil
+		return none, nil
 	}
-	if p.Head != merge.Parent || p.PublishedHead != p.Head || p.RemoteHead != p.Head ||
-		(p.PullRequest != 0 || p.PRState != "") && p.PRState != "OPEN" {
-		return domain.Problem{Code: domain.Conflict, Message: "此仓库已发布。只能同步到已核对的任务分支最新提交，已有 PR 也须保持开放。请先刷新原发布状态"}
+	published, ok := publicationBase(p)
+	if !ok || published.Head != merge.Parent {
+		return none, domain.Problem{Code: domain.Conflict, Message: "此仓库已发布。只能同步到已核对的任务分支最新提交，已有 PR 也须保持开放。请先刷新原发布状态"}
+	}
+	return published, nil
+}
+
+func (s *Service) verifySyncPublication(ctx context.Context, state worktreeReviewState, merge domain.WorktreeMergeBinding) error {
+	blocked := domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实已发布提交和原仓库的对应关系，请核对本地 Git 并刷新发布状态后再同步"}
+	p, err := view(ctx, s, func(r domain.Reader) (domain.WorktreePublication, error) {
+		p, err := readSyncPublication(r, state.turn.Scope, state.attempt.TaskID, merge)
+		if err != nil || p.Head == "" {
+			return p, err
+		}
+		original, err := readWorktreeReview(r, p.ProjectID, p.AttemptID)
+		if err != nil || original.root != state.root || original.attempt.TaskRevision != state.attempt.TaskRevision ||
+			checkPublicationSource(r, original, p.AttemptID, p) != nil {
+			return p, blocked
+		}
+		return p, nil
+	})
+	if err != nil || p.Head == "" {
+		return err
+	}
+	git, err := workspacefs.OpenPublicationGit(ctx, s.cfg.DataDir, state.root)
+	if err != nil {
+		return blocked
+	}
+	defer git.Close()
+	if source, err := git.VerifiedSource(ctx, p); err != nil || source != merge.Parent {
+		return blocked
 	}
 	return nil
 }
@@ -147,6 +177,9 @@ func reserveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record *
 	}
 	if prior == nil {
 		if err := tx.InsertWorktreeSync(*record); err != nil {
+			if errors.Is(err, domain.Conflict) {
+				return domain.Problem{Code: domain.Conflict, Message: "同步记录已变化或仍有未确认的副本，请刷新后核对。重试同一次同步请使用原请求"}
+			}
 			return err
 		}
 		emit(events, domain.EventTask, record.Scope, record.TaskID)

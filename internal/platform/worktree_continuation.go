@@ -16,6 +16,20 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	if job.previousWorktree == "" {
 		return s.createWorktree(ctx, *job, useVolume)
 	}
+	treeID, err := view(ctx, s, func(r domain.Reader) (domain.ID, error) {
+		owner, err := r.Attempt(job.turn.ProjectID, job.previousWorktree)
+		if err != nil {
+			return "", err
+		}
+		if record := currentSync(owner, job.worktreeSourceRoot().ID); record != nil {
+			return record.TreeID, nil
+		}
+		return job.previousWorktree, nil
+	})
+	if err != nil {
+		return nil, worktreeContinuationBlocked
+	}
+	job.previousWorktree = treeID
 	unlock := s.guardFiles("worktree:" + string(job.previousWorktree))
 	defer unlock()
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
@@ -46,7 +60,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
 		original := preview
 		original.Branch = state.seal.Branch
-		if worktreeSealFromPreview(state.attempt.ID, original, state.volume) != state.seal {
+		if worktreeSealFromPreview(state.treeID, original, state.volume) != state.seal {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		if state.volume != nil {
@@ -111,7 +125,10 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 		return state, err
 	}
 	a, t := state.attempt, state.turn
-	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
+	if !state.current() {
+		return state, worktreeContinuationBlocked
+	}
+	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, state.treeID); err != nil {
 		return state, err
 	}
 	if state.application.State == domain.WorktreeApplicationConfirmed {
@@ -188,6 +205,16 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 	}
 	if !bound(source.ResolvedRoot, source.ResourceKey) {
 		return domain.Forbidden
+	}
+	if x := state.synced; x != nil {
+		if x.RepositoryID != source.ID || state.volume != nil || t.Receipt == nil || t.Receipt.NativeWorker != nil || t.Receipt.WorktreeVolumeLease != nil ||
+			state.original == nil || !bound(state.original.Path, x.OriginalKey) || checkWorktreeRoot(state.root, x.SourceKey) != nil {
+			return domain.Forbidden
+		}
+		if a.Worktree.State != domain.WorktreeReleased {
+			return checkWorktreeRoot(a.Worktree.Path, x.RootKey)
+		}
+		return nil
 	}
 	if a.Worktree.State == domain.WorktreeReleased {
 		return nil

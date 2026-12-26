@@ -30,12 +30,14 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		err := json.Unmarshal(prior.Result, &attempt)
 		return attempt, err
 	}
+	var selected worktreeReviewState
 	var source string
 	var application domain.WorktreeApplication
 	var volume *domain.WorktreeVolumeRecord
 	err = s.read(ctx, func(r domain.Reader) error {
 		var err error
-		attempt, err = r.Attempt(projectID, attemptID)
+		selected, err = selectWorktree(r, projectID, attemptID)
+		attempt = selected.attempt
 		if err != nil {
 			return err
 		}
@@ -79,6 +81,10 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			return attempt, err
 		}
 		defer release()
+		selected.root = source
+		if err := selected.checkSyncRoot(ctx, true); err != nil {
+			return attempt, err
+		}
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
 		switch {
 		case application.State == domain.WorktreeApplicationApplied:
@@ -107,7 +113,7 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 				break
 			}
 			if application.State == domain.WorktreeApplicationUnapplied {
-				state := worktreeReviewState{attempt: attempt, root: source}
+				state := selected
 				if err := dropWorktreeApplication(ctx, state, application); err != nil {
 					return attempt, worktreeReviewError(err)
 				}
@@ -129,13 +135,13 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	return mutate(ctx, s, op, domain.LocalUser, projectID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		if attempt.Worktree.State == domain.WorktreeReleased {
-			return attempt, nil
+			return tx.Attempt(projectID, attempt.ID)
 		}
-		attempt.Worktree.State, attempt.UpdatedAt = domain.WorktreeReleased, now()
-		if err := tx.SaveAttempt(attempt); err != nil {
+		owner, err := releaseSelectedWorktree(tx, attempt, attemptID)
+		if err != nil {
 			return attempt, err
 		}
 		emit(events, domain.EventTask, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}, attempt.TaskID)
-		return attempt, nil
+		return owner, nil
 	})
 }

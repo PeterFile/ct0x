@@ -12,6 +12,7 @@ import (
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const worktreeSyncPath = attemptPath + "/worktree/sync"
 const worktreePublicationPath = attemptPath + "/worktree/publication"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
@@ -525,6 +526,9 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.PublishWorktree(q.ctx, q.id("project"), q.id("attempt"), body, m)
 		})),
+		change(http.MethodPost, worktreeSyncPath, "", http.StatusOK, func(q request, body domain.WorktreeSyncInput, mutation domain.Mutation) (domain.WorktreeSyncResult, error) {
+			return s.SyncWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
+		}),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		}),
