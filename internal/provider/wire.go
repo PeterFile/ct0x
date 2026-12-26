@@ -40,10 +40,10 @@ type workerGate struct {
 }
 
 func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {
-	return startWorkerWire(ctx, cmd, bind, nil)
+	return startWorkerWire(ctx, cmd, bind, nil, scanWireFrames)
 }
 
-func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error, worker *workerGate) (*wire, error) {
+func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error, worker *workerGate, scan func(*wire) error) (*wire, error) {
 	stdin, input, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -132,19 +132,36 @@ func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.Provid
 	}
 	go func() {
 		defer close(w.incoming)
-		scan := bufio.NewScanner(output)
-		scan.Buffer(make([]byte, 64<<10), maxWireFrame)
-		for scan.Scan() {
-			frame := append(json.RawMessage(nil), scan.Bytes()...)
-			select {
-			case w.incoming <- frame:
-			case <-w.done:
-				return
-			}
-		}
-		w.scanErr = scan.Err()
+		w.scanErr = scan(w)
 	}()
 	return w, nil
+}
+
+func scanWireFrames(w *wire) error {
+	scan := bufio.NewScanner(w.output)
+	scan.Buffer(make([]byte, 64<<10), maxWireFrame)
+	for scan.Scan() {
+		if !w.enqueue(scan.Bytes()) {
+			return nil
+		}
+	}
+	return scan.Err()
+}
+
+func (w *wire) enqueue(frame []byte) bool {
+	select {
+	case w.incoming <- append(json.RawMessage(nil), frame...):
+		return true
+	case <-w.done:
+		return false
+	}
+}
+
+func (w *wire) incomingError() error {
+	if w.scanErr != nil {
+		return protocolError
+	}
+	return io.ErrUnexpectedEOF
 }
 
 func (w *wire) send(value any) error {

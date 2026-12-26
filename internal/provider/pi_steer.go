@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -80,7 +79,7 @@ func (s *piSteering) next(w *wire, ready <-chan struct{}) (json.RawMessage, erro
 			return nil, errAdapterCancelRequested
 		case raw, ok := <-w.incoming:
 			if !ok {
-				return nil, io.ErrUnexpectedEOF
+				return nil, w.incomingError()
 			}
 			return raw, nil
 		case call := <-s.requests:
