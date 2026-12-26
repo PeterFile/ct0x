@@ -326,6 +326,9 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) e
 	defer cancel()
 	for _, turn := range turns {
 		s.publishTurnState(signalCtx, turn, domain.RunCancelRequested)
+		if stop, ok := s.setupCancels.Load(turn.ClaimToken); ok {
+			stop.(context.CancelFunc)()
+		}
 		if turn.Process.PID > 1 {
 			driver, err := view(signalCtx, s, func(r domain.Reader) (processDriver, error) {
 				return s.resolveTurnDriver(r, turn)

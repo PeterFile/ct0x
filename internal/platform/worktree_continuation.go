@@ -28,6 +28,10 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		job.previousWorktree = ""
 		return s.createWorktree(ctx, *job, useVolume)
 	}
+	if state.attempt.State == domain.RunNotStarted {
+		job.previousWorktree = ""
+		return s.createWorktree(ctx, *job, useVolume)
+	}
 	if (state.volume != nil) != useVolume {
 		return nil, worktreeContinuationBlocked
 	}
@@ -84,6 +88,9 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		return nil, worktreeContinuationBlocked
 	}
 	tree, err := s.createWorktree(ctx, *job, useVolume)
+	if err != nil && (tree != nil || err == setupRecheck || err == domain.ErrSetupUnavailable) {
+		return tree, err
+	}
 	if err != nil || tree == nil {
 		return nil, worktreeContinuationBlocked
 	}
@@ -126,12 +133,18 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	continuable := a.State == domain.RunSucceeded && a.CancelRequestedAt == nil && t.CancelRequestedAt == nil ||
 		interrupted && t.CancelRequestedAt != nil && (a.State == domain.RunAborted || a.State == domain.RunSucceeded)
 	source := job.worktreeSourceRoot()
-	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" ||
+	if source.ID == "" || source.ResolvedRoot != state.nodeRoot || a.Worktree.State != domain.WorktreeActive ||
 		t.Scope != job.turn.Scope || (a.AssignmentID == job.attempt.AssignmentID && t.MemberID != job.member.ID) ||
 		a.ProjectID != t.ProjectID || a.ChannelID != t.ChannelID ||
 		a.TaskID != job.turn.TaskID || a.TaskID != t.TaskID || a.TaskRevision != job.attempt.TaskRevision ||
-		!continuable || t.State != a.State || t.Receipt == nil || t.Receipt.State != a.State ||
-		t.Receipt.FinishedAt == nil || t.AcceptedAt == nil {
+		t.State != a.State || t.Receipt == nil || t.Receipt.State != a.State {
+		return state, domain.PreconditionFailed
+	}
+	if interrupted && a.State == domain.RunNotStarted {
+		if err := verifyPausedSetup(r, job, state); err != nil {
+			return state, err
+		}
+	} else if !continuable || state.seal.Revision == "" || t.Receipt.FinishedAt == nil || t.AcceptedAt == nil {
 		return state, domain.PreconditionFailed
 	}
 	if err := verifyWorktreeLaunch(r, job, source); err != nil {

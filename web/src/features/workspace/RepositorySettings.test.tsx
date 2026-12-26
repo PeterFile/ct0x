@@ -35,6 +35,7 @@ it("预览需要显式确认，过期后必须重新核对，不保留可重放�
   const trigger = open();
   fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
   expect(await screen.findByText("echo 仅供预览")).toBeVisible();
+  expect(screen.getByText(/不在摘要中/)).toBeVisible();
   const approve = screen.getByRole("button", { name: "信任此脚本" });
   expect(approve).toBeDisabled();
   fireEvent.click(screen.getByRole("checkbox"));
@@ -78,4 +79,16 @@ it("读取失败保留重试入口，脚本不可读时仍可撤销旧信任，�
   fireEvent.click(screen.getByRole("button", { name: "确认移除" }));
   expect(await screen.findByText("尚未添加仓库")).toBeVisible();
   expect(removed).toBe(true);
+});
+
+it("原脚本消失后提示任务受阻，仍可撤销信任", async () => {
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("/repositories")
+    ? Response.json([{ ...repo, has_trust: true }])
+    : Response.json({ path: repo.setup_path, commit: setup.commit, trusted: false }));
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
+  expect(await screen.findByText(/找不到已信任的脚本/)).toBeVisible();
+  expect(screen.queryByText(/无需初始化/)).toBeNull();
+  expect(screen.getByRole("button", { name: "撤销信任" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "信任此脚本" })).toBeNull();
 });

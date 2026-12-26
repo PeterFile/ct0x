@@ -54,6 +54,7 @@ type Service struct {
 	providers          []domain.ProviderStatus
 	accountDefaults    atomic.Pointer[accountAdmission]
 	providerRuns       sync.Map
+	setupCancels       sync.Map
 	liveChangeSamplers sync.Map
 	quotaChecks        sync.Map
 	nativeQuestions    sync.Map
