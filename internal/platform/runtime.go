@@ -136,6 +136,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
+	s.wg.Go(func() { s.initializeBotDocuments(ctx) })
 	s.wg.Go(func() { s.reconcileInterruptedChats(ctx) })
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
