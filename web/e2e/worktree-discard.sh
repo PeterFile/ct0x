@@ -21,6 +21,7 @@ evidence=$(cd "$evidence" && pwd)
 cd "$evidence"
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
+browser resize 1440 900
 fixture=$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' -- "$project" "$channel" "$task_card" "$evidence" "$preview_path")
 review=$(cat <<'JS'
   for (const label of [project, channel]) {
@@ -31,8 +32,8 @@ review=$(cat <<'JS'
   await tools.getByRole("button", { name: "频道侧栏", exact: true }).click();
   const tasks = page.getByRole("region", { name: "任务列表", exact: true });
   await tasks.getByRole("button", { name: task, exact: true }).click();
-  await page.getByRole("button", { name: "任务管理" }).click();
-  await page.getByText("执行记录与工作树", { exact: true }).click();
+  await page.getByRole("button", { name: "更多任务操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "工作树", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "丢弃工作树", exact: true });
   const open = page.getByRole("button", { name: "丢弃工作树 · 先核对范围", exact: true });
   const submit = dialog.getByRole("button", { name: "确认丢弃本轮工作树", exact: true });
@@ -89,6 +90,6 @@ JS
 browser run-code "async page => { const [project, channel, task, evidence, previewPath] = $fixture;
 $review
 }" > "$evidence/worktree-discard-receipt.txt"
-rg -q '"worktree discard passed"' "$evidence/worktree-discard-receipt.txt"
+rg -q '^"worktree discard passed"$' "$evidence/worktree-discard-receipt.txt"
 browser console error > "$evidence/browser-console.log"
 rg -q "Errors: 0" "$evidence/browser-console.log"

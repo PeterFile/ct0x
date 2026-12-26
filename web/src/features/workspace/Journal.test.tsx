@@ -338,7 +338,7 @@ it("委派对象或任务错误时保留原始问题，按原标识恢复正确�
   expect(send).toHaveBeenCalledTimes(4);
 });
 
-it("合回未完成或返回其他目标分支不清除原提交，完整重放才解除待确认", async () => {
+it("合回未完成、缺少分支或返回其他目标分支不清除原提交，完整重放才解除待确认", async () => {
   const path = "/api/v1/projects/p/attempts/run/apply-worktree";
   const body = {
     mode: "new_branch", new_branch: "review/topic", revision: "approved",
@@ -346,10 +346,10 @@ it("合回未完成或返回其他目标分支不清除原提交，完整重放�
   };
   const write = { path, method: "POST" as const, key: "review-request", body };
   const receipt = { applied: true, branch: "refs/heads/review/topic" };
-  const replies = [{ ...receipt, applied: false }, { ...receipt, branch: "other" }, receipt];
+  const replies = [{ ...receipt, applied: false }, { applied: true }, { ...receipt, branch: "other" }, receipt];
   const send = vi.fn(async () => Response.json(replies.shift()));
   vi.stubGlobal("fetch", send);
-  for (let count = 0; count < 2; count++) {
+  for (let count = 0; count < 3; count++) {
     await expect(request(path, write)).rejects.toThrow("尚未收到目标分支的最终合回回执");
     expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
   }
@@ -359,7 +359,7 @@ it("合回未完成或返回其他目标分支不清除原提交，完整重放�
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到合回工作树请求的回执。");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
-  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenCalledTimes(4);
 });
 
 it("经验停用按原频道、决定、关联与替代版本核对，重试不发送浏览器核对字段", async () => {
@@ -444,4 +444,37 @@ it("不可重试的失效记录提供清除入口且不影响其他待确认记�
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(screen.getAllByRole("article")).toHaveLength(1);
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([active]);
+});
+
+it.each(["current", "three_way"])("%s 合回绑定原目标，异分支回执保留请求直到重试匹配", async mode => {
+  const path = "/api/v1/projects/p/attempts/run/apply-worktree";
+  const body = { mode, revision: "reviewed", ...(mode === "three_way" && { merge_version: "plan" }) };
+  const write = { path, method: "POST" as const, body, key: "original", worktreeBranch: "topic/main" };
+  const wrong = { applied: true, branch: "other" };
+  const receipt = { applied: true, branch: "refs/heads/topic/main" };
+  const replies = [wrong, wrong, receipt];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  const pending = () => JSON.parse(localStorage.getItem("aw:v1:writes")!);
+  await expect(request(path, write)).rejects.toThrow("尚未收到目标分支的最终合回回执");
+  expect(pending()).toEqual([write]);
+  await expect(request(path, { ...write, worktreeBranch: "other" })).rejects.toThrow("请求与原写入不一致");
+  expect(send).toHaveBeenCalledTimes(1);
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
+  expect(screen.getByText(/可能继续写入.*topic\/main/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("尚未收到目标分支的最终合回回执");
+  expect(retry).not.toHaveBeenCalled();
+  expect(pending()).toEqual([write]);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText("已收到合回工作树请求的回执。");
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(pending()).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(3);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe(path);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
+  }
 });

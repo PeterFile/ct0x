@@ -38,13 +38,14 @@ click() {
 
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
+browser resize 1440 900
 click "button \"$project\""
 click "button \"$channel\""
 status=已完成
 click 'button "频道侧栏"'
-click "button \"${task} · ${status}\""
-click 'button "任务管理"'
-click 'generic "执行记录与工作树"'
+click "button \"${task} ${status}\""
+click 'button "更多任务操作"'
+click 'menuitem "工作树"'
 click 'button "查看本轮变更"'
 browser run-code 'async page => {
   const review = page.getByRole("dialog", { name: "审阅工作树变更" });
@@ -60,9 +61,12 @@ browser run-code 'async page => {
   if (download.suggestedFilename() !== "worktree.patch") throw new Error("unexpected downloaded patch filename");
   await download.saveAs("task-worktree.patch");
   await review.getByRole("button", { name: "关闭审阅" }).click();
+  const open = page.getByRole("button", { name: "查看本轮变更", exact: true });
+  await open.waitFor();
+  if (!await open.evaluate(el => el === document.activeElement)) throw new Error("关闭后没有回到原工作树");
   return "task worktree patch passed";
 }' > "$evidence/task-worktree-receipt.txt"
-rg -q 'task worktree patch passed' "$evidence/task-worktree-receipt.txt"
+rg -q '^"task worktree patch passed"$' "$evidence/task-worktree-receipt.txt"
 rg -q '^\+new contents' "$evidence/task-worktree.patch"
 click 'button "查看本轮变更"'
 browser run-code 'async page => {
@@ -91,7 +95,9 @@ if [[ "$mode" == "new_branch" ]]; then
     await review.getByLabel("提交作者").fill("提交作者");
     await review.getByLabel("作者邮箱").fill("custom@example.invalid");
     await page.screenshot({ path: "new-branch-confirmation.png" });
+    return "new branch defaults passed";
   }' > "$evidence/worktree-new-branch-receipt.txt"
+  rg -q '^"new branch defaults passed"$' "$evidence/worktree-new-branch-receipt.txt"
 fi
 click 'button "确认合回"'
 for _ in {1..8}; do
@@ -105,6 +111,7 @@ rg -q --fixed-strings "已合回 $branch" "$evidence/current.yml"
 cp "$evidence/current.yml" "$evidence/worktree-applied.yml"
 browser press Escape
 click 'button "安全释放工作树"'
+click 'button "确认安全释放"'
 for _ in {1..8}; do
   snapshot
   if rg -q --fixed-strings '工作树已释放。' "$evidence/current.yml"; then
