@@ -45,7 +45,8 @@ type Service struct {
 	fileGuards         sync.Mutex
 	heldFiles          map[string]*fileGuard
 	commit             sync.Mutex
-	workspaceAdmission sync.Mutex
+	workspaceAdmission sync.RWMutex
+	worktreeClaims     map[chan struct{}][]domain.TurnExecutionRoot
 	executionAdmission sync.Mutex
 	activeCompactions  int
 	reprobeMu          sync.Mutex
@@ -109,7 +110,8 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	var promotionKey [32]byte
 	rand.Read(promotionKey[:])
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
-		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
+		worktreeClaims: make(map[chan struct{}][]domain.TurnExecutionRoot),
+		heldFiles:      make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
 		dataIdentity: dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
 }
 
