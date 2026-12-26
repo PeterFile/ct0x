@@ -1,0 +1,245 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func TestCodexInterruptFixture(t *testing.T) {
+	separator := slices.Index(os.Args, "--")
+	if separator < 0 || separator+1 >= len(os.Args) {
+		return
+	}
+	mode := os.Args[separator+1]
+	input := json.NewDecoder(os.Stdin)
+	var steerID json.RawMessage
+	for {
+		var frame codexFrame
+		if err := input.Decode(&frame); err == io.EOF {
+			os.Exit(0)
+		} else if err != nil {
+			os.Exit(2)
+		}
+		reply := func(result string) {
+			emit(map[string]any{"id": frame.ID, "result": json.RawMessage(result)})
+		}
+		switch frame.Method {
+		case "initialize":
+			reply(`{"userAgent":"fixture"}`)
+		case "initialized":
+		case "thread/start":
+			reply(`{"thread":{"id":"session","ephemeral":false,"status":{"type":"idle"}}}`)
+		case "turn/start":
+			reply(`{"turn":{"id":"turn","status":"inProgress"}}`)
+			if mode == "question" || mode == "answer" {
+				emit(json.RawMessage(codexAskFrame))
+			}
+		case "turn/steer":
+			steerID = frame.ID
+			emit(json.RawMessage(`{"method":"item/agentMessage/delta","params":{"threadId":"session","turnId":"turn","itemId":"activity","delta":"steering"}}`))
+		case "turn/interrupt":
+			if _, err := os.Stat("interrupt"); !os.IsNotExist(err) || os.WriteFile("interrupt", frame.Params, 0600) != nil {
+				os.Exit(3)
+			}
+			switch mode {
+			case "unsupported":
+				emit(map[string]any{"id": frame.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
+				continue
+			case "malformed":
+				reply(`false`)
+				os.Exit(0)
+			case "completed":
+				emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"completed","items":[{"type":"agentMessage","text":"finished"}]}}}`))
+				continue
+			}
+			reply(`{}`)
+			if steerID != nil {
+				emit(map[string]any{"id": steerID, "result": map[string]string{"turnId": "turn"}})
+			}
+			switch mode {
+			case "missing":
+				os.Exit(0)
+			case "stuck":
+				continue
+			case "foreign":
+				emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"other","turn":{"id":"turn","status":"interrupted"}}}`))
+				emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"other","status":"interrupted"}}}`))
+				os.Exit(0)
+			}
+			emit(json.RawMessage(`{"method":"turn/completed","params":{"threadId":"session","turn":{"id":"turn","status":"interrupted"}}}`))
+			if mode == "bad-exit" {
+				os.Exit(5)
+			}
+		default:
+			os.Exit(4)
+		}
+	}
+}
+
+func TestCodexInterrupt(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		want domain.RunState
+	}{
+		{"interrupted", domain.RunAborted},
+		{"question", domain.RunAborted},
+		{"answer", domain.RunAborted},
+		{"steer", domain.RunAborted},
+		{"shutdown", domain.RunAborted},
+		{"completed", domain.RunSucceeded},
+		{"missing", domain.RunUnknown},
+		{"malformed", domain.RunUnknown},
+		{"foreign", domain.RunUnknown},
+		{"bad-exit", domain.RunUnknown},
+		{"unsupported", domain.RunUnknown},
+		{"stuck", domain.RunUnknown},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			t.Setenv("CODEX_HOME", t.TempDir())
+			ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+			defer stop()
+			command := fmt.Sprintf("#!/bin/sh\nexec %q -test.run '^TestCodexInterruptFixture$' -- %s \"$@\"\n", os.Args[0], tc.mode)
+			path := canonicalPath(packageFixture(t, "codex", command))
+			p := newCodexDriver(map[string]string{"codex": path}, t.TempDir())
+			defer p.Close()
+			req := domain.RunRequest{ProviderID: "codex", CWD: t.TempDir(), Prompt: "fixture", SessionID: "workspace", ClaimToken: "claim", SingleUse: true}
+			var id domain.ProcessIdentity
+			cancelTurn := func() {
+				stale := id
+				stale.StartedAt += "-stale"
+				if err := p.Cancel(ctx, stale, req.ClaimToken); !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("stale process: %v", err)
+				}
+				if err := p.Cancel(ctx, id, "stale"); !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("stale claim: %v", err)
+				}
+				for range 2 {
+					if err := p.Cancel(ctx, id, req.ClaimToken); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, ok := p.ActiveSteerTarget(req.SessionID, req.ClaimToken); ok {
+					t.Fatal("cancelled turn remains steerable")
+				}
+			}
+			closed := 0
+			if tc.mode == "question" || tc.mode == "answer" {
+				req.OpenQuestion = func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+					ready := make(chan struct{})
+					if tc.mode == "question" {
+						cancelTurn()
+					} else {
+						close(ready)
+					}
+					return domain.NativePrompt{Ready: ready, Close: func() {
+						if _, err := os.Stat(filepath.Join(req.CWD, "interrupt")); err != nil {
+							t.Error("prompt closed before the server received turn/interrupt")
+						}
+						closed++
+					}, Claim: func(context.Context) (domain.NativeAnswer, error) {
+						cancelTurn()
+						return domain.NativeAnswer{Text: "must not be sent"}, nil
+					}}, nil
+				}
+			}
+			steered := make(chan domain.SteerReceipt, 1)
+			if tc.mode == "steer" {
+				b := inspectExecutable("codex", path)
+				if b == nil {
+					t.Fatal("unbound fixture")
+				}
+				b.selection.Transport = "app-server"
+				b.selection.Version = p.versionPrefix + b.version
+				b.selection.ExecutableIdentity = b.identity("")
+				b.capabilities.AppendInput = true
+				p.rememberExecutable(b)
+			}
+			r, err := p.Run(ctx, req, func(e domain.ProviderEvent) error {
+				if e.Process != nil {
+					id = *e.Process
+				}
+				if e.Activity != nil && e.Activity.Text == "steering" {
+					cancelTurn()
+				}
+				if e.AcceptedAt == nil || req.OpenQuestion != nil {
+					return nil
+				}
+				if tc.mode == "steer" {
+					target, ok := p.ActiveSteerTarget(req.SessionID, req.ClaimToken)
+					if !ok {
+						t.Fatal("missing steer target")
+					}
+					go func() {
+						steered <- p.Steer(ctx, domain.SteerRequest{SessionID: req.SessionID, ClaimToken: req.ClaimToken, Target: target, MessageID: "extra", Text: "input"})
+					}()
+				} else {
+					cancelTurn()
+					if tc.mode == "shutdown" {
+						return p.Close()
+					}
+				}
+				return nil
+			})
+			if ctx.Err() != nil || r.Process != id || r.AcceptedAt == nil || r.State != tc.want || (r.FinishedAt != nil) != (tc.want != domain.RunUnknown) || tc.want != domain.RunUnknown && err != nil {
+				t.Fatalf("run=%s want=%s accepted=%t finished=%t err=%v context=%v", r.State, tc.want, r.AcceptedAt != nil, r.FinishedAt != nil, err, ctx.Err())
+			}
+			var params map[string]string
+			raw, readErr := os.ReadFile(filepath.Join(req.CWD, "interrupt"))
+			if readErr != nil || json.Unmarshal(raw, &params) != nil || len(params) != 2 || params["threadId"] != "session" || params["turnId"] != "turn" {
+				t.Fatalf("turn/interrupt params=%s err=%v", raw, readErr)
+			}
+			if state, err := p.Inspect(ctx, id); err != nil || state != domain.ProcessAbsent {
+				t.Fatalf("process=%s err=%v", state, err)
+			}
+			if req.OpenQuestion != nil && closed != 1 {
+				t.Fatalf("prompt closed %d times", closed)
+			}
+			if tc.mode == "completed" && r.Text != "finished" {
+				t.Fatalf("lost natural completion: %q", r.Text)
+			}
+			if tc.mode == "steer" {
+				select {
+				case got := <-steered:
+					if got.Outcome != domain.SteerAccepted || got.NativeTurnID != "turn" {
+						t.Fatalf("steer receipt=%+v", got)
+					}
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				}
+			}
+		})
+	}
+}
+
+func TestCodexInterruptDuringLaunch(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	p := newCodexDriver(map[string]string{"codex": fixture(t, "codex", "warm")}, t.TempDir())
+	defer p.Close()
+	req := domain.RunRequest{ProviderID: "codex", SessionID: "launch", CWD: t.TempDir(), Prompt: "only new input", ClaimToken: "claim"}
+	var id domain.ProcessIdentity
+	out, _ := p.Run(t.Context(), req, func(e domain.ProviderEvent) error {
+		if e.Process != nil {
+			id = *e.Process
+			if err := p.Cancel(t.Context(), id, req.ClaimToken); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return nil
+	})
+	if id.PID <= 1 || out.AcceptedAt != nil || out.State != domain.RunNotStarted {
+		t.Fatalf("launch cancellation: process=%d state=%s accepted=%t", id.PID, out.State, out.AcceptedAt != nil)
+	}
+	if state, err := p.Inspect(t.Context(), id); err != nil || state != domain.ProcessAbsent {
+		t.Fatalf("process=%s err=%v", state, err)
+	}
+}

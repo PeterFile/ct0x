@@ -13,17 +13,19 @@ import (
 
 type codexRun struct {
 	profile   string
-	protocol  codexProtocol
 	steering  *turnSteering
 	identity  domain.ProcessIdentity
 	claim     [32]byte
-	cancelled bool
+	interrupt chan struct{}
+	stop      context.CancelFunc
 	retired   bool
 }
 
 func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSelection, binding *executableBinding, req domain.RunRequest, event func(domain.ProviderEvent) error, compact bool) (r domain.ExecutionReceipt, err error) {
 	r.State = domain.RunNotStarted
-	run := &codexRun{claim: sha256.Sum256([]byte(req.ClaimToken)), steering: newCodexSteering(binding, req, compact)}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	run := &codexRun{claim: sha256.Sum256([]byte(req.ClaimToken)), steering: newCodexSteering(binding, req, compact), stop: stop}
 	p.runMu.Lock()
 	if p.closed {
 		p.runMu.Unlock()
@@ -109,20 +111,32 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 		}
 		return r, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
 	}
-	run.protocol = codexProtocol{w: w, steering: run.steering}
 	p.runMu.Lock()
 	run.identity = w.identity
+	if !compact {
+		run.interrupt = make(chan struct{})
+	}
 	p.runMu.Unlock()
+	protocol := codexProtocol{w: w, steering: run.steering, interrupt: run.interrupt}
+	protocol.endTurn = func() {
+		p.runMu.Lock()
+		run.stop = nil
+		p.runMu.Unlock()
+	}
+	defer func() {
+		if protocol.endTurn != nil {
+			protocol.endTurn()
+		}
+		if !w.close() && r.State == domain.RunAborted {
+			r.State = domain.RunUnknown
+		}
+	}()
 	r.Process = w.identity
-	err = runCodex(&run.protocol, req, &r, event, compact, false)
+	err = runCodex(&protocol, req, &r, event, compact, false)
 	return r, err
 }
 
 func (p *codexDriver) closeCodex(id domain.ID, run *codexRun) bool {
-	if run.protocol.w != nil {
-		run.protocol.w.close()
-		run.protocol.w = nil
-	}
 	clean := run.identity.PGID == 0 || errors.Is(syscall.Kill(-run.identity.PGID, 0), syscall.ESRCH)
 	run.retired = true
 	if clean && run.profile != "" {
@@ -135,17 +149,42 @@ func (p *codexDriver) closeCodex(id domain.ID, run *codexRun) bool {
 }
 
 func (p *codexDriver) Cancel(ctx context.Context, id domain.ProcessIdentity, claimToken string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
-	for _, run := range p.codexRuns {
+	for session, run := range p.codexRuns {
 		if run.identity != id || id.PID <= 1 {
 			continue
 		}
 		if run.retired || run.claim != sha256.Sum256([]byte(claimToken)) {
 			return domain.PreconditionFailed
 		}
-		run.cancelled = true
-		return cancelProcess(ctx, id)
+		if run.stop == nil || cancelRequested(run.interrupt) {
+			return nil
+		}
+		if run.interrupt == nil {
+			run.stop()
+			return cancelProcess(ctx, id)
+		}
+		state, err := inspectProcess(ctx, id)
+		if err != nil || state == domain.ProcessAbsent {
+			return err
+		}
+		if state != domain.ProcessMatching {
+			return domain.PreconditionFailed
+		}
+		close(run.interrupt)
+		time.AfterFunc(2*time.Second, func() {
+			p.runMu.Lock()
+			defer p.runMu.Unlock()
+			if p.codexRuns[session] == run && run.stop != nil {
+				_ = cancelProcess(context.Background(), id)
+				run.stop()
+			}
+		})
+		return nil
 	}
 	return confirmProcessAbsent(ctx, id)
 }

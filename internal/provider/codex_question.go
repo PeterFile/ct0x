@@ -82,6 +82,9 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 		(json.Unmarshal(frame.ID, &number) != nil && (json.Unmarshal(frame.ID, &text) != nil || text == "")) {
 		return protocolError
 	}
+	if cancelRequested(c.interrupt) {
+		return c.rejectRequest(frame.ID)
+	}
 	if digest, exists := t.approvalIDs[rpcRequestID(frame.ID)]; exists {
 		if frame.Method != "item/commandExecution/requestApproval" || sha256.Sum256(frame.Params) != digest {
 			return protocolError
@@ -195,13 +198,16 @@ func (q *codexQuestion) reply(c *codexProtocol) error {
 		if err := c.w.ctx.Err(); err != nil {
 			return err
 		}
-		if len(c.w.incoming) != 0 {
+		if cancelRequested(c.interrupt) || len(c.w.incoming) != 0 {
 			return nil
 		}
 		q.prompt.Ready = nil
 		return c.w.send(map[string]any{"id": q.id, "result": map[string]string{"decision": q.decision}})
 	}
 	answer, err := q.prompt.Claim(c.w.ctx)
+	if cancelRequested(c.interrupt) {
+		return nil
+	}
 	if err != nil {
 		id := q.id
 		q.close()

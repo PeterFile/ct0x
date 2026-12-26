@@ -81,7 +81,9 @@ type codexProtocol struct {
 	total                codexReading
 	catalog              [32]byte
 
-	steering *turnSteering
+	steering  *turnSteering
+	interrupt <-chan struct{}
+	endTurn   func()
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {
@@ -412,6 +414,9 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 		if err := c.ready(t.captureBaseline, warm); err != nil {
 			return err
 		}
+	}
+	if cancelRequested(c.interrupt) {
+		return errAdapterCancelRequested
 	}
 	r.State = domain.RunUnknown
 	if compact {
