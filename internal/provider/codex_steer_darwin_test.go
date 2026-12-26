@@ -354,3 +354,25 @@ func darwinCodexSteerModel(t *testing.T, ctx context.Context, token string, cont
 	model.Start()
 	return model
 }
+
+func TestCodexSteerSingleUseTurn(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("AW_TEST_STEER", "1")
+	registry := testRegistry(t, map[string]string{"codex": fixture(t, "codex", "probe-steer")}, t.TempDir())
+	probe, err := registry.ProbeProvider(t.Context(), "codex")
+	if err != nil || !probe.ObservedCapabilities.AppendInput {
+		t.Fatalf("probe: %v", err)
+	}
+	req := domain.RunRequest{ProviderID: "codex", SessionID: "single-use", CWD: t.TempDir(), ClaimToken: "claim", Prompt: "only new input", SingleUse: true}
+	var active bool
+	result, err := registry.Run(t.Context(), req, func(ev domain.ProviderEvent) error {
+		if ev.AcceptedAt != nil {
+			target, ok := registry.ActiveSteerTarget(req.SessionID, req.ClaimToken)
+			active = ok && target.NativeTurnID == "turn-1" && target.Selection == probe.Selection()
+		}
+		return nil
+	})
+	if err != nil || result.State != domain.RunSucceeded || !active {
+		t.Fatalf("single-use steering available=%t state=%s err=%v", active, result.State, err)
+	}
+}
