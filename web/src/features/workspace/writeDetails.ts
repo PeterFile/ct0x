@@ -1,4 +1,5 @@
 import { getAnswerPath, type Write } from "../../api/client";
+import { isPublicationAction, publicationActions } from "../../api/publication";
 import type { AnswerInput, Channel, Decision, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 
@@ -23,6 +24,7 @@ const resources: Record<string, string> = {
   dependencies: "任务依赖", restore: "恢复任务",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
+  publication: "GitHub 发布",
 };
 
 function decode(value?: string) {
@@ -243,6 +245,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (!version) blocked = "缺少原工作树版本，请回到任务重新读取变更。";
     evidence = field("message");
     danger = true;
+  } else if (last === "publication") {
+    const operation = field("action");
+    if (isPublicationAction(operation)) action = publicationActions[operation];
+    blocked = "请先在任务工作树中核对 GitHub 状态。此处不重发操作，清除记录不会撤销远端变更。";
   } else if (last === "discard") {
     warning = "将丢弃整个工作树，包括未跟踪和已忽略的内容，无法撤销。仅按已核对的范围重试。";
     summary = field("confirmation");

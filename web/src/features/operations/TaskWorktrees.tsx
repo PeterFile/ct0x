@@ -10,6 +10,7 @@ import { formatDateTime } from "../../ui/format";
 import { id, projectPath, type PanelContext, type Write } from "./shared";
 import { runStates } from "./tasks";
 import WorktreeDiscardDialog from "./WorktreeDiscardDialog";
+import WorktreePublicationDialog from "./WorktreePublicationDialog";
 import WorktreeReviewDialog from "./WorktreeReviewDialog";
 import "./task-worktrees.css";
 
@@ -57,19 +58,21 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
       {loading && trees && <p role="status">正在刷新工作树…</p>}
       <Data data={trees} error={error} loading={loading} label="工作树" retry={() => refresh(n => n + 1)}
         empty="本任务暂无工作树。">
-        {trees?.map(({ attempt, round }) => <WorktreeRow key={attempt.id} attempt={attempt} round={round} taskTitle={task.title} context={context}
+        {trees?.map(({ attempt, round }) => <WorktreeRow key={attempt.id} attempt={attempt} round={round} task={task} context={context}
           write={write} stale={stale} />)}
       </Data>
     </div>
   </dialog>, document.body);
 }
 
-type Action = { kind: "review" | "discard"; trigger: HTMLButtonElement } | { kind: "release"; revision: number; updated: string };
+type Action = { kind: "review" | "discard" | "publication"; trigger: HTMLButtonElement } | { kind: "release"; revision: number; updated: string };
 
-function WorktreeRow({ attempt, round, taskTitle, context, write, stale }: {
-  attempt: Attempt; round: number; taskTitle: string; context: PanelContext; write: Write; stale: boolean;
+function WorktreeRow({ attempt, round, task, context, write, stale }: {
+  attempt: Attempt; round: number; task: Task; context: PanelContext; write: Write; stale: boolean;
 }) {
+  const taskTitle = task.title;
   const endpoint = attemptPath(attempt);
+  const publication = endpoint + "/worktree/publication";
   const release = endpoint + "/release-worktree";
   const discard = endpoint + "/worktree/discard";
   const pending = useSyncExternalStore(subscribeJournal, () => pendingWrites().find(item =>
@@ -105,16 +108,18 @@ function WorktreeRow({ attempt, round, taskTitle, context, write, stale }: {
     </div>
     <p>{title} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
     <details><summary>执行标识</summary><code>{attempt.id}</code></details>
-    {active && <div className="button-row">
+    <div className="button-row">
+      {active && <button type="button" className="button-secondary" disabled={write.busy || stale}
+        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</button>}
       <button type="button" className="button-secondary" disabled={write.busy || stale}
-        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</button>
+        onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>GitHub 发布</button>
       {!blocked && !confirming && <>
         <button type="button" className="button-ghost" disabled={write.busy || !!pending}
           onClick={() => setAction({ kind: "release", revision: context.revision, updated: attempt.updated_at })}>安全释放工作树</button>
         <button type="button" className="danger" disabled={write.busy || (!!pending && pending !== discard)}
           onClick={event => setAction({ kind: "discard", trigger: event.currentTarget })}>丢弃工作树 · 先核对范围</button>
       </>}
-    </div>}
+    </div>
     {confirming && !blocked && <>
       <p>检查通过后移除本轮工作树。若存在尚未合回的改动，将保留工作树。</p>
       <div className="button-row">
@@ -122,7 +127,11 @@ function WorktreeRow({ attempt, round, taskTitle, context, write, stale }: {
         <button type="button" className="primary" disabled={write.busy || !!pending} onClick={confirmRelease}>确认安全释放</button>
       </div>
     </>}
-    {pending && !write.busy && <p role="status">本轮有写入尚未确认，请到「写入待确认」核对原请求。</p>}
+    {pending && !write.busy && <p role="status">{pending === publication ? "发布结果待核对，请打开「GitHub 发布」。" :
+      "本轮有写入尚未确认，请到「写入待确认」核对原请求。"}</p>}
+    {action?.kind === "publication" && <WorktreePublicationDialog key={publication} endpoint={publication} treeID={attempt.id}
+      attempt={attempt} task={task} identifier={title} context={context} write={write} stale={stale} pending={pending}
+      trigger={action.trigger} onClose={close} />}
     {active && action?.kind === "review" && <WorktreeReviewDialog endpoint={endpoint} taskTitle={taskTitle}
       identifier={title} running={running} context={{ ...context, readOnly: blocked || (!!pending && pending !== endpoint + "/apply-worktree") }}
       write={write} trigger={action.trigger} onClose={close} />}
