@@ -1,0 +1,213 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func (s *Service) Bots(ctx context.Context, q domain.PageQuery) (domain.Page[domain.Bot], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Bot], error) { return r.Bots(q) })
+}
+
+func (s *Service) Bot(ctx context.Context, id domain.ID) (domain.Bot, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Bot, error) { return r.Bot(id) })
+}
+
+func validBotAvatar(a domain.BotAvatar) bool {
+	switch a.Shape {
+	case "blob", "pebble", "bean", "egg", "squircle", "tablet", "capsule", "cylinder", "hex", "gem", "crystal", "wedge",
+		"shield", "dome", "arch", "cloud", "teardrop", "leaf", "square", "sparkle", "clover", "flower", "heart", "house", "star", "pumpkin":
+	default:
+		return false
+	}
+	switch a.Tint {
+	case "black", "brown", "red", "orange", "yellow", "green", "cyan", "blue", "violet", "magenta", "gray":
+		return true
+	}
+	return false
+}
+
+func copyBotTemplate(r domain.Reader, in *domain.BotInput) error {
+	profile, err := r.Profile(in.TemplateProfileID)
+	if err != nil {
+		return err
+	}
+	if profile.ArchivedAt != nil {
+		return domain.Conflict
+	}
+	tools, ok := profileTools(profile)
+	if !ok {
+		return domain.Forbidden
+	}
+	if in.Tools == nil {
+		in.Tools = tools
+	} else if len(tools) > 0 {
+		if len(in.Tools) == 0 || slices.ContainsFunc(in.Tools, func(tool domain.ToolName) bool { return !slices.Contains(tools, tool) }) {
+			return domain.Forbidden
+		}
+	}
+	if in.Name == "" {
+		in.Name = profile.Name
+	}
+	if in.Role == "" {
+		in.Role = profile.Role
+	}
+	if in.ProviderID == "" {
+		in.ProviderID = profile.ProviderID
+	}
+	if in.ProviderID == profile.ProviderID {
+		if in.Model == nil {
+			in.Model = &profile.Model
+		}
+		if in.ThinkingLevel == nil && *in.Model == profile.Model {
+			in.ThinkingLevel = &profile.ThinkingLevel
+		}
+	}
+	if in.Skills == nil {
+		in.Skills = profile.Skills
+	}
+	return nil
+}
+
+func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput, m domain.Mutation) (domain.Bot, error) {
+	key := id
+	if key == "" {
+		key = "workspace"
+	}
+	return mutate(ctx, s, "save_bot", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Bot, error) {
+		var bot domain.Bot
+		if id == "" {
+			w, err := tx.Workspace()
+			if err != nil {
+				return bot, err
+			}
+			if in.TemplateProfileID != "" {
+				if err := copyBotTemplate(tx, &in); err != nil {
+					return bot, err
+				}
+			}
+			bot = domain.Bot{ID: newID(), WorkspaceID: w.ID, TemplateProfileID: in.TemplateProfileID, CreatedAt: now()}
+			bot.Avatar = domain.BotAvatar{Shape: "blob", Tint: "blue"}
+		} else {
+			var err error
+			bot, err = tx.Bot(id)
+			if err != nil {
+				return bot, err
+			}
+			if in.TemplateProfileID != "" && in.TemplateProfileID != bot.TemplateProfileID {
+				return bot, domain.Invalid
+			}
+		}
+		if in.Avatar != (domain.BotAvatar{}) {
+			bot.Avatar = in.Avatar
+		}
+		if !validBotAvatar(bot.Avatar) || !validMemberTools(in.Tools) || strings.TrimSpace(in.Name) == "" ||
+			strings.TrimSpace(in.Role) == "" || strings.TrimSpace(in.ProviderID) == "" {
+			return bot, domain.Invalid
+		}
+		bot.Name, bot.Role = strings.TrimSpace(in.Name), strings.TrimSpace(in.Role)
+		bot.BotModel = domain.BotModel{ProviderID: in.ProviderID}
+		if in.Model != nil {
+			bot.Model = *in.Model
+		}
+		if in.ThinkingLevel != nil {
+			bot.ThinkingLevel = *in.ThinkingLevel
+		}
+		if in.Skills != nil {
+			bot.Skills = in.Skills
+		}
+		if in.Tools != nil {
+			bot.Tools = in.Tools
+		}
+		bot.UpdatedAt = now()
+		if err := tx.SaveBot(bot); err != nil {
+			if errors.Is(err, domain.Conflict) {
+				return bot, domain.Problem{Code: domain.Conflict, Message: "工作区已有同名 Bot，请换一个名称"}
+			}
+			return bot, err
+		}
+		emit(events, domain.EventBot, domain.Scope{}, bot.ID)
+		if id != "" {
+			return bot, s.refreshBotMembers(tx, events, domain.Scope{}, bot)
+		}
+		return bot, nil
+	})
+}
+
+func applyBot(in *domain.MemberInput, bot domain.Bot) {
+	in.BotID, in.Name = bot.ID, bot.Name
+	in.Role, in.Skills, in.Tools = bot.Role, bot.Skills, bot.Tools
+	if in.BotOverrides == nil {
+		in.BotOverrides = &domain.BotOverrides{}
+	}
+	if role := in.BotOverrides.Role; role != "" {
+		in.Role = role
+	}
+	model := bot.BotModel
+	if override := in.BotOverrides.Model; override != nil {
+		model = *override
+	}
+	in.ProviderID, in.Model, in.ThinkingLevel = model.ProviderID, model.Model, model.ThinkingLevel
+}
+
+func configureBotMember(r domain.Reader, member *domain.Member, in *domain.MemberInput) error {
+	if in.ProfileID != "" || in.TaskID != "" || in.Lifecycle != domain.Permanent || in.Name != "" || in.Role != "" ||
+		in.ProviderID != "" || in.Model != "" || in.ThinkingLevel != "" || in.UseRunnerModel || in.UseRunnerThinkingLevel ||
+		in.Skills != nil || in.Tools != nil {
+		return domain.Invalid
+	}
+	bot, err := r.Bot(in.BotID)
+	if err != nil {
+		return err
+	}
+	if in.BotOverrides == nil {
+		in.BotOverrides = member.BotOverrides
+	}
+	applyBot(in, bot)
+	if strings.TrimSpace(in.Role) == "" || strings.TrimSpace(in.ProviderID) == "" {
+		return domain.Invalid
+	}
+	member.Avatar = &bot.Avatar
+	return nil
+}
+
+func (s *Service) refreshBotMembers(tx domain.Transaction, events *[]domain.Event, restored domain.Scope, bot domain.Bot) error {
+	members, err := tx.ActiveBotMembers(restored, bot.ID)
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		if member.BotID != bot.ID {
+			bot, err = tx.Bot(member.BotID)
+			if err != nil {
+				return err
+			}
+		}
+		scope := domain.Scope{ProjectID: member.ProjectID, ChannelID: member.ChannelID}
+		provider, model := member.ProviderID, member.Model
+		applyBot(&member.MemberInput, bot)
+		member.Avatar = &bot.Avatar
+		if provider != member.ProviderID && member.AssignedAccount.AccountID != "" {
+			return domain.Problem{Code: domain.Conflict, Message: "请先在频道中更换此 Bot 的固定账号，或为该频道单独指定原来的 Agent"}
+		}
+		if err := requireActiveScope(tx, scope); err == archivedScope {
+			continue
+		} else if err != nil {
+			return err
+		}
+		if err := tx.SaveMember(member); err != nil {
+			return err
+		}
+		emit(events, domain.EventMember, scope, member.ID)
+		if restored.ChannelID == "" && (provider != member.ProviderID || model != member.Model) {
+			if _, err := s.refreshAdministrator(tx, events, scope); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

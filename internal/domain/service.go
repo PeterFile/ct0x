@@ -79,6 +79,7 @@ const (
 	EventDecision   EventType = "decision"
 	EventSkill      EventType = "skill"
 	EventExperience EventType = "experience"
+	EventBot        EventType = "bot"
 	EventProfile    EventType = "agent_profile"
 	EventProvider   EventType = "provider"
 	EventReset      EventType = "reset"
@@ -143,6 +144,9 @@ type Service interface {
 	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
 	UpdateChannel(context.Context, Scope, ScopeUpdate, Mutation) (Channel, error)
 	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)
+	Bots(context.Context, PageQuery) (Page[Bot], error)
+	Bot(context.Context, ID) (Bot, error)
+	SaveBot(context.Context, ID, BotInput, Mutation) (Bot, error)
 	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
 	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)

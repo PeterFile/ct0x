@@ -244,8 +244,14 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if member.Status != domain.MemberActive {
 			return member, domain.Conflict
 		}
-		in.ProfileID = member.ProfileID
-		if in.Tools == nil {
+		if in.BotID != "" && in.BotID != member.BotID {
+			return member, domain.Conflict
+		}
+		in.BotID = member.BotID
+		if in.BotID == "" {
+			in.ProfileID = member.ProfileID
+		}
+		if in.Tools == nil && in.BotID == "" {
 			in.Tools = member.Tools
 		}
 		if in.Lifecycle == "" {
@@ -259,7 +265,16 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		member = domain.Member{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, Status: domain.MemberActive,
 			JoinKind: join, CreatorID: creator, OwnerID: domain.LocalUser, OriginMessageID: origin, CreatedAt: now()}
 	}
-	if in.ProfileID != "" {
+	if in.BotID != "" {
+		if creator != domain.LocalUser {
+			return member, domain.Forbidden
+		}
+		if err := configureBotMember(tx, &member, &in); err != nil {
+			return member, err
+		}
+	} else if in.BotOverrides != nil {
+		return member, domain.Invalid
+	} else if in.ProfileID != "" {
 		profile, err := tx.Profile(in.ProfileID)
 		if err != nil {
 			return member, err
