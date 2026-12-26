@@ -72,6 +72,12 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 			}
 			continue
 		}
+		if wake.Reason == "delegation_report" && usage.RunTime >= rootBudgetRunTime {
+			if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: wake.Scope, ActorID: domain.Platform, Type: "runtime_reserved",
+				EntityType: "root_budget_summary", EntityID: wake.ID, Payload: auditPayload(wake.DeliveryID), CreatedAt: now()}); err != nil {
+				return nil, err
+			}
+		}
 		allowed = append(allowed, wake)
 		if !existing {
 			activities = append(activities, activity)

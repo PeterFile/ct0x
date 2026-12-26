@@ -35,6 +35,13 @@ func (r repository) RootBudgetRuntimeNotice(scope domain.Scope, root, notice dom
 		notice, scope.ProjectID, scope.ChannelID, domain.Platform, root)
 }
 
+func (r repository) ReservedSummaryDelivery(scope domain.Scope, wake, delivery domain.ID) (bool, error) {
+	return readOne(r, scanBool, `SELECT EXISTS(SELECT 1 FROM audit_events
+		WHERE entity_type='root_budget_summary' AND entity_id=? AND project_id=? AND channel_id=?
+		AND actor_id=? AND event_type='runtime_reserved' AND json_extract(payload_json,'$')=?)`,
+		wake, scope.ProjectID, scope.ChannelID, domain.Platform, delivery)
+}
+
 func (r repository) RootBudgetUsage(scope domain.Scope, root, actor, recipient domain.ID, at time.Time) (domain.RootBudgetUsage, error) {
 	var usage domain.RootBudgetUsage
 	row := r.tx.QueryRowContext(r.ctx, `SELECT COUNT(*),COUNT(CASE WHEN ?<>'' AND ?<>? AND

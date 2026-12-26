@@ -48,10 +48,12 @@ const outcomeSchema = `CREATE TABLE IF NOT EXISTS task_owner_reports (
 const unverifiedOwnerSplit = `EXISTS (SELECT 1 FROM task_work_delegations d
  JOIN root_budget_deliveries b ON b.delivery_id=d.delivery_id AND b.directed=0 AND b.delegation_depth=1
  WHERE d.task_id=t.id AND d.assignment_id=e.assignment_id AND d.task_revision=t.revision
- AND d.parent_delegation_id IS NULL AND d.author_turn_id=e.author_turn_id
+ AND d.parent_delegation_id IS NULL
  AND EXISTS (SELECT 1 FROM audit_events g, json_each(g.payload_json,'$.depends_on') dep
- WHERE g.entity_type='delegation_gate' AND g.entity_id=d.delivery_id AND g.event_type='` + domain.DelegationWaiting + `'
- AND dep.value='` + string(domain.OwnerPrerequisite) + `')
+ WHERE g.entity_type='delegation_gate' AND g.entity_id=d.delivery_id
+ AND dep.value='` + string(domain.OwnerPrerequisite) + `'
+ AND ((g.event_type='` + domain.DelegationWaiting + `' AND d.author_turn_id=e.author_turn_id)
+ OR (g.event_type='active' AND json_extract(g.payload_json,'$.prerequisite_report_ids['||dep.key||']')=e.id)))
  AND NOT EXISTS (SELECT 1 FROM task_work_reports r JOIN turns source ON source.id=r.source_turn_id
  WHERE r.delegation_id=d.id AND r.kind='delivered' AND source.state='succeeded' AND source.cancel_requested_at IS NULL))`
 
