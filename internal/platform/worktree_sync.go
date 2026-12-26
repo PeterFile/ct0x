@@ -36,7 +36,6 @@ func (s *Service) SyncWorktree(ctx context.Context, project, treeID domain.ID, i
 	}
 	release := s.guardWorktreeMutation(idem.RecordID)
 	defer release()
-	var source domain.ProjectRoot
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
 		current, err := readWorktreeReview(r, project, treeID)
 		if err != nil {
@@ -45,7 +44,7 @@ func (s *Service) SyncWorktree(ctx context.Context, project, treeID domain.ID, i
 		if current.seal.Revision != input.Revision {
 			return current, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 		}
-		source, err = worktreeSyncSource(r, current)
+		_, err = worktreeSyncSource(r, current)
 		return current, err
 	})
 	if err != nil {
@@ -66,7 +65,10 @@ func (s *Service) SyncWorktree(ctx context.Context, project, treeID domain.ID, i
 	}
 	candidate := domain.WorktreeSyncRecord{
 		Scope: state.turn.Scope, TaskID: state.attempt.TaskID, TaskRevision: state.attempt.TaskRevision,
-		WorktreeSync:   domain.WorktreeSync{WorktreeSyncResult: domain.WorktreeSyncResult{AttemptID: state.attempt.ID, RepositoryID: source.ID, PreviousTreeID: treeID, TreeID: idem.RecordID}, Status: domain.WorktreeSyncPending},
+		WorktreeSync: domain.WorktreeSync{
+			WorktreeSyncResult: domain.WorktreeSyncResult{AttemptID: state.attempt.ID, RepositoryID: state.repositoryID, PreviousTreeID: treeID, TreeID: idem.RecordID},
+			Status:             domain.WorktreeSyncPending,
+		},
 		OriginalTreeID: treeID, OriginalKey: previousKey, PreviousKey: previousKey, PreviousRevision: input.Revision, SourceKey: sourceKey,
 		Merge: domain.WorktreeMergeBinding{Version: input.MergeVersion},
 	}
@@ -102,6 +104,19 @@ func worktreeSyncSource(r domain.Reader, state worktreeReviewState) (domain.Proj
 	if err := requireSyncAttempt(r, state, task); err != nil {
 		return empty, err
 	}
+	if !state.current() {
+		return empty, syncWorktreeUnavailable
+	}
+	if repo := state.repository; repo != nil {
+		if !repositoryReceipt(t.Receipt) {
+			return empty, syncWorktreeUnavailable
+		}
+		if err := verifyTaskRepository(r, *repo); err != nil {
+			return empty, err
+		}
+		source := repositorySource(*repo, t.MemberID)
+		return source, verifyContinuationRoots(r, state, source)
+	}
 	sources, err := taskProjectRoots(r, t.Scope, task, t.MemberID)
 	if err != nil {
 		return empty, err
@@ -110,7 +125,7 @@ func worktreeSyncSource(r domain.Reader, state worktreeReviewState) (domain.Proj
 		if source.ResolvedRoot != state.nodeRoot || source.MemberID != t.MemberID {
 			continue
 		}
-		if source.ID != state.repositoryID || !state.current() {
+		if source.ID != state.repositoryID {
 			return empty, syncWorktreeUnavailable
 		}
 		return source, verifyContinuationRoots(r, state, source)

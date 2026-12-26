@@ -232,10 +232,10 @@ func (s *Service) DiscardWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	record.Pending = false
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		var releaseErr error
-		out, releaseErr = releaseSelectedWorktree(tx, state.attempt, attemptID)
-		if releaseErr != nil {
-			return releaseErr
+		var saveErr error
+		out, saveErr = markTreeReleased(tx, state.worktreeReviewState)
+		if saveErr != nil {
+			return saveErr
 		}
 		request.Result = auditPayload(out)
 		if err := insertWorktreeDiscardRecord(tx, state, record); err != nil {

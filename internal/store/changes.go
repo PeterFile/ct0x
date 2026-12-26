@@ -135,7 +135,7 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	if err != nil {
 		return page, err
 	}
-	var ids []domain.ID
+	var ids, selected []domain.ID
 	byRun := make(map[domain.ID]*domain.RunChanges)
 	for i := range page.Items {
 		c := &page.Items[i]
@@ -153,8 +153,17 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 			}
 		}
 		if c.WorktreeState != "" {
-			ids = append(ids, c.RunID)
+			if len(c.Files) > 0 && c.Files[0].TreeID != "" {
+				selected = append(selected, c.RunID)
+			} else {
+				ids = append(ids, c.RunID)
+			}
 			byRun[c.RunID] = c
+		}
+	}
+	if len(selected) > 0 {
+		if err := r.selectedDestinations(selected, byRun); err != nil {
+			return domain.Page[domain.RunChanges]{}, err
 		}
 	}
 	if len(ids) == 0 {
@@ -194,14 +203,7 @@ func (r repository) worktreeDestinations(ids []domain.ID) ([]changeApplication, 
 		SELECT l.source,s.tree_id,s.revision,l.owner,s.target_commit FROM lineage l
 		CROSS JOIN worktree_syncs s ON s.previous_tree_id=l.attempt AND s.previous_revision=l.revision
 			AND s.attempt_id=l.owner AND s.original_tree_id=l.owner AND s.repository_id=s.project_id AND s.status<>'pending'
-		JOIN audit_events seal INDEXED BY idx_audit_events_entity ON seal.entity_type='worktree'
-			AND seal.entity_id=s.tree_id AND seal.project_id=s.project_id AND seal.channel_id=s.channel_id
-			AND seal.event_type='worktree_seal' AND seal.actor_id='user' AND seal.payload_json->>'revision'=s.revision
-			AND seal.payload_json->>'base_commit'=s.target_commit AND seal.payload_json->>'tree'=s.result_tree
-		JOIN audit_events sync INDEXED BY idx_audit_events_entity ON sync.entity_type='worktree' AND sync.entity_id=s.previous_tree_id
-			AND sync.project_id=s.project_id AND sync.channel_id=s.channel_id AND sync.actor_id='user' AND sync.event_type='worktree_synchronized'
-			AND sync.payload_json->>'tree_id'=s.tree_id AND sync.payload_json->>'repository_id'=s.repository_id
-			AND sync.payload_json->>'revision'=s.revision AND sync.payload_json->>'attempt_id'=s.attempt_id
+		`+verifiedSyncEvents+`
 		UNION
 		SELECT l.source,a.id,e.payload_json->>'revision',a.id,a.worktree_base_commit FROM lineage l
 		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity

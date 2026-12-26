@@ -30,59 +30,31 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		err := json.Unmarshal(prior.Result, &attempt)
 		return attempt, err
 	}
-	var selected worktreeReviewState
-	var source string
-	var application domain.WorktreeApplication
-	var volume *domain.WorktreeVolumeRecord
-	err = s.read(ctx, func(r domain.Reader) error {
-		var err error
-		selected, err = selectWorktree(r, projectID, attemptID)
-		attempt = selected.attempt
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		state, err := readWorktreeReview(r, projectID, attemptID)
 		if err != nil {
-			return err
+			return state, err
 		}
-		if err := requireActiveScope(r, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}); err != nil {
-			return err
+		if err := requireActiveScope(r, state.turn.Scope); err != nil {
+			return state, err
 		}
-		if attempt.Worktree == nil || scheduler.Active(attempt.State) {
-			return domain.PreconditionFailed
+		if scheduler.Active(state.attempt.State) {
+			return state, domain.PreconditionFailed
 		}
-		if err := requireNoPendingWorktreeDiscard(r, projectID, attemptID); err != nil {
-			return err
-		}
-		p, err := r.Project(projectID)
-		if err != nil {
-			return err
-		}
-		if attempt.Worktree.State == domain.WorktreeActive {
-			root, err := checkedProjectRoot(r, domain.ProjectRoot{NodeID: p.NodeID, ResolvedRoot: p.RootPath, ResourceKey: p.RootResourceKey})
-			if err != nil {
-				return err
-			}
-			source = root.LocalPath
-		}
-		turn := domain.Turn{ID: attempt.TurnID, Scope: domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}}
-		volume, err = readWorktreeVolume(r, turn, attempt.ID)
-		if err != nil {
-			return err
-		}
-		application, err = r.WorktreeApplication(projectID, attemptID)
-		if errors.Is(err, domain.NotFound) {
-			err = nil
-		}
-		return err
+		return state, requireNoPendingWorktreeDiscard(r, projectID, attemptID)
 	})
 	if err != nil {
 		return attempt, err
 	}
+	attempt = state.attempt
+	source, application, volume := state.root, state.application, state.volume
 	if attempt.Worktree.State == domain.WorktreeActive {
 		release, err := s.guardWorktreeRoots(ctx, source, attempt.Worktree.Path)
 		if err != nil {
 			return attempt, err
 		}
 		defer release()
-		selected.root = source
-		if err := selected.checkSyncRoot(ctx, true); err != nil {
+		if err := state.checkSyncRoot(ctx, true); err != nil {
 			return attempt, err
 		}
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
@@ -113,7 +85,6 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 				break
 			}
 			if application.State == domain.WorktreeApplicationUnapplied {
-				state := selected
 				if err := dropWorktreeApplication(ctx, state, application); err != nil {
 					return attempt, worktreeReviewError(err)
 				}
@@ -137,11 +108,33 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		if attempt.Worktree.State == domain.WorktreeReleased {
 			return tx.Attempt(projectID, attempt.ID)
 		}
-		owner, err := releaseSelectedWorktree(tx, attempt, attemptID)
+		attempt, err := markTreeReleased(tx, state)
 		if err != nil {
 			return attempt, err
 		}
 		emit(events, domain.EventTask, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}, attempt.TaskID)
-		return owner, nil
+		return attempt, nil
 	})
+}
+
+func markTreeReleased(tx domain.Transaction, state worktreeReviewState) (domain.Attempt, error) {
+	a := state.attempt
+	if state.synced != nil {
+		if err := tx.ReleaseWorktreeSync(a.ProjectID, state.treeID); err != nil {
+			return domain.Attempt{}, err
+		}
+		return tx.Attempt(a.ProjectID, a.ID)
+	}
+	if state.repository != nil {
+		if err := tx.ReleaseRepositoryWorktree(a, state.treeID); err != nil {
+			return domain.Attempt{}, err
+		}
+	}
+	if state.treeID == a.ID {
+		a.Worktree.State, a.UpdatedAt = domain.WorktreeReleased, now()
+		if err := tx.SaveAttempt(a); err != nil {
+			return domain.Attempt{}, err
+		}
+	}
+	return tx.Attempt(a.ProjectID, a.ID)
 }

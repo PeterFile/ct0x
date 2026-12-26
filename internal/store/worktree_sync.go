@@ -67,7 +67,7 @@ func (r repository) InsertWorktreeSync(x domain.WorktreeSyncRecord) error {
 		original_tree_id,previous_tree_id,previous_revision,original_key,previous_key,source_key,
 		repository_key,merge_version,target_commit,result_tree,path)
 		SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18
-		WHERE NOT EXISTS(SELECT 1 FROM attempts WHERE id=?1)
+		WHERE NOT EXISTS(SELECT 1 FROM attempts WHERE id=?1) AND NOT EXISTS(SELECT 1 FROM repository_worktrees WHERE tree_id=?1)
 		AND ((?8=?9 AND NOT EXISTS(SELECT 1 FROM worktree_syncs WHERE attempt_id=?6 AND repository_id=?7 AND status='current'))
 			OR EXISTS(SELECT 1 FROM worktree_syncs WHERE tree_id=?9 AND attempt_id=?6 AND repository_id=?7
 				AND original_tree_id=?8 AND revision=?10 AND original_key=?11 AND root_key=?12 AND source_key=?13

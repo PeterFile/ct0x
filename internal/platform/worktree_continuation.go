@@ -17,7 +17,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		return s.createWorktree(ctx, *job, useVolume)
 	}
 	treeID, err := view(ctx, s, func(r domain.Reader) (domain.ID, error) {
-		owner, err := r.Attempt(job.turn.ProjectID, job.previousWorktree)
+		owner, err := r.WorktreeOwner(job.turn.ProjectID, job.previousWorktree)
 		if err != nil {
 			return "", err
 		}
@@ -127,6 +127,10 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	a, t := state.attempt, state.turn
 	if !state.current() {
 		return state, worktreeContinuationBlocked
+	}
+	if job.repository.ID != "" && (state.repository == nil || state.repository.ID != job.repository.ID ||
+		t.Scope != job.turn.Scope || a.TaskID != job.turn.TaskID || a.TaskRevision != job.attempt.TaskRevision || !repositoryReceipt(t.Receipt)) {
+		return state, domain.PreconditionFailed
 	}
 	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, state.treeID); err != nil {
 		return state, err

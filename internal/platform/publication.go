@@ -72,6 +72,11 @@ func (s *Service) openPublication(ctx context.Context, project, attempt domain.I
 		if err != nil {
 			return state, err
 		}
+		if state.repository != nil {
+			if err := verifyTaskRepository(r, *state.repository); err != nil {
+				return state, err
+			}
+		}
 		if state.synced != nil && state.synced.Status == domain.WorktreeSyncPending {
 			return state, publicationNotReady
 		}
@@ -425,7 +430,7 @@ func publicationOperation(p domain.WorktreePublication) domain.ID {
 
 func authorizePublication(r domain.Reader, p domain.WorktreePublication, state worktreeReviewState, grant publicationGrant) error {
 	current, err := readWorktreeReview(r, p.ProjectID, p.AttemptID)
-	if err != nil || current.attempt.ID != state.attempt.ID || current.root != state.root || current.seal != state.seal ||
+	if err != nil || current.attempt.ID != state.attempt.ID || current.treeID != state.treeID || current.root != state.root || current.seal != state.seal ||
 		current.application.State != state.application.State || current.application.Commit != state.application.Commit {
 		return publicationChanged
 	}
