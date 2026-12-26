@@ -62,7 +62,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 		slog.Warn("原目录身份变化，未记录工作树变更", "attempt_id", job.attempt.ID)
 		return seal, result
 	}
-	state := worktreeReviewState{attempt: job.attempt, root: directory.LocalPath}
+	state := worktreeReviewState{attempt: job.attempt, treeID: job.attempt.ID, root: directory.LocalPath}
 	if volume.sealed {
 		state.volume = &volume.after
 	}

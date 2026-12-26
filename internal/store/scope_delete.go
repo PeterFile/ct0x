@@ -78,7 +78,8 @@ func (r repository) checkScopePurge(scope domain.Scope) error {
 		return domain.Problem{Code: domain.Conflict, Message: "仍有活跃运行、未释放资源或未完成对账，处理后才能永久删除"}
 	}
 	hasWorktree, err := readOne(r, scanBool, `SELECT EXISTS(
-		SELECT 1 FROM attempts WHERE `+purgeScope+` AND worktree_state='active')`, scope.ProjectID, scope.ChannelID)
+		SELECT 1 FROM attempts WHERE `+purgeScope+` AND worktree_state='active')
+        OR EXISTS(SELECT 1 FROM repository_worktrees WHERE `+purgeScope+` AND state='active')`, scope.ProjectID, scope.ChannelID)
 	if err != nil {
 		return err
 	}
@@ -109,7 +110,8 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 		OR (scope_id=?1 AND operation='create_channel' AND json_extract(result_json,'$.id')=?2)
 		OR (scope_id=?1 AND substr(operation,1,instr(operation,':')-1) IN
 			('cancel_attempt','apply_worktree','release_worktree','discard_worktree','reconcile_attempt')
-			AND substr(operation,instr(operation,':')+1) IN (SELECT id FROM attempts WHERE `+purgeScope+`))
+			AND substr(operation,instr(operation,':')+1) IN (SELECT id FROM attempts WHERE `+purgeScope+`
+                UNION ALL SELECT tree_id FROM repository_worktrees WHERE `+purgeScope+`))
 		OR (json_extract(result_json,'$.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.channel_id')=?2))
 		OR (json_extract(result_json,'$.scope.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.scope.channel_id')=?2))
 		OR (json_extract(result_json,'$.message.project_id')=?1 AND (?2='' OR json_extract(result_json,'$.message.channel_id')=?2))

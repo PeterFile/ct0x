@@ -69,6 +69,17 @@ func (r repository) SaveProjectRepository(repo domain.ProjectRepository) error {
 }
 
 func (r repository) RemoveProjectRepository(project, id domain.ID) error {
+	inUse, err := readOne(r, scanBool, `SELECT EXISTS(
+        SELECT 1 FROM task_repositories s JOIN tasks t ON t.id=s.task_id
+        WHERE s.project_id=? AND s.repository_id=? AND (t.status IN ('open','handover_pending')
+            OR EXISTS(SELECT 1 FROM repository_worktrees w WHERE w.task_id=s.task_id
+                AND w.repository_id=s.repository_id AND w.state='active')))`, project, id)
+	if err != nil {
+		return err
+	}
+	if inUse {
+		return domain.Problem{Code: domain.Conflict, Message: "仍有任务使用此仓库，请先结束任务并清理对应工作树"}
+	}
 	return r.change(`UPDATE project_repositories SET removed=1,setup_trust='',revision=revision+1
 	 WHERE project_id=? AND id=? AND id<>project_id AND removed=0`, domain.NotFound, project, id)
 }

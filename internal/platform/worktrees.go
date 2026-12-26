@@ -30,49 +30,24 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		err := json.Unmarshal(prior.Result, &attempt)
 		return attempt, err
 	}
-	var source string
-	var application domain.WorktreeApplication
-	var volume *domain.WorktreeVolumeRecord
-	err = s.read(ctx, func(r domain.Reader) error {
-		var err error
-		attempt, err = r.Attempt(projectID, attemptID)
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		state, err := readWorktreeReview(r, projectID, attemptID)
 		if err != nil {
-			return err
+			return state, err
 		}
-		if err := requireActiveScope(r, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}); err != nil {
-			return err
+		if err := requireActiveScope(r, state.turn.Scope); err != nil {
+			return state, err
 		}
-		if attempt.Worktree == nil || scheduler.Active(attempt.State) {
-			return domain.PreconditionFailed
+		if scheduler.Active(state.attempt.State) {
+			return state, domain.PreconditionFailed
 		}
-		if err := requireNoPendingWorktreeDiscard(r, projectID, attemptID); err != nil {
-			return err
-		}
-		p, err := r.Project(projectID)
-		if err != nil {
-			return err
-		}
-		if attempt.Worktree.State == domain.WorktreeActive {
-			root, err := checkedProjectRoot(r, domain.ProjectRoot{NodeID: p.NodeID, ResolvedRoot: p.RootPath, ResourceKey: p.RootResourceKey})
-			if err != nil {
-				return err
-			}
-			source = root.LocalPath
-		}
-		turn := domain.Turn{ID: attempt.TurnID, Scope: domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}}
-		volume, err = readWorktreeVolume(r, turn, attempt.ID)
-		if err != nil {
-			return err
-		}
-		application, err = r.WorktreeApplication(projectID, attemptID)
-		if errors.Is(err, domain.NotFound) {
-			err = nil
-		}
-		return err
+		return state, requireNoPendingWorktreeDiscard(r, projectID, attemptID)
 	})
 	if err != nil {
 		return attempt, err
 	}
+	attempt = state.attempt
+	source, application, volume := state.root, state.application, state.volume
 	if attempt.Worktree.State == domain.WorktreeActive {
 		release, err := s.guardWorktreeRoots(ctx, source, attempt.Worktree.Path)
 		if err != nil {
@@ -107,7 +82,6 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 				break
 			}
 			if application.State == domain.WorktreeApplicationUnapplied {
-				state := worktreeReviewState{attempt: attempt, root: source}
 				if err := dropWorktreeApplication(ctx, state, application); err != nil {
 					return attempt, worktreeReviewError(err)
 				}
@@ -129,13 +103,29 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	}
 	return mutate(ctx, s, op, domain.LocalUser, projectID, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
 		if attempt.Worktree.State == domain.WorktreeReleased {
-			return attempt, nil
+			return tx.Attempt(projectID, attempt.ID)
 		}
-		attempt.Worktree.State, attempt.UpdatedAt = domain.WorktreeReleased, now()
-		if err := tx.SaveAttempt(attempt); err != nil {
+		attempt, err := markTreeReleased(tx, state)
+		if err != nil {
 			return attempt, err
 		}
 		emit(events, domain.EventTask, domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}, attempt.TaskID)
 		return attempt, nil
 	})
+}
+
+func markTreeReleased(tx domain.Transaction, state worktreeReviewState) (domain.Attempt, error) {
+	a := state.attempt
+	if state.repository != nil {
+		if err := tx.ReleaseRepositoryWorktree(a, state.treeID); err != nil {
+			return domain.Attempt{}, err
+		}
+	}
+	if state.treeID == a.ID {
+		a.Worktree.State, a.UpdatedAt = domain.WorktreeReleased, now()
+		if err := tx.SaveAttempt(a); err != nil {
+			return domain.Attempt{}, err
+		}
+	}
+	return tx.Attempt(a.ProjectID, a.ID)
 }

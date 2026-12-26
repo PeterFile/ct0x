@@ -14,6 +14,8 @@ import (
 )
 
 type worktreeReviewState struct {
+	treeID      domain.ID
+	repository  *domain.ProjectRepository
 	attempt     domain.Attempt
 	turn        domain.Turn
 	root        string
@@ -25,9 +27,24 @@ type worktreeReviewState struct {
 
 func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktreeReviewState, error) {
 	var state worktreeReviewState
-	a, err := r.Attempt(projectID, attemptID)
+	a, err := r.WorktreeOwner(projectID, attemptID)
 	if err != nil {
 		return state, err
+	}
+	state.treeID = attemptID
+	if len(a.RepositoryWorktrees) > 0 {
+		repos, err := r.TaskRepositories(domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID)
+		if err != nil {
+			return state, err
+		}
+		a.Worktree = nil
+		for i, tree := range a.RepositoryWorktrees {
+			if tree.ID == attemptID && i < len(repos) && tree.RepositoryID == repos[i].ID && (i == 0) == (tree.ID == a.ID) {
+				state.repository = &repos[i]
+				a.Worktree = tree.Worktree
+				break
+			}
+		}
 	}
 	if a.Worktree == nil || a.TurnID == "" {
 		return state, domain.PreconditionFailed
@@ -41,8 +58,22 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if err != nil {
 		return state, err
 	}
+	if state.turn.ProjectID != a.ProjectID || state.turn.ChannelID != a.ChannelID || state.turn.TaskID != a.TaskID {
+		return state, domain.Forbidden
+	}
 	state.nodeRoot = p.RootPath
-	if p.RootPath != "" {
+	if repo := state.repository; repo != nil {
+		state.nodeRoot = repo.RootPath
+		state.root = repo.RootPath
+		if a.Worktree.State == domain.WorktreeActive {
+			if err := verifyTaskRepository(r, *repo); err != nil {
+				return state, err
+			}
+			if err := verifyRepositoryTree(r, state); err != nil {
+				return state, err
+			}
+		}
+	} else if p.RootPath != "" {
 		directory, err := resolveExecutionRoot(r, p.NodeID, p.RootPath)
 		if err != nil || directory.Path != p.RootPath || directory.ResourceKey != p.RootResourceKey {
 			return state, domain.PreconditionFailed
@@ -70,7 +101,7 @@ func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.Proje
 	if a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" {
 		return sourceRoot, domain.PreconditionFailed
 	}
-	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
+	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, state.treeID); err != nil {
 		return sourceRoot, err
 	}
 	scope := state.turn.Scope
@@ -94,9 +125,20 @@ func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.Proje
 	if err != nil {
 		return sourceRoot, err
 	}
-	sources, err := taskProjectRoots(r, scope, task, state.turn.MemberID)
-	if err != nil {
-		return sourceRoot, err
+	var sources []domain.ProjectRoot
+	if state.repository != nil {
+		if err := verifyTaskRepository(r, *state.repository); err != nil {
+			return sourceRoot, err
+		}
+		if err := verifyRepositoryTree(r, state); err != nil {
+			return sourceRoot, err
+		}
+		sources = []domain.ProjectRoot{repositorySource(*state.repository, state.turn.MemberID)}
+	} else {
+		sources, err = taskProjectRoots(r, scope, task, state.turn.MemberID)
+		if err != nil {
+			return sourceRoot, err
+		}
 	}
 	for _, g := range sources {
 		if g.ResolvedRoot != state.nodeRoot || g.MemberID != state.turn.MemberID {
@@ -163,7 +205,7 @@ func (s *Service) visitAttemptWorktree(ctx context.Context, state worktreeReview
 	if state.volume != nil {
 		return s.visitVolumeWorktree(ctx, a, state.root, *state.volume, live, visit)
 	}
-	return workspacefs.VisitWorktreeDiff(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), a.ID, *a.Worktree, visit)
+	return workspacefs.VisitWorktreeDiff(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), state.treeID, *a.Worktree, visit)
 }
 
 func nativeWorktreeSeal(r domain.Reader, state worktreeReviewState) (domain.WorktreeSeal, error) {
@@ -373,7 +415,7 @@ func insertWorktreeApplication(tx domain.Transaction, state worktreeReviewState,
 	}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: state.turn.Scope,
 		ActorID: domain.LocalUser, Type: "worktree_application", EntityType: "worktree",
-		EntityID: state.attempt.ID, Payload: raw, CreatedAt: now()})
+		EntityID: state.treeID, Payload: raw, CreatedAt: now()})
 }
 
 func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain.ID, in domain.WorktreeApplyInput, m domain.Mutation) (domain.WorktreeApplyResult, error) {
@@ -499,14 +541,13 @@ func dropWorktreeApplication(ctx context.Context, state worktreeReviewState, app
 		return err
 	}
 	if application.Merge != nil {
-		return workspacefs.DropPreparedThreeWayWorktreeCommit(ctx, state.root, state.attempt.ID, application)
+		return workspacefs.DropPreparedThreeWayWorktreeCommit(ctx, state.root, state.treeID, application)
 	}
-	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.attempt.ID, application.Commit)
+	return workspacefs.DropPreparedWorktreeCommit(ctx, state.root, state.treeID, application.Commit)
 }
 
 func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktreeReviewState, in domain.WorktreeApplyInput) (domain.WorktreeApplication, error) {
 	var out domain.WorktreeApplication
-	a := state.attempt
 	resourceKey, err := s.checkWorktreeApplication(ctx, state)
 	if err != nil {
 		return out, err
@@ -521,7 +562,7 @@ func (s *Service) confirmWorktreeApplication(ctx context.Context, state worktree
 	if err != nil {
 		return out, worktreeReviewError(err)
 	}
-	if !preview.Changed || in.Revision != worktreeSealFromPreview(a.ID, preview, state.volume).Revision {
+	if !preview.Changed || in.Revision != worktreeSealFromPreview(state.treeID, preview, state.volume).Revision {
 		return out, worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
 	branch, mode := preview.Branch, domain.WorktreeApplyCurrent
@@ -557,9 +598,9 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	var commit string
 	var err error
 	if application.Merge != nil {
-		commit, err = workspacefs.FindPreparedThreeWayWorktreeCommit(ctx, state.root, a.ID, application)
+		commit, err = workspacefs.FindPreparedThreeWayWorktreeCommit(ctx, state.root, state.treeID, application)
 	} else {
-		commit, err = workspacefs.FindPreparedWorktreeCommit(ctx, state.root, a.ID, application.BaseCommit, application.Tree)
+		commit, err = workspacefs.FindPreparedWorktreeCommit(ctx, state.root, state.treeID, application.BaseCommit, application.Tree)
 	}
 	if err != nil {
 		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
@@ -588,7 +629,7 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 			state.volume.Generation, state.volume.Snapshot, application)
 	} else {
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
-		commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, a.ID, *a.Worktree, application)
+		commit, err = workspacefs.PrepareWorktreeCommit(ctx, state.root, dir, state.treeID, *a.Worktree, application)
 	}
 	if errors.Is(err, workspacefs.ErrWorktreeReviewChanged) || errors.Is(err, workspacefs.ErrWorktreeDirty) ||
 		errors.Is(err, workspacefs.ErrWorktreeFilters) || errors.Is(err, domain.Conflict) {
@@ -665,4 +706,40 @@ func (s *Service) applyWorktreeCommit(ctx context.Context, state worktreeReviewS
 		return workspacefs.ApplyThreeWayWorktreeCommit(ctx, state.root, *application)
 	}
 	return workspacefs.ApplyWorktreeCommit(ctx, state.root, application.Branch, application.BaseCommit, application.Commit)
+}
+
+func verifyRepositoryTree(r domain.Reader, state worktreeReviewState) error {
+	a, t := state.attempt, state.turn
+	source := repositorySource(*state.repository, t.MemberID)
+	roots, err := r.TurnExecutionRoots(t.ID)
+	if err != nil {
+		return err
+	}
+	var key string
+	var bound bool
+	for _, root := range roots {
+		if root.Scope != t.Scope || root.AttemptID != a.ID || root.MemberID != t.MemberID || root.NodeID != source.NodeID || root.SourceRootID != source.ID || root.DelegationID != "" {
+			continue
+		}
+		if root.ResolvedRoot == source.ResolvedRoot && root.ResourceKey == source.ResourceKey {
+			bound = true
+		}
+		if root.ResolvedRoot == a.Worktree.Path {
+			key = root.ResourceKey
+		}
+	}
+	if !bound {
+		return domain.Forbidden
+	}
+	if key == "" && a.State == domain.RunNotStarted || a.Worktree.State == domain.WorktreeReleased {
+		return nil
+	}
+	path, actual, _, err := workspacefs.ResolveRoot(a.Worktree.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || key == "" || path != a.Worktree.Path || actual != key {
+		return domain.PreconditionFailed
+	}
+	return nil
 }

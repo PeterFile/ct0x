@@ -251,6 +251,9 @@ func taskProjectRoots(r domain.Reader, scope domain.Scope, t domain.TaskDetails,
 	if t.Mandate == nil || t.Mandate.AssigneeMemberID != member {
 		return nil, nil
 	}
+	if len(t.RepositoryIDs) != 0 {
+		return selectedTaskSources(r, t.Task, member)
+	}
 	return projectRoots(r, scope, member)
 }
 

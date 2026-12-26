@@ -15,11 +15,15 @@ const worktreeDiscardPath = attemptPath + "/worktree/discard"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
 
+func localUserRequest(r *http.Request) bool {
+	return len(r.Header.Values("Authorization")) == 0 && (r.Header.Get("Sec-Fetch-Site") != "cross-site" || r.Header.Get("Origin") != "")
+}
+
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
 	route.Handler = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if len(r.Header.Values("Authorization")) > 0 || r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Origin") == "" {
+		if !localUserRequest(r) {
 			writeProblem(w, domain.Forbidden)
 			return
 		}
@@ -463,6 +467,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.RecoverCompaction(q.ctx, q.scope, q.id("session"), mutation)
 		}),
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
+			if body.RepositoryIDs != nil && !localUserRequest(q.r) {
+				return domain.Task{}, domain.Forbidden
+			}
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
 		}),
 		change(http.MethodPut, taskPath+"/dependencies", "", http.StatusOK, func(q request, body domain.TaskDependencyInput, mutation domain.Mutation) (domain.Task, error) {
@@ -472,6 +479,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.RestoreTask(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
+			if body.RepositoryIDs != nil && !localUserRequest(q.r) {
+				return domain.Task{}, domain.Forbidden
+			}
 			return s.CreateSubarea(q.ctx, q.scope, body, mutation)
 		}),
 		change(http.MethodPost, messagesPath+"/{message}/sync", "", http.StatusOK, func(q request, body domain.SyncMessageInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {

@@ -117,9 +117,9 @@ func (s *Service) inspectDiscardWorktree(ctx context.Context, state discardWorkt
 	var inventory workspacefs.WorktreeDiscardInventory
 	var err error
 	if state.volume == nil {
-		inventory, err = workspacefs.InspectWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), state.attempt.ID, *state.attempt.Worktree)
+		inventory, err = workspacefs.InspectWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), state.treeID, *state.attempt.Worktree)
 	} else if boundDiscardVolume(state) {
-		inventory, err = workspacefs.InspectWorktreeVolumeDiscard(ctx, s.worktreeVolumesDir(), state.attempt.ID, *state.volume)
+		inventory, err = workspacefs.InspectWorktreeVolumeDiscard(ctx, s.worktreeVolumesDir(), state.treeID, *state.volume)
 	} else {
 		err = workspacefs.ErrWorktreeVolumeChanged
 	}
@@ -133,7 +133,7 @@ func (s *Service) inspectDiscardWorktree(ctx context.Context, state discardWorkt
 			FileCount: inventory.Count, Paths: inventory.Paths,
 		},
 	}
-	value.Revision = hash(string(auditPayload([]string{string(state.project.ID), string(state.attempt.ID),
+	value.Revision = hash(string(auditPayload([]string{string(state.project.ID), string(state.treeID),
 		string(state.turn.ChannelID), string(state.turn.ID), value.NodeID, value.TaskTitle, value.Target.Identity, value.Target.SHA256})))
 	return value, nil
 }
@@ -225,14 +225,14 @@ func (s *Service) DiscardWorktree(ctx context.Context, projectID, attemptID doma
 	if err := dropWorktreeApplication(ctx, state.worktreeReviewState, state.application); err != nil {
 		return out, worktreeDiscardError(errors.Join(workspacefs.ErrWorktreeDiscardPending, err))
 	}
-	out = state.attempt
-	out.Worktree.State, out.UpdatedAt = domain.WorktreeReleased, now()
-	request.Result = auditPayload(out)
 	record.Pending = false
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		if err := tx.SaveAttempt(out); err != nil {
-			return err
+		var saveErr error
+		out, saveErr = markTreeReleased(tx, state.worktreeReviewState)
+		if saveErr != nil {
+			return saveErr
 		}
+		request.Result = auditPayload(out)
 		if err := insertWorktreeDiscardRecord(tx, state, record); err != nil {
 			return err
 		}
@@ -251,7 +251,7 @@ func (s *Service) discardWorktreeFiles(ctx context.Context, state discardWorktre
 		return workspacefs.DiscardWorktreeVolume(ctx, s.worktreeVolumesDir(), attempt.ID, *state.volume, record.Target)
 	}
 	if !record.Ready {
-		if err := workspacefs.PrepareWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), attempt.ID, *attempt.Worktree, record.Target); err != nil {
+		if err := workspacefs.PrepareWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), state.treeID, *attempt.Worktree, record.Target); err != nil {
 			return err
 		}
 		record.Ready = true
@@ -261,12 +261,12 @@ func (s *Service) discardWorktreeFiles(ctx context.Context, state discardWorktre
 			return err
 		}
 	}
-	return workspacefs.FinishWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), attempt.ID, *attempt.Worktree, record.Target)
+	return workspacefs.FinishWorktreeDiscard(ctx, state.root, s.discardWorktreesDir(), state.treeID, *attempt.Worktree, record.Target)
 }
 
 func insertWorktreeDiscardRecord(tx domain.Transaction, state discardWorktreeState, record domain.WorktreeDiscardRecord) error {
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: state.turn.Scope, ActorID: domain.LocalUser,
-		Type: "worktree_discard", EntityType: "worktree", EntityID: state.attempt.ID, Payload: auditPayload(record), CreatedAt: now()})
+		Type: "worktree_discard", EntityType: "worktree", EntityID: state.treeID, Payload: auditPayload(record), CreatedAt: now()})
 }
 
 func requireNoPendingWorktreeDiscard(r domain.Reader, projectID, attemptID domain.ID) error {

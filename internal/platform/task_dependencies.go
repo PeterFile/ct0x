@@ -99,6 +99,11 @@ func (s *Service) RestoreTask(ctx context.Context, scope domain.Scope, id domain
 }
 
 func restoreStoppedTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, p domain.Policy) error {
+	if len(t.RepositoryIDs) != 0 {
+		if _, err := selectedTaskSources(tx, t, t.AssigneeMemberID); err != nil {
+			return err
+		}
+	}
 	pending, err := tx.TaskWorkPending(domain.Attempt{ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: t.ID, TaskRevision: t.Revision})
 	if err != nil {
 		return err

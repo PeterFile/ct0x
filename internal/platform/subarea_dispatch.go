@@ -13,7 +13,11 @@ import (
 )
 
 func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in domain.SubareaInput, m domain.Mutation) (domain.Task, error) {
+	repositories, selectionErr := s.selectTaskRepositories(ctx, scope, in.RepositoryIDs)
 	return mutateScope(ctx, s, "create_subarea", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+		if selectionErr != nil {
+			return domain.Task{}, selectionErr
+		}
 		setup, err := s.channelSetup(tx, scope)
 		if err != nil {
 			return domain.Task{}, err
@@ -31,7 +35,7 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 		if len(workers) != 1 {
 			return domain.Task{}, ownerUnavailable
 		}
-		task, err := createTask(tx, events, scope, in.TaskInput)
+		task, err := createTask(tx, events, scope, in.TaskInput, repositories)
 		if err != nil {
 			return task, err
 		}
