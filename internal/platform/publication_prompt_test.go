@@ -455,3 +455,61 @@ func TestPublicationPromptUnboundProject(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPublicationPromptReplyRevokesOriginalRequest(t *testing.T) {
+	for _, mode := range []string{"assigned", "choosing"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPublicationFixture(t)
+			f.remote(t, f.preview(t, domain.PublicationPush))
+			f.restart(t, f.db)
+			owners := []domain.ID{f.task.AssigneeMemberID}
+			if mode == "choosing" {
+				owners = append(owners, f.member(t, "候选人", domain.Permanent).ID)
+			}
+			source := f.message(t, domain.MessageInput{Content: "修复登录后推送", RecipientMemberIDs: owners}, key("request"))
+			f.message(t, domain.MessageInput{ReplyToMessageID: source.Message.ID, Content: "我改变主意了，先别推送。"}, key("withdraw"))
+			if mode == "choosing" {
+				if source.Decision == nil || source.Decision.Question.Action != domain.ChooseOwner {
+					t.Fatal("missing owner choice")
+				}
+				choice := 0
+				if _, err := f.s.AnswerDecision(f.ctx, source.Decision.ID, domain.AnswerInput{Version: source.Decision.Version, OptionIndex: &choice}, key("choose")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			all, err := f.s.Tasks(f.ctx, f.scope, domain.PageQuery{})
+			if err != nil || len(all.Items) != 2 {
+				t.Fatalf("expected exactly one new task: %v", err)
+			}
+			var task domain.ID
+			for _, item := range all.Items {
+				if item.ID != f.task.ID {
+					task = item.ID
+				}
+			}
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				q, err := r.PublicationRequest(f.scope, source.Message.ID)
+				if err != nil || q.State != domain.PublicationSettled || !strings.Contains(q.Result, "已撤销") {
+					t.Fatalf("reply did not revoke the original request: %v", err)
+				}
+				if _, err := r.ActivePublicationRequest(f.scope, task); !errors.Is(err, domain.NotFound) {
+					t.Fatalf("owner choice restored a revoked grant: %v", err)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool {
+				current, err := f.s.Task(f.ctx, f.scope, task)
+				return err == nil && current.CompletedAttemptID != ""
+			})
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.expectWrites(t, "")
+		})
+	}
+}

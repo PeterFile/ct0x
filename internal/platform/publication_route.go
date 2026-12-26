@@ -37,6 +37,19 @@ func (p publicationPrompt) route(tx domain.Transaction, events *[]domain.Event, 
 		return finish(domain.MessageRouteResolved, reason)
 	}
 	if p.Revoke || p.Reason != "" {
+		revokedReply := false
+		if taskID == "" && source.ReplyToMessageID != "" {
+			request, err := tx.PublicationRequest(source.Scope, source.ReplyToMessageID)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return true, err
+			}
+			if err == nil && request.State != domain.PublicationSettled {
+				if err := settlePublicationRequest(tx, events, request, publicationRevoked); err != nil {
+					return true, err
+				}
+				revokedReply = true
+			}
+		}
 		if taskID != "" {
 			if err := revokePublication(tx, events, source.Scope, taskID); err != nil {
 				return true, err
@@ -45,7 +58,7 @@ func (p publicationPrompt) route(tx domain.Transaction, events *[]domain.Event, 
 		if p.Reason != "" && !p.Work {
 			return decline(p.Reason)
 		}
-		if p.Revoke && !p.Work && !asksForChange(source.Content) && in.SteerTurnID == "" && in.QueueTurnID == "" && taskID != "" {
+		if p.Revoke && !p.Work && !asksForChange(source.Content) && in.SteerTurnID == "" && in.QueueTurnID == "" && (taskID != "" || revokedReply) {
 			return finish(domain.MessageRouteResolved, "工作台不会根据这条消息自动发布。")
 		}
 		if p.Action == "" {

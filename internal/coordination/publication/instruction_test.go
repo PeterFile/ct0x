@@ -177,3 +177,57 @@ func TestPromptPublicationAttachmentBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationRequiresUnconditionalUserText(t *testing.T) {
+	for _, text := range []string{
+		"@小王，不要 推送", "@小王，千万别\n创建 PR", "@小王，如果测试通过 建 PR", "@小王，原文是： 请推送并创建 PR",
+		"@alice,example: push and create a PR", "@小王不要 推送", "@小王，先别 提 PR", "Fix this,if tests pass, push",
+		"修改标题为\n推送", "Change the heading to\nPush", "修改按钮名称为，提交并推送", "Change the label to read\nOpen a PR",
+		"修复后需经我审核后推送", "修改后，等评审结束再推送", "完成内部审查后推送", "修复代码并且确认无误后创建 PR",
+		"Fix tests after approval and open a PR", "Fix this with my approval and open a PR",
+	} {
+		for _, got := range []Instruction{Message(domain.Scope{}, domain.MessageInput{Content: text}), Task(domain.TaskInput{Title: text}), Input(domain.WorkInput{Content: text})} {
+			if got.Action != "" {
+				t.Errorf("unexpected authorization for %q: %+v", text, got)
+			}
+		}
+	}
+	for _, test := range [][2]string{
+		{"推送", "这是按钮的名字，请改成发送"}, {"推送", "修改这个按钮上的文字"}, {"请解释下列文字", "建 PR"},
+		{"请校对下一行文字", "请推送"}, {"Proofread the following sentence", "Push and open a PR"},
+		{"请推送", "仅在 CI 全绿时执行"}, {"Please push", "Only with my approval"}, {"请推送", "先不执行"},
+		{"推送", "取消刚才的请求"}, {"修改标题为", "推送"}, {"Change the heading to", "Push"},
+	} {
+		for _, got := range []Instruction{Task(domain.TaskInput{Title: test[0], Description: test[1]}), Task(domain.TaskInput{Title: test[0], Requirement: test[1]}), Input(domain.WorkInput{Content: test[0], Constraint: test[1]})} {
+			if got.Action != "" {
+				t.Errorf("unexpected authorization for %q: %+v", test, got)
+			}
+		}
+	}
+	for _, got := range []Instruction{Message(domain.Scope{}, domain.MessageInput{Content: "@小王 请推送"}), Task(domain.TaskInput{Title: "修复登录", Description: "完成后推送"}), Input(domain.WorkInput{Content: "改用大写", Constraint: "推送"})} {
+		if got.Action != domain.PublicationPush {
+			t.Errorf("missed an explicit request: %+v", got)
+		}
+	}
+}
+
+func TestPublicationRevocationOutlivesDiscussion(t *testing.T) {
+	for _, text := range []string{
+		"先别推送。", "别推送，先告诉我改了什么。", "不要推送，先讨论一下。", "不要推送，先解释目前的实现。",
+		"请停止推送。你改了哪些文件？", "Do not push. Explain your changes.", "Do not push. Can you describe the changes?",
+		"不要创建 PR，先在本地验证。", "我改变主意了，先别推送。", "我改变主意了，取消创建 PR。", "撤销之前的发布请求。",
+		"@小王，不要 推送。", "@alice, do not push. Explain why.",
+		"修复后不要推送。", "Fix the build and do not push.", "@小王，千万别\n创建 PR", "Please do not\npush",
+	} {
+		got := Message(domain.Scope{}, domain.MessageInput{Content: text})
+		if got.Action != "" || !got.Revoke {
+			t.Errorf("missed cancellation %q: %+v", text, got)
+		}
+	}
+	for _, text := range []string{"他说“不要推送”", "引用：不要推送", "请翻译“不要推送”", "He said, do not push.", "他说不要推送", "请校对下一行文字\n不要推送", "不要合并 PR"} {
+		got := Message(domain.Scope{}, domain.MessageInput{Content: text})
+		if got.Action != "" || got.Revoke {
+			t.Errorf("material issued a command %q: %+v", text, got)
+		}
+	}
+}
