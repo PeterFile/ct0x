@@ -98,6 +98,12 @@ func TestWorktreeSyncProofSurvivesOnlyMatchingPredecessors(t *testing.T) {
 			t.Fatalf("invalid proof accepted: %+v, %v", stale.earlier, err)
 		}
 	}
+	original := reader.seals["original"]
+	original.Tree = "different"
+	reader.seals["original"] = original
+	if err := verifySyncHistory(reader, last, reader.seals["two"]); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("changed origin accepted: %v", err)
+	}
 }
 
 type syncReservation struct {

@@ -97,12 +97,16 @@ func checkSyncPublication(r domain.Reader, scope domain.Scope, task domain.ID, m
 	return nil
 }
 
+func validSyncSeal(id domain.ID, seal domain.WorktreeSeal) bool {
+	return worktreeRevision(id, workspacefs.WorktreePreview{Branch: seal.Branch, BaseCommit: seal.BaseCommit, Tree: seal.Tree}) == seal.Revision
+}
+
 func verifySyncHistory(r domain.Reader, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal) error {
 	seen := make(map[domain.ID]bool)
 	for {
 		if seen[record.TreeID] || record.Status == domain.WorktreeSyncPending || record.RootKey == "" ||
-			seal.Revision == "" || record.Revision != seal.Revision || record.TargetCommit != seal.BaseCommit ||
-			record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree {
+			!validSyncSeal(record.TreeID, seal) || record.Revision != seal.Revision || record.TargetCommit != seal.BaseCommit ||
+			record.Worktree.BaseCommit != seal.BaseCommit || record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree {
 			return syncWorktreeUnavailable
 		}
 		seen[record.TreeID] = true
@@ -111,7 +115,7 @@ func verifySyncHistory(r domain.Reader, record domain.WorktreeSyncRecord, seal d
 			return err
 		}
 		merged := workspacefs.WorktreeThreeWay{Repository: record.Merge.Repository, Target: seal.BaseCommit, Tree: seal.Tree}
-		if prior.Revision == "" || prior.Revision != record.PreviousRevision || prior.Branch != seal.Branch || prior.BaseCommit == seal.BaseCommit ||
+		if !validSyncSeal(record.PreviousTreeID, prior) || prior.Revision != record.PreviousRevision || prior.Branch != seal.Branch || prior.BaseCommit == seal.BaseCommit ||
 			worktreeMergeVersion(prior, record.SourceKey, merged) != record.Merge.Version {
 			return syncWorktreeUnavailable
 		}
@@ -163,7 +167,7 @@ func reserveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record *
 }
 
 func saveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal, idem domain.IdempotencyRecord) error {
-	if seal.Revision == "" || record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree || idem.RecordID != record.TreeID {
+	if !validSyncSeal(record.TreeID, seal) || record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree || idem.RecordID != record.TreeID {
 		return syncWorktreeUnavailable
 	}
 	if err := tx.ActivateWorktreeSync(record, seal.Revision); err != nil {
