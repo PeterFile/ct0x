@@ -6,7 +6,7 @@ import type { LiveRunActivity } from "./liveActivity";
 import type { EventType, Scope, WorkspaceEvent } from "./types";
 
 const eventTypes: readonly EventType[] = [
-  "project", "channel", "message", "delivery", "member", "policy",
+  "project", "channel", "direct_chat", "message", "delivery", "member", "policy",
   "session", "turn", "task", "decision", "inbox", "skill",
   "experience", "agent_profile", "bot", "provider", "terminal", "reset",
 ];
@@ -15,7 +15,8 @@ const batchLimit = 128;
 const emptyActivity: ReadonlyMap<string, LiveRunActivity> = new Map();
 
 export type Changes = { revision: number; reset: number; events: ReadonlyMap<string, { event: WorkspaceEvent; revision: number }> };
-export const eventKey = (type: EventType, scope?: Partial<Scope>) => JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
+export const eventKey = (type: EventType, scope?: Partial<Scope> & { entity_id?: string }) =>
+  type === "direct_chat" ? JSON.stringify([type, scope?.entity_id ?? ""]) : JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
 
 const messageListeners = new Set<(path: string, id: string) => void>();
 
@@ -96,7 +97,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
         durable.events.clear();
       } else {
         durable.events.set(eventKey(event.type, event), event);
-        if (event.project_id || event.channel_id) durable.events.set(eventKey(event.type), event);
+        if (event.project_id || event.channel_id || event.type === "direct_chat") durable.events.set(eventKey(event.type), event);
         if (event.project_id && event.channel_id) durable.events.set(eventKey(event.type, { project_id: event.project_id }), event);
       }
       durable.timer ??= setTimeout(flush, 40);

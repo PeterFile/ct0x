@@ -108,6 +108,9 @@ func TestWorktreeSyncReopenAndApply(t *testing.T) {
 		t.Fatalf("stale preview created a new worktree: %d %s", got.Code, got.Body)
 	}
 	input = syncPreview(t, f, id, true)
+	if got := libraryRequest(t, api, "POST", url, "member", "member", input); got.Code != http.StatusForbidden || len(syncOwner(t, f, id).WorktreeSyncs) != 0 {
+		t.Fatalf("member token authorized sync: %d", got.Code)
+	}
 	request := func() domain.WorktreeSyncResult {
 		t.Helper()
 		return libraryResponse[domain.WorktreeSyncResult](t, libraryRequest(t, api, "POST", url, "sync-one", "", input), http.StatusOK)

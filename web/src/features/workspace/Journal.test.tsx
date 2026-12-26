@@ -478,3 +478,35 @@ it.each(["current", "three_way"])("%s 合回绑定原目标，异分支回执保
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe(write.key);
   }
 });
+
+it("核对永久删除项目时说明关联私聊的只读范围，保留原名称确认", () => {
+  const write = { method: "DELETE", path: "/api/v1/projects/p", key: "remove", body: { confirm_name: "年度复盘" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  render(<Journal onRetry={vi.fn()} />);
+  const item = screen.getByRole("article");
+  expect(item).toHaveTextContent("年度复盘");
+  expect(item).toHaveTextContent("关联的私聊将保留为只读历史");
+  expect(item).toHaveTextContent("不再使用项目记忆和文件");
+  expect(item).toHaveTextContent("不能预览或下载");
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+});
+
+it("核对新建私聊的原项目，读取失败和归档时保留，确认不存在后可清除", () => {
+  const write = { method: "POST", path: "/api/v1/direct-chats", key: "create", body: { bot_id: "b", project_id: "p", title: "周报" } };
+  const project = { id: "p", name: "同名项目", node_id: "n", workspace_id: "w", created_at: "2026-01-01T00:00:00Z" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const retry = vi.fn();
+  const { rerender } = render(<Journal onRetry={retry} />);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  rerender(<Journal onRetry={retry} projects={[{ ...project, archived_at: project.created_at }]} />);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  rerender(<Journal onRetry={retry} projects={[project]} />);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  rerender(<Journal onRetry={retry} projects={[{ ...project, id: "replacement" }]} />);
+  expect(screen.getByText("原项目已不存在，不能重试新建私聊。")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "清除失效记录" }));
+  expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  expect(retry).not.toHaveBeenCalled();
+});

@@ -485,11 +485,11 @@ it("本代的金额冲突和部分覆盖在展开前可见，展开后各自核�
   expect(usage.getAllByText("68")).toHaveLength(1);
 });
 
-it("单记录直接复用本代回执，拒绝将其他会话的明细当作可定位目标", async () => {
+it.each([{ session_id: "another" }, { direct_chat_id: "private", bot_id: "bot" }])("频道会话拒绝定位其他会话或私聊的明细 %o", async mismatch => {
   const request = vi.fn(async (url: string) => {
     if (url === path) return { items: [base] };
     if (url === firstUsage) return { ...report, totals: { ...report.totals, aggregates: 0 },
-      items: [{ ...row, session_id: "another" }], next_cursor: "" };
+      items: [{ ...row, ...mismatch }], next_cursor: "" };
     return { session_id: base.id, items: [] };
   });
   render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} onMessageJump={vi.fn()} />);

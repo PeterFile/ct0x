@@ -155,6 +155,9 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
 
   fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除项目" }));
   const deleteDialog = screen.getByRole("dialog", { name: "永久删除项目" });
+  expect(deleteDialog).toHaveTextContent("关联的私聊将保留为只读历史");
+  expect(deleteDialog).toHaveTextContent("不再使用项目记忆和文件");
+  expect(deleteDialog).toHaveTextContent("不能预览或下载");
   const confirmInput = within(deleteDialog).getByRole("textbox", { name: "输入名称 核心平台 确认" });
   expect(confirmInput.tagName).toBe("INPUT");
   expect(confirmInput).toHaveAttribute("type", "text");
@@ -258,6 +261,7 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
   fireEvent.click(screen.getByRole("menuitem", { name: "删除频道" }));
   const deleteDialog = screen.getByRole("dialog", { name: "永久删除频道" });
+  expect(deleteDialog).not.toHaveTextContent("关联的私聊");
   expect(deleteDialog).toBeVisible();
   expect(within(deleteDialog).getByRole("textbox", { name: "输入名称 架构评审 确认" })).toHaveFocus();
   fireEvent.click(within(deleteDialog).getByRole("button", { name: "关闭弹窗" }));

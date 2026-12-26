@@ -150,3 +150,27 @@ func TestTurnCostUnavailable(t *testing.T) {
 		})
 	}
 }
+
+func TestDirectChatTurnCostGroups(t *testing.T) {
+	r := twoCallReceipt()
+	r.UsageSource = domain.UsageSource{RunID: "run", DirectChatID: "chat", BotID: "bot", AccountID: "host:test", SessionID: "session"}
+	report := recordTurn(t, r, domain.UsageQuery{})
+	if report.Totals.Calls != 2 || report.Totals.EstimatedUSD != .004 || len(report.Items) != 2 || report.Items[0].DirectChatID != "chat" || report.Items[0].BotID != "bot" {
+		t.Fatalf("私聊费用或来源丢失 %+v", report)
+	}
+	for _, group := range []string{"project", "channel", "member", "task"} {
+		if len(report.Rankings[group]) != 0 {
+			t.Fatalf("私聊计入了无关的 %s", group)
+		}
+	}
+	for _, group := range []string{"session", "account", "model"} {
+		if len(report.Rankings[group]) != 1 || report.Rankings[group][0].UsageTotals != report.Totals {
+			t.Fatalf("私聊未完整计入 %s", group)
+		}
+	}
+	r.ProjectID = "project"
+	bound := recordTurn(t, r, domain.UsageQuery{})
+	if groups := bound.Rankings["project"]; len(groups) != 1 || groups[0].ID != "project" || groups[0].UsageTotals != report.Totals {
+		t.Fatal("绑定项目未获得本次私聊用量")
+	}
+}

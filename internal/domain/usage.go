@@ -37,6 +37,8 @@ type UsageQuery struct {
 }
 
 type UsageSource struct {
+	DirectChatID ID `json:"direct_chat_id,omitempty"`
+	BotID        ID `json:"bot_id,omitempty"`
 	Scope
 	ProjectName    string `json:"project_name"`
 	ChannelName    string `json:"channel_name"`

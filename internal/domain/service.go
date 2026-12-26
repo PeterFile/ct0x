@@ -80,6 +80,7 @@ const (
 	EventSkill      EventType = "skill"
 	EventExperience EventType = "experience"
 	EventBot        EventType = "bot"
+	EventDirectChat EventType = "direct_chat"
 	EventProfile    EventType = "agent_profile"
 	EventProvider   EventType = "provider"
 	EventReset      EventType = "reset"
@@ -130,6 +131,7 @@ type ModelAccountProvider interface {
 }
 
 type Service interface {
+	DirectChatService
 	Routing(context.Context) (RoutingReport, error)
 	SaveRouting(context.Context, RoutingPolicy, Mutation) (RoutingReport, error)
 	Events() EventBus
