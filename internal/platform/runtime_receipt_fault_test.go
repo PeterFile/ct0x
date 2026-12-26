@@ -149,7 +149,7 @@ func TestChatRunRestartsAfterReceiptCommitFailure(t *testing.T) {
 				default:
 				}
 				at := time.Now().UTC()
-				receipt := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, NativeSessionID: "receipt-fault-native", AcceptedAt: &at}
+				receipt := domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, WriteEvidence: domain.WriteNoneConfirmed, NativeSessionID: "receipt-fault-native", AcceptedAt: &at}
 				if err := emit(domain.ProviderEvent{AcceptedAt: &at, NativeSessionID: receipt.NativeSessionID}); err != nil {
 					return receipt, err
 				}

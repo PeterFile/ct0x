@@ -68,6 +68,14 @@ func (s *Service) SyncMessage(ctx context.Context, scope domain.Scope, id domain
 	})
 }
 
+func validateTaskInputSize(content string) error {
+	const maxBytes = 8192
+	if len(content) > maxBytes {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 content 有 %d 个 UTF-8 字节，负责人追加输入最多允许 %d 字节，请拆分后发送", len(content), maxBytes)}
+	}
+	return nil
+}
+
 func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domain.Message, target domain.ID, action string, nextOwner domain.ID) (domain.TaskWorkInput, error) {
 	var out domain.TaskWorkInput
 	record := domain.IdempotencyRecord{Operation: "forward_task_input", ActorID: domain.LocalUser, ScopeID: target, Key: string(source.ID), PayloadSHA256: hash(source.Content), CreatedAt: now()}
@@ -83,8 +91,8 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	if len(source.Content) > 8192 {
-		return out, domain.Problem{Code: domain.Invalid, Message: "追加内容超过 8192 字节，请拆分后发送"}
+	if err := validateTaskInputSize(source.Content); err != nil {
+		return out, err
 	}
 	if task.Status == domain.TaskCompleted && (action == "continue" || action == "append") {
 		if err := reopenTask(tx, source.Scope, task, nextOwner); err != nil {

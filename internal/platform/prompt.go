@@ -77,7 +77,9 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	const guidePrompt = ` If you need a member tool, choose from the current available_tools and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
-		if job.project.RootPath == "" {
+		if queuedDelegateTurn(job.wakeup.Reason) != "" {
+			req.SystemPrompt = "Reply only to the queued follow-up to your delegated work. Do not rerun the task, submit another report or change files. Keep private task context and reports private. Use the language of the new message."
+		} else if job.project.RootPath == "" {
 			req.SystemPrompt += " Work in the shared managed workspace. Preserve files created by other members."
 		} else {
 			req.SystemPrompt += " Your directory is separate from the owner's project. Put files for the owner in task_artifacts.write_dir."
@@ -85,7 +87,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 			req.SystemPrompt += guidePrompt
 		}
-		req.SessionID = job.turn.ID
+		req.SessionID = driverSessionID(job.turn, job.wakeup)
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
 		err = s.prepareCollaborationRun(ctx, job.wakeup, &plan)
@@ -606,7 +608,8 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
-		if task.Status != domain.TaskOpen || d.Status == "reported" {
+		followup := queuedDelegateTurn(w.Reason) != ""
+		if task.Status != domain.TaskOpen || d.Status == "reported" && !followup {
 			return domain.PreconditionFailed
 		}
 		project, err := r.Project(w.ProjectID)
@@ -625,11 +628,31 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				return err
 			}
 		}
+		workspaceDir := req.CWD
+		if followup {
+			if project.RootPath == "" {
+				req.CWD = filepath.Join(s.cfg.DataDir, "execution", string(req.SessionID))
+				if err := os.MkdirAll(req.CWD, 0700); err != nil {
+					return err
+				}
+			} else {
+				workspaceDir = filepath.Join(s.cfg.DataDir, "execution", string(queuedDelegateTurn(w.Reason)))
+				info, err := os.Lstat(workspaceDir)
+				if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+					return domain.Problem{Code: domain.PreconditionFailed, Message: "原委派目录不可用，已停止续答"}
+				}
+			}
+			plan.referenceRoots = append(plan.referenceRoots, workspaceDir)
+		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
 		if err != nil {
 			return err
 		}
-		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, taskArtifactSlot(d.AssignmentID, d.ID))
+		writeSlot := taskArtifactSlot(d.AssignmentID, d.ID)
+		if followup {
+			writeSlot = ""
+		}
+		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, writeSlot)
 		if err != nil {
 			return err
 		}
@@ -648,6 +671,8 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			DelegationID        domain.ID                 `json:"delegation_id,omitempty"`
 			WorkspaceDir        string                    `json:"workspace_dir,omitempty"`
 			Question            string                    `json:"question,omitempty"`
+			Followup            *domain.Message           `json:"followup,omitempty"`
+			PreviousReport      string                    `json:"previous_report,omitempty"`
 			ChildReports        []childReportContext      `json:"child_reports,omitempty"`
 			Title               string                    `json:"title,omitempty"`
 			Requirement         string                    `json:"requirement,omitempty"`
@@ -655,8 +680,20 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			Constraints         []domain.ContextFact      `json:"constraints,omitempty"`
 			TaskArtifacts       *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
 			AvailableTools      []domain.ToolName         `json:"available_tools,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: req.CWD, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID, TaskArtifacts: artifacts}
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: workspaceDir, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID, TaskArtifacts: artifacts}
 		delegate := access{member: member, task: task, wakeup: w}
+		if followup {
+			delivery, err := r.Delivery(w.Scope, w.DeliveryID)
+			if err != nil {
+				return err
+			}
+			source, err := r.Message(w.Scope, delivery.MessageID)
+			if err != nil {
+				return err
+			}
+			snapshot.Followup = &source
+			delegate.trigger = source
+		}
 		snapshot.AvailableTools = delegate.availableTools(false, false)
 		if w.Reason == delegationPrefix+string(d.ID) {
 			for _, id := range d.PrerequisiteReportIDs {
@@ -681,6 +718,19 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator. Write supporting files in task_artifacts.write_dir. Cite paths relative to task_artifacts.read_dir, where you can also read peer files."
+		if followup {
+			reports, err := r.WorkReports(w.Scope, w.TaskID, domain.PageQuery{Limit: 100})
+			if err != nil {
+				return err
+			}
+			for _, rep := range reports.Items {
+				if rep.DelegationID == d.ID && rep.MemberID == w.MemberID && rep.AssignmentID == w.AssignmentID && rep.Kind == "delivered" {
+					snapshot.PreviousReport = rep.Report
+					break
+				}
+			}
+			instruction = "Answer followup using the original question and any previous_report. Read workspace_dir and task_artifacts.read_dir only as needed. Do not repeat work."
+		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {

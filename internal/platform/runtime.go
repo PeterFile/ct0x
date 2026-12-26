@@ -136,7 +136,8 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
-	s.wg.Go(func() { s.reconcileInterruptedChats(ctx) })
+	s.wg.Go(func() { s.initializeBotDocuments(ctx) })
+	s.wg.Go(func() { s.reconcileInterruptedRuns(ctx) })
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
 		slog.Warn("技能目录读取失败", "error", err)
@@ -275,7 +276,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err != nil {
 			return err
 		}
-		if err := s.checkRunCapacity(tx, len(active)); err != nil {
+		if err := s.checkRunCapacity(tx, occupiedSlots(active)); err != nil {
 			return err
 		}
 		w, err := tx.Wakeup(id)
@@ -632,7 +633,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		subarea := w.TaskID
-		if subarea == "" {
+		if subarea == "" || queuedDelegateTurn(w.Reason) != "" {
 			subarea = trigger.SubareaID
 		}
 		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, route: route, attempt: attempt, session: session, project: project, sources: sources,
@@ -773,7 +774,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{
 		SubareaID: job.subareaID, AttemptID: job.attempt.ID, State: domain.RunStarting,
-		Delegated: strings.HasPrefix(job.wakeup.Reason, delegationPrefix),
+		Delegated: usesTaskLocalContext(job.wakeup.Reason),
 	})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
@@ -928,9 +929,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
+	if !consistentWriteEvidence(receipt) {
+		receipt.WriteEvidence = ""
+	}
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
-		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账"}
+		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账", WriteEvidence: receipt.WriteEvidence}
 		freezeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
 		if freezeErr := s.finishRun(freezeCtx, job, frozen, plan); freezeErr != nil {
@@ -1300,7 +1304,14 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 }
 
 func checkRunAuthorization(r domain.Reader, job run) error {
-	if !usesTaskLocalContext(job.wakeup.Reason) {
+	if queuedDelegateTurn(job.wakeup.Reason) != "" {
+		if err := runtimeMemberCurrent(r, job); err != nil {
+			return err
+		}
+		if _, err := taskTargetWake(r, job.turn); err != nil {
+			return err
+		}
+	} else if !usesTaskLocalContext(job.wakeup.Reason) {
 		if err := runtimeMemberCurrent(r, job); err != nil {
 			return err
 		}
@@ -1531,7 +1542,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.Interruption != "" || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.WriteEvidence != "" || receipt.Interruption != "" || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {
@@ -1555,7 +1566,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.CancelRequestedAt == nil && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+			followup := queuedDelegateTurn(job.wakeup.Reason) != ""
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.CancelRequestedAt == nil && t.ReplyMessageID == "" && (!usesTaskLocalContext(job.wakeup.Reason) || followup) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)
@@ -1567,7 +1579,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Status != domain.TaskHandoverPending
 				}
 				var replyTo domain.ID
-				if job.wakeup.Reason == independentReply || plan.discussion != publicChat {
+				if followup {
+					if err := checkRunAuthorization(tx, job); err != nil {
+						if !staleMessageRoute(err) {
+							return err
+						}
+						current = false
+					}
+				}
+				if job.wakeup.Reason == independentReply || plan.discussion != publicChat || followup {
 					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
 					if err != nil {
 						return err
@@ -1610,6 +1630,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						return err
 					}
 					t.ReplyMessageID = message.ID
+					if followup {
+						if err := linkTaskMessage(tx, t.Scope, t.TaskID, message.ID, t.MemberID, "delegate_answer"); err != nil {
+							return err
+						}
+					}
 					if discussing {
 						sent := domain.MessageResult{Message: message}
 						err := s.routeDiscussionTurn(tx, events, t, &sent, nil)

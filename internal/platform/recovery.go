@@ -430,36 +430,43 @@ func (s *Service) ReconcileAttempt(ctx context.Context, project, id domain.ID, i
 		if a.CancelRequestedAt != nil {
 			t.State = domain.RunAbortedAfterCrash
 		}
-		if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
-			return out, err
-		}
-		if err := updateAttempt(tx, t); err != nil {
-			return out, err
-		}
-		if err := settleRunBatch(tx, events, t, domain.WakeupSettled); err != nil {
-			return out, err
-		}
-		wake, err := tx.Wakeup(t.WakeupID)
-		if err != nil {
-			return out, err
-		}
-		if err := settleDelegationBatches(tx, events, t, wake, t.State); err != nil {
-			return out, err
-		}
-		if err := tx.ReleaseClaims(t.ID); err != nil {
-			return out, err
-		}
-		if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {
+		if err := settleReconciledRun(tx, events, t); err != nil {
 			return out, err
 		}
 		a.State, a.UpdatedAt = t.State, at
-		emit(events, domain.EventTurn, t.Scope, t.ID)
 		return domain.ReconcileResult{Attempt: a, Mode: in.Mode, AuditID: audit.ID}, nil
 	})
 	if err == nil {
 		s.events.FinishLiveActivity(first.ID, result.Attempt.State, reason)
 	}
 	return result, err
+}
+
+func settleReconciledRun(tx domain.Transaction, events *[]domain.Event, t domain.Turn) error {
+	if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
+		return err
+	}
+	if err := updateAttempt(tx, t); err != nil {
+		return err
+	}
+	if err := settleRunBatch(tx, events, t, domain.WakeupSettled); err != nil {
+		return err
+	}
+	wake, err := tx.Wakeup(t.WakeupID)
+	if err != nil {
+		return err
+	}
+	if err := settleDelegationBatches(tx, events, t, wake, t.State); err != nil {
+		return err
+	}
+	if err := tx.ReleaseClaims(t.ID); err != nil {
+		return err
+	}
+	if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {
+		return err
+	}
+	emit(events, domain.EventTurn, t.Scope, t.ID)
+	return nil
 }
 
 func reconcilable(t domain.Turn, process domain.ProcessIdentity) bool {

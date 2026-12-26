@@ -274,7 +274,7 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.finishRun(ctx, job, domain.ExecutionReceipt{State: domain.RunUnknown, Process: process}, plan); err != nil {
+	if err := service.finishRun(ctx, job, domain.ExecutionReceipt{State: domain.RunUnknown, Process: process, WriteEvidence: domain.WriteNoneConfirmed}, plan); err != nil {
 		t.Fatal(err)
 	}
 	readTurn := func() domain.Turn {
@@ -290,14 +290,14 @@ func TestChatClaimFreezesBatchAcrossLateSendAndFailedClaim(t *testing.T) {
 	}
 	unknown := readTurn()
 	inspection.Store(domain.ProcessMismatch)
-	if err := service.reconcileInterruptedChat(ctx, unknown); err != nil {
+	if err := service.reconcileInterruptedRun(ctx, unknown); err != nil {
 		t.Fatal(err)
 	}
 	if turn := readTurn(); turn.State != domain.RunUnknown {
 		t.Fatalf("mismatched identity unfroze the lane: %+v", turn)
 	}
 	inspection.Store(domain.ProcessAbsent)
-	if err := service.reconcileInterruptedChat(ctx, unknown); err != nil {
+	if err := service.reconcileInterruptedRun(ctx, unknown); err != nil {
 		t.Fatal(err)
 	}
 	afterReconcile := readTurn()

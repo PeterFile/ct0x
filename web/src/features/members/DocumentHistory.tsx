@@ -1,0 +1,110 @@
+import { useMemo, useReducer, useState } from "react";
+import { documentPath, validVersions, type BotDocument } from "../../api/botDocuments";
+import { query } from "../../api/client";
+import { useQuery } from "../../api/queries";
+import type { Page } from "../../api/types";
+import { timestamp } from "../../ui/format";
+
+const sources = { initial: "初始文档", disk: "磁盘编辑", editor: "界面编辑", restore: "历史恢复", conflict: "冲突副本" };
+
+export function DocumentVersion({ file }: { file: BotDocument }) {
+  return <span className="document-version">
+    <span>{sources[file.origin]}</span>
+    <span>版本 <code>{file.revision}</code></span>
+    {timestamp(file.updated_at)}
+    {file.restore_revision && <span>恢复自 <code>{file.restore_revision}</code></span>}
+    {file.missing && <span>文件已删除</span>}
+  </span>;
+}
+
+function changes(before: string, after: string) {
+  const left = before ? before.split("\n") : [], right = after ? after.split("\n") : [];
+  let start = 0, end = left.length, next = right.length;
+  while (start < end && start < next && left[start] === right[start]) start++;
+  while (start < end && start < next && left[end - 1] === right[next - 1]) {
+    end--;
+    next--;
+  }
+  const width = next - start + 1;
+  const size = width * (end - start + 1);
+  const matches = size <= 500000 ? new Uint32Array(size) : undefined;
+  if (matches) {
+    for (let i = end - 1; i >= start; i--) {
+      for (let j = next - 1; j >= start; j--) {
+        const index = (i - start) * width + j - start;
+        matches[index] = left[i] === right[j] ? 1 + matches[index + width + 1] :
+          Math.max(matches[index + 1], matches[index + width]);
+      }
+    }
+  }
+  const groups: { kind: string; text: string }[] = [];
+  function line(kind: string, number: number, text: string) {
+    const value = kind + " " + number + "  " + text.replace(/\r$/, "␍") + "\n";
+    const previous = groups.at(-1);
+    if (previous?.kind === kind) previous.text += value;
+    else groups.push({ kind, text: value });
+  }
+  let i = start, j = start;
+  while (i < end || j < next) {
+    const index = (i - start) * width + j - start;
+    if (i < end && j < next && left[i] === right[j]) {
+      line(" ", j + 1, left[i++]);
+      j++;
+    } else if (i < end && (j === next || !matches || matches[index + width] >= matches[index + 1])) {
+      line("-", i + 1, left[i++]);
+    } else line("+", j + 1, right[j++]);
+  }
+  return groups;
+}
+
+function VersionDiff({ disk, version }: { disk: BotDocument; version: BotDocument }) {
+  const diff = useMemo(() => changes(disk.content, version.content), [disk.content, version.content]);
+  return <div className="ws-stack">
+    <h4>恢复后的变化</h4>
+    <pre className="document-diff" aria-label="版本差异" tabIndex={0}>
+      {diff.length ? diff.map((group, index) => <span key={index} data-line={group.kind}>{group.text}</span>) :
+        !!disk.missing === !!version.missing ? "与磁盘内容相同" : version.missing ? "删除空文件" : "创建空文件"}
+    </pre>
+    <details>
+      <summary>查看历史原文</summary>
+      <pre tabIndex={0}>{version.missing ? "此版本已删除文件。" : version.content || "空文件"}</pre>
+    </details>
+  </div>;
+}
+
+export function DocumentHistory({ bot, disk, disabled, restore }: {
+  bot: string; disk: BotDocument; disabled: boolean; restore: (file: BotDocument) => void;
+}) {
+  const [before, setBefore] = useState("");
+  const [selected, setSelected] = useState("");
+  const [attempt, retry] = useReducer(value => value + 1, 0);
+  const url = query(documentPath(bot, disk.kind) + "/versions", { before, limit: 10 });
+  const result = useQuery<Page<BotDocument>>(url, attempt);
+  const valid = result.data && validVersions(result.data, bot, disk);
+  const items = valid ? result.data?.items ?? [] : [];
+  const error = result.error || (result.data && !valid && "版本与所选文档不符。");
+  const more = valid && result.data?.next_cursor;
+  const version = items.find(item => item.revision === selected);
+  return <section className="document-history ws-stack" aria-label="版本历史">
+    {error ? <div role="alert">历史读取失败，{error}
+      <button type="button" className="button-link" onClick={retry}>重试读取历史</button>
+    </div> : !result.data ? <p role="status">正在读取版本历史…</p> : !items.length ?
+      <p>暂无历史版本</p> : <div className="document-versions">
+        {items.map(item => <button type="button" key={item.revision} aria-label={"查看版本 " + item.revision}
+          aria-pressed={version === item} onClick={() => setSelected(item.revision)}>
+          <DocumentVersion file={item} />
+          {disk.revision === item.revision && <span>当前</span>}
+        </button>)}
+      </div>}
+    {(before || more) && <div className="button-row">
+      {before && <button type="button" className="button-link" onClick={() => setBefore("")}>回到最新版本</button>}
+      {more && more !== before && <button type="button" className="button-link" onClick={() => setBefore(more)}>查看更早版本</button>}
+    </div>}
+    {version && !error && <>
+      <VersionDiff disk={disk} version={version} />
+      {version.revision !== disk.revision && <div className="button-row">
+        <button type="button" disabled={disabled} onClick={() => restore(version)}>恢复此版本</button>
+      </div>}
+    </>}
+  </section>;
+}

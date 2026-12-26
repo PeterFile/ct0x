@@ -4,6 +4,7 @@ import { useCatalog } from "../../api/queries";
 import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
 import { Avatar, Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { BotDocuments } from "./BotDocuments";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
 import "./bots.css";
@@ -68,12 +69,14 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
   </div>;
 }
 
-type Editor = { kind: "blank" } | { kind: "copy"; source?: AgentProfile } | { kind: "edit"; bot: Bot };
+type Editor = { kind: "blank" } | { kind: "copy"; source?: AgentProfile } | { kind: "edit"; bot: Bot }
+  | { kind: "documents"; bot: Pick<Bot, "id" | "name"> };
 
-export function Bots({ providers, revision, templateRevision, onMutation }: {
+export function Bots({ providers, revision, templateRevision, onMutation, initialDocuments }: {
   providers: ProviderStatus[]; revision: number; templateRevision: number; onMutation: () => void;
+  initialDocuments?: Pick<Bot, "id" | "name">;
 }) {
-  const [editor, setEditor] = useState<Editor>();
+  const [editor, setEditor] = useState<Editor | undefined>(initialDocuments && { kind: "documents", bot: initialDocuments });
   const [query, setQuery] = useState("");
   const [refresh, retry] = useReducer(n => n + 1, 0);
   const copying = editor?.kind === "copy";
@@ -92,7 +95,8 @@ export function Bots({ providers, revision, templateRevision, onMutation }: {
 
   useLayoutEffect(() => {
     if (!returning) return;
-    const target = returning.kind === "edit" ? edit.current : returning.kind === "copy" ? copy.current : create.current;
+    const target = returning.kind === "edit" || returning.kind === "documents" ? edit.current :
+      returning.kind === "copy" ? copy.current : create.current;
     (target ?? create.current)?.focus();
     setReturning(undefined);
   }, [returning]);
@@ -123,7 +127,8 @@ export function Bots({ providers, revision, templateRevision, onMutation }: {
         </button>
       </>}
     </header>
-    {copying && !source ? <div className="ws-stack" onKeyDown={event => {
+    {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} close={close} /> :
+      copying && !source ? <div className="ws-stack" onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       event.preventDefault();
       event.stopPropagation();
@@ -151,6 +156,9 @@ export function Bots({ providers, revision, templateRevision, onMutation }: {
           </div>
           <div className="profile-provider"><ProfileSummary profile={bot} providers={providers} /></div>
           <div className="member-actions">
+            <button type="button" className="icon-button" aria-label="Bot 文档" aria-description={bot.name}
+              ref={returning?.kind === "documents" && returning.bot.id === bot.id ? edit : undefined}
+              disabled={!!bots.error} onClick={() => setEditor({ kind: "documents", bot })}><Icon name="file" size={17} /></button>
             <button type="button" className="icon-button" aria-label="编辑 Bot" aria-description={bot.name}
               ref={returning?.kind === "edit" && returning.bot.id === bot.id ? edit : undefined}
               disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></button>

@@ -378,7 +378,7 @@ func TestDDLContractSkillAndPendingWakeupIndexes(t *testing.T) {
 			table: "skill_snapshots",
 			index: "idx_skill_snapshots_name_scope_source",
 			query: scopedSkillSelect + ` ORDER BY s.name DESC, s.id DESC LIMIT ?`,
-			args:  []any{"p", "c", "p", "c", 51},
+			args:  []any{"p", "c", 51},
 		},
 		{
 			table: "wakeups",

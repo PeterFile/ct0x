@@ -238,7 +238,8 @@ func (r repository) ChangeFile(project, run domain.ID, key string) (domain.Workt
 func (r repository) LatestProjectTurn(projectID domain.ID) (domain.Turn, error) {
 	return readOne(r, scanTurn, `SELECT t.id,t.project_id,t.channel_id,COALESCE(t.task_id,''),t.context_through,COALESCE(t.session_id,''),t.member_id,t.delivery_id,t.wakeup_id,
 		t.claim_token,t.state,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id,t.native_session_id,t.receipt_json,t.reason,
-		t.reply_message_id,t.accepted_at,t.cancel_requested_at,t.created_at,t.updated_at
+		t.reply_message_id,t.accepted_at,t.cancel_requested_at,t.created_at,t.updated_at,
+		CASE WHEN t.state IN ('unknown','failed_reconciled','aborted_after_crash') THEN `+confirmedExit+` END
 		FROM turns t
 		JOIN projects p ON p.id=t.project_id AND p.archived_at IS NULL
 		JOIN channels c ON c.id=t.channel_id AND c.project_id=t.project_id AND c.archived_at IS NULL

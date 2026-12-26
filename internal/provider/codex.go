@@ -7,12 +7,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/proc"
 )
+
+const codexClientName = "agent_workspace"
 
 func codexHistory(root string, session domain.ID) string {
 	return filepath.Join(root, "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))), "sessions")
@@ -42,6 +45,9 @@ func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, err
 		cmd.Env = cleanProcessEnv(append(namedEnvironment(dir), "CODEX_HOME="+dir), req.CWD)
 	} else {
 		cmd.Env = cleanProcessEnv(append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir), req.CWD)
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(entry string) bool {
+			return strings.HasPrefix(entry, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=")
+		})
 	}
 	return cmd, nil
 }
@@ -119,7 +125,7 @@ func (c *codexProtocol) callResponse(method string, params any, consume func(cod
 
 func (c *codexProtocol) initialize() error {
 	data, err := c.call("initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "agent_workspace", "version": "1"},
+		"clientInfo":   map[string]any{"name": codexClientName, "version": "1"},
 		"capabilities": map[string]bool{"experimentalApi": true},
 	}, nil)
 	var result struct{ UserAgent string }

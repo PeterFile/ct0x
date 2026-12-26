@@ -147,7 +147,7 @@ func checkCompactionSession(r domain.Reader, session domain.Session) (int, error
 			return 0, domain.Conflict
 		}
 	}
-	return len(active), nil
+	return occupiedSlots(active), nil
 }
 
 func requestCompaction(tx domain.Transaction, events *[]domain.Event, session *domain.Session, trigger domain.CompactionTrigger) error {

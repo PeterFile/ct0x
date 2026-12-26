@@ -71,14 +71,19 @@ func (r repository) MarkInterruptedCompactions(at time.Time, reason string) erro
 
 const activeRunStates = `('starting','running','cancel_requested','unknown')`
 
+const confirmedExit = `(SELECT e.created_at FROM audit_events e INDEXED BY idx_audit_events_entity
+	WHERE e.entity_type='turn' AND e.entity_id=t.id AND e.project_id=t.project_id AND e.channel_id=t.channel_id
+	AND e.actor_id='platform' AND e.event_type='process_exit_verified' ORDER BY e.seq LIMIT 1)`
+
 const turnSelect = `SELECT id,project_id,channel_id,COALESCE(task_id,''),context_through,COALESCE(session_id,''),member_id,delivery_id,wakeup_id,
 	claim_token,state,external_pid,external_pgid,external_process_started_at,external_boot_id,native_session_id,receipt_json,reason,
-	reply_message_id,accepted_at,cancel_requested_at,created_at,updated_at FROM turns`
+	reply_message_id,accepted_at,cancel_requested_at,created_at,updated_at,
+	CASE WHEN t.state IN ('unknown','failed_reconciled','aborted_after_crash') THEN ` + confirmedExit + ` END FROM turns t`
 
 func scanTurn(s scanner) (t domain.Turn, err error) {
 	err = s.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.TaskID, &t.ContextThrough, &t.SessionID, &t.MemberID, &t.DeliveryID, &t.WakeupID, &t.ClaimToken, &t.State,
 		&t.Process.PID, &t.Process.PGID, &t.Process.StartedAt, &t.Process.BootID, &t.AcceptedNativeID, jsonInto(&t.Receipt), &t.Reason, &t.ReplyMessageID,
-		maybeWhen(&t.AcceptedAt), maybeWhen(&t.CancelRequestedAt), when(&t.CreatedAt), when(&t.UpdatedAt))
+		maybeWhen(&t.AcceptedAt), maybeWhen(&t.CancelRequestedAt), when(&t.CreatedAt), when(&t.UpdatedAt), maybeWhen(&t.ProcessExitedAt))
 	return
 }
 

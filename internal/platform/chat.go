@@ -19,6 +19,10 @@ func validMessageInput(in domain.MessageInput) bool {
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
 	sent, err := mutateScope(ctx, s, messageRouteOperation, domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+		target, err := messageTaskTarget(tx, scope, &in)
+		if err != nil {
+			return domain.MessageResult{}, err
+		}
 		sent, err := sendMessage(tx, events, scope, in, domain.LocalUser, domain.SourceUser)
 		if err != nil {
 			return sent, err
@@ -34,6 +38,44 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 		sent.Message.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
 		if in.SteerTurnID != "" {
 			return sent, s.reserveMessageSteer(tx, sent.Message, in.SteerTurnID)
+		}
+		if target.ID != "" {
+			intent := newMessageDispatch(sent.Message, sent.Message.RecipientMemberIDs)
+			intent.RouteKind = "explicit"
+			if len(sent.Message.RecipientMemberIDs) > 1 {
+				setup, err := s.chatRouteSetup(tx, sent.Message)
+				if err != nil {
+					return sent, err
+				}
+				handled, err := s.routeWithoutModel(tx, events, intent, sent.Message, setup)
+				if !handled && err == nil {
+					return sent, domain.PreconditionFailed
+				}
+				if err == nil {
+					sent.Message, err = tx.Message(scope, sent.Message.ID)
+					if err == nil && sent.Message.Route != nil {
+						sent.DeliveryOutcomes = sent.Message.Route.DeliveryOutcomes
+					}
+				}
+				return sent, err
+			}
+			intent.Input.QueueTurnID = target.ID
+			sent.Deliveries, err = queueTaskMessage(tx, events, sent.Message, target)
+			if err != nil {
+				return sent, err
+			}
+			outcome := domain.RecipientDeliveryOutcome{RecipientMemberID: target.MemberID, Status: domain.DeliveryOutcomeQueued}
+			if len(sent.Deliveries) != 0 {
+				outcome.DeliveryID = sent.Deliveries[0].ID
+			} else {
+				intent.RouteKind = "task_continue"
+			}
+			sent.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{outcome}
+			if err := finishMessageRoute(tx, events, intent, sent.Message, nil, domain.MessageRouteResolved, "", sent.Deliveries, outcome); err != nil {
+				return sent, err
+			}
+			sent.Message, err = tx.Message(scope, sent.Message.ID)
+			return sent, err
 		}
 		return sent, saveMessageRoute(tx, sent.Message, sent.Message.RecipientMemberIDs, nil)
 	})
@@ -165,13 +207,17 @@ func quotedMessage(scope domain.Scope, actor domain.ID, kind domain.SourceKind, 
 		QuoteExcerpt: string(excerpt[:min(len(excerpt), 240)]), QuotedSourceKind: quote.SourceKind, CreatedAt: now()}
 }
 
-func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID, prior *domain.DispatchIntent) error {
-	intent := domain.DispatchIntent{
+func newMessageDispatch(m domain.Message, recipients []domain.ID) domain.DispatchIntent {
+	return domain.DispatchIntent{
 		Sequence: m.Sequence, SourceID: newID(), MessageID: m.ID, Scope: m.Scope, State: "pending", CreatedAt: now(),
 		Input: &domain.MessageInput{
 			Content: m.Content, ReplyToMessageID: m.ReplyToMessageID, RecipientMemberIDs: recipients, TaskID: m.TaskID, SubareaID: m.SubareaID,
 		},
 	}
+}
+
+func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID, prior *domain.DispatchIntent) error {
+	intent := newMessageDispatch(m, recipients)
 	if len(recipients) == 0 && m.TaskID == "" && m.SubareaID == "" {
 		if prior != nil && prior.RouteKind == "explicit" && len(prior.Input.RecipientMemberIDs) == 0 {
 			intent.RouteKind, intent.MemberID = prior.RouteKind, prior.MemberID

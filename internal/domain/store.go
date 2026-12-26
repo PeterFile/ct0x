@@ -174,6 +174,7 @@ type Store interface {
 }
 
 type Reader interface {
+	DocumentReader
 	RoutingReader
 	SteerReader
 	RootBudgetReader
@@ -330,6 +331,7 @@ type Reader interface {
 }
 
 type Transaction interface {
+	DocumentTransaction
 	RoutingTransaction
 	SteerTransaction
 	RootBudgetTransaction
