@@ -3,7 +3,7 @@ import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { SkillImport } from "./SkillImport";
 import { importKind } from "../../api/skills";
 import { useSkillDraft } from "./skill-draft";
-import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
+import { SkillRecord, skillLabel, skillSource, skillWarnings } from "./SkillRecord";
 import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
@@ -71,7 +71,7 @@ export function Skills({ context, write }: ViewProps) {
           render={item => <>
             <span>{item.name}</span>
             <span className="skill-source">{skillSource(item)}
-              {item.source_missing ? <small>来源缺失</small> : item.conflict && <small>名称冲突</small>}
+              {skillWarnings(item).map(warning => <small key={warning}>{warning}</small>)}
             </span>
           </>} empty={keyword ? "本页没有匹配的技能。" : "本页暂无可见的技能。"} />
       </Data>

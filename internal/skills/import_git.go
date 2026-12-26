@@ -234,7 +234,7 @@ func (p *ImportPreview) readGitTree(stage gitStage, listing []byte) error {
 	}
 	slices.Sort(order)
 	for _, dir := range order {
-		if err := p.add(dir, groups[dir]); err != nil {
+		if err := p.add(dir, groups[dir], ""); err != nil {
 			return err
 		}
 	}

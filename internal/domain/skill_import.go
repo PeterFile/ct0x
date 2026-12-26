@@ -29,9 +29,10 @@ type SkillPreviewInput struct {
 }
 
 type SkillPreviewItem struct {
-	Skill         SkillSnapshot `json:"skill"`
-	CurrentID     ID            `json:"current_id,omitempty"`
-	CurrentCommit string        `json:"current_commit,omitempty"`
+	Skill             SkillSnapshot `json:"skill"`
+	CurrentID         ID            `json:"current_id,omitempty"`
+	CurrentCommit     string        `json:"current_commit,omitempty"`
+	DirectoryRevision string        `json:"directory_revision,omitempty"`
 }
 
 type SkillImportPreview struct {
@@ -41,17 +42,59 @@ type SkillImportPreview struct {
 }
 
 type SkillImportSelection struct {
-	SnapshotID    ID     `json:"snapshot_id"`
-	Name          string `json:"name"`
-	ContentSHA256 string `json:"content_sha256"`
-	CurrentID     ID     `json:"current_id,omitempty"`
-	CurrentCommit string `json:"current_commit,omitempty"`
+	SnapshotID        ID      `json:"snapshot_id"`
+	Name              string  `json:"name"`
+	ContentSHA256     string  `json:"content_sha256"`
+	CurrentID         ID      `json:"current_id,omitempty"`
+	CurrentCommit     string  `json:"current_commit,omitempty"`
+	DirectoryRevision *string `json:"directory_revision,omitempty"`
 }
 
 type SkillImportInput struct {
 	SkillPreviewInput
-	Commit string                 `json:"commit,omitempty"`
-	Items  []SkillImportSelection `json:"items"`
+	Commit     string                 `json:"commit,omitempty"`
+	Items      []SkillImportSelection `json:"items"`
+	WatchLocal *bool                  `json:"watch_local,omitempty"`
+}
+
+type SkillWatchState string
+
+const (
+	SkillWatching    SkillWatchState = "watching"
+	SkillUpdate      SkillWatchState = "update"
+	SkillUnavailable SkillWatchState = "unavailable"
+)
+
+type SkillWatchInput struct {
+	ProjectID ID    `json:"project_id,omitempty"`
+	Enabled   *bool `json:"enabled"`
+}
+
+type LocalSkillWatch struct {
+	SnapshotID     ID
+	DirectoryID    string
+	Generation     int64
+	ObservedSHA256 *string
+}
+
+func (w LocalSkillWatch) State(contentSHA256 string) SkillWatchState {
+	switch {
+	case w.ObservedSHA256 == nil:
+		return ""
+	case *w.ObservedSHA256 == "":
+		return SkillUnavailable
+	case *w.ObservedSHA256 != contentSHA256:
+		return SkillUpdate
+	default:
+		return SkillWatching
+	}
+}
+
+type WatchedSkill struct {
+	LocalSkillWatch
+	ProjectID ID
+	SourceURI string
+	Source    SkillImportSource
 }
 
 type SkillVersions struct {

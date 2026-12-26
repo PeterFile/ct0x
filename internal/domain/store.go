@@ -309,6 +309,8 @@ type Reader interface {
 	Skill(Scope, ID) (SkillSnapshot, error)
 	SkillSourceLatest(Scope, SkillSource, string) (SkillSourceHead, error)
 	ImportedSkill(ID, ID) (SkillSnapshot, SkillImportSource, error)
+	LocalSkillWatch(string) (LocalSkillWatch, error)
+	WatchedSkills(string, int) ([]WatchedSkill, error)
 	SkillImportConflict(ID, string, string) (bool, error)
 	SkillVersions(ID, string, PageQuery) (Page[SkillSnapshot], error)
 	TurnSkills(ID) ([]SkillSnapshot, error)
@@ -402,6 +404,7 @@ type Transaction interface {
 	WithdrawNativeQuestions(time.Time) error
 	InsertSkill(SkillSnapshot) error
 	SaveSkillImportSource(ID, string, SkillImportSource) error
+	SaveLocalSkillWatch(string, LocalSkillWatch) error
 	SelectSkillCommit(SkillSnapshot) error
 	TouchSkill(Scope, ID, time.Time) error
 	MarkUndeclaredNativeSkillsMissing([]string) ([]ID, error)

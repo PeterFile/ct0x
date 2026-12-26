@@ -94,7 +94,7 @@ const legacyConflicts = `WITH conflicts AS (
 )`
 
 func skillSearchLegacyShort(r repository, s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
-	query := legacyConflicts + ` SELECT ` + skillColumns + `,c.name IS NOT NULL,''
+	query := legacyConflicts + ` SELECT ` + skillColumns + `,NULL,c.name IS NOT NULL,''
 		FROM skill_snapshots s INDEXED BY idx_skill_snapshots_name_scope_source LEFT JOIN conflicts c ON c.name=s.name WHERE ` + skillScope + `
 		AND (instr(lower(s.name),lower(?))>0 OR instr(lower(COALESCE(json_extract(s.metadata_json,'$.description'),'')),lower(?))>0)`
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} },

@@ -65,6 +65,98 @@ it("本地目录改名后同名同内容但快照不同，回执不能结清原�
   expect(pendingWrites().map(write => write.body)).toEqual([body]);
 });
 
+const local = { ...skill, source_uri: "import/local/audit", commit: undefined, local_watch: "watching" };
+
+it("历史导入请求可沿用原标识重试，界面不展示旧目录", async () => {
+  const body = { kind: "local", project_id: "p", location: "/private/skills",
+    items: [{ name: "audit", snapshot_id: "new", content_sha256: "sum" }] };
+  const original = { method: "POST", path: imports, key: "existing", body };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([original]));
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ items: [{ ...local, local_watch: undefined }] }));
+  vi.stubGlobal("fetch", send);
+  render(<Journal onRetry={vi.fn()} />);
+  fireEvent.click(screen.getByText("请求详情"));
+  expect(screen.queryByText(/private/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(new Headers(send.mock.calls[0][1].headers).get("Idempotency-Key")).toBe("existing");
+  expect(JSON.parse(String(send.mock.calls[0][1].body))).toEqual(body);
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("监听导入只暂存摘要，同页重试保留原目录和标识，回执缺少监听状态不能确认", async () => {
+  const body = { kind: "local", project_id: "p", location: "/private/skills", subdir: "private-dir", watch_local: true,
+    items: [{ name: "audit", snapshot_id: "new", content_sha256: "sum" }] };
+  const replies = [{ items: [{ ...local, local_watch: undefined }] }, { items: [local] }];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  await expect(request(imports, { method: "POST", body })).rejects.toThrow(/技能与预览不符/);
+  const saved = localStorage.getItem("aw:v1:writes")!;
+  expect(saved).toContain("audit");
+  expect(saved).not.toContain("private");
+  body.location = "/changed";
+  const view = render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByText(/监听本地更新/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(JSON.parse(String(send.mock.calls[1][1].body))).toEqual({ ...body, location: "/private/skills" });
+  expect(pendingWrites()).toEqual([]);
+  localStorage.setItem("aw:v1:writes", saved);
+  view.rerender(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByText(/重新预览导入/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
+});
+
+it("重新授权只在原页保留目录标识和路径，重试沿用原始选择", async () => {
+  const directory_revision = "a".repeat(64);
+  const body = { kind: "local", project_id: "p", location: "/private/skills", items: [
+    { name: "audit", snapshot_id: "new", current_id: "new", content_sha256: "sum", directory_revision },
+  ] };
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ items: [local] }));
+  send.mockRejectedValueOnce(new TypeError("断开连接"));
+  vi.stubGlobal("fetch", send);
+  await expect(request(imports, { method: "POST", body })).rejects.toThrow(/结果未知/);
+  const summary = localStorage.getItem("aw:v1:writes")!;
+  expect(summary).toContain("audit");
+  expect(summary).not.toContain("private");
+  expect(summary).not.toContain(directory_revision);
+  render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByText(/授权使用新目录/)).toBeVisible();
+  fireEvent.click(screen.getByText("请求详情"));
+  expect(screen.queryByText(directory_revision, { exact: false })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(JSON.parse(String(send.mock.calls[1][1].body))).toEqual(body);
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("监听操作核对本地来源、项目、当前快照和开关，原标识可重试", async () => {
+  const path = "/api/v1/skills/new/local-watch";
+  const body = { project_id: "p", enabled: true };
+  const wrong = [skill, { ...local, id: "other" }, { ...local, project_id: "other" }, { ...local, channel_id: "c" },
+    { ...local, source_uri: "import/git/audit" }, { ...local, content_sha256: "other" },
+    { ...local, local_watch: "unknown" }, { ...local, local_watch: undefined }];
+  const replies = [...wrong, { ...local, local_watch: "update" }, local, { ...local, local_watch: undefined }];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json(replies.shift()));
+  vi.stubGlobal("fetch", send);
+  for (const _ of wrong) {
+    await expect(request(path, { method: "PUT", body, skillChecksum: "sum" })).rejects.toThrow(/监听/);
+    expect(pendingWrites()).toHaveLength(1);
+  }
+  render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/项目名未知（p）.*开启本地更新监听/);
+  expect(screen.getByText(/目标快照 ID.*new/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(new Set(send.mock.calls.map(([, init]) => new Headers(init.headers).get("Idempotency-Key"))).size).toBe(1);
+  const disable = { method: "PUT" as const, body: { ...body, enabled: false } };
+  await expect(request(path, disable)).rejects.toThrow(/监听/);
+  await expect(request(path, disable)).resolves.toMatchObject({ id: "new" });
+  expect(pendingWrites()).toEqual([]);
+});
+
 it("Git 恢复旧内容时只接受本次预览的提交，快照 ID 不变也能确认新提交", async () => {
   const body = {
     project_id: "p", snapshot_id: "new", commit: "commit3",

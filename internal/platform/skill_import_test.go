@@ -59,7 +59,14 @@ func previewImport(t *testing.T, f fixture, input domain.SkillPreviewInput) (dom
 	preview := libraryResponse[domain.SkillImportPreview](t, response, 200)
 	request := domain.SkillImportInput{SkillPreviewInput: input, Commit: preview.Commit}
 	for _, item := range preview.Items {
-		request.Items = append(request.Items, domain.SkillImportSelection{SnapshotID: item.Skill.ID, Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256, CurrentID: item.CurrentID, CurrentCommit: item.CurrentCommit})
+		choice := domain.SkillImportSelection{
+			SnapshotID: item.Skill.ID, Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256,
+			CurrentID: item.CurrentID, CurrentCommit: item.CurrentCommit,
+		}
+		if item.DirectoryRevision != "" {
+			choice.DirectoryRevision = &item.DirectoryRevision
+		}
+		request.Items = append(request.Items, choice)
 	}
 	return preview, request
 }
@@ -188,6 +195,7 @@ func TestSkillImportLocalGitResourceAndIsolation(t *testing.T) {
 	}
 	writeImportFixture(t, dir, "git-review", "尚未提交")
 	a := confirmImport(t, f, first, "install")[0]
+	changeWatch(t, f, a, true, "git-watch", 400)
 	if a.ID != preview.Items[0].Skill.ID || a.Commit != firstCommit || a.ProjectID != "" || a.Source != domain.UserSkill {
 		t.Fatalf("Git 导入受未提交内容干扰 %+v", a)
 	}
@@ -230,9 +238,13 @@ func TestSkillImportRollbackKeepsRunningAndRestoredResources(t *testing.T) {
 	}
 	_, initial := previewImport(t, f, domain.SkillPreviewInput{ProjectID: f.scope.ProjectID, SkillImportSource: domain.SkillImportSource{Kind: domain.LocalSkillImport, Location: root}})
 	a := confirmImport(t, f, initial, "initial")[0]
+	changeWatch(t, f, a, true, "watch-pinned", 200)
 	writeImportFixture(t, root, name, "新版原文")
 	_, update := previewImport(t, f, domain.SkillPreviewInput{ProjectID: a.ProjectID, SnapshotID: a.ID})
 	b := confirmImport(t, f, update, "update")[0]
+	if b.LocalWatch != domain.SkillWatching {
+		t.Fatalf("手动更新后没有保留监听 %q", b.LocalWatch)
+	}
 	if err := os.RemoveAll(filepath.Join(root, name)); err != nil {
 		t.Fatal(err)
 	}

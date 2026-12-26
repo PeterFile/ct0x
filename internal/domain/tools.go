@@ -23,23 +23,24 @@ type SkillInput struct {
 }
 
 type SkillSnapshot struct {
-	ID            ID          `json:"id"`
-	ProjectID     ID          `json:"project_id,omitempty"`
-	ChannelID     ID          `json:"channel_id,omitempty"`
-	Name          string      `json:"name"`
-	Description   string      `json:"description"`
-	Source        SkillSource `json:"source"`
-	SourceURI     string      `json:"source_uri"`
-	Commit        string      `json:"commit,omitempty"`
-	ContentSHA256 string      `json:"content_sha256"`
-	Compatibility string      `json:"compatibility,omitempty"`
-	Tools         []string    `json:"tools,omitempty"`
-	Resources     []string    `json:"resources,omitempty"`
-	Content       string      `json:"content,omitempty"`
-	Conflict      bool        `json:"conflict,omitempty"`
-	CreatedAt     time.Time   `json:"created_at"`
-	ObservedAt    time.Time   `json:"-"`
-	SourceMissing bool        `json:"source_missing,omitempty"`
+	ID            ID              `json:"id"`
+	ProjectID     ID              `json:"project_id,omitempty"`
+	ChannelID     ID              `json:"channel_id,omitempty"`
+	Name          string          `json:"name"`
+	Description   string          `json:"description"`
+	Source        SkillSource     `json:"source"`
+	SourceURI     string          `json:"source_uri"`
+	Commit        string          `json:"commit,omitempty"`
+	ContentSHA256 string          `json:"content_sha256"`
+	Compatibility string          `json:"compatibility,omitempty"`
+	Tools         []string        `json:"tools,omitempty"`
+	Resources     []string        `json:"resources,omitempty"`
+	Content       string          `json:"content,omitempty"`
+	Conflict      bool            `json:"conflict,omitempty"`
+	CreatedAt     time.Time       `json:"created_at"`
+	ObservedAt    time.Time       `json:"-"`
+	SourceMissing bool            `json:"source_missing,omitempty"`
+	LocalWatch    SkillWatchState `json:"local_watch,omitempty"`
 }
 
 type SkillSourceChange struct {

@@ -1,4 +1,4 @@
-import { importKind } from "../../api/skills";
+import { importKind, localWatch } from "../../api/skills";
 import type { SkillLocation, SkillSnapshot } from "../../api/types";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Facts, TechnicalFacts } from "../../ui/RecordDisplay";
@@ -12,9 +12,16 @@ export function skillSource(skill: SkillSnapshot) {
   return sources[skill.source] ?? "来源未知";
 }
 
-export function skillLabel(skill: SkillSnapshot) {
+export const watchLabels = { watching: "监听中", update: "有更新", unavailable: "来源不可用" };
+
+export function skillWarnings(skill: SkillSnapshot) {
   const state = skill.source_missing ? "来源缺失" : skill.conflict ? "名称冲突" : undefined;
-  return [skill.name, skillSource(skill), state].filter(Boolean).join(" ");
+  const watch = localWatch(skill);
+  return [state, watch && watch !== "watching" && watchLabels[watch]].filter(value => typeof value === "string");
+}
+
+export function skillLabel(skill: SkillSnapshot) {
+  return [skill.name, skillSource(skill), ...skillWarnings(skill)].join(" ");
 }
 
 export function SkillOrigin({ source }: { source: SkillLocation & { commit?: string } }) {

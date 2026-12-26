@@ -844,7 +844,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       setPane("chat");
     } : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" ? undefined : operationScope), sessionRevision)}
+    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
     request={request} closeLabel={scopedPage ? mobile ? "返回聊天" : "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
     onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
