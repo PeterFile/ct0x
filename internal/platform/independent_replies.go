@@ -123,7 +123,8 @@ func (s *Service) routeIndependentReplies(tx domain.Transaction, events *[]domai
 		return err
 	}
 	if unavailable {
-		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的成员未能全部接话，请检查成员状态或重新安排", nil)
+		outcomes := unavailableRecipients(targets, members, "指定成员当前不可用，请检查成员状态或重新安排")
+		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的成员未能全部接话，请检查成员状态或重新安排", nil, outcomes...)
 	}
 	var deliveries []domain.Delivery
 	for _, member := range members {

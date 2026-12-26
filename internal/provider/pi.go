@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -168,6 +170,246 @@ func snapshotProfile(source, dir, settings string, names ...string) error {
 	return os.WriteFile(filepath.Join(dir, settings), data, 0600)
 }
 
+func isConflictingPiOrchestrationName(name string) bool {
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	switch ext := filepath.Ext(base); ext {
+	case ".ts", ".js", ".mjs", ".cjs":
+		base = strings.TrimSuffix(base, ext)
+	}
+	switch base {
+	case "pi-subagents", "pi-intercom", "intercom", "subagent", "contact_supervisor":
+		return true
+	}
+	return false
+}
+
+var piOrchestrationRegistration = regexp.MustCompile(`(?i)\bregisterTool\s*\(\s*\{[^{};]{0,512}\b["']?name["']?\s*:\s*["'](?:intercom|subagent|contact_supervisor)["']`)
+
+func piFileDeclaresConflictingOrchestration(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, 256<<10))
+	return err == nil && piOrchestrationRegistration.Match(raw)
+}
+
+func isConflictingPiPackageDir(pkgName, pkgDir string) bool {
+	if isConflictingPiOrchestrationName(pkgName) {
+		return true
+	}
+	raw, ok := readSmallRegularFile(filepath.Join(pkgDir, "package.json"), 256<<10)
+	if !ok {
+		return false
+	}
+	var pkg struct {
+		Name string
+		Pi   struct {
+			Extensions []string
+		}
+	}
+	if json.Unmarshal(raw, &pkg) != nil {
+		return false
+	}
+	if isConflictingPiOrchestrationName(pkg.Name) {
+		return true
+	}
+	for _, entry := range pkg.Pi.Extensions {
+		if filepath.IsLocal(entry) && piFileDeclaresConflictingOrchestration(filepath.Join(pkgDir, entry)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isConflictingPiExtensionEntry(name, fullPath string) bool {
+	if isConflictingPiOrchestrationName(name) {
+		return true
+	}
+	target, err := filepath.EvalSymlinks(fullPath)
+	if err != nil {
+		target = fullPath
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return false
+	}
+	if !info.IsDir() {
+		switch strings.ToLower(filepath.Ext(target)) {
+		case ".ts", ".js", ".mjs", ".cjs", ".json":
+			return piFileDeclaresConflictingOrchestration(target)
+		}
+		return false
+	}
+	if isConflictingPiPackageDir(name, target) {
+		return true
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		switch strings.ToLower(filepath.Ext(entry.Name())) {
+		case ".ts", ".js", ".mjs", ".cjs":
+			if piFileDeclaresConflictingOrchestration(filepath.Join(target, entry.Name())) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func piNpmPackageName(spec string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(spec), "npm:")
+	if !ok || rest == "" {
+		return ""
+	}
+	if strings.HasPrefix(rest, "@") {
+		slash := strings.IndexByte(rest, '/')
+		if slash < 0 {
+			return rest
+		}
+		if at := strings.IndexByte(rest[slash+1:], '@'); at >= 0 {
+			return rest[:slash+1+at]
+		}
+		return rest
+	}
+	if at := strings.IndexByte(rest, '@'); at >= 0 {
+		return rest[:at]
+	}
+	return rest
+}
+
+func isConflictingPiSettingsSource(src, profileSource string) bool {
+	if isConflictingPiOrchestrationName(src) {
+		return true
+	}
+	if pkg := piNpmPackageName(src); pkg != "" {
+		return isConflictingPiOrchestrationName(pkg) || profileSource != "" && filepath.IsLocal(pkg) &&
+			isConflictingPiPackageDir(pkg, filepath.Join(profileSource, "npm", "node_modules", pkg))
+	}
+	trimmed := strings.TrimSpace(src)
+	if trimmed == "" || strings.Contains(trimmed, ":") {
+		return false
+	}
+	candidate := trimmed
+	if !filepath.IsAbs(candidate) && profileSource != "" {
+		candidate = filepath.Join(profileSource, candidate)
+	}
+	if _, err := os.Stat(candidate); err == nil {
+		return isConflictingPiExtensionEntry(filepath.Base(candidate), candidate)
+	}
+	return false
+}
+
+func stagePiSettings(source, profile string) error {
+	if source == "" {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(source, "settings.json"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var doc map[string]json.RawMessage
+	if json.Unmarshal(data, &doc) != nil {
+		return os.WriteFile(filepath.Join(profile, "settings.json"), data, 0600)
+	}
+	changed := false
+	for _, key := range []string{"packages", "extensions"} {
+		var entries []json.RawMessage
+		if json.Unmarshal(doc[key], &entries) != nil {
+			continue
+		}
+		filtered := entries[:0]
+		for _, entry := range entries {
+			var item struct {
+				Source string
+				Name   string
+			}
+			if json.Unmarshal(entry, &item.Source) != nil {
+				_ = json.Unmarshal(entry, &item)
+			}
+			if !isConflictingPiSettingsSource(item.Source, source) && !isConflictingPiOrchestrationName(item.Name) {
+				filtered = append(filtered, entry)
+			}
+		}
+		if len(filtered) != len(entries) {
+			doc[key], err = json.Marshal(filtered)
+			if err != nil {
+				return err
+			}
+			changed = true
+		}
+	}
+	if changed {
+		data, err = json.Marshal(doc)
+		if err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(filepath.Join(profile, "settings.json"), data, 0600)
+}
+
+func stagePiDirectory(source, profile, subdir string) error {
+	if source == "" {
+		return nil
+	}
+	srcPath := filepath.Join(source, subdir)
+	target, err := filepath.EvalSymlinks(srcPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(target)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return os.Symlink(target, filepath.Join(profile, subdir))
+	}
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		return err
+	}
+	hasConflict := false
+	for _, entry := range entries {
+		if isConflictingPiExtensionEntry(entry.Name(), filepath.Join(target, entry.Name())) {
+			hasConflict = true
+			break
+		}
+	}
+	if !hasConflict {
+		return os.Symlink(target, filepath.Join(profile, subdir))
+	}
+	dstDir := filepath.Join(profile, subdir)
+	if err := os.MkdirAll(dstDir, 0700); err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		entryPath := filepath.Join(target, entry.Name())
+		if isConflictingPiExtensionEntry(entry.Name(), entryPath) {
+			continue
+		}
+		entryTarget, err := filepath.EvalSymlinks(entryPath)
+		if err != nil {
+			continue
+		}
+		if err := os.Symlink(entryTarget, filepath.Join(dstDir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func stagePiPackages(source, profile string) error {
 	if source == "" {
 		return nil
@@ -183,6 +425,9 @@ func stagePiPackages(source, profile string) error {
 		for _, manifest := range manifests {
 			name := filepath.Dir(manifest)
 			target := filepath.Join(modules, name)
+			if isConflictingPiPackageDir(name, target) {
+				continue
+			}
 			link := filepath.Join(npm, "node_modules", name)
 			if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
 				return err
@@ -209,7 +454,17 @@ func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 	if err := os.Mkdir(profile, 0700); err != nil {
 		return nil, err
 	}
-	if err := snapshotProfile(account.source, profile, "settings.json", "auth.json", "models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "extensions", "skills", "prompts", "themes", "packages", "node_modules"); err != nil {
+	links := []string{"auth.json", "models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "themes", "node_modules"}
+	if err := linkProfileFiles(account.source, profile, links...); err != nil {
+		return nil, err
+	}
+	if err := stagePiSettings(account.source, profile); err != nil {
+		return nil, err
+	}
+	if err := stagePiDirectory(account.source, profile, "extensions"); err != nil {
+		return nil, err
+	}
+	if err := stagePiDirectory(account.source, profile, "packages"); err != nil {
 		return nil, err
 	}
 	if err := stagePiPackages(account.source, profile); err != nil {
@@ -262,8 +517,32 @@ func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 	if account.named {
 		env = namedEnvironment(dir)
 	}
-	cmd.Env = append(env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
-		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding)
+	cmd.Env = cleanProcessEnv(append(env, "PATH="+proc.UserPath(), "PI_CODING_AGENT_DIR="+profile,
+		"AW_MEMBER_MCP_URL="+req.MCPURL, "AW_MEMBER_MCP_TOKEN=", "AW_MEMBER_MCP_BINDING_FILE="+binding), req.CWD)
+	if req.Boundary != nil {
+		var files []executableFile
+		if run.scope.binding != nil {
+			files = run.scope.binding.files
+		}
+		roRoots := profileReadRoots(account.source, append(links, "extensions", "packages", "npm/node_modules")...)
+		if run.bindingDir != "" {
+			roRoots = append(roRoots, run.bindingDir)
+		}
+		rwRoots := []string{dir, sessionDir}
+		if account.named && account.source != "" {
+			rwRoots = append(rwRoots, account.source)
+		}
+		res, err := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			PolicyDir:       dir,
+			ExecutableFiles: files,
+			ReadOnlyRoots:   roRoots,
+			WritableRoots:   rwRoots,
+		})
+		if err != nil {
+			return nil, err
+		}
+		run.boundary = res
+	}
 	return cmd, nil
 }
 

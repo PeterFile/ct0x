@@ -86,7 +86,7 @@ export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Pro
       {!skill.project_id && <p role="alert">无法核实来源项目，请重新读取技能快照。</p>}
       {refreshing && <p role="status">正在核对原快照…</p>}
       {archived && <p>恢复{context.archivedScope === "project" ? "项目" : "频道"}后才能提升。</p>}
-      <Check label="确认允许在全局技能库复用此正文" name="confirm" required />
+      <Check label={skill.resources?.length ? "确认允许在全局技能库复用此正文和资源" : "确认允许在全局技能库复用此正文"} name="confirm" required />
       <Submit label="确认提升" busy={write.busy} primary />
     </Form>
   </details>;

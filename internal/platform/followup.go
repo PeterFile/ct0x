@@ -100,7 +100,8 @@ func (s *Service) routeSubarea(tx domain.Transaction, events *[]domain.Event, in
 		if len(recipients) == 1 && recipients[0] == owner {
 			reason = ownerUnavailable.Message
 		}
-		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, reason, nil)
+		outcomes := unavailableRecipients(recipients, members, reason)
+		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, reason, nil, outcomes...)
 	}
 	proposal := &routeproposal.Proposal{Intent: routeproposal.Discuss, TaskID: task.ID}
 	intent.RouteKind = "subarea_owner"

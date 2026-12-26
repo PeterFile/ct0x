@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -321,5 +322,32 @@ func TestHistoryChangedFilesIncludedAndBudgeted(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"changed_files"`)) {
 		t.Fatalf("missing changed_files in serialized packet: %s", raw)
+	}
+}
+
+func TestDeliveryOutcomesDoNotDisplaceUserInput(t *testing.T) {
+	trigger := message(2, strings.Repeat("x", 63<<10))
+	trigger.RecipientMemberIDs = []domain.ID{"lead", "peer"}
+	trigger.Route = &domain.MessageRouteReceipt{
+		Status: domain.MessageRouteResolved, QueueState: "processing",
+		DeliveryOutcomes: []domain.RecipientDeliveryOutcome{
+			{RecipientMemberID: "lead", Status: domain.DeliveryOutcomeDelivered, DeliveryID: "internal-delivery"},
+			{RecipientMemberID: "peer", Status: domain.DeliveryOutcomeFailed, Reason: strings.Repeat("未送达", 128)},
+		},
+	}
+	prior := message(1, "上轮问题")
+	prior.Route = trigger.Route
+	in := Input{Scope: scope, Responsibility: "接话人", History: []domain.Message{prior}, Pending: []domain.Message{trigger}, MaxBytes: 64 << 10}
+	raw, err := Build(in)
+	if err != nil || len(raw) > in.MaxBytes {
+		t.Fatalf("delivery metadata displaced the user input: size=%d err=%v", len(raw), err)
+	}
+	var got packet
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Pending) != 1 || got.Pending[0].Content != trigger.Content ||
+		len(got.History) != 1 || got.History[0].Content != prior.Content || !slices.Equal(got.Pending[0].RecipientMemberIDs, trigger.RecipientMemberIDs) {
+		t.Fatalf("pending message, audience or prior message lost: %v", err)
+	}
+	if bytes.Contains(raw, []byte("delivery_outcomes")) || len(trigger.Route.DeliveryOutcomes) != 2 {
+		t.Fatal("route outcomes must remain on the original receipt and outside the provider prompt")
 	}
 }

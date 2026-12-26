@@ -175,6 +175,7 @@ type TurnControls struct {
 
 type Input struct {
 	TurnControls
+	WorkspaceDir     string
 	ReferenceRoots   map[domain.ID]string
 	Collaboration    *CollaborationBudget
 	SubareaID        domain.ID
@@ -232,6 +233,7 @@ type contextState struct {
 
 type packet struct {
 	TurnControls
+	WorkspaceDir   string               `json:"workspace_dir,omitempty"`
 	ReferenceRoots map[domain.ID]string `json:"reference_roots,omitempty"`
 	Collaboration  *CollaborationBudget `json:"collaboration_budget,omitempty"`
 	AfterSequence  int64                `json:"after_sequence,omitempty"`
@@ -255,12 +257,21 @@ type packet struct {
 	Pending        []domain.Message     `json:"pending"`
 }
 
+func promptMessage(m domain.Message) domain.Message {
+	if m.Route != nil && len(m.Route.DeliveryOutcomes) > 0 {
+		route := *m.Route
+		route.DeliveryOutcomes = nil
+		m.Route = &route
+	}
+	return m
+}
+
 func Build(in Input) ([]byte, error) {
 	if in.Scope.ProjectID == "" || in.Scope.ChannelID == "" ||
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
 		return nil, ErrInvalid
 	}
-	p := packet{TurnControls: in.TurnControls, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
+	p := packet{TurnControls: in.TurnControls, WorkspaceDir: in.WorkspaceDir, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
 		AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
 		Collaboration: in.Collaboration, History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
@@ -338,6 +349,7 @@ func Build(in Input) ([]byte, error) {
 				return nil, ErrInvalid
 			}
 			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
+			m = promptMessage(m)
 			if i == 1 {
 				p.Pending = append(p.Pending, m)
 			} else if (in.TaskID != "" || m.Sequence > max(covered, in.AfterSequence)) &&
@@ -360,10 +372,14 @@ func Build(in Input) ([]byte, error) {
 	}
 	for _, message := range retained {
 		if !slices.ContainsFunc(p.Pending, func(pending domain.Message) bool { return pending.ID == message.ID }) {
-			p.Retained = append(p.Retained, message)
+			p.Retained = append(p.Retained, promptMessage(message))
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && p.WorkspaceDir != "" {
+		p.WorkspaceDir = ""
+		minimal, err = json.Marshal(p)
+	}
 	if len(minimal) > in.MaxBytes && p.Collaboration != nil {
 		p.Collaboration = nil
 		minimal, err = json.Marshal(p)

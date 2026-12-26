@@ -143,6 +143,9 @@ func (d *registeredDriver) probe(ctx context.Context, batch bool) (domain.Provid
 	}
 	status.DriverSpec = d.spec.Clone()
 	status.MCPToolRoute = status.MCPToolRoute && d.spec.Capabilities.MCPToolRoute
+	if status.BoundaryEnforcement == "" {
+		status.BoundaryEnforcement, status.BoundaryReason = domain.BoundaryUnavailable, "驱动未声明执行边界"
+	}
 	return status, ctx.Err()
 }
 

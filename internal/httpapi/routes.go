@@ -95,9 +95,18 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
+		localAccountRoute(read("/api/v1/skills/{skill}/versions", pageFields+" project_id", func(q request) (domain.SkillVersions, error) {
+			return s.SkillVersions(q.ctx, q.scope.ProjectID, q.id("skill"), q.page)
+		})),
 		read("/api/v1/skills/{skill}", scopeFields, func(q request) (domain.SkillSnapshot, error) {
 			return s.Skill(q.ctx, q.scope, q.id("skill"))
 		}),
+		localAccountRoute(read("/api/v1/bots", pageFields, func(q request) (domain.Page[domain.Bot], error) {
+			return s.Bots(q.ctx, q.page)
+		})),
+		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
+			return s.Bot(q.ctx, q.id("bot"))
+		})),
 		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
 		})),
@@ -310,9 +319,24 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/providers/{provider}/configuration", "", http.StatusOK, func(q request, body domain.ConnectionModel, mutation domain.Mutation) (domain.ConnectionModel, error) {
 			return s.ConfigureProviderConnection(q.ctx, string(q.id("provider")), body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports/preview", "", http.StatusOK, func(q request, body domain.SkillPreviewInput, _ domain.Mutation) (domain.SkillImportPreview, error) {
+			return s.PreviewSkills(q.ctx, body)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports", "", http.StatusCreated, func(q request, body domain.SkillImportInput, m domain.Mutation) (domain.Page[domain.SkillSnapshot], error) {
+			return s.ImportSkills(q.ctx, body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skills/{skill}/rollback", "", http.StatusOK, func(q request, body domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.RollbackSkill(q.ctx, q.id("skill"), body, m)
+		})),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, "/api/v1/bots", "", http.StatusCreated, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
+			return s.SaveBot(q.ctx, "", body, mutation)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/bots/{bot}", "", http.StatusOK, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
+			return s.SaveBot(q.ctx, q.id("bot"), body, mutation)
+		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/agent-profiles", "", http.StatusCreated, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
 			return s.SaveProfile(q.ctx, "", body, mutation)
 		})),

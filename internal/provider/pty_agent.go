@@ -171,6 +171,9 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 		return receipt, err
 	}
 	caps := d.Spec().Capabilities
+	if req.Boundary != nil {
+		receipt.BoundaryEnforcement = domain.BoundaryEnforced
+	}
 	receipt, promptCacheKeyApplied, drained, err := runPTYProtocol(ctx, process, &stream, run.cancel, data, requestID, req, caps.Resume || caps.Compact, receipt, event)
 	if drained {
 		forget()

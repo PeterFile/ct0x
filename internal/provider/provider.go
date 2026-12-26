@@ -94,6 +94,9 @@ func (p *cliBinary) run(ctx context.Context, req domain.RunRequest, event func(d
 	if !filepath.IsAbs(req.CWD) || !filepath.IsAbs(p.runtimeDir) {
 		return r, domain.Invalid
 	}
+	if err := validateRunBoundary(req.Boundary); err != nil {
+		return r, err
+	}
 	choice := p.choice()
 	path, e := p.executable(choice)
 	if e != nil {

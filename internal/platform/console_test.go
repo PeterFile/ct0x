@@ -93,7 +93,7 @@ func TestConsoleTaskRunReportsExecution(t *testing.T) {
 		got.Receipt.State != domain.RunSucceeded || got.Trigger == nil {
 		t.Fatal("任务运行详情缺少执行来源或回执")
 	}
-	if got.WorkspaceAccess != "会话目录" {
+	if got.WorkspaceAccess != "项目托管工作区" {
 		t.Fatalf("没有项目目录时，工作位置显示为 %q", got.WorkspaceAccess)
 	}
 	if got.Submission != nil {

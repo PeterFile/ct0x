@@ -1,0 +1,194 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { pendingWrites, request } from "../../api/client";
+import type { AgentProfile, Bot } from "../../api/types";
+import { accountDriver } from "../../test/accountDriver";
+import { stubDialogMethods } from "../../test/dialog";
+import { Bots } from "./Bots";
+
+stubDialogMethods();
+
+const path = "/api/v1/bots";
+const stamp = "2026-12-26T01:00:00Z";
+const bot: Bot = { id: "reviewer", workspace_id: "ws", name: "复核", role: "核对资料", provider_id: "test",
+  avatar: { shape: "star", tint: "blue" }, created_at: stamp, updated_at: stamp };
+const providers = [accountDriver("test", "本地测试")];
+const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const type = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
+const page = (items: unknown[], next_cursor = "") => Response.json({ items, next_cursor });
+
+function open() {
+  const save = vi.fn();
+  render(<Bots providers={providers} revision={0} templateRevision={0} onMutation={save} />);
+  return save;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保存，重试沿用原请求", async () => {
+  const calls: RequestInit[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([]);
+    if (url !== path || init.method !== "POST") throw Error("意外写入");
+    calls.push(init);
+    if (calls.length === 1) throw new TypeError();
+    return Response.json({ ...bot, ...JSON.parse(String(init.body)) });
+  });
+  const save = open();
+  await screen.findByText("暂无 Bot");
+  click("新建 Bot");
+  click("保存 Bot");
+  expect(screen.getByLabelText("名称")).toHaveFocus();
+  expect(screen.getAllByRole("alert")).toHaveLength(3);
+  type("名称", " 复核 ");
+  type("角色", " 核对资料 ");
+  type("技能", "sql， review");
+  click("选择头像");
+  fireEvent.click(screen.getByRole("radio", { name: "星星" }));
+  fireEvent.click(screen.getByRole("radio", { name: "蓝色" }));
+  click("收起头像选项");
+  click(/^选择 Agent/);
+  click("本地测试");
+  click("应用选择");
+  expect(screen.queryByRole("button", { name: /选择账号/ })).toBeNull();
+  click("保存 Bot");
+  await screen.findByText("原样重试");
+  expect(screen.getByLabelText("角色")).toBeDisabled();
+  expect(pendingWrites()).toHaveLength(1);
+  expect(save).not.toHaveBeenCalled();
+  click("原样重试");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(calls).toHaveLength(2);
+  const keys = calls.map(call => new Headers(call.headers).get("Idempotency-Key"));
+  expect(keys[0]).toBeTruthy();
+  expect(keys[0]).toEqual(keys[1]);
+  expect(calls[0].body).toEqual(calls[1].body);
+  expect(JSON.parse(String(calls[0].body))).toEqual({ name: "复核", role: "核对资料", provider_id: "test",
+    avatar: bot.avatar, skills: ["sql", "review"], model: "", thinking_level: "" });
+  expect(pendingWrites()).toHaveLength(0);
+  expect(localStorage.getItem("aw:v1:avatar:reviewer")).toBeNull();
+  expect(screen.getByRole("button", { name: "新建 Bot" })).toHaveFocus();
+});
+
+it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、工具或旧成员引用", async () => {
+  const source: AgentProfile = { id: "s1", workspace_id: "ws", created_at: stamp, updated_at: stamp,
+    role: bot.role, provider_id: "test", name: "预设复核", model: "model-a", thinking_level: "high",
+    skills: ["sql"], tools: ["create_task"], account_policy: { account_id: "account", auth_revision: 7 } };
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("/agent-profiles")) return page([{ ...source, name: "已归档", id: "s0", archived_at: stamp }, source]);
+    if (url.startsWith(path + "?")) return page([]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body);
+    return Response.json({ ...bot, ...body });
+  });
+  const save = open();
+  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "预设复核" }));
+  expect(screen.getByLabelText("名称")).toHaveValue("预设复核");
+  expect(screen.getByLabelText("技能")).toHaveValue("sql");
+  expect(screen.queryByRole("button", { name: /账号/ })).toBeNull();
+  type("技能", "");
+  click(/^选择 Agent/);
+  click(/^沿用 Agent 默认模型/);
+  click("应用选择");
+  click("保存 Bot");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual([{ name: "预设复核", role: bot.role, provider_id: "test", template_profile_id: "s1",
+    avatar: expect.objectContaining({ shape: expect.any(String), tint: expect.any(String) }),
+    model: "", thinking_level: "", skills: [] }]);
+});
+
+it("读取失败后可重试、翻页查找并编辑 Bot，拒绝错误回执，原请求保留到确认", async () => {
+  let failed = true;
+  let mismatch = true;
+  const methods: string[] = [];
+  const original = { ...bot, template_profile_id: "s1", tools: ["read_history"] };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) {
+      if (failed) return Response.json({ error: { message: "服务忙" } }, { status: 503 });
+      return url.includes("before=more") ? page([original]) : page([{ ...bot, name: "开发", role: "编写代码", id: "developer" }], "more");
+    }
+    methods.push(init.method + " " + url);
+    return Response.json({ ...original, ...JSON.parse(String(init.body)), id: mismatch ? "wrong" : bot.id });
+  });
+  const save = open();
+  expect(await screen.findByRole("alert")).toHaveTextContent("服务忙");
+  expect(screen.queryByText("暂无 Bot")).toBeNull();
+  failed = false;
+  click("重新读取 Bot");
+  const row = await screen.findByRole("article", { name: "复核" });
+  fireEvent.change(screen.getByLabelText("搜索 Bot"), { target: { value: "核对资料" } });
+  expect(screen.queryByRole("article", { name: "开发" })).toBeNull();
+  fireEvent.click(within(row).getByRole("button", { name: "编辑 Bot" }));
+  expect(screen.getByRole("img", { name: "预览 蓝色星星" })).toBeVisible();
+  click("选择头像");
+  fireEvent.click(screen.getByRole("radio", { name: "南瓜" }));
+  fireEvent.keyDown(screen.getByRole("radio", { name: "南瓜" }), { key: "Escape" });
+  expect(screen.getByRole("button", { name: "选择头像" })).toHaveFocus();
+  expect(screen.getByText("未保存")).toBeVisible();
+  click("保存 Bot");
+  expect(await screen.findByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(save).not.toHaveBeenCalled();
+  const [write] = pendingWrites();
+  expect(write.body).toEqual({ name: bot.name, role: bot.role, provider_id: "test", avatar: { shape: "pumpkin", tint: "orange" },
+    model: "", thinking_level: "", skills: [] });
+  await expect(request(write.path, write)).rejects.toThrow("回执与原请求不符");
+  expect(pendingWrites()).toHaveLength(1);
+  mismatch = false;
+  click("原样重试");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(methods).toEqual(Array(3).fill("PUT " + path + "/reviewer"));
+});
+
+it("新建过程中模板被归档时保留输入并阻止按过期模板提交", async () => {
+  const template = { id: "source", name: "复核模板", role: "验收", provider_id: "test", updated_at: stamp };
+  let archived = false;
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method !== "GET") writes.push(init);
+    return page(url.includes("/agent-profiles") && !archived ? [template] : []);
+  });
+  const view = (revision: number) => <Bots providers={providers} revision={0} templateRevision={revision} onMutation={vi.fn()} />;
+  const { rerender } = render(view(1));
+  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "复核模板" }));
+  type("名称", "复核二组");
+  archived = true;
+  rerender(view(2));
+  expect(await screen.findByRole("alert")).toHaveTextContent("模板已变更或不可用");
+  expect(screen.getByLabelText("名称")).toHaveValue("复核二组");
+  expect(screen.getByRole("button", { name: "保存 Bot" })).toBeDisabled();
+  click("返回 Bot 列表");
+  click("放弃修改");
+  expect(screen.getByRole("button", { name: "从模板创建" })).toHaveFocus();
+  expect(writes).toEqual([]);
+});
+
+it("重名冲突后保留草稿，修改名称后可重新提交", async () => {
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(path + "?")) return page([bot]);
+    const body = JSON.parse(String(init.body));
+    writes.push(body.name);
+    if (writes.length === 1) {
+      return Response.json({ error: { code: "conflict", message: "工作区已有同名 Bot，请换一个名称" } }, { status: 409 });
+    }
+    return Response.json({ ...bot, ...body });
+  });
+  const save = open();
+  fireEvent.click(await screen.findByRole("button", { name: "编辑 Bot" }));
+  type("名称", "复核二组");
+  type("角色", "补充来源");
+  click("保存 Bot");
+  expect(await screen.findByRole("alert")).toHaveTextContent("同名 Bot");
+  expect(screen.getByLabelText("角色")).toHaveValue("补充来源");
+  expect(pendingWrites()).toHaveLength(0);
+  type("名称", "复核三组");
+  click("保存 Bot");
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(writes).toEqual(["复核二组", "复核三组"]);
+});

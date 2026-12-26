@@ -366,7 +366,7 @@ func TestDDLContractSkillAndPendingWakeupIndexes(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(targetSchemaSQL); err != nil {
+	if _, err := db.Exec(targetSchemaSQL + skillImportSchema); err != nil {
 		t.Fatal(err)
 	}
 

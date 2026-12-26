@@ -101,18 +101,35 @@ const messageRecipientIDs = `json((SELECT json_group_array(recipients.recipient_
 	FROM (SELECT DISTINCT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id ORDER BY d.recipient_member_id) recipients))`
 
 const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
-	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 4
-	WHEN w.state='claimed' THEN 3
-	WHEN w.state='pending' THEN 2
-	WHEN w.state IN ('settled','suppressed') THEN 1 END)
-	WHEN 4 THEN 'awaiting_reconciliation'
-	WHEN 3 THEN 'processing'
-	WHEN 2 THEN 'queued'
+	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 5
+	WHEN w.state='claimed' THEN 4
+	WHEN w.state='pending' THEN 3
+	WHEN w.state='suppressed' THEN 2
+	WHEN w.state='settled' THEN 1 END)
+	WHEN 5 THEN 'awaiting_reconciliation'
+	WHEN 4 THEN 'processing'
+	WHEN 3 THEN 'queued'
+	WHEN 2 THEN 'suppressed'
 	WHEN 1 THEN 'settled' END
 	FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
 	LEFT JOIN turns t ON t.project_id=w.project_id AND t.channel_id=w.channel_id AND t.member_id=w.member_id
 		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
 	WHERE d.message_id=m.id),'')`
+
+const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
+	WHEN w.state='suppressed' THEN json_set(o.value,'$.status','suppressed','$.reason','投递已停止，成员未继续处理此消息')
+	WHEN o.value->>'status'='collecting' AND EXISTS (
+		SELECT 1 FROM wakeups inviter WHERE inviter.delivery_id=i.delivery_id
+			AND inviter.project_id=m.project_id AND inviter.channel_id=m.channel_id
+			AND inviter.state IN ('settled','suppressed')
+	) THEN json_set(o.value,'$.status','failed','$.reason','发起人的执行已结束，未转交私下讨论邀请')
+	ELSE o.value END))
+	FROM json_each((SELECT a.payload_json FROM audit_events a
+		WHERE i.state<>'pending' AND a.entity_type='message_route' AND a.entity_id=m.id
+			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type='chat_route_receipt'
+		ORDER BY a.seq DESC LIMIT 1),'$.route.delivery_outcomes') o
+	LEFT JOIN wakeups w ON w.delivery_id=o.value->>'delivery_id' AND w.member_id=o.value->>'recipient_member_id'
+		AND w.project_id=m.project_id AND w.channel_id=m.channel_id))`
 
 const workInputState = `(SELECT CASE WHEN i.status='consumed' THEN 'processed'
 	WHEN EXISTS(SELECT 1 FROM turns t JOIN attempts a ON a.turn_id=t.id
@@ -138,7 +155,7 @@ const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),
 		FROM message_steers s WHERE s.message_id=m.id),
 	(SELECT json_object(
 		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
-		'work_input_state',` + workInputState + `,'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'queue_state',` + messageQueueState + `)
+		'work_input_state',` + workInputState + `,'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'delivery_outcomes',` + messageDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
 		FROM channel_dispatch_intents i
 		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
 		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),

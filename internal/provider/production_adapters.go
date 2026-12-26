@@ -218,6 +218,7 @@ type adapterCommand struct {
 	cleanup     func()
 	environment []string
 	proxy       *adapterProxy
+	boundary    boundaryResult
 }
 
 func (p *adapterCommand) revoke() {
@@ -273,6 +274,30 @@ func (d *adapterDriver) relay(req domain.RunRequest) (mcp, public bool) {
 	return d.Capabilities.MCPToolRoute && req.MCPURL != "", d.Capabilities.Network && (req.NetworkMode == "" || req.NetworkMode == domain.NetworkPublicEgress)
 }
 
+func (d *adapterDriver) workspaceBoundary(req domain.RunRequest, work string) *domain.RunBoundary {
+	if req.Boundary == nil || d.Capabilities.Workspace {
+		return req.Boundary
+	}
+	b := *req.Boundary
+	b.ProjectWorkDir = work
+	b.ReadOnlyRoots, b.WritableRoots = nil, nil
+	return &b
+}
+
+func (d *adapterDriver) workspaceGrants(req domain.RunRequest, writable []string) ([]string, []string) {
+	if req.Boundary == nil || !d.Capabilities.Workspace {
+		return nil, writable
+	}
+	writable = append(writable, req.Boundary.WritableRoots...)
+	var readOnly []string
+	for _, root := range req.Boundary.ReadOnlyRoots {
+		if !boundaryContainedByAny(root, writable) {
+			readOnly = append(readOnly, root)
+		}
+	}
+	return readOnly, writable
+}
+
 func (d *adapterDriver) directCommand(ctx context.Context, req domain.RunRequest, terminal bool) (*adapterCommand, error) {
 	root := ""
 	if d.production != nil {
@@ -313,8 +338,33 @@ func (d *adapterDriver) directCommand(ctx context.Context, req domain.RunRequest
 		cmd.Env = append(cmd.Env, "AW_SESSION_DIR="+home)
 	}
 	cmd.Env = append(cmd.Env, d.accountEnvironment(req)...)
+	cmd.Env = cleanProcessEnv(cmd.Env, work)
 	req.CWD = work
-	return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup}, nil
+	var boundary boundaryResult
+	if req.Boundary != nil {
+		rwRoots := []string{dir, work}
+		if home != dir && home != work {
+			rwRoots = append(rwRoots, home)
+		}
+		if req.AccountHome != "" {
+			rwRoots = append(rwRoots, req.AccountHome)
+		}
+		file := d.file
+		if file.path == "" {
+			file.path = d.Path
+		}
+		var wrapErr error
+		boundary, wrapErr = wrapBoundaryCommand(cmd, d.workspaceBoundary(req, work), boundaryLaunch{
+			PolicyDir:       dir,
+			ExecutableFiles: []executableFile{file},
+			WritableRoots:   rwRoots,
+		})
+		if wrapErr != nil {
+			capsule.cleanup()
+			return nil, wrapErr
+		}
+	}
+	return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup, boundary: boundary}, nil
 }
 
 func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, terminal *adapterTerminal) (*adapterCommand, error) {
@@ -337,9 +387,13 @@ func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, term
 			capsule.cleanup()
 			return nil, err
 		}
-		cmd.Dir, cmd.Env = capsule.work, capsule.env(false)
+		cmd.Dir, cmd.Env = capsule.work, cleanProcessEnv(capsule.env(false), capsule.work)
 		req.CWD = capsule.work
-		return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup}, nil
+		var boundary boundaryResult
+		if req.Boundary != nil {
+			boundary.Enforcement = domain.BoundaryEnforced
+		}
+		return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup, boundary: boundary}, nil
 	}
 	plan := &adapterCommand{cleanup: capsule.cleanup}
 	prepared := false
@@ -416,9 +470,11 @@ func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, term
 			env = append(env, proxyEnv...)
 		}
 	}
+	env = cleanProcessEnv(env, workDir)
+	readOnlyRoots, writableRoots := d.workspaceGrants(req, writableRoots)
 	cmd, err := policySandboxCommand(adapterSandbox{
 		root: capsule.root, profile: profileDir, work: workDir, binary: capsule.executable,
-		args: d.Args, writable: writableRoots, ports: loopbackPorts, env: env,
+		args: d.Args, readOnly: readOnlyRoots, writable: writableRoots, ports: loopbackPorts, env: env,
 		proxySock: proxySock, proxyPort: proxyPort, terminal: terminal, scoped: d.production.mode == adapterScoped,
 	})
 	if err != nil {
@@ -427,6 +483,9 @@ func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, term
 	req.CWD = workDir
 	if d.production.mode == adapterScoped {
 		plan.environment = env
+	}
+	if req.Boundary != nil {
+		plan.boundary.Enforcement = domain.BoundaryEnforced
 	}
 	plan.cmd, plan.request = cmd, req
 	prepared = true
