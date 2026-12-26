@@ -6,6 +6,7 @@ import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
+import { TaskDependencyField } from "../operations/TaskDependencyField";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
 import { recipientNames } from "./mentions";
@@ -61,7 +62,8 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   const path = context.path + "/subareas";
   const field = useId();
   const [draft, setDraft] = useState(() => readLocal<SubareaInput>(key, { title: "" }));
-  const [restored] = useState(() => !!(draft.title.trim() || draft.description?.trim() || draft.assignee_member_id || draft.references?.length));
+  const [restored] = useState(() => !!(draft.title.trim() || draft.description?.trim() || draft.assignee_member_id ||
+    draft.references?.length || draft.depends_on?.length));
   const [unknown, setUnknown] = useState(false);
   const write = useWrite(request, context.onRefresh);
   const names = recipientNames(context.members);
@@ -119,6 +121,8 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       {members.map(item => <option key={item.id} value={item.id}>{names.get(item.id)?.recipient}</option>)}
     </select></label>
     {missing && <p role="alert" id={field + "-missing"}>请改选频道默认接话人或其他可用成员。</p>}
+    <TaskDependencyField path={context.path} request={request} selected={draft.depends_on ?? []}
+      disabled={write.busy} onChange={ids => change({ depends_on: ids.length ? ids : undefined })} />
     <ReferenceList items={draft.references} onRemove={item => change({ references: draft.references?.filter(other => other !== item) })} />
     <ReferencePicker path={context.path} selected={draft.references} label="引用文件或任务"
       onSelect={item => change({ references: [...draft.references ?? [], item] })} />
@@ -135,7 +139,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       {!draft.title.trim() && <small>填写名称后可创建</small>}
       <button type="button" disabled={write.busy} onClick={onBack}>返回列表</button>
       <button className="primary" disabled={write.busy || !draft.title.trim() || !!missing}>
-        {write.busy ? "正在创建…" : same ? "重试创建并开始" : "创建并开始"}
+        {write.busy ? "正在创建…" : (same ? "重试" : "") + (draft.depends_on?.length ? "创建并等待前置" : "创建并开始")}
       </button>
     </div>
   </form>;
@@ -232,7 +236,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           {results && !results.length && !context.error && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
           {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
             <h3>{group.label}子区　{group.tasks.length}
-              {group.tasks.some(task => task.pause_state || task.status === "failed" || task.status === "stopped") &&
+              {group.tasks.some(task => task.pause_state || ["failed", "dependency_failed", "stopped"].includes(task.status)) &&
                 <small>含暂停、停止或失败的任务</small>}
             </h3>
             {group.tasks.map(task => <SubareaEntry key={task.id} task={task} context={inDialog} preview />)}
@@ -279,6 +283,7 @@ function SubareaStatusIcon({ task, members }: { task: Task; members: Member[] })
     task.assignee_member_id ? "负责人不可用" : "待分派";
   return <span className="subarea-status-icon" role="img" aria-label={taskStatusLabel(task)} aria-description={description} data-state={taskStatusState(task)}>
     <TaskMark task={task} />
+    {!task.pause_state && ["waiting_dependencies", "dependency_failed"].includes(task.status) && taskStatusLabel(task)}
   </span>;
 }
 

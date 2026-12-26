@@ -87,7 +87,7 @@ export function scopedQuery(path: string, scope?: Scope) {
   return query(path, { project_id: scope?.project_id, channel_id: scope?.channel_id });
 }
 
-export function useRead<T>(context: PanelContext, path?: string, policy: boolean | "onOpen" = false) {
+export function useRead<T>(context: Pick<PanelContext, "request" | "revision">, path?: string, policy: boolean | "onOpen" | "retain" = false) {
   const fresh = policy === true;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; revision: number; attempt: number; data: T }>();
@@ -110,8 +110,9 @@ export function useRead<T>(context: PanelContext, path?: string, policy: boolean
       },
       cause => {
         if (controller.signal.aborted) return;
-        setResult(undefined);
-        setError({ path, revision, attempt, text: errorText(cause), status: failure(cause).status });
+        const { status } = failure(cause);
+        if (policy !== "retain" || (status && status < 500)) setResult(undefined);
+        setError({ path, revision, attempt, text: errorText(cause), status });
       },
     );
     return () => controller.abort();

@@ -24,6 +24,7 @@ import "../chat/channel-todos.css";
 import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { hasTaskContent, useTaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
+import { TaskDependencies } from "./TaskDependencies";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
 
 export const runStates = {
@@ -112,7 +113,7 @@ export function Tasks({ context, write }: ViewProps) {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
-  const detail = useRead<TaskDetails>(context, taskPath);
+  const detail = useRead<TaskDetails>(context, taskPath, "retain");
 
   useEffect(() => {
     setTaskMenu(null);
@@ -183,7 +184,7 @@ export function Tasks({ context, write }: ViewProps) {
   ]);
   for (const item of filteredItems) {
     const group = isTaskDone(item) ? "已结束" : item.state === "running" ? "进行中" :
-      item.state === "queued" ? "待开始" : "待你处理";
+      item.state === "queued" || item.state === "waiting_dependencies" ? "待开始" : "待你处理";
     groups.get(group)?.push(item);
   }
   const [showClosed, setShowClosed] = useState(false);
@@ -298,7 +299,7 @@ export function Tasks({ context, write }: ViewProps) {
       <button type="button" className="button-link" disabled={detail.loading} onClick={detail.retry}>重新读取任务详情</button>
     </div> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
-        refreshing={detail.loading} reload={detail.retry} />}
+        refreshing={detail.loading || !!detail.error} reload={detail.retry} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
@@ -467,6 +468,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   } : undefined;
   return <>
     <TaskOverview task={task} activity={activity} context={context} moreActions={moreActions} moreTriggerRef={moreTriggerRef}
+      dependencies={<TaskDependencies task={task} context={context} write={write} />}
       showLatest={behind && !question ? showLatest : undefined} />
     <div className="task-body" ref={body} onScroll={onScroll}>
       {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}

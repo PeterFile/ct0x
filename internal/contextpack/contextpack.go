@@ -155,11 +155,17 @@ type Report struct {
 }
 
 type ExecutorHandoff struct {
-	TurnID    domain.ID                 `json:"turn_id"`
-	AttemptID domain.ID                 `json:"attempt_id"`
-	State     domain.RunState           `json:"state"`
-	Tools     []domain.LiveToolActivity `json:"tools,omitempty"`
-	Cropped   bool                      `json:"cropped,omitempty"`
+	ExecutorProgress
+	AttemptID domain.ID          `json:"attempt_id"`
+	Earlier   []ExecutorProgress `json:"earlier,omitempty"`
+}
+
+type ExecutorProgress struct {
+	TurnID  domain.ID                 `json:"turn_id"`
+	State   domain.RunState           `json:"state"`
+	Result  string                    `json:"result,omitempty"`
+	Tools   []domain.LiveToolActivity `json:"tools,omitempty"`
+	Cropped bool                      `json:"cropped,omitempty"`
 }
 
 type WorkInput struct {
@@ -212,6 +218,7 @@ type Input struct {
 	Facts            []domain.ContextFact
 	Teammates        []Teammate
 	TaskTeam         []Teammate
+	TaskDependencies []domain.TaskDependencyResult
 	TaskBoard        []TaskCard
 	Reports          []Report
 	WorkInputs       []WorkInput
@@ -281,6 +288,8 @@ type packet struct {
 	History        []HistoryMessage          `json:"history"`
 	Overflow       []Source                  `json:"overflow"`
 	Pending        []domain.Message          `json:"pending"`
+
+	TaskDependencies []domain.TaskDependencyResult `json:"task_dependencies,omitempty"`
 }
 
 func promptMessage(m domain.Message) domain.Message {
@@ -304,6 +313,7 @@ func Build(in Input) ([]byte, error) {
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard
 	} else {
+		p.TaskDependencies = in.TaskDependencies
 		p.Reports, p.WorkInputs, p.Teammates = in.Reports, in.WorkInputs, in.TaskTeam
 		p.ExecutorHandoff = in.ExecutorHandoff
 	}

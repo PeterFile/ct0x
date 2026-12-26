@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
@@ -78,9 +78,10 @@ type Props = {
   moreActions?: TaskMoreActions;
   moreTriggerRef?: RefObject<HTMLButtonElement | null>;
   showLatest?: () => void;
+  dependencies?: ReactNode;
 };
 
-export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest }: Props) {
+export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest, dependencies }: Props) {
   const state = taskStatusState(task);
   const created = new Date(task.created_at).getUTCFullYear() > 1 ? "创建于 " + formatDateTime(task.created_at) : "";
   const internalMoreRef = useRef<HTMLButtonElement>(null);
@@ -154,6 +155,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         </button>}
       </div>
       <TaskParticipants activity={activity} context={context} task={task} />
+      {dependencies}
     </div>
     {menu && hasMore && <ContextMenu x={menu.x} y={menu.y} label="任务操作" groups={groups} onClose={reason => {
       setMenu(null);

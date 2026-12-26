@@ -258,3 +258,101 @@ func TestExecutorSwitchRetryHonorsUnexpiredLimit(t *testing.T) {
 		t.Fatal("额度未恢复，手动重试不应到达目标驱动")
 	}
 }
+
+func TestExecutorSwitchRetryFromTaskGraph(t *testing.T) {
+	f := switchFixture(t, true, domain.ExecutionReceipt{State: domain.RunNotStarted, WriteEvidence: domain.WriteInputNotSent})
+	first := f.next(t)
+	file := "notes"
+	if err := os.WriteFile(filepath.Join(first.request.CWD, file), []byte("还要补上金额"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requestSwitch(t, f, first, domain.SwitchWait)
+	blocked := failedSwitch(t, f, first)
+	retry := func(id domain.ID, name string) (domain.Task, error) {
+		return f.s.RestoreTask(f.ctx, f.scope, f.task.ID, domain.RestoreTaskInput{ActiveAttemptID: id}, key(name))
+	}
+	if _, err := retry(first.identity.AttemptID, "stale-graph"); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("旧任务图可以重试新执行 %v", err)
+	}
+	restored, err := retry(blocked.ActiveAttemptID, "retry-graph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := retry(blocked.ActiveAttemptID, "retry-graph")
+	if err != nil || again.ActiveAttemptID != restored.ActiveAttemptID {
+		t.Fatal("同一恢复请求启动了多次执行")
+	}
+	next := f.next(t)
+	data, err := os.ReadFile(filepath.Join(next.request.CWD, file))
+	if err != nil || string(data) != "还要补上金额" || next.request.CWD == first.request.CWD ||
+		next.identity.AttemptID != restored.ActiveAttemptID || next.request.ProviderID != "other" ||
+		next.request.Model != "pro" || !strings.Contains(next.request.Prompt, "test passed") {
+		t.Fatalf("通过任务图重试时未保留切换目标或原进度 %v", err)
+	}
+	f.complete(t, next)
+}
+
+func TestExecutorSwitchLaterAnswerRetriesPendingDecisionOnce(t *testing.T) {
+	f := switchFixture(t, true)
+	owner := f.next(t)
+	question1 := f.ask(t, owner, "需要日期列吗")
+	question2 := f.ask(t, owner, "需要金额列吗")
+	requestSwitch(t, f, owner, domain.SwitchWait)
+	cfg := domain.BudgetConfig{Limits: []domain.BudgetLimit{{Scope: domain.TaskBudget, TargetID: f.task.ID, LimitUSD: 1}}, Rates: []domain.BudgetRate{}}
+	if _, err := f.s.SaveBudgets(f.ctx, cfg, key("limit")); err != nil {
+		t.Fatal(err)
+	}
+	f.complete(t, owner)
+	if _, err := f.s.AnswerDecision(f.ctx, question1.ID, domain.AnswerInput{Version: question1.Version, Text: "保留日期"}, key("date")); err != nil {
+		t.Fatal(err)
+	}
+	first := nextRun(t, f.p)
+	if first.SessionID != owner.request.SessionID {
+		t.Fatal("原执行不匹配")
+	}
+	waitBudgetStop(t, f.fixture, f.owner.ID, "模型单价")
+	cfg.Revision++
+	cfg.Limits = []domain.BudgetLimit{}
+	if _, err := f.s.SaveBudgets(f.ctx, cfg, key("restore")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.AnswerDecision(f.ctx, question2.ID, domain.AnswerInput{Version: question2.Version, Text: "保留金额"}, key("amount")); err != nil {
+		t.Fatal(err)
+	}
+	next := f.next(t)
+	if next.request.ProviderID != "other" || !strings.Contains(next.request.Prompt, "保留日期") || !strings.Contains(next.request.Prompt, "保留金额") {
+		t.Fatal("重试时没有收到两条已保存的答复")
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		wakes, err := r.TurnWakeups(next.identity.TurnID)
+		if err != nil {
+			return err
+		}
+		pending := map[domain.ID]bool{question1.SourceMessageID: true, question2.SourceMessageID: true}
+		for _, w := range wakes {
+			delivery, err := r.Delivery(f.scope, w.DeliveryID)
+			if err != nil {
+				return err
+			}
+			answer, err := r.Message(f.scope, delivery.MessageID)
+			if err != nil {
+				return err
+			}
+			if w.Reason != "decision_answer" || delivery.State != domain.DeliveryAccepted || delivery.RecipientMemberID != f.owner.ID || !pending[answer.ReplyToMessageID] {
+				t.Errorf("额外的唤醒或答复投递错误 %s %s", w.Reason, delivery.State)
+			}
+			delete(pending, answer.ReplyToMessageID)
+		}
+		if len(pending) != 0 {
+			t.Errorf("仍有 %d 条答复未接收", len(pending))
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.complete(t, next)
+	done, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || done.Status != domain.TaskCompleted || done.CompletedAttemptID != next.identity.AttemptID || len(f.p.runs) != 1 {
+		t.Fatalf("重复开轮或答复未接续 %s %v", done.Status, err)
+	}
+}

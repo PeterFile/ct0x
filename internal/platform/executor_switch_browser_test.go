@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +96,9 @@ func TestTaskExecutorSwitchBrowser(t *testing.T) {
 		default:
 			t.Errorf("意外的执行选择 %s %s %s", req.ProviderID, req.Model, req.ThinkingLevel)
 			return receipt, domain.Invalid
+		}
+		if before != "" && !strings.Contains(req.Prompt, "日期列已写入，金额待补。") {
+			t.Error("后续执行缺少已确认的文字进度")
 		}
 		data, err := os.ReadFile(path)
 		if before == "" && !errors.Is(err, os.ErrNotExist) || before != "" && (err != nil || string(data) != before) {

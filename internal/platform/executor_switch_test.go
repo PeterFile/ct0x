@@ -203,6 +203,7 @@ func TestExecutorSwitchContinuesSealedWork(t *testing.T) {
 			}
 			if err := json.Unmarshal([]byte(next.request.Prompt), &packet); err != nil || len(packet.Handoff.Tools) != 3 || packet.Handoff.Tools[0].Detail != "test passed" ||
 				strings.Contains(next.request.Prompt, "fixture-passphrase") || strings.Contains(next.request.Prompt, "example.invalid") ||
+				strings.Contains(next.request.Prompt, "不应发出的旧回复") ||
 				!packet.Handoff.Tools[2].Uncertain || !strings.Contains(next.request.Prompt, "请修改文件并发布结果") || strings.Contains(next.request.SystemPrompt, "test passed") {
 				t.Fatalf("工具结果、未完成步骤或原目标缺失 %+v %v", packet.Handoff, err)
 			}

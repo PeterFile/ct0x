@@ -54,7 +54,9 @@ var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + `
 		WHERE seed.project_id=wakeups.project_id AND seed.channel_id=wakeups.channel_id AND seed.task_id=wakeups.task_id
 			AND seed.assignment_id=wakeups.assignment_id AND seed.member_id=wakeups.member_id
 			AND seed.reason='authorized_work' AND seed.state='pending'))
-	AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=wakeups.task_id AND t.status='open' AND (` + taskPauseEvent + `)='pause_requested')
+	AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id=wakeups.task_id AND t.status='open' AND (
+		(` + taskPauseEvent + `)='pause_requested' OR
+		(` + taskDependenciesWaiting + ` AND EXISTS(SELECT 1 FROM assignments a WHERE a.id=wakeups.assignment_id AND a.status='active'))))
 	AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.state IN ` + activeRunStates + `
 	AND (t.project_id,t.channel_id,t.member_id) =
 		(wakeups.project_id,wakeups.channel_id,wakeups.member_id) AND t.task_id IS wakeups.task_id)

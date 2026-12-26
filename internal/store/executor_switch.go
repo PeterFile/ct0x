@@ -50,6 +50,15 @@ func (r repository) CurrentExecutorSwitch(assignment domain.ID) (domain.TaskExec
 	return x, err
 }
 
+func (r repository) PreviousExecutorTurns(x domain.TaskExecutorSwitch) ([]domain.Turn, error) {
+	return readList(r, scanTurn, turnSelect+` WHERE t.id IN (
+		SELECT turn_id FROM task_executor_switches WHERE assignment_id=? AND mandate_id=? AND authority_generation=?
+		AND task_revision=? AND task_id=? AND member_id=? AND project_id=? AND channel_id=? AND status='applied'
+		AND seq < (SELECT seq FROM task_executor_switches WHERE id=?) ORDER BY seq DESC LIMIT 4)
+		ORDER BY t.created_at DESC,t.id DESC`, x.AssignmentID, x.MandateID, x.AuthorityGeneration, x.TaskRevision,
+		x.TaskID, x.MemberID, x.ProjectID, x.ChannelID, x.ID)
+}
+
 func (r repository) SaveExecutorSwitch(x domain.TaskExecutorSwitch, prior domain.ExecutorSwitchStatus) error {
 	if prior == "" {
 		return r.exec(`INSERT INTO task_executor_switches(id,project_id,channel_id,task_id,task_revision,assignment_id,mandate_id,authority_generation,
@@ -173,7 +182,7 @@ func (r repository) ExecutorRetrySource(task domain.TaskDetails, x domain.TaskEx
 func (r repository) PendingExecutorInputs(w domain.Wakeup) ([]domain.Wakeup, error) {
 	return readList(r, scanWakeup, wakeupSelect+` WHERE project_id=?1 AND channel_id=?2 AND task_id=?3 AND assignment_id=?4 AND member_id=?5
 		AND state='pending' AND attempt_id IS NULL AND retry_of_turn_id IS NULL AND not_before IS NULL
-		AND reason IN ('task_input','delegation_report') AND NOT (`+pendingDelegationHandover+`)
+		AND reason IN ('task_input','decision_answer','delegation_report') AND NOT (`+pendingDelegationHandover+`)
 		AND EXISTS (SELECT 1 FROM deliveries d JOIN messages m ON m.id=d.message_id
 			JOIN assignments a ON a.id=?4 AND a.task_id=?3 AND a.worker_member_id=?5 AND a.status='active'
 			JOIN mandates g ON g.id=a.mandate_id AND g.status='active'
@@ -181,9 +190,18 @@ func (r repository) PendingExecutorInputs(w domain.Wakeup) ([]domain.Wakeup, err
 				(wakeups.reason='task_input' AND m.sender_id='user' AND m.source_kind='local_user_chat' AND EXISTS(
 					SELECT 1 FROM task_work_inputs i WHERE i.source_message_id=m.id AND i.assignment_id=a.id AND i.worker_member_id=?5
 					AND i.mandate_id=g.id AND i.task_revision=g.task_revision_at_admission AND i.status='pending'))
+				OR (wakeups.reason='decision_answer' AND m.sender_id='user' AND m.source_kind='local_user_policy' AND m.task_id=?3 AND EXISTS(
+					SELECT 1 FROM decisions q
+					JOIN messages origin ON origin.id=q.source_message_id AND origin.sender_id=q.author_member_id AND origin.task_id=q.task_id
+					JOIN task_executor_switches x ON x.assignment_id=a.id AND x.turn_id=q.author_turn_id AND x.wakeup_id=?9 AND x.delivery_id=?10
+					WHERE q.answer_reply_message_id=m.id AND q.assignment_id=a.id AND q.task_id=?3 AND x.status='ready'
+					AND q.source_message_id=m.reply_to_message_id AND origin.source_kind='member' AND q.author_member_id=?5
+					AND q.kind='decision' AND q.status='answered' AND q.relay='task_owner' AND q.owner_member_id=?5
+					AND q.answer_actor_id='user' AND COALESCE(q.question_json->>'action','')=''
+					AND q.mandate_id=g.id AND q.authority_generation=g.authority_generation AND q.task_revision=g.task_revision_at_admission))
 				OR (wakeups.reason='delegation_report' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=?3 AND EXISTS(
 					SELECT 1 FROM task_work_delegations child WHERE child.assignment_id=a.id AND child.mandate_id=g.id
 					AND child.authority_generation=g.authority_generation AND child.owner_member_id=?5 AND child.parent_delegation_id IS NULL
 					AND wakeups.id IN (?7||child.author_turn_id,?8||child.author_turn_id)))))
-		ORDER BY created_at,id`, w.ProjectID, w.ChannelID, w.TaskID, w.AssignmentID, w.MemberID, nowUTC(), domain.DelegationBatchIDPrefix, domain.DelegationInterimIDPrefix)
+		ORDER BY created_at,id`, w.ProjectID, w.ChannelID, w.TaskID, w.AssignmentID, w.MemberID, nowUTC(), domain.DelegationBatchIDPrefix, domain.DelegationInterimIDPrefix, w.ID, w.DeliveryID)
 }

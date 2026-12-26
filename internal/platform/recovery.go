@@ -98,49 +98,58 @@ func requeueRunBatch(tx domain.Transaction, events *[]domain.Event, t domain.Tur
 
 func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domain.ID, in domain.AttemptInput, m domain.Mutation) (domain.Attempt, error) {
 	return mutateScope(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
-		var a domain.Attempt
-		t, err := tx.Task(scope, id)
+		return startAttempt(tx, events, scope, id, in)
+	})
+}
+
+func startAttempt(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, id domain.ID, in domain.AttemptInput) (domain.Attempt, error) {
+	var a domain.Attempt
+	t, err := tx.Task(scope, id)
+	if err != nil {
+		return a, err
+	}
+	if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
+		return a, domain.Forbidden
+	}
+	if pending, _, err := tx.TaskDependencyState(scope, id); err != nil {
+		return a, err
+	} else if pending {
+		return a, domain.Problem{Code: domain.Conflict, Message: "前置任务全部完成后将自动启动，请勿重复开始"}
+	}
+	if (in.SwitchID == "") != (in.ActiveAttemptID == "") {
+		return a, domain.Invalid
+	}
+	if in.ActiveAttemptID != "" && in.ActiveAttemptID != t.ActiveAttemptID {
+		return a, staleExecutorSwitch
+	}
+	var retry domain.TaskExecutorSwitch
+	if t.ActiveAttemptID != "" {
+		previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
 		if err != nil {
 			return a, err
 		}
-		if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
-			return a, domain.Forbidden
+		if scheduler.Active(previous.State) {
+			return a, domain.Conflict
 		}
-		if (in.SwitchID == "") != (in.ActiveAttemptID == "") {
-			return a, domain.Invalid
+		x, err := tx.CurrentExecutorSwitch(t.Assignment.ID)
+		if err != nil {
+			return a, err
 		}
-		if in.ActiveAttemptID != "" && in.ActiveAttemptID != t.ActiveAttemptID {
-			return a, staleExecutorSwitch
-		}
-		var retry domain.TaskExecutorSwitch
-		if t.ActiveAttemptID != "" {
-			previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
+		if x.Status == domain.SwitchReady {
+			failed, err := tx.ExecutorRetrySource(t, x)
 			if err != nil {
 				return a, err
 			}
-			if scheduler.Active(previous.State) {
-				return a, domain.Conflict
+			if failed.ID == "" {
+				return a, domain.Problem{Code: domain.Conflict, Message: "切换已排队，请先处理本任务的待答问题或等待执行。"}
 			}
-			x, err := tx.CurrentExecutorSwitch(t.Assignment.ID)
-			if err != nil {
-				return a, err
-			}
-			if x.Status == domain.SwitchReady {
-				failed, err := tx.ExecutorRetrySource(t, x)
-				if err != nil {
-					return a, err
-				}
-				if failed.ID == "" {
-					return a, domain.Problem{Code: domain.Conflict, Message: "切换已排队，请先处理本任务的待答问题或等待执行。"}
-				}
-				retry = x
-			}
+			retry = x
 		}
-		if in.SwitchID != "" && in.SwitchID != retry.ID {
-			return a, staleExecutorSwitch
-		}
-		return startTaskAttempt(tx, events, scope, t, retry)
-	})
+	}
+	if in.SwitchID != "" && in.SwitchID != retry.ID {
+		return a, staleExecutorSwitch
+	}
+	return startTaskAttempt(tx, events, scope, t, retry)
 }
 
 func startTaskAttempt(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.TaskDetails, retry domain.TaskExecutorSwitch) (domain.Attempt, error) {

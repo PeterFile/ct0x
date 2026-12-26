@@ -5,7 +5,8 @@ import type { Task, TaskInput } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
 import { Select, Submit } from "../../ui/FormControls";
 import { PeoplePicker } from "./PeoplePicker";
-import { memberOptions, type PanelContext, type Write } from "./shared";
+import { channelPath, memberOptions, type PanelContext, type Write } from "./shared";
+import { TaskDependencyField } from "./TaskDependencyField";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { hasTaskContent, type TaskDraft, type TaskDrafts } from "./task-draft";
 
@@ -29,9 +30,11 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const unavailable = context.loadingMembers ? "正在核对成员…" : "原成员不可用";
   const owner = person ? person.recipient : missing ? unavailable : "频道默认接话人";
   const canSubmit = !!draft.title.trim() && !missing && !context.readOnly;
+  const waiting = !!draft.depends_on?.length;
   const body: TaskInput = {
     title: draft.title.trim(), description: draft.description?.trim() || undefined,
     kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
+    depends_on: waiting ? draft.depends_on : undefined,
   };
   const sent = JSON.stringify(body);
   const pending = pendingWrites().filter(item => item.path === path && item.method === "POST");
@@ -93,7 +96,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       }} />
       <div className="task-create-hint">
         <span>负责人 {owner}</span>
-        <span>创建后在子区开始工作</span>
+        <span>{waiting ? "前置任务全部完成后自动开始" : "创建后在子区开始工作"}</span>
       </div>
     </div>
     <details className="task-create-options" open={!!draft.showOptions}>
@@ -111,6 +114,8 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
           onChange={id => change({ assignee_member_id: id })} />
       </div>
     </details>
+    <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
+      selected={draft.depends_on ?? []} disabled={write.busy} onChange={depends_on => change({ depends_on })} />
     {missing && !context.loadingMembers && <p className="ui-callout" data-tone="danger" role="alert">
       负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。
     </p>}
@@ -123,7 +128,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         keep.current?.focus();
       }}>丢弃草稿</button>}
       {!draft.title.trim() && <small>请填写任务目标</small>}
-      <Submit busy={write.busy || !canSubmit} label={same && !write.busy ? "重试创建并开始" : "创建并开始"} primary />
+      <Submit busy={write.busy || !canSubmit} label={(same && !write.busy ? "重试" : "") + (waiting ? "创建并等待前置" : "创建并开始")} primary />
     </div>
     <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿" aria-describedby={discardSummaryId}
       onCancel={event => {

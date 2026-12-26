@@ -5,7 +5,7 @@
 }
 .status-mark:is([data-state=running], [data-state=partial]) { color: var(--color-warning); }
 .status-mark:is([data-state=waiting_answer], [data-state=awaiting_review], [data-state=pause_requested]) { color: var(--color-attention); }
-.status-mark:is([data-state=failed], [data-state=blocked]) { color: var(--color-danger); }
+.status-mark:is([data-state=failed], [data-state=blocked], [data-state=dependency_failed]) { color: var(--color-danger); }
 .status-mark[data-state=completed] { color: var(--color-success); }
 .status-mark[data-state=transferred] { color: var(--color-accent); }
 .status-mark[data-state=running] { transform: rotate(-90deg); }

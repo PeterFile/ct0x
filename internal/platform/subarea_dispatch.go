@@ -45,11 +45,7 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 		if err != nil {
 			return task, err
 		}
-		if err := seedTask(tx, events, scope, task, assignment, result.Message); err != nil {
-			return task, err
-		}
-		task.Status = domain.TaskQueued
-		return task, nil
+		return queueNewTask(tx, events, scope, task, assignment, result.Message)
 	})
 }
 
@@ -95,7 +91,7 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 		return out, err
 	}
 	if task.Status == domain.TaskCompleted && (action == "continue" || action == "append") {
-		if err := reopenTask(tx, source.Scope, task, nextOwner); err != nil {
+		if err := reopenTask(tx, events, source.Scope, task, nextOwner); err != nil {
 			return out, err
 		}
 		task, err = tx.Task(source.Scope, target)

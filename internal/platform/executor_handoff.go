@@ -165,10 +165,33 @@ func executorHandoff(r domain.Reader, job run) (*contextpack.ExecutorHandoff, er
 	if source.Receipt == nil {
 		return nil, staleExecutorSwitch
 	}
-	info := &contextpack.ExecutorHandoff{TurnID: x.TurnID, AttemptID: x.AttemptID, State: source.State, Cropped: source.Receipt.ToolsCropped}
+	prior, err := r.PreviousExecutorTurns(*x)
+	if err != nil {
+		return nil, err
+	}
+	const toolLimit = 16
+	info := &contextpack.ExecutorHandoff{AttemptID: x.AttemptID, ExecutorProgress: executorProgress(source, toolLimit)}
+	remaining := toolLimit - len(info.Tools)
+	for i, turn := range prior {
+		if i == 3 {
+			info.Cropped = true
+			break
+		}
+		if turn.Scope != source.Scope || turn.MemberID != source.MemberID || turn.TaskID != source.TaskID || turn.Receipt == nil {
+			return nil, staleExecutorSwitch
+		}
+		progress := executorProgress(turn, remaining)
+		info.Earlier = append(info.Earlier, progress)
+		remaining -= len(progress.Tools)
+	}
+	return info, nil
+}
+
+func executorProgress(source domain.Turn, limit int) contextpack.ExecutorProgress {
+	info := contextpack.ExecutorProgress{TurnID: source.ID, State: source.State, Cropped: source.Receipt.ToolsCropped}
 	tools := source.Receipt.Tools
-	if len(tools) > 16 {
-		tools = tools[len(tools)-16:]
+	if len(tools) > limit {
+		tools = tools[len(tools)-limit:]
 		info.Cropped = true
 	}
 	excerpt := func(text string, n int) string {
@@ -184,6 +207,9 @@ func executorHandoff(r domain.Reader, job run) (*contextpack.ExecutorHandoff, er
 		}
 		return text
 	}
+	if source.State == domain.RunSucceeded && source.CancelRequestedAt == nil && source.Receipt.State == domain.RunSucceeded {
+		info.Result = excerpt(source.Receipt.Text, 2048)
+	}
 	for _, tool := range tools {
 		if !tool.Operation.Valid() {
 			tool.Operation = ""
@@ -194,7 +220,7 @@ func executorHandoff(r domain.Reader, job run) (*contextpack.ExecutorHandoff, er
 		tool.Error = excerpt(tool.Error, 180)
 		info.Tools = append(info.Tools, tool)
 	}
-	return info, nil
+	return info
 }
 
 func verifyExecutorSwitch(r domain.Reader, job run) error {

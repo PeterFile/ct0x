@@ -364,6 +364,22 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
   }
 }
 
+export function sameDependencies(a: string[] = [], b: string[] = []) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && new Set(a).size === a.length &&
+    a.every(id => b.includes(id));
+}
+
+function checkTaskDependencyReceipt(write: Write, result: unknown) {
+  const action = write.path.match(/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/(dependencies|restore)$/)?.[1];
+  if (!action || write.method !== (action === "restore" ? "POST" : "PUT")) return;
+  const task = result as Task | undefined;
+  if (!task?.id || channelPath(task) + "/tasks/" + encodeURIComponent(task.id) + "/" + action !== write.path ||
+      (action === "restore" ? !task.status || task.status === "failed" || task.status === "stopped" :
+        !sameDependencies(task.depends_on, (write.body as TaskInput)?.depends_on))) {
+    throw new ApiError(0, { code: "unavailable", message: "任务回执与原请求不符，请在「写入待确认」核对。" });
+  }
+}
+
 function checkSkillReceipt(write: Write, result: unknown) {
   if (write.method === "PUT" && /^\/api\/v1\/skills\/[^/]+\/local-watch$/.test(write.path)) {
     const body = write.body as SkillLocalWatchInput | undefined;
@@ -470,6 +486,7 @@ function checkSubareaReceipt(write: Write, result: unknown) {
   const task = result as Task | undefined;
   const body = write.body as TaskInput | undefined;
   if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
+      !sameDependencies(task.depends_on, body.depends_on) ||
       (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
     throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
   }
@@ -513,6 +530,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
         !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
       throw new ApiError(0, { code: "unavailable", message: "切换回执与原请求不符。" });
     }
+    checkTaskDependencyReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);
     checkExperience(write, value);
