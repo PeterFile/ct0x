@@ -679,7 +679,10 @@ func TestDirectChatRestartDoesNotReplayAccepted(t *testing.T) {
 	}
 	f = restartDirectFixture(t, f)
 	f.directState(t, a.ID, domain.RunUnknown)
-	f.directState(t, b.ID, domain.RunFailed)
+	failed := f.directState(t, b.ID, domain.RunFailed)
+	if notice := f.directNotice(t, b.ID, "msg-"+b.ID, b.Title); notice.ID != failed.MessageID || !strings.Contains(notice.Content, "尚未启动") {
+		t.Fatal("启动前中断的提示缺失")
+	}
 	if req := nextRun(t, f.p); !strings.Contains(req.Prompt, "独立排队") {
 		t.Fatal("重启后重放了已接收的执行")
 	}

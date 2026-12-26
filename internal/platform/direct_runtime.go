@@ -92,7 +92,7 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return err
 		}
 		stream.process = *e.Process
-		if err := s.checkDirectWork(j, p); err != nil {
+		if err := s.checkDirectWork(ctx, j, p); err != nil {
 			return err
 		}
 		docs = s.checkBotDocuments(ctx, directRef(j.chat))
@@ -219,7 +219,7 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				session = domain.DirectSession{ID: t.SessionID, Generation: t.Generation, Revision: p.next.revision,
 					NativeID: receipt.NativeSessionID, Delivered: t.ContextThrough}
 			}
-			session.Sandboxed = j.chat.Session.Sandboxed || p.req.OrdinaryKernel && t.AcceptedAt != nil
+			session.Sandboxed = j.chat.Session.Sandboxed
 			if err := tx.SaveDirectSession(t.ChatID, j.chat.Session, session); err != nil {
 				return err
 			}
@@ -245,13 +245,12 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				}
 			}
 		}
-		if t.ProcessExitedAt == nil || receipt.Provider != nil && receipt.Provider.Selection != j.status.Selection() {
+		if receipt.Process != t.Process || receipt.Provider != nil && receipt.Provider.Selection != j.status.Selection() {
 			receipt = domain.ExecutionReceipt{State: t.State}
 		}
 		receipt.Text, receipt.Reason = "", t.Reason
 		t.Receipt = &receipt
-		emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-		return tx.UpdateDirectTurn(t, j.turn.ClaimToken)
+		return saveDirectOutcome(tx, events, t)
 	})
 }
 
@@ -273,19 +272,15 @@ func (s *Service) recoverDirect(ctx context.Context) error {
 				t.State, t.Reason = domain.RunUnknown, "服务重启，上一轮私聊结果待核对"
 			}
 			c, err := view(ctx, s, func(r domain.Reader) (domain.DirectChat, error) { return s.directChat(r, t.ChatID) })
-			if err == nil && c.NodeID == s.defaultNode && t.Process.PID > 1 {
-				state, err := s.provider.Inspect(ctx, t.Route.ProviderID, t.Process)
-				if err == nil && state == domain.ProcessAbsent {
-					t.ProcessExitedAt = &t.UpdatedAt
-				}
+			if err == nil && s.directExitConfirmed(ctx, c, t) {
+				t.ProcessExitedAt = &t.UpdatedAt
 			}
 		}
 		if previouslyUnknown && t.ProcessExitedAt == nil {
 			continue
 		}
 		if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-			emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-			return tx.UpdateDirectTurn(t, t.ClaimToken)
+			return saveDirectOutcome(tx, events, t)
 		}); err != nil && !errors.Is(err, domain.PreconditionFailed) {
 			return err
 		}

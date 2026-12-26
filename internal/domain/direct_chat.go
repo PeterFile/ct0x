@@ -49,11 +49,22 @@ type DirectReadInput struct {
 	ThroughMessageID ID `json:"through_message_id"`
 }
 
+type DirectReconcileInput struct {
+	TurnID ID `json:"turn_id"`
+}
+
+type DirectReconcileResult struct {
+	DirectChatID ID       `json:"direct_chat_id"`
+	TurnID       ID       `json:"turn_id"`
+	State        RunState `json:"state"`
+}
+
 type DirectActivity struct {
-	TurnID ID       `json:"turn_id,omitempty"`
-	State  RunState `json:"state,omitempty"`
-	Text   string   `json:"text,omitempty"`
-	Reason string   `json:"reason,omitempty"`
+	MessageID ID       `json:"message_id,omitempty"`
+	TurnID    ID       `json:"turn_id,omitempty"`
+	State     RunState `json:"state,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Reason    string   `json:"reason,omitempty"`
 }
 
 const DirectQueued RunState = "queued"
@@ -75,9 +86,11 @@ type DirectChatService interface {
 	UploadDirectAttachment(context.Context, ID, string, io.Reader, string) (Attachment, error)
 	DirectAttachmentContent(context.Context, ID, ID) (AttachmentContent, error)
 	DirectActivity(context.Context, ID) (DirectActivity, error)
+	ReconcileDirectChat(context.Context, ID, DirectReconcileInput, Mutation) (DirectReconcileResult, error)
 }
 
 type DirectChatReader interface {
+	DirectProtectedPaths(ExecutionNodeID) ([]string, error)
 	DirectChats(PageQuery) (Page[DirectChat], error)
 	DirectChat(ID) (DirectChat, error)
 	DirectHistory(ID, HistoryQuery) (Page[Message], error)
@@ -101,4 +114,5 @@ type DirectChatTransaction interface {
 	BindDirectAttachment(ID, ID, ID) error
 	EnqueueDirectTurn(ID, Message) error
 	UpdateDirectTurn(DirectTurn, string) error
+	ReconcileDirectTurn(DirectTurn) error
 }

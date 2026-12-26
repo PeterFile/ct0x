@@ -255,9 +255,9 @@ func (r repository) CountActiveDirectTurns() (int, error) {
 
 func (r repository) DirectActivity(chat domain.ID) (domain.DirectActivity, error) {
 	v, err := readOne(r, func(row scanner) (a domain.DirectActivity, err error) {
-		err = row.Scan(&a.TurnID, &a.State, &a.Reason)
+		err = row.Scan(&a.TurnID, &a.State, &a.Reason, &a.MessageID)
 		return
-	}, `SELECT id,state,reason FROM direct_turns WHERE id=COALESCE(
+	}, `SELECT id,state,reason,COALESCE(reply_message_id,'') FROM direct_turns WHERE id=COALESCE(
 		(SELECT id FROM direct_turns WHERE chat_id=?1 AND state IN `+activeRunStates+`),
 		(SELECT id FROM direct_turns WHERE chat_id=?1 AND state='queued' ORDER BY input_sequence LIMIT 1),
 		(SELECT id FROM direct_turns WHERE chat_id=?1 ORDER BY input_sequence DESC LIMIT 1))`, chat)
@@ -288,4 +288,18 @@ func (r repository) UpdateDirectTurn(t domain.DirectTurn, claim string) error {
 		return nil
 	}
 	return r.finishBudget(t.Turn)
+}
+
+func (r repository) ReconcileDirectTurn(t domain.DirectTurn) error {
+	if t.State != domain.RunFailed || t.ProcessExitedAt == nil || t.ReplyMessageID == "" {
+		return domain.PreconditionFailed
+	}
+	if err := r.change(`UPDATE direct_turns SET state='failed',exited_at=?,reply_message_id=?,reason=?,updated_at=?
+		WHERE id=? AND chat_id=? AND state='unknown' AND claim_token=? AND process_json=?
+		AND session_id=? AND generation=? AND input_sequence=? AND reply_message_id IS NULL`,
+		domain.PreconditionFailed, stamp(*t.ProcessExitedAt), t.ReplyMessageID, t.Reason, stamp(t.UpdatedAt),
+		t.ID, t.ChatID, t.ClaimToken, asJSON(t.Process), t.SessionID, t.Generation, t.ContextThrough); err != nil {
+		return err
+	}
+	return r.exec(`UPDATE budget_charges SET state='pending' WHERE turn_id=? AND state='reserved'`, t.ID)
 }

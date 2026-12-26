@@ -176,6 +176,12 @@ func (s *Service) claimDirect(ctx context.Context, id domain.ID) (job directJob,
 				return err
 			}
 		}
+		if job.status.Capabilities.OrdinaryKernel && !c.Session.Sandboxed {
+			job.chat.Session.Sandboxed = true
+			if err := tx.SaveDirectSession(c.ID, c.Session, job.chat.Session); err != nil {
+				return err
+			}
+		}
 		t.ClaimToken, t.Process.BootID, t.State, t.UpdatedAt = string(newID()), job.boot, domain.RunStarting, t.CreatedAt
 		job.turn = t
 		emit(events, domain.EventDirectChat, domain.Scope{}, c.ID)
@@ -190,8 +196,7 @@ func failDirectClaim(tx domain.Transaction, events *[]domain.Event, t domain.Dir
 	if errors.As(cause, &problem) {
 		t.Reason = problem.Message
 	}
-	emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-	return tx.UpdateDirectTurn(t, "")
+	return saveDirectOutcome(tx, events, t)
 }
 
 func (j directJob) current(r domain.Reader) (domain.DirectTurn, error) {

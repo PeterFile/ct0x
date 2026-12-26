@@ -516,6 +516,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, directChatPath+"/read", "", http.StatusOK, func(q request, in domain.DirectReadInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.ReadDirectChat(q.ctx, q.id("chat"), in, m)
 		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/reconcile", "", http.StatusOK, func(q request, in domain.DirectReconcileInput, m domain.Mutation) (domain.DirectReconcileResult, error) {
+			return s.ReconcileDirectChat(q.ctx, q.id("chat"), in, m)
+		})),
 		localAccountRoute(read(directChatPath+"/activity", "", func(q request) (domain.DirectActivity, error) {
 			return s.DirectActivity(q.ctx, q.id("chat"))
 		})),
