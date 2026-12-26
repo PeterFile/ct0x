@@ -3,6 +3,9 @@ import { errorText, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
+import { deferredDialog } from "../../ui/deferredView";
+
+const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
 
 export type Settings = { path: string; confirm?: boolean } & (
   | { type: "project"; target: Project }
@@ -84,6 +87,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const [invalid, setInvalid] = useState(false);
   const [leaving, setLeaving] = useState<"close" | "members" | "archive">();
   const [busy, setBusy] = useState(false);
+  const [repositoryTrigger, setRepositoryTrigger] = useState<HTMLButtonElement>();
   const modal = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -222,6 +226,11 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
                 <span className="ws-field-label">简介（可选）</span>
                 <input name="description" value={description} disabled={busy} onChange={event => setDescription(event.target.value)} />
               </label>
+              {settings.type === "project" && <div className="page-heading tree-repositories">
+                <span className="ws-field-label">Git 仓库与初始化脚本</span>
+                <button type="button" className="button-secondary" disabled={busy}
+                  onClick={event => setRepositoryTrigger(event.currentTarget)}>管理仓库</button>
+              </div>}
               {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} selected={member} busy={busy}
                 onSelect={setMember} onAdd={onOpenMembers && (() => leave("members"))} />}
             </>}
@@ -256,5 +265,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
         </>}
       </footer>
     </form>
+    {repositoryTrigger && settings.type === "project" && <RepositorySettings project={settings.target} path={path + "/repositories"}
+      trigger={repositoryTrigger} onClose={() => setRepositoryTrigger(undefined)} onMutation={() => onMutation("project")} />}
   </dialog>;
 }

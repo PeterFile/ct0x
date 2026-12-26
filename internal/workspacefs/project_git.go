@@ -1,6 +1,7 @@
 package workspacefs
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -117,4 +118,18 @@ func readNativeGitLine(root *os.Root, name, prefix string) (string, error) {
 		return "", ErrRootChanged
 	}
 	return value, nil
+}
+
+func CheckRepositoryRoot(ctx context.Context, source, common string) error {
+	root, err := exactWorktreeRoot(ctx, source)
+	if err != nil || source != root {
+		return errors.Join(ErrRootChanged, err)
+	}
+	if common != filepath.Join(root, ".git") {
+		gitDir, err := git(ctx, root, "rev-parse", "--absolute-git-dir")
+		if err != nil || filepath.Dir(strings.TrimSuffix(gitDir, "\n")) != filepath.Join(common, "worktrees") {
+			return ErrRootChanged
+		}
+	}
+	return nil
 }

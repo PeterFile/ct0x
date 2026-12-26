@@ -207,7 +207,7 @@ func verifyThreeWayBrowser(t *testing.T, service *platform.Service, project, cha
 		t.Fatal(err)
 	}
 	command := exec.CommandContext(t.Context(), "bash", script, "http://"+listener.Addr().String(), project, channel,
-		title+" · 已完成", evidence, state, conflict)
+		title+" 已完成", evidence, state, conflict)
 	command.Dir = evidence
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatalf("Chromium 三方合并验收失败：%v\n%s", err, output)

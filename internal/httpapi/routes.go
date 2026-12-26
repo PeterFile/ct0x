@@ -9,6 +9,8 @@ import (
 	"agentworkspace/internal/providerdir"
 )
 
+const repositoriesPath = projectPath + "/repositories"
+const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
 const directChatsPath = "/api/v1/direct-chats"
 const directChatPath = directChatsPath + "/{chat}"
@@ -197,6 +199,12 @@ func restRoutes(s domain.Service) []Route {
 		read(projectPath, "", func(q request) (domain.Project, error) {
 			return s.Project(q.ctx, q.id("project"))
 		}),
+		localAccountRoute(read(repositoriesPath, "", func(q request) ([]domain.ProjectRepository, error) {
+			return s.ProjectRepositories(q.ctx, q.id("project"))
+		})),
+		localAccountRoute(read(repositoryPath+"/setup", "", func(q request) (domain.RepositorySetupPreview, error) {
+			return s.RepositorySetup(q.ctx, q.id("project"), q.id("repository"))
+		})),
 		read(projectPath+"/changes", pageFields+" channel_id task_id run_id message_ids", func(q request) (domain.Page[domain.RunChanges], error) {
 			query := domain.ChangesQuery{PageQuery: q.page, TaskID: domain.ID(q.query.Get("task_id")), RunID: domain.ID(q.query.Get("run_id"))}
 			for _, key := range []string{"task_id", "run_id"} {
@@ -395,6 +403,21 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/projects", "", http.StatusCreated, func(q request, body domain.ProjectInput, mutation domain.Mutation) (domain.Project, error) {
 			return s.CreateProject(q.ctx, body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, repositoriesPath, "", http.StatusCreated, func(q request, body domain.ProjectRepositoryInput, m domain.Mutation) (domain.ProjectRepository, error) {
+			return s.AddProjectRepository(q.ctx, q.id("project"), body, m)
+		})),
+		localAccountRoute(change(http.MethodPatch, repositoryPath, "", http.StatusOK, func(q request, body domain.ProjectRepositoryUpdate, m domain.Mutation) (domain.ProjectRepository, error) {
+			return s.UpdateProjectRepository(q.ctx, q.id("project"), q.id("repository"), body, m)
+		})),
+		localAccountRoute(change(http.MethodDelete, repositoryPath, "", http.StatusOK, func(q request, _ noBody, m domain.Mutation) (domain.ProjectRepository, error) {
+			return s.RemoveProjectRepository(q.ctx, q.id("project"), q.id("repository"), m)
+		})),
+		localAccountRoute(change(http.MethodPut, repositoryPath+"/setup/trust", "", http.StatusOK, func(q request, body domain.RepositorySetupConfirmation, m domain.Mutation) (domain.ProjectRepository, error) {
+			return s.TrustRepositorySetup(q.ctx, q.id("project"), q.id("repository"), body, m)
+		})),
+		localAccountRoute(change(http.MethodDelete, repositoryPath+"/setup/trust", "", http.StatusOK, func(q request, _ noBody, m domain.Mutation) (domain.ProjectRepository, error) {
+			return s.RevokeRepositorySetup(q.ctx, q.id("project"), q.id("repository"), m)
+		})),
 		change(http.MethodPatch, projectPath, "", http.StatusOK, func(q request, body domain.ScopeUpdate, mutation domain.Mutation) (domain.Project, error) {
 			return s.UpdateProject(q.ctx, q.id("project"), body, mutation)
 		}),

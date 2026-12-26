@@ -16,12 +16,13 @@ export type RequestOptions = {
   skillChecksum?: string;
   skillCommit?: string;
   experienceChannel?: string;
+  worktreeBranch?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
-  skillChecksum?: string; skillCommit?: string; experienceChannel?: string;
+  skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -61,7 +62,8 @@ export function query(path: string, values: object) {
   return string ? `${path}${path.includes("?") ? "&" : "?"}${string}` : path;
 }
 
-function isDocumentWrite(path: string, method?: string) {
+function isPrivateWrite(path: string, method?: string) {
+  if (method === "PUT" && /^\/api\/v1\/projects\/[^/]+\/repositories\/[^/]+\/setup\/trust$/.test(path)) return true;
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
     method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/(actions|promotions)$/.test(path);
 }
@@ -81,7 +83,7 @@ function storedJournal(): Write[] | undefined {
     if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
       entry.path.startsWith(api + "/") && typeof entry.key === "string" && entry.key &&
       ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) {
-      return entries.filter(entry => !isReadOnlyPost(entry.path, entry.method) && !isDocumentWrite(entry.path, entry.method));
+      return entries.filter(entry => !isReadOnlyPost(entry.path, entry.method) && !isPrivateWrite(entry.path, entry.method));
     }
   } catch {
     return undefined;
@@ -252,8 +254,8 @@ function checkAttemptReceipt(write: Write, result: unknown) {
 function checkApplyReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/apply-worktree$/.test(write.path)) return;
   const receipt = result as WorktreeApplyResult | undefined;
-  const branch = (write.body as WorktreeApplyInput | undefined)?.new_branch;
-  if (receipt?.applied !== true || (branch && receipt.branch &&
+  const branch = (write.body as WorktreeApplyInput | undefined)?.new_branch || write.worktreeBranch;
+  if (receipt?.applied !== true || typeof receipt.branch !== "string" || !receipt.branch.trim() || (branch &&
     receipt.branch.replace(/^refs\/heads\//, "") !== branch.replace(/^refs\/heads\//, ""))) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
   }
@@ -501,11 +503,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (isReadOnlyPost(path, method)) {
     return fetchJSON<T>(path, path === api + "/skill-imports/preview" ? { ...options, key: key || crypto.randomUUID() } : options);
   }
-  if (isDocumentWrite(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
+  if (isPrivateWrite(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
+      previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
       previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
@@ -516,6 +519,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
   if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
+  if (method === "POST" && path.endsWith("/apply-worktree")) {
+    if (options.worktreeBranch) write.worktreeBranch = options.worktreeBranch;
+    if (!(body as WorktreeApplyInput | undefined)?.new_branch && !write.worktreeBranch?.trim()) {
+      throw new ApiError(409, { code: "conflict", message: "缺少原目标分支，请在任务工作树中重新读取变更并核对原合回。" });
+    }
+  }
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
   record(write);

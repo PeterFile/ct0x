@@ -1,0 +1,74 @@
+.repository-dialog {
+  width: min(38rem, calc(100vw - 24px));
+  font-size: var(--text-small);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.repository-dialog h2 span {
+  display: block;
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  color: var(--color-secondary);
+  max-height: 3em;
+  overflow: auto;
+}
+
+.repository-dialog .ui-dialog-footer { justify-content: space-between; flex-wrap: wrap; }
+.repository-dialog .ws-form { grid-template-columns: minmax(0, 1fr); }
+.repository-dialog :is(small, code) { color: var(--color-secondary); }
+.repository-dialog :is(code, pre, .repository-path) { font-family: var(--font-mono); }
+.repository-dialog code {
+  white-space: pre-wrap;
+  font-size: var(--text-meta);
+  background: none;
+  padding: 0;
+  border: 0;
+}
+.repository-dialog .ui-dialog-footer [role="alert"] { flex-basis: 100%; max-height: 20vh; overflow: auto; }
+
+button.repository-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  text-align: start;
+  white-space: normal;
+  width: 100%;
+  background: transparent;
+  border-color: transparent;
+}
+.repository-row small { margin-inline-start: var(--space-2); }
+.repository-row code { display: block; }
+button.repository-row:hover:not(:disabled) { background: var(--color-hover); }
+
+.repository-script {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  border-top: var(--border-rule);
+  padding-top: var(--space-3);
+}
+.repository-script > button { justify-self: start; }
+.repository-script pre {
+  margin: 0;
+  padding: var(--space-3);
+  max-height: min(32dvh, 16rem);
+  overflow: auto;
+  background: var(--color-inset);
+  border-radius: var(--radius-control);
+  font-size: var(--text-compact);
+  white-space: pre;
+  direction: ltr;
+}
+.repository-consent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+}
+.repository-consent input { flex: none; }
+
+@media (width < 28rem) {
+  .repository-dialog :is(.ui-dialog-body, .ui-dialog-header, .ui-dialog-footer) { padding: var(--space-3); }
+  .repository-dialog .ws-form { gap: var(--space-3); }
+}
