@@ -91,17 +91,23 @@ export function writeDetails(write: Write, context: JournalContext) {
     const items = Array.isArray(input.items) ? input.items : [];
     summary = items.map(item => item?.name).join("、");
     evidence = [field("commit") && "Git 提交　" + field("commit"),
-      ...items.map(item => [item?.name, item?.content_sha256, item?.current_id].filter(Boolean).join("　")),
+      ...items.map(item => [item?.name, item?.snapshot_id && "快照 ID　" + item.snapshot_id,
+        item?.content_sha256 && "SHA-256　" + item.content_sha256,
+        item?.current_id && "原快照 ID　" + item.current_id, item?.current_commit && "原提交　" + item.current_commit,
+      ].filter(Boolean).join("\n")),
     ].filter(Boolean).join("\n");
-    if (!items.length || items.some(item => !item?.name || !item.content_sha256)) {
-      blocked = "缺少技能名称或内容摘要，请重新预览导入。";
+    if (!items.length || items.some(item => !item?.name || !item.snapshot_id || !item.content_sha256)) {
+      blocked = "缺少技能名称、快照 ID 或内容摘要，请重新预览导入。";
     }
   } else if (skill && last === "rollback") {
     action = "回滚技能";
     danger = true;
     scope = "原快照 ID　" + field("current_id");
     summary = "目标快照 ID　" + decode(segments[1]);
-    warning = "重试会将技能正文和资源一起恢复到目标版本。";
+    evidence = [field("current_commit") && "原提交　" + field("current_commit"),
+      write.skillCommit && "目标提交　" + write.skillCommit].filter(Boolean).join("\n");
+    warning = field("current_id") === decode(segments[1]) ? "重试将恢复首次归档提交，正文和资源不变。" :
+      "重试会将技能正文和资源一起恢复到目标版本。";
     if (!field("current_id") || !segments[1]) blocked = "缺少版本信息，请返回技能详情核对。";
   } else if (skill) {
     const origin = field("promote_from");

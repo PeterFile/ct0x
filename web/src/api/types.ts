@@ -1019,15 +1019,15 @@ export type SkillLocation = { location: string; subdir?: string } & (
 );
 
 export type SkillPreviewInput = { project_id?: ID } & (SkillLocation | { snapshot_id: ID });
-export type SkillPreviewItem = { skill: SkillSnapshot; current_id?: ID };
+type CurrentSkillVersion = { current_id: ID; current_commit?: string };
+export type SkillPreviewItem = { skill: SkillSnapshot } & Partial<CurrentSkillVersion>;
 export type SkillPreview = SkillLocation & { items: SkillPreviewItem[]; commit?: string };
-export type SkillImportInput = SkillPreviewInput & {
-  items: (Pick<SkillSnapshot, "name" | "content_sha256"> & { current_id?: ID })[];
-  commit?: string;
-};
+export type SkillImportSelection = Pick<SkillSnapshot, "name" | "content_sha256"> &
+  Partial<CurrentSkillVersion> & { snapshot_id: ID };
+export type SkillImportInput = SkillPreviewInput & { items: SkillImportSelection[]; commit?: string };
 export type SkillImportResult = { items: SkillSnapshot[] };
-export type SkillVersions = SkillLocation & Page<SkillSnapshot> & { current_id: ID };
-export type SkillRollbackInput = { project_id?: ID; current_id: ID };
+export type SkillVersions = SkillLocation & Page<SkillSnapshot> & CurrentSkillVersion;
+export type SkillRollbackInput = { project_id?: ID } & CurrentSkillVersion;
 
 export interface HistoryRecord {
   next_offset?: number;

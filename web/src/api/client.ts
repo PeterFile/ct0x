@@ -13,13 +13,14 @@ export type RequestOptions = {
   key?: string;
   signal?: AbortSignal;
   skillChecksum?: string;
+  skillCommit?: string;
   experienceChannel?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
-  skillChecksum?: string; experienceChannel?: string;
+  skillChecksum?: string; skillCommit?: string; experienceChannel?: string;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -311,7 +312,7 @@ function checkSkillReceipt(write: Write, result: unknown) {
   if (/^\/api\/v1\/skills\/[^/]+\/rollback$/.test(write.path)) {
     const body = write.body as SkillRollbackInput;
     const skill = result as SkillSnapshot;
-    if (!body?.current_id || !matchesImport(skill, body.project_id) ||
+    if (!body?.current_id || !matchesImport(skill, body.project_id) || skill.commit !== write.skillCommit ||
         api + "/skills/" + encodeURIComponent(skill.id) + "/rollback" !== write.path) {
       throw new ApiError(0, { code: "unavailable", message: "技能回滚与目标版本不符，请在「写入待确认」核对。" });
     }
@@ -411,11 +412,13 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
+      previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
   if (options.skillChecksum && path === api + "/skills") write.skillChecksum = options.skillChecksum;
+  if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
   if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;

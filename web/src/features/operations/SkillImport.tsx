@@ -28,8 +28,8 @@ function safeGitLocation(location: string) {
   } catch { return false; }
 }
 
-function canImport({ skill, current_id }: SkillPreviewItem) {
-  return !skill.conflict && skill.id !== current_id;
+function isCurrent({ skill, current_id, current_commit }: SkillPreviewItem, result: SkillPreview) {
+  return skill.id === current_id && (result.kind !== "git" || current_commit === result.commit);
 }
 
 function ImportPreview({ result, update, destination, locked, confirm }: {
@@ -38,7 +38,7 @@ function ImportPreview({ result, update, destination, locked, confirm }: {
   const [selected, setSelected] = useState<string[]>([]);
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, []);
-  const available = result.items.filter(canImport);
+  const available = result.items.filter(item => !item.skill.conflict && !isCurrent(item, result));
   const chosen = update ? available : available.filter(item => selected.includes(item.skill.name));
   const all = chosen.length === available.length;
   return <Form readOnly={locked} onSubmit={() => confirm(chosen)}>
@@ -48,8 +48,9 @@ function ImportPreview({ result, update, destination, locked, confirm }: {
       onClick={() => setSelected(all ? [] : available.map(item => item.skill.name))}>
       {all ? "取消全选" : "全选可导入项"}
     </button>}
-    {result.items.map(({ skill, current_id }) => {
-      const unchanged = skill.id === current_id;
+    {result.items.map(item => {
+      const { skill, current_id, current_commit } = item;
+      const unchanged = isCurrent(item, result);
       const name = skill.name;
       return <article key={name} aria-label={name}>
         <div className="skill-destination">
@@ -59,14 +60,17 @@ function ImportPreview({ result, update, destination, locked, confirm }: {
             {name}
           </label>}
           <span className={skill.conflict ? "skill-notice" : undefined}>{skill.conflict ? "名称冲突，来源不同" :
-            unchanged ? "已是最新版本" : current_id ? "有更新" : "新增"}</span>
+            unchanged ? "已是最新版本" : current_id === skill.id ? "仅更新 Git 提交" : current_id ? "有更新" : "新增"}</span>
         </div>
+        {!update && current_commit && <p className="skill-target">当前提交 <code>{current_commit}</code></p>}
         {skill.description && <p className="skill-description">{skill.description}</p>}
         <SkillContents skill={skill} preview />
       </article>;
     })}
     {!!available.length && <>
-      <p className="skill-target">仅导入可信来源的技能。更新会替换当前正文和资源，可在版本历史中回滚。</p>
+      <p className="skill-target">{available.every(item => item.skill.id === item.current_id)
+        ? "只更新来源的 Git 提交，正文和资源保持不变。"
+        : "仅导入可信来源的技能。更新内容会替换当前正文和资源，可在版本历史中回滚。"}</p>
       <div className="skill-destination">
         <span>{update ? destination : "已选 " + chosen.length + " 项 → " + destination}</span>
         <Submit label={update ? "确认更新" : "确认导入"} busy={locked || !chosen.length} primary />
@@ -95,10 +99,12 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
       const result = await context.request<SkillPreview>("/api/v1/skill-imports/preview", { method: "POST", body: input });
       if (result?.kind !== (skill ? importKind(skill) : kind) || !result.location ||
           (result.kind === "git" && !result.commit) || !Array.isArray(result.items) ||
-          result.items.some(item => !matchesImport(item?.skill, project, result.kind)) ||
+          result.items.some(item => !matchesImport(item?.skill, project, result.kind) ||
+            (result.kind === "git" && item.current_id && !item.current_commit)) ||
           new Set(result.items.map(item => item.skill.name)).size !== result.items.length ||
           (skill && (result.items.length !== 1 || result.items[0].skill.name !== skill.name ||
-            result.items[0].skill.source_uri !== skill.source_uri || result.items[0].current_id !== skill.id))) {
+            result.items[0].skill.source_uri !== skill.source_uri || result.items[0].current_id !== skill.id ||
+            result.items[0].current_commit !== skill.commit))) {
         setStage({ kind: "error", message: "预览与所选来源、版本或范围不符，请刷新技能列表后重试。" });
         return;
       }
@@ -125,18 +131,23 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     if (locked || stage?.kind !== "preview" || !items.length) return;
     const body: SkillImportInput = {
       ...stage.input, ...(stage.result.kind === "git" && { commit: stage.result.commit }),
-      items: items.map(({ skill, current_id }) => ({
-        name: skill.name, content_sha256: skill.content_sha256, ...(current_id && { current_id }),
+      items: items.map(({ skill, current_id, current_commit }) => ({
+        name: skill.name, snapshot_id: skill.id, content_sha256: skill.content_sha256,
+        ...(current_id && { current_id }), ...(current_commit && { current_commit }),
       })),
     };
     const result = await write.send<SkillImportResult>("/api/v1/skill-imports", "POST", body, {
       target, action: skill ? "更新技能" : "导入技能",
-      receipt: skill ? "技能已更新。" : "已导入 " + items.length + " 项技能。",
+      receipt: items.every(item => item.current_id === item.skill.id) ? "Git 提交已更新，正文和资源未变。" :
+        skill ? "技能已更新。" : "已导入 " + items.length + " 项技能。",
     }, error => {
       const { status } = failure(error);
       if (status === 409 || status === 412) setStage(undefined);
     });
-    if (result?.items[0]) onSaved(result.items[0].id);
+    if (result?.items[0]) {
+      setStage(undefined);
+      onSaved(result.items[0].id);
+    }
   }
 
   return <section className="skill-import" aria-label={skill ? "管理导入的技能" : "导入技能"}>

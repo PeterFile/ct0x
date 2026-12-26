@@ -30,13 +30,14 @@ export function SkillContents({ skill, preview }: { skill: SkillSnapshot; previe
   const body = skill.content !== undefined && <pre ref={text} className="skill-body" aria-label="技能正文">{skill.content}</pre>;
   return <>
     <Facts rows={[
+      ["当前提交", !preview && skill.commit && <code>{skill.commit}</code>],
       ["兼容环境", skill.compatibility], ["工具", skill.tools?.join("，")],
       ["资源", skill.resources?.join("，") || (preview ? "无" : undefined)],
     ]} />
     {preview && body ? <details><summary>查看技能正文</summary>{body}</details> : body}
     <TechnicalFacts rows={[
       ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
-      ["快照提交", skill.commit], ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],
+      ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],
     ]} />
   </>;
 }

@@ -16,10 +16,11 @@ export function matchesSkillImport(body: SkillImportInput, result: SkillImportRe
   if (!Array.isArray(body?.items) || !body.items.length || !Array.isArray(result?.items) ||
       body.items.length !== result.items.length) return false;
   const kind = "kind" in body ? body.kind : body.commit ? "git" : "local";
+  if (kind === "git" && !body.commit) return false;
   const received = new Map(result.items.map(skill => [skill?.name, skill]));
   return received.size === body.items.length && body.items.every(item => {
     const skill = received.get(item.name);
-    return skill && matchesImport(skill, body.project_id, kind) && skill.id !== item.current_id &&
-      skill.content_sha256 === item.content_sha256;
+    return skill && matchesImport(skill, body.project_id, kind) && skill.id === item.snapshot_id &&
+      skill.content_sha256 === item.content_sha256 && skill.commit === body.commit;
   });
 }
