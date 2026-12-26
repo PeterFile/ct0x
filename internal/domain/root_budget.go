@@ -23,6 +23,7 @@ type RootBudgetUsage struct {
 
 type RootBudgetReader interface {
 	RootBudgetActivity(Scope, ID) (RootBudgetActivity, error)
+	RootBudgetRuntimeNotice(Scope, ID, ID) (bool, error)
 	RootBudgetUsage(Scope, ID, ID, ID, time.Time) (RootBudgetUsage, error)
 }
 

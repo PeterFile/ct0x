@@ -10,46 +10,65 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+type reservedBudgetUsage struct {
+	root                 domain.ID
+	pairLimit, turnLimit bool
+}
+
 type reservedBudgetStore struct {
 	domain.Store
-	elapsedRoot atomic.Pointer[domain.ID]
+	usage atomic.Pointer[reservedBudgetUsage]
 }
 
 type reservedBudgetReader struct {
 	domain.Reader
-	elapsedRoot *domain.ID
+	usage *reservedBudgetUsage
 }
 
 func (r reservedBudgetReader) RootBudgetUsage(scope domain.Scope, root, actor, recipient domain.ID, at time.Time) (domain.RootBudgetUsage, error) {
 	usage, err := r.Reader.RootBudgetUsage(scope, root, actor, recipient, at)
-	if r.elapsedRoot != nil && *r.elapsedRoot == root {
-		usage.RunTime += 31 * time.Minute
+	if r.usage != nil && r.usage.root == root {
+		if r.usage.pairLimit {
+			usage.PairWakeups = 2
+		} else {
+			usage.RunTime += 31 * time.Minute
+		}
+		if r.usage.turnLimit {
+			usage.Turns = 8
+		}
 	}
 	return usage, err
 }
 
 type reservedBudgetTx struct {
 	domain.Transaction
-	elapsedRoot *domain.ID
+	usage *reservedBudgetUsage
 }
 
 func (tx reservedBudgetTx) RootBudgetUsage(scope domain.Scope, root, actor, recipient domain.ID, at time.Time) (domain.RootBudgetUsage, error) {
-	return reservedBudgetReader{tx.Transaction, tx.elapsedRoot}.RootBudgetUsage(scope, root, actor, recipient, at)
+	return reservedBudgetReader{tx.Transaction, tx.usage}.RootBudgetUsage(scope, root, actor, recipient, at)
 }
 
 func (s *reservedBudgetStore) View(ctx context.Context, fn func(domain.Reader) error) error {
 	return s.Store.View(ctx, func(r domain.Reader) error {
-		return fn(reservedBudgetReader{r, s.elapsedRoot.Load()})
+		return fn(reservedBudgetReader{r, s.usage.Load()})
 	})
 }
 
 func (s *reservedBudgetStore) Update(ctx context.Context, fn func(domain.Transaction) error) error {
 	return s.Store.Update(ctx, func(tx domain.Transaction) error {
-		return fn(reservedBudgetTx{tx, s.elapsedRoot.Load()})
+		return fn(reservedBudgetTx{tx, s.usage.Load()})
 	})
 }
 
 func TestReservedOwnerDependentSplitSurvivesElapsedBudget(t *testing.T) {
+	for _, scenario := range []string{"partial", "completed", "missing_report", "failed_after_report", "turn_limit", "circuit_open"} {
+		t.Run(scenario, func(t *testing.T) { testReservedOwnerSplit(t, scenario) })
+	}
+}
+
+func testReservedOwnerSplit(t *testing.T, scenario string) {
+	completed := scenario == "completed" || scenario == "missing_report" || scenario == "failed_after_report"
 	clock := &reservedBudgetStore{}
 	f := csvFixtureWithStore(t, "", 1, func(db domain.Store) domain.Store { clock.Store = db; return clock })
 	admin := f.member(t, "管理员", domain.Permanent)
@@ -64,21 +83,47 @@ func TestReservedOwnerDependentSplitSurvivesElapsedBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := collectBudgetRuns(f)
+	if scenario == "failed_after_report" {
+		run := f.p.run
+		f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+			receipt, err := run(ctx, req, emit)
+			if receipt.Text == "验收报告已写入但本轮失败" {
+				receipt.State = domain.RunFailed
+			}
+			return receipt, err
+		}
+	}
 	source := f.message(t, domain.MessageInput{Content: "请开发网页游戏并测试"}, csvKey("request")).Message
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
+	var notices int
+	acknowledge := func(run rootBudgetRun) {
+		t.Helper()
+		notices++
+		if !completed || notices > 1 || run.id.MemberID != admin.ID || run.id.TaskID != "" {
+			t.Fatalf("额外的模型运行 %s %s", run.id.MemberID, run.id.TaskID)
+		}
+		run.finish <- "收到负责人交回"
+	}
 	next := func(member, task domain.ID) rootBudgetRun {
 		t.Helper()
-		select {
-		case run := <-ready:
-			if run.id.MemberID != member || run.id.TaskID != task {
-				t.Fatalf("期望 %s 执行 %s，实际 %s 执行 %s", member, task, run.id.MemberID, run.id.TaskID)
+		deadline := time.After(12 * time.Second)
+		for {
+			select {
+			case run := <-ready:
+				if run.id.MemberID == admin.ID && member != admin.ID {
+					acknowledge(run)
+					continue
+				}
+				if run.id.MemberID != member || run.id.TaskID != task {
+					t.Fatalf("期望 %s 执行 %s，实际 %s 执行 %s", member, task, run.id.MemberID, run.id.TaskID)
+				}
+				return run
+			case <-deadline:
+				t.Fatalf("缺少 %s 对 %s 的执行", member, task)
+				return rootBudgetRun{}
 			}
-			return run
-		case <-time.After(12 * time.Second):
-			t.Fatalf("缺少 %s 对 %s 的执行", member, task)
-			return rootBudgetRun{}
 		}
 	}
 	call := func(run rootBudgetRun, name domain.ToolName, key string, input any) any {
@@ -124,11 +169,27 @@ func TestReservedOwnerDependentSplitSurvivesElapsedBudget(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	clock.elapsedRoot.Store(&source.ID)
+	clock.usage.Store(&reservedBudgetUsage{root: source.ID, pairLimit: scenario == "circuit_open", turnLimit: scenario == "turn_limit"})
+	if scenario == "circuit_open" || scenario == "completed" {
+		input := domain.ToolDelegateInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "new"}, TaskID: task.ID,
+			DelegationInput: domain.DelegationInput{DelegateMemberID: extra.ID, Question: "另派工作"}}
+		d := call(build, domain.ToolDelegateWork, "new", input).(domain.WorkDelegation)
+		want := "累计运行时长"
+		if scenario == "circuit_open" {
+			want = "互派次数"
+			clock.usage.Store(&reservedBudgetUsage{root: source.ID})
+		}
+		if d.ID != "" || d.Status != "budget_exhausted" || !strings.Contains(d.Notice, want) {
+			t.Fatalf("未按预算拒绝新增委派 %+v", d)
+		}
+	}
 	handback := func(run rootBudgetRun, delegation domain.ID, text string) domain.WorkReport {
 		t.Helper()
 		in := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: text}, TaskID: task.ID,
 			DelegationID: delegation, HandbackInput: domain.HandbackInput{Report: text, ReadyForDependents: delegation == ""}}
+		if completed && delegation == "" {
+			in.Outcome = domain.TaskCompleted
+		}
 		report := call(run, domain.ToolHandbackWork, text, in).(domain.WorkReport)
 		run.finish <- text
 		return report
@@ -140,7 +201,16 @@ func TestReservedOwnerDependentSplitSurvivesElapsedBudget(t *testing.T) {
 	output := handback(build, "", "游戏入口 game.html 可验收")
 	deadline := time.After(12 * time.Second)
 	for d := current(); d.TurnID == ""; d = current() {
+		if completed && d.Status == "active" {
+			break
+		}
 		if d.Status == "suppressed" {
+			if scenario == "turn_limit" || scenario == "circuit_open" {
+				if d.WakeupState != domain.WakeupSuppressed || len(d.PrerequisiteReportIDs) != 1 || d.PrerequisiteReportIDs[0] != output.ID {
+					t.Fatalf("预排验收未按轮数或熔断限制停止 %+v", d)
+				}
+				return
+			}
 			history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{SubareaID: &task.ID, Text: "累计运行时长已达上限"})
 			if err != nil {
 				t.Fatal(err)
@@ -165,17 +235,71 @@ func TestReservedOwnerDependentSplitSurvivesElapsedBudget(t *testing.T) {
 			t.Fatalf("负责人就绪后未领取验收 %+v", d)
 		}
 	}
+	if scenario == "turn_limit" || scenario == "circuit_open" {
+		t.Fatalf("预约豁免绕过轮数或熔断 %+v", current())
+	}
 	check := next(qa.ID, task.ID)
 	if d := current(); d.DeliveryID != reserved.DeliveryID || d.TurnID != check.id.TurnID || !strings.Contains(check.request.Prompt, output.Report) {
 		t.Fatalf("验收未复用原投递或未收到负责人产出 %+v", d)
 	}
-	report := handback(check, queued.ID, "已验证游戏可正常启动")
+	var report domain.WorkReport
+	switch scenario {
+	case "missing_report":
+		check.finish <- "未正式交回"
+	case "failed_after_report":
+		handback(check, queued.ID, "验收报告已写入但本轮失败")
+	default:
+		report = handback(check, queued.ID, "已验证游戏可正常启动")
+	}
 	summary := next(owner.ID, task.ID)
-	if !strings.Contains(summary.request.Prompt, report.Report) {
+	if report.ID != "" && !strings.Contains(summary.request.Prompt, report.Report) {
 		t.Fatal("负责人未收到预排验收的交回")
 	}
 	if b := promptBudget(t, summary.request); b == nil || b.SharedRuntimeSecondsLeft != 0 {
 		t.Fatalf("汇总不应重置协作时长预算 %+v", b)
+	}
+	if completed {
+		summary.finish <- "已汇总验收"
+		want := domain.TaskPartial
+		if scenario == "completed" {
+			want = domain.TaskCompleted
+		}
+		for {
+			finished, err := f.s.AgentRun(f.ctx, summary.id.TurnID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if finished.State == domain.RunSucceeded && notices == 1 {
+				latest, err := f.s.Task(f.ctx, f.scope, task.ID)
+				if err != nil || latest.Status != want {
+					t.Fatalf("验收后任务状态 %s，期望 %s，错误 %v", latest.Status, want, err)
+				}
+				reports, err := f.s.WorkReports(f.ctx, f.scope, task.ID, domain.PageQuery{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				owners := 0
+				for _, r := range reports.Items {
+					if r.DelegationID == "" {
+						owners++
+						if r.ID != output.ID || r.Outcome != domain.TaskCompleted {
+							t.Fatal("负责人正式交回被替换")
+						}
+					}
+				}
+				if owners != 1 {
+					t.Fatalf("重复或缺失正式交回，收到 %d 份", owners)
+				}
+				return
+			}
+			select {
+			case run := <-ready:
+				acknowledge(run)
+			case <-events:
+			case <-deadline:
+				t.Fatalf("缺少汇总或正式交回，汇总状态 %s，通知 %d 次", finished.State, notices)
+			}
+		}
 	}
 	invite := domain.ToolSendMessageInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "invite"}, Content: "请补充测试", RecipientMemberIDs: []domain.ID{extra.ID}}
 	msg := call(summary, domain.ToolSendMessage, "invite", invite).(domain.MessageResult)

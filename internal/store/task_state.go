@@ -45,9 +45,19 @@ const outcomeSchema = `CREATE TABLE IF NOT EXISTS task_owner_reports (
  ) STRICT;
  CREATE INDEX IF NOT EXISTS idx_owner_reports_task ON task_owner_reports(project_id,channel_id,task_id,assignment_id,seq);`
 
+const unverifiedOwnerSplit = `EXISTS (SELECT 1 FROM task_work_delegations d
+ JOIN root_budget_deliveries b ON b.delivery_id=d.delivery_id AND b.directed=0 AND b.delegation_depth=1
+ WHERE d.task_id=t.id AND d.assignment_id=e.assignment_id AND d.task_revision=t.revision
+ AND d.parent_delegation_id IS NULL AND d.author_turn_id=e.author_turn_id
+ AND EXISTS (SELECT 1 FROM audit_events g, json_each(g.payload_json,'$.depends_on') dep
+ WHERE g.entity_type='delegation_gate' AND g.entity_id=d.delivery_id AND g.event_type='` + domain.DelegationWaiting + `'
+ AND dep.value='` + string(domain.OwnerPrerequisite) + `')
+ AND NOT EXISTS (SELECT 1 FROM task_work_reports r JOIN turns source ON source.id=r.source_turn_id
+ WHERE r.delegation_id=d.id AND r.kind='delivered' AND source.state='succeeded' AND source.cancel_requested_at IS NULL))`
+
 const taskOutcome = `SELECT CASE
  WHEN e.outcome='awaiting_review' THEN 'partial'
- WHEN e.outcome='completed' AND (e.task_revision<>t.revision OR
+ WHEN e.outcome='completed' AND (e.task_revision<>t.revision OR ` + unverifiedOwnerSplit + ` OR
  (e.author_attempt_id<>t.active_attempt_id AND NOT (
  EXISTS (SELECT 1 FROM turns x JOIN wakeups w ON w.id=x.wakeup_id WHERE x.id=a.turn_id
  AND w.reason='delegation_report' AND w.id='` + domain.DelegationBatchIDPrefix + `'||e.author_turn_id)

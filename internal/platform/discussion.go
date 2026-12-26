@@ -179,7 +179,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 	}
 	for _, recipient := range recipients {
-		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, edge, p)
+		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, domain.Wakeup{TaskID: sent.Message.TaskID}, edge, p)
 		if err != nil {
 			return err
 		}
