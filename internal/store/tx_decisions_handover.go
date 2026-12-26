@@ -357,7 +357,7 @@ func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error)
 func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID domain.ID) ([]domain.WorkReport, error) {
 	query, args := `SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 		d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
-		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,'',0
+		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,'','{}'
 		FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
 		LEFT JOIN deliveries dl ON dl.id=r.delivery_id
@@ -394,14 +394,14 @@ const workReportSelect = `WITH reports(id,project_id,channel_id,task_id,task_rev
  SELECT id,project_id,channel_id,task_id,task_revision,'',assignment_id,mandate_id,authority_generation,owner_member_id,
  author_id,author_turn_id,author_attempt_id,coordinator_member_id,'handback',summary,notice_message_id,COALESCE(delivery_id,''),created_at,outcome
  FROM task_owner_reports WHERE task_id=?3 AND project_id=?1 AND channel_id=?2
- ) SELECT *,EXISTS(SELECT 1 FROM audit_events WHERE entity_type='work_report' AND entity_id=reports.id
- AND event_type='ready_for_dependents' AND project_id=reports.project_id AND channel_id=reports.channel_id)
+ ) SELECT *,COALESCE((SELECT payload_json FROM audit_events WHERE entity_type='work_report' AND entity_id=reports.id
+ AND event_type='output' AND project_id=reports.project_id AND channel_id=reports.channel_id ORDER BY seq DESC LIMIT 1),'{}')
  FROM reports WHERE 1=1`
 
 func scanWorkReport(row scanner) (w domain.WorkReport, err error) {
 	err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 		&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome, &w.ReadyForDependents)
+		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome, jsonInto(&w.WorkOutput))
 	return
 }
 

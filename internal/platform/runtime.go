@@ -359,7 +359,19 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				return err
 			}
 			if task.Assignment.MemberID != member.ID {
-				_, err := s.delegationForLaunch(tx, w, task, p, member)
+				d, err := s.delegationForLaunch(tx, w, task, p, member)
+				if err == nil && w.Reason == delegationPrefix+string(d.ID) {
+					if err := s.verifyPrerequisiteFiles(tx, d); err != nil {
+						if !errors.Is(err, invalidPrerequisiteFile) {
+							return err
+						}
+						if err := suppressDependency(tx, &d, invalidPrerequisiteFile.Message); err != nil {
+							return err
+						}
+						emit(events, domain.EventTask, w.Scope, w.TaskID)
+						return settleSuppressedDelegation(tx, events, w)
+					}
+				}
 				if errors.Is(err, domain.Conflict) {
 					return domain.Conflict
 				} else if err != nil {

@@ -29,6 +29,12 @@ func TestDelegationPrerequisites(t *testing.T) {
 	if review.ID != duplicate.ID {
 		t.Fatal("重试生成新委派")
 	}
+	progress := toolResponse[domain.ToolReadTaskProgressResult](t, f.tool(owner, domain.MemberMCPPath, "read_task_progress", fmt.Sprintf(`{"task_id":%q}`, f.task.ID)))
+	if !slices.ContainsFunc(progress.Delegations, func(d domain.WorkDelegation) bool {
+		return d.ID == review.ID && d.State == domain.DelegationWaiting && slices.Equal(d.DependsOn, []domain.ID{first.ID})
+	}) {
+		t.Fatal("协作进度未反映等待中的委派及其前序工作")
+	}
 	assertWithheld := func() {
 		t.Helper()
 		if err := f.db.View(f.ctx, func(r domain.Reader) error {

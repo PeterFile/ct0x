@@ -387,17 +387,17 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 		}
 	}
 	out.ReadyForDependents = in.ReadyForDependents || out.Outcome == domain.TaskCompleted
-	if out.ReadyForDependents {
-		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: out.Scope, ActorID: author, Type: "ready_for_dependents", EntityType: "work_report", EntityID: out.ID, Payload: auditPayload(struct{}{}), CreatedAt: out.CreatedAt}); err != nil {
-			return out, err
-		}
-	}
 	if err := tx.InsertWorkReport(out); err != nil {
 		return out, err
 	}
-	if readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID); err == nil {
-		out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
+	readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID)
+	if err != nil {
+		return out, err
 	}
+	if err := recordTaskOutput(tx, readDir, out); err != nil {
+		return out, err
+	}
+	out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
 	emit(events, domain.EventTask, out.Scope, out.TaskID)
 	return out, nil
 }
@@ -605,10 +605,10 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	if err != nil {
 		return d, err
 	}
-	if d.Status == domain.DelegationWaiting {
-		return d, domain.Conflict
-	}
 	if d.Status != "active" {
+		if d.Status == domain.DelegationWaiting {
+			return d, domain.Conflict
+		}
 		return d, domain.PreconditionFailed
 	}
 	chain, err := delegationLineage(r, d)

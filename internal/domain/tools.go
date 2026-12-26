@@ -304,28 +304,32 @@ type HandbackInput struct {
 	Report             string     `json:"report"`
 }
 
+type WorkOutput struct {
+	ReadyForDependents bool               `json:"ready_for_dependents,omitempty"`
+	Artifacts          []TaskArtifactFile `json:"artifacts,omitempty"`
+}
+
 type WorkReport struct {
-	ReadyForDependents bool       `json:"ready_for_dependents,omitempty"`
-	Outcome            TaskStatus `json:"outcome,omitempty"`
-	ID                 ID         `json:"id"`
+	WorkOutput
+	Outcome TaskStatus `json:"outcome,omitempty"`
+	ID      ID         `json:"id"`
 	Scope
-	TaskID              ID                 `json:"task_id"`
-	TaskRevision        int64              `json:"task_revision"`
-	DelegationID        ID                 `json:"delegation_id,omitempty"`
-	AssignmentID        ID                 `json:"assignment_id"`
-	MandateID           ID                 `json:"mandate_id"`
-	MemberID            ID                 `json:"member_id"`
-	AuthorID            ID                 `json:"author_id"`
-	AuthorTurnID        ID                 `json:"author_turn_id"`
-	AuthorAttemptID     ID                 `json:"author_attempt_id,omitempty"`
-	Kind                string             `json:"kind"`
-	Report              string             `json:"report"`
-	NoticeMessageID     ID                 `json:"notice_message_id,omitempty"`
-	CreatedAt           time.Time          `json:"created_at"`
-	DeliveryID          ID                 `json:"delivery_id,omitempty"`
-	CoordinatorMemberID ID                 `json:"coordinator_member_id,omitempty"`
-	AuthorityGeneration int64              `json:"authority_generation"`
-	Artifacts           []TaskArtifactFile `json:"artifacts,omitempty"`
+	TaskID              ID        `json:"task_id"`
+	TaskRevision        int64     `json:"task_revision"`
+	DelegationID        ID        `json:"delegation_id,omitempty"`
+	AssignmentID        ID        `json:"assignment_id"`
+	MandateID           ID        `json:"mandate_id"`
+	MemberID            ID        `json:"member_id"`
+	AuthorID            ID        `json:"author_id"`
+	AuthorTurnID        ID        `json:"author_turn_id"`
+	AuthorAttemptID     ID        `json:"author_attempt_id,omitempty"`
+	Kind                string    `json:"kind"`
+	Report              string    `json:"report"`
+	NoticeMessageID     ID        `json:"notice_message_id,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+	DeliveryID          ID        `json:"delivery_id,omitempty"`
+	CoordinatorMemberID ID        `json:"coordinator_member_id,omitempty"`
+	AuthorityGeneration int64     `json:"authority_generation"`
 }
 
 const MaxWorkspaceReadChunkBytes = 1 << 17

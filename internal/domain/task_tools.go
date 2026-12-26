@@ -19,6 +19,7 @@ type ToolReadTaskProgressInput struct {
 }
 
 type TaskArtifactFile struct {
+	SHA256    string `json:"sha256,omitempty"`
 	Path      string `json:"path"`
 	SizeBytes int64  `json:"size_bytes"`
 }
