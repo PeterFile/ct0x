@@ -27,7 +27,8 @@ const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missin
 
 const selectedSkillCommit = `(SELECT git_commit FROM skill_import_selections WHERE snapshot_id=s.id)`
 
-const skillProjection = `SELECT ` + skillColumns + `,EXISTS(
+const skillProjection = `SELECT ` + skillColumns + `,
+	(SELECT observed_sha256 FROM skill_local_watches WHERE snapshot_id=s.id),EXISTS(
 	SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
 	AND ` + skillSourcePresent + `
 	AND ` + skillScope + `
@@ -39,7 +40,9 @@ const originalSkillSelect = skillProjection + `,'' FROM skill_snapshots s WHERE 
 
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
-	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict, &s.Commit)
+	var watch domain.LocalSkillWatch
+	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &watch.ObservedSHA256, &s.Conflict, &s.Commit)
+	s.LocalWatch = watch.State(s.ContentSHA256)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
 	s.SourceMissing = m.SourceMissing
 	if s.Commit == "" {
@@ -113,7 +116,7 @@ func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, e
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
-	return readList(r, scanSkill, `SELECT `+skillColumns+`,false,COALESCE(c.git_commit,'') FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
+	return readList(r, scanSkill, `SELECT `+skillColumns+`,NULL,false,COALESCE(c.git_commit,'') FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
 		LEFT JOIN turn_skill_commits c ON c.turn_id=b.turn_id AND c.skill_snapshot_id=b.skill_snapshot_id
 		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND (s.project_id IS NULL OR s.project_id=t.project_id)
 		AND (s.channel_id IS NULL OR s.channel_id=t.channel_id) ORDER BY b.loaded_at,s.id`, turn)

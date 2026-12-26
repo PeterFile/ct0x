@@ -328,6 +328,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, "/api/v1/skills/{skill}/rollback", "", http.StatusOK, func(q request, body domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.RollbackSkill(q.ctx, q.id("skill"), body, m)
 		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/skills/{skill}/local-watch", "", http.StatusOK, func(q request, body domain.SkillWatchInput, m domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.SetSkillLocalWatch(q.ctx, q.id("skill"), body, m)
+		})),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
 		}),

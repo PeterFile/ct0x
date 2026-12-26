@@ -19,8 +19,9 @@ import (
 )
 
 type ImportedSkill struct {
-	Source   domain.SkillImportSource
-	Snapshot *Snapshot
+	Source      domain.SkillImportSource
+	Snapshot    *Snapshot
+	DirectoryID string
 }
 
 type ImportPreview struct {
@@ -30,6 +31,17 @@ type ImportPreview struct {
 }
 
 func Preview(ctx context.Context, source domain.SkillImportSource, dataDir string, transport http.RoundTripper) (ImportPreview, error) {
+	return previewSource(ctx, source, dataDir, transport, nil)
+}
+
+func CheckLocal(ctx context.Context, source domain.SkillImportSource, dataDir, directory string) (ImportPreview, error) {
+	if source.Kind != domain.LocalSkillImport {
+		return ImportPreview{}, invalid("只能监听本地技能")
+	}
+	return previewSource(ctx, source, dataDir, nil, &directory)
+}
+
+func previewSource(ctx context.Context, source domain.SkillImportSource, dataDir string, transport http.RoundTripper, expected *string) (ImportPreview, error) {
 	var preview ImportPreview
 	if !supportedPlatform || !sizedText(source.Location, 2048) || strings.IndexFunc(source.Location, unicode.IsControl) >= 0 ||
 		source.Subdir != "" && !importPath(source.Subdir) {
@@ -70,7 +82,7 @@ func Preview(ctx context.Context, source domain.SkillImportSource, dataDir strin
 		if root == nil || source.Ref != "" {
 			return preview, invalid("本地技能需要绝对目录路径，不能指定 Git 引用")
 		}
-		err = preview.readDirectory(ctx, root)
+		err = preview.readDirectory(ctx, root, expected)
 	case domain.GitSkillImport:
 		err = preview.readGit(ctx, root, dataDir, transport)
 	default:
@@ -105,7 +117,7 @@ func importPath(name string) bool {
 	return true
 }
 
-func (p *ImportPreview) add(dir string, files map[string]string) error {
+func (p *ImportPreview) add(dir string, files map[string]string, directory string) error {
 	raw := files["SKILL.md"]
 	header, offset, err := splitHeader([]byte(raw), DefaultLimits().MaxHeaderBytes)
 	if err != nil || !utf8.ValidString(raw) {
@@ -132,11 +144,12 @@ func (p *ImportPreview) add(dir string, files map[string]string) error {
 		files: files, body: raw[offset:],
 	}
 	snapshot.seal()
-	p.Items = append(p.Items, ImportedSkill{Source: source, Snapshot: snapshot})
+	p.Items = append(p.Items, ImportedSkill{Source: source, Snapshot: snapshot, DirectoryID: directory})
 	return nil
 }
 
-func (p *ImportPreview) readDirectory(ctx context.Context, root *os.Root) error {
+func (p *ImportPreview) readDirectory(ctx context.Context, root *os.Root, expected *string) error {
+	base := directoryID(root)
 	if p.Source.Subdir != "" {
 		child, err := openImportPath(root, p.Source.Subdir, false)
 		if err != nil {
@@ -147,6 +160,18 @@ func (p *ImportPreview) readDirectory(ctx context.Context, root *os.Root) error 
 	}
 	budget := DefaultLimits()
 	capture := func(dir string, source *os.Root) error {
+		identity := base
+		if p.Source.Subdir != "" || dir != "" {
+			child := directoryID(source)
+			if base == "" || child == "" {
+				identity = ""
+			} else {
+				identity += "/" + child
+			}
+		}
+		if expected != nil && *expected != "" && identity != *expected {
+			return ErrChanged
+		}
 		files := map[string]string{}
 		err := walkImport(ctx, source, "", &budget, func(name string, dir bool) bool { return name != ".git" }, func(name string, file io.Reader) error {
 			if !importPath(name) {
@@ -162,12 +187,15 @@ func (p *ImportPreview) readDirectory(ctx context.Context, root *os.Root) error 
 		if err != nil {
 			return err
 		}
-		return p.add(dir, files)
+		return p.add(dir, files, identity)
 	}
 	if _, err := root.Lstat("SKILL.md"); err == nil {
 		return capture("", root)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return invalid("无法检查所选目录")
+	}
+	if expected != nil {
+		return ErrChanged
 	}
 	entries, err := readDir(root, ".", budget.MaxEntries)
 	if err != nil {

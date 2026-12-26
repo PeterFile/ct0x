@@ -216,6 +216,7 @@ type Service interface {
 	ImportSkills(context.Context, SkillImportInput, Mutation) (Page[SkillSnapshot], error)
 	SkillVersions(context.Context, ID, ID, PageQuery) (SkillVersions, error)
 	RollbackSkill(context.Context, ID, SkillRollbackInput, Mutation) (SkillSnapshot, error)
+	SetSkillLocalWatch(context.Context, ID, SkillWatchInput, Mutation) (SkillSnapshot, error)
 	ProviderAccounts(context.Context) ([]ProviderAccountStatus, error)
 	CreateProviderAccount(context.Context, ProviderAccountInput, Mutation) (ProviderAccountStatus, error)
 	UpdateProviderAccount(context.Context, ID, ProviderAccountUpdate, Mutation) (ProviderAccountStatus, error)

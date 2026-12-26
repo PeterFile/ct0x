@@ -40,6 +40,7 @@ func importedRecord(project domain.ID, item skills.ImportedSkill, commit string)
 func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (skills.ImportPreview, error) {
 	var preview skills.ImportPreview
 	var prior domain.SkillSnapshot
+	var watch domain.LocalSkillWatch
 	if in.SnapshotID != "" && in.SkillImportSource != (domain.SkillImportSource{}) {
 		return preview, domain.Invalid
 	}
@@ -52,6 +53,9 @@ func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (
 		if in.SnapshotID != "" {
 			var err error
 			prior, in.SkillImportSource, err = r.ImportedSkill(in.ProjectID, in.SnapshotID)
+			if err == nil && in.Kind == domain.LocalSkillImport {
+				watch, err = r.LocalSkillWatch(prior.SourceURI)
+			}
 			return err
 		}
 		return nil
@@ -59,7 +63,11 @@ func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (
 	if err != nil {
 		return preview, err
 	}
-	preview, err = skills.Preview(ctx, in.SkillImportSource, s.cfg.DataDir, s.cfg.SkillHTTP)
+	if prior.ID != "" && in.Kind == domain.LocalSkillImport {
+		preview, err = skills.CheckLocal(ctx, in.SkillImportSource, s.cfg.DataDir, watch.DirectoryID)
+	} else {
+		preview, err = skills.Preview(ctx, in.SkillImportSource, s.cfg.DataDir, s.cfg.SkillHTTP)
+	}
 	switch {
 	case errors.Is(err, skills.ErrChanged):
 		return preview, changedImport
@@ -119,14 +127,34 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 	if !validIdempotency(request) || len(in.Items) == 0 || len(in.Items) > skills.DefaultLimits().MaxSkills {
 		return result, domain.Invalid
 	}
+	if in.WatchLocal != nil {
+		if in.Kind != domain.LocalSkillImport || in.SnapshotID != "" {
+			return result, invalidWatchImport
+		}
+		for _, choice := range in.Items {
+			if choice.CurrentID != "" {
+				return result, invalidWatchImport
+			}
+		}
+	}
 	release := s.guardFiles("import_skills:" + string(request.ScopeID) + ":" + request.Key)
 	defer release()
-	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) { return r.Idempotency(request) })
-	if err != nil {
-		return result, err
-	}
-	if prior != nil {
-		err = json.Unmarshal(prior.Result, &result)
+	replay, err := view(ctx, s, func(r domain.Reader) (bool, error) {
+		prior, err := r.Idempotency(request)
+		if err != nil || prior == nil {
+			return false, err
+		}
+		if err := json.Unmarshal(prior.Result, &result); err != nil {
+			return false, err
+		}
+		for i := range result.Items {
+			if err := refreshWatchReceipt(r, &result.Items[i]); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	})
+	if err != nil || replay {
 		return result, err
 	}
 	batch, err := s.readImport(ctx, in.SkillPreviewInput)
@@ -179,6 +207,24 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 			if err != nil {
 				return result, err
 			}
+			if item.Source.Kind == domain.LocalSkillImport {
+				watch, err := tx.LocalSkillWatch(record.SourceURI)
+				if err != nil {
+					return result, err
+				}
+				enable := in.WatchLocal != nil && *in.WatchLocal
+				if item.DirectoryID == "" && (enable || watch.DirectoryID != "") {
+					return result, unavailableWatch
+				}
+				if watch.ObservedSHA256 != nil || enable {
+					watch.ObservedSHA256 = &record.ContentSHA256
+				}
+				watch.DirectoryID = item.DirectoryID
+				saved, err = saveLocalWatch(tx, events, saved, watch, saved.ID == status.CurrentID)
+				if err != nil {
+					return result, err
+				}
+			}
 			result.Items = append(result.Items, saved)
 		}
 		return result, nil
@@ -219,14 +265,16 @@ func (s *Service) SkillVersions(ctx context.Context, project, id domain.ID, q do
 }
 
 func (s *Service) RollbackSkill(ctx context.Context, id domain.ID, in domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
-	return mutate(ctx, s, "rollback_skill:"+string(id), domain.LocalUser, skillScopeID(in.ProjectID), m, func(tx domain.Transaction, events *[]domain.Event) (domain.SkillSnapshot, error) {
+	replay := true
+	result, err := mutate(ctx, s, "rollback_skill:"+string(id), domain.LocalUser, skillScopeID(in.ProjectID), m, func(tx domain.Transaction, events *[]domain.Event) (domain.SkillSnapshot, error) {
+		replay = false
 		scope := domain.Scope{ProjectID: in.ProjectID}
 		if scope.ProjectID != "" {
 			if err := requireActiveScope(tx, scope); err != nil {
 				return domain.SkillSnapshot{}, err
 			}
 		}
-		record, _, err := tx.ImportedSkill(in.ProjectID, id)
+		record, source, err := tx.ImportedSkill(in.ProjectID, id)
 		if err != nil {
 			return record, err
 		}
@@ -240,6 +288,30 @@ func (s *Service) RollbackSkill(ctx context.Context, id domain.ID, in domain.Ski
 		if _, err := s.loadArchive(record, "SKILL.md"); err != nil {
 			return record, domain.Problem{Code: domain.PreconditionFailed, Message: "技能快照不完整，已保留当前版本"}
 		}
-		return selectImportedSkill(tx, events, record, current.ID, current.Commit)
+		saved, err := selectImportedSkill(tx, events, record, current.ID, current.Commit)
+		if err != nil || source.Kind != domain.LocalSkillImport || saved.ID == current.ID {
+			return saved, err
+		}
+		watch, err := tx.LocalSkillWatch(record.SourceURI)
+		if err != nil || watch.Generation == 0 {
+			return saved, err
+		}
+		return saveLocalWatch(tx, events, saved, watch, false)
 	})
+	if replay && err == nil {
+		err = s.read(ctx, func(r domain.Reader) error { return refreshWatchReceipt(r, &result) })
+	}
+	return result, err
+}
+
+func refreshWatchReceipt(r domain.Reader, record *domain.SkillSnapshot) error {
+	if !strings.HasPrefix(record.SourceURI, "import/local/") {
+		return nil
+	}
+	watch, err := r.LocalSkillWatch(record.SourceURI)
+	record.LocalWatch = ""
+	if watch.SnapshotID == record.ID {
+		record.LocalWatch = watch.State(record.ContentSHA256)
+	}
+	return err
 }

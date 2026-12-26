@@ -142,6 +142,7 @@ func (s *Service) Start(ctx context.Context) error {
 		slog.Warn("技能目录读取失败", "error", err)
 	}
 	s.wg.Go(func() { s.refreshSkills(ctx, skillState) })
+	s.wg.Go(func() { s.refreshLocalSkillWatches(ctx) })
 	s.wg.Go(func() { s.monitorQuotas(ctx) })
 	s.wg.Go(func() { s.schedule(ctx) })
 	return nil
