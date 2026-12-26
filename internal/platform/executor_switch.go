@@ -82,12 +82,12 @@ func (s *Service) SwitchTaskExecutor(ctx context.Context, scope domain.Scope, id
 				return empty, err
 			}
 			if in.Action == domain.SwitchForce {
-				outstanding, err := tx.NativeReplyOutstanding(t.ID)
+				outstanding, err := tx.ExecutorInputOutstanding(t.ID)
 				if err != nil {
 					return empty, err
 				}
 				if outstanding {
-					return empty, domain.Problem{Code: domain.Conflict, Message: "请先处理原执行的 CLI 提问，确认答复已生效后再立即切换"}
+					return empty, domain.Problem{Code: domain.Conflict, Message: "请先等待插话或 CLI 提问的处理结果，再立即切换"}
 				}
 				if t.Process.PID <= 1 {
 					return empty, domain.Problem{Code: domain.PreconditionFailed, Message: "尚未确认原进程，无法立即切换，请等待本轮结束"}
@@ -235,7 +235,17 @@ func (s *Service) executorRoute(r domain.Reader, node *executionNode, member dom
 	}
 	d.route = x.Route()
 	target, route := x.Target, d.route
-	unavailable, err := s.routeUnavailable(r, route, w.ID, at, true)
+	limitWake := w.ID
+	if x.Status == domain.SwitchReady && w.ID == x.WakeupID && w.DeliveryID == x.DeliveryID && w.RetryOfTurnID != "" && w.AttemptID != "" {
+		attempt, err := r.Attempt(w.ProjectID, w.AttemptID)
+		if err != nil {
+			return d, err
+		}
+		if attempt.ActorID == domain.LocalUser {
+			limitWake = ""
+		}
+	}
+	unavailable, err := s.routeUnavailable(r, route, limitWake, at, true)
 	if err != nil {
 		return d, err
 	}

@@ -106,6 +106,12 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
 			return a, domain.Forbidden
 		}
+		if (in.SwitchID == "") != (in.ActiveAttemptID == "") {
+			return a, domain.Invalid
+		}
+		if in.ActiveAttemptID != "" && in.ActiveAttemptID != t.ActiveAttemptID {
+			return a, staleExecutorSwitch
+		}
 		var retry domain.TaskExecutorSwitch
 		if t.ActiveAttemptID != "" {
 			previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
@@ -120,47 +126,60 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 				return a, err
 			}
 			if x.Status == domain.SwitchReady {
-				if !x.Matches(t) || previous.State != domain.RunNotStarted || previous.TurnID == "" || x.DeliveryID == "" {
+				failed, err := tx.ExecutorRetrySource(t, x)
+				if err != nil {
+					return a, err
+				}
+				if failed.ID == "" {
 					return a, domain.Problem{Code: domain.Conflict, Message: "切换已排队，请先处理本任务的待答问题或等待执行。"}
 				}
 				retry = x
 			}
 		}
-		if _, err := taskAuthority(tx, scope, t); err != nil {
+		if in.SwitchID != "" && in.SwitchID != retry.ID {
+			return a, staleExecutorSwitch
+		}
+		return startTaskAttempt(tx, events, scope, t, retry)
+	})
+}
+
+func startTaskAttempt(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.TaskDetails, retry domain.TaskExecutorSwitch) (domain.Attempt, error) {
+	var a domain.Attempt
+	id := t.ID
+	if _, err := taskAuthority(tx, scope, t); err != nil {
+		return a, err
+	}
+	if err := checkAttemptRoot(tx, scope, t); err != nil {
+		return a, err
+	}
+	a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
+		AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
+	if err := tx.SaveAttempt(a); err != nil {
+		return a, err
+	}
+	if retry.ID != "" {
+		if err := tx.RetryExecutorSwitch(retry, t.ActiveAttemptID, a); err != nil {
 			return a, err
 		}
-		if err := checkAttemptRoot(tx, scope, t); err != nil {
-			return a, err
-		}
-		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
-			AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
-		if err := tx.SaveAttempt(a); err != nil {
-			return a, err
-		}
-		if retry.ID != "" {
-			if err := tx.RetryExecutorSwitch(retry, t.ActiveAttemptID, a); err != nil {
-				return a, err
-			}
-		}
-		t.ActiveAttemptID = a.ID
-		if err := tx.SaveTask(t.Task); err != nil {
-			return a, err
-		}
-		if retry.ID != "" {
-			emit(events, domain.EventTask, scope, id)
-			return a, nil
-		}
-		message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
-		if err != nil {
-			return a, err
-		}
-		if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
-			AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {
-			return a, err
-		}
+	}
+	t.ActiveAttemptID = a.ID
+	if err := tx.SaveTask(t.Task); err != nil {
+		return a, err
+	}
+	if retry.ID != "" {
 		emit(events, domain.EventTask, scope, id)
 		return a, nil
-	})
+	}
+	message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
+	if err != nil {
+		return a, err
+	}
+	if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
+		AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {
+		return a, err
+	}
+	emit(events, domain.EventTask, scope, id)
+	return a, nil
 }
 
 func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.Turn, error) {

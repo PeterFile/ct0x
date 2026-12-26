@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func (p switchProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, err
 	return append(statuses, target, weaker), err
 }
 
-func switchFixture(t *testing.T, git bool) *answerWorkspace {
+func switchFixture(t *testing.T, git bool, refuse ...domain.ExecutionReceipt) *answerWorkspace {
 	t.Helper()
 	var f answerWorkspace
 	if git {
@@ -60,8 +61,12 @@ func switchFixture(t *testing.T, git bool) *answerWorkspace {
 	f.task, _ = f.startCodingTask(t, f.owner)
 	f.running = make(chan taskRun, 8)
 	f.wait = 15 * time.Second
+	var refused atomic.Bool
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
+		if req.ProviderID == "other" && len(refuse) != 0 && refused.CompareAndSwap(false, true) {
+			return refuse[0], nil
+		}
 		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "stub-session"}); err != nil {
 			return domain.ExecutionReceipt{}, err
 		}

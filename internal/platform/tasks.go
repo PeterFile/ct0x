@@ -343,7 +343,23 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 	}
-	_, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID})
+	if _, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID}); err != nil {
+		return w, err
+	}
+	if t.ActiveAttemptID != "" && in.Constraint == "" {
+		x, err := tx.CurrentExecutorSwitch(t.Assignment.ID)
+		if err != nil {
+			return w, err
+		}
+		failed, err := tx.ExecutorRetrySource(t, x)
+		if err != nil {
+			return w, err
+		}
+		if failed.ID != "" && !source.CreatedAt.Before(failed.UpdatedAt) {
+			_, err = startTaskAttempt(tx, events, scope, t, x)
+			return w, err
+		}
+	}
 	emit(events, domain.EventTask, scope, id)
-	return w, err
+	return w, nil
 }

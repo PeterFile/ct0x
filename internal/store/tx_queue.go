@@ -40,6 +40,9 @@ func (r repository) DelegationHandoverPending(id domain.ID) (bool, error) {
 }
 
 var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + `
+	AND (wakeups.task_id IS NULL OR NOT EXISTS (
+		SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=wakeups.assignment_id AND x.member_id=wakeups.member_id
+			AND x.status='ready' AND x.delivery_id<>'' AND x.wakeup_id<>wakeups.id))
 	AND NOT (` + pendingDelegationHandover + `)
 	AND (wakeups.reason NOT LIKE 'delegation:%' OR NOT EXISTS(
 		SELECT 1 FROM task_work_delegations d
