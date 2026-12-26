@@ -1,7 +1,9 @@
-import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
-import { api, errorText, pendingWrites, request } from "../../api/client";
-import type { AgentProfile, ProfileInput, ProviderStatus } from "../../api/types";
+import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
+import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
+import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { IdentityFields } from "./AvatarEditor";
 import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
@@ -15,9 +17,16 @@ function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProf
     JSON.stringify(profile.skills ?? []) === JSON.stringify(body.skills ?? []);
 }
 
-export function TemplateEditor({ profile, providers, close, saved }: {
-  profile?: AgentProfile; providers: ProviderStatus[]; close: () => void; saved: () => void;
-}) {
+type EditorProps = {
+  providers: ProviderStatus[]; close: () => void; saved: () => void; blocked?: ReactNode;
+} & ({ kind: "template"; record?: AgentProfile; template?: never } |
+  { kind: "bot"; record?: Bot; template?: AgentProfile });
+
+export function ProfileEditor({ kind, record, template, providers, close, saved, blocked }: EditorProps) {
+  const bot = kind === "bot";
+  const profile = record ?? template;
+  const [original] = useState(() => bot && storedAppearance(record?.id ?? crypto.randomUUID(), record?.avatar));
+  const [avatar, setAvatar] = useState<Appearance>();
   const form = useRef<HTMLFormElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -29,14 +38,15 @@ export function TemplateEditor({ profile, providers, close, saved }: {
   const [revision, changed] = useReducer(n => n + 1, 0);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
-  const [pending, setPending] = useState<ProfileInput>();
+  const [pending, setPending] = useState<Write>();
   const [exit, setExit] = useState<() => void>();
-  const path = api + "/agent-profiles" + (profile ? "/" + encodeURIComponent(profile.id) : "");
-  const method = profile ? "PUT" : "POST";
+  const path = api + (bot ? "/bots" : "/agent-profiles") + (record ? "/" + encodeURIComponent(record.id) : "");
+  const method = record ? "PUT" : "POST";
+  const dirty = modified || !!(avatar && original && (avatar.shape !== original.shape || avatar.tint !== original.tint));
 
   useLayoutEffect(() => {
     const data = new FormData(form.current!);
-    const values = JSON.stringify([...data].filter(([key]) => key !== "auth_revision"));
+    const values = JSON.stringify([...data].filter(([key]) => !["auth_revision", "shape", "tint"].includes(key)));
     initial.current ??= values;
     setModified(values !== initial.current);
     const input = peopleInput(data);
@@ -62,7 +72,7 @@ export function TemplateEditor({ profile, providers, close, saved }: {
   function leave(action: () => void) {
     if (busy) return;
     if (exit) continueEditing();
-    else if (modified || pending) setExit(() => action);
+    else if (dirty || pending) setExit(() => action);
     else action();
   }
 
@@ -70,8 +80,8 @@ export function TemplateEditor({ profile, providers, close, saved }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || exit) return;
-    let body = pending;
+    if (busy || exit || (blocked && !pending)) return;
+    let body = pending?.body as ProfileInput | (BotInput & { template_profile_id?: string }) | undefined;
     if (!body) {
       const input = peopleInput(new FormData(event.currentTarget));
       const { name, role, provider_id } = input;
@@ -80,18 +90,23 @@ export function TemplateEditor({ profile, providers, close, saved }: {
         event.currentTarget.querySelector<HTMLElement>(!name ? "[name=name]" : !role ? "[name=role]" : ".model-trigger")?.focus();
         return;
       }
-      body = { ...input, name, role, provider_id };
+      if (original) {
+        const { shape, tint } = resolveAppearance(avatar ?? original);
+        const { model, thinking_level, skills } = input;
+        body = { name, role, provider_id, model, thinking_level, skills,
+          avatar: { shape: shape.id, tint: tint.id }, template_profile_id: template?.id };
+      } else body = { ...input, name, role, provider_id };
     }
     const content = body;
     setFailure("");
     setBusy(true);
     try {
-      await request<AgentProfile>(path, { method, body, confirmReceipt: value => matchesTemplate(value, content, profile) });
+      await request(path, { method, body, key: pending?.key,
+        confirmReceipt: bot ? undefined : value => matchesTemplate(value, content, record) });
       saved();
     } catch (error) {
-      const unknown = pendingWrites().some(write => write.path === path && write.method === method &&
-        JSON.stringify(write.body) === JSON.stringify(content));
-      setPending(unknown ? content : undefined);
+      setPending(pendingWrites().find(write => write.path === path && write.method === method &&
+        JSON.stringify(write.body) === JSON.stringify(content)));
       setFailure(errorText(error));
     } finally {
       setBusy(false);
@@ -107,23 +122,26 @@ export function TemplateEditor({ profile, providers, close, saved }: {
       leave(close);
     }}>
     <div className="template-heading">
-      <h2>{profile ? "编辑模板" : "新建模板"}</h2>
-      {pending ? <span>保存待确认</span> : modified && !busy && <span>未保存</span>}
+      <h2>{record ? "编辑" : "新建"}{bot ? " Bot" : "模板"}</h2>
+      {pending ? <span>保存待确认</span> : dirty && !busy && <span>未保存</span>}
     </div>
-    <fieldset disabled={busy || !!pending || !!exit} aria-label="模板资料">
-      <label className="ws-field">
+    {bot && <p className="people-hint">{template ? `复制「${template.name}」的配置，不复制账号。之后修改模板不会影响此 Bot。` :
+      record ? "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。" : "创建后，可在多个频道选用此 Bot。"}</p>}
+    <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? "Bot 资料" : "模板资料"}>
+      {original ? <IdentityFields name={profile?.name} draft={avatar ?? original} workspace busy={busy} invalid={invalid.name}
+        onChange={setAvatar} onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} /> : <label className="ws-field">
         <span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
         <input name="name" autoFocus aria-label="名称" aria-required="true" placeholder="例如：后端工程师" defaultValue={profile?.name}
           aria-invalid={invalid.name || undefined} aria-describedby={invalid.name ? id + "-name" : undefined} />
         {invalid.name && <span className="people-error" id={id + "-name"} role="alert">请输入模板名称。</span>}
-      </label>
+      </label>}
       <label className="ws-field">
         <span>角色<span className="ws-required" aria-hidden="true"> *</span></span>
         <textarea name="role" rows={3} aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
           defaultValue={profile?.role} aria-invalid={invalid.role || undefined} aria-describedby={invalid.role ? id + "-role" : undefined} />
-        {invalid.role && <span className="people-error" role="alert" id={id + "-role"}>请输入模板角色。</span>}
+        {invalid.role && <span className="people-error" role="alert" id={id + "-role"}>请输入{bot ? " Bot " : "模板"}角色。</span>}
       </label>
-      <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} />
+      <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
       <label className="ws-field">
         <span>技能<span className="muted">（选填）</span></span>
         <textarea name="skills" aria-label="技能" placeholder="例如：go, sqlite, review" aria-describedby={id + "-skills"}
@@ -131,16 +149,19 @@ export function TemplateEditor({ profile, providers, close, saved }: {
         <span className="people-hint" id={id + "-skills"}>用逗号或换行分隔</span>
       </label>
     </fieldset>
+    {!pending && blocked}
     {failure && <div role="alert" className="template-failure">{failure}{pending && " 原请求见「写入待确认」。"}</div>}
     {exit ? <div className="template-exit">
-      <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : "离开会放弃本次模板修改。"}</p>
+      <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : bot ? "离开会放弃本次 Bot 修改。" : "离开会放弃本次模板修改。"}</p>
       <div className="button-row">
         <button type="button" ref={keep} className="button-secondary" onClick={continueEditing}>{pending ? "留在此处" : "继续编辑"}</button>
         <button type="button" className={pending ? "button-secondary" : "danger"} onClick={exit}>{pending ? "退出编辑" : "放弃修改"}</button>
       </div>
     </div> : <div className="button-row">
-      <button type="button" ref={cancel} className="button-secondary" disabled={busy} onClick={() => leave(close)}>返回模板列表</button>
-      <button type="submit" ref={submitButton} className="primary" disabled={busy}>{busy ? "正在保存…" : pending ? "原样重试" : "保存模板"}</button>
+      <button type="button" ref={cancel} className="button-secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</button>
+      <button type="submit" ref={submitButton} className="primary" disabled={busy || !!blocked && !pending}>
+        {busy ? "正在保存…" : pending ? "原样重试" : bot ? "保存 Bot" : "保存模板"}
+      </button>
     </div>}
   </form>;
 }

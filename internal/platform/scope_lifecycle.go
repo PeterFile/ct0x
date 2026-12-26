@@ -126,6 +126,11 @@ func (s *Service) UpdateProject(ctx context.Context, id domain.ID, in domain.Sco
 		if err := tx.SaveProjectMetadata(p); err != nil {
 			return p, err
 		}
+		if action == "restored" {
+			if err := s.refreshBotMembers(tx, events, scope, domain.Bot{}); err != nil {
+				return p, err
+			}
+		}
 		return p, recordScopeChange(tx, events, scope, domain.EventProject, p.ID, action, before, after)
 	})
 	if err == nil && project.ArchivedAt != nil {
@@ -170,6 +175,9 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 			emit(events, domain.EventPolicy, scope, c.ID)
 		}
 		if action == "restored" {
+			if err := s.refreshBotMembers(tx, events, scope, domain.Bot{}); err != nil {
+				return c, err
+			}
 			c.DefaultChatMemberID, err = s.refreshAdministrator(tx, events, scope)
 			if err != nil {
 				return c, err

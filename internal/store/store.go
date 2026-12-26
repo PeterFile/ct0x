@@ -143,6 +143,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(budgetSchema); err != nil {
 		return nil, storeError("初始化执行预算失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(botSchema); err != nil {
+		return nil, storeError("初始化工作区 Bot 失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(routingSchema); err != nil {
 		return nil, storeError("初始化备用账号设置失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

@@ -136,6 +136,8 @@ const (
 )
 
 type MemberInput struct {
+	BotID                  ID              `json:"bot_id,omitempty"`
+	BotOverrides           *BotOverrides   `json:"bot_overrides,omitempty"`
 	AccountPolicy          *AccountPolicy  `json:"account_policy,omitempty"`
 	UseRunnerThinkingLevel bool            `json:"use_runner_thinking_level,omitempty"`
 	UseRunnerModel         bool            `json:"use_runner_model,omitempty"`
@@ -153,6 +155,7 @@ type MemberInput struct {
 }
 
 type Member struct {
+	Avatar          *BotAvatar    `json:"avatar,omitempty"`
 	AssignedAccount AccountPolicy `json:"-"`
 	ToolRevision    int64         `json:"-"`
 	ID              ID            `json:"id"`
