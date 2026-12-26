@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"agentworkspace/internal/domain"
@@ -45,5 +46,8 @@ func TestPiWorkerWaitsForItsOwnLaunchPermit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(work, "marker")); !os.IsNotExist(err) {
 		t.Fatal("未通过许可的命令仍然执行")
+	}
+	if err := syscall.Kill(-id.PGID, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("被拒绝的执行进程组没有退出 %v", err)
 	}
 }

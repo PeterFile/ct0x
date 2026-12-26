@@ -116,6 +116,13 @@ func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.Provid
 		}
 		if err != nil {
 			permit.Close()
+			if worker != nil {
+				if _, absent, _ := w.finish(nil); !absent {
+					_ = cmd.Process.Kill()
+					return w, err
+				}
+				return nil, err
+			}
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 			input.Close()
