@@ -192,3 +192,23 @@ func TestACPRejectsForeignSessionReceipts(t *testing.T) {
 		})
 	}
 }
+
+func TestACPEvidenceStopsAtPromptDispatch(t *testing.T) {
+	req := domain.RunRequest{CWD: t.TempDir(), NativeSessionID: "saved", Prompt: "继续"}
+	setup := exchangeACP(t, ACPSpec{}, req, acpResumeInit)
+	if setup.err == nil || setup.receipt.WriteEvidence != domain.WriteInputNotSent || !slices.Equal(setup.methods, []string{"initialize", "session/resume"}) {
+		t.Fatalf("恢复失败时的派发记录不正确 %v, %v, %v", setup.methods, setup.receipt.WriteEvidence, setup.err)
+	}
+	ambiguous := exchangeACP(t, ACPSpec{}, req, acpResumeInit, acpRestored)
+	if ambiguous.err == nil || ambiguous.receipt.WriteEvidence != "" || !slices.Equal(ambiguous.methods, []string{"initialize", "session/resume", "session/prompt"}) {
+		t.Fatalf("不能将输入已发送但未收到回执的运行判定为安全 %v, %v, %v", ambiguous.methods, ambiguous.receipt.WriteEvidence, ambiguous.err)
+	}
+}
+
+func TestACPConfigurationWithoutAcknowledgementNeedsReview(t *testing.T) {
+	req := domain.RunRequest{CWD: t.TempDir(), NativeSessionID: "saved", Prompt: "继续", Model: "two"}
+	got := exchangeACP(t, ACPSpec{}, req, acpResumeInit, `{"jsonrpc":"2.0","id":2,"result":{"configOptions":[{"id":"model","type":"select","currentValue":"one","options":[{"value":"two"}]}]}}`)
+	if got.err == nil || got.receipt.WriteEvidence != "" || !slices.Equal(got.methods, []string{"initialize", "session/resume", "session/set_config_option"}) {
+		t.Fatalf("未确认的会话设置必须保留核对 %v, %v, %v", got.methods, got.receipt.WriteEvidence, got.err)
+	}
+}

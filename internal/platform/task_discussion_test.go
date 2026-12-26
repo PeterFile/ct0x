@@ -199,7 +199,7 @@ func TestCompletionWaitsForTaskDiscussionQueue(t *testing.T) {
 			close(busy.release)
 			if mode == "reconciled" {
 				guest := f.next(t)
-				guest.outcome <- domain.RunUnknown
+				guest.interrupted <- domain.WriteNoneConfirmed
 				awaitWorkspaceMCPWriteState(t, f.fixture, guest.identity.TurnID, domain.RunUnknown)
 				expectCompletion(t, f, "")
 				blocked, err := f.s.Task(f.ctx, f.scope, f.task.ID)

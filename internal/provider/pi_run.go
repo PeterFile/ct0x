@@ -166,6 +166,9 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 				r.State, r.Text, r.Reason = domain.RunAborted, "", "本轮已中断，已确认 Pi 进程组退出"
 				err = nil
 			} else if !clean && (!absent || r.State != domain.RunNotStarted) && !settledAndDrained {
+				if r.State == domain.RunNotStarted {
+					r.WriteEvidence = domain.WriteInputNotSent
+				}
 				r.State = domain.RunUnknown
 				r.Reason = "提供方进程组退出未获证实，需对账"
 			}

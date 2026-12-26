@@ -45,6 +45,7 @@ func (a *acpDriver) configure(req domain.RunRequest, session json.RawMessage) (a
 			Value     string `json:"value"`
 		}{SessionID: a.session, ConfigID: option.id, Value: setting.value}
 		var reply json.RawMessage
+		a.receipt.WriteEvidence = ""
 		if err := a.call("session/set_config_option", params, &reply); err != nil {
 			if errors.Is(err, errACPRejected) {
 				return acpConfigError("拒绝应用" + setting.label + "设置")
