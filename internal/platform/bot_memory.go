@@ -1,0 +1,162 @@
+package platform
+
+import (
+	"context"
+	"strings"
+
+	"agentworkspace/internal/domain"
+)
+
+func (s *Service) BotMemory(ctx context.Context, id domain.ID) (domain.BotMemory, error) {
+	return s.botMemory(ctx, id, nil, domain.Mutation{})
+}
+
+func (s *Service) ApplyMemoryAction(ctx context.Context, id domain.ID, in domain.MemoryAction, m domain.Mutation) (domain.BotMemory, error) {
+	if m.Key == "" || len(m.PayloadSHA256) != 64 {
+		return domain.BotMemory{}, domain.Invalid
+	}
+	if in.BaseRevision == "" {
+		return domain.BotMemory{}, domain.Problem{Code: domain.PreconditionRequired, Message: "请先读取当前记忆版本"}
+	}
+	switch in.Action {
+	case "save", "resolve":
+		if in.Action == "resolve" && in.ID == "" || in.ChannelID != "" && in.ProjectID == "" {
+			return domain.BotMemory{}, domain.Invalid
+		}
+		if err := domain.ValidateBotDocument(in.Content); err != nil {
+			return domain.BotMemory{}, err
+		}
+		if strings.TrimSpace(in.Content) == "" || hasMemoryMarker(in.Content) {
+			return domain.BotMemory{}, domain.Problem{Code: domain.Invalid, Message: "记忆内容不能为空或含有记忆标记"}
+		}
+	case "remove", "undo":
+		if (in.Action == "remove") != (in.ID != "") || in.Content != "" || in.ProjectID != "" || in.ChannelID != "" || in.ExpiresAt != nil {
+			return domain.BotMemory{}, domain.Invalid
+		}
+	default:
+		return domain.BotMemory{}, domain.Invalid
+	}
+	return s.botMemory(ctx, id, &in, m)
+}
+
+func (s *Service) botMemory(ctx context.Context, id domain.ID, action *domain.MemoryAction, m domain.Mutation) (domain.BotMemory, error) {
+	var result domain.BotMemory
+	_, err := s.withBotDocument(ctx, id, domain.MemoryDocument, func(d botDocument, current domain.BotDocument) (domain.BotDocument, error) {
+		var err error
+		if action != nil {
+			current, err = d.save(ctx, current, domain.BotDocumentInput{BaseRevision: action.BaseRevision}, action, m)
+			if err != nil {
+				return current, err
+			}
+		}
+		result, err = view(ctx, s, func(r domain.Reader) (domain.BotMemory, error) {
+			return memoryForDocument(r, current, now())
+		})
+		return current, err
+	})
+	return result, err
+}
+
+func checkMemoryScope(r domain.Reader, edit *domain.MemoryWrite) error {
+	if edit == nil || edit.Entry == nil || edit.Entry.ProjectID == "" || edit.Entry.Issue != "" {
+		return nil
+	}
+	return requireActiveScope(r, domain.Scope{ProjectID: edit.Entry.ProjectID, ChannelID: edit.Entry.ChannelID})
+}
+
+func memoryEntry(index domain.MemoryIndex, id domain.ID) (domain.MemoryEntry, error) {
+	if id == "" {
+		return domain.MemoryEntry{}, nil
+	}
+	for _, e := range index.Entries {
+		if e.ID == id {
+			return e, nil
+		}
+	}
+	return domain.MemoryEntry{}, domain.Problem{Code: domain.Conflict, Message: "找不到这条记忆，请重新读取后核对"}
+}
+
+func planMemoryWrite(r domain.Reader, current domain.BotDocument, in domain.MemoryAction, write *domain.DocumentWrite) error {
+	index, err := readMemoryIndex(r, current)
+	if err != nil {
+		return err
+	}
+	if index.Broken || current.InvalidBackup != "" {
+		return domain.Problem{Code: domain.Conflict, Message: "请先在 MEMORY.md 编辑页核对标记和文档版本"}
+	}
+	edit := &domain.MemoryWrite{PreviousID: in.ID}
+	write.Memory = edit
+	if in.Action == "undo" {
+		if index.UndoRevision == "" || index.UndoRevision != current.ParentRevision {
+			return domain.Problem{Code: domain.Conflict, Message: "当前记忆没有可撤销的操作"}
+		}
+		previous, err := r.BotDocumentVersion(current.BotDocumentKey, index.UndoRevision)
+		if err != nil {
+			return err
+		}
+		prior, err := readMemoryIndex(r, previous)
+		if err != nil {
+			return err
+		}
+		entry, err := memoryEntry(prior, index.UndoID)
+		if err != nil {
+			return err
+		}
+		edit.Entry = &entry
+		write.Content, write.Missing, write.RestoreRevision = previous.Content, previous.Missing, previous.Revision
+		return checkMemoryScope(r, edit)
+	}
+	old, err := memoryEntry(index, in.ID)
+	if err != nil {
+		return err
+	}
+	if in.Action == "remove" {
+		write.Content = current.Content[:old.Start] + current.Content[old.End:]
+		return nil
+	}
+	if (in.Action == "resolve") != (old.Issue == "conflict") {
+		return domain.Problem{Code: domain.Conflict, Message: "记忆状态已变化，请重新核对内容和范围"}
+	}
+	renderMemoryWrite(current, old, in, write)
+	if err := domain.ValidateBotDocument(write.Content); err != nil {
+		return err
+	}
+	return checkMemoryScope(r, edit)
+}
+
+func renderMemoryWrite(doc domain.BotDocument, old domain.MemoryEntry, in domain.MemoryAction, write *domain.DocumentWrite) {
+	eol := "\n"
+	if strings.Contains(doc.Content, "\r\n") {
+		eol = "\r\n"
+	}
+	before, after := doc.Content[:old.Start], doc.Content[old.End:]
+	if old.ID == "" {
+		before, after = doc.Content, ""
+		if before != "" && !strings.HasSuffix(before, eol+eol) {
+			if !strings.HasSuffix(before, "\n") {
+				before += eol
+			}
+			before += eol
+		}
+	}
+	content := strings.Trim(in.Content, "\r\n")
+	if previous := memoryText(doc, old); strings.ReplaceAll(strings.Trim(previous, "\r\n"), "\r\n", "\n") == strings.ReplaceAll(content, "\r\n", "\n") {
+		content = previous
+	}
+	entry := &domain.MemoryEntry{Start: len(before)}
+	entry.ID, entry.ProjectID, entry.ChannelID, entry.ExpiresAt = old.ID, in.ProjectID, in.ChannelID, in.ExpiresAt
+	pieces, _ := parseMemory(content)
+	switch {
+	case old.Marker != "" && old.Marker == old.ID:
+		entry.Marker = old.Marker
+		before, after = doc.Content[:old.BodyStart], doc.Content[old.BodyEnd:]
+	case old.Marker != "" || in.Action == "resolve" || in.ProjectID != "" || in.ExpiresAt != nil ||
+		len(pieces) != 1 || pieces[0].Start != 0 || pieces[0].End != len(content):
+		entry.ID = newID()
+		entry.Marker = entry.ID
+		content = "<!--aw:m " + string(entry.ID) + "-->" + eol + content + eol + "<!--aw:/m " + string(entry.ID) + "-->"
+	case entry.ID == "":
+		entry.ID = newID()
+	}
+	write.Content, write.Memory.Entry = before+content+after, entry
+}

@@ -159,6 +159,11 @@ type WorkInput struct {
 	SourceMessageID domain.ID `json:"source_message_id"`
 }
 
+type BotReference struct {
+	Kind    domain.BotDocumentKind `json:"kind"`
+	Content string                 `json:"content"`
+}
+
 type CollaborationBudget struct {
 	Instruction              string `json:"instruction"`
 	NewTurnsLeft             int    `json:"new_turns_left"`
@@ -190,6 +195,7 @@ type Input struct {
 	Scope            domain.Scope
 	Responsibility   string
 	SkillIDs         []domain.ID
+	BotReferences    []BotReference
 	Worktree         *WorktreeTarget
 	TaskArtifacts    *domain.TaskArtifactSpace
 	TaskID           domain.ID
@@ -248,6 +254,7 @@ type packet struct {
 	Scope          domain.Scope              `json:"scope"`
 	Responsibility string                    `json:"responsibility,omitempty"`
 	SkillIDs       []domain.ID               `json:"skill_snapshot_ids,omitempty"`
+	BotReferences  []BotReference            `json:"bot_references,omitempty"`
 	Worktree       *WorktreeTarget           `json:"worktree,omitempty"`
 	TaskArtifacts  *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
 	State          *contextState             `json:"context_state,omitempty"`
@@ -439,6 +446,20 @@ func Build(in Input) ([]byte, error) {
 		}
 		size += extra
 		refs, refSizes = append(refs, ref), append(refSizes, len(data))
+	}
+	for _, ref := range in.BotReferences {
+		if len(ref.Content) > in.MaxBytes-size || !validText(ref.Content) {
+			continue
+		}
+		data, _ := json.Marshal(ref)
+		extra := len(data) + 1
+		if len(p.BotReferences) == 0 {
+			extra = len(data) + len(`,"bot_references":[]`)
+		}
+		if extra <= in.MaxBytes-size {
+			size += extra
+			p.BotReferences = append(p.BotReferences, ref)
+		}
 	}
 	cut := len(history)
 	for j, refSize := range refSizes {

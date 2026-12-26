@@ -1,0 +1,45 @@
+.memory-entries > fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.memory-entries :is(fieldset, .ws-form, .ws-field, .memory-item) {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.memory-entries .ws-form { gap: var(--space-3); }
+.memory-scopes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.memory-expiry {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.memory-expiry > label { flex: 1 1 15rem; }
+.memory-expiry button { min-height: var(--control-height); }
+.memory-item {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: var(--border-rule);
+}
+.memory-item > .button-row { justify-content: flex-end; }
+.memory-item > .button-row button { font-size: var(--text-compact); }
+.memory-text {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: var(--leading-chat);
+  max-height: 12rem;
+  overflow: auto;
+  color: var(--color-text);
+}
+.memory-entries .ws-field textarea { line-height: var(--leading-chat); }
+.memory-entries input[type=datetime-local] { font-variant-numeric: tabular-nums; }
+@container (max-width: 30rem) {
+  .memory-scopes { grid-template-columns: minmax(0, 1fr); }
+}

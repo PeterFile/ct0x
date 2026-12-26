@@ -27,21 +27,29 @@ func (s *Service) SaveBotDocument(ctx context.Context, id domain.ID, kind domain
 		}
 	}
 	return s.withBotDocument(ctx, id, kind, func(doc botDocument, current domain.BotDocument) (domain.BotDocument, error) {
-		return doc.save(ctx, current, in, m)
+		return doc.save(ctx, current, in, nil, m)
 	})
 }
 
-func (d botDocument) save(ctx context.Context, current domain.BotDocument, in domain.BotDocumentInput, m domain.Mutation) (domain.BotDocument, error) {
-	payload, _ := json.Marshal(in)
+func (d botDocument) save(ctx context.Context, current domain.BotDocument, in domain.BotDocumentInput, action *domain.MemoryAction, m domain.Mutation) (domain.BotDocument, error) {
+	operation := "save_bot_document"
+	payload, err := json.Marshal(in)
+	if action != nil {
+		operation = "apply_memory_action"
+		payload, err = json.Marshal(action)
+	}
+	if err != nil {
+		return current, domain.Invalid
+	}
 	write := domain.DocumentWrite{
 		Request: domain.IdempotencyRecord{
-			Operation: "save_bot_document", ActorID: domain.LocalUser, ScopeID: domain.ID(d.key.RelativePath()),
+			Operation: operation, ActorID: domain.LocalUser, ScopeID: domain.ID(d.key.RelativePath()),
 			Key: m.Key, PayloadSHA256: hash(m.PayloadSHA256 + string(payload)), RecordID: newID(), CreatedAt: now(),
 		},
 		BaseRevision: in.BaseRevision, Original: current.File, RestoreRevision: in.RestoreRevision,
 	}
 	var replay bool
-	err := d.service.db.Update(ctx, func(tx domain.Transaction) error {
+	err = d.service.db.Update(ctx, func(tx domain.Transaction) error {
 		prior, err := tx.ReserveIdempotency(write.Request)
 		if err != nil {
 			return err
@@ -63,7 +71,11 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		if current.Conflict && !in.ResolveConflict {
 			return documentConflict
 		}
-		if in.Content != nil {
+		if action != nil {
+			if err := planMemoryWrite(tx, current, *action, &write); err != nil {
+				return err
+			}
+		} else if in.Content != nil {
 			write.Content = *in.Content
 		} else {
 			version, err := tx.BotDocumentVersion(d.key, in.RestoreRevision)
@@ -145,7 +157,14 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 				return err
 			}
 		}
-		if err := tx.InsertDocumentVersion(current); err != nil {
+		if !conflict {
+			if err := checkMemoryScope(tx, write.Memory); errors.Is(err, domain.NotFound) || errors.Is(err, domain.Conflict) {
+				current.Conflict, conflict = true, true
+			} else if err != nil {
+				return err
+			}
+		}
+		if err := insertCurrentDocument(tx, current, write.Memory); err != nil {
 			return err
 		}
 		write.Request.Result, _ = json.Marshal(documentReceipt{Revision: current.Revision, Conflict: conflict})

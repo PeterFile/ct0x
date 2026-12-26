@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"agentworkspace/internal/domain"
 )
 
 func must(t testing.TB, err error) {
@@ -93,5 +95,39 @@ func TestReferenceRootRejectsStagingAliases(t *testing.T) {
 	}
 	if !errors.Is(err, ErrPath) {
 		t.Fatalf("Open(%q) = %v, want ErrPath", child, err)
+	}
+}
+
+func TestBotDocumentRechecksHeldRootBetweenFiles(t *testing.T) {
+	for _, action := range []string{"replace", "redirect"} {
+		t.Run(action, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			must(t, err)
+			parent := filepath.Join(dir, "workspace")
+			path := filepath.Join(parent, "data")
+			must(t, os.MkdirAll(path, 0700))
+			root, err := Open(path, trustedInfo(t, path))
+			must(t, err)
+			defer root.Close()
+			first, err := root.OpenBotDocument(domain.BotDocumentKey{Kind: domain.UserDocument})
+			must(t, err)
+			must(t, first.Close())
+			previous := filepath.Join(dir, "original")
+			must(t, os.Rename(parent, previous))
+			if action == "redirect" {
+				must(t, os.Symlink(previous, parent))
+			} else {
+				must(t, os.MkdirAll(path, 0700))
+			}
+			key := domain.BotDocumentKey{BotID: "1234567890abcdef1234567890abcdef", Kind: domain.MemoryDocument}
+			if _, err := root.OpenBotDocument(key); !errors.Is(err, ErrRootChanged) {
+				t.Fatalf("更换目录后仍可读取另一份文档 %v", err)
+			}
+			for _, folder := range []string{parent, previous} {
+				if _, err := os.Stat(filepath.Join(folder, "data", "bots")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("无法确认目录身份时仍创建了 Bot 目录 %v", err)
+				}
+			}
+		})
 	}
 }

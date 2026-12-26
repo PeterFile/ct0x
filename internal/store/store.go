@@ -149,6 +149,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(botDocumentSchema); err != nil {
 		return nil, storeError("初始化 Bot 文档历史失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(botMemorySchema); err != nil {
+		return nil, storeError("初始化 Bot 记忆失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(routingSchema); err != nil {
 		return nil, storeError("初始化备用账号设置失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

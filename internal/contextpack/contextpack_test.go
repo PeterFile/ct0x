@@ -40,6 +40,43 @@ func TestTurnControlsCountTowardsBudget(t *testing.T) {
 	}
 }
 
+func TestBotReferencesUseOnlySpareBudget(t *testing.T) {
+	in := Input{Scope: scope, Responsibility: "核对报表", TaskID: "report", TaskRevision: 1,
+		TurnControls: TurnControls{CanAsk: true, TurnInstructions: "Check the original."},
+		Facts: []domain.ContextFact{{Scope: scope, TaskID: "report", TaskRevision: 1, Kind: domain.FactGoal,
+			Revision: 1, SourceSequence: 1, Content: "保留原始列名"}},
+		Pending: []domain.Message{message(2, "请确认日期范围")}, AvailableTools: []domain.ToolName{domain.ToolHandbackWork}}
+	small := []BotReference{{Kind: domain.UserDocument, Content: "日期用 <年> & 月"},
+		{Kind: domain.SoulDocument, Content: "先说结论"}, {Kind: domain.MemoryDocument, Content: "换行\n和引号\""}}
+	for _, after := range []int64{0, 1} {
+		in.AfterSequence, in.MaxBytes, in.BotReferences = after, 4096, nil
+		plain, err := Build(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in.BotReferences = small
+		full, err := Build(in)
+		var received packet
+		if err != nil || json.Unmarshal(full, &received) != nil || !slices.Equal(received.BotReferences, small) {
+			t.Fatalf("新会话或续接时缺少本轮资料，after=%d err=%v", after, err)
+		}
+		in.BotReferences = append([]BotReference{{Kind: domain.MemoryDocument, Content: strings.Repeat("&", 64<<10)}}, small...)
+		for _, expected := range [][]byte{plain, full} {
+			in.MaxBytes = len(expected)
+			raw, err := Build(in)
+			if err != nil || !bytes.Equal(raw, expected) {
+				t.Fatalf("超长条目挤掉了本轮内容，after=%d limit=%d err=%v", after, in.MaxBytes, err)
+			}
+		}
+		in.MaxBytes = len(full) - 1
+		raw, err := Build(in)
+		var tight packet
+		if err != nil || len(raw) > in.MaxBytes || json.Unmarshal(raw, &tight) != nil || !slices.Equal(tight.BotReferences, small[:2]) {
+			t.Fatalf("资料应按转义后的字节数整条取舍，after=%d err=%v", after, err)
+		}
+	}
+}
+
 func TestDiscussionCandidateBudget(t *testing.T) {
 	in := Input{Scope: scope, Responsibility: "接话人", Pending: []domain.Message{message(1, "讨论一下")}, MaxBytes: 4096,
 		Teammates: []Teammate{{ID: "a", Name: "甲", Role: "开发"}}}

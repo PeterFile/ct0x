@@ -26,16 +26,19 @@ type DocumentSnapshot struct {
 	Content string
 }
 
-func OpenBotDocument(dataDir string, expected os.FileInfo, key domain.BotDocumentKey) (*BotDocument, error) {
+func (root *Root) OpenBotDocument(key domain.BotDocumentKey) (*BotDocument, error) {
 	relative := key.RelativePath()
 	if relative == "" {
 		return nil, ErrPath
 	}
-	root, err := Open(dataDir, expected)
-	if err != nil {
+	root.mu.Lock()
+	defer root.mu.Unlock()
+	if err := root.checkRoot(); err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	if resolved, err := filepath.EvalSymlinks(root.path); err != nil || resolved != root.path {
+		return nil, errors.Join(ErrRootChanged, err)
+	}
 	parent := root.root
 	var info os.FileInfo
 	for part := range strings.SplitSeq(filepath.Dir(relative), string(filepath.Separator)) {
@@ -63,7 +66,7 @@ func OpenBotDocument(dataDir string, expected os.FileInfo, key domain.BotDocumen
 	if err != nil {
 		return nil, errors.Join(err, parent.Close())
 	}
-	doc := &BotDocument{dir: parent, handle: handle, parent: info, Path: filepath.Join(dataDir, relative)}
+	doc := &BotDocument{dir: parent, handle: handle, parent: info, Path: filepath.Join(root.path, relative)}
 	if err := unix.Flock(int(handle.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
 		return nil, errors.Join(ErrConflict, err, doc.Close())
 	}
