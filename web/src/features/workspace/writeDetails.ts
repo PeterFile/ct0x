@@ -21,6 +21,7 @@ const resources: Record<string, string> = {
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
+  "executor-switch": "切换 Agent 和模型",
 };
 
 function decode(value?: string) {
@@ -210,6 +211,14 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = [field("queue_turn_id") && "排队轮次　" + field("queue_turn_id"),
       field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+  } else if (kind === "executor-switch") {
+    const force = field("action") === "force";
+    action = force ? "立即切换" : field("action") === "cancel" ? "取消等待" : "等待本轮结束后切换";
+    const model = input.target as Record<string, unknown> | undefined;
+    summary = [model?.provider_id, model?.model, model?.thinking_level].filter(value => typeof value === "string").join(" ");
+    evidence = ["原运行　" + field("turn_id"), field("switch_id") && "切换请求　" + field("switch_id")].filter(Boolean).join("\n");
+    if (force) warning = "重试可能中断本轮工作。确认原进程退出后才能接续。";
+    danger = force;
   } else if (stopTask) {
     action = "停止整个任务";
     warning = "重试可能撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源与工作树状态请另查。";

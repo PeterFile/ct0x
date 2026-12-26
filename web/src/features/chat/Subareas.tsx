@@ -1,5 +1,5 @@
 import { TaskMark } from "../operations/StatusMark";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
@@ -30,6 +30,7 @@ export type SubareaContext = {
   questionError?: string;
   receipts: Decision[];
   view?: SubareaView;
+  executorSwitch?: ReactNode;
   onViewChange?: (view: SubareaView) => void;
   onAnswer: (receipt?: Decision, issue?: string) => void;
   onOpen: (id?: string) => void;
@@ -254,6 +255,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
     {task ? <>
       <SubareaStatusIcon task={task} members={context.members} />
       <strong tabIndex={0}>{task.title}</strong>
+      {context.executorSwitch}
       {canTogglePause(task, context) &&
         <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
@@ -331,6 +333,7 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
         </> : <strong role={context.error ? "alert" : "status"}>{subareaFallback(context)}</strong>}
       </div>
       <div className="subarea-split-actions">
+        {context.executorSwitch}
         {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
           aria-label="切换为整页浏览" data-tip="整页"
           onClick={() => context.onViewChange?.("full")}>

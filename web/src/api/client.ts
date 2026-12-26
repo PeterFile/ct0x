@@ -1,10 +1,11 @@
 import { matchesImport, matchesSkillImport } from "./skills";
+import { matchesExecutorSwitch } from "./executorSwitch";
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -507,6 +508,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
+    if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
+        !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
+      throw new ApiError(0, { code: "unavailable", message: "切换回执与原请求不符。" });
+    }
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);
     checkExperience(write, value);
