@@ -178,6 +178,7 @@ type Service interface {
 	Task(context.Context, Scope, ID) (TaskDetails, error)
 	CreateSubarea(context.Context, Scope, SubareaInput, Mutation) (Task, error)
 	SyncMessage(context.Context, Scope, ID, SyncMessageInput, Mutation) (TaskWorkInput, error)
+	SwitchTaskExecutor(context.Context, Scope, ID, ExecutorSwitchInput, Mutation) (ExecutorSwitch, error)
 	SetTaskPause(context.Context, Scope, ID, bool, Mutation) (Task, error)
 	CreateTask(context.Context, Scope, TaskInput, Mutation) (Task, error)
 	CancelTask(context.Context, Scope, ID, string, Mutation) (Task, error)

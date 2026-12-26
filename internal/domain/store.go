@@ -244,6 +244,12 @@ type Reader interface {
 	TurnHasAdditionalInput(ID) (bool, error)
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
+	ExecutorSwitchOwner(TaskDetails, ID) (bool, error)
+	NativeReplyOutstanding(ID) (bool, error)
+	ExecutorSwitchRetry(Attempt, Wakeup) (bool, error)
+	ExecutorSwitchMatches(TaskExecutorSwitch, Wakeup) (bool, error)
+	CurrentExecutorSwitch(assignment ID) (TaskExecutorSwitch, error)
+	ExecutorSwitchInputPending(TaskExecutorSwitch) (bool, error)
 	TurnRoute(ID) (ExecutionRoute, error)
 	ActiveTurns() ([]Turn, error)
 	HasRetiredExecution(Scope, ID) (bool, error)
@@ -379,6 +385,8 @@ type Transaction interface {
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	RetryExecutorSwitch(TaskExecutorSwitch, ID, Attempt) error
+	SaveExecutorSwitch(TaskExecutorSwitch, ExecutorSwitchStatus) error
 	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
 	InsertTurnWakeup(ID, ID) error

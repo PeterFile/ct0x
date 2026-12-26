@@ -154,6 +154,14 @@ type Report struct {
 	Text         string    `json:"text"`
 }
 
+type ExecutorHandoff struct {
+	TurnID    domain.ID                 `json:"turn_id"`
+	AttemptID domain.ID                 `json:"attempt_id"`
+	State     domain.RunState           `json:"state"`
+	Tools     []domain.LiveToolActivity `json:"tools,omitempty"`
+	Cropped   bool                      `json:"cropped,omitempty"`
+}
+
 type WorkInput struct {
 	ID              domain.ID `json:"id"`
 	SourceMessageID domain.ID `json:"source_message_id"`
@@ -186,6 +194,7 @@ type TurnControls struct {
 }
 
 type Input struct {
+	ExecutorHandoff *ExecutorHandoff
 	TurnControls
 	WorkspaceDir     string
 	ReferenceRoots   map[domain.ID]string
@@ -246,6 +255,7 @@ type contextState struct {
 }
 
 type packet struct {
+	ExecutorHandoff *ExecutorHandoff `json:"executor_handoff,omitempty"`
 	TurnControls
 	WorkspaceDir   string                    `json:"workspace_dir,omitempty"`
 	ReferenceRoots map[domain.ID]string      `json:"reference_roots,omitempty"`
@@ -295,6 +305,7 @@ func Build(in Input) ([]byte, error) {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard
 	} else {
 		p.Reports, p.WorkInputs, p.Teammates = in.Reports, in.WorkInputs, in.TaskTeam
+		p.ExecutorHandoff = in.ExecutorHandoff
 	}
 	p.AvailableTools = in.AvailableTools
 	protected, err := selectProtectedFacts(in)

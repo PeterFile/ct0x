@@ -103,12 +103,25 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	if state.application.State == domain.WorktreeApplicationConfirmed {
 		return state, domain.PreconditionFailed
 	}
+	if a.Worktree.State == domain.WorktreeReleased && state.application.State != domain.WorktreeApplicationApplied &&
+		job.executor != nil && job.executor.WakeupID == job.wakeup.ID {
+		return state, worktreeContinuationBlocked
+	}
 	if a.Worktree.State == domain.WorktreeReleased || state.application.State == domain.WorktreeApplicationApplied {
 		return state, nil
 	}
 	interrupted, err := r.InterruptedByPause(a)
 	if err != nil {
 		return state, err
+	}
+	if x := job.executor; x != nil && x.WakeupID == job.wakeup.ID {
+		if x.AttemptID != a.ID || x.TurnID != t.ID {
+			return state, domain.PreconditionFailed
+		}
+		if err := verifyExecutorSwitch(r, job); err != nil {
+			return state, err
+		}
+		interrupted = true
 	}
 	continuable := a.State == domain.RunSucceeded && a.CancelRequestedAt == nil && t.CancelRequestedAt == nil ||
 		interrupted && t.CancelRequestedAt != nil && (a.State == domain.RunAborted || a.State == domain.RunSucceeded)
@@ -129,9 +142,11 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 	}
 	wake, err := r.Wakeup(t.WakeupID)
 	if err != nil || wake.Scope != t.Scope || wake.State != domain.WakeupSettled || wake.AttemptID != a.ID || wake.TaskID != a.TaskID ||
-		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID ||
-		(a.ActorID != t.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
+		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID {
 		return state, domain.PreconditionFailed
+	}
+	if err := verifyAttemptActor(r, a, wake); err != nil {
+		return state, err
 	}
 	match, err := r.WorktreeContinuationMatches(job.wakeup, a)
 	if err != nil || !match {

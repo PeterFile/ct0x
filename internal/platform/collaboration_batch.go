@@ -105,7 +105,13 @@ func canSummarizeReport(d domain.WorkDelegation) bool {
 
 func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, author domain.Turn, task domain.TaskDetails, delegations []domain.WorkDelegation, outcome delegationOutcome) error {
 	if author.State != domain.RunSucceeded {
-		return nil
+		if author.State != domain.RunAborted {
+			return nil
+		}
+		switched, err := tx.ExecutorSwitchOwner(task, author.ID)
+		if err != nil || !switched {
+			return err
+		}
 	}
 	id := domain.ID(domain.DelegationBatchIDPrefix + string(author.ID))
 	if _, err := tx.Wakeup(id); !errors.Is(err, domain.NotFound) {

@@ -47,10 +47,10 @@ func (s *Service) RunTargets(ctx context.Context, scope domain.Scope) (domain.Pa
 			return out, err
 		}
 		for _, t := range active {
-			if t.Scope != scope || t.TaskID == "" || t.State != domain.RunRunning && t.State != domain.RunStarting {
+			if t.Scope != scope || t.TaskID == "" || t.State != domain.RunRunning && t.State != domain.RunStarting && t.State != domain.RunCancelRequested {
 				continue
 			}
-			w, err := taskTargetWake(r, t)
+			w, err := authorizedTargetWake(r, t)
 			if staleMessageRoute(err) {
 				continue
 			}
@@ -58,6 +58,24 @@ func (s *Service) RunTargets(ctx context.Context, scope domain.Scope) (domain.Pa
 				return out, err
 			}
 			target := domain.RunTarget{TurnID: t.ID, MemberID: t.MemberID, TaskID: t.TaskID, State: t.State, Delegated: usesTaskLocalContext(w.Reason)}
+			if !target.Delegated && t.AcceptedAt != nil {
+				route, err := r.TurnRoute(t.ID)
+				if err != nil {
+					return out, err
+				}
+				model := routeModel(route)
+				target.CurrentModel = &model
+				x, err := r.CurrentExecutorSwitch(w.AssignmentID)
+				if err != nil {
+					return out, err
+				}
+				if x.TurnID == t.ID && x.AttemptID == w.AttemptID && x.Pending() {
+					target.PendingSwitch = &x.ExecutorSwitch
+				}
+			}
+			if t.State == domain.RunCancelRequested && (target.PendingSwitch == nil || target.PendingSwitch.Status != domain.SwitchStopping) {
+				continue
+			}
 			if t.State == domain.RunRunning && driver != nil && t.ReplyMessageID == "" {
 				_, target.Steerable = driver.ActiveSteerTarget(driverSessionID(t, w), t.ClaimToken)
 			}
@@ -180,6 +198,10 @@ func taskTargetWake(r domain.Reader, t domain.Turn) (domain.Wakeup, error) {
 	if t.State != domain.RunStarting && t.State != domain.RunRunning && t.State != domain.RunSucceeded {
 		return domain.Wakeup{}, domain.Problem{Code: domain.Conflict, Message: "原执行已中断或正在核对，请在任务恢复后发送"}
 	}
+	return authorizedTargetWake(r, t)
+}
+
+func authorizedTargetWake(r domain.Reader, t domain.Turn) (domain.Wakeup, error) {
 	w, err := r.Wakeup(t.WakeupID)
 	if err != nil {
 		return w, err

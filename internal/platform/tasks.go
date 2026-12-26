@@ -201,14 +201,9 @@ func interruptTaskTurns(tx domain.Transaction, events *[]domain.Event, scope dom
 		if turn.State == domain.RunUnknown || turn.State == domain.RunCancelRequested {
 			continue
 		}
-		turn.State, turn.CancelRequestedAt, turn.UpdatedAt = domain.RunCancelRequested, &at, at
-		if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
+		if err := requestTurnStop(tx, events, &turn, at); err != nil {
 			return nil, err
 		}
-		if err := updateAttempt(tx, turn); err != nil {
-			return nil, err
-		}
-		emit(events, domain.EventTurn, turn.Scope, turn.ID)
 		signals = append(signals, turn)
 	}
 	return signals, nil

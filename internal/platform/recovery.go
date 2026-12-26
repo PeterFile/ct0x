@@ -106,6 +106,7 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
 			return a, domain.Forbidden
 		}
+		var retry domain.TaskExecutorSwitch
 		if t.ActiveAttemptID != "" {
 			previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
 			if err != nil {
@@ -113,6 +114,16 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 			}
 			if scheduler.Active(previous.State) {
 				return a, domain.Conflict
+			}
+			x, err := tx.CurrentExecutorSwitch(t.Assignment.ID)
+			if err != nil {
+				return a, err
+			}
+			if x.Status == domain.SwitchReady {
+				if !x.Matches(t) || previous.State != domain.RunNotStarted || previous.TurnID == "" || x.DeliveryID == "" {
+					return a, domain.Problem{Code: domain.Conflict, Message: "切换已排队，请先处理本任务的待答问题或等待执行。"}
+				}
+				retry = x
 			}
 		}
 		if _, err := taskAuthority(tx, scope, t); err != nil {
@@ -126,9 +137,18 @@ func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domai
 		if err := tx.SaveAttempt(a); err != nil {
 			return a, err
 		}
+		if retry.ID != "" {
+			if err := tx.RetryExecutorSwitch(retry, t.ActiveAttemptID, a); err != nil {
+				return a, err
+			}
+		}
 		t.ActiveAttemptID = a.ID
 		if err := tx.SaveTask(t.Task); err != nil {
 			return a, err
+		}
+		if retry.ID != "" {
+			emit(events, domain.EventTask, scope, id)
+			return a, nil
 		}
 		message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
 		if err != nil {
@@ -269,10 +289,11 @@ func (s *Service) resolveTurnDriver(r domain.Reader, turn domain.Turn) (processD
 	return processDriver{node: node, providerID: route.ProviderID}, nil
 }
 
-func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
+func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) error {
 	if len(turns) == 0 {
-		return
+		return nil
 	}
+	var signalErr error
 	signalCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	for _, turn := range turns {
@@ -282,10 +303,12 @@ func (s *Service) signalCancellation(ctx context.Context, turns []domain.Turn) {
 				return s.resolveTurnDriver(r, turn)
 			})
 			if err == nil {
-				_ = driver.node.Transport.Cancel(signalCtx, driver.providerID, turn.Process, turn.ClaimToken)
+				err = driver.node.Transport.Cancel(signalCtx, driver.providerID, turn.Process, turn.ClaimToken)
 			}
+			signalErr = errors.Join(signalErr, err)
 		}
 	}
+	return signalErr
 }
 
 type reconciliation struct {
@@ -460,6 +483,9 @@ func settleReconciledRun(tx domain.Transaction, events *[]domain.Event, t domain
 		return err
 	}
 	if err := tx.ReleaseClaims(t.ID); err != nil {
+		return err
+	}
+	if err := settleExecutorSwitch(tx, events, t, wake); err != nil {
 		return err
 	}
 	if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {

@@ -26,7 +26,7 @@ func wakeupLaneQuery(operator string) string {
 		AND reason` + operator + `('` + strings.Join(interactiveWakeupReasons, "','") + `')`
 }
 
-const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
+const readyWakeupScopes = ` AND ((project_id,channel_id,member_id) IN (
 	SELECT project_id,channel_id,id FROM channel_members WHERE provider_id IN (SELECT value FROM json_each(?))`
 
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
@@ -96,7 +96,8 @@ func (r repository) WakeupQueue(n int, after domain.Wakeup, providers ...domain.
 				query += modelWakeupScopes
 				args = append(args, models)
 			}
-			query += ")"
+			query += `) OR (wakeups.task_id IS NOT NULL AND EXISTS (SELECT 1 FROM task_executor_switches x
+				WHERE x.assignment_id=wakeups.assignment_id AND x.member_id=wakeups.member_id AND x.status IN ('ready','applied'))))`
 		}
 		rows, err := readList(r, scanWakeup, query+wakeupLaneTail, append(args, nowUTC(), n)...)
 		if err != nil {
