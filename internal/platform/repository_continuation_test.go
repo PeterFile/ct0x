@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,17 +15,38 @@ import (
 
 type simulatedRepositoryProvider struct {
 	*testProvider
-	receipt domain.BoundaryEnforcement
+	receipt    domain.BoundaryEnforcement
+	refuseNext atomic.Bool
+	holdLaunch chan chan struct{}
 }
 
-func (p simulatedRepositoryProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
-	status, err := p.testProvider.Probe(ctx)
-	status[0].Capabilities.Workspace = true
-	status[0].BoundaryEnforcement = domain.BoundaryEnforced
-	return status, err
+func (p *simulatedRepositoryProvider) Probe(ctx context.Context) ([]domain.ProviderStatus, error) {
+	statuses, err := (switchProvider{p.testProvider}).Probe(ctx)
+	for i := range statuses {
+		statuses[i].Capabilities.Workspace = true
+		statuses[i].BoundaryEnforcement = domain.BoundaryEnforced
+	}
+	unsafe := statuses[1]
+	unsafe.ID, unsafe.BoundaryEnforcement = "unsafe", domain.BoundaryUnavailable
+	return append(statuses, unsafe), err
 }
 
-func (p simulatedRepositoryProvider) Run(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+func (*simulatedRepositoryProvider) LaunchBootID() (string, error)      { return process.BootID, nil }
+func (*simulatedRepositoryProvider) GatesLaunch(providerID string) bool { return providerID == "other" }
+
+func (p *simulatedRepositoryProvider) Run(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	if req.ProviderID == "other" {
+		select {
+		case ready := <-p.holdLaunch:
+			close(ready)
+			<-ctx.Done()
+			return domain.ExecutionReceipt{State: domain.RunNotStarted, WriteEvidence: domain.WriteInputNotSent}, ctx.Err()
+		default:
+		}
+	}
+	if req.ProviderID == "other" && p.refuseNext.Swap(false) {
+		return domain.ExecutionReceipt{State: domain.RunNotStarted, WriteEvidence: domain.WriteInputNotSent}, nil
+	}
 	out, err := p.testProvider.Run(ctx, req, emit)
 	out.BoundaryEnforcement = p.receipt
 	return out, err
@@ -36,7 +58,7 @@ func simulatedRepositoryTask(t *testing.T, receipt domain.BoundaryEnforcement) (
 	second := repositoryFixture(t, directProjectRoot(t), "")
 	f := &first
 	f.fixture = newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), first.root)
-	f.executor = simulatedRepositoryProvider{f.p, receipt}
+	f.executor = &simulatedRepositoryProvider{testProvider: f.p, receipt: receipt, holdLaunch: make(chan chan struct{}, 1)}
 	reopenFixture(t, &f.fixture)
 	member := f.member(t, "开发", domain.Permanent)
 	extra, err := f.s.AddProjectRepository(f.ctx, f.scope.ProjectID, domain.ProjectRepositoryInput{Name: "附仓", RootPath: second.root}, key("bind"))

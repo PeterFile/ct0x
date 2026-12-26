@@ -9,21 +9,23 @@ import (
 type treeDestination struct {
 	run, initial, tree, owner domain.ID
 	state                     domain.WorktreeState
+	changed                   bool
+	next                      *treeDestination
 	application               domain.WorktreeApplication
 }
 
 func (r repository) selectedDestinations(ids []domain.ID, byRun map[domain.ID]*domain.RunChanges) error {
 	rows, err := readList(r, func(row scanner) (v treeDestination, err error) {
-		err = row.Scan(&v.run, &v.initial, &v.tree, &v.owner, &v.state, jsonInto(&v.application))
+		err = row.Scan(&v.run, &v.initial, &v.tree, &v.owner, &v.state, &v.changed, jsonInto(&v.application))
 		return
-	}, `WITH RECURSIVE lineage(run,initial,tree,owner,revision) AS (
-		SELECT x.turn_id,w.tree_id,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision' FROM json_each(?) ids
+	}, `WITH RECURSIVE lineage(run,initial,tree,owner,revision,changed) AS (
+		SELECT x.turn_id,w.tree_id,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',COALESCE(e.payload_json->>'changed',1) FROM json_each(?) ids
 		CROSS JOIN run_changes x ON x.turn_id=ids.value AND x.source='worktree'
 		JOIN repository_worktrees w ON w.owner_attempt_id=x.attempt_id
-		JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree'
+		LEFT JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree'
 			AND e.entity_id=w.tree_id AND e.project_id=x.project_id AND e.channel_id=x.channel_id AND e.event_type='worktree_seal'
 		UNION
-		SELECT l.run,l.initial,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision' FROM lineage l
+		SELECT l.run,l.initial,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',l.changed FROM lineage l
 		JOIN repository_worktrees prior ON prior.tree_id=l.tree
 		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree'
 			AND e.entity_id=l.tree AND e.event_type='worktree_continued' AND e.project_id=prior.project_id
@@ -45,12 +47,16 @@ func (r repository) selectedDestinations(ids []domain.ID, byRun map[domain.ID]*d
 			AND seal.entity_id=w.tree_id AND seal.event_type='worktree_seal' AND seal.seq<e.seq
 			AND seal.actor_id=e.actor_id AND seal.project_id=e.project_id AND seal.channel_id=e.channel_id
 			AND seal.payload_json->>'revision'=e.payload_json->>'revision'
-		WHERE a.state='succeeded' OR (a.cancel_requested_at IS NOT NULL AND t.cancel_requested_at IS NOT NULL AND EXISTS(
+		WHERE a.state='succeeded' OR (a.cancel_requested_at IS NOT NULL AND t.cancel_requested_at IS NOT NULL AND (EXISTS(
 			SELECT 1 FROM audit_events p WHERE p.entity_type='task_pause' AND p.entity_id=a.task_id
 				AND p.event_type='pause_requested' AND p.project_id=t.project_id AND p.channel_id=t.channel_id
-				AND p.payload_json->>'assignment_id'=a.assignment_id AND p.payload_json->>'interrupted_turn_id'=t.id))
+				AND p.payload_json->>'assignment_id'=a.assignment_id AND p.payload_json->>'interrupted_turn_id'=t.id)
+			OR EXISTS(SELECT 1 FROM task_executor_switches x WHERE x.attempt_id=a.id AND x.turn_id=t.id
+				AND x.task_id=a.task_id AND x.task_revision=a.task_revision AND x.assignment_id=a.assignment_id
+				AND x.project_id=t.project_id AND x.channel_id=t.channel_id AND x.member_id=t.member_id
+				AND x.status IN ('ready','applied'))))
 	)
-	SELECT l.run,l.initial,l.tree,l.owner,w.state,app.payload_json FROM lineage l
+	SELECT l.run,l.initial,l.tree,l.owner,w.state,l.changed,app.payload_json FROM lineage l
 	JOIN repository_worktrees w ON w.tree_id=l.tree
 	LEFT JOIN audit_events app ON app.seq=(
 		SELECT seq FROM audit_events INDEXED BY idx_audit_events_entity
@@ -61,57 +67,80 @@ func (r repository) selectedDestinations(ids []domain.ID, byRun map[domain.ID]*d
 	if err != nil {
 		return err
 	}
-	owners := make(map[domain.ID]domain.ID)
-	for _, row := range rows {
-		c := byRun[row.run]
+	byTree := make(map[domain.ID]*treeDestination)
+	inventory := make(map[domain.ID][]*treeDestination)
+	for i := range rows {
+		row := &rows[i]
+		if row.tree == row.initial {
+			byTree[row.tree] = row
+			inventory[row.run] = append(inventory[row.run], row)
+		}
+	}
+	for i := range rows {
+		row := &rows[i]
 		app := row.application
-		branch := strings.TrimPrefix(app.Branch, "refs/heads/")
-		for i := range c.Files {
-			f := &c.Files[i]
-			if f.TreeID != row.initial {
-				continue
-			}
-			if row.tree == row.initial {
-				f.WorktreeState, f.Application, f.Branch = row.state, app.State, branch
-			} else if app.State == domain.WorktreeApplicationConfirmed || app.State == domain.WorktreeApplicationApplied && app.Commit != "" && branch != "" {
-				f.Continuation = &domain.WorktreeDestination{AttemptID: row.tree, Application: app.State, Branch: branch}
-				owners[row.tree] = row.owner
-			}
+		if row.tree != row.initial && (app.State == domain.WorktreeApplicationConfirmed || app.State == domain.WorktreeApplicationApplied && app.Commit != "" && row.branch() != "") {
+			byTree[row.initial].next = row
 		}
 	}
 	for _, id := range ids {
-		aggregateTreeDestinations(byRun[id], owners)
+		c := byRun[id]
+		for i := range c.Files {
+			f := &c.Files[i]
+			tree := byTree[f.TreeID]
+			if tree == nil || tree.run != id {
+				return domain.PreconditionFailed
+			}
+			f.WorktreeState, f.Application, f.Branch = tree.state, tree.application.State, tree.branch()
+			if tree.next != nil {
+				f.Continuation = tree.next.destination(tree.next.tree)
+			}
+		}
+		aggregateTreeDestinations(c, inventory[id])
 	}
 	return nil
 }
 
-func aggregateTreeDestinations(c *domain.RunChanges, owners map[domain.ID]domain.ID) {
-	first := c.Files[0]
-	c.Application, c.Branch, c.WorktreeState = first.Application, first.Branch, first.WorktreeState
-	c.BaseCommit = first.BaseCommit
-	if first.Continuation != nil {
-		destination := *first.Continuation
-		destination.AttemptID = owners[destination.AttemptID]
-		c.Continuation = &destination
+func (d treeDestination) branch() string {
+	return strings.TrimPrefix(d.application.Branch, "refs/heads/")
+}
+
+func (d treeDestination) destination(id domain.ID) *domain.WorktreeDestination {
+	return &domain.WorktreeDestination{AttemptID: id, Application: d.application.State, Branch: d.branch()}
+}
+
+func aggregateTreeDestinations(c *domain.RunChanges, trees []*treeDestination) {
+	if len(trees) > 1 {
+		c.BaseCommit = ""
 	}
-	for _, file := range c.Files[1:] {
-		if file.TreeID != first.TreeID {
-			c.BaseCommit = ""
-		}
-		if file.WorktreeState != domain.WorktreeReleased {
+	c.WorktreeState = domain.WorktreeReleased
+	var seenChanges bool
+	for _, tree := range trees {
+		if tree.state != domain.WorktreeReleased {
 			c.WorktreeState = domain.WorktreeActive
 		}
-		if file.Application != c.Application {
+		if !tree.changed {
+			continue
+		}
+		if !seenChanges {
+			seenChanges = true
+			c.Application, c.Branch = tree.application.State, tree.branch()
+			if tree.next != nil {
+				c.Continuation = tree.next.destination(tree.next.owner)
+			}
+			continue
+		}
+		if tree.application.State != c.Application {
 			c.Application = ""
 		}
-		if file.Branch != c.Branch {
+		if tree.branch() != c.Branch {
 			c.Branch = ""
 		}
 		if c.Continuation != nil {
-			next := file.Continuation
-			if next == nil || next.Application != c.Continuation.Application || owners[next.AttemptID] != c.Continuation.AttemptID {
+			next := tree.next
+			if next == nil || next.application.State != c.Continuation.Application || next.owner != c.Continuation.AttemptID {
 				c.Continuation = nil
-			} else if next.Branch != c.Continuation.Branch {
+			} else if next.branch() != c.Continuation.Branch {
 				c.Continuation.Branch = ""
 			}
 		}

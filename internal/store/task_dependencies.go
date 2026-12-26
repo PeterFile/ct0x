@@ -30,7 +30,7 @@ const taskDependencyPhase = `WHEN ` + taskDependenciesWaiting + ` THEN CASE WHEN
 	SELECT 1 FROM upstream u JOIN tasks t ON t.id=u.id
 	WHERE t.status='cancelled' OR (t.status='open' AND (` + taskPauseEvent + `) IS NOT 'pause_requested'
 		AND EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN ` + failedAttemptStates + `)
-		AND NOT ` + taskWakeupPending + `)
+		AND (NOT ` + taskWakeupPending + ` OR ` + failedExecutorSwitch + `))
 ) THEN 'dependency_failed' ELSE 'waiting_dependencies' END`
 
 const taskDependencyIDs = `(SELECT json_group_array(prerequisite_id ORDER BY prerequisite_id)

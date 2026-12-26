@@ -230,13 +230,20 @@ func nativeWorktreeSeal(r domain.Reader, state worktreeReviewState) (domain.Work
 	return tree.Seal, nil
 }
 
-func insertWorktreeSeal(tx domain.Transaction, turn domain.Turn, attemptID domain.ID, seal domain.WorktreeSeal) error {
-	raw, err := json.Marshal(seal)
+func insertWorktreeSeal(tx domain.Transaction, turn domain.Turn, tree worktreeRun, seal domain.WorktreeSeal) error {
+	record := struct {
+		domain.WorktreeSeal
+		Changed *bool `json:"changed,omitempty"`
+	}{WorktreeSeal: seal}
+	if tree.repository.ID != "" {
+		record.Changed = &tree.changed
+	}
+	raw, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: turn.MemberID, Type: "worktree_seal",
-		EntityType: "worktree", EntityID: attemptID, Payload: raw, CreatedAt: now()})
+		EntityType: "worktree", EntityID: tree.treeID, Payload: raw, CreatedAt: now()})
 }
 
 func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domain.ID, q domain.WorktreeReviewQuery) (domain.WorktreeReview, error) {
@@ -741,7 +748,7 @@ func verifyRepositoryTree(r domain.Reader, state worktreeReviewState) error {
 		return nil
 	}
 	path, actual, _, err := workspacefs.ResolveRoot(a.Worktree.Path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && discardTerminal(a.State) {
 		return nil
 	}
 	if err != nil || key == "" || path != a.Worktree.Path || actual != key {

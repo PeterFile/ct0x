@@ -152,9 +152,11 @@ export interface Bot extends BotInput {
   updated_at: Timestamp;
 }
 
+export type BotModel = Pick<BotInput, "provider_id" | "model" | "thinking_level">;
+
 export interface BotOverrides {
   role?: string;
-  model?: Pick<BotInput, "provider_id" | "model" | "thinking_level">;
+  model?: BotModel;
 }
 
 export interface BotMemberInput {
@@ -243,6 +245,18 @@ export interface SubareaInput extends TaskInput {
   references?: MessageReference[];
 }
 
+export type ExecutorSwitchInput = { turn_id: ID } & (
+  | { action: "wait" | "force"; target: BotModel; switch_id?: never }
+  | { action: "force" | "cancel"; switch_id: ID; target?: never }
+);
+
+export interface ExecutorSwitchReceipt {
+  id: ID;
+  turn_id: ID;
+  status: "waiting" | "stopping" | "cancelled";
+  target: BotModel;
+}
+
 export interface RunTarget {
   task_id: ID;
   turn_id: ID;
@@ -250,6 +264,8 @@ export interface RunTarget {
   state: RunState;
   steerable: boolean;
   delegated: boolean;
+  current_model?: BotModel;
+  pending_switch?: ExecutorSwitchReceipt & { status: "waiting" | "stopping" };
 }
 
 export type MessageInput = {
@@ -494,6 +510,7 @@ export interface TaskDetails extends Task {
   activity?: TaskEvent[];
   handover_pending?: boolean;
   startable: boolean;
+  retry_executor_switch?: Omit<ExecutorSwitchReceipt, "status"> & { status: "ready" };
   mandate?: Mandate;
   assignment?: Assignment;
   impacts: ConstraintImpact[];
@@ -824,7 +841,7 @@ export interface WorktreeApplyResult {
   applied: boolean;
 }
 
-export type AttemptInput = Record<string, never>;
+export type AttemptInput = Record<string, never> | { switch_id: ID; active_attempt_id: ID };
 
 export interface Attempt {
   id: ID;
@@ -1348,6 +1365,7 @@ export type REST = {
   & Record<`POST ${TaskPath}/restore`, Command<TaskRestoreInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/pause` | `POST ${TaskPath}/resume`, Command<Record<string, never>, Task>>
+  & Record<`POST ${TaskPath}/executor-switch`, Command<ExecutorSwitchInput, ExecutorSwitchReceipt>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
   & Record<`GET ${TaskPath}/attempts`, Paged<Attempt>>
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>

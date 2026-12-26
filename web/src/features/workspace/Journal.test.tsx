@@ -6,6 +6,30 @@ import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
+it("立即切换的重试沿用原请求，拒绝其他等待请求或未开始停止的回执", async () => {
+  const path = "/api/v1/projects/p/channels/c/tasks/a/executor-switch";
+  const write = { path, key: "same-switch", method: "POST" as const, body: { action: "force", turn_id: "run", switch_id: "choice" } };
+  const receipt = { id: "choice", turn_id: "run", status: "stopping", target: { provider_id: "codex" } };
+  const replies = [{ ...receipt, id: "different" }, { ...receipt, status: "waiting" }, receipt];
+  const keys: (string | null)[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    keys.push(new Headers(init.headers).get("Idempotency-Key"));
+    return Response.json(replies.shift());
+  });
+  await expect(request(path, write)).rejects.toThrow(/切换回执与原请求不符/);
+  const recovered = vi.fn();
+  render(<Journal onRetry={recovered} />);
+  expect(screen.getByRole("article")).toHaveAccessibleName(/切换 Agent 和模型 立即切换/);
+  expect(screen.getByText(/重试可能中断本轮工作/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("切换回执与原请求不符");
+  expect(recovered).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("已收到切换 Agent 和模型请求的回执");
+  expect(recovered).toHaveBeenCalledWith(write, receipt);
+  expect(keys).toEqual(["same-switch", "same-switch", "same-switch"]);
+});
+
 it.each([false, true])("技能写入按原快照或频道范围核对，提升=%s", async promote => {
   const path = "/api/v1/skills";
   const scope = { project_id: "p", channel_id: "c" };

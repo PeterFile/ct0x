@@ -140,10 +140,6 @@ var (
 	connectorIdentifier   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$`)
 	shellPrefix           = regexp.MustCompile(`^(?:[^\s]+/)?(?:bash|sh|zsh)[ \t]+-l?c[ \t]+`)
 	changeDirectoryPrefix = regexp.MustCompile(`^cd[ \t]+(?:--[ \t]+)?(?:[\pL\pN_./~:+-]+|'[^'\r\n]+'|"[^"\r\n$\x60\\]+")[ \t]*(?:&&|;)[ \t]*`)
-	secretBearerPattern   = regexp.MustCompile(`(?i)\bBearer\s+(?:'[^']*'|"[^"]*"|[^\s'",;]+)`)
-	secretOpenAIPattern   = regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{12,}`)
-	secretGitHubPattern   = regexp.MustCompile(`\bgh[pous]_[A-Za-z0-9_]{12,}`)
-	secretKeyValuePattern = regexp.MustCompile(`(?i)(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*)(?:(?i:bearer)\s+)?(?:'[^']*'|"[^"]*"|[^\s'",;]+)`)
 )
 
 func redactInlineSecrets(text, token string) string {
@@ -153,11 +149,7 @@ func redactInlineSecrets(text, token string) string {
 	if token != "" {
 		text = redactDriverText(text, token)
 	}
-	text = secretBearerPattern.ReplaceAllString(text, "Bearer [已脱敏]")
-	text = secretOpenAIPattern.ReplaceAllString(text, "[已脱敏]")
-	text = secretGitHubPattern.ReplaceAllString(text, "[已脱敏]")
-	text = secretKeyValuePattern.ReplaceAllString(text, "${1}${2}[已脱敏]")
-	return text
+	return domain.RedactInlineSecrets(text)
 }
 
 func thoughtSummary(text string) string {

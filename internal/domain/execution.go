@@ -101,7 +101,10 @@ type Worktree struct {
 	State      WorktreeState `json:"state"`
 }
 
-type AttemptInput struct{}
+type AttemptInput struct {
+	SwitchID        ID `json:"switch_id,omitempty"`
+	ActiveAttemptID ID `json:"active_attempt_id,omitempty"`
+}
 
 type WorktreeReview struct {
 	Branch          string             `json:"branch"`

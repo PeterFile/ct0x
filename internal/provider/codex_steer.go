@@ -33,7 +33,7 @@ func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *turnSteeri
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	run := p.codexRuns[id]
-	if p.closed || run == nil || run.retired || run.cancelled ||
+	if p.closed || run == nil || run.retired || cancelRequested(run.interrupt) ||
 		run.claim != sha256.Sum256([]byte(claimToken)) {
 		return nil
 	}
@@ -90,8 +90,14 @@ func (call steerCall) codexReceipt(frame codexFrame) domain.SteerReceipt {
 func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion) error {
 	var question codexQuestion
 	defer question.close()
+	if c.endTurn != nil {
+		defer c.endTurn()
+		c.endTurn = nil
+	}
 	s := c.steering
+	interrupt := c.interrupt
 	var call steerCall
+	var steerID int
 	var wait <-chan struct{}
 	defer func() {
 		if wait != nil {
@@ -100,6 +106,9 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 	}()
 	for t.terminal == nil || wait != nil {
 		if t.terminal != nil {
+			if cancelRequested(c.interrupt) {
+				return nil
+			}
 			s.target.Store(nil)
 		}
 		var requests <-chan steerCall
@@ -109,7 +118,23 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		var raw json.RawMessage
 		var ok bool
 		select {
+		case <-interrupt:
+			interrupt = nil
+			if t.terminal != nil {
+				return nil
+			}
+			question.prompt.Ready = nil
+			c.id++
+			params := map[string]string{"threadId": t.thread, "turnId": t.turn}
+			if err := c.w.send(map[string]any{"id": c.id, "method": "turn/interrupt", "params": params}); err != nil {
+				return err
+			}
+			continue
 		case <-question.prompt.Ready:
+			if cancelRequested(c.interrupt) {
+				question.prompt.Ready = nil
+				continue
+			}
 			select {
 			case raw, ok = <-c.w.incoming:
 			default:
@@ -119,7 +144,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 				continue
 			}
 		case next := <-requests:
-			if next.ctx.Err() != nil {
+			if next.ctx.Err() != nil || cancelRequested(c.interrupt) {
 				outcome := domain.SteerRejected
 				if next.reconcile {
 					outcome = domain.SteerUnknown
@@ -129,6 +154,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 			}
 			call, wait = next, next.ctx.Done()
 			c.id++
+			steerID = c.id
 			method, params := next.codexRPC()
 			request := map[string]any{"id": c.id, "method": method, "params": params}
 			if err := c.w.send(request); err != nil {
@@ -156,7 +182,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		if json.Unmarshal(raw, &frame) != nil {
 			return protocolError
 		}
-		if wait != nil && frame.Method == "" && frame.matchesID(c.id) {
+		if wait != nil && frame.Method == "" && frame.matchesID(steerID) {
 			call.receipt <- call.codexReceipt(frame)
 			wait = nil
 			continue
@@ -169,6 +195,9 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		}
 		if err := t.consume(frame); err != nil {
 			return err
+		}
+		if cancelRequested(c.interrupt) {
+			continue
 		}
 		if err := question.observe(c, t, frame); err != nil {
 			return err

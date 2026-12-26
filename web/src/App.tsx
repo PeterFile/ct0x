@@ -23,6 +23,7 @@ import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useRunTargets } from "./features/chat/RunDestination";
+import { ExecutorSwitch } from "./features/chat/ExecutorSwitch";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
@@ -866,6 +867,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [], waiting,
     questionError: scopeArchived ? undefined : decisions.error,
     view: subareaView, onViewChange: setSubareaView,
+    executorSwitch: activeTask && !scopeArchived && !page && <ExecutorSwitch task={activeTask} targets={runTargets}
+      activity={activity} providerRevision={providerRevision} unavailable={!!tasks.error || !!members.error ||
+        !members.data?.some(member => member.id === activeTask.assignee_member_id && member.status === "active")} />,
     onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
   const trimmedSearch = searchInput.trim();

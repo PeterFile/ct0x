@@ -17,6 +17,7 @@ import (
 )
 
 type run struct {
+	executor         *domain.TaskExecutorSwitch
 	configured       *domain.Member
 	subareaID        domain.ID
 	turn             domain.Turn
@@ -436,7 +437,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					return err
 				}
 				switch w.Reason {
-				case "decision_answer", "task_input", "delegation_report", "task_resume":
+				case "decision_answer", "task_input", "delegation_report", "task_resume", "execution_switch":
 					if attempt.Worktree != nil {
 						previousWorktree = attempt.ID
 					}
@@ -459,16 +460,28 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			}
 		}
 		at := now()
-		decision, err := s.selectRoute(tx, node, member, w, at)
+		decision, executor, err := s.chooseTaskExecutor(tx, node, member, w, task, at)
 		route := decision.route
 		if err != nil {
 			return err
+		}
+		if executor != nil && executor.Status == domain.SwitchReady && (w.RetryOfTurnID != "" || len(task.RepositoryIDs) > 0) {
+			source, err := tx.Attempt(w.ProjectID, executor.AttemptID)
+			if err != nil {
+				return err
+			}
+			if len(task.RepositoryIDs) > 0 && (source.Worktree == nil || source.TaskID != task.ID || source.TaskRevision != task.Revision || source.AssignmentID != w.AssignmentID || source.TurnID != executor.TurnID) {
+				decision.blocked = staleExecutorSwitch
+			}
+			if source.Worktree != nil {
+				previousWorktree = source.ID
+			}
 		}
 		status := s.nodeProviderStatus(node, route.ProviderID)
 		if route.AccountID != "" {
 			status.Account = domain.AccountNotRequired
 		}
-		if !canScheduleMemberOn(node.Transport, status, route.Model) {
+		if decision.blocked == nil && !canScheduleMemberOn(node.Transport, status, route.Model) {
 			return domain.Conflict
 		}
 		del, err := tx.Delivery(w.Scope, w.DeliveryID)
@@ -551,7 +564,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if session.CompactionState == domain.CompactionRequested {
 			return domain.Conflict
 		}
-		if session.ID == "" || session.ArchivedAt != nil || !sessionMatchesRoute(session, route) {
+		if session.ID == "" || session.ArchivedAt != nil || !sessionMatchesRoute(session, route) || executor != nil && executor.Status == domain.SwitchReady {
 			session = domain.Session{ID: newID(), Scope: w.Scope, MemberID: w.MemberID, TaskID: w.TaskID, ProviderID: route.ProviderID, Route: route,
 				Generation: session.Generation + 1, CompactionState: domain.CompactionIdle, ResumedFromID: session.ID, CreatedAt: at, UpdatedAt: at}
 			if err := tx.SaveSession(session); err != nil {
@@ -656,13 +669,18 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if subarea == "" || queuedDelegateTurn(w.Reason) != "" {
 			subarea = trigger.SubareaID
 		}
-		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, route: route, attempt: attempt, session: session, project: project, sources: sources,
+		job = run{executor: executor, subareaID: subarea, turn: turn, wakeup: w, member: member, route: route, attempt: attempt, session: session, project: project, sources: sources,
 			node:             node,
 			gitCommon:        gitCommon,
 			view:             job.view,
 			worktreeRun:      worktreeRun{treeID: attempt.ID, previousWorktree: previousWorktree},
 			repositories:     repositories,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
+		if executor != nil && executor.Status == domain.SwitchReady {
+			if err := bindTaskExecutor(tx, events, executor, w); err != nil {
+				return err
+			}
+		}
 		if selectionErr != nil {
 			job.budgetError = selectionErr
 			return nil
@@ -671,9 +689,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			job.budgetError = decision.blocked
 			return nil
 		}
-		if decision.reason != "" {
+		if decision.reason != "" || executor != nil {
 			job.configured = &member
 			job.member.ProviderID, job.member.Model, job.member.ThinkingLevel = route.ProviderID, route.Model, route.ThinkingLevel
+		}
+		if decision.reason != "" {
 			emit(events, domain.EventMember, w.Scope, member.ID)
 			if err := tx.RecordRouteSwitch(member.ID, decision.reason, at); err != nil {
 				return err
@@ -1415,6 +1435,14 @@ func recordAcceptedInput(tx domain.Transaction, events *[]domain.Event, turn *do
 	if err := acceptRunBatch(tx, events, *turn, at); err != nil {
 		return err
 	}
+	if x := job.executor; x != nil && x.Status == domain.SwitchReady && x.WakeupID == turn.WakeupID {
+		applied := *x
+		applied.Status = domain.SwitchApplied
+		if err := tx.SaveExecutorSwitch(applied, domain.SwitchReady); err != nil {
+			return err
+		}
+		emit(events, domain.EventTask, turn.Scope, turn.TaskID)
+	}
 	for _, id := range plan.reportDeliveries {
 		delivery, err := tx.Delivery(turn.Scope, id)
 		if err != nil {
@@ -1474,12 +1502,19 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		return domain.PreconditionFailed
 	}
 	workerDrained := volume.before == nil && (plan.request.NativeScope == nil || receipt.NativeWorker != nil && receipt.NativeWorker.Drained)
-	pausedTree := false
+	interruptedTree := false
 	if job.attempt.Worktree != nil && receipt.State == domain.RunAborted {
-		pausedTree, err = view(ctx, s, func(r domain.Reader) (bool, error) {
+		interruptedTree, err = view(ctx, s, func(r domain.Reader) (bool, error) {
 			a, err := r.Attempt(job.turn.ProjectID, job.attempt.ID)
 			if err != nil {
 				return false, err
+			}
+			x, err := r.CurrentExecutorSwitch(a.AssignmentID)
+			if err != nil {
+				return false, err
+			}
+			if x.Status == domain.SwitchStopping && x.AttemptID == a.ID && x.TurnID == a.TurnID && a.CancelRequestedAt != nil {
+				return true, nil
 			}
 			return r.InterruptedByPause(a)
 		})
@@ -1487,10 +1522,10 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
-	if len(job.repositories) > 0 && (receipt.State == domain.RunSucceeded || pausedTree) {
-		if receipt.BoundaryEnforcement != domain.BoundaryEnforced || receipt.AcceptedAt == nil || receipt.FinishedAt == nil || receipt.NativeWorker != nil || receipt.WorktreeVolumeLease != nil {
+	if len(job.repositories) > 0 && (receipt.State == domain.RunSucceeded || interruptedTree) {
+		if !repositoryReceipt(&receipt) {
 			receipt.State, receipt.Reason, receipt.Text = domain.RunFailed, "未收到选仓任务的系统沙箱执行回执，已保留工作树", ""
-			pausedTree = false
+			interruptedTree = false
 		} else {
 			var complete bool
 			changes, complete = s.captureRepositoryChanges(ctx, job)
@@ -1498,7 +1533,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				receipt.State, receipt.Reason, receipt.Text = domain.RunFailed, "未能核实并封存全部仓库的工作树，已保留现有结果", ""
 			}
 		}
-	} else if (receipt.State == domain.RunSucceeded || pausedTree) && job.attempt.Worktree != nil {
+	} else if (receipt.State == domain.RunSucceeded || interruptedTree) && job.attempt.Worktree != nil {
 		switch {
 		case volume.sealed:
 			seal = volume.seal
@@ -1516,7 +1551,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			seal = authorTree.Seal
 		}
 		if volume.sealed && seal.Revision != "" || workerDrained {
-			seal, changes = s.captureWorktreeChanges(ctx, job, seal, volume)
+			seal, changes = s.captureWorktreeChanges(ctx, &job, seal, volume)
 		}
 	}
 	var observedScope *domain.NativeExecutionScope
@@ -1726,7 +1761,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		unstarted := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
 			!changes.Partial && len(changes.Files) == 0 && len(job.repositories) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil
-		safeRetry := unstarted && job.wakeup.RetryCount < 3
+		safeRetry := job.executor == nil && unstarted && job.wakeup.RetryCount < 3
 		retry := safeRetry && receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
 		if terminal && receipt.Provider != nil && receipt.Provider.Outcome.Exhausted() {
 			retry, err = s.finishRoute(tx, job, t, receipt, safeRetry)
@@ -1756,7 +1791,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.State == domain.RunSucceeded || pausedTree {
+			if receipt.State == domain.RunSucceeded || interruptedTree {
 				if job.attempt.Worktree != nil && len(job.repositories) == 0 {
 					if err := saveWorktreeResult(tx, t, job.worktreeRun, seal); err != nil {
 						return err
@@ -1786,6 +1821,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				return err
 			}
 			if !retry {
+				if err := settleExecutorSwitch(tx, events, t, job.wakeup); err != nil {
+					return err
+				}
 				if err := completeTaskIfReady(tx, events, t.Scope, t.TaskID); err != nil {
 					return err
 				}
@@ -1794,6 +1832,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			if err != nil {
 				return err
 			}
+		} else if err := settleExecutorSwitch(tx, events, t, job.wakeup); err != nil {
+			return err
 		}
 		emit(events, domain.EventTurn, t.Scope, t.ID)
 		finalState = t.State

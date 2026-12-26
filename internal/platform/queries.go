@@ -96,6 +96,7 @@ func (s *Service) Task(ctx context.Context, scope domain.Scope, id domain.ID) (d
 		}
 		if errors.Is(err, domain.Forbidden) || errors.Is(err, domain.PreconditionFailed) || errors.Is(err, domain.NotFound) {
 			task.Startable = false
+			task.RetryExecutorSwitch = nil
 			return task, nil
 		}
 		return task, err

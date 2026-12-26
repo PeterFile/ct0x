@@ -23,6 +23,7 @@ const resources: Record<string, string> = {
   dependencies: "任务依赖", restore: "恢复任务",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
+  "executor-switch": "切换 Agent 和模型",
 };
 
 function decode(value?: string) {
@@ -225,6 +226,14 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = [field("queue_turn_id") && "排队轮次　" + field("queue_turn_id"),
       field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+  } else if (kind === "executor-switch") {
+    const force = field("action") === "force";
+    action = force ? "立即切换" : field("action") === "cancel" ? "取消等待" : "等待本轮结束后切换";
+    const model = input.target as Record<string, unknown> | undefined;
+    summary = [model?.provider_id, model?.model, model?.thinking_level].filter(value => typeof value === "string").join(" ");
+    evidence = ["原运行　" + field("turn_id"), field("switch_id") && "切换请求　" + field("switch_id")].filter(Boolean).join("\n");
+    if (force) warning = "重试可能中断本轮工作。确认原进程退出后才能接续。";
+    danger = force;
   } else if (last === "restore" && taskId) {
     action = field("cancelled_at") ? "恢复任务" : "重试任务";
     warning = "重试可能启动新一轮执行，请核对任务的最新状态。";
@@ -242,6 +251,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "请求取消本轮执行";
     warning = "仅请求取消本轮执行。最终状态请查执行记录。";
     danger = true;
+  } else if (last === "attempts" && taskId && field("switch_id")) {
+    action = "重试切换";
+    evidence = "切换请求　" + field("switch_id") + "\n原执行　" + field("active_attempt_id");
+    warning = "按原切换目标重试。请先核对任务是否已开始新的执行。";
   } else if (last === "attempts" && taskId) {
     action = "启动新一轮执行";
     warning = "重试原请求可能启动新一轮执行。请先核对任务和已有记录。";

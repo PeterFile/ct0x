@@ -47,6 +47,7 @@ func (r repository) TaskWorkPending(a domain.Attempt) (bool, error) {
 	}, `SELECT EXISTS(SELECT 1 FROM turns WHERE task_id=?1 AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM message_steers s JOIN turns t ON t.id=s.turn_id
  WHERE t.task_id=?1 AND s.project_id=?2 AND s.channel_id=?3 AND s.state IN ('pending','sending'))
+ OR EXISTS(SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=?4 AND x.turn_id=?6 AND x.status IN ('waiting','stopping','ready','failed'))
  OR EXISTS(SELECT 1 FROM attempts WHERE task_id=?1 AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns t ON t.id=c.turn_id WHERE t.task_id=?1)
 		OR EXISTS(SELECT 1 FROM wakeups WHERE task_id=?1 AND assignment_id=?4 AND state IN ('pending','claimed'))

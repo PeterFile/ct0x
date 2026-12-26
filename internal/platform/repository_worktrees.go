@@ -17,6 +17,7 @@ type worktreeRun struct {
 	continuation     *workspacefs.WorktreeContinuation
 	preexisting      map[string]bool
 	seal             domain.WorktreeSeal
+	changed          bool
 }
 
 func claimTaskRepositories(r domain.Reader, task domain.Task, member domain.ID) ([]domain.ProjectRoot, []worktreeRun, error) {
@@ -74,7 +75,26 @@ func (s *Service) prepareRepositoryWorktrees(ctx context.Context, job *run) erro
 	if job.previousWorktree != "" {
 		var err error
 		previous, err = view(ctx, s, func(r domain.Reader) (domain.Attempt, error) {
-			return r.Attempt(job.turn.ProjectID, job.previousWorktree)
+			previous, err := r.Attempt(job.turn.ProjectID, job.previousWorktree)
+			if err != nil {
+				return previous, err
+			}
+			if x := job.executor; x != nil && x.WakeupID == job.wakeup.ID {
+				if x.AttemptID != previous.ID || x.TurnID != previous.TurnID || x.AssignmentID != previous.AssignmentID {
+					return previous, staleExecutorSwitch
+				}
+				if err := verifyExecutorSwitch(r, *job); err != nil {
+					return previous, err
+				}
+				task, err := r.Task(job.turn.Scope, job.turn.TaskID)
+				if err != nil {
+					return previous, err
+				}
+				if err := requireRepositorySeals(r, task.Task, previous); err != nil {
+					return previous, err
+				}
+			}
+			return previous, nil
 		})
 		if err != nil || previous.TaskID != job.attempt.TaskID || previous.TaskRevision != job.attempt.TaskRevision || previous.ChannelID != job.attempt.ChannelID ||
 			len(previous.RepositoryWorktrees) != len(job.repositories) {
@@ -209,12 +229,12 @@ func (s *Service) captureRepositoryChanges(ctx context.Context, job run) (domain
 			complete = false
 			continue
 		}
-		seal, result := s.captureWorktreeChanges(ctx, part, domain.WorktreeSeal{}, volumeCompletion{})
+		seal, result := s.captureWorktreeChanges(ctx, &part, domain.WorktreeSeal{}, volumeCompletion{})
 		if seal.Revision == "" {
 			complete = false
 			continue
 		}
-		job.repositories[i].seal = seal
+		job.repositories[i].seal, job.repositories[i].changed = seal, part.changed
 		if changes.Revision == "" {
 			changes.Revision = seal.Revision
 		} else {
@@ -236,7 +256,7 @@ func saveWorktreeResult(tx domain.Transaction, t domain.Turn, tree worktreeRun, 
 	if seal.Revision == "" {
 		return nil
 	}
-	if err := insertWorktreeSeal(tx, t, tree.treeID, seal); err != nil {
+	if err := insertWorktreeSeal(tx, t, tree, seal); err != nil {
 		return err
 	}
 	if tree.continuation == nil {
@@ -245,6 +265,11 @@ func saveWorktreeResult(tx domain.Transaction, t domain.Turn, tree worktreeRun, 
 	link := map[string]string{"source_revision": tree.previousRevision, "attempt_id": string(tree.treeID), "revision": seal.Revision}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: t.MemberID, Type: "worktree_continued",
 		EntityType: "worktree", EntityID: tree.previousWorktree, Payload: auditPayload(link), CreatedAt: now()})
+}
+
+func repositoryReceipt(receipt *domain.ExecutionReceipt) bool {
+	return receipt != nil && receipt.BoundaryEnforcement == domain.BoundaryEnforced && receipt.AcceptedAt != nil && receipt.FinishedAt != nil &&
+		receipt.NativeWorker == nil && receipt.WorktreeVolumeLease == nil
 }
 
 func requireRepositorySeals(r domain.Reader, task domain.Task, a domain.Attempt) error {

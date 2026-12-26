@@ -561,25 +561,37 @@ func terminatedDelegationOwnerState(state domain.RunState) bool {
 }
 
 func delegationOwnerReady(r domain.Reader, task domain.TaskDetails, d domain.WorkDelegation) error {
+	ownerState := func(turn domain.ID, state domain.RunState, author bool) error {
+		if state == domain.RunCancelRequested || state == domain.RunAborted {
+			switched, err := r.ExecutorSwitchOwner(task, turn)
+			if err != nil || switched {
+				return err
+			}
+		}
+		if frozenExecutionState(state) {
+			return domain.Conflict
+		}
+		if author && terminatedDelegationOwnerState(state) {
+			return domain.PreconditionFailed
+		}
+		return nil
+	}
 	if task.ActiveAttemptID != "" {
 		active, err := r.Attempt(task.ProjectID, task.ActiveAttemptID)
 		if err != nil {
 			return err
 		}
-		if frozenExecutionState(active.State) {
-			return domain.Conflict
+		if err := ownerState(active.TurnID, active.State, d.AuthorAttemptID == task.ActiveAttemptID); err != nil {
+			return err
 		}
 		if active.TurnID != "" {
 			turn, err := r.Turn(active.TurnID)
 			if err != nil {
 				return err
 			}
-			if frozenExecutionState(turn.State) {
-				return domain.Conflict
+			if err := ownerState(turn.ID, turn.State, false); err != nil {
+				return err
 			}
-		}
-		if d.AuthorAttemptID == task.ActiveAttemptID && terminatedDelegationOwnerState(active.State) {
-			return domain.PreconditionFailed
 		}
 	}
 	if d.AuthorAttemptID != "" && d.AuthorAttemptID != task.ActiveAttemptID {
@@ -588,11 +600,8 @@ func delegationOwnerReady(r domain.Reader, task domain.TaskDetails, d domain.Wor
 			return err
 		}
 		if err == nil {
-			if frozenExecutionState(authorAttempt.State) {
-				return domain.Conflict
-			}
-			if terminatedDelegationOwnerState(authorAttempt.State) {
-				return domain.PreconditionFailed
+			if err := ownerState(authorAttempt.TurnID, authorAttempt.State, true); err != nil {
+				return err
 			}
 		}
 	}
@@ -602,11 +611,8 @@ func delegationOwnerReady(r domain.Reader, task domain.TaskDetails, d domain.Wor
 			return err
 		}
 		if err == nil {
-			if frozenExecutionState(authorTurn.State) {
-				return domain.Conflict
-			}
-			if terminatedDelegationOwnerState(authorTurn.State) {
-				return domain.PreconditionFailed
+			if err := ownerState(authorTurn.ID, authorTurn.State, true); err != nil {
+				return err
 			}
 		}
 	}

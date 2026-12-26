@@ -54,7 +54,7 @@ func (job run) sourceChanges(ctx context.Context) map[string]bool {
 	return paths
 }
 
-func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal domain.WorktreeSeal, volume volumeCompletion) (domain.WorktreeSeal, domain.RunChanges) {
+func (s *Service) captureWorktreeChanges(ctx context.Context, job *run, seal domain.WorktreeSeal, volume volumeCompletion) (domain.WorktreeSeal, domain.RunChanges) {
 	var result domain.RunChanges
 	source := job.worktreeSourceRoot()
 	directory, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
@@ -77,6 +77,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		seal = actual
+		job.changed = preview.Changed
 		if job.continuation != nil {
 			var err error
 			diff, err = diff.Since(job.continuation)
