@@ -60,6 +60,14 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 		(a.ActorID != turn.MemberID && (a.ActorID != domain.LocalUser || wake.Reason != "start_attempt")) {
 		return domain.PreconditionFailed
 	}
+	if len(task.RepositoryIDs) > 0 {
+		if turn.Receipt.BoundaryEnforcement != domain.BoundaryEnforced || turn.Receipt.AcceptedAt == nil || turn.Receipt.NativeWorker != nil || turn.Receipt.WorktreeVolumeLease != nil {
+			return domain.PreconditionFailed
+		}
+		if err := requireRepositorySeals(r, task.Task, a); err != nil {
+			return err
+		}
+	}
 	if turn.Receipt.NativeWorker != nil {
 		worker, err := matchedNativeWorker(r, turn, turn.Receipt)
 		if errors.Is(err, domain.PreconditionFailed) {
@@ -123,7 +131,7 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 		}
 		return err
 	}
-	if owner.Worktree != nil {
+	if owner.Worktree != nil && len(task.RepositoryIDs) == 0 {
 		seal, err := tx.WorktreeSeal(task.ProjectID, owner.ID)
 		if err != nil || seal.Revision == "" {
 			return err

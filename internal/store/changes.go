@@ -135,7 +135,7 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 	if err != nil {
 		return page, err
 	}
-	var ids []domain.ID
+	var ids, selected []domain.ID
 	byRun := make(map[domain.ID]*domain.RunChanges)
 	for i := range page.Items {
 		c := &page.Items[i]
@@ -153,8 +153,17 @@ func (r repository) Changes(scope domain.Scope, q domain.ChangesQuery) (domain.P
 			}
 		}
 		if c.WorktreeState != "" {
-			ids = append(ids, c.RunID)
+			if len(c.Files) > 0 && c.Files[0].TreeID != "" {
+				selected = append(selected, c.RunID)
+			} else {
+				ids = append(ids, c.RunID)
+			}
 			byRun[c.RunID] = c
+		}
+	}
+	if len(selected) > 0 {
+		if err := r.selectedDestinations(selected, byRun); err != nil {
+			return domain.Page[domain.RunChanges]{}, err
 		}
 	}
 	if len(ids) == 0 {

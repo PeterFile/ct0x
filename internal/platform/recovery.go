@@ -27,6 +27,16 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 		state = domain.WakeupSuppressed
 	} else {
 		t.State, t.Reason = domain.RunNotStarted, "重启前未启动，已重新排队"
+		if t.TaskID != "" {
+			a, err := tx.TurnAttempt(t.ID)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return err
+			}
+			if len(a.RepositoryWorktrees) > 0 {
+				t.Reason = "重启前已登记仓库工作树，请核对后手动重试"
+				state = domain.WakeupSuppressed
+			}
+		}
 	}
 	if err := tx.UpdateTurn(t, t.ClaimToken); err != nil {
 		return err

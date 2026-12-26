@@ -1,6 +1,9 @@
 package domain
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 type TaskStatus string
 
@@ -32,11 +35,26 @@ const (
 	CodingTask  TaskKind = "coding"
 )
 
+type RepositorySelection []ID
+
+func (ids *RepositorySelection) UnmarshalJSON(data []byte) error {
+	var selected []ID
+	if err := json.Unmarshal(data, &selected); err != nil {
+		return err
+	}
+	if len(selected) == 0 {
+		return Invalid
+	}
+	*ids = selected
+	return nil
+}
+
 type TaskInput struct {
-	DependsOn   []ID   `json:"depends_on,omitempty"`
-	Title       string `json:"title"`
-	Description string `json:"description,omitempty"`
-	Requirement string `json:"requirement,omitempty"`
+	RepositoryIDs RepositorySelection `json:"repository_ids,omitempty"`
+	DependsOn     []ID                `json:"depends_on,omitempty"`
+	Title         string              `json:"title"`
+	Description   string              `json:"description,omitempty"`
+	Requirement   string              `json:"requirement,omitempty"`
 
 	AssigneeMemberID ID       `json:"assignee_member_id,omitempty"`
 	Kind             TaskKind `json:"kind,omitempty"`

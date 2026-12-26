@@ -154,7 +154,8 @@ jobs:
             TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
             TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
-            TestFifthDriverEndToEnd
+            TestFifthDriverEndToEnd \
+            TestSelectedTaskDelivery/multi TestSelectedTaskDelivery/second
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
             TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
             TestNativeInventoryRejectsReplacedRootsAndLimits

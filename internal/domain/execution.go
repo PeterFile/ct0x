@@ -275,20 +275,28 @@ type WorktreeSeal struct {
 	Revision   string `json:"revision"`
 }
 
+type RepositoryWorktree struct {
+	ID           ID        `json:"id"`
+	RepositoryID ID        `json:"repository_id"`
+	Name         string    `json:"name"`
+	Worktree     *Worktree `json:"worktree"`
+}
+
 type Attempt struct {
-	ID                ID         `json:"id"`
-	ProjectID         ID         `json:"project_id"`
-	ChannelID         ID         `json:"channel_id"`
-	TaskID            ID         `json:"task_id"`
-	TaskRevision      int64      `json:"task_revision"`
-	AssignmentID      ID         `json:"assignment_id,omitempty"`
-	ActorID           ID         `json:"actor_id"`
-	TurnID            ID         `json:"turn_id,omitempty"`
-	State             RunState   `json:"state"`
-	Worktree          *Worktree  `json:"worktree,omitempty"`
-	CancelRequestedAt *time.Time `json:"cancel_requested_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
-	UpdatedAt         time.Time  `json:"updated_at"`
+	RepositoryWorktrees []RepositoryWorktree `json:"repository_worktrees,omitempty"`
+	ID                  ID                   `json:"id"`
+	ProjectID           ID                   `json:"project_id"`
+	ChannelID           ID                   `json:"channel_id"`
+	TaskID              ID                   `json:"task_id"`
+	TaskRevision        int64                `json:"task_revision"`
+	AssignmentID        ID                   `json:"assignment_id,omitempty"`
+	ActorID             ID                   `json:"actor_id"`
+	TurnID              ID                   `json:"turn_id,omitempty"`
+	State               RunState             `json:"state"`
+	Worktree            *Worktree            `json:"worktree,omitempty"`
+	CancelRequestedAt   *time.Time           `json:"cancel_requested_at,omitempty"`
+	CreatedAt           time.Time            `json:"created_at"`
+	UpdatedAt           time.Time            `json:"updated_at"`
 }
 
 type ProcessIdentity struct {

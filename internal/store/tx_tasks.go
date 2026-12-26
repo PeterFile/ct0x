@@ -11,7 +11,8 @@ import (
 const taskBeforeStatus = `SELECT t.id,t.project_id,t.channel_id,t.title,t.description,t.requirement,t.kind,
 	COALESCE(t.assignee_member_id,''),`
 const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
-	t.cancelled_at,t.cancel_reason,t.created_at,` + taskPauseStatus
+	t.cancelled_at,t.cancel_reason,t.created_at,` + taskPauseStatus + `,NULLIF((SELECT json_group_array(repository_id ORDER BY position)
+	FROM task_repositories WHERE task_id=t.id),'[]')`
 const taskPauseStatus = `CASE WHEN t.status='open' AND (` + taskPauseEvent + `)='pause_requested' THEN
 		CASE WHEN EXISTS(SELECT 1 FROM turns x WHERE x.task_id=t.id AND x.state IN ` + activeRunStates + `)
 			OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns x ON x.id=c.turn_id WHERE x.task_id=t.id)
@@ -29,7 +30,7 @@ func scanTask(row scanner) (t domain.Task, err error) {
 	err = row.Scan(&t.ID, &t.ProjectID, &t.ChannelID, &t.Title, &t.Description, &t.Requirement, &t.Kind,
 		&t.AssigneeMemberID, &t.Status, &t.Revision, &t.ActiveAttemptID,
 		&t.CompletedAttemptID, maybeWhen(&t.CompletedAt),
-		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState, &t.OriginMessageID)
+		maybeWhen(&t.CancelledAt), &t.CancelReason, when(&t.CreatedAt), &t.PauseState, jsonInto(&t.RepositoryIDs), &t.OriginMessageID)
 	return
 }
 
@@ -196,7 +197,7 @@ func (r repository) SaveAssignment(a domain.Assignment) error {
 }
 
 const attemptColumns = `a.id,a.project_id,a.channel_id,a.task_id,a.task_revision,COALESCE(a.assignment_id,''),a.actor_id,COALESCE(a.turn_id,''),
-	a.state,a.cancel_requested_at,COALESCE(a.worktree_path,''),COALESCE(a.worktree_base_commit,''),COALESCE(a.worktree_state,''),a.created_at,a.updated_at`
+	a.state,a.cancel_requested_at,COALESCE(a.worktree_path,''),COALESCE(a.worktree_base_commit,''),COALESCE(a.worktree_state,''),a.created_at,a.updated_at,` + attemptRepositoryTrees
 
 func scanAttempt(s scanner) (domain.Attempt, error) {
 	var values attemptFields
@@ -212,7 +213,7 @@ type attemptFields struct {
 func (f *attemptFields) targets() []any {
 	a := &f.value
 	return []any{&a.ID, &a.ProjectID, &a.ChannelID, &a.TaskID, &a.TaskRevision, &a.AssignmentID, &a.ActorID, &a.TurnID,
-		&a.State, maybeWhen(&a.CancelRequestedAt), &f.tree.Path, &f.tree.BaseCommit, &f.tree.State, when(&a.CreatedAt), when(&a.UpdatedAt)}
+		&a.State, maybeWhen(&a.CancelRequestedAt), &f.tree.Path, &f.tree.BaseCommit, &f.tree.State, when(&a.CreatedAt), when(&a.UpdatedAt), jsonInto(&a.RepositoryWorktrees)}
 }
 
 func (f *attemptFields) attempt() domain.Attempt {
@@ -237,17 +238,17 @@ func (r repository) TurnAttempt(turn domain.ID) (domain.Attempt, error) {
 
 func (r repository) UnknownAttempts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.UnknownAttempt], error) {
 	query := `WITH unknown_runs(id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
-		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,
+		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,repository_trees,
 		external_pid,external_pgid,external_process_started_at,external_boot_id) AS (
 		SELECT ` + attemptColumns + `, COALESCE(t.external_pid,0), COALESCE(t.external_pgid,0),
 		COALESCE(t.external_process_started_at,''), COALESCE(t.external_boot_id,'')
 		FROM attempts a LEFT JOIN turns t ON t.id=a.turn_id WHERE a.state IN ('unknown','cancel_requested')
 		UNION ALL
 		SELECT t.id,t.project_id,t.channel_id,'',0,'',t.member_id,t.id,t.state,t.cancel_requested_at,
-		'','','',t.created_at,t.updated_at,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id
+		'','','',t.created_at,t.updated_at,NULL,t.external_pid,t.external_pgid,t.external_process_started_at,t.external_boot_id
 		FROM turns t WHERE t.state IN ('unknown','cancel_requested') AND NOT EXISTS(SELECT 1 FROM attempts a WHERE a.turn_id=t.id)
 		) SELECT id,project_id,channel_id,task_id,task_revision,assignment_id,actor_id,turn_id,state,
-		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,external_pid,external_pgid,
+		cancel_requested_at,worktree_path,worktree_base_commit,worktree_state,created_at,updated_at,repository_trees,external_pid,external_pgid,
 		external_process_started_at,external_boot_id,
 		COALESCE((SELECT d.message_id FROM turns t JOIN deliveries d ON d.id=t.delivery_id
 			WHERE t.id=u.turn_id AND t.project_id=u.project_id AND t.channel_id=u.channel_id
