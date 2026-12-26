@@ -419,3 +419,45 @@ it.each([false, true])("原请求缺目标且尚无待对账标记时，按服�
     localStorage.removeItem("aw:v1:writes");
   }
 });
+
+it("任务事件先于合回回执到达时不再请求已合回的文件差异", async () => {
+  let finish: (() => void) | undefined;
+  const invalidReads: string[] = [];
+  const { refresh, writes } = await openReview(url => {
+    if (url.endsWith("/apply-worktree")) return new Promise(resolve => {
+      finish = () => resolve({ applied: true, branch: "review/fix" });
+    });
+    if (url === endpoint + "/worktree") return finish ?
+      { ...preview, branch: "review/fix", applied: true, apply_allowed: false, files: null } :
+      { ...preview, current_blocked: "源分支已前进", suggested_branch: "review/fix" };
+    if (url === file && finish) {
+      invalidReads.push(url);
+      throw { status: 412 };
+    }
+  });
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  click("确认合回");
+  expect(writes()).toHaveLength(1);
+  refresh();
+  await screen.findByText("已合回 review/fix。");
+  await act(async () => finish?.());
+  expect(invalidReads).toEqual([]);
+  expect(writes()).toHaveLength(1);
+});
+
+it("手动重新读取同一版本仍会请求文件差异，失败时不能合回", async () => {
+  let unavailable = false;
+  await openReview(url => {
+    if (url === file && unavailable) throw { status: 503, problem: { message: "文件暂不可读" } };
+  });
+  await screen.findByText("原始差异");
+  unavailable = true;
+  click("重新读取变更");
+  await screen.findByText(/文件差异读取失败.*文件暂不可读/);
+  expect(button("选择合回方式")).toBeDisabled();
+  unavailable = false;
+  click("重试读取文件差异");
+  await screen.findByText("原始差异");
+  expect(button("选择合回方式")).toBeEnabled();
+});

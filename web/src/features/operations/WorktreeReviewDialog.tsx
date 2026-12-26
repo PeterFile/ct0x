@@ -28,7 +28,7 @@ type Props = {
   taskTitle: string; identifier: string; endpoint: string; running: boolean; trigger: HTMLButtonElement;
   context: PanelContext; write: Write; onClose: () => void;
 };
-type Preview = { stamp?: number; data?: WorktreePreview; error?: string };
+type Preview = { stamp?: number; fileRefresh?: number; data?: WorktreePreview; error?: string };
 
 export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, running, context, write, trigger, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -76,11 +76,11 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         if (pinned && data.revision !== pinned) {
           throw new ApiError(409, { code: "conflict", message: "工作树版本已变化，请重新读取变更。" });
         }
-        if (!controller.signal.aborted) setPreview({ stamp, data });
+        if (!controller.signal.aborted) setPreview({ stamp, fileRefresh: refresh, data });
         if (data.applied) return;
       } catch (error) {
         const text = failure(error).problem?.message || errorText(error);
-        if (!controller.signal.aborted) setPreview(previous => ({ stamp, data: previous.data, error: text }));
+        if (!controller.signal.aborted) setPreview(previous => ({ ...previous, stamp, error: text }));
       }
       if (running && !controller.signal.aborted) timer = setTimeout(read, previewInterval);
     }
@@ -89,7 +89,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [endpoint, request, stamp, running, fileStart, pinned]);
+  }, [endpoint, request, stamp, refresh, running, fileStart, pinned]);
 
   const current = preview.data;
   const files = current?.files ?? [];
@@ -120,7 +120,8 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const diffPath = !applied && !reconcileNeeded && current?.revision ? selectedConflict && merge ?
     query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key }) :
     selected && query(endpoint + "/worktree/file", { revision: current.revision, key: selected.key }) : undefined;
-  const diff = useWorktreeFileDiff({ path: diffPath, file: selectedConflict ?? selected, context, conflict: !!selectedConflict });
+  const diff = useWorktreeFileDiff({ path: diffPath, file: selectedConflict ?? selected, conflict: !!selectedConflict,
+    context: { ...context, revision: preview.fileRefresh ?? 0 } });
   const pending = previous ? pendingWrites().find(item => item.key === previous) : undefined;
   const pendingInput = pending?.body as WorktreeApplyInput | undefined;
   const recoverTarget = current && (current.applied || (current.apply_allowed && diff.ready)) && pending && !pending.worktreeBranch &&
