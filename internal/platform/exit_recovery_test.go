@@ -47,12 +47,17 @@ func TestInterruptedExecutionRecovery(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct {
-		name       string
-		task, safe bool
+		name          string
+		task, safe    bool
+		contradiction domain.LiveToolKind
+		cropped       bool
 	}{
 		{name: "safe_task", task: true, safe: true},
 		{name: "unverified_task", task: true},
 		{name: "unverified_chat"},
+		{name: "command_receipt_only", task: true, contradiction: domain.LiveCommand},
+		{name: "connector_receipt_only", contradiction: domain.LiveConnector},
+		{name: "cropped_receipt_only", task: true, cropped: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -65,8 +70,12 @@ func TestInterruptedExecutionRecovery(t *testing.T) {
 				r := domain.ExecutionReceipt{Process: process, State: domain.RunUnknown, AcceptedAt: &at, NativeSessionID: "first"}
 				if calls.Add(1) > 1 {
 					r.State, r.NativeSessionID, r.FinishedAt, r.Text = domain.RunSucceeded, "next", &at, "独立任务已完成"
-				} else if tc.safe {
+				} else if tc.safe || tc.cropped || tc.contradiction != "" {
 					r.WriteEvidence = domain.WriteNoneConfirmed
+					r.ToolsCropped = tc.cropped
+					if tc.contradiction != "" {
+						r.Tools = []domain.LiveToolActivity{{Kind: tc.contradiction, State: domain.LiveToolSucceeded}}
+					}
 				}
 				return r, emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: r.NativeSessionID})
 			}

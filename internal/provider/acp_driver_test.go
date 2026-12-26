@@ -204,3 +204,11 @@ func TestACPEvidenceStopsAtPromptDispatch(t *testing.T) {
 		t.Fatalf("不能将输入已发送但未收到回执的运行判定为安全 %v, %v, %v", ambiguous.methods, ambiguous.receipt.WriteEvidence, ambiguous.err)
 	}
 }
+
+func TestACPConfigurationWithoutAcknowledgementNeedsReview(t *testing.T) {
+	req := domain.RunRequest{CWD: t.TempDir(), NativeSessionID: "saved", Prompt: "继续", Model: "two"}
+	got := exchangeACP(t, ACPSpec{}, req, acpResumeInit, `{"jsonrpc":"2.0","id":2,"result":{"configOptions":[{"id":"model","type":"select","currentValue":"one","options":[{"value":"two"}]}]}}`)
+	if got.err == nil || got.receipt.WriteEvidence != "" || !slices.Equal(got.methods, []string{"initialize", "session/resume", "session/set_config_option"}) {
+		t.Fatalf("未确认的会话设置必须保留核对 %v, %v, %v", got.methods, got.receipt.WriteEvidence, got.err)
+	}
+}

@@ -123,12 +123,20 @@ func (s *Service) reconcileInterruptedRun(ctx context.Context, expected domain.T
 
 func noUnverifiedWrites(t domain.Turn) bool {
 	r := t.Receipt
-	if r == nil || r.State != domain.RunUnknown || r.Process != t.Process || r.ToolsCropped || r.NativeWorker != nil || r.WorktreeVolumeLease != nil {
+	if r == nil || r.State != domain.RunUnknown || r.Process != t.Process || !consistentWriteEvidence(*r) {
+		return false
+	}
+	return r.WriteEvidence != domain.WriteInputNotSent || t.AcceptedAt == nil && t.ReplyMessageID == ""
+}
+
+func consistentWriteEvidence(r domain.ExecutionReceipt) bool {
+	if r.ToolsCropped || r.NativeWorker != nil || r.WorktreeVolumeLease != nil || r.WorktreeVolumeLaunchStopped != nil {
 		return false
 	}
 	switch r.WriteEvidence {
 	case domain.WriteInputNotSent:
-		return t.AcceptedAt == nil && r.AcceptedAt == nil && len(r.Tools) == 0 && r.Usage == nil && t.ReplyMessageID == ""
+		return r.AcceptedAt == nil && len(r.Tools) == 0 && r.Usage == nil && r.FirstCallUsage == nil &&
+			len(r.UsageCalls) == 0 && r.Accounting == nil && r.Text == ""
 	case domain.WriteNoneConfirmed:
 		for _, tool := range r.Tools {
 			if tool.Kind != domain.LiveRead || tool.Uncertain {

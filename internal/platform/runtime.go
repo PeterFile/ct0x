@@ -876,12 +876,12 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), finalizeTimeout)
 	defer cancel()
+	if !consistentWriteEvidence(receipt) {
+		receipt.WriteEvidence = ""
+	}
 	if err := s.finishRun(saveCtx, job, receipt, plan); err != nil {
 		slog.Error("执行回执落盘失败", "turn_id", job.turn.ID, "error", err)
 		frozen := domain.ExecutionReceipt{State: domain.RunUnknown, Process: receipt.Process, Reason: "执行回执落盘失败，等待对账", WriteEvidence: receipt.WriteEvidence}
-		if receipt.State == domain.RunNotStarted && receipt.AcceptedAt == nil {
-			frozen.WriteEvidence = domain.WriteInputNotSent
-		}
 		freezeCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer stop()
 		if freezeErr := s.finishRun(freezeCtx, job, frozen, plan); freezeErr != nil {
