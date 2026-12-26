@@ -283,6 +283,44 @@ it("直接从消息资料卡编辑对应 Agent，保留成员身份与频道草�
   expect(draft).toHaveValue("保留草稿");
 });
 
+it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料入口只编辑频道配置", async () => {
+  const { roster } = setup();
+  const bot = { id: "writer", avatar: { shape: "leaf", tint: "cyan" }, name: "资料校对", role: "复核", provider_id: "pi" };
+  roster[0] = { ...author, ...bot, id: author.id, bot_id: bot.id, bot_overrides: {} };
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => path === base + "/bots/writer" ?
+    Promise.resolve(Response.json(bot)) : fallback(path, init));
+  const key = "aw:v1:avatar:" + author.id;
+  localStorage.setItem(key, JSON.stringify({ shape: "star", tint: "red" }));
+  const avatar = (node: Element) => expect(node.querySelector('svg[data-shape="leaf"][fill="#00BCA6"]')).not.toBeNull();
+  render(<App />);
+  await openChannel();
+  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
+  avatar(speaker);
+  fireEvent.click(speaker);
+  const profile = screen.getByRole("menu", { name: "资料校对 复核" });
+  avatar(profile);
+  expect(within(profile).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
+  fireEvent.click(within(profile).getByRole("menuitem", { name: "Agent 设置" }));
+  const editor = within(screen.getByRole("dialog", { name: "编辑频道配置" }));
+  expect(await editor.findByRole("checkbox", { name: "覆盖角色" })).not.toBeChecked();
+  expect(editor.queryByRole("button", { name: "选择头像" })).toBeNull();
+  fireEvent.click(editor.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
+  const row = screen.getByRole("button", { name: "设置 资料校对 的 Agent" }).closest("article")!;
+  avatar(row);
+  fireEvent.contextMenu(row);
+  expect(screen.queryByRole("menuitem", { name: /更换头像/ })).toBeNull();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  const search = screen.getByRole("searchbox", { name: "搜索历史" });
+  act(() => { search.focus(); });
+  fireEvent.change(search, { target: { value: "原消息" } });
+  const results = within(await screen.findByRole("region", { name: "搜索结果" }));
+  avatar(await results.findByRole("button", { name: /引用的原消息/ }));
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "star", tint: "red" });
+});
+
 it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并定位问题与任务", async () => {
   const { calls, writes } = memberWorkFixture();
   render(<App />);
@@ -1160,6 +1198,40 @@ describe("原生工作台", () => {
     expect(pane.queryByText("等待停止回执")).toBeNull();
     expect(pane.queryByText("正在执行")).toBeNull();
     expect(writes).toHaveLength(0);
+  });
+
+  it("打开 Bot 管理才读取 Bot，支持设置项筛选、视图链接和工作区更新", async () => {
+    const { reads } = setup();
+    const fallback = globalThis.fetch;
+    let requests = 0;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (!path.startsWith(base + "/bots")) return fallback(path, init);
+      requests++;
+      return page([{ id: "b1", name: requests === 1 ? "审阅" : "复核", role: "验收", provider_id: "pi",
+        avatar: { shape: "egg", tint: "green" } }]);
+    });
+    render(<App />);
+    await openChannel();
+    fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+    const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+    const search = settings.getByLabelText("查找设置项");
+    fireEvent.change(search, { target: { value: "bot" } });
+    expect(settings.getByRole("button", { name: "Bot 管理" })).toBeVisible();
+    expect(requests).toBe(0);
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(await settings.findByRole("article", { name: "审阅" })).toBeVisible();
+    expect(location.hash).toContain("page=bots");
+    expect(reads.some(path => path.includes("/agent-profiles"))).toBe(false);
+    act(() => FakeSource.instances.at(-1)!.send("bot", "bot-updated"));
+    expect(await settings.findByRole("article", { name: "复核" })).toBeVisible();
+    fireEvent.click(settings.getByRole("button", { name: "新建 Bot" }));
+    fireEvent.change(settings.getByLabelText("名称"), { target: { value: "资料校对" } });
+    fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
+    fireEvent.click(settings.getByRole("button", { name: "继续编辑" }));
+    expect(settings.getByLabelText("名称")).toHaveValue("资料校对");
+    fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
+    fireEvent.click(settings.getByRole("button", { name: "放弃修改" }));
+    expect(await settings.findByRole("button", { name: "新建模板" })).toBeVisible();
   });
 
   it("从预设模板添加固定成员，并单独确认其退出", async () => {

@@ -186,6 +186,9 @@ type Reader interface {
 	Channels(ID, PageQuery) (Page[Channel], error)
 	Channel(Scope) (Channel, error)
 	ChannelByName(ID, string) (Channel, error)
+	Bots(PageQuery) (Page[Bot], error)
+	Bot(ID) (Bot, error)
+	ActiveBotMembers(Scope, ID) ([]Member, error)
 	Profiles(PageQuery) (Page[AgentProfile], error)
 	Profile(ID) (AgentProfile, error)
 	Members(Scope, PageQuery) (Page[Member], error)
@@ -332,6 +335,7 @@ type Transaction interface {
 	SaveChannelMetadata(Channel) error
 	PurgeScope(AuditEvent, string) error
 	ScopeBusy(Scope) (bool, error)
+	SaveBot(Bot) error
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)

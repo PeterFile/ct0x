@@ -58,7 +58,7 @@ func TestGenericACPEnforcesMemberConfiguration(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			d := genericEvidenceDescriptor(t, root, tc.name, provider.TransportACP)
-			d.NoAccount, d.Capabilities.MCPToolRoute = true, false
+			d.NoAccount, d.Capabilities.MCPToolRoute, d.Capabilities.Workspace = true, false, true
 			d.Args = []string{"-test.run=^TestGenericACPConfigFixtureProcess$"}
 			s, _ := openGenericEvidenceService(t, root, newGenericEvidenceRegistry(t, d))
 			f, member := genericEvidenceMember(t, s, d.ID)
@@ -80,7 +80,7 @@ func TestGenericACPEnforcesMemberConfiguration(t *testing.T) {
 				run = page.Items[0]
 				return run.Receipt != nil || run.State == domain.RunUnknown
 			})
-			raw, err := os.ReadFile(filepath.Join(root, "acp-config-calls.jsonl"))
+			raw, err := os.ReadFile(filepath.Join(root, "data", "projects", string(f.scope.ProjectID), "work", "acp-config-calls.jsonl"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +128,7 @@ func TestGenericACPConfigFixtureProcess(t *testing.T) {
 }
 
 func runACPConfigFixture(mode string) int {
-	log, err := os.Create(filepath.Join(os.Getenv("HOME"), "acp-config-calls.jsonl"))
+	log, err := os.Create("acp-config-calls.jsonl")
 	if err != nil {
 		return 1
 	}

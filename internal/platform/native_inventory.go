@@ -51,6 +51,18 @@ func (s *Service) validateNativeScopeRoots(scope domain.NativeExecutionScope, pr
 }
 
 func (s *Service) validateNativeInventoryRoots(roots []workspacefs.NativeInventoryRoot) error {
+	return s.validateInventoryRoots(roots, "")
+}
+
+func (s *Service) validateProjectInventory(project domain.Project, root workspacefs.NativeInventoryRoot) error {
+	var managed string
+	if project.RootPath == "" && project.NodeID == s.defaultNode {
+		managed = s.projectWorkDir(project)
+	}
+	return s.validateInventoryRoots([]workspacefs.NativeInventoryRoot{root}, managed)
+}
+
+func (s *Service) validateInventoryRoots(roots []workspacefs.NativeInventoryRoot, managed string) error {
 	blocked, err := workspacefs.NativeHostCredentialPaths()
 	if err != nil {
 		return err
@@ -58,6 +70,9 @@ func (s *Service) validateNativeInventoryRoots(roots []workspacefs.NativeInvento
 	blocked = append(blocked, s.nativeInventoryDir(), filepath.Join(s.cfg.DataDir, "providers"))
 	for _, root := range roots {
 		for _, path := range blocked {
+			if managed != "" && root.Path == managed && path != s.cfg.DataDir && containsPath(path, s.cfg.DataDir) {
+				continue
+			}
 			if containsPath(root.Path, path) || containsPath(path, root.Path) {
 				return domain.Problem{Code: domain.Forbidden, Message: "工作目录与宿主机凭据或工作台私有目录重叠"}
 			}

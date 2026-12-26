@@ -37,7 +37,7 @@ export function AppShell({
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) ||
     item.id === "reconcile" && "执行对账".includes(term) || item.id === "skills" && "全局技能库".includes(term));
-  const workspace = entries.filter(item => ["inbox", "profiles", "usage", "skills", "providers", "accounts"].includes(item.id));
+  const workspace = entries.filter(item => ["inbox", "bots", "profiles", "usage", "skills", "providers", "accounts"].includes(item.id));
   const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
   const workspaceLabel = pageId === "skills" ? "全局技能库" : navigation.find(item => item.id === pageId)?.label ?? "工作区";
 

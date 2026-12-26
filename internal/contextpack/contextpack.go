@@ -182,6 +182,7 @@ type TurnControls struct {
 
 type Input struct {
 	TurnControls
+	WorkspaceDir     string
 	ReferenceRoots   map[domain.ID]string
 	Collaboration    *CollaborationBudget
 	SubareaID        domain.ID
@@ -240,6 +241,7 @@ type contextState struct {
 
 type packet struct {
 	TurnControls
+	WorkspaceDir   string                    `json:"workspace_dir,omitempty"`
 	ReferenceRoots map[domain.ID]string      `json:"reference_roots,omitempty"`
 	Collaboration  *CollaborationBudget      `json:"collaboration_budget,omitempty"`
 	AfterSequence  int64                     `json:"after_sequence,omitempty"`
@@ -269,7 +271,7 @@ func Build(in Input) ([]byte, error) {
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
 		return nil, ErrInvalid
 	}
-	p := packet{TurnControls: in.TurnControls, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
+	p := packet{TurnControls: in.TurnControls, WorkspaceDir: in.WorkspaceDir, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
 		AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
 		Collaboration: in.Collaboration, TaskArtifacts: in.TaskArtifacts,
 		History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
@@ -378,6 +380,10 @@ func Build(in Input) ([]byte, error) {
 		compact := *p.TaskArtifacts
 		compact.Files = nil
 		p.TaskArtifacts = &compact
+		minimal, err = json.Marshal(p)
+	}
+	if len(minimal) > in.MaxBytes && p.WorkspaceDir != "" {
+		p.WorkspaceDir = ""
 		minimal, err = json.Marshal(p)
 	}
 	if len(minimal) > in.MaxBytes && p.Collaboration != nil {

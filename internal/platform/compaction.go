@@ -278,6 +278,7 @@ func (s *Service) observeCompactionStop(ctx context.Context, session domain.Sess
 func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 	session := job.session
 	var member domain.Member
+	var project domain.Project
 	var route domain.ExecutionRoute
 	var prefix, nativePolicy string
 	err := s.read(ctx, func(r domain.Reader) error {
@@ -295,7 +296,11 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		if member.Status != domain.MemberActive {
 			return domain.Forbidden
 		}
-		node, err := s.projectExecutionNode(r, session.ProjectID)
+		project, err = r.Project(session.ProjectID)
+		if err != nil {
+			return err
+		}
+		node, err := s.executionNode(project.NodeID)
 		if err != nil {
 			return err
 		}
@@ -319,8 +324,14 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		(!job.probeNative && !s.nodeProviderStatus(node, session.ProviderID).Capabilities.Compact) {
 		return s.compactWithSummary(ctx, session)
 	}
-	dir := filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	var dir string
+	if project.RootPath == "" {
+		dir, err = s.ensureProjectWorkDir(project)
+	} else {
+		dir = filepath.Join(s.cfg.DataDir, "execution", string(session.ID))
+		err = os.MkdirAll(dir, 0700)
+	}
+	if err != nil {
 		return s.observeCompactionStop(ctx, session, compactionAudit{State: domain.CompactionFailed}, "无法建立压缩运行目录")
 	}
 	callCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -352,6 +363,13 @@ func (s *Service) compact(ctx context.Context, job sessionCompaction) error {
 		ContextGeneration: string(compactionRequestID(session)), PromptCacheKey: string(session.ID), CWD: dir,
 		Trust: domain.TrustedLocal, OrdinaryKernel: ordinaryKernel, BindCompaction: bind}
 	s.bindRoute(&request, route)
+	if node.ID == s.defaultNode {
+		var writable []string
+		if request.AccountHome != "" {
+			writable = append(writable, request.AccountHome)
+		}
+		request.Boundary = s.buildRunBoundary(project, dir, nil, writable)
+	}
 	receipt, compactErr := node.Transport.Compact(callCtx, request)
 	cancel()
 	if process.PID != 0 && !compactionProcessAbsent(ctx, node.Transport, selection.ID, process) {

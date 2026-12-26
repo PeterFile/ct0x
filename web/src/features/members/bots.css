@@ -1,0 +1,36 @@
+.bot-library > .page-heading > input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  margin-right: auto;
+}
+.bot-library .member-actions { justify-content: end; }
+.bot-library .people-hint { overflow-wrap: anywhere; }
+.bot-library .template-results { max-height: none; }
+.bot-library .page-heading h2 { font-size: var(--text-body); }
+.bot-templates button > small { flex: none; margin-left: auto; }
+@container (max-width: 28rem) {
+  .bot-library > .page-heading > input { flex-basis: 100%; }
+}
+.bot-channel :is(.profile-identity p, .people-hint, .bot-default-role, .profile-summary) {
+  overflow-wrap: anywhere;
+}
+.bot-override {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-heading);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.bot-default-role {
+  color: var(--color-secondary);
+  font-size: var(--text-small);
+  white-space: pre-wrap;
+  max-height: 8rem;
+  overflow: auto;
+}
+.bot-channel > .button-row { justify-content: flex-end; }
+@media (pointer: coarse) {
+  .bot-override { min-height: 36px; }
+}

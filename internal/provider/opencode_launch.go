@@ -146,7 +146,14 @@ func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, req domain.Run
 		"DO_NOT_TRACK=1", "CI=true")
 	if direct {
 		launch.command = exec.Command(binary, args...)
-		launch.command.Dir, launch.command.Env = launch.work, env
+		launch.command.Dir, launch.command.Env = launch.work, cleanProcessEnv(env, launch.work)
+		if req.Boundary != nil {
+			if _, err := wrapBoundaryCommand(launch.command, d.workspaceBoundary(req, launch.work), boundaryLaunch{
+				PolicyDir: dir, ExecutableFiles: []executableFile{d.file}, WritableRoots: append(roots, profile),
+			}); err != nil {
+				return nil, req, err
+			}
+		}
 		ready = true
 		return launch, req, nil
 	}
@@ -161,8 +168,9 @@ func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, req domain.Run
 	if err := os.WriteFile(envFile, contents, 0400); err != nil {
 		return nil, req, err
 	}
+	readOnly, roots := d.workspaceGrants(req, roots)
 	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, args, localsandbox.Spec{
-		WorkingDir: launch.work, PrivateDir: profile, WritableRoots: roots,
+		WorkingDir: launch.work, PrivateDir: profile, ReadOnlyRoots: readOnly, WritableRoots: roots,
 	}, localsandbox.PrivateLoopback{Socket: filepath.Join(dir, openCodeModelSocket), Port: port, EnvFile: envFile, Tunnel: tools.network || tools.member})
 	if err != nil {
 		return nil, req, err

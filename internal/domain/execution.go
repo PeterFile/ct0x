@@ -2,7 +2,11 @@ package domain
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -303,6 +307,8 @@ type ExecutionReceipt struct {
 	NativeWorker                *NativeWorkerReceipt         `json:"native_worker,omitempty"`
 	WorktreeVolumeLease         *WorktreeVolumeLease         `json:"worktree_volume_lease,omitempty"`
 	WorktreeVolumeLaunchStopped *WorktreeVolumeLaunchStopped `json:"worktree_volume_launch_stopped,omitempty"`
+	BoundaryEnforcement         BoundaryEnforcement          `json:"boundary_enforcement,omitempty"`
+	BoundaryReason              string                       `json:"boundary_reason,omitempty"`
 }
 
 type Turn struct {
@@ -339,6 +345,45 @@ func (trust TrustLevel) Sandboxed() bool {
 	return trust == ProviderSandbox || trust == OSKernelSandbox
 }
 
+type BoundaryEnforcement string
+
+const (
+	BoundaryEnforced    BoundaryEnforcement = "os_sandbox"
+	BoundaryUnavailable BoundaryEnforcement = "unavailable"
+)
+
+type RunBoundary struct {
+	DataDir        string   `json:"data_dir,omitempty"`
+	HostRepoRoot   string   `json:"host_repo_root,omitempty"`
+	ProjectWorkDir string   `json:"project_work_dir,omitempty"`
+	ReadOnlyRoots  []string `json:"read_only_roots,omitempty"`
+	WritableRoots  []string `json:"writable_roots,omitempty"`
+	ProtectedHomes []string `json:"protected_homes,omitempty"`
+}
+
+func (b *RunBoundary) Fingerprint() string {
+	if b == nil {
+		return ""
+	}
+	normalized := RunBoundary{
+		DataDir:        b.DataDir,
+		HostRepoRoot:   b.HostRepoRoot,
+		ProjectWorkDir: b.ProjectWorkDir,
+		ReadOnlyRoots:  slices.Clone(b.ReadOnlyRoots),
+		WritableRoots:  slices.Clone(b.WritableRoots),
+		ProtectedHomes: slices.Clone(b.ProtectedHomes),
+	}
+	slices.Sort(normalized.ReadOnlyRoots)
+	normalized.ReadOnlyRoots = slices.Compact(normalized.ReadOnlyRoots)
+	slices.Sort(normalized.WritableRoots)
+	normalized.WritableRoots = slices.Compact(normalized.WritableRoots)
+	slices.Sort(normalized.ProtectedHomes)
+	normalized.ProtectedHomes = slices.Compact(normalized.ProtectedHomes)
+	encoded, _ := json.Marshal(normalized)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 type RunRequest struct {
 	AccountHome       string `json:"-"`
 	AccountID         ID
@@ -364,6 +409,7 @@ type RunRequest struct {
 	NativeScope       *NativeExecutionScope
 	WorktreeVolume    *WorktreeVolumeExecution
 	TaskArtifacts     *TaskArtifactSpace
+	Boundary          *RunBoundary
 	BindCompaction    func(ProviderEvent) error
 }
 
@@ -519,6 +565,8 @@ type ProviderStatus struct {
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
 	Trust                TrustLevel                    `json:"trust"`
+	BoundaryEnforcement  BoundaryEnforcement           `json:"boundary_enforcement,omitempty"`
+	BoundaryReason       string                        `json:"boundary_reason,omitempty"`
 	ConnectivityEvidence *ProviderConnectivityEvidence `json:"connectivity_evidence,omitempty"`
 	CapabilityObservedAt *time.Time                    `json:"capability_observed_at,omitempty"`
 	TrustObservedAt      *time.Time                    `json:"trust_observed_at,omitempty"`

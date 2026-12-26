@@ -263,7 +263,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
         </button>
       </div>
       <div className="profile-avatar-wrap">
-        {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}
+        {canEdit && !member.bot_id ? <ProfileAvatarButton key={member.id} id={member.id}
           name={identity.suffix ? name + " " + identity.suffix : name}>{avatar}</ProfileAvatarButton> : avatar}
       </div>
       <div className="profile-heading" role="presentation">

@@ -13,7 +13,7 @@ export type JournalContext = {
 
 const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
-  quotas: "额度", routing: "成员自动切换",
+  quotas: "额度", routing: "成员自动切换", bots: "Bot",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
@@ -56,6 +56,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    kind === "bots" && "工作区",
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
@@ -73,7 +74,14 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "selection" && segments[0] === "providers") {
+  if (kind === "bots") {
+    action = write.method === "POST" ? "新建 Bot" : "编辑 Bot";
+    if (write.method === "PUT") warning = "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。";
+  } else if (kind === "members" && field("bot_id")) {
+    action = write.method === "POST" ? "将 Bot 加入频道" : "编辑频道配置";
+    summary = context.members?.find(member => member.bot_id === field("bot_id") && member.status === "active")?.name || field("bot_id");
+    if (write.method === "PATCH") warning = "修改仅影响此频道，从下一轮生效。";
+  } else if (kind === "selection" && segments[0] === "providers") {
     const path = field("path");
     action = path ? "保存运行器选择" : "恢复默认查找方式";
     summary = path ? [field("version"), path].filter(Boolean).join(" ") : "清除指定路径，下次使用启动参数或自动查找。";

@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { Fragment, useContext, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
-import { Avatar, defaultAppearance, MemberName, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, type Appearance } from "../../Avatar";
+import { Avatar, defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
 import { memberLabels } from "../../memberLabels";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
@@ -10,62 +10,15 @@ import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { ProfileSummary } from "./ProfileSummary";
-import { TemplateEditor } from "./TemplateEditor";
+import { ProfileEditor } from "./ProfileEditor";
+import { BotMemberEditor } from "./BotMemberEditor";
 import { peopleInput } from "./peopleInput";
-import { AvatarEditor, AvatarOptions } from "./AvatarEditor";
+import { AvatarEditor, IdentityFields } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, channelPath, errorText, pendingWrites, request, type Write } from "../../api/client";
 import type { AgentProfile, Member, MemberInput, ProviderStatus } from "../../api/types";
 import { statusTone } from "../../ui/format";
 import "./people.css";
-
-function MemberIdentity({ member, template, avatar, onChange, busy, invalid }: {
-  member?: Member; template?: AgentProfile; avatar?: Appearance; onChange: (value?: Appearance) => void; busy: boolean;
-  invalid: boolean;
-}) {
-  const [open, setOpen] = useState(false);
-  const [initial] = useState(() => member ? readAvatarDraft(member.id) : defaultAppearance(template?.id ?? "bot"));
-  const trigger = useRef<HTMLButtonElement>(null);
-  const description = useId();
-  const draft = avatar ?? initial;
-  const { shape, tint } = resolveAppearance(draft);
-  const automatic = !member && !avatar;
-  const label = tint.name + shape.name;
-
-  function collapse() {
-    setOpen(false);
-    trigger.current?.focus();
-  }
-
-  return <div className="bot-identity" onKeyDown={event => {
-    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    event.preventDefault();
-    event.stopPropagation();
-    collapse();
-  }}>
-    <button type="button" className="bot-avatar" ref={trigger} disabled={busy} aria-expanded={open}
-      aria-label="选择头像" data-tip="换头像" aria-describedby={description} onClick={() => setOpen(!open)}>
-      <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
-      <Icon name="edit" size={12} />
-    </button>
-    <div className="bot-name">
-      <label className="ws-field"><span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
-        <input name="name" aria-label="名称" aria-required="true" readOnly={busy} defaultValue={member?.name ?? template?.name}
-          aria-invalid={invalid || undefined} aria-describedby={invalid ? description + "-name" : undefined} />
-        {invalid && <span id={description + "-name"} className="people-error" role="alert">请输入成员名称。</span>}
-      </label>
-      <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
-        label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + "头像仅存此浏览器"}</small>
-    </div>
-    {open && <div className="avatar-editor">
-      <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
-      <div className="button-row">
-        <button type="button" disabled={busy} onClick={() => onChange(member ? defaultAppearance(member.id) : undefined)}>恢复默认头像</button>
-        <button type="button" disabled={busy} className="button-secondary" onClick={collapse}>收起头像选项</button>
-      </div>
-    </div>}
-  </div>;
-}
 
 function MemberSkills({ skills }: { skills?: string[] }) {
   const [open, setOpen] = useState(!!skills?.length);
@@ -95,11 +48,23 @@ function matchesMember(value: unknown, path: string, input: MemberInput, editing
 type Editor = Member | "create" | "browse";
 type TemplateCatalog = { loading: boolean; error?: string; retry: () => void };
 
-export function MemberEditor({ initial, path, profiles, providers, catalog, onClose, onMutation }: {
-  initial: Editor; path: string; profiles: AgentProfile[]; providers: ProviderStatus[];
+type EditorProps = {
+  path: string; profiles: AgentProfile[]; providers: ProviderStatus[];
   catalog?: TemplateCatalog;
   onClose: () => void; onMutation: () => void;
+};
+
+export function MemberEditor({ initial, members = [], botRevision = 0, ...props }: EditorProps & {
+  initial: Editor | "bots"; members?: Member[]; botRevision?: number;
 }) {
+  if (initial === "bots" || typeof initial !== "string" && initial.bot_id) {
+    return <BotMemberEditor {...props} member={initial === "bots" ? undefined : initial}
+      members={members} revision={botRevision} />;
+  }
+  return <MemberForm {...props} initial={initial} />;
+}
+
+function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMutation }: EditorProps & { initial: Editor }) {
   const [editor, setEditor] = useState<Editor | "avatar-error">(initial);
   const [avatar, setAvatar] = useState<Appearance>();
   const modal = useRef<HTMLDialogElement>(null);
@@ -300,7 +265,9 @@ export function MemberEditor({ initial, path, profiles, providers, catalog, onCl
           <button type="button" className="button-link" onClick={catalog.retry}>重新读取模板</button>
         </div> : <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
       <fieldset disabled={busy || !!pending || leaving} aria-label="成员资料">
-        <MemberIdentity member={editing} template={selected} avatar={avatar} onChange={setAvatar} busy={busy} invalid={invalid.name} />
+        <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
+          automatic={!editing && !avatar} onChange={setAvatar} busy={busy} invalid={invalid.name}
+          onReset={() => setAvatar(editing ? defaultAppearance(editing.id) : undefined)} />
         <label className="ws-field"><span>角色<span className="muted">（选填）</span></span>
           <textarea name="role" aria-label="角色" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} />
         </label>
@@ -344,15 +311,16 @@ function RosterText({ text, name }: { text: string; name?: boolean }) {
     }}>{text}</span>;
 }
 
-export function Members({ actions: actionHost, path, channelName, members, profiles, providers, catalog, error, loading, onRetry, onMention, onMutation }: {
+export function Members({ actions: actionHost, path, channelName, members, profiles, providers, catalog, botRevision, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
+  botRevision?: number;
   catalog?: TemplateCatalog;
   channelName?: string;
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
   actions?: HTMLElement | null;
 }) {
-  const [editor, setEditor] = useState<Editor | null>(null);
+  const [editor, setEditor] = useState<Editor | "bots" | null>(null);
   const [adding, setAdding] = useState<HTMLButtonElement>();
   const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
   const target = members.find(item => item.id === menu?.id && item.status === "active");
@@ -364,7 +332,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   const formerHeading = useRef<HTMLHeadingElement>(null);
   const [headingVisible, setHeadingVisible] = useState(false);
   const removing = useRef(false);
-  function open(value: Editor | null) {
+  function open(value: typeof editor) {
     setFailure("");
     setAction(undefined);
     setEditor(value);
@@ -454,6 +422,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     {anchor && <ContextMenu anchor={adding} label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
       { id: "blank", label: "从空白开始", icon: "plus", onSelect: () => open("create") },
       { id: "templates", label: "浏览模板", icon: "profiles", onSelect: () => open("browse") },
+      { id: "bots", label: "选用已有 Bot", icon: "bots", onSelect: () => open("bots") },
     ]]} onClose={reason => {
       setAdding(undefined);
       if (reason !== "select") open(null);
@@ -466,13 +435,14 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
       <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers} catalog={catalog}
+        members={active} botRevision={botRevision}
         onMutation={onMutation} onClose={() => open(null)} />}
     {menu && target && !readOnly && !busy && !action && <ContextMenu anchor={actionTrigger.current} x={menu.x} y={menu.y}
       heading={labels.get(target.id)?.recipient} label={(target.name || "成员") + " 快捷操作"} groups={[
       target.task_id ? [] : [{ id: "mention", label: "提及", hint: "加入主聊天窗草稿", icon: "at", onSelect: () => onMention(target.id) }],
       [
         { id: "edit", label: "编辑" + (target.name || "成员"), icon: "edit", onSelect: () => open(target) },
-        { id: "avatar", label: "更换头像", icon: "profiles", hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") },
+        ...(!target.bot_id ? [{ id: "avatar", label: "更换头像", icon: "profiles" as const, hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") }] : []),
       ],
       [{ id: "leave", label: "将" + (target.name || "该成员") + "移出频道", icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
     ]} onClose={reason => {
@@ -526,7 +496,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
               setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
             }}><Icon name="more" size={16} /></button>
         </div>}
-        {action?.id === member.id && member.status === "active" && action.kind === "avatar" &&
+        {action?.id === member.id && !member.bot_id && member.status === "active" && action.kind === "avatar" &&
           <AvatarEditor id={member.id} onClose={closeAction} />}
         {action?.id === member.id && member.status === "active" && action.kind === "leave" && <div className="people-confirm" onKeyDown={event => {
           if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
@@ -547,7 +517,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     </Fragment>)}
     {empty && <div className="people-empty">
       <p>暂无频道成员</p>
-      <span>{readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始或浏览模板。"}</span>
+      <span>{readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始、浏览模板或选用已有 Bot。"}</span>
     </div>}
   </div>;
 }
@@ -646,7 +616,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       <button type="button" className="button-link" disabled={updating || busy}
         onClick={onMutation}>{updating ? "正在读取…" : "重新读取模板"}</button>
     </div>}
-    {editor && <TemplateEditor profile={editing} providers={providers}
+    {editor && <ProfileEditor kind="template" record={editing} providers={providers}
       close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
     {!editor && shown && shown.length > 0 && <div className="profile-list">
       <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>

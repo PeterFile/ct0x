@@ -100,6 +100,7 @@ const icons = {
   reconcile: ArrowLeftRight,
   providers: Server,
   accounts: Users,
+  bots: Brain,
   profiles: Contact,
   copy: Copy,
   cpu: Cpu,

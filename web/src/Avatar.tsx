@@ -1,13 +1,13 @@
 import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
-import { avatarKey, readAppearance, type Appearance } from "./portraits/appearance";
+import { avatarKey, readAppearance, resolveAppearance, storedAppearance, type Appearance } from "./portraits/appearance";
 import type { Member } from "./api/types";
 import { Icon } from "./Icon";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
 
 export { Portrait, type AvatarMood };
-export { defaultAppearance, readAppearance, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "./portraits/appearance";
+export { defaultAppearance, readAppearance, readAvatarDraft, resolveAppearance, saveAppearance, shapes, storedAppearance, tints, type Appearance } from "./portraits/appearance";
 
 type Identity = Appearance & { suffix?: string; identifier?: string };
 const Identities = createContext<ReadonlyMap<string, Identity>>(new Map());
@@ -28,8 +28,11 @@ export function MemberIdentities({ members, children }: { members: Member[]; chi
   }, []);
   const identities = useMemo(() => {
     const assigned = new Map<string, Identity>();
-    for (const [id, { suffix, identifier }] of memberLabels(members)) {
-      assigned.set(id, { ...readAppearance(id), suffix, identifier });
+    const labels = memberLabels(members);
+    for (const { id, bot_id, avatar } of members) {
+      const { suffix, identifier } = labels.get(id)!;
+      const appearance = bot_id ? resolveAppearance(storedAppearance(bot_id, avatar)) : readAppearance(id);
+      assigned.set(id, { ...appearance, suffix, identifier });
     }
     return assigned;
   }, [members, revision]);
