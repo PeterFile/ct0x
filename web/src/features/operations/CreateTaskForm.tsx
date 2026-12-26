@@ -111,7 +111,8 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
         <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-        <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
+        <small>{draft.repository_ids?.length ? "选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。" :
+          "独立工作树用于分开编辑。文件和命令权限由 CLI 管理。"}</small>
         <PeoplePicker people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
           options={missing ? [[assignee!, unavailable], ...members] : members}
           onChange={id => change({ assignee_member_id: id })} />

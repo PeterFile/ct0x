@@ -55,8 +55,9 @@ export function TaskRepositoryField({ choices, disabled, onChange }: {
               <input type="checkbox" checked={index >= 0} aria-label={repo.name} aria-description={repo.root_path}
                 disabled={index < 0 && (loading || !!error)}
                 onChange={() => index >= 0 ? remove(repo.id) : onChange([...selected, repo.id])} />
-              <span>{repo.name}{repo.primary && <small> · 主仓库</small>}<code>{repo.root_path}</code></span>
+              <span>{repo.name}{repo.primary && <small> · 主仓库</small>}</span>
               {index >= 0 && <small>{index === 0 ? "起始目录" : "第 " + (index + 1) + " 项"}</small>}
+              <code>{repo.root_path}</code>
             </label>;
           })}
         </div>

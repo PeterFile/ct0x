@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { ApiError, pendingWrites, subscribeJournal } from "../../api/client";
 import { useCatalog } from "../../api/queries";
-import type { Attempt, Task } from "../../api/types";
+import type { Attempt, RepositoryWorktree, Task, WorktreeDiscardInput } from "../../api/types";
+import { releasedWorktree, validTreeList, worktreeOwner } from "../../api/worktrees";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -24,8 +25,30 @@ type Props = {
   onClose: () => void;
 };
 
-function attemptPath(attempt: Attempt) {
-  return projectPath(attempt) + "/attempts/" + id(attempt.id);
+type Entry = { attempt: Attempt; round: number; tree: RepositoryWorktree };
+
+function taskTrees(task: Task, attempts: Attempt[]) {
+  const rows: Entry[] = [];
+  const repositories = new Map<string, string>();
+  const selected = task.repository_ids ?? [];
+  for (const [index, attempt] of attempts.entries()) {
+    if (!attempt.id || attempt.project_id !== task.project_id || attempt.channel_id !== task.channel_id ||
+        attempt.task_id !== task.id || !validTreeList(attempt)) return;
+    const round = attempts.length - index;
+    const trees = attempt.repository_worktrees ?? [];
+    if (trees.some((tree, i) => tree.repository_id !== selected[i])) return;
+    if (!selected.length && attempt.worktree) {
+      rows.push({ attempt, round, tree: { id: attempt.id, repository_id: "", name: "", worktree: attempt.worktree } });
+    } else {
+      for (const [i, repository_id] of selected.entries()) {
+        const tree = trees[i] ?? { id: "", repository_id, name: repository_id, worktree: null };
+        if (tree.id && repositories.has(tree.id)) return;
+        if (tree.id) repositories.set(tree.id, tree.repository_id);
+        rows.push({ attempt, round, tree });
+      }
+    }
+  }
+  return { rows, repositories };
 }
 
 export default function TaskWorktrees({ task, path, context, write, refreshing, trigger, onClose }: Props) {
@@ -35,13 +58,9 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
   const revision = context.revision + retry;
   const attempts = useCatalog<Attempt>(path + "/attempts", revision, context.request);
   const loading = attempts.revision !== revision;
-  const mismatch = attempts.data?.some(attempt => !attempt.id || attempt.project_id !== task.project_id ||
-    attempt.channel_id !== task.channel_id || attempt.task_id !== task.id);
-  const error = mismatch ? "执行记录与当前任务不符。" : attempts.error;
-  const trees = mismatch ? undefined : attempts.data?.flatMap((attempt, index, all) =>
-    attempt.worktree ? [{ attempt, round: all.length - index }] : []);
+  const trees = attempts.data && taskTrees(task, attempts.data);
+  const error = attempts.data && !trees ? "执行记录与当前任务不符。" : attempts.error;
   const stale = loading || refreshing || !!error;
-  const here = write.path && trees?.some(({ attempt }) => write.path?.startsWith(attemptPath(attempt) + "/"));
 
   return createPortal(<dialog ref={dialog} className="ui-dialog task-worktrees" aria-label="任务工作树"
     onCancel={event => { event.preventDefault(); if (!write.busy) onClose(); }}
@@ -54,12 +73,11 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
       </button>
     </header>
     <div className="ui-dialog-body">
-      {here && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
       {loading && trees && <p role="status">正在刷新工作树…</p>}
-      <Data data={trees} error={error} loading={loading} label="工作树" retry={() => refresh(n => n + 1)}
+      <Data data={trees?.rows} error={error} loading={loading} label="工作树" retry={() => refresh(n => n + 1)}
         empty="本任务暂无工作树。">
-        {trees?.map(({ attempt, round }) => <WorktreeRow key={attempt.id} attempt={attempt} round={round} task={task} context={context}
-          write={write} stale={stale} />)}
+        {trees?.rows.map(entry => <WorktreeRow key={JSON.stringify([entry.attempt.id, entry.tree.repository_id, entry.tree.id])}
+          {...entry} repositories={trees.repositories} task={task} context={context} write={write} stale={stale} />)}
       </Data>
     </div>
   </dialog>, document.body);
@@ -67,11 +85,11 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
 
 type Action = { kind: "review" | "discard" | "publication"; trigger: HTMLButtonElement } | { kind: "release"; revision: number; updated: string };
 
-function WorktreeRow({ attempt, round, task, context, write, stale }: {
-  attempt: Attempt; round: number; task: Task; context: PanelContext; write: Write; stale: boolean;
+function WorktreeRow({ attempt, tree, round, repositories, task, context, write, stale }: Entry & {
+  repositories: ReadonlyMap<string, string>; task: Task; context: PanelContext; write: Write; stale: boolean;
 }) {
   const taskTitle = task.title;
-  const endpoint = attemptPath(attempt);
+  const endpoint = projectPath(attempt) + "/attempts/" + id(tree.id);
   const publication = endpoint + "/worktree/publication";
   const release = endpoint + "/release-worktree";
   const discard = endpoint + "/worktree/discard";
@@ -79,35 +97,47 @@ function WorktreeRow({ attempt, round, task, context, write, stale }: {
     item.method === "POST" && item.path.startsWith(endpoint + "/"))?.path);
   const [action, setAction] = useState<Action>();
   const [released, setReleased] = useState(false);
-  const active = !released && attempt.worktree?.state === "active";
+  const active = !released && tree.worktree?.state === "active";
   const running = !["succeeded", "failed", "not_started", "aborted", "truncated", "failed_reconciled", "aborted_after_crash"].includes(attempt.state);
   const member = context.members.find(member => member.id === attempt.actor_id);
   const updated = formatDateTime(attempt.updated_at);
-  const title = `第 ${round} 轮` + (member ? " · " + member.name : "");
+  const title = [`第 ${round} 轮`, tree.name, member?.name].filter(Boolean).join(" · ");
+  const byline = [`第 ${round} 轮`, member?.name].filter(Boolean).join(" · ");
   const blocked = context.readOnly || stale || running || !active;
   const confirming = action?.kind === "release" && action.revision === context.revision && action.updated === attempt.updated_at;
   const close = () => setAction(undefined);
 
-  async function confirmRelease() {
-    if (!confirming || blocked || write.busy || pending) return;
-    const result = await write.send<Attempt>(release, "POST", null, receipt => {
-      if (receipt?.id !== attempt.id || receipt.project_id !== attempt.project_id || receipt.channel_id !== attempt.channel_id ||
-        receipt.task_id !== attempt.task_id || receipt.worktree?.state !== "released") {
-        throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
-      }
-      return `“${taskTitle}” · ${title}，工作树已释放。`;
-    });
+  async function removeTree(body: WorktreeDiscardInput | null, onError?: (error: unknown) => void) {
+    if (blocked || write.busy || (body ? action?.kind !== "discard" || pending && pending !== discard : !confirming || pending)) return;
+    const owner = tree.repository_id ? worktreeOwner(attempt, tree) : undefined;
+    const result = await write.send<Attempt>(body ? discard : release, "POST", body, {
+      target: taskTitle + " · " + title, action: body ? "丢弃工作树" : "安全释放工作树", worktreeOwner: owner,
+      receipt: receipt => {
+        if (!releasedWorktree(receipt, tree.id, owner ?? attempt)) {
+          throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
+        }
+        return body ? "更新于 " + updated + "，本轮工作树已丢弃。" : "工作树已释放。";
+      },
+    }, onError);
     if (result) setReleased(true);
-    close();
+    if (result || !body) close();
   }
 
+  if (!tree.worktree) return <article aria-label={title}>
+    <div className="task-worktree-heading"><strong>{tree.name} · 尚未创建</strong><span>{runStates[attempt.state]}</span></div>
+    <p>{byline}</p>
+  </article>;
   return <article aria-label={title + " · 执行 " + attempt.id}>
     <div className="task-worktree-heading">
-      <strong>工作树 · {active ? running ? "使用中" : "已保留" : "已释放"}</strong>
+      <strong>{tree.name || "工作树"} · {active ? running ? "使用中" : "已保留" : "已释放"}</strong>
       <span>{runStates[attempt.state]} · 任务版本 {attempt.task_revision}</span>
     </div>
-    <p>{title} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
-    <details><summary>执行标识</summary><code>{attempt.id}</code></details>
+    <p>{byline} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
+    <details><summary>执行标识</summary>
+      <div>执行 <code>{attempt.id}</code></div>
+      {tree.repository_id && <><div>仓库 <code>{tree.repository_id}</code></div><div>工作树 <code>{tree.id}</code></div></>}
+    </details>
+    {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && <button type="button" className="button-secondary" disabled={write.busy || stale}
         onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</button>}
@@ -124,12 +154,13 @@ function WorktreeRow({ attempt, round, task, context, write, stale }: {
       <p>检查通过后移除本轮工作树。若存在尚未合回的改动，将保留工作树。</p>
       <div className="button-row">
         <button type="button" disabled={write.busy} onClick={close}>取消</button>
-        <button type="button" className="primary" disabled={write.busy || !!pending} onClick={confirmRelease}>确认安全释放</button>
+        <button type="button" className="primary" disabled={write.busy || !!pending} onClick={() => void removeTree(null)}>确认安全释放</button>
       </div>
     </>}
     {pending && !write.busy && <p role="status">{pending === publication ? "发布结果待核对，请打开「GitHub 发布」。" :
       "本轮有写入尚未确认，请到「写入待确认」核对原请求。"}</p>}
-    {action?.kind === "publication" && <WorktreePublicationDialog key={publication} endpoint={publication} treeID={attempt.id}
+    {action?.kind === "publication" && <WorktreePublicationDialog key={publication} endpoint={publication} treeID={tree.id}
+      repositories={repositories}
       attempt={attempt} task={task} identifier={title} context={context} write={write} stale={stale} pending={pending}
       trigger={action.trigger} onClose={close} />}
     {active && action?.kind === "review" && <WorktreeReviewDialog endpoint={endpoint} taskTitle={taskTitle}
@@ -137,6 +168,6 @@ function WorktreeRow({ attempt, round, task, context, write, stale }: {
       write={write} trigger={action.trigger} onClose={close} />}
     {active && action?.kind === "discard" && <WorktreeDiscardDialog endpoint={discard} attempt={attempt} taskTitle={taskTitle} identifier={title}
       context={{ ...context, readOnly: blocked || (!!pending && pending !== discard) }} write={write} trigger={action.trigger}
-      onClose={close} onReleased={() => setReleased(true)} />}
+      onClose={close} onDiscard={removeTree} />}
   </article>;
 }

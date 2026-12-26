@@ -2,6 +2,7 @@ import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
 import { confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
+import { releasedWorktree, type WorktreeOwner } from "./worktrees";
 import type {
   AgentProfile, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
@@ -19,12 +20,14 @@ export type RequestOptions = {
   skillCommit?: string;
   experienceChannel?: string;
   worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -245,15 +248,15 @@ function checkAttemptReceipt(write: Write, result: unknown) {
     }
     return;
   }
-  const action = write.path.match(/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/(worktree\/discard|release-worktree|cancel)$/)?.[1];
-  if (!action) return;
-  const matches = !!attempt?.id && !!attempt.project_id &&
-    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/" + action === write.path;
+  const match = write.path.match(/^(\/api\/v1\/projects\/[^/]+)\/attempts\/([^/]+)\/(worktree\/discard|release-worktree|cancel)$/);
+  if (!match) return;
+  const [, project, tree, action] = match;
+  const matches = !!attempt?.id && !!attempt.project_id && projectPath(attempt.project_id) === project;
   if (action === "cancel") {
-    if (!matches || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
+    if (!matches || encodeURIComponent(attempt.id) !== tree || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
       throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「写入待确认」核对原请求。" });
     }
-  } else if (!matches || attempt.worktree?.state !== "released") {
+  } else if (!matches || !releasedWorktree(attempt, decodeURIComponent(tree), write.worktreeOwner)) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
   }
 }
@@ -539,11 +542,13 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
+      previous.worktreeOwner && options.worktreeOwner && JSON.stringify(previous.worktreeOwner) !== JSON.stringify(options.worktreeOwner) ||
       previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
   const direct = path.startsWith(directChatsPath);
   if (direct && !validDirectWrite(write)) throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;

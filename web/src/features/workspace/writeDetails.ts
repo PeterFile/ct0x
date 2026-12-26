@@ -66,6 +66,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const memberName = (id: string) => context.members?.find(item =>
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
+  const tree = attempt && ["worktree", "apply-worktree", "release-worktree"].includes(segments[4]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
     direct && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : segments[1] ? "私聊 " + segments[1] : "Bot " + field("bot_id")),
@@ -76,7 +77,8 @@ export function writeDetails(write: Write, context: JournalContext) {
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
-    task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
+    task?.title || (taskId && `子区 ${taskId}`), attempt && (tree ? "工作树 " : "执行 ") + attempt,
+    write.worktreeOwner?.repository_id && "仓库 " + write.worktreeOwner.repository_id,
     session && `会话 ${session}`,
   ].filter(Boolean).join(" ") || (["skills", "skill-imports", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));

@@ -225,6 +225,8 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   fireEvent.click(await screen.findByText("工作仓库"));
   fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "接口仓" }));
+  expect(screen.getByText(/需要支持系统沙箱的执行器/)).toBeVisible();
+  expect(screen.queryByText(/文件和命令权限由 CLI 管理/)).toBeNull();
   change("任务类型", "coding");
   fireEvent.click(screen.getByText("前置任务"));
   fireEvent.click(await screen.findByRole("checkbox", { name: "核对旧版订单样本" }));
@@ -270,6 +272,23 @@ it("仓库读取失败或被同名仓替换时保留原选择，只有主动移�
   click("创建并开始");
   await screen.findByText("子区已创建 " + goal);
   expect(fixture.writes[0].body).not.toHaveProperty("repository_ids");
+});
+
+it.each([{ node_id: "remote" }, { project_id: "other" }])("不沿用其他节点或项目返回的同标识仓库 %j", async other => {
+  const fixture = await start();
+  fireEvent.click(await screen.findByText("工作仓库"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
+  click("频道管理");
+  fixture.repositories = [repositories[0], { ...repositories[1], ...other, root_path: "/other" }];
+  click("任务");
+  await screen.findByText(/仓库列表与当前项目或节点不符/);
+  expect(submit()).toBeDisabled();
+  expect(screen.queryByText("/other")).toBeNull();
+  fixture.repositories = repositories;
+  click("重新读取仓库");
+  expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
+  expect(submit()).toBeEnabled();
+  expect(fixture.writes).toHaveLength(0);
 });
 
 it("恢复可选项时无需选择上游任务", async () => {

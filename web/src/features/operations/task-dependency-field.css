@@ -44,10 +44,15 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.task-repository-field .dependency-options label.ops-check { row-gap: 0; }
 .task-repository-field code {
   display: block;
+  grid-column: 2 / -1;
+  padding: 0;
+  border: 0;
+  background: none;
   font: var(--text-meta)/1.4 var(--font-mono);
-  color: var(--color-muted);
+  color: var(--color-secondary);
 }
 .task-repository-field [role=alert] {
   display: flex;

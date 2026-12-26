@@ -14,6 +14,7 @@ import { useRead, type PanelContext, type Write } from "./shared";
 import "./worktree-publication.css";
 
 type Props = {
+  repositories: ReadonlyMap<string, string>;
   endpoint: string; treeID: string; attempt: Attempt; task: Task; identifier: string; context: PanelContext;
   write: Write; stale: boolean; pending?: string; trigger: HTMLButtonElement; onClose: () => void;
 };
@@ -61,7 +62,7 @@ function PublicationDetails({ value: p, action }: { value: Publication; action?:
   </dl>;
 }
 
-export default function WorktreePublicationDialog({ endpoint, treeID, attempt, task, identifier, context, write, stale, pending, trigger, onClose }: Props) {
+export default function WorktreePublicationDialog({ endpoint, treeID, repositories, attempt, task, identifier, context, write, stale, pending, trigger, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -70,7 +71,8 @@ export default function WorktreePublicationDialog({ endpoint, treeID, attempt, t
   const [submitted, setSubmitted] = useState<PublicationAction>();
   useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
   const read = useRead<Publication>(context, endpoint, "retain");
-  const snapshot = validPublication(read.data, attempt) && (read.data.attempt_id !== treeID || read.data.task_revision === attempt.task_revision)
+  const snapshot = validPublication(read.data, attempt) && (read.data.attempt_id === treeID ? read.data.task_revision === attempt.task_revision :
+    repositories.get(read.data.attempt_id) === repositories.get(treeID))
     ? read.data : undefined;
   const readError = read.error || (!read.loading && !snapshot ? "发布记录与当前任务不符，请重新读取。" : undefined);
   const current = task.status === "completed" && task.completed_attempt_id === attempt.id &&

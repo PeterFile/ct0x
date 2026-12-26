@@ -4,6 +4,7 @@ import type { Decision, Message, RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { Chat } from "../chat/Chat";
 import { ChangeSummary } from "./ChangeSummary";
+import { ChatChanges } from "./ChatChanges";
 import { sameChange } from "./ChangeVisibility";
 
 stubDialogMethods();
@@ -122,6 +123,38 @@ it("区分本轮差异和续办工作树的合入去向，待核对时不报成�
   expect(dialog).toHaveTextContent("续办时可能已修改或删除本轮内容");
   expect(dialog).toHaveTextContent("续办尝试continued");
   expect(dialog).toHaveTextContent("执行尝试attempt");
+});
+
+it("两仓同名文件按仓名和记录键打开，基线、合入和释放状态跟随当前文件", async () => {
+  const file = { ...run.files[0], path: "shared.txt", attribution: "isolated" as const };
+  const pair: RunChanges = { ...run, attribution: "isolated", application: undefined, branch: undefined, files: [
+    { ...file, tree_id: "attempt", repository_id: "a", repository_name: "接口仓", key: "first", base_commit: "api-base",
+      worktree_state: "active", continuation: { attempt_id: "later", application: "confirmed", branch: "api-next" } },
+    { ...file, tree_id: "web-tree", repository_id: "b", repository_name: "网页仓", key: "second", base_commit: "web-base",
+      worktree_state: "released", application: "applied", branch: "web-main" },
+  ] };
+  const fetcher = vi.fn(async (url: string) => Response.json({ patch: url.endsWith("key=first") ? "接口差异" : "网页差异", partial: true }));
+  vi.stubGlobal("fetch", fetcher);
+  const current = vi.fn();
+  render(<ChatChanges run={pair} onSelectFile={current} />);
+  fireEvent.click(screen.getByRole("button", { name: /变更文件/ }));
+  expect(screen.getByRole("button", { name: /接口仓.*shared.txt/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /网页仓.*shared.txt/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
+  expect(current).not.toHaveBeenCalled();
+  await dialog.findByText("网页差异");
+  expect(fetcher.mock.calls[0][0]).toBe("/api/v1/projects/a/changes/turn/file?key=second");
+  expect(dialog.getByRole("heading", { name: /网页仓.*shared.txt/ })).toBeVisible();
+  expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent(/工作树已合入 web-main.*已释放/);
+  fireEvent.click(dialog.getByText("查看来源标识"));
+  expect(dialog.getByText("web-base")).toBeVisible();
+  expect(dialog.getByText("web-tree")).toBeVisible();
+  fireEvent.click(dialog.getByRole("button", { name: /接口仓.*shared.txt/ }));
+  await dialog.findByText("接口差异");
+  expect(fetcher.mock.calls[1][0]).toBe("/api/v1/projects/a/changes/turn/file?key=first");
+  expect(dialog.getByText("api-base")).toBeVisible();
+  expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent(/续办工作树合入待核对.*api-next/);
+  expect(dialog.getByRole("region", { name: "文件差异" })).not.toHaveTextContent(/已合入|已释放/);
 });
 
 it("保留已知增删和真实零行，区分行数未知、补丁截断、冲突副本与二进制", () => {
