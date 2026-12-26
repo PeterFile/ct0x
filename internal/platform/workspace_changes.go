@@ -110,7 +110,7 @@ func (s *Service) startLiveWorkspaceChanges(ctx context.Context, job run, _ prep
 			before = job.projectBefore
 		} else {
 			inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
-			if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) == nil &&
+			if s.validateProjectInventory(job.project, inventory) == nil &&
 				(managed || !containsPath(s.cfg.DataDir, root.LocalPath) && !containsPath(root.LocalPath, s.cfg.DataDir)) {
 				var err error
 				before, err = workspacefs.ObserveProject(sampleCtx, inventory)

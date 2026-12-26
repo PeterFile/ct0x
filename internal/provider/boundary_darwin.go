@@ -40,6 +40,8 @@ func darwinUserReadTrees() []string {
 		"Library/Caches/ms-playwright",
 		"Library/Fonts",
 		"Library/Preferences",
+		"Library/Application Support/Google/Chrome/Crashpad",
+		"Library/Application Support/Chromium/Crashpad",
 	}
 	var out []string
 	for _, rel := range relatives {
@@ -175,10 +177,15 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 
 	roDirs, roFiles := splitExistingFilesAndDirs(spec.readOnlyRoots)
 
-	var finalDenyWriteDirs, finalDenyWriteFiles []string
-	protDirs, protFiles := splitExistingFilesAndDirs(spec.protectedHomes)
-	finalDenyWriteDirs = append(finalDenyWriteDirs, protDirs...)
-	finalDenyWriteFiles = append(finalDenyWriteFiles, protFiles...)
+	var dataParents, finalDenyWriteDirs []string
+	protDirs, finalDenyWriteFiles := splitExistingFilesAndDirs(spec.protectedHomes)
+	for _, protected := range protDirs {
+		if spec.protectsDataParent(protected) {
+			dataParents = append(dataParents, protected)
+		} else {
+			finalDenyWriteDirs = append(finalDenyWriteDirs, protected)
+		}
+	}
 	for _, ro := range roDirs {
 		if !boundaryContainsAny(ro, postDataWriteTrees) && !boundaryContainsAny(ro, preDataWriteTrees) {
 			finalDenyWriteDirs = append(finalDenyWriteDirs, ro)
@@ -242,6 +249,16 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 	if len(postDataWriteTrees) > 0 {
 		darwinFileRule(&b, "allow", "file-read*", "subpath", postDataWriteTrees)
 		darwinFileRule(&b, "allow", "file-write*", "subpath", postDataWriteTrees)
+	}
+	if len(dataParents) > 0 {
+		darwinFileRule(&b, "deny", "file-write*", "subpath", dataParents)
+		var grants []string
+		for _, path := range postDataWriteTrees {
+			if spec.grantedInsideData(path) {
+				grants = append(grants, path)
+			}
+		}
+		darwinFileRule(&b, "allow", "file-write*", "subpath", grants)
 	}
 	if len(finalDenyWriteDirs) > 0 {
 		darwinFileRule(&b, "deny", "file-write*", "subpath", finalDenyWriteDirs)

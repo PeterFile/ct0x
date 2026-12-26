@@ -177,6 +177,22 @@ func normalizeBoundary(cmd *exec.Cmd, boundary *domain.RunBoundary, launch bound
 	}
 }
 
+func (s normalizedBoundary) protectsDataParent(path string) bool {
+	return path != s.dataDir && boundaryPathContains(path, s.dataDir)
+}
+
+func (s normalizedBoundary) grantedInsideData(path string) bool {
+	if path == s.dataDir || !boundaryPathContains(s.dataDir, path) {
+		return false
+	}
+	for _, protected := range s.protectedHomes {
+		if boundaryPathContains(protected, path) && !s.protectsDataParent(protected) {
+			return false
+		}
+	}
+	return true
+}
+
 func (s normalizedBoundary) projectInsideData() bool {
 	return s.dataDir != "" && s.projectWorkDir != "" && boundaryPathContains(s.dataDir, s.projectWorkDir)
 }

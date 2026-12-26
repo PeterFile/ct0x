@@ -366,6 +366,10 @@ func Build(in Input) ([]byte, error) {
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && p.WorkspaceDir != "" {
+		p.WorkspaceDir = ""
+		minimal, err = json.Marshal(p)
+	}
 	if len(minimal) > in.MaxBytes && p.Collaboration != nil {
 		p.Collaboration = nil
 		minimal, err = json.Marshal(p)

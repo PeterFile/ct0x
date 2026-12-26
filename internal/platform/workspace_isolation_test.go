@@ -210,3 +210,47 @@ func TestManagedWorkspaceRejectsHostAliasesAndParentGit(t *testing.T) {
 		t.Error("managed workspace listed host files as project references")
 	}
 }
+
+func TestManagedConfigWorkspaceRecordsFileChanges(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	f := newFixture(t)
+	cfg := f.serviceConfig
+	cfg.DataDir = filepath.Join(home, ".config", "agent-workspace")
+	f.s, err = platform.New(cfg, f.db, f.executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.s.Close()
+	member := f.member(t, "开发", domain.Permanent)
+	f.p.run = func(_ context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "private-project"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		if err := os.WriteFile(filepath.Join(req.CWD, "game.html"), []byte("game"), 0600); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		done := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Text: "完成", AcceptedAt: &at, FinishedAt: &done, NativeSessionID: "private-project", Process: process}, nil
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "请实现游戏", RecipientMemberIDs: []domain.ID{member.ID}}, key("managed-changes"))
+	req := nextRun(t, f.p)
+	if req.CWD != filepath.Join(cfg.DataDir, "projects", string(f.scope.ProjectID), "work") {
+		t.Fatalf("unexpected managed workspace %q", req.CWD)
+	}
+	var changes domain.WorkspaceChanges
+	waitFor(t, func() bool {
+		changes, err = f.s.WorkspaceChanges(f.ctx, f.scope.ProjectID)
+		return err == nil && changes.TurnID != "" && !changes.Live
+	})
+	if len(changes.Files) != 1 || changes.Files[0].Path != "game.html" {
+		t.Fatalf("managed workspace changes missing: %+v", changes)
+	}
+}

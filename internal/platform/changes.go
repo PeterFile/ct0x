@@ -130,7 +130,7 @@ func (s *Service) observeManagedProject(ctx context.Context, job *run, cwd strin
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "托管项目目录的物理位置已变化"}
 	}
 	inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
-	if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) != nil {
+	if s.validateProjectInventory(job.project, inventory) != nil {
 		return nil
 	}
 	job.projectBefore, err = workspacefs.ObserveProject(ctx, inventory)

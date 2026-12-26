@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -170,17 +171,19 @@ func snapshotProfile(source, dir, settings string, names ...string) error {
 }
 
 func isConflictingPiOrchestrationName(name string) bool {
-	lower := strings.ToLower(strings.TrimSpace(name))
-	if lower == "" {
-		return false
+	base := strings.ToLower(filepath.Base(strings.TrimSpace(name)))
+	switch ext := filepath.Ext(base); ext {
+	case ".ts", ".js", ".mjs", ".cjs":
+		base = strings.TrimSuffix(base, ext)
 	}
-	for _, token := range []string{"pi-subagents", "pi-intercom", "intercom", "subagent", "contact_supervisor"} {
-		if strings.Contains(lower, token) {
-			return true
-		}
+	switch base {
+	case "pi-subagents", "pi-intercom", "intercom", "subagent", "contact_supervisor":
+		return true
 	}
 	return false
 }
+
+var piOrchestrationRegistration = regexp.MustCompile(`(?i)\bregisterTool\s*\(\s*\{[^{};]{0,512}\b["']?name["']?\s*:\s*["'](?:intercom|subagent|contact_supervisor)["']`)
 
 func piFileDeclaresConflictingOrchestration(path string) bool {
 	f, err := os.Open(path)
@@ -189,23 +192,35 @@ func piFileDeclaresConflictingOrchestration(path string) bool {
 	}
 	defer f.Close()
 	raw, err := io.ReadAll(io.LimitReader(f, 256<<10))
-	if err != nil || len(raw) == 0 {
-		return false
-	}
-	lower := strings.ToLower(string(raw))
-	for _, token := range []string{"pi-subagents", "pi-intercom", "contact_supervisor", "intercom"} {
-		if strings.Contains(lower, token) {
-			return true
-		}
-	}
-	return false
+	return err == nil && piOrchestrationRegistration.Match(raw)
 }
 
 func isConflictingPiPackageDir(pkgName, pkgDir string) bool {
 	if isConflictingPiOrchestrationName(pkgName) {
 		return true
 	}
-	return piFileDeclaresConflictingOrchestration(filepath.Join(pkgDir, "package.json"))
+	raw, ok := readSmallRegularFile(filepath.Join(pkgDir, "package.json"), 256<<10)
+	if !ok {
+		return false
+	}
+	var pkg struct {
+		Name string
+		Pi   struct {
+			Extensions []string
+		}
+	}
+	if json.Unmarshal(raw, &pkg) != nil {
+		return false
+	}
+	if isConflictingPiOrchestrationName(pkg.Name) {
+		return true
+	}
+	for _, entry := range pkg.Pi.Extensions {
+		if filepath.IsLocal(entry) && piFileDeclaresConflictingOrchestration(filepath.Join(pkgDir, entry)) {
+			return true
+		}
+	}
+	return false
 }
 
 func isConflictingPiExtensionEntry(name, fullPath string) bool {
@@ -273,10 +288,9 @@ func isConflictingPiSettingsSource(src, profileSource string) bool {
 	if isConflictingPiOrchestrationName(src) {
 		return true
 	}
-	if pkg := piNpmPackageName(src); pkg != "" && profileSource != "" {
-		if isConflictingPiPackageDir(pkg, filepath.Join(profileSource, "npm", "node_modules", pkg)) {
-			return true
-		}
+	if pkg := piNpmPackageName(src); pkg != "" {
+		return isConflictingPiOrchestrationName(pkg) || profileSource != "" && filepath.IsLocal(pkg) &&
+			isConflictingPiPackageDir(pkg, filepath.Join(profileSource, "npm", "node_modules", pkg))
 	}
 	trimmed := strings.TrimSpace(src)
 	if trimmed == "" || strings.Contains(trimmed, ":") {

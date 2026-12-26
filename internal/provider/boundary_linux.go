@@ -188,7 +188,7 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 
 	allWritable := append(slices.Clone(spec.projectWorkPaths), spec.writableRoots...)
 	for _, rw := range allWritable {
-		if boundaryContainedByAny(rw, spec.protectedHomes) {
+		if boundaryContainedByAny(rw, spec.protectedHomes) && !spec.grantedInsideData(rw) {
 			continue
 		}
 		if boundaryContainsAny(rw, writeForbidden) {

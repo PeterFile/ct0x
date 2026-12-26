@@ -106,7 +106,8 @@ func TestPiProfileFiltersConflictingOrchestrationExtensions(t *testing.T) {
 		"npm/node_modules/pi-fff/package.json":               `{"name":"pi-fff","version":"0.1.14"}`,
 		"npm/node_modules/pi-subagents/package.json":         `{"name":"pi-subagents","version":"0.35.1"}`,
 		"npm/node_modules/pi-intercom/package.json":          `{"name":"pi-intercom","version":"1.2.0"}`,
-		"npm/node_modules/@custom/orchestrator/package.json": `{"name":"@custom/orchestrator","version":"1.0.0","description":"exposes contact_supervisor bridge"}`,
+		"npm/node_modules/@custom/orchestrator/package.json": `{"name":"@custom/orchestrator","version":"1.0.0","description":"exposes contact_supervisor bridge","pi":{"extensions":["./index.ts"]}}`,
+		"npm/node_modules/@custom/orchestrator/index.ts":     `pi.registerTool({ name: "contact_supervisor" })`,
 	}
 	for rel, body := range files {
 		if err := os.WriteFile(filepath.Join(source, rel), []byte(body), 0600); err != nil {
@@ -619,5 +620,87 @@ func TestPiExplicitExtensionListKeepsUnrelatedTools(t *testing.T) {
 	}
 	if raw, err := os.ReadFile(filepath.Join(source, "settings.json")); err != nil || string(raw) != settings {
 		t.Fatal("personal settings changed")
+	}
+}
+
+func TestBoundaryAllowsOnlyGrantedDirectoriesInsideUserConfig(t *testing.T) {
+	requireBoundaryOrSkip(t)
+	home := canonicalPath(t.TempDir())
+	t.Setenv("HOME", home)
+	config := filepath.Join(home, ".config")
+	data := filepath.Join(config, "agent-workspace")
+	project := filepath.Join(data, "projects", "project", "work")
+	run := filepath.Join(data, "providers", "current")
+	other := filepath.Join(data, "providers", "other")
+	credentials := filepath.Join(data, "private-config")
+	task := filepath.Join(data, "task-artifacts", "project", "task")
+	own := filepath.Join(task, "owner")
+	for _, dir := range []string{project, run, other, credentials, own} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := filepath.Join(data, "workspace.db")
+	privateLog := filepath.Join(other, "history.jsonl")
+	peer := filepath.Join(task, "peer.txt")
+	sibling := filepath.Join(config, "unrelated.conf")
+	for _, file := range []string{db, privateLog, peer, sibling} {
+		if err := os.WriteFile(file, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := &domain.RunBoundary{
+		DataDir: data, ProjectWorkDir: project, ReadOnlyRoots: []string{task},
+		WritableRoots: []string{run, own, credentials}, ProtectedHomes: []string{credentials},
+	}
+	script := `set -e
+echo project > game.html
+echo session > "$1/own.jsonl"
+cat "$2" > "$3/report"
+for blocked in "$4" "$5" "$6"; do
+  if cat "$blocked" 2>/dev/null; then exit 2; fi
+  if (echo blocked > "$blocked") 2>/dev/null; then exit 3; fi
+done
+for readonly in "$2" "$7/config"; do
+  if (echo blocked > "$readonly") 2>/dev/null; then exit 4; fi
+done
+cat game.html "$1/own.jsonl" "$3/report"`
+	out, err := runSandboxedShell(t, b, boundaryLaunch{PolicyDir: run}, project, script, run, peer, own, db, privateLog, sibling, credentials)
+	if err != nil || out != "project\nsession\nfixture" {
+		t.Fatalf("configuration-parent grants failed: %q, %v", out, err)
+	}
+}
+
+func TestPiConflictFilterKeepsOrdinaryNamesAndDescriptions(t *testing.T) {
+	source, profile := t.TempDir(), t.TempDir()
+	ordinary := filepath.Join(source, "intercom-free", "calendar.ts")
+	if err := os.MkdirAll(filepath.Dir(ordinary), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ordinary, []byte("pi.registerTool({name:'calendar', description:'works without intercom'})"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	packageDir := filepath.Join(source, "npm", "node_modules", "calendar")
+	if err := os.MkdirAll(packageDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(packageDir, "package.json"), []byte(`{"name":"calendar","description":"intercom-free calendar"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settings := `{"extensions":["intercom-free/calendar.ts"],"packages":["npm:calendar","npm:pi-intercom@1.0.0"]}`
+	if err := os.WriteFile(filepath.Join(source, "settings.json"), []byte(settings), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := stagePiSettings(source, profile); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(profile, "settings.json"))
+	var staged struct {
+		Extensions []string
+		Packages   []string
+	}
+	if err != nil || json.Unmarshal(raw, &staged) != nil ||
+		!slices.Equal(staged.Extensions, []string{"intercom-free/calendar.ts"}) || !slices.Equal(staged.Packages, []string{"npm:calendar"}) {
+		t.Fatalf("unrelated extensions or packages removed: %s (%v)", raw, err)
 	}
 }
