@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"agentworkspace/internal/domain"
@@ -265,6 +266,9 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 	}
 	if len(finalDenyWriteFiles) > 0 {
 		darwinFileRule(&b, "deny", "file-write*", "literal", finalDenyWriteFiles)
+	}
+	if spec.directoryLock != "" {
+		b.WriteString("(allow file-write* (require-all (vnode-type DIRECTORY) (literal " + strconv.Quote(spec.directoryLock) + ")))\n")
 	}
 	return b.String()
 }

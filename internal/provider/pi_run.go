@@ -206,7 +206,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 			uncertain, startErr := p.startPi(ctx, run, req, account, event)
 			r.BoundaryEnforcement, r.BoundaryReason = run.boundary.Enforcement, run.boundary.Reason
 			if startErr != nil {
-				if req.WorktreeVolume != nil {
+				if req.WorktreeVolume != nil || run.boundary.gate != nil && uncertain {
 					r.Process = run.identity
 				}
 				if uncertain {
@@ -367,10 +367,10 @@ func (p *piDriver) startPi(ctx context.Context, run *piRun, req domain.RunReques
 			return forward(e)
 		}
 	}
-	w, err := startWire(ctx, cmd, bind)
+	w, err := startWorkerWire(ctx, cmd, bind, run.boundary.gate)
 	if err != nil {
 		if err == executableChanged {
-			return false, err
+			return w != nil, err
 		}
 		return w != nil, domain.Problem{Code: domain.Unavailable, Message: "无法启动提供方或确认其进程身份"}
 	}

@@ -203,6 +203,16 @@ func TestPiNativeInstalledLocalGateway(t *testing.T) {
 	}
 	req := domain.RunRequest{ProviderID: "pi", SessionID: "gateway-ordinary", Prompt: "固定请求", CWD: work}
 	run(t, req, "group/deepseek")
+	t.Run("protected-login", func(t *testing.T) {
+		bound := req
+		bound.SessionID = "gateway-bound"
+		bound.Boundary = &domain.RunBoundary{DataDir: state, ProjectWorkDir: work, ProtectedHomes: []string{home}}
+		before := requests.Load()
+		run(t, bound, "group/deepseek")
+		if requests.Load() != before+1 {
+			t.Fatal("受限登录未按原模型执行一次")
+		}
+	})
 	req.Model, req.SessionID = "group/deepseek", "gateway-bare-slash"
 	run(t, req, "group/deepseek")
 	router := NewMessageRouter(r.MachineModels())

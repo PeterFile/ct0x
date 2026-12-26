@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -20,9 +21,11 @@ import (
 const boundaryRunner = "agent-workspace-provider-boundary"
 
 type linuxBoundaryPolicy struct {
-	ReadOnly  []string `json:"ro,omitempty"`
-	ReadExec  []string `json:"rx,omitempty"`
-	ReadWrite []string `json:"rw,omitempty"`
+	GateFD     int      `json:"gate_fd,omitempty"`
+	LockParent string   `json:"lock_parent,omitempty"`
+	ReadOnly   []string `json:"ro,omitempty"`
+	ReadExec   []string `json:"rx,omitempty"`
+	ReadWrite  []string `json:"rw,omitempty"`
 }
 
 func boundaryLandlockABI() int {
@@ -47,6 +50,9 @@ func init() {
 	runtime.LockOSThread()
 	var policy linuxBoundaryPolicy
 	if json.Unmarshal([]byte(os.Args[2]), &policy) != nil || applyLinuxBoundary(policy) != nil {
+		os.Exit(125)
+	}
+	if policy.GateFD != 0 && !allowBoundaryWorker(policy.GateFD) {
 		os.Exit(125)
 	}
 	_ = syscall.Exec(os.Args[3], os.Args[3:], os.Environ())
@@ -198,6 +204,12 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		}
 	}
 
+	if spec.directoryLock != "" {
+		policy.LockParent = filepath.Dir(spec.directoryLock)
+		if boundaryContainedByAny(policy.LockParent, policy.ReadWrite) {
+			return boundaryResult{}, domain.Problem{Code: domain.Unavailable, Message: "无法保护执行凭据，登录锁与可写目录重叠"}
+		}
+	}
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		return boundaryResult{}, err
@@ -207,8 +219,30 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		origArgs = append([]string(nil), cmd.Args[1:]...)
 	}
 	cmd.Path = "/proc/self/exe"
-	cmd.Args = append([]string{"/proc/self/exe", boundaryRunner, string(encoded), spec.origPath}, origArgs...)
-	return boundaryResult{Enforcement: domain.BoundaryEnforced}, nil
+	cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	result := boundaryResult{Enforcement: domain.BoundaryEnforced}
+	if policy.LockParent != "" {
+		launcher, err := os.Executable()
+		if err != nil {
+			return boundaryResult{}, err
+		}
+		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
+			return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读登录视图"}, nil
+		}
+		view := strings.TrimSuffix(spec.directoryLock, ".lock")
+		if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
+			return boundaryResult{}, domain.Invalid
+		}
+		cmd.Path = "/usr/bin/bwrap"
+		args := []string{cmd.Path, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"}
+		for _, path := range policy.ReadWrite {
+			args = append(args, "--bind", path, path)
+		}
+		args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view, "--chdir", cmd.Dir, "--", launcher)
+		cmd.Args = append(args, cmd.Args[1:]...)
+		result.gate = boundaryWorkerGate(len(args)+1, policy)
+	}
+	return result, nil
 }
 
 func applyLinuxBoundary(policy linuxBoundaryPolicy) error {
@@ -263,6 +297,11 @@ func applyLinuxBoundary(policy linuxBoundaryPolicy) error {
 	}
 	for _, root := range policy.ReadWrite {
 		if err := addLandlockPath(ruleset, root, fsRead|fsExec|fsWrite, handledFS, true); err != nil {
+			return err
+		}
+	}
+	if policy.LockParent != "" {
+		if err := addLandlockPath(ruleset, policy.LockParent, unix.LANDLOCK_ACCESS_FS_MAKE_DIR|unix.LANDLOCK_ACCESS_FS_REMOVE_DIR, handledFS, false); err != nil {
 			return err
 		}
 	}
