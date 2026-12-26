@@ -1,0 +1,71 @@
+import { useState } from "react";
+import type { TaskGraph, TaskGraphNode } from "../../api/types";
+import { Data } from "../../ui/ReadState";
+import { useRead, type ApiRequest } from "./shared";
+import { taskStatusLabel } from "./task-status";
+import "./task-dependency-field.css";
+
+type Selection = {
+  selected: string[];
+  onChange: (ids: string[]) => void;
+  disabled?: boolean;
+};
+
+export function DependencyChoices({ nodes, selected, onChange, disabled, descendants }: Selection & {
+  nodes: TaskGraphNode[];
+  descendants?: Set<string>;
+}) {
+  const [filter, setFilter] = useState("");
+  const keyword = filter.trim().toLocaleLowerCase();
+  const matches = nodes.filter(task => task.title.toLocaleLowerCase().includes(keyword));
+  const full = selected.length >= 32;
+  const missing = selected.filter(id => !nodes.some(task => task.id === id));
+  return <fieldset className="dependency-choices" aria-label="前置任务" disabled={disabled}>
+    {(nodes.length > 8 || filter) && <input type="search" aria-label="筛选前置任务" placeholder="按任务名筛选" value={filter}
+      onChange={event => setFilter(event.target.value)} onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Enter") event.preventDefault();
+        if (event.key === "Escape" && filter) {
+          event.preventDefault();
+          event.stopPropagation();
+          setFilter("");
+        }
+      }} />}
+    {missing.map(id => <button key={id} type="button" className="button-link" onClick={() => onChange(selected.filter(v => v !== id))}>
+      移除不可用的前置任务 {id}
+    </button>)}
+    {full && <p role="status">最多选择 32 项前置任务。</p>}
+    {matches.length ? <div className="dependency-options">
+      {matches.map(task => {
+        const checked = selected.includes(task.id);
+        const reason = descendants?.has(task.id) ? "会形成环" : !task.assignee_member_id ? "未分派" : "";
+        return <label className="ops-check" key={task.id}>
+          <input type="checkbox" checked={checked} aria-label={task.title} aria-description={reason || taskStatusLabel(task)}
+            disabled={!checked && (!!reason || full)} onChange={event => onChange(event.target.checked
+              ? [...selected, task.id] : selected.filter(id => id !== task.id))} />
+          <span>{task.title}</span>
+          <small>{reason || taskStatusLabel(task)}</small>
+        </label>;
+      })}
+    </div> : <p>{keyword ? "没有匹配的任务" : "本频道暂无其他任务"}</p>}
+  </fieldset>;
+}
+
+export function TaskDependencyField({ path, request, revision = 0, ...selection }: Selection & {
+  path: string;
+  request: ApiRequest;
+  revision?: number;
+}) {
+  const count = selection.selected.length;
+  const [open, setOpen] = useState(count > 0);
+  const graph = useRead<TaskGraph>({ request, revision }, open ? path + "/task-graph" : undefined, "retain");
+  return <details className="task-dependency-field" open={open}>
+    <summary onClick={event => { event.preventDefault(); setOpen(!open); }}>
+      <span>前置任务</span>
+      <small>{count ? `已选 ${count} 项` : "选填"}</small>
+    </summary>
+    {open && <Data {...graph} label="前置任务">
+      {graph.data && <DependencyChoices {...selection} nodes={graph.data.nodes} disabled={selection.disabled || !!graph.error} />}
+    </Data>}
+  </details>;
+}

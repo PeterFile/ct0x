@@ -1,0 +1,45 @@
+.task-dependency-field > summary {
+  cursor: pointer;
+  font-size: var(--text-compact);
+  color: var(--color-text);
+}
+.task-dependency-field > summary small {
+  margin-inline-start: var(--space-2);
+  font-weight: var(--weight-normal);
+  color: var(--color-secondary);
+}
+.dependency-choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.dependency-choices input[type=search] { width: 100%; }
+.dependency-options {
+  max-height: min(14rem, 30dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.dependency-options label.ops-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  min-height: var(--control-height);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  cursor: pointer;
+}
+.dependency-options label:hover { background: var(--color-hover); }
+.dependency-options label:has(:focus-visible) { background: var(--color-selected-strong); }
+.dependency-options label:has(:disabled) { cursor: default; color: var(--color-secondary); }
+.dependency-options small { color: var(--color-secondary); }
+.dependency-options span { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .dependency-options label.ops-check { min-height: 44px; }
+}

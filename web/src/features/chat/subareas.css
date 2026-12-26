@@ -307,7 +307,8 @@
 .subarea-owner[data-state-label] { min-width: 6.5em; }
 .subarea-owner > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .subarea-open [data-state=completed] { color: var(--color-success); }
-.subarea-open [data-state=failed] { color: var(--color-danger); }
+.subarea-open :is([data-state=failed], [data-state=dependency_failed]),
+.subarea-status-icon[data-state=dependency_failed] { color: var(--color-danger); }
 .subarea-unread { color: var(--color-accent); font-weight: var(--weight-semibold); }
 .subarea-row .subarea-questions { color: var(--color-muted); }
 .subarea-row .subarea-questions[data-pending=true] { color: var(--color-warning); }
@@ -369,6 +370,8 @@
 }
 .subarea-status-icon {
   display: inline-flex;
+  gap: var(--space-1);
+  font-size: var(--text-meta);
   align-items: center;
   justify-content: center;
   flex: none;

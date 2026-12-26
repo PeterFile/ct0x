@@ -272,6 +272,10 @@ type Reader interface {
 	Task(Scope, ID) (TaskDetails, error)
 	TaskActivity(Scope, ID) ([]TaskEvent, error)
 	TaskView(Scope, ID) (TaskDetails, error)
+	TaskGraph(Scope) (TaskGraph, error)
+	TaskDependencyResults(Scope, ID) ([]TaskDependencyResult, error)
+	TaskDependencyState(Scope, ID) (unclaimed bool, waiting bool, err error)
+	StartedDependents(Scope, ID, ID) ([]ID, error)
 	TaskTextOrigin(Scope, ID) (TaskTextOrigin, error)
 	TaskTextSources(Scope, ID) (TaskTextSources, error)
 	ActiveTasks(Scope) ([]Task, error)
@@ -393,6 +397,10 @@ type Transaction interface {
 	SaveChannelTodo(Scope, ChannelTodo) error
 	SaveTask(Task) error
 	ReopenTask(Task, Attempt, ID) error
+	ReplaceTaskDependencies(Task, []ID) error
+	ConsumeTaskDependencies(Scope, ID) error
+	RestoreCancelledTask(Task) (Mandate, error)
+	RestorePendingTaskInputs(Mandate, Assignment) ([]ID, error)
 	LinkTaskMessage(TaskMessageLink) (TaskMessageLink, error)
 	InsertMandate(Mandate) error
 	EndMandate(Scope, ID, MandateStatus, string, time.Time) error

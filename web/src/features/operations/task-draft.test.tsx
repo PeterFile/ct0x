@@ -59,6 +59,10 @@ async function start() {
     if (path.endsWith("/members")) return page([member]);
     if (path.endsWith("/messages")) return page([message]);
     if (path.endsWith("/tasks")) return page(fixture.tasks);
+    if (path.endsWith("/task-graph")) return Response.json({ nodes: [
+      { ...task, assignee_member_id: "one", depends_on: [], editable: false },
+      { ...task, id: "extra", title: "复核退货", status: "running", assignee_member_id: "one", depends_on: [], editable: false },
+    ] });
     if (path.endsWith("/tasks/upstream")) return Response.json(fixture.tasks[0] ?? {}, { status: fixture.tasks.length ? 200 : 404 });
     if (path.endsWith("/tasks/created")) return Response.json({ ...scope, title: goal, id: "created", status: "queued" });
     return page([]);
@@ -164,6 +168,29 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   click("频道管理");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
+});
+
+it("跨面板保留多项前置任务，断线后按原选择和原键重试创建", async () => {
+  const fixture = await start();
+  fireEvent.click(screen.getByText("前置任务"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "核对旧版订单样本" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "复核退货" }));
+  click("频道管理");
+  click("任务");
+  expect(await screen.findByRole("checkbox", { name: "复核退货" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "核对旧版订单样本" })).toBeChecked();
+  fixture.fail = true;
+  click("创建并等待前置");
+  await screen.findByText(/写入结果未知/);
+  fixture.fail = false;
+  click("重试创建并等待前置");
+  await screen.findByText(/子区已创建/);
+  expect(fixture.writes).toHaveLength(2);
+  expect(fixture.writes[0]).toMatchObject({ path: "/api/v1/projects/studio/channels/chat/subareas",
+    body: { title: goal, depends_on: ["upstream", "extra"] } });
+  expect(fixture.writes[0].key).toBeTruthy();
+  expect(fixture.writes[0]).toEqual(fixture.writes[1]);
+  expect(pendingWrites()).toHaveLength(0);
 });
 
 it("恢复可选项时无需选择上游任务", async () => {
