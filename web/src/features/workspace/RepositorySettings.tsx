@@ -57,15 +57,17 @@ function SetupPreview({ path, repo, busy, onWrite, onRefresh }: {
       {preview.content ? <>
         <small>SHA-256 <code>{preview.sha256}</code></small>
         <pre tabIndex={0} aria-label="初始化脚本原文">{preview.content}</pre>
+        <p>信任后，新建任务工作树会在模型启动前离线运行脚本。确认时不会执行。后续提交中脚本内容不变，信任仍然有效。请核对脚本调用的其他文件，它们不在摘要中。</p>
+        <small>使用 Bash，限时 2 分钟。仅允许 cp、mkdir、touch、sed 等文件和文本命令。未处理的命令或管道错误会中止初始化。</small>
         {preview.trusted ? <p role="status">已信任当前内容</p> : <>
-          <p>信任后，任务可在该仓库的独立工作树中执行这段脚本。请检查脚本调用的命令和文件。确认时不会执行脚本。</p>
+          {repo.has_trust && <p role="alert">脚本内容已改变。重新确认或撤销信任后，任务才能继续启动。</p>}
           <label className="repository-consent">
             <input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.currentTarget.checked)} />
             我已核对脚本原文，同意执行当前内容
           </label>
           <button type="button" className="primary" disabled={!confirmed || busy || !preview.preview_id} onClick={trust}>信任此脚本</button>
         </>}
-      </> : <p>未找到默认脚本，无需初始化。</p>}
+      </> : repo.has_trust ? <p role="alert">找不到已信任的脚本。请恢复脚本或撤销信任，再启动任务。</p> : <p>未找到默认脚本，无需初始化。</p>}
     </>}
     {(repo.has_trust || preview?.trusted) && <button type="button" className="button-secondary" disabled={busy}
       onClick={() => void onWrite(path + "/trust", { method: "DELETE" })}>撤销信任</button>}

@@ -298,6 +298,7 @@ type Reader interface {
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
+	RepositorySetupEvents(Scope, ID) ([]AuditEvent, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)

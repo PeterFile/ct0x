@@ -134,6 +134,10 @@ func (r repository) WorktreeSeal(projectID, attemptID domain.ID) (domain.Worktre
 	return seal, dbError(err)
 }
 
+func (r repository) RepositorySetupEvents(scope domain.Scope, turn domain.ID) ([]domain.AuditEvent, error) {
+	return r.scopedAuditEvents(scope, "repository_setup", turn, true)
+}
+
 func (r repository) AssignmentRequests(scope domain.Scope, id domain.ID) ([]domain.AuditEvent, error) {
 	return r.scopedAuditEvents(scope, "assignment_request", id, false)
 }

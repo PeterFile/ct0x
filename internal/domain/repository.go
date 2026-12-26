@@ -1,6 +1,9 @@
 package domain
 
-import "path/filepath"
+import (
+	"context"
+	"path/filepath"
+)
 
 const DefaultRepositorySetupPath = ".agent-workspace/setup.sh"
 
@@ -51,4 +54,23 @@ type RepositorySetupConfirmation struct {
 	Confirm   bool   `json:"confirm"`
 	PreviewID string `json:"preview_id"`
 	ExpiresAt int64  `json:"expires_at"`
+}
+
+var (
+	ErrSetupUnavailable = Problem{Code: Unavailable, Message: "无法核实本机离线沙箱，已停止仓库初始化"}
+	ErrSetupUndrained   = Problem{Code: PreconditionFailed, Message: "无法核实初始化进程已经退出，保留工作树等待对账"}
+)
+
+type RepositorySetup struct {
+	Worktree string
+	RootKey  string
+	Source   string
+	Common   string
+	Script   []byte `json:"-"`
+}
+
+type RepositorySetupPermit func(ProcessIdentity, func() error) error
+
+type RepositorySetupRunner interface {
+	RunRepositorySetup(context.Context, RepositorySetup, RepositorySetupPermit) error
 }

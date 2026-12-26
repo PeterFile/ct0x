@@ -42,6 +42,7 @@ type launchPlan struct {
 	Executable           bindRoot
 	AuxiliaryExecutables []bindRoot
 	IsolateCompanion     bool
+	RestrictExecutables  bool
 	WorkingDirectory     bindRoot
 	Relay                *loopbackPlan
 	Scratch              string
@@ -113,7 +114,16 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		return nil, err
 	}
 	plan := launchPlan{Executable: entry, WorkingDirectory: working, Scratch: tmpPath, Terminal: spec.Terminal,
-		IsolateCompanion: spec.IsolateCompanion, PolicyTerminal: spec.PolicyTerminal}
+		IsolateCompanion: spec.IsolateCompanion, PolicyTerminal: spec.PolicyTerminal, RestrictExecutables: spec.RestrictExecutables}
+	if spec.RestrictExecutables {
+		for path := range mounts {
+			switch path {
+			case "/lib", "/lib64", "/usr/lib", "/usr/lib64":
+			default:
+				delete(mounts, path)
+			}
+		}
+	}
 	for system := range mounts {
 		if overlaps(system, private) {
 			return nil, fmt.Errorf("工作器私有目录与系统工具链重叠")
@@ -274,6 +284,9 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		argv = append(argv, "--symlink", pair.target, pair.path)
 	}
 	for _, file := range systemFiles {
+		if spec.RestrictExecutables && file != "/etc/ld.so.cache" {
+			continue
+		}
 		if err := exclude(file, protected); err != nil {
 			return nil, err
 		}
@@ -332,11 +345,29 @@ func kernelReadOnlyFiles(spec Spec, protected []string) ([]bindRoot, error) {
 }
 
 func kernelReadOnlyBinds(spec Spec, private string, protected []string) ([]readOnlyBindMount, error) {
-	if len(spec.ReadOnlyBinds) == 0 {
+	if len(spec.ReadOnlyBinds) == 0 && spec.WorktreeMarkerMask == "" {
 		return nil, nil
 	}
 	mounts := make([]readOnlyBindMount, 0, len(spec.ReadOnlyBinds))
 	seen := make(map[string]struct{}, len(spec.ReadOnlyBinds))
+	if spec.WorktreeMarkerMask != "" {
+		marker := filepath.Join(spec.WorkingDir, ".git")
+		if spec.WorktreeGit != nil || !slices.Contains(spec.WritableRoots, spec.WorkingDir) || slices.Contains(spec.ReadOnlyFiles, marker) {
+			return nil, fmt.Errorf("工作树指针的遮蔽范围无效")
+		}
+		if _, err := identify(marker, false); err != nil {
+			return nil, err
+		}
+		path, err := canonicalRoot(spec.WorktreeMarkerMask)
+		if err != nil || exclude(path, protected) != nil {
+			return nil, fmt.Errorf("工作树指针的遮蔽文件无效")
+		}
+		mask, err := identify(path, false)
+		if err != nil {
+			return nil, err
+		}
+		mounts = append(mounts, readOnlyBindMount{bindRoot: mask, Target: marker})
+	}
 	for _, entry := range spec.ReadOnlyBinds {
 		if !filepath.IsAbs(entry.Source) || filepath.Clean(entry.Source) != entry.Source ||
 			!filepath.IsAbs(entry.Target) || filepath.Clean(entry.Target) != entry.Target ||

@@ -148,6 +148,9 @@ jobs:
             TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
             TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
+            TestRepositorySetupExecution TestRepositorySetupSandbox TestRepositorySetupFailure \
+            TestRepositorySetupCancellation TestRepositorySetupTimeout TestRepositorySetupDrainsChildren \
+            TestRepositorySetupDispatchRecheck TestRepositorySetupRestart TestRepositorySetupStopsOnCommandError \
             TestNativeExecutionScopePinsMatchingTerminalTree TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement \
             TestNativeExecutionScopeRejectsStaleAuthorization TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree \
             TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
