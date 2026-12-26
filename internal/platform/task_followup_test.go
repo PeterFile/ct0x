@@ -1,16 +1,20 @@
 package platform_test
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/platform"
 )
 
 func TestDelegateFollowupWaitsForHandback(t *testing.T) {
-	for _, mode := range []string{"queue", "subarea", "peer", "unsupported"} {
+	for _, mode := range []string{"queue", "subarea", "peer", "unsupported", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
 			f := collaborationSetup(t, false)
 			owner := f.next(t)
@@ -35,6 +39,8 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 				}
 			case "subarea":
 				sent = f.message(t, domain.MessageInput{Content: note, SubareaID: f.task.ID, RecipientMemberIDs: []domain.ID{f.child.ID}}, key("subarea"))
+			case "mixed":
+				sent = f.message(t, domain.MessageInput{Content: note, SubareaID: f.task.ID, RecipientMemberIDs: []domain.ID{f.child.ID, f.coordinator.ID}}, key("mixed"))
 			case "peer":
 				sent, err = budgetedDiscussionPost(f.fixture, owner.identity, "from-owner", note, f.child.ID)
 				if err != nil || len(sent.Deliveries) != 1 {
@@ -62,6 +68,10 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 			toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
 			close(child.release)
 			follow := f.next(t)
+			if mode == "mixed" && follow.identity.MemberID == f.coordinator.ID {
+				close(follow.release)
+				follow = f.next(t)
+			}
 			if follow.identity.TaskID != f.task.ID || follow.identity.AttemptID != "" || follow.identity.MemberID != f.child.ID ||
 				!follow.request.SingleUse || !strings.Contains(follow.request.Prompt, note) ||
 				!strings.Contains(follow.request.Prompt, d.Question) || !strings.Contains(follow.request.Prompt, "保留日期和金额") {
@@ -105,6 +115,253 @@ func TestTaskRunTargetsIncludeDelegates(t *testing.T) {
 	}) {
 		t.Fatal("活跃委派未标识为委派")
 	}
+	for _, input := range []domain.MessageInput{
+		{Content: "错误的收件人", QueueTurnID: child.identity.TurnID, RecipientMemberIDs: []domain.ID{owner.identity.MemberID}},
+		{Content: "同时指定两种投递", QueueTurnID: child.identity.TurnID, SteerTurnID: child.identity.TurnID},
+		{Content: "错误的子区", SteerTurnID: child.identity.TurnID, SubareaID: "other"},
+	} {
+		if _, err := f.s.SendMessage(f.ctx, f.scope, input, key(input.Content)); err == nil {
+			t.Fatalf("接受了错误绑定 %s", input.Content)
+		}
+	}
 	close(child.release)
 	close(owner.release)
+}
+
+func TestDelegateFollowupOwnerInput(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	input := domain.MessageInput{Content: "导出时追加日期", QueueTurnID: owner.identity.TurnID, SubareaID: f.task.ID}
+	sent := f.message(t, input, key("queued-input"))
+	route := routeMessage(t, f.fixture, sent.Message.ID, domain.MessageRouteResolved).Route
+	if route.WorkInputState != "queued" || route.QueueState != "queued" {
+		t.Fatalf("没有排队原工作输入 %+v", route)
+	}
+	close(owner.release)
+	next := f.next(t)
+	if next.identity.TaskID != f.task.ID || next.identity.MemberID != owner.identity.MemberID || !strings.Contains(next.request.Prompt, input.Content) {
+		t.Fatal("负责人续答不在原任务中")
+	}
+	close(next.release)
+}
+
+func TestDelegateQueueRestartsWithoutReplay(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	f.requestDelegation(t)
+	child := f.next(t)
+	delegations, err := f.s.Delegations(f.ctx, f.scope, f.task.ID, domain.PageQuery{})
+	if err != nil || len(delegations.Items) != 1 {
+		t.Fatalf("委派记录不符 %v", err)
+	}
+	input := domain.MessageInput{QueueTurnID: child.identity.TurnID, Content: "请解释日期保留规则"}
+	results := make(chan domain.MessageResult, 2)
+	failures := make(chan error, 2)
+	for range 2 {
+		go func() {
+			sent, err := f.s.SendMessage(f.ctx, f.scope, input, key("send-once"))
+			results <- sent
+			failures <- err
+		}()
+	}
+	one, two := <-results, <-results
+	if err, other := <-failures, <-failures; err != nil || other != nil || one.Message.ID == "" || one.Message.ID != two.Message.ID {
+		t.Fatalf("并发投递没有复用同一条消息 %v %v", err, other)
+	}
+	args := fmt.Sprintf(`{"idempotency_key":"report","task_id":%q,"delegation_id":%q,"report":"保留日期"}`, f.task.ID, delegations.Items[0].ID)
+	toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", args))
+	reopenFixture(t, &f.fixture)
+	ready := budgetedDiscussionProvider(f.fixture)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	again := f.message(t, input, key("send-once"))
+	if again.Message.ID != one.Message.ID {
+		t.Fatal("重启后重复保存了排队消息")
+	}
+	var follow domain.ID
+	for follow == "" {
+		select {
+		case run := <-ready:
+			if run.id.MemberID == owner.identity.MemberID {
+				run.finish <- "已汇总"
+				continue
+			}
+			if run.id.TaskID != f.task.ID || run.id.MemberID != f.child.ID || !strings.Contains(run.request.Prompt, input.Content) || !strings.Contains(run.request.Prompt, "保留日期") {
+				t.Fatalf("重启后误执行了其他工作 %s", run.id.TurnID)
+			}
+			follow = run.id.TurnID
+			run.finish <- "按月份保留日期"
+		case <-time.After(4 * time.Second):
+			t.Fatal("未恢复排队的任务续答")
+		}
+	}
+	f.waitForSettled(t, follow)
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replies := 0
+	for _, m := range history.Items {
+		if m.ReplyToMessageID == one.Message.ID && m.SenderID == f.child.ID {
+			if m.Content != "按月份保留日期" || m.SubareaID != "" || m.TaskID != f.task.ID {
+				t.Fatal("续答没有回到原始消息位置")
+			}
+			replies++
+		}
+	}
+	if replies != 1 {
+		t.Fatalf("原消息收到 %d 条答复", replies)
+	}
+}
+
+type delayedTaskSteer struct {
+	*steerFixtureProvider
+	reply chan domain.SteerReceipt
+}
+
+func (p *delayedTaskSteer) Steer(ctx context.Context, request domain.SteerRequest) domain.SteerReceipt {
+	p.inbox <- request
+	select {
+	case result := <-p.reply:
+		return result
+	case <-ctx.Done():
+		return domain.SteerReceipt{Outcome: domain.SteerUnknown}
+	}
+}
+
+func TestDelegateSteerRace(t *testing.T) {
+	for _, tc := range []struct {
+		outcome domain.SteerOutcome
+		state   domain.SteerState
+	}{
+		{domain.SteerAccepted, domain.SteerStateAccepted},
+		{domain.SteerRejected, domain.SteerStateRejected},
+		{domain.SteerUnknown, domain.SteerStateUnknown},
+	} {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			f := newFixture(t)
+			driver := &delayedTaskSteer{steerFixtureProvider: &steerFixtureProvider{testProvider: f.p, inbox: make(chan domain.SteerRequest, 2)}, reply: make(chan domain.SteerReceipt, 1)}
+			s, err := platform.New(f.serviceConfig, f.db, driver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			f.s = s
+			owner := f.member(t, "研发负责人", domain.Permanent)
+			child := f.member(t, "规划", domain.Permanent)
+			if _, err := f.s.SavePolicy(f.ctx, f.scope, domain.PolicyInput{Enabled: true, AllowPreparation: true, CoordinatorMemberID: owner.ID, DiscussionBudget: 4}, key("policy")); err != nil {
+				t.Fatal(err)
+			}
+			ready := budgetedDiscussionProvider(f)
+			next := func() budgetedDiscussionRun {
+				t.Helper()
+				select {
+				case r := <-ready:
+					return r
+				case <-time.After(4 * time.Second):
+					t.Fatal("预期的任务未启动")
+					return budgetedDiscussionRun{}
+				}
+			}
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "处理工作区导出", AssigneeMemberID: owner.ID}, key("task"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parent := next()
+			if _, err := f.s.DelegateWork(f.ctx, f.scope, task.ID, domain.DelegationInput{DelegateMemberID: child.ID, Question: "设计导出格式"}, key("delegate")); err != nil {
+				t.Fatal(err)
+			}
+			current := next()
+			driver.active.Store(&current.request)
+			targets, err := s.RunTargets(f.ctx, f.scope)
+			if err != nil || !slices.ContainsFunc(targets.Items, func(target domain.RunTarget) bool {
+				return target.TurnID == current.id.TurnID && target.Steerable && target.Delegated
+			}) {
+				t.Fatalf("委派没有显示原生插话目标 %+v, %v", targets, err)
+			}
+			input := domain.MessageInput{Content: "加上标题列", SteerTurnID: current.id.TurnID, SubareaID: task.ID}
+			sent := f.message(t, input, key("steer"))
+			if repeated := f.message(t, input, key("steer")); repeated.Message.ID != sent.Message.ID {
+				t.Fatal("重复创建插话")
+			}
+			select {
+			case req := <-driver.inbox:
+				if req.SessionID != current.id.TurnID || req.MessageID != sent.Message.ID || req.ClaimToken != current.request.ClaimToken || req.Target != fixtureSteerTarget || req.Text != input.Content {
+					t.Fatal("原生插话绑定了错误的委派会话")
+				}
+			case <-time.After(4 * time.Second):
+				t.Fatal("插话未到达原委派")
+			}
+			if tc.outcome == domain.SteerRejected {
+				driver.active.Store(nil)
+				current.finish <- "已结束"
+				awaitWorkspaceMCPWriteState(t, f, current.id.TurnID, domain.RunSucceeded)
+			}
+			driver.reply <- domain.SteerReceipt{Outcome: tc.outcome, NativeTurnID: fixtureSteerTarget.NativeTurnID}
+			var route *domain.MessageRouteReceipt
+			waitFor(t, func() bool {
+				page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: sent.Message.ID})
+				if err != nil || len(page.Items) != 1 {
+					return false
+				}
+				route = page.Items[0].Route
+				return route != nil && route.SteerState == tc.state
+			})
+			if tc.outcome == domain.SteerRejected {
+				resumed := next()
+				if resumed.id.MemberID != child.ID || resumed.id.TaskID != task.ID || !strings.Contains(resumed.request.Prompt, input.Content) {
+					t.Fatal("明确拒绝没有按原委派继续答复")
+				}
+				resumed.finish <- "补充说明"
+			} else {
+				if route.QueueState != "" {
+					t.Fatalf("插话不应同时入队 %+v", route)
+				}
+				current.finish <- "已答复"
+				awaitWorkspaceMCPWriteState(t, f, current.id.TurnID, domain.RunSucceeded)
+			}
+			select {
+			case <-driver.inbox:
+				t.Fatal("重复发送插话")
+			default:
+			}
+			parent.finish <- "完成"
+		})
+	}
+}
+
+func TestDelegateQueueUncertainAndFailedRuns(t *testing.T) {
+	for _, tc := range []struct {
+		state domain.RunState
+		queue string
+	}{
+		{domain.RunFailed, "suppressed"},
+		{domain.RunUnknown, "awaiting_reconciliation"},
+	} {
+		t.Run(string(tc.state), func(t *testing.T) {
+			f := collaborationSetup(t, false)
+			owner := f.next(t)
+			f.requestDelegation(t)
+			child := f.next(t)
+			in := domain.MessageInput{Content: "请说明验收步骤", QueueTurnID: child.identity.TurnID}
+			sent := f.message(t, in, key("before"))
+			child.outcome <- tc.state
+			waitFor(t, func() bool {
+				page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: sent.Message.ID})
+				return err == nil && len(page.Items) == 1 && page.Items[0].Route != nil && page.Items[0].Route.QueueState == tc.queue
+			})
+			if _, err := f.s.SendMessage(f.ctx, f.scope, in, key("after")); !errors.Is(err, domain.Conflict) {
+				t.Fatalf("未拒绝已中断目标，实际 %v", err)
+			}
+			runs, err := f.s.AgentRuns(f.ctx, f.scope, f.child.ID, domain.PageQuery{})
+			if err != nil || len(runs.Items) != 1 || runs.Items[0].State != tc.state {
+				t.Fatalf("异常后错误启动了续答 %d %v", len(runs.Items), err)
+			}
+			close(owner.release)
+		})
+	}
 }

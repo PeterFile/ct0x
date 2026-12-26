@@ -17,7 +17,7 @@ const (
 )
 
 func isDiscussionWake(reason string) bool {
-	return reason == discussionInvitation || reason == discussionReply
+	return reason == discussionInvitation || reason == discussionReply || strings.HasPrefix(reason, discussionFollowupPrefix)
 }
 
 func discussionPolicy(p domain.Policy) domain.Policy {
@@ -144,6 +144,14 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 	if sent.Message.Background && event.RelatedInvitationID != "" {
 		reason, edge = discussionReply, rootBudgetFollowup
 	}
+	var targets map[domain.ID]activeDelegate
+	if reason == discussionInvitation && !sent.Message.Background {
+		var err error
+		targets, err = activeDelegates(tx, sent.Message.Scope, followupTask(sent.Message.TaskID, sent.Message.SubareaID), recipients)
+		if err != nil {
+			return err
+		}
+	}
 	for _, recipient := range recipients {
 		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, edge, p)
 		if err != nil {
@@ -157,7 +165,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 			continue
 		}
-		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: reason})
+		d, err := enqueueFollowup(tx, events, sent.Message, recipient, reason, targets[recipient])
 		if err != nil {
 			return err
 		}
@@ -357,7 +365,7 @@ func discussionTaskCurrent(r domain.Reader, d domain.Discussion) (bool, error) {
 }
 
 func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
-	if w.TaskID != "" {
+	if w.TaskID != "" && queuedDelegateTurn(w.Reason) == "" {
 		return false, nil
 	}
 	member, err := r.Member(w.Scope, w.MemberID)
@@ -380,7 +388,7 @@ func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
 		return false, err
 	}
 	if branch.Closed || !discussionPolicyMatches(branch, p) ||
-		w.Reason == discussionInvitation && branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
+		w.Reason != discussionReply && branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
 		branch.TargetedWakes > min(branch.MaxTargetedWakes, p.DiscussionBudget) {
 		return false, nil
 	}

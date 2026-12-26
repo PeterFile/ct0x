@@ -14,15 +14,14 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 	if err != nil {
 		return err
 	}
-	if turn.Scope != message.Scope || turn.TaskID != "" || turn.SessionID == "" ||
-		message.TaskID != "" || message.SenderID != domain.LocalUser || message.SourceKind != domain.SourceUser {
+	if turn.Scope != message.Scope || turn.TaskID != message.TaskID || turn.SessionID == "" || message.SenderID != domain.LocalUser || message.SourceKind != domain.SourceUser {
 		return domain.Forbidden
 	}
 	trigger, err := turnTrigger(tx, turn)
 	if err != nil {
 		return err
 	}
-	if trigger.SubareaID != message.SubareaID {
+	if turn.TaskID == "" && trigger.SubareaID != message.SubareaID {
 		return domain.Forbidden
 	}
 	for _, recipient := range message.RecipientMemberIDs {
@@ -38,7 +37,7 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 	if err != nil {
 		return err
 	}
-	if member.Status != domain.MemberActive || member.TaskID != "" || session.MemberID != member.ID || session.TaskID != "" {
+	if member.Status != domain.MemberActive || member.TaskID != "" && member.TaskID != turn.TaskID || session.MemberID != member.ID || session.TaskID != turn.TaskID {
 		return domain.Forbidden
 	}
 	driver, err := s.steerProvider(tx, turn.ProjectID)
@@ -56,7 +55,7 @@ func (s *Service) reserveMessageSteer(tx domain.Transaction, message domain.Mess
 		SessionID: session.ID, MemberID: member.ID, Generation: session.Generation, ClaimToken: turn.ClaimToken,
 		State: domain.SteerStatePending, UpdatedAt: now()}
 	if turn.State == domain.RunRunning && driver != nil && !sharedGitRequest(message) {
-		if target, available := driver.ActiveSteerTarget(session.ID, turn.ClaimToken); available {
+		if target, available := driver.ActiveSteerTarget(driverSessionID(turn, wake), turn.ClaimToken); available {
 			record.Target = target
 		}
 	}
@@ -73,14 +72,14 @@ func (s *Service) steerProvider(r domain.Reader, project domain.ID) (domain.Stee
 }
 
 func (s *Service) runCanSteer(job run) bool {
-	if job.wakeup.TaskID != "" || job.session.ID == "" {
+	if job.session.ID == "" {
 		return false
 	}
 	driver, ok := job.node.Transport.(domain.SteerProvider)
 	if !ok {
 		return false
 	}
-	_, ok = driver.ActiveSteerTarget(job.session.ID, job.turn.ClaimToken)
+	_, ok = driver.ActiveSteerTarget(driverSessionID(job.turn, job.wakeup), job.turn.ClaimToken)
 	return ok
 }
 
@@ -99,6 +98,9 @@ func recoverMessageSteers(tx domain.Transaction, events *[]domain.Event) error {
 				return err
 			}
 			emitMessage(events, message)
+			if err := completeTaskIfReady(tx, events, record.Scope, message.TaskID); err != nil {
+				return err
+			}
 		}
 	}
 }
@@ -167,7 +169,7 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 		if err != nil {
 			return err
 		}
-		eligible, err := steerRecipientAvailable(tx, record)
+		eligible, err := steerRecipientAvailable(tx, record, turn)
 		if err != nil {
 			return err
 		}
@@ -183,7 +185,11 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 				return err
 			}
 		}
-		request = domain.SteerRequest{SessionID: record.SessionID, ClaimToken: record.ClaimToken,
+		wake, err := tx.Wakeup(turn.WakeupID)
+		if err != nil {
+			return err
+		}
+		request = domain.SteerRequest{SessionID: driverSessionID(turn, wake), ClaimToken: record.ClaimToken,
 			Target: record.Target, Text: message.Content, MessageID: message.ID}
 		return tx.UpdateMessageSteer(record.MessageID, domain.SteerStatePending, domain.SteerStateSending, now())
 	})
@@ -216,12 +222,19 @@ func (s *Service) deliverSteer(ctx context.Context, record domain.SteerRecord) e
 	return s.finishSteer(ctx, record, domain.SteerStateUnknown, outcome)
 }
 
-func steerRecipientAvailable(r domain.Reader, record domain.SteerRecord) (bool, error) {
+func steerRecipientAvailable(r domain.Reader, record domain.SteerRecord, turn domain.Turn) (bool, error) {
 	if err := requireActiveScope(r, record.Scope); err != nil {
 		if errors.Is(err, domain.Conflict) || errors.Is(err, domain.NotFound) {
 			return false, nil
 		}
 		return false, err
+	}
+	if turn.TaskID != "" {
+		_, err := taskTargetWake(r, turn)
+		if staleMessageRoute(err) {
+			return false, nil
+		}
+		return err == nil, err
 	}
 	member, err := r.Member(record.Scope, record.MemberID)
 	if errors.Is(err, domain.NotFound) {
@@ -257,6 +270,7 @@ func (s *Service) reconcileStoredSteer(ctx context.Context, record domain.SteerR
 	}
 	var driver domain.SteerProvider
 	var message domain.Message
+	var sessionID domain.ID
 	if err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		var err error
 		driver, err = s.steerProvider(tx, record.ProjectID)
@@ -267,6 +281,15 @@ func (s *Service) reconcileStoredSteer(ctx context.Context, record domain.SteerR
 		if err != nil {
 			return err
 		}
+		turn, err := tx.Turn(record.TurnID)
+		if err != nil {
+			return err
+		}
+		wake, err := tx.Wakeup(turn.WakeupID)
+		if err != nil {
+			return err
+		}
+		sessionID = driverSessionID(turn, wake)
 		return tx.RecordSteerCheck(record.MessageID, now())
 	}); err != nil {
 		return err
@@ -275,7 +298,7 @@ func (s *Service) reconcileStoredSteer(ctx context.Context, record domain.SteerR
 	if !ok {
 		return nil
 	}
-	request := domain.SteerRequest{SessionID: record.SessionID, ClaimToken: record.ClaimToken,
+	request := domain.SteerRequest{SessionID: sessionID, ClaimToken: record.ClaimToken,
 		Target: record.Target, Text: message.Content, MessageID: message.ID}
 	deadline, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -309,12 +332,25 @@ func (s *Service) finishSteer(ctx context.Context, record domain.SteerRecord, ex
 		}
 		emitMessage(events, message)
 		if outcome == domain.SteerStateUnknown {
-			return nil
+			return completeTaskIfReady(tx, events, record.Scope, message.TaskID)
 		}
 		if outcome == domain.SteerStateRejected {
-			eligible, err := steerRecipientAvailable(tx, record)
-			if err != nil || !eligible {
+			turn, err := tx.Turn(record.TurnID)
+			if err != nil {
 				return err
+			}
+			eligible, err := steerRecipientAvailable(tx, record, turn)
+			if err != nil {
+				return err
+			}
+			if !eligible {
+				return completeTaskIfReady(tx, events, record.Scope, message.TaskID)
+			}
+			if message.TaskID != "" {
+				if _, err = queueTaskMessage(tx, events, message, turn); err != nil {
+					return err
+				}
+				return completeTaskIfReady(tx, events, record.Scope, message.TaskID)
 			}
 			return queueChatMessage(tx, events, message, record.MemberID)
 		}
@@ -325,6 +361,11 @@ func (s *Service) finishSteer(ctx context.Context, record domain.SteerRecord, ex
 			return err
 		}
 		emit(events, domain.EventDelivery, message.Scope, delivery.ID)
-		return nil
+		if message.TaskID != "" {
+			if err := linkTaskMessage(tx, message.Scope, message.TaskID, message.ID, message.SenderID, "steer"); err != nil {
+				return err
+			}
+		}
+		return completeTaskIfReady(tx, events, record.Scope, message.TaskID)
 	})
 }

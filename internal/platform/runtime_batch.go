@@ -151,8 +151,14 @@ func acceptRunBatch(tx domain.Transaction, events *[]domain.Event, turn domain.T
 }
 
 func saveFinishedWake(tx domain.Transaction, events *[]domain.Event, wake domain.Wakeup) error {
-	if err := tx.SaveWakeup(wake); err != nil || !isDiscussionWake(wake.Reason) {
+	if err := tx.SaveWakeup(wake); err != nil {
 		return err
+	}
+	if queuedDelegateTurn(wake.Reason) != "" {
+		return completeTaskIfReady(tx, events, wake.Scope, wake.TaskID)
+	}
+	if !isDiscussionWake(wake.Reason) {
+		return nil
 	}
 	taskID, err := tx.TaskForDiscussionWake(wake)
 	if err != nil {

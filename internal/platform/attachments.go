@@ -98,6 +98,15 @@ func (s *Service) readAttachment(ctx context.Context, id domain.ExecutionIdentit
 		if file.SourceMessageID == "" {
 			return domain.Attachment{}, domain.Forbidden
 		}
+		if queuedDelegateTurn(a.wakeup.Reason) != "" {
+			trigger, err := r.Delivery(id.Scope, a.turn.DeliveryID)
+			if err != nil {
+				return domain.Attachment{}, err
+			}
+			if trigger.MessageID != file.SourceMessageID {
+				return domain.Attachment{}, domain.Forbidden
+			}
+		}
 		if a.task.ID != "" {
 			return file, requireTaskHistoryMessage(r, id.Scope, a.task.ID, file.SourceMessageID)
 		}

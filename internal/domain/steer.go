@@ -2,6 +2,15 @@ package domain
 
 import "context"
 
+type RunTarget struct {
+	TurnID    ID       `json:"turn_id"`
+	TaskID    ID       `json:"task_id"`
+	MemberID  ID       `json:"member_id"`
+	State     RunState `json:"state"`
+	Delegated bool     `json:"delegated"`
+	Steerable bool     `json:"steerable"`
+}
+
 type SteerOutcome string
 
 const (

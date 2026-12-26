@@ -154,6 +154,9 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 	guest := false
 	if a.wakeup.TaskID != "" {
 		a.task, err = r.Task(a.turn.Scope, a.wakeup.TaskID)
+		if err == nil && queuedDelegateTurn(a.wakeup.Reason) != "" {
+			a.trigger, err = turnTrigger(r, a.turn)
+		}
 	} else {
 		a.trigger, err = turnTrigger(r, a.turn)
 		if err != nil {
@@ -184,6 +187,11 @@ func (a *access) availableTools(guest bool) []domain.ToolName {
 	tools := []domain.ToolName{domain.ToolReadHistory}
 	includeSkillTools := true
 	switch {
+	case queuedDelegateTurn(a.wakeup.Reason) != "":
+		if isDiscussionWake(a.wakeup.Reason) && a.trigger.SourceKind == domain.SourceMember {
+			tools = append(tools, domain.ToolSendMessage)
+		}
+		return grantedTools(a.member, append(tools, domain.ToolReadAttachment))
 	case a.wakeup.TaskID != "":
 		if a.task.AssigneeMemberID != a.member.ID {
 			return grantedTools(a.member, append(tools, domain.ToolHandbackWork))
@@ -376,7 +384,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 		replied := false
 		sent, err := memberMutation(ctx, s, id, call, in.IdempotencyKey, func(tx domain.Transaction, events *[]domain.Event, a access) (domain.MessageResult, error) {
 			if in.ForwardQuestion {
-				if a.discussion != publicChat {
+				if a.discussion != publicChat || a.delegation != nil {
 					return domain.MessageResult{}, domain.Forbidden
 				}
 				out, err := s.forwardQuestion(tx, events, a, in)
@@ -391,7 +399,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 				replied = true
 				return out, nil
 			}
-			replied = a.discussion == openDiscussion
+			replied = a.discussion == openDiscussion || queuedDelegateTurn(a.wakeup.Reason) != "" && len(out.Deliveries) > 0
 			if !replied && in.AsReply && a.turn.TaskID == "" && len(out.Deliveries) > 0 && len(out.Deliveries) == len(out.Message.RecipientMemberIDs) {
 				more, err := tx.TurnHasAdditionalInput(a.turn.ID)
 				if err != nil {
@@ -587,7 +595,15 @@ func proposeDecision(tx domain.Transaction, events *[]domain.Event, a access, in
 
 func (s *Service) memberMessage(tx domain.Transaction, events *[]domain.Event, a access, in domain.ToolSendMessageInput) (domain.MessageResult, error) {
 	if a.delegation != nil {
-		return domain.MessageResult{}, domain.Forbidden
+		if queuedDelegateTurn(a.wakeup.Reason) == "" || !isDiscussionWake(a.wakeup.Reason) {
+			return domain.MessageResult{}, domain.Forbidden
+		}
+		trigger := a.trigger
+		if trigger.SourceKind != domain.SourceMember || len(in.RecipientMemberIDs) != 1 || in.RecipientMemberIDs[0] != trigger.SenderID ||
+			in.ReplyToMessageID != "" && in.ReplyToMessageID != trigger.ID {
+			return domain.MessageResult{}, domain.Problem{Code: domain.Forbidden, Message: "本轮只能答复原任务消息的发起人"}
+		}
+		in.ReplyToMessageID = trigger.ID
 	}
 	if isDiscussionWake(a.wakeup.Reason) {
 		if err := checkDiscussionWake(tx, a.wakeup); err != nil {

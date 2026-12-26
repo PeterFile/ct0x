@@ -219,6 +219,7 @@ type Service interface {
 	ConfigureProviderConnection(context.Context, string, ConnectionModel, Mutation) (ConnectionModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	SessionLogs(context.Context, SessionLogQuery) (Page[SessionLog], error)
+	RunTargets(context.Context, Scope) (Page[RunTarget], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	Budgets(context.Context) (BudgetReport, error)
 	BudgetTargets(context.Context, BudgetScope, string) (Page[BudgetTarget], error)

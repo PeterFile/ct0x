@@ -133,6 +133,9 @@ func restRoutes(s domain.Service) []Route {
 				MemberID: domain.ID(q.query.Get("member_id")), SessionID: domain.ID(q.query.Get("session_id")),
 				AnchorRunID: domain.ID(q.query.Get("anchor_run_id"))})
 		}),
+		read("/api/v1/me/run-targets", scopeFields, func(q request) (domain.Page[domain.RunTarget], error) {
+			return s.RunTargets(q.ctx, q.scope)
+		}),
 		read("/api/v1/me/agent-runs", pageFields+" "+scopeFields+" "+"member_id", func(q request) (domain.Page[domain.AgentRun], error) {
 			return s.AgentRuns(q.ctx, q.scope, domain.ID(q.query.Get("member_id")), q.page)
 		}),

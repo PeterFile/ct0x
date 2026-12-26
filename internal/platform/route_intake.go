@@ -721,8 +721,12 @@ func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent do
 		return err
 	}
 	if !handled {
+		targets, err := activeDelegates(tx, source.Scope, followupTask(source.TaskID, source.SubareaID), recipients)
+		if err != nil {
+			return err
+		}
 		for _, recipient := range recipients {
-			delivery, err := enqueue(tx, events, source, recipient, domain.Wakeup{Reason: "message"})
+			delivery, err := enqueueFollowup(tx, events, source, recipient, "message", targets[recipient])
 			if err != nil {
 				return err
 			}

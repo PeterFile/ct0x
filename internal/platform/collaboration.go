@@ -16,7 +16,7 @@ const (
 )
 
 func usesTaskLocalContext(reason string) bool {
-	return strings.HasPrefix(reason, delegationPrefix) || strings.HasPrefix(reason, delegationReportPrefix)
+	return strings.HasPrefix(reason, delegationPrefix) || strings.HasPrefix(reason, delegationReportPrefix) || queuedDelegateTurn(reason) != ""
 }
 
 func maxDelegationDepth(p domain.Policy) int {
@@ -389,6 +389,9 @@ func delegatedWake(r domain.Reader, w domain.Wakeup, t domain.TaskDetails, p dom
 	if !preparationAllowed(p) || !policyWorkerAllowed(p, w.MemberID) {
 		return domain.WorkDelegation{}, domain.Forbidden
 	}
+	if queuedDelegateTurn(w.Reason) != "" {
+		return queuedDelegation(r, w, t, p)
+	}
 	if id, ok := strings.CutPrefix(w.Reason, delegationPrefix); ok && id != "" {
 		d, err := r.Delegation(w.Scope, domain.ID(id))
 		if err != nil {
@@ -504,6 +507,9 @@ func (s *Service) delegationForLaunch(r domain.Reader, w domain.Wakeup, task dom
 	d, err := delegatedWake(r, w, task, p)
 	if err != nil {
 		return d, err
+	}
+	if queuedDelegateTurn(w.Reason) != "" {
+		return d, s.delegationEligibility(r, member, task.ID)
 	}
 	if d.Status != "active" {
 		return d, domain.PreconditionFailed

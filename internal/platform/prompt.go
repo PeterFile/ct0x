@@ -75,10 +75,13 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	const guidePrompt = ` If you need a member tool, choose from the current available_tools and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
 		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. Your directory is isolated. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		if queuedDelegateTurn(job.wakeup.Reason) != "" {
+			req.SystemPrompt = "Reply only to the queued follow-up to your delegated work. Do not rerun the task, submit another report or change files. Keep private task context and reports private. Use the language of the new message."
+		}
 		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 			req.SystemPrompt += guidePrompt
 		}
-		req.SessionID = job.turn.ID
+		req.SessionID = driverSessionID(job.turn, job.wakeup)
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
 		err = s.prepareCollaborationRun(ctx, job.wakeup, &plan)
@@ -597,7 +600,8 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
-		if task.Status != domain.TaskOpen || d.Status == "reported" {
+		followup := queuedDelegateTurn(w.Reason) != ""
+		if task.Status != domain.TaskOpen || d.Status == "reported" && !followup {
 			return domain.PreconditionFailed
 		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
@@ -615,6 +619,8 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			TaskRevision        int64                `json:"task_revision"`
 			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
 			Question            string               `json:"question,omitempty"`
+			Followup            *domain.Message      `json:"followup,omitempty"`
+			PreviousReport      string               `json:"previous_report,omitempty"`
 			ChildReports        []childReportContext `json:"child_reports,omitempty"`
 			Title               string               `json:"title,omitempty"`
 			Requirement         string               `json:"requirement,omitempty"`
@@ -623,7 +629,6 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		delegate := access{member: member, task: task, wakeup: w}
-		snapshot.AvailableTools = delegate.availableTools(false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err
@@ -634,6 +639,29 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator."
+		if followup {
+			delivery, err := r.Delivery(w.Scope, w.DeliveryID)
+			if err != nil {
+				return err
+			}
+			source, err := r.Message(w.Scope, delivery.MessageID)
+			if err != nil {
+				return err
+			}
+			snapshot.Followup = &source
+			delegate.trigger = source
+			reports, err := r.WorkReports(w.Scope, w.TaskID, domain.PageQuery{Limit: 100})
+			if err != nil {
+				return err
+			}
+			for _, rep := range reports.Items {
+				if rep.DelegationID == d.ID && rep.MemberID == w.MemberID && rep.AssignmentID == w.AssignmentID && rep.Kind == "delivered" {
+					snapshot.PreviousReport = rep.Report
+					break
+				}
+			}
+			instruction = "Answer followup using the original question and any previous_report. Do not repeat work."
+		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -654,6 +682,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				instruction = "Incorporate the findings from child_reports. " + instruction
 			}
 		}
+		snapshot.AvailableTools = delegate.availableTools(false)
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
 		return err
 	})
