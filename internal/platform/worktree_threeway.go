@@ -69,8 +69,7 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 			if err := checkWorktreeRoot(state.root, resourceKey); err != nil {
 				return err
 			}
-			version := hash(strings.Join([]string{state.seal.Revision, resourceKey, merge.Repository, preview.Branch, merge.Target, merge.Tree,
-				strconv.FormatBool(merge.Dirty), strconv.FormatBool(len(merge.Conflicts) > 0)}, "\x00"))
+			version := worktreeMergeVersion(state.seal, resourceKey, merge)
 			plan := domain.WorktreeMergePlan{
 				Version: version, Branch: worktreeBranch(preview.Branch), BaseCommit: preview.BaseCommit, TargetCommit: merge.Target,
 				State: domain.WorktreeMergeReady, Paths: append([]domain.WorktreeMergePath{}, merge.Conflicts...),
@@ -94,6 +93,11 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 		})
 	})
 	return err
+}
+
+func worktreeMergeVersion(seal domain.WorktreeSeal, resourceKey string, merge workspacefs.WorktreeThreeWay) string {
+	return hash(strings.Join([]string{seal.Revision, resourceKey, merge.Repository, seal.Branch, merge.Target, merge.Tree,
+		strconv.FormatBool(merge.Dirty), strconv.FormatBool(len(merge.Conflicts) > 0)}, "\x00"))
 }
 
 func requireReadyWorktreeMerge(plan domain.WorktreeMergePlan, version string) error {

@@ -1,0 +1,187 @@
+package platform
+
+import (
+	"errors"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
+)
+
+var syncWorktreeUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实原任务工作树、负责人或授权，已保留原记录"}
+
+func requireSyncAttempt(r domain.Reader, state worktreeReviewState, task domain.TaskDetails) error {
+	a, t := state.attempt, state.turn
+	if state.volume != nil || t.Receipt == nil || t.Receipt.NativeWorker != nil || t.Receipt.WorktreeVolumeLease != nil {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "原生验证工作树和隔离卷暂不支持同步，请保留原工作树"}
+	}
+	if err := checkWorktreeIdle(r, state); err != nil {
+		return err
+	}
+	if _, err := r.NativeVerificationTree(t.Scope, a.ID); err == nil {
+		return syncWorktreeUnavailable
+	} else if !errors.Is(err, domain.NotFound) {
+		return err
+	}
+	if task.Status == domain.TaskCompleted {
+		return requireCompletedTaskAttempt(r, task, a, t)
+	}
+	if task.Status != domain.TaskOpen || task.PauseState == domain.TaskPauseRequested ||
+		task.ID != a.TaskID || task.Revision != a.TaskRevision || task.ProjectID != a.ProjectID || task.ChannelID != a.ChannelID ||
+		task.AssigneeMemberID != t.MemberID || task.Mandate == nil || task.Mandate.AssigneeMemberID != t.MemberID ||
+		task.Assignment == nil || task.Assignment.Status != domain.AssignmentActive || task.Assignment.ID != a.AssignmentID ||
+		task.Assignment.TaskID != task.ID || task.Assignment.MemberID != t.MemberID || task.Assignment.MandateID != task.Mandate.ID ||
+		t.ID != a.TurnID || t.TaskID != task.ID || t.AcceptedAt == nil || t.Receipt.FinishedAt == nil || t.State != a.State || t.Receipt.State != t.State {
+		return syncWorktreeUnavailable
+	}
+	if task.ActiveAttemptID != a.ID {
+		current, err := r.Attempt(a.ProjectID, task.ActiveAttemptID)
+		if err != nil || current.State != domain.RunNotStarted || current.ChannelID != a.ChannelID || current.TaskID != a.TaskID ||
+			current.TaskRevision != a.TaskRevision || current.AssignmentID != a.AssignmentID {
+			return syncWorktreeUnavailable
+		}
+		if source, err := r.InterruptedWorktreeSource(current); err != nil || source != a.ID {
+			return syncWorktreeUnavailable
+		}
+	}
+	if a.CancelRequestedAt != nil && t.CancelRequestedAt != nil && (a.State == domain.RunAborted || a.State == domain.RunSucceeded) {
+		paused, err := r.InterruptedByPause(a)
+		if err != nil {
+			return err
+		}
+		if !paused {
+			x, err := r.CurrentExecutorSwitch(a.AssignmentID)
+			if err != nil || x.Status != domain.SwitchReady || x.AttemptID != a.ID || x.TurnID != t.ID || !x.Matches(task) {
+				return syncWorktreeUnavailable
+			}
+		}
+	} else if a.State != domain.RunSucceeded || a.CancelRequestedAt != nil || t.CancelRequestedAt != nil {
+		return syncWorktreeUnavailable
+	}
+	if err := requireActiveScope(r, t.Scope); err != nil {
+		return err
+	}
+	p, err := taskAuthority(r, t.Scope, task)
+	if err != nil {
+		return err
+	}
+	member, err := r.Member(t.Scope, t.MemberID)
+	if err != nil || member.Status != domain.MemberActive || !policyWorkerAllowed(p, member.ID) {
+		return domain.Forbidden
+	}
+	wake, err := r.Wakeup(t.WakeupID)
+	if err != nil || wake.Scope != t.Scope || wake.State != domain.WakeupSettled || wake.AttemptID != a.ID || wake.TaskID != a.TaskID ||
+		wake.MemberID != t.MemberID || wake.AssignmentID != a.AssignmentID || wake.DeliveryID != t.DeliveryID {
+		return syncWorktreeUnavailable
+	}
+	return verifyAttemptActor(r, a, wake)
+}
+
+func checkSyncPublication(r domain.Reader, scope domain.Scope, task domain.ID, merge domain.WorktreeMergeBinding) error {
+	p, err := r.WorktreePublication(scope, task, merge.Repository)
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.Status == "pending" || p.Status == "uncertain" {
+		return domain.Problem{Code: domain.PreconditionRequired, Message: "此仓库有待核对的发布，请先刷新原发布状态"}
+	}
+	if p.PreflightOnly && p.Status == "failed" && p.PublishedHead == "" && p.RemoteHead == "" && p.PullRequest == 0 && p.PRState == "" {
+		return nil
+	}
+	if p.Head != merge.Parent || p.PublishedHead != p.Head || p.RemoteHead != p.Head ||
+		(p.PullRequest != 0 || p.PRState != "") && p.PRState != "OPEN" {
+		return domain.Problem{Code: domain.Conflict, Message: "此仓库已发布。只能同步到已核对的任务分支最新提交，已有 PR 也须保持开放。请先刷新原发布状态"}
+	}
+	return nil
+}
+
+func verifySyncHistory(r domain.Reader, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal) error {
+	seen := make(map[domain.ID]bool)
+	for {
+		if seen[record.TreeID] || record.Status == domain.WorktreeSyncPending || record.RootKey == "" ||
+			seal.Revision == "" || record.Revision != seal.Revision || record.TargetCommit != seal.BaseCommit ||
+			record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree {
+			return syncWorktreeUnavailable
+		}
+		seen[record.TreeID] = true
+		prior, err := r.WorktreeSeal(record.ProjectID, record.PreviousTreeID)
+		if err != nil {
+			return err
+		}
+		merged := workspacefs.WorktreeThreeWay{Repository: record.Merge.Repository, Target: seal.BaseCommit, Tree: seal.Tree}
+		if prior.Revision == "" || prior.Revision != record.PreviousRevision || prior.Branch != seal.Branch || prior.BaseCommit == seal.BaseCommit ||
+			worktreeMergeVersion(prior, record.SourceKey, merged) != record.Merge.Version {
+			return syncWorktreeUnavailable
+		}
+		if record.PreviousTreeID == record.OriginalTreeID {
+			if record.PreviousKey != record.OriginalKey {
+				return syncWorktreeUnavailable
+			}
+			return nil
+		}
+		previous, err := r.WorktreeSync(record.ProjectID, record.PreviousTreeID)
+		if err != nil {
+			return err
+		}
+		if previous.Status != domain.WorktreeSyncSuperseded || previous.RootKey != record.PreviousKey ||
+			previous.OriginalTreeID != record.OriginalTreeID || previous.OriginalKey != record.OriginalKey ||
+			previous.Scope != record.Scope || previous.TaskID != record.TaskID || previous.TaskRevision != record.TaskRevision ||
+			previous.AttemptID != record.AttemptID || previous.RepositoryID != record.RepositoryID ||
+			previous.SourceKey != record.SourceKey || previous.Merge.Repository != record.Merge.Repository {
+			return syncWorktreeUnavailable
+		}
+		record, seal = previous, prior
+	}
+}
+
+func reserveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record *domain.WorktreeSyncRecord, idem domain.IdempotencyRecord) error {
+	prior, err := tx.ReserveIdempotency(idem)
+	if err != nil {
+		return err
+	}
+	if prior == nil {
+		if err := tx.InsertWorktreeSync(*record); err != nil {
+			return err
+		}
+		emit(events, domain.EventTask, record.Scope, record.TaskID)
+		return nil
+	}
+	if prior.RecordID != record.TreeID || len(prior.Result) != 0 {
+		return domain.Conflict
+	}
+	stored, err := tx.WorktreeSync(record.ProjectID, prior.RecordID)
+	if err != nil {
+		return err
+	}
+	record.RootKey = stored.RootKey
+	if *record != stored {
+		return syncWorktreeUnavailable
+	}
+	return requireNoPendingWorktreeDiscard(tx, record.ProjectID, record.TreeID)
+}
+
+func saveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal, idem domain.IdempotencyRecord) error {
+	if seal.Revision == "" || record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree || idem.RecordID != record.TreeID {
+		return syncWorktreeUnavailable
+	}
+	if err := tx.ActivateWorktreeSync(record, seal.Revision); err != nil {
+		return err
+	}
+	result := record.WorktreeSyncResult
+	result.Revision = seal.Revision
+	for _, event := range []domain.AuditEvent{
+		{ID: newID(), Scope: record.Scope, ActorID: domain.LocalUser, Type: "worktree_seal", EntityType: "worktree",
+			EntityID: record.TreeID, Payload: auditPayload(seal), CreatedAt: now()},
+		{ID: newID(), Scope: record.Scope, ActorID: domain.LocalUser, Type: "worktree_synchronized", EntityType: "worktree",
+			EntityID: record.PreviousTreeID, Payload: auditPayload(result), CreatedAt: now()},
+	} {
+		if err := tx.InsertAudit(event); err != nil {
+			return err
+		}
+	}
+	emit(events, domain.EventTask, record.Scope, record.TaskID)
+	idem.Result = auditPayload(result)
+	return tx.CompleteIdempotency(idem)
+}
