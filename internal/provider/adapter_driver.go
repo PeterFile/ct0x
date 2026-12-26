@@ -306,12 +306,18 @@ type compactAdapterDriver struct {
 }
 
 func (d *compactAdapterDriver) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
+	defer cancel()
 	req.Prompt, req.SystemPrompt = "", ""
 	receipt, err := d.execute(ctx, req, req.BindCompaction, true)
 	return compactionReceipt(req.NativeSessionID, receipt), err
 }
 
 func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	return runWithActivity(ctx, req, event, d.Timeout, d.runAdapter)
+}
+
+func (d *adapterDriver) runAdapter(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	return d.execute(ctx, req, event, false)
 }
 
@@ -359,8 +365,6 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return receipt, domain.Problem{Code: domain.Unavailable, Message: "本地 OpenCode 需要 Linux amd64、bubblewrap 与 Landlock"}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
-	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}

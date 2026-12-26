@@ -32,6 +32,8 @@ func (p *cliBinary) compact(ctx context.Context, req domain.RunRequest, driver c
 	if req.NativeSessionID == "" {
 		return domain.CompactionReceipt{State: domain.CompactionFailed}, domain.Invalid
 	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
 	receipt, err := p.run(ctx, req, req.BindCompaction, driver, true)
 	return compactionReceipt(req.NativeSessionID, receipt), err
 }
@@ -122,8 +124,6 @@ func (p *cliBinary) run(ctx context.Context, req domain.RunRequest, event func(d
 	if e := os.MkdirAll(p.runtimeDir, 0700); e != nil {
 		return r, domain.Problem{Code: domain.Internal, Message: "无法创建执行目录"}
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
 	if ctx.Err() != nil {
 		return r, ctx.Err()
 	}

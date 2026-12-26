@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,8 +83,6 @@ func (s *ptyAgentStream) complete() bool {
 }
 
 func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-	ctx, stop := context.WithTimeout(ctx, d.Timeout)
-	defer stop()
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if d.install() != domain.InstallPresent {
 		return receipt, domain.Unavailable
@@ -352,6 +351,9 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 			}
 			if failure != nil {
 				return unknownPTYReceipt(receipt), nil, true, failure
+			}
+			if result == "" {
+				return unknownPTYReceipt(receipt), nil, true, io.ErrUnexpectedEOF
 			}
 			if !exit.OutputComplete || !stream.complete() || exit.Code == nil ||
 				(result != domain.RunSucceeded || *exit.Code != 0) && (result != domain.RunFailed || *exit.Code != 1) {

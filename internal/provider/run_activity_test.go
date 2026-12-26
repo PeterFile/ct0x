@@ -80,6 +80,15 @@ func TestRunActivityRejectsNoiseAndIdenticalRetries(t *testing.T) {
 		event        func(int) domain.ProviderActivity
 	}{
 		{"silence", "进展", nil},
+		{"spinner", "进展", func(i int) domain.ProviderActivity {
+			return domain.ProviderActivity{Text: strings.Repeat(".", i+1), Phase: domain.LiveResponding}
+		}},
+		{"pending tool", "进展", func(i int) domain.ProviderActivity {
+			return domain.ProviderActivity{Tool: &domain.ProviderToolActivity{Key: fmt.Sprint(i), State: domain.LiveToolPending}}
+		}},
+		{"external receipt", "回执", func(int) domain.ProviderActivity {
+			return domain.ProviderActivity{Phase: domain.LiveAwaitingReceipt}
+		}},
 		{"heartbeat", "进展", func(int) domain.ProviderActivity {
 			return domain.ProviderActivity{Phase: domain.LiveThinking, Steerable: true}
 		}},
@@ -96,7 +105,7 @@ func TestRunActivityRejectsNoiseAndIdenticalRetries(t *testing.T) {
 			}}
 		}},
 		{"hung tool", "工具", func(int) domain.ProviderActivity {
-			return domain.ProviderActivity{Tool: &domain.ProviderToolActivity{Key: "cmd", State: domain.LiveToolRunning, Kind: domain.LiveCommand}}
+			return domain.ProviderActivity{Tool: &domain.ProviderToolActivity{Key: "cmd", State: domain.LiveToolRunning, Kind: domain.LiveCommand, LiveToolDetails: domain.LiveToolDetails{Detail: "build"}}}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -151,7 +160,7 @@ func TestRunActivityWaitsForToolsAndQuestions(t *testing.T) {
 			}
 			time.Sleep(20 * time.Minute)
 			if err := ctx.Err(); err != nil {
-				return err
+				t.Fatalf("parallel tool was still active: %v", err)
 			}
 			if err := tool("two", domain.LiveToolSucceeded); err != nil {
 				return err
@@ -162,7 +171,7 @@ func TestRunActivityWaitsForToolsAndQuestions(t *testing.T) {
 			}
 			time.Sleep(time.Hour)
 			if err := ctx.Err(); err != nil {
-				return err
+				t.Fatalf("question was still open: %v", err)
 			}
 			close(ready)
 			<-prompt.Ready
@@ -175,7 +184,7 @@ func TestRunActivityWaitsForToolsAndQuestions(t *testing.T) {
 			return ctx.Err()
 		}}
 		out, err := runProgressScript(t, t.Context(), driver, open)
-		if !errors.Is(err, context.DeadlineExceeded) || out.State != domain.RunUnknown || !strings.Contains(out.Reason, "进展") {
+		if !errors.Is(err, context.DeadlineExceeded) || out.State != domain.RunUnknown || out.Interruption != domain.RunIdleTimeout || !strings.Contains(out.Reason, "进展") {
 			t.Fatalf("idle after question: state=%s reason=%q error=%v", out.State, out.Reason, err)
 		}
 	})
@@ -189,4 +198,116 @@ func TestRunActivityDisconnect(t *testing.T) {
 	if !errors.Is(err, io.ErrUnexpectedEOF) || out.State != domain.RunUnknown || !strings.Contains(out.Reason, "断开") {
 		t.Fatalf("disconnect: state=%s reason=%q error=%v", out.State, out.Reason, err)
 	}
+}
+
+func TestRunActivityCallerCancellationAndTerminalRace(t *testing.T) {
+	for _, complete := range []bool{false, true} {
+		t.Run(fmt.Sprintf("confirmed=%t", complete), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				driver := &progressDriver{script: func(ctx context.Context, _ domain.RunRequest, send func(domain.ProviderEvent) error) error {
+					if complete {
+						time.Sleep(15 * time.Minute)
+						return nil
+					}
+					time.Sleep(time.Minute)
+					cancel()
+					<-ctx.Done()
+					return ctx.Err()
+				}}
+				out, err := runProgressScript(t, parent, driver, nil)
+				if out.Interruption != "" || complete && (err != nil || out.State != domain.RunSucceeded) ||
+					!complete && (!errors.Is(err, context.Canceled) || out.State != domain.RunUnknown) {
+					t.Fatalf("receipt=%+v err=%v", out, err)
+				}
+			})
+		})
+	}
+}
+
+func TestRunActivityProgressAcrossToolUpdates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		driver := &progressDriver{script: func(ctx context.Context, _ domain.RunRequest, send func(domain.ProviderEvent) error) error {
+			sink := activitySink{event: send}
+			for i := range 3 {
+				if err := sink.tool("work", domain.LiveCommand, domain.LiveToolRunning, domain.LiveToolDetails{Detail: fmt.Sprintf("第 %d 项测试", i)}); err != nil {
+					return err
+				}
+				time.Sleep(20 * time.Minute)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+			}
+			return sink.tool("work", domain.LiveCommand, domain.LiveToolSucceeded, domain.LiveToolDetails{})
+		}}
+		if out, err := runProgressScript(t, t.Context(), driver, nil); err != nil || out.State != domain.RunSucceeded {
+			t.Fatalf("tool made progress: %+v %v", out, err)
+		}
+	})
+}
+
+func TestRunActivityReadyQuestionCannotHideStalledDriver(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ready := make(chan struct{})
+		open := func(context.Context, domain.NativeQuestion) (domain.NativePrompt, error) {
+			return domain.NativePrompt{Ready: ready}, nil
+		}
+		driver := &progressDriver{script: func(ctx context.Context, req domain.RunRequest, _ func(domain.ProviderEvent) error) error {
+			prompt, err := req.OpenQuestion(ctx, domain.NativeQuestion{Key: "approval"})
+			if err != nil {
+				return err
+			}
+			defer prompt.Close()
+			close(ready)
+			time.Sleep(16 * time.Minute)
+			return ctx.Err()
+		}}
+		if out, err := runProgressScript(t, t.Context(), driver, open); !errors.Is(err, context.DeadlineExceeded) || out.Interruption != domain.RunIdleTimeout {
+			t.Fatalf("unclaimed answer: %+v %v", out, err)
+		}
+	})
+}
+
+func TestRunActivitySeparateRunsDoNotRenewEachOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := NewDriverRegistry()
+		defer reg.Close()
+		driver := &progressDriver{script: func(ctx context.Context, req domain.RunRequest, send func(domain.ProviderEvent) error) error {
+			if req.SessionID == "quiet" {
+				time.Sleep(17 * time.Minute)
+				return ctx.Err()
+			}
+			for step := range 3 {
+				time.Sleep(8 * time.Minute)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := send(domain.ProviderEvent{Activity: &domain.ProviderActivity{Phase: domain.LiveThinking, PhaseSummary: fmt.Sprintf("正在处理第 %d 项", step)}}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}}
+		driver.spec = DriverSpec{ID: "progress", DisplayName: "活动测试", Transport: "custom"}
+		if err := reg.Register(driver); err != nil {
+			t.Fatal(err)
+		}
+		dir := t.TempDir()
+		run := func(id domain.ID) domain.ExecutionReceipt {
+			req := domain.RunRequest{ProviderID: driver.spec.ID, CWD: dir, SessionID: id, Prompt: "执行"}
+			out, err := reg.Run(t.Context(), req, func(domain.ProviderEvent) error { return nil })
+			if id == "quiet" && !errors.Is(err, context.DeadlineExceeded) || id != "quiet" && err != nil {
+				t.Errorf("%s error: %v", id, err)
+			}
+			return out
+		}
+		quiet := make(chan domain.ExecutionReceipt, 1)
+		go func() { quiet <- run("quiet") }()
+		synctest.Wait()
+		active := run("active")
+		if stalled := <-quiet; stalled.Interruption != domain.RunIdleTimeout || active.State != domain.RunSucceeded {
+			t.Fatalf("quiet=%+v active=%+v", stalled, active)
+		}
+	})
 }

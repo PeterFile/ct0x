@@ -24,6 +24,32 @@ const (
 	RunAbortedAfterCrash RunState = "aborted_after_crash"
 )
 
+type RunInterruption string
+
+const (
+	RunIdleTimeout        RunInterruption = "idle_timeout"
+	RunRepeatedActivity   RunInterruption = "repeated_activity"
+	RunToolTimeout        RunInterruption = "tool_timeout"
+	RunReceiptTimeout     RunInterruption = "receipt_timeout"
+	RunDriverDisconnected RunInterruption = "driver_disconnected"
+)
+
+func (i RunInterruption) Message() string {
+	switch i {
+	case RunIdleTimeout:
+		return "执行长时间没有有效进展，已停止等待"
+	case RunRepeatedActivity:
+		return "执行重复相同活动且没有新进展，已停止等待"
+	case RunToolTimeout:
+		return "工具长时间没有新进展，已停止等待"
+	case RunReceiptTimeout:
+		return "长时间未收到外部执行回执，已停止等待"
+	case RunDriverDisconnected:
+		return "驱动连接已断开，执行结果未确认"
+	}
+	return ""
+}
+
 type CompactionState string
 
 const (
@@ -283,6 +309,7 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	Interruption                RunInterruption              `json:"interruption,omitempty"`
 	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`

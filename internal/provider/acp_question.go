@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
 	"strconv"
 	"strings"
 
@@ -73,7 +74,7 @@ func (a *acpDriver) nextFrame() (json.RawMessage, error) {
 			}
 		}
 		if !ok {
-			return nil, protocolError
+			return nil, io.ErrUnexpectedEOF
 		}
 		return raw, nil
 	}
