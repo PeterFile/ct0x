@@ -215,13 +215,23 @@ func TestDirectChatReconcileVerifiesExitAndResumesQueue(t *testing.T) {
 	if err != nil || out.State != domain.RunFailed {
 		t.Fatal("确认进程退出后无法核对", err)
 	}
-	follow := nextRun(t, f.p)
-	if follow.SessionID == req.SessionID || follow.PromptCacheKey == req.PromptCacheKey || follow.NativeSessionID != "" ||
-		!strings.Contains(follow.Prompt, "独立后续请求") || strings.Contains(follow.Prompt, "不要自动重放") {
-		t.Fatal("错误复用未核实的原生上下文或重新投递了原请求")
+	follow, other := nextRun(t, f.p), nextRun(t, f.p)
+	if other.CWD == req.CWD {
+		follow, other = other, follow
 	}
-	if other := nextRun(t, f.p); !strings.Contains(other.Prompt, "等候空闲名额") {
-		t.Fatal("核对后未释放调度容量")
+	if follow.CWD != req.CWD || other.CWD == "" || other.CWD == req.CWD ||
+		follow.SessionID == other.SessionID || follow.PromptCacheKey == other.PromptCacheKey {
+		t.Fatal("核对后两个私聊未在各自的目录和会话继续")
+	}
+	for _, next := range []domain.RunRequest{follow, other} {
+		if next.SessionID == req.SessionID || next.PromptCacheKey == req.PromptCacheKey || next.NativeSessionID != "" ||
+			strings.Contains(next.Prompt, "不要自动重放") {
+			t.Fatal("错误复用未核实的原生上下文或重新投递了原请求")
+		}
+	}
+	if !strings.Contains(follow.Prompt, "独立后续请求") || strings.Contains(follow.Prompt, "等候空闲名额") ||
+		!strings.Contains(other.Prompt, "等候空闲名额") || strings.Contains(other.Prompt, "独立后续请求") {
+		t.Fatal("核对后未按聊天隔离排队输入")
 	}
 	f.directState(t, a.ID, domain.RunSucceeded)
 	f.directState(t, b.ID, domain.RunSucceeded)
