@@ -2,7 +2,7 @@ package platform
 
 import "agentworkspace/internal/domain"
 
-func reopenTask(tx domain.Transaction, scope domain.Scope, task domain.TaskDetails, owner domain.ID) error {
+func reopenTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.TaskDetails, owner domain.ID) error {
 	if task.Mandate == nil || task.Assignment != nil || task.Status != domain.TaskCompleted {
 		return domain.Conflict
 	}
@@ -56,6 +56,17 @@ func reopenTask(tx domain.Transaction, scope domain.Scope, task domain.TaskDetai
 	}
 	if err := linkTaskMessage(tx, scope, task.ID, turn.ReplyMessageID, domain.Platform, "prior_result"); err != nil {
 		return err
+	}
+	downstream, err := tx.StartedDependents(scope, task.ID, previous.ID)
+	if err != nil {
+		return err
+	}
+	for _, child := range downstream {
+		notice := "上游任务「" + textExcerpt(task.Title, 128) + "」已重开。本任务沿用原结论，不会自动重跑。"
+		if _, err := recordTaskMessage(tx, events, scope, child, domain.Platform, domain.SourcePlatform, notice); err != nil {
+			return err
+		}
+		emit(events, domain.EventTask, scope, child)
 	}
 	return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: scope, ActorID: domain.LocalUser, Type: "task_reopened", EntityType: "task", EntityID: task.ID, Payload: auditPayload(map[string]any{
 		"previous_attempt_id": previous.ID, "completed_at": task.CompletedAt, "previous_owner": turn.MemberID, "owner": owner, "assignment_id": assignment,

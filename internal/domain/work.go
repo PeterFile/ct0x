@@ -20,6 +20,9 @@ const (
 	TaskBlocked       TaskStatus = "blocked"
 	TaskStopped       TaskStatus = "stopped"
 	TaskFailed        TaskStatus = "failed"
+
+	TaskWaitingDependencies TaskStatus = "waiting_dependencies"
+	TaskDependencyFailed    TaskStatus = "dependency_failed"
 )
 
 type TaskKind string
@@ -30,6 +33,7 @@ const (
 )
 
 type TaskInput struct {
+	DependsOn   []ID   `json:"depends_on,omitempty"`
 	Title       string `json:"title"`
 	Description string `json:"description,omitempty"`
 	Requirement string `json:"requirement,omitempty"`
@@ -185,7 +189,8 @@ type TaskEvent struct {
 }
 
 type TaskDetails struct {
-	Activity []TaskEvent `json:"activity,omitempty"`
+	Warnings []TaskDependencyWarning `json:"warnings,omitempty"`
+	Activity []TaskEvent             `json:"activity,omitempty"`
 	Task
 	HandoverPending bool               `json:"handover_pending,omitempty"`
 	Startable       bool               `json:"startable"`

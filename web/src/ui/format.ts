@@ -106,6 +106,7 @@ const tones: Readonly<Record<string, StatusTone>> = {
   stale: "warning",
   conflict: "warning",
   failed: "danger",
+  dependency_failed: "danger",
   failed_reconciled: "danger",
   aborted: "danger",
   aborted_after_crash: "danger",

@@ -36,6 +36,8 @@ describe("TaskOverview", () => {
     mood: string;
   }>([
     { status: "blocked", state: "blocked", tone: "danger", label: "已受阻", mood: "blocked" },
+    { status: "waiting_dependencies", state: "waiting_dependencies", tone: "neutral", label: "等待前置", mood: "waiting" },
+    { status: "dependency_failed", state: "dependency_failed", tone: "danger", label: "前置失败", mood: "blocked" },
     { status: "failed", state: "failed", tone: "danger", label: "执行失败", mood: "blocked" },
     { status: "completed", state: "completed", tone: "success", label: "已完成", mood: "completed" },
     { status: "partial", state: "partial", tone: "warning", label: "部分完成", mood: "waiting" },

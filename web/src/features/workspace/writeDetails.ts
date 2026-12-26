@@ -19,6 +19,7 @@ const resources: Record<string, string> = {
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
+  dependencies: "任务依赖", restore: "恢复任务",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
 };
@@ -210,6 +211,15 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = [field("queue_turn_id") && "排队轮次　" + field("queue_turn_id"),
       field("steer_turn_id") && "补充轮次　" + field("steer_turn_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
+  } else if (last === "restore" && taskId) {
+    action = field("cancelled_at") ? "恢复任务" : "重试任务";
+    warning = "重试可能启动新一轮执行，请核对任务的最新状态。";
+    evidence = field("cancelled_at") ? "停止时间　" + field("cancelled_at") : "原执行　" + field("active_attempt_id");
+  } else if ((last === "dependencies" || last === "subareas") && Array.isArray(input.depends_on)) {
+    action = last === "dependencies" ? "保存依赖" : "创建并等待前置";
+    scope = input.depends_on.length ? "前置任务　" + input.depends_on.map(id => context.tasks?.find(item =>
+      item.project_id === projectId && item.channel_id === channelId && item.id === id)?.title || id).join("、") : "移除全部前置任务";
+    warning = "没有未完成的前置任务时，任务可能立即开始。";
   } else if (stopTask) {
     action = "停止整个任务";
     warning = "重试可能撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源与工作树状态请另查。";
@@ -278,7 +288,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   }
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
-  if (last === "subareas" && input.assignee_member_id) action = "创建并开始";
+  if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
   if ((project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }

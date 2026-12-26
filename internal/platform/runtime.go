@@ -363,6 +363,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppress()
 			}
+			if _, waiting, err := tx.TaskDependencyState(w.Scope, w.TaskID); err != nil {
+				return err
+			} else if waiting {
+				return domain.Conflict
+			}
 			p, err := taskAuthority(tx, w.Scope, task)
 			if errors.Is(err, domain.PreconditionFailed) {
 				return suppress()
@@ -558,6 +563,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			return err
 		}
 		if w.TaskID != "" && task.Assignment.MemberID == member.ID {
+			if err := tx.ConsumeTaskDependencies(w.Scope, w.TaskID); err != nil {
+				return err
+			}
 			if attempt.ID == "" {
 				attempt = domain.Attempt{ID: newID(), ProjectID: w.ProjectID, ChannelID: w.ChannelID, TaskID: w.TaskID,
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}

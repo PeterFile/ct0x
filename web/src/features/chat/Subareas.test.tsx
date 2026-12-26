@@ -67,6 +67,7 @@ beforeEach(() => {
     if (pathname.endsWith("/channels")) return page([{ ...scope, name: "编辑", id: "c" }, { ...scope, name: "讨论", id: "other" }]);
     if (pathname.endsWith("/members")) return page([{ ...scope, name: "小林", id: "m", status: "active" }]);
     if (pathname.endsWith("/tasks")) return page(tasks);
+    if (pathname.endsWith("/task-graph")) return Response.json({ nodes: tasks.map(item => ({ ...item, depends_on: [], editable: false })) });
     if (pathname.endsWith("/me/inbox")) return Response.json([{ ...inbox, subarea_id: "a", subarea_name: task.title, through_message_id: "101" },
       { ...inbox, through_message_id: "102" }]);
     if (pathname.endsWith("/inbox")) return page(id === "a" ? [question] : [main]);
@@ -347,6 +348,30 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   expect(composer()).toHaveValue("");
   fireEvent.click(button("返回主频道"));
   expect(composer()).toHaveValue("尚未发送");
+});
+
+it("子区表单保留前置选择，详情栏显示前置状态和负责人", async () => {
+  const context: SubareaContext = {
+    path, readOnly: false, members: [], tasks: tasks as Task[], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  };
+  render(<><Subareas context={context} onBrowse={vi.fn()} />
+    <SubareaBar task={{ ...task, status: "waiting_dependencies" }} context={context} onDetails={vi.fn()} /></>);
+  const state = screen.getByRole("img", { name: "等待前置" });
+  expect(state).toHaveTextContent("等待前置");
+  expect(state).toHaveAccessibleDescription("负责人不可用");
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "检查排版" } });
+  fireEvent.click(screen.getByText("前置任务"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: task.title }));
+  fireEvent.click(button("关闭子区"));
+  fireEvent.click(button("子区"));
+  fireEvent.click(button("创建"));
+  expect(await screen.findByRole("checkbox", { name: task.title })).toBeChecked();
+  fireEvent.click(button("创建并等待前置"));
+  await waitFor(() => expect(context.onOpen).toHaveBeenCalledWith("b"));
+  expect(writes).toEqual([{ url: path + "/subareas", body: { title: "检查排版", depends_on: ["a"] } }]);
 });
 
 it("创建回执未知时区分原样重试与新草稿，返回保留筛选，归档立即恢复只读", async () => {
