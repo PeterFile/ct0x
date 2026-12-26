@@ -439,7 +439,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		if hasMCP {
-			input.AvailableTools = reader.availableTools(guest)
+			input.AvailableTools = reader.availableTools(guest, len(input.SkillIDs) != 0)
 			req.SystemPrompt += ownerToolPrompt
 		} else if input.TaskID != "" {
 			req.SystemPrompt += " Report any work_inputs still awaiting confirmation."
@@ -659,7 +659,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: req.CWD, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		delegate := access{member: member, task: task, wakeup: w}
-		snapshot.AvailableTools = delegate.availableTools(false)
+		snapshot.AvailableTools = delegate.availableTools(false, false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err
