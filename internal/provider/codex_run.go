@@ -14,7 +14,7 @@ import (
 type codexRun struct {
 	profile   string
 	protocol  codexProtocol
-	steering  *codexSteering
+	steering  *turnSteering
 	identity  domain.ProcessIdentity
 	claim     [32]byte
 	cancelled bool
@@ -63,6 +63,31 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 	cmd, err := codexCommand(binary.Path, profile, p.runtimeDir, req)
 	if err != nil {
 		return r, err
+	}
+	if req.Boundary != nil {
+		source := req.AccountHome
+		if source == "" {
+			source = hostDir("CODEX_HOME", ".codex")
+		}
+		history := codexHistory(p.runtimeDir, req.SessionID)
+		var files []executableFile
+		if binding != nil {
+			files = binding.files
+		}
+		rwRoots := []string{profile, history}
+		if req.AccountID != "" && req.AccountHome != "" {
+			rwRoots = append(rwRoots, req.AccountHome)
+		}
+		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			PolicyDir:       profile,
+			ExecutableFiles: files,
+			ReadOnlyRoots:   profileReadRoots(source, codexProfileLinks...),
+			WritableRoots:   rwRoots,
+		})
+		if wrapErr != nil {
+			return r, wrapErr
+		}
+		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
 	}
 	bind := binding.launchGate(event)
 	if bind != nil {

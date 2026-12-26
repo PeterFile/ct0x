@@ -59,6 +59,14 @@ func stringMap(n *yaml.Node) (map[string]*yaml.Node, error) {
 
 // Unknown fields, anchors/aliases and merge keys are deliberately unsupported.
 func parseHeader(data []byte, parent string) (Metadata, error) {
+	m, err := readMetadata(data)
+	if err == nil && m.Name != parent {
+		return Metadata{}, invalid("技能名称与父目录不符")
+	}
+	return m, err
+}
+
+func readMetadata(data []byte) (Metadata, error) {
 	var doc, extra yaml.Node
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if !utf8.Valid(data) || decoder.Decode(&doc) != nil || len(doc.Content) != 1 || decoder.Decode(&extra) != io.EOF {
@@ -88,8 +96,8 @@ func parseHeader(data []byte, parent string) (Metadata, error) {
 			return Metadata{}, invalid("头部字段未知或不是字符串")
 		}
 	}
-	if len(m.Name) > 64 || !skillName.MatchString(m.Name) || m.Name != parent || !sizedText(m.Description, 1024) {
-		return Metadata{}, invalid("名称、父目录或描述不符合规范")
+	if len(m.Name) > 64 || !skillName.MatchString(m.Name) || !sizedText(m.Description, 1024) {
+		return Metadata{}, invalid("名称或描述不符合规范")
 	}
 	if _, exists := fields["compatibility"]; exists && !sizedText(m.Compatibility, 500) {
 		return Metadata{}, invalid("compatibility 长度必须为 1–500 个字符")

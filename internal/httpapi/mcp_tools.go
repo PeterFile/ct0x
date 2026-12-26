@@ -222,6 +222,6 @@ var memberTools = [...]toolDefinition{
 	makeTool[domain.ToolDelegateInput](domain.ToolDelegateWork),
 	makeTool[domain.ToolHandbackInput](domain.ToolHandbackWork),
 	makeTool[domain.ToolSearchSkillsInput](domain.ToolSearchSkills),
-	makeTool[domain.ToolLoadSkillInput](domain.ToolLoadSkill),
+	makeTool[skillRead](domain.ToolLoadSkill),
 	makeTool[domain.ToolCreateSkillDraftInput](domain.ToolCreateSkillDraft),
 }

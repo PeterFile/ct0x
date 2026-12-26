@@ -494,6 +494,52 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 		}
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
 	}
+	cmd.Env = cleanProcessEnv(cmd.Env, workDir)
+	if req.Boundary != nil {
+		var files []executableFile
+		if binding != nil {
+			files = binding.files
+		}
+		source := req.AccountHome
+		if source == "" {
+			source = hostDir("CLAUDE_CONFIG_DIR", ".claude")
+		}
+		session, err := adapterSessionDirectory(p.runtimeDir, req.ProviderID, req)
+		if err != nil {
+			return r, false, err
+		}
+		profile := filepath.Join(rtDir, "profile")
+		if err := os.Mkdir(profile, 0700); err != nil {
+			return r, false, err
+		}
+		links := []string{"settings.json", "CLAUDE.md", ".credentials.json", ".claude.json", "commands", "agents", "rules", "skills", "plugins", "hooks", "output-styles"}
+		if err := linkProfileFiles(source, profile, links...); err != nil {
+			return r, false, err
+		}
+		if err := os.Symlink(session, filepath.Join(profile, "projects")); err != nil {
+			return r, false, err
+		}
+		roRoots := profileReadRoots(source, links...)
+		if req.AccountID == "" {
+			if file := inspectClaudeHostConfig().claudeJSONReal; file != "" {
+				roRoots = append(roRoots, file)
+			}
+		} else {
+			cmd.Env = setEnvValue(cmd.Env, "HOME", profile)
+		}
+		cmd.Env = setEnvValue(cmd.Env, "CLAUDE_CONFIG_DIR", profile)
+		rwRoots := []string{rtDir, workDir, session}
+		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			PolicyDir:       rtDir,
+			ExecutableFiles: files,
+			ReadOnlyRoots:   roRoots,
+			WritableRoots:   rwRoots,
+		})
+		if wrapErr != nil {
+			return r, false, wrapErr
+		}
+		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
+	}
 
 	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
 	if err != nil {

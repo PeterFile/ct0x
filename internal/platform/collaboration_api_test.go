@@ -436,9 +436,9 @@ func TestTaskLocalRunsPreserveMemberSession(t *testing.T) {
 	special := f.next(t)
 	checkPromptTools(t, f.fixture, special.identity, special.request)
 	if special.request.SessionID == ordinary.request.SessionID || special.request.NativeSessionID != "" ||
-		special.request.CWD == ordinary.request.CWD || strings.Contains(special.request.Prompt, chatContent) {
-		t.Errorf("task-local run did not isolate the provider session, directory and input: session %q, native %q, cwd %q, prompt %s",
-			special.request.SessionID, special.request.NativeSessionID, special.request.CWD, special.request.Prompt)
+		special.request.CWD != ordinary.request.CWD || strings.Contains(special.request.Prompt, chatContent) {
+		t.Errorf("task-local run did not isolate session/input or share project workspace: session %q, native %q, cwd %q (ordinary %q), prompt %s",
+			special.request.SessionID, special.request.NativeSessionID, special.request.CWD, ordinary.request.CWD, special.request.Prompt)
 	}
 	id := special.identity
 	close(owner.release)

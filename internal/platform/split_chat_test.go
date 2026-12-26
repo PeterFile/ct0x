@@ -97,12 +97,16 @@ func TestSplitChatWork(t *testing.T) {
 				work.finish <- "等待接口"
 			}
 			child := next(data.ID)
-			if child.request.CWD == work.request.CWD || !child.request.SingleUse {
-				t.Fatal("协作目录未隔离")
+			if child.request.CWD == "" || child.request.CWD != work.request.CWD || !child.request.SingleUse ||
+				child.request.SessionID == work.request.SessionID || child.request.NativeSessionID != "" {
+				t.Fatal("协作成员应共用托管工作区，并使用独立的委派会话")
 			}
 			if running {
 				if err := os.WriteFile(filepath.Join(work.request.CWD, "board.html"), []byte("board"), 0600); err != nil {
 					t.Fatal(err)
+				}
+				if data, err := os.ReadFile(filepath.Join(child.request.CWD, "board.html")); err != nil || string(data) != "board" {
+					t.Fatalf("协作成员无法读取负责人写入的文件 %q, %v", data, err)
 				}
 				work.finish <- "等待接口"
 			}

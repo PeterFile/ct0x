@@ -18,12 +18,14 @@ func codexHistory(root string, session domain.ID) string {
 	return filepath.Join(root, "codex-sessions", fmt.Sprintf("%x", sha256.Sum256([]byte(session))), "sessions")
 }
 
+var codexProfileLinks = []string{"auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "hooks", "prompts", "requirements.toml", "plugins", "vendor_imports"}
+
 func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, error) {
 	source := req.AccountHome
 	if source == "" {
 		source = hostDir("CODEX_HOME", ".codex")
 	}
-	if err := snapshotProfile(source, dir, "config.toml", "auth.json", "AGENTS.md", "AGENTS.override.md", "rules", "agents", "skills", "hooks.json", "hooks", "prompts", "requirements.toml", "plugins", "vendor_imports"); err != nil {
+	if err := snapshotProfile(source, dir, "config.toml", codexProfileLinks...); err != nil {
 		return nil, err
 	}
 	history := codexHistory(root, req.SessionID)
@@ -37,9 +39,9 @@ func codexCommand(path, dir, root string, req domain.RunRequest) (*exec.Cmd, err
 	cmd := exec.Command(path, codexAppServerArgs(req)...)
 	cmd.Dir = req.CWD
 	if req.AccountID != "" {
-		cmd.Env = append(namedEnvironment(dir), "CODEX_HOME="+dir)
+		cmd.Env = cleanProcessEnv(append(namedEnvironment(dir), "CODEX_HOME="+dir), req.CWD)
 	} else {
-		cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir)
+		cmd.Env = cleanProcessEnv(append(cmd.Environ(), "PATH="+proc.UserPath(), "CODEX_HOME="+dir), req.CWD)
 	}
 	return cmd, nil
 }
@@ -73,7 +75,7 @@ type codexProtocol struct {
 	total                codexReading
 	catalog              [32]byte
 
-	steering *codexSteering
+	steering *turnSteering
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {

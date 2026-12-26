@@ -19,12 +19,12 @@ func NativeHostCredentialPaths() ([]string, error) {
 	if !filepath.IsAbs(home) {
 		return nil, ErrRootChanged
 	}
-	roots := make([]string, 0, 20)
-	for _, name := range strings.Fields(".ssh .config .gnupg .aws .kube .netrc .gitconfig .git-credentials") {
+	roots := make([]string, 0, 28)
+	for _, name := range strings.Fields(".ssh .config .gnupg .aws .kube .netrc .gitconfig .git-credentials .claude.json .opencode") {
 		roots = append(roots, filepath.Join(home, name))
 	}
 	for _, candidate := range []struct{ environment, fallback string }{
-		{"CODEX_HOME", ".codex"}, {"PI_CODING_AGENT_DIR", ".pi/agent"},
+		{"CODEX_HOME", ".codex"}, {"PI_CODING_AGENT_DIR", ".pi/agent"}, {"CLAUDE_CONFIG_DIR", ".claude"},
 	} {
 		path := os.Getenv(candidate.environment)
 		if path == "" {

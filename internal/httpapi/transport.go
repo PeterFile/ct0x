@@ -147,7 +147,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		if r.Method == http.MethodPost {
 			_, pattern := mux.Handler(r)
 			switch pattern {
-			case attemptPath + "/reconcile", domain.MemberMCPPath:
+			case attemptPath + "/reconcile", domain.MemberMCPPath, "/api/v1/skill-imports/preview", "/api/v1/skill-imports":
 				timeout = longMutationTimeout
 			case attemptPath + "/apply-worktree":
 				timeout = worktreePatchTimeout

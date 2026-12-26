@@ -459,7 +459,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if in.TaskID != a.task.ID {
 				return domain.WorkDelegation{}, domain.Forbidden
 			}
-			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput)
+			return s.delegateWork(tx, events, a, a.member.ID, rootBudgetDelegation, in.DelegationInput)
 		})
 	case domain.ToolHandbackWork:
 		in, ok := call.Input.(domain.ToolHandbackInput)
@@ -478,7 +478,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			page, err := r.Skills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			page, err := r.AvailableSkills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
 			for i := range page.Items {
 				page.Items[i].Content = ""
 			}
@@ -726,6 +726,14 @@ func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event,
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
 		out.Delegation, err = s.splitChatWork(tx, events, a, source, *out.Task, in)
+		if err == nil && out.Delegation != nil && out.Delegation.Status == "budget_exhausted" && out.Delegation.DelegateMemberID != "" {
+			out.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{{
+				RecipientMemberID: out.Delegation.DelegateMemberID,
+				Status:            domain.DeliveryOutcomeBudgetExhausted,
+				Reason:            out.Delegation.Notice,
+			}}
+			out.DeliveryNotice = summarizeDeliveryNotice(out.DeliveryOutcomes)
+		}
 	}
 	return out, err
 }

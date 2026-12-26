@@ -95,6 +95,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 	defer func() { err = errors.Join(err, adapter.Close()) }()
 	service, err := platform.New(platform.Config{
 		DataDir:        cfg.dataDir,
+		SkillHTTP:      provider.PublicHTTPTransport(),
 		MaxActive:      cfg.maxActive,
 		MCPURL:         baseURL + domain.MemberMCPPath,
 		MessageRouter:  provider.NewMessageRouter(models),
