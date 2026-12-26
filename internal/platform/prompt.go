@@ -283,7 +283,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				if !replyOnly && input.SubareaID == "" && job.project.RootPath != "" && job.view.mode == originalProject {
 					input.View = "direct"
 					if slices.ContainsFunc(input.Pending, sharedGitRequest) {
-						turnInstructions += " Create a separate worktree only on request. Include only the requested changes in Git commits."
+						turnInstructions += " Create a separate worktree only on request. Include only the requested changes in Git commits. Do not write to remote repositories."
 					}
 				}
 			}
@@ -300,6 +300,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
+			turnInstructions, err = taskPublicationInstructions(tx, job, task)
+			if err != nil {
+				return err
+			}
 			artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, task.ID, taskArtifactSlot(assignment, ""))
 			if err != nil {
 				return err
@@ -374,7 +378,6 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			}
 		}
-		turnInstructions += " The workspace handles remote Git operations requested by the user. Do not push, open or merge pull requests yourself."
 		if tree := job.attempt.Worktree; tree != nil {
 			req.CWD = tree.Path
 			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "Use native tools to edit and verify changes in this separate Git worktree. Report the result. The user can review the diff and merge manually."}
@@ -551,6 +554,33 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		return nil
 	})
 	return plan, err
+}
+
+func taskPublicationInstructions(r domain.Reader, job run, task domain.TaskDetails) (string, error) {
+	const guard = " Do not push, open or merge pull requests yourself."
+	if job.attempt.Worktree == nil {
+		return guard, nil
+	}
+	request, err := r.ActivePublicationRequest(job.turn.Scope, task.ID)
+	if errors.Is(err, domain.NotFound) {
+		return guard, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if request.State != domain.PublicationWaiting || request.TurnID != job.turn.ID || request.AttemptID != job.attempt.ID ||
+		request.TaskRevision != task.Revision || request.AssignmentID != task.Assignment.ID || request.MandateID != task.Mandate.ID ||
+		request.Generation != task.Mandate.AuthorityGeneration {
+		return guard, nil
+	}
+	switch request.Action {
+	case domain.PublicationPush:
+		return guard + " The workspace handles the requested push after task completion and verification.", nil
+	case domain.PublicationCreate:
+		return guard + " The workspace handles pull request creation after task completion and verification, including a push only if needed.", nil
+	default:
+		return guard, nil
+	}
 }
 
 func chatReplyOnly(r domain.Reader, mode projectMode, pending []domain.Message) (bool, error) {

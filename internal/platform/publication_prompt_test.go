@@ -208,6 +208,19 @@ func (offlinePublicationReader) NextPublicationRequest() (domain.PublicationRequ
 	return domain.PublicationRequest{}, domain.NotFound
 }
 
+func checkPublicationGuidance(t *testing.T, run domain.RunRequest, action domain.PublicationAction) {
+	t.Helper()
+	instructions := readTurn(t, run).Instructions
+	if !strings.Contains(instructions, "Do not push, open or merge pull requests yourself.") {
+		t.Fatal("负责人缺少禁止自行发布的提示")
+	}
+	push := strings.Contains(instructions, "The workspace handles the requested push")
+	create := strings.Contains(instructions, "The workspace handles pull request creation")
+	if push != (action == domain.PublicationPush) || create != (action == domain.PublicationCreate) {
+		t.Fatalf("本轮发布提示与用户授权 %q 不符", action)
+	}
+}
+
 func TestPublicationPromptAdmission(t *testing.T) {
 	for _, path := range []string{"chat", "task", "subarea", "owner_choice"} {
 		t.Run(path, func(t *testing.T) {
@@ -255,6 +268,7 @@ func TestPublicationPromptAdmission(t *testing.T) {
 				t.Fatal(err)
 			}
 			run := nextRun(t, f.p)
+			checkPublicationGuidance(t, run, domain.PublicationCreate)
 			if !strings.Contains(run.CWD, "/worktrees/") {
 				t.Fatal("ran in the source checkout")
 			}
@@ -315,6 +329,11 @@ func TestPublicationPromptFollowupBindsOwnerInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := next()
+			if mode == "revoked" {
+				checkPublicationGuidance(t, first.request, domain.PublicationPush)
+			} else {
+				checkPublicationGuidance(t, first.request, "")
+			}
 			publicationFile(t, filepath.Join(first.request.CWD, "first.txt"), "previous")
 			command := "请推送"
 			switch mode {
@@ -354,6 +373,11 @@ func TestPublicationPromptFollowupBindsOwnerInput(t *testing.T) {
 			expected := first.id.AttemptID
 			if mode != "accepted" && mode != "unknown" && mode != "revoked" {
 				follow := next()
+				if mode == "sync" {
+					checkPublicationGuidance(t, follow.request, "")
+				} else {
+					checkPublicationGuidance(t, follow.request, domain.PublicationPush)
+				}
 				expected = follow.id.AttemptID
 				if expected == first.id.AttemptID || follow.id.TaskID != task.ID {
 					t.Fatal("missing owner continuation")
@@ -531,6 +555,7 @@ func TestPublicationPromptExecutorSwitchWithdrawsPriorRequest(t *testing.T) {
 			}
 			waitFor(t, func() bool { return len(ready) > 0 })
 			before := <-ready
+			checkPublicationGuidance(t, before.request, domain.PublicationPush)
 			publicationFile(t, filepath.Join(before.request.CWD, "draft.txt"), "retained")
 			target := domain.BotModel{ProviderID: "other", Model: "pro", ThinkingLevel: "high"}
 			in := domain.ExecutorSwitchInput{TurnID: before.id.TurnID, Action: action, Target: &target}
@@ -540,6 +565,7 @@ func TestPublicationPromptExecutorSwitchWithdrawsPriorRequest(t *testing.T) {
 			before.finish <- "原负责人已完成"
 			waitFor(t, func() bool { return len(ready) > 0 })
 			after := <-ready
+			checkPublicationGuidance(t, after.request, "")
 			if after.request.ProviderID != "other" || after.id.AttemptID == before.id.AttemptID {
 				t.Fatal("executor did not change")
 			}
