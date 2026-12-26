@@ -259,6 +259,38 @@ func TestExecutorSwitchRetryHonorsUnexpiredLimit(t *testing.T) {
 	}
 }
 
+func TestExecutorSwitchBlockedInputsReachDependentTasks(t *testing.T) {
+	f := switchFixture(t, false)
+	first := f.next(t)
+	second := createDependencyTask(t, f.fixture, "整理月报", f.child.ID, f.task.ID)
+	third := createDependencyTask(t, f.fixture, "检查内容", f.owner.ID, second.ID)
+	requestSwitch(t, f, first, domain.SwitchWait)
+	for _, text := range []string{"增加金额列", "按日期排序"} {
+		if _, err := f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: text}, key(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := domain.BudgetConfig{Limits: []domain.BudgetLimit{{Scope: domain.TaskBudget, TargetID: f.task.ID, LimitUSD: 1}}, Rates: []domain.BudgetRate{}}
+	if _, err := f.s.SaveBudgets(f.ctx, cfg, key("deny")); err != nil {
+		t.Fatal(err)
+	}
+	blocked := failedSwitch(t, f, first)
+	if !blocked.Startable || blocked.RetryExecutorSwitch == nil {
+		t.Fatal("切换失败没有保留恢复入口")
+	}
+	checkDependencyTask(t, f.fixture, second.ID, domain.TaskDependencyFailed, 0)
+	checkDependencyTask(t, f.fixture, third.ID, domain.TaskDependencyFailed, 0)
+	graph, err := f.s.TaskGraph(f.ctx, f.scope)
+	if err != nil || len(graph.Nodes) != 3 {
+		t.Fatalf("任务图读取失败 %v", err)
+	}
+	for _, node := range graph.Nodes {
+		if node.ID != f.task.ID && node.Status != domain.TaskDependencyFailed {
+			t.Fatalf("仍需人工恢复时下游显示为 %s", node.Status)
+		}
+	}
+}
+
 func TestExecutorSwitchRetryFromTaskGraph(t *testing.T) {
 	f := switchFixture(t, true, domain.ExecutionReceipt{State: domain.RunNotStarted, WriteEvidence: domain.WriteInputNotSent})
 	first := f.next(t)
