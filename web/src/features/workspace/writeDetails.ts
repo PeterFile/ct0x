@@ -18,13 +18,13 @@ const resources: Record<string, string> = {
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   repositories: "项目仓库",
+  publication: "GitHub 发布",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   dependencies: "任务依赖", restore: "恢复任务",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
-  publication: "GitHub 发布",
 };
 
 function decode(value?: string) {

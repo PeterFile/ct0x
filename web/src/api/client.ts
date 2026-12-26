@@ -1,5 +1,5 @@
-import { matchesImport, matchesSkillImport } from "./skills";
 import { isPublicationAction } from "./publication";
+import { matchesImport, matchesSkillImport } from "./skills";
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
