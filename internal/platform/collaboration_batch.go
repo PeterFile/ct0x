@@ -121,6 +121,11 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 			pending++
 			continue
 		}
+		if d.RetryPending() {
+			pending++
+			running = true
+			continue
+		}
 		if d.Status == "reported" {
 			if scheduler.Active(d.ExecutionState) {
 				pending++

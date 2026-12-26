@@ -67,7 +67,9 @@ func settlePrerequisites(tx domain.Transaction, events *[]domain.Event, task dom
 		if err != nil {
 			return nil, err
 		}
-		if owner.TurnID != "" {
+		if owner.TurnID == "" {
+			turn.State = owner.State
+		} else {
 			turn, err = tx.Turn(owner.TurnID)
 			if err != nil {
 				return nil, err
@@ -154,6 +156,15 @@ func dependencyReports(r domain.Reader, task domain.TaskDetails, d domain.WorkDe
 	var ids []domain.ID
 	for _, id := range d.DependsOn {
 		if id == domain.OwnerPrerequisite {
+			if owner.State == domain.RunNotStarted && owner.WakeupID != "" {
+				wake, err := r.Wakeup(owner.WakeupID)
+				if err != nil {
+					return nil, "", err
+				}
+				if wake.State == domain.WakeupPending && wake.RetryOfTurnID == owner.ID {
+					continue
+				}
+			}
 			if scheduler.Active(owner.State) {
 				continue
 			}
@@ -172,21 +183,8 @@ func dependencyReports(r domain.Reader, task domain.TaskDetails, d domain.WorkDe
 		if prior == nil || prior.Status == "suppressed" || prior.AssignmentID != d.AssignmentID || prior.TaskRevision != d.TaskRevision || prior.ParentDelegationID != d.ParentDelegationID {
 			return nil, "依赖的委派已失效或未能启动，本次分工未启动", nil
 		}
-		if prior.ExecutionState == "" || scheduler.Active(prior.ExecutionState) {
+		if prior.ExecutionState == "" || scheduler.Active(prior.ExecutionState) || prior.RetryPending() {
 			continue
-		}
-		if prior.ExecutionState == domain.RunNotStarted {
-			turn, err := r.LastDeliveryTurn(d.Scope, prior.DeliveryID)
-			if err != nil {
-				return nil, "", err
-			}
-			wake, err := r.Wakeup(turn.WakeupID)
-			if err != nil {
-				return nil, "", err
-			}
-			if wake.State == domain.WakeupPending {
-				continue
-			}
 		}
 		report, ok := reports[prior.ID]
 		if prior.ExecutionState != domain.RunSucceeded || !ok {

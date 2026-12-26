@@ -616,6 +616,11 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		if err := claimRunBatch(tx, turn, batch); err != nil {
 			return err
 		}
+		if w.Reason == "authorized_work" && w.RetryOfTurnID != "" {
+			if err := tx.RebindRetriedDelegations(w, turn); err != nil {
+				return err
+			}
+		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		subarea := w.TaskID
 		if subarea == "" {

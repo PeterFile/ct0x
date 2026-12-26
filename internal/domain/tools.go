@@ -284,6 +284,10 @@ type WorkDelegation struct {
 	Notice              string             `json:"notice,omitempty"`
 }
 
+func (d WorkDelegation) RetryPending() bool {
+	return d.ExecutionState == RunNotStarted && d.WakeupState == WakeupPending
+}
+
 func (d WorkDelegation) DirectDelegator() ID {
 	if d.DelegatorMemberID != "" {
 		return d.DelegatorMemberID

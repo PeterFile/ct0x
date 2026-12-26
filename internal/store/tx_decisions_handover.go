@@ -300,6 +300,8 @@ func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
 	switch {
 	case d.Status == domain.DelegationWaiting:
 		d.State, d.Notice = domain.DelegationWaiting, "等待依赖的工作交回"
+	case d.RetryPending():
+		d.State, d.Notice = "queued", "本轮尚未启动，已排队重试"
 	case d.ExecutionState == domain.RunUnknown:
 		d.State = "awaiting_reconciliation"
 		d.NeedsAttention = true
@@ -412,6 +414,23 @@ func (r repository) WorkReport(s domain.Scope, task, report domain.ID) (domain.W
 func (r repository) WorkReports(s domain.Scope, task domain.ID, q domain.PageQuery) (domain.Page[domain.WorkReport], error) {
 	return readPage(r, scanWorkReport, q, func(w domain.WorkReport) []string { return timeKey(w.CreatedAt, w.ID) },
 		workReportSelect, "created_at, id", s.ProjectID, s.ChannelID, task)
+}
+
+func (r repository) RebindRetriedDelegations(w domain.Wakeup, turn domain.Turn) error {
+	return r.exec(`UPDATE task_work_delegations AS d SET author_turn_id=?1, author_attempt_id=?2
+  WHERE d.author_turn_id=?3 AND d.parent_delegation_id IS NULL AND d.task_id=?4
+    AND d.project_id=?5 AND d.channel_id=?6 AND d.assignment_id=?7 AND d.owner_member_id=?8
+    AND EXISTS(SELECT 1 FROM turns prior JOIN turns current ON current.wakeup_id=prior.wakeup_id
+        AND current.delivery_id=prior.delivery_id AND current.member_id=prior.member_id
+        AND current.task_id=prior.task_id AND current.project_id=prior.project_id AND current.channel_id=prior.channel_id
+      JOIN wakeups wake ON wake.id=current.wakeup_id AND wake.member_id=d.owner_member_id
+        AND wake.reason='authorized_work' AND wake.assignment_id=d.assignment_id AND wake.task_id=d.task_id
+        AND wake.state='claimed' AND wake.attempt_id=?2
+      JOIN attempts a ON a.id=?2 AND a.turn_id=current.id AND a.task_revision=d.task_revision
+        AND a.assignment_id=d.assignment_id AND a.task_id=d.task_id
+      WHERE prior.id=?3 AND prior.state='not_started' AND prior.accepted_at IS NULL
+        AND current.id=?1 AND current.state='starting')`,
+		turn.ID, w.AttemptID, w.RetryOfTurnID, w.TaskID, w.ProjectID, w.ChannelID, w.AssignmentID, w.MemberID)
 }
 
 func (r repository) InsertDelegation(d domain.WorkDelegation) error {

@@ -407,6 +407,7 @@ type Transaction interface {
 	InsertExplanation(Scope, ID, string, RunExplanation) error
 	SaveExperience(ProjectExperience) error
 	InsertDelegation(WorkDelegation) error
+	RebindRetriedDelegations(Wakeup, Turn) error
 	InsertWorkReport(WorkReport) error
 	InsertDiscussion(Discussion) error
 	InsertDiscussionEvent(DiscussionEvent) error
