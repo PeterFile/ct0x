@@ -228,7 +228,8 @@ func verifySetupLaunch(r domain.Reader, job run, repo domain.ProjectRepository, 
 
 func verifyPausedSetup(r domain.Reader, job run, state worktreeReviewState) error {
 	a, t := state.attempt, state.turn
-	if job.wakeup.Reason != "task_resume" || a.AssignmentID != job.attempt.AssignmentID || t.CancelRequestedAt == nil ||
+	resume := job.wakeup.Reason == "task_resume" || job.wakeup.Reason == "task_input"
+	if !resume || a.AssignmentID != job.attempt.AssignmentID || t.CancelRequestedAt == nil ||
 		t.AcceptedAt != nil || t.Receipt.AcceptedAt != nil || t.Receipt.Process != (domain.ProcessIdentity{}) ||
 		t.Process != (domain.ProcessIdentity{BootID: t.Process.BootID}) || t.Process.BootID != "" && !strings.HasPrefix(t.Process.BootID, gatedLaunchBootPrefix) ||
 		state.volume != nil || state.seal.Revision != "" || t.Receipt.NativeWorker != nil || t.Receipt.WorktreeVolumeLease != nil {

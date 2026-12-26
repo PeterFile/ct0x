@@ -107,7 +107,7 @@ func TestRepositorySetupFreshContinuation(t *testing.T) {
 
 func TestRepositorySetupPauseResume(t *testing.T) {
 	requireRepositorySandbox(t)
-	for _, change := range []string{"revoke", "correct", "unknown"} {
+	for _, change := range []string{"revoke", "correct", "unknown", "revoke-input", "unknown-input", "cancel-input"} {
 		t.Run(change, func(t *testing.T) {
 			f, repo, a := newSetupTask(t, "printf partial > partial\nsleep 60\n", true)
 			if err := f.s.Start(f.ctx); err != nil {
@@ -118,7 +118,12 @@ func TestRepositorySetupPauseResume(t *testing.T) {
 				_, err := os.Stat(filepath.Join(old, "partial"))
 				return err == nil
 			})
-			if _, err := f.s.SetTaskPause(f.ctx, f.scope, a.TaskID, true, key("pause setup")); err != nil {
+			paused := change != "cancel-input"
+			if paused {
+				if _, err := f.s.SetTaskPause(f.ctx, f.scope, a.TaskID, true, key("pause setup")); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := f.s.CancelAttempt(f.ctx, f.scope.ProjectID, a.ID, key("cancel setup")); err != nil {
 				t.Fatal(err)
 			}
 			stopped := failedSetupTurn(t, f, a.ID)
@@ -126,10 +131,12 @@ func TestRepositorySetupPauseResume(t *testing.T) {
 				t.Fatalf("初始化中断状态 %s", stopped.State)
 			}
 			checkSetupAudit(t, f, a.ID, "setup_failed")
-			waitFor(t, func() bool {
-				task, err := f.s.Task(f.ctx, f.scope, a.TaskID)
-				return err == nil && task.PauseState == domain.TaskPaused
-			})
+			if paused {
+				waitFor(t, func() bool {
+					task, err := f.s.Task(f.ctx, f.scope, a.TaskID)
+					return err == nil && task.PauseState == domain.TaskPaused
+				})
+			}
 			project := f.scope.ProjectID
 			if change == "correct" {
 				if err := os.WriteFile(filepath.Join(repo.root, domain.DefaultRepositorySetupPath), []byte("printf ready > ready\n"), 0600); err != nil {
@@ -146,22 +153,62 @@ func TestRepositorySetupPauseResume(t *testing.T) {
 			} else if _, err := f.s.RevokeRepositorySetup(f.ctx, project, project, key("revoke paused")); err != nil {
 				t.Fatal(err)
 			}
-			if change == "unknown" {
+			unknown := change == "unknown" || change == "unknown-input"
+			if unknown {
 				if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 					return tx.InsertAudit(domain.AuditEvent{ID: "uncertain-setup", Scope: f.scope, ActorID: domain.Platform, Type: "setup_unknown", EntityType: "repository_setup", EntityID: stopped.ID, Payload: []byte("{}"), CreatedAt: stopped.UpdatedAt})
 				}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if _, err := f.s.SetTaskPause(f.ctx, f.scope, a.TaskID, false, key("resume setup")); err != nil {
-				t.Fatal(err)
+			var input domain.TaskWorkInput
+			if strings.HasSuffix(change, "-input") {
+				var err error
+				input, err = f.s.AddWorkInput(f.ctx, f.scope, a.TaskID, domain.WorkInput{Content: "按补充说明继续"}, key("supplement setup"))
+				if err != nil || input.Status != "pending" || input.SourceMessageID == "" || input.AssignmentID != a.AssignmentID ||
+					input.TaskRevision != a.TaskRevision || input.WorkerMemberID != stopped.MemberID {
+					t.Fatalf("补充说明没有绑定原任务和负责人 %v", err)
+				}
+			}
+			if paused {
+				if _, err := f.s.SetTaskPause(f.ctx, f.scope, a.TaskID, false, key("resume setup")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			id := setupResumeAttempt(t, f, a)
-			if change == "unknown" {
-				failedSetupTurn(t, f, id)
+			if unknown || !paused {
+				if turn := failedSetupTurn(t, f, id); !strings.Contains(turn.Reason, "上一轮") {
+					t.Fatalf("续做未因原执行证据不足停止 %s", turn.Reason)
+				}
 				return
 			}
 			req := nextSetupRun(t, f, id)
+			if input.ID != "" {
+				if !strings.Contains(req.Prompt, input.Content) || !strings.Contains(req.Prompt, string(input.SourceMessageID)) {
+					t.Fatal("恢复后没有收到原补充消息")
+				}
+				if err := f.db.View(f.ctx, func(r domain.Reader) error {
+					current, err := r.Attempt(project, id)
+					if err != nil {
+						return err
+					}
+					turn, err := r.Turn(current.TurnID)
+					if err != nil {
+						return err
+					}
+					wake, err := r.Wakeup(turn.WakeupID)
+					if err != nil {
+						return err
+					}
+					if wake.Reason != "task_input" || wake.AttemptID != id || wake.MemberID != input.WorkerMemberID {
+						return errors.New("恢复没有沿用负责人的 task_input")
+					}
+					t.Log("暂停期间的补充说明通过 task_input 送达原负责人")
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if req.CWD == old || req.CWD == repo.root {
 				t.Fatal("复用了已中断的目录")
 			}
