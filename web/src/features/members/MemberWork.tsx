@@ -33,7 +33,7 @@ type WorkContext = {
 export const MemberWork = createContext<WorkContext | undefined>(undefined);
 
 const groups = { turns: "当前运行", tasks: "负责和受托的任务", history: "历史记录" } as const;
-const delegationLabels = { active: "已委派", reported: "已回报", suppressed: "已停止" };
+const delegationLabels = { active: "已委派", waiting_dependencies: "等待依赖", reported: "已回报", suppressed: "已停止" };
 const kinds = { turn: "追踪", task: "负责", delegation: "受托" };
 
 function WorkTime({ at }: { at: string }) {

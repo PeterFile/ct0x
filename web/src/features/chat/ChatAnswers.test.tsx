@@ -423,3 +423,22 @@ it("输入与 CLI 选项相同的文字或引用确认卡只发送普通消息",
   expect(writes[0]).toMatchObject({ url: path + "/messages", body: { content: "我选仅允许本次", reply_to_message_id: "q" } });
   expect(onAnswer).not.toHaveBeenCalled();
 });
+
+it.each([false, true])("委派目标与待答问题冲突时按显式选择发送并清空对应草稿，主动回复 %s", async explicit => {
+  const area = { subarea_id: "task", task_id: "task" };
+  const { view, writes } = setup({ items: [{ ...question, ...area }], receipt: area });
+  const runTargets = { items: [{ task_id: area.task_id, turn_id: "delegation", member_id: member.id,
+    state: "running" as const, delegated: true, steerable: true }], retry: vi.fn(), loading: false, failed: false };
+  render(<Chat {...view({ ...decision, ...area }).props} subareaId={area.subarea_id} runTargets={runTargets} />);
+  await screen.findByRole("article");
+  fireEvent.change(screen.getByRole("combobox", { name: "消息目标" }), { target: { value: "delegation" } });
+  if (explicit) reply();
+  change("我选择 CSV");
+  enter();
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].url).toBe(explicit ? "/api/v1/me/decisions/one/answer" : path + "/messages");
+  expect(writes[0].body).toEqual(explicit
+    ? { version: 3, text: "我选择 CSV", chat_source: { project_id: "project", channel_id: "channel", subarea_id: "task", message_id: "q" } }
+    : { content: "我选择 CSV", subarea_id: "task", queue_turn_id: "delegation" });
+  await waitFor(() => expect(input()).toHaveValue(""));
+});

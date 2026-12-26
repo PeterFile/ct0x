@@ -30,7 +30,7 @@ export function hasMention(text: string) {
 }
 
 export function plainReply(draft: Draft) {
-  return !draft.recipients.length && !draft.references?.length && !draft.attachments?.length && !hasMention(draft.content);
+  return !draft.runTarget && !draft.recipients.length && !draft.references?.length && !draft.attachments?.length && !hasMention(draft.content);
 }
 
 export function matchAnswer(path: string, draft: Draft, latest?: Message, decisions?: ReadonlyMap<string, Decision>): Quote | undefined {

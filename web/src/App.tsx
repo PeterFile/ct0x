@@ -21,6 +21,7 @@ import { useExperienceShares, type ExperiencePage } from "./features/chat/Experi
 import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
+import { useRunTargets } from "./features/chat/RunDestination";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
@@ -245,6 +246,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const inlineSearch = !mobile && !compactSearch && space !== "narrow";
   const tasks = useChannelTasks(path, revision("task", scope) + revision("turn", scope) + revision("decision", scope), status === "live");
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
+  const runTargets = useRunTargets(!scopeArchived && !page ? scope : undefined,
+    revision("turn", scope) + revision("task", scope) + Number(status === "live"), status === "offline");
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const sidebarPage = panel === "decisions" ? "tasks" : panel;
   const scopedPage = !page && path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
@@ -895,7 +898,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       uploads={chatUploads.uploads.filter(entry => entry.path === path && entry.subareaId === areaId)}
       onUpload={files => chatUploads.add(path, files, areaId)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
-      activity={areaId === subareaId ? activity : undefined}
+      runTargets={runTargets} activity={areaId === subareaId ? activity : undefined}
       activityFresh={areaId === subareaId ? activityFresh : false}
       administratorId={channel?.default_chat_member_id}
       answersByMessage={answersByMessage} onAnswerHistory={setAnswerChannel} onSubareaHistory={setSubareaChannel}

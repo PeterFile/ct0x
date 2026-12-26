@@ -72,3 +72,30 @@ it.each([
   expect(routeText(route, undefined, false, false)).toEqual({ text: "等待用户决定 " + detail });
   expect(decisionAction(route, { ...question, status: "withdrawn" })).toBeUndefined();
 });
+
+it("插话未接受时只有入队回执才能显示已排队", () => {
+  expect(routeText({ status: "unavailable", steer_state: "rejected" }, undefined, false, false).text).toBe("插话未送达");
+  expect(resolved("", { queue_state: "suppressed", steer_state: "rejected" }).text).toBe("插话未送达，后续投递已停止");
+  expect(resolved("", { queue_state: "suppressed" }).text).toBe("有投递已停止");
+});
+
+it.each([
+  ["queued", "queued", "已排到下一轮"],
+  ["processing", "queued", "插话未送达，正在转交后续消息"],
+  ["awaiting_reconciliation", "queued", "插话未送达，后续投递待核对"],
+  ["suppressed", "suppressed", "插话未送达，后续投递已停止"],
+  ["settled", "delivered", "插话未送达，成员已收到后续消息"],
+  ["settled", "failed", "插话未送达，后续投递失败"],
+] as const)("插话回落按队列 %s 和投递结果 %s 显示当前进度", (queue_state, status, expected) => {
+  const route: MessageRoute = { status: "resolved", steer_state: "rejected", queue_state,
+    delivery_outcomes: [{ recipient_member_id: "worker", status }] };
+  expect(routeText(route, "验收", false, false).text).toBe(expected);
+});
+
+it("插话回落没有对应的排队证据时不显示已排队", () => {
+  expect(resolved("", { steer_state: "rejected" }).text).toBe("插话未送达");
+  expect(resolved("", { steer_state: "rejected", queue_state: "settled" }).text).toBe("插话未送达，后续投递结果待核对");
+  expect(resolved("", { steer_state: "accepted", delivery_outcomes: [{ recipient_member_id: "worker", status: "steered" }] }).text)
+    .toBe("已补充到当前轮");
+  expect(routeText({ status: "pending", steer_state: "unknown" }, "验收", false, false).text).toBe("等待确认");
+});
