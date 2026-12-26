@@ -319,7 +319,11 @@ func TestProviderFixture(t *testing.T) {
 					os.Exit(15)
 				}
 			}
-			piResult(map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": piModel}})
+			state := map[string]any{"sessionId": "native-1", "sessionFile": sessionFile, "model": map[string]string{"provider": "openai-codex", "id": piModel}}
+			if strings.HasPrefix(mode, "pi-steer-") {
+				state["steeringMode"] = "one-at-a-time"
+			}
+			piResult(state)
 		case "get_session_stats":
 			switch mode {
 			case "pi-warm-stats-disconnect":
@@ -370,6 +374,9 @@ func TestProviderFixture(t *testing.T) {
 				emit(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]string{"type": "text_delta", "delta": "stale turn"}})
 			}
 			piResult(map[string]string{"disposition": "started"})
+			if strings.HasPrefix(mode, "pi-steer-") {
+				piSteerFixture(scan, mode)
+			}
 			if mode == "pi-interrupt" {
 				time.Sleep(15 * time.Second)
 				os.Exit(31)
@@ -401,7 +408,9 @@ func TestProviderFixture(t *testing.T) {
 					os.Exit(0)
 				}
 			}
-			emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": "only new input"}})
+			if !strings.HasPrefix(mode, "pi-steer-") {
+				emit(map[string]any{"type": "message_end", "message": map[string]string{"role": "user", "content": "only new input"}})
+			}
 			for i, arg := range args {
 				if arg == "--session-dir" {
 					if err := os.WriteFile(filepath.Join(args[i+1], "fixture.jsonl"), []byte("{\"type\":\"session\",\"id\":\"native-1\"}\n"), 0600); err != nil {
@@ -414,6 +423,9 @@ func TestProviderFixture(t *testing.T) {
 				"content": []any{map[string]string{"type": "text", "text": "答复"}},
 				"usage":   map[string]int{"input": 25, "cacheRead": 75, "cacheWrite": 0, "output": 6},
 			}})
+			if strings.HasPrefix(mode, "pi-steer-") {
+				emit(map[string]string{"type": "agent_end"})
+			}
 			emit(map[string]any{"type": "agent_settled", "aborted": false})
 		case "compact":
 			if slices.Contains(args, "--aw-questions") {

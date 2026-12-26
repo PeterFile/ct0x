@@ -635,14 +635,18 @@ func piResponseWithID(w *wire, command, id string, params map[string]any) (json.
 }
 
 type piState struct {
-	ThinkingLevel             string
-	SessionID, SessionFile    string
-	IsStreaming, IsCompacting bool
-	Model                     struct {
+	ThinkingLevel, SteeringMode string
+	SessionID, SessionFile      string
+	IsStreaming, IsCompacting   bool
+	Model                       struct {
 		piModelInfo
 		Provider, ID, API, BaseURL string
 		Cost                       usage.Price
 	}
+}
+
+func (s piState) canSteer() bool {
+	return s.SteeringMode == "all" || s.SteeringMode == "one-at-a-time"
 }
 
 func (s piState) model() domain.ConnectionModel {
@@ -711,7 +715,7 @@ func samplePiContextWindow(w *wire, state piState, generation string) (*domain.C
 	}, nil
 }
 
-func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool) error {
+func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionReceipt, event func(domain.ProviderEvent) error, compact bool, steering *piSteering) error {
 	model := state.model()
 	r.NativeSessionID = state.SessionID
 	r.Provider = &domain.ProviderRunEvidence{Connection: domain.ConnectionEvidence{ResolvedModel: model, AccountProvider: model.Provider}, ObservedAt: time.Now().UTC()}
@@ -731,7 +735,12 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 		r.State = domain.RunSucceeded
 		return nil
 	}
-	if err := w.send(map[string]any{"type": "prompt", "id": "prompt", "message": req.Prompt}); err != nil {
+	promptID := "prompt"
+	if steering != nil {
+		promptID += "-" + rand.Text()
+		defer steering.end()
+	}
+	if err := w.send(map[string]any{"type": "prompt", "id": promptID, "message": req.Prompt}); err != nil {
 		return err
 	}
 	var lastStop string
@@ -750,12 +759,16 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 	var liveStarted, liveAssistant, newText bool
 	for !accepted || settled == nil {
 		var frame piFrame
-		if err := questions.read(w, &frame); err != nil {
+		if err := questions.read(w, &frame, steering); err != nil {
 			return err
 		}
 		switch frame.Type {
 		case "response":
-			if frame.ID != "prompt" || frame.Command != "prompt" {
+			if steering != nil && frame.Command == "steer" {
+				steering.response(frame)
+				continue
+			}
+			if frame.ID != promptID || frame.Command != "prompt" {
 				continue
 			}
 			var data struct{ Disposition string }
@@ -830,6 +843,9 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			if json.Unmarshal(frame.Message, &msg) != nil {
 				return protocolError
 			}
+			if steering != nil && liveStarted && msg.Role == "user" {
+				steering.userMessage(state.SessionID, promptID, msg.Content)
+			}
 			if msg.Role != "assistant" {
 				continue
 			}
@@ -889,6 +905,10 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 				if first && lastStop != "error" && lastStop != "aborted" {
 					r.FirstCallUsage = &count
 				}
+			}
+		case "agent_end":
+			if steering != nil {
+				steering.end()
 			}
 		case "agent_settled":
 			settled = frame.Aborted

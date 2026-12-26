@@ -64,7 +64,7 @@ func TestPiContextWindowAfterSettledTurn(t *testing.T) {
 			}
 			w := &wire{ctx: ctx, input: input, incoming: incoming}
 			var receipt domain.ExecutionReceipt
-			err = runPi(w, domain.RunRequest{Prompt: "上下文统计测试"}, state, &receipt, nil, false)
+			err = runPi(w, domain.RunRequest{Prompt: "上下文统计测试"}, state, &receipt, nil, false, nil)
 			var observation *domain.ContextWindowObservation
 			var sampleErr, wantSampleErr error
 			if err == nil && (receipt.State == domain.RunSucceeded || receipt.State == domain.RunTruncated) {
