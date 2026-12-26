@@ -154,14 +154,19 @@ const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
 	LEFT JOIN wakeups w ON w.delivery_id=d.id AND w.member_id=d.recipient_member_id
 		AND w.project_id=d.project_id AND w.channel_id=d.channel_id))`
 
+const steerRecipient = `COALESCE((SELECT a.targets->>0 FROM delivery_recovery_actions a
+	WHERE s.state='rejected' AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.message_id=m.id
+		AND a.state='replayed' AND a.targets->>0 IS NOT NULL
+	ORDER BY a.created_at DESC LIMIT 1),s.member_id)`
+
 const steerDeliveryOutcomes = `json(CASE
 	WHEN s.state='accepted' THEN json_array(json_object('recipient_member_id',s.member_id,'status','steered',
 		'delivery_id',(SELECT id FROM deliveries WHERE message_id=m.id AND recipient_member_id=s.member_id AND task_input=0)))
 	WHEN s.state='rejected' THEN COALESCE(
 		(SELECT json_array(` + queuedDeliveryOutcome + `) FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
 			AND w.member_id=d.recipient_member_id AND w.project_id=d.project_id AND w.channel_id=d.channel_id
-			WHERE d.message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
-			ORDER BY d.task_input,d.created_at DESC,d.id DESC LIMIT 1),
+			WHERE d.message_id=m.id AND d.recipient_member_id=` + steerRecipient + `
+			AND d.project_id=m.project_id AND d.channel_id=m.channel_id ORDER BY d.task_input LIMIT 1),
 		json_array(json_object('recipient_member_id',s.member_id,
 			'status',CASE WHEN m.task_id IS NULL THEN 'recipient_unavailable' ELSE 'task_state_disallowed' END,
 			'reason','当前运行未接受插话，未能转入队列')))
@@ -186,8 +191,7 @@ const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),
 			WHEN s.state IN ('pending','sending','unknown') THEN 'pending'
 			WHEN s.state='rejected' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id) THEN 'unavailable'
 			ELSE 'resolved' END,
-		'recipient_member_ids',json_array(COALESCE((SELECT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id
-			ORDER BY d.task_input,d.created_at DESC,d.id DESC LIMIT 1),s.member_id)),'steer_state',s.state,
+		'recipient_member_ids',json_array(` + steerRecipient + `),'steer_state',s.state,
 		'delivery_outcomes',` + steerDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
 		FROM message_steers s WHERE s.message_id=m.id),
 	(SELECT json_object(
