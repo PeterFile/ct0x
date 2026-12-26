@@ -58,6 +58,7 @@ async function show(snapshot: Publication, preview: object = {}, readOnly = fals
   fireEvent.click(trigger);
   return {
     trigger, refresh: () => rerender(panel("t", 2)), switchTask: () => rerender(panel("t2", 3)),
+    update: (record: Publication, plan: object) => { snapshot = record; preview = plan; },
     writes: () => request.mock.calls.filter(([, options]) => options?.method === "POST"),
   };
 }
@@ -96,6 +97,58 @@ it("显示其他轮次的发布记录，推送确认必须改用本轮提交", a
   expect(publication().getByText("c".repeat(40))).toBeVisible();
   expect(publication().getByText("远端提交")).toBeVisible();
   click("取消");
+  expect(writes()).toEqual([]);
+});
+
+const followup = { ...open, parent: head, head: "c".repeat(40), can_merge: false };
+const failedPush: Publication = { ...followup, version: 5, status: "failed", action: "push", message: "远端权限不足" };
+
+it("续做推送失败、刷新仍失败时，核对父提交后只能用新预览再次确认", async () => {
+  const old = { ...open, attempt_id: "older", task_revision: 1, revision: "old" };
+  const { writes, update } = await show(old, followup);
+  const responses: Publication[] = [
+    failedPush,
+    { ...failedPush, version: 6, action: "refresh", message: "远端任务分支与发布提交不一致" },
+    { ...followup, version: 8, action: "push", published_head: followup.head, remote_head: followup.head },
+  ];
+  vi.stubGlobal("fetch", async () => {
+    const result = responses.shift()!;
+    update(result, { confirmation: "renewed-" + result.version });
+    return Response.json(result);
+  });
+  fireEvent.click(await find("推送分支"));
+  fireEvent.click(await find("确认推送分支"));
+  await publication().findByText("推送分支 · 操作失败");
+  expect(button("推送分支")).toBeEnabled();
+  click("刷新 GitHub 状态");
+  await publication().findByText("刷新 GitHub 状态 · 操作失败");
+  click("推送分支");
+  await find("确认推送分支");
+  expect(publication().getByText(head)).toBeVisible();
+  expect(publication().getByText(followup.head)).toBeVisible();
+  expect(writes()).toHaveLength(2);
+  click("确认推送分支");
+  await publication().findByText("推送分支 · 已完成");
+  expect(writes().map(([, options]) => options?.body)).toEqual([
+    { action: "push", confirmation: "temporary-grant" }, { action: "refresh" }, { action: "push", confirmation: "renewed-6" },
+  ]);
+});
+
+it.each<Partial<Publication>>([
+  { parent: undefined }, { parent: "d".repeat(40) }, { remote_head: "d".repeat(40) }, { published_head: "d".repeat(40) },
+  { head }, { status: "pending" }, { status: "uncertain" }, { pr_state: "MERGED" }, { pr_state: "CLOSED" },
+])("续做未核对或基线不符时不提供重推 %j", async change => {
+  const { writes } = await show({ ...failedPush, ...change });
+  await find("刷新 GitHub 状态");
+  expect(screen.queryByText("推送分支")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("重推预览更换父提交后不能确认", async () => {
+  const { writes } = await show(failedPush, { parent: "d".repeat(40) });
+  fireEvent.click(await find("推送分支"));
+  await publication().findByRole("alert");
+  expect(screen.queryByText("确认推送分支")).toBeNull();
   expect(writes()).toEqual([]);
 });
 
