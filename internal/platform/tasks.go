@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
 )
 
@@ -28,6 +29,7 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 }
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
+	prompt := s.publicationPrompt(ctx, scope, publication.Task(in))
 	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		if in.AssigneeMemberID != "" {
 			p, err := policy(tx, scope)
@@ -38,9 +40,24 @@ func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.
 			if err != nil {
 				return domain.Task{}, err
 			}
-			return admitTask(tx, events, p, in, source, admissionAuthority{kind: domain.ExplicitAuthority, generation: 1})
+			task, err := admitTask(tx, events, p, in, source, admissionAuthority{kind: domain.ExplicitAuthority, generation: 1})
+			if err != nil {
+				return task, err
+			}
+			return task, prompt.record(tx, events, source, task.ID, domain.PublicationInitial)
 		}
 		task, err := createTask(tx, events, scope, in)
+		if err == nil && prompt.Action != "" {
+			text := strings.Join([]string{in.Title, in.Description, in.Requirement}, "\n")
+			source, sourceErr := recordTaskMessage(tx, events, scope, task.ID, domain.LocalUser, domain.SourceUser, text)
+			if sourceErr != nil {
+				return task, sourceErr
+			}
+			if err := linkTaskMessage(tx, scope, task.ID, source.ID, domain.LocalUser, "publication_request"); err != nil {
+				return task, err
+			}
+			err = publicationNotice(tx, events, scope, task.ID, "任务尚未指派负责人，工作台无法核实发布目标。请在任务完成后重新提出发布请求。")
+		}
 		task.Status = domain.TaskQueued
 		return task, err
 	})
@@ -194,6 +211,9 @@ func cancelTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 			return t.Task, err
 		}
 	}
+	if err := revokePublication(tx, events, scope, t.ID); err != nil {
+		return t.Task, err
+	}
 	t.Status, t.CancelledAt, t.CancelReason = domain.TaskCancelled, &at, reason
 	if err := tx.SaveTask(t.Task); err != nil {
 		return t.Task, err
@@ -249,8 +269,9 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 }
 
 func (s *Service) AddWorkInput(ctx context.Context, scope domain.Scope, id domain.ID, in domain.WorkInput, m domain.Mutation) (domain.TaskWorkInput, error) {
+	prompt := s.publicationPrompt(ctx, scope, publication.Input(in))
 	return mutateScope(ctx, s, "add_work_input:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {
-		return addWorkInput(tx, events, scope, id, in, domain.Message{})
+		return prompt.addInput(tx, events, scope, id, in)
 	})
 }
 

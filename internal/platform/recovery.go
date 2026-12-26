@@ -161,6 +161,11 @@ func startTaskAttempt(tx domain.Transaction, events *[]domain.Event, scope domai
 	if err := checkAttemptRoot(tx, scope, t); err != nil {
 		return a, err
 	}
+	if t.ActiveAttemptID != "" {
+		if err := revokePublication(tx, events, scope, id); err != nil {
+			return a, err
+		}
+	}
 	a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
 		AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
 	if err := tx.SaveAttempt(a); err != nil {
@@ -253,6 +258,11 @@ func (s *Service) CancelAttempt(ctx context.Context, project, id domain.ID, m do
 		a, t, err := execution(tx, project, id)
 		if err != nil {
 			return a, err
+		}
+		if a.TaskID != "" {
+			if err := revokePublication(tx, events, domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID); err != nil {
+				return a, err
+			}
 		}
 		if a.State == domain.RunCancelRequested && t.ID != "" {
 			return a, nil

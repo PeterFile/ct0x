@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
 )
 
@@ -18,6 +19,7 @@ func validMessageInput(in domain.MessageInput) bool {
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
+	prompt := s.publicationPrompt(ctx, scope, publication.Message(scope, in))
 	sent, err := mutateScope(ctx, s, messageRouteOperation, domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
 		target, err := messageTaskTarget(tx, scope, &in)
 		if err != nil {
@@ -28,7 +30,7 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 			return sent, err
 		}
 		for _, id := range in.AttachmentIDs {
-			if !strings.Contains(in.Content, attachmentURL(scope, id)) {
+			if !strings.Contains(in.Content, domain.AttachmentURL(scope, id)) {
 				return sent, domain.Invalid
 			}
 			if err := tx.BindAttachment(scope, id, sent.Message.ID); err != nil {
@@ -36,6 +38,9 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 			}
 		}
 		sent.Message.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
+		if handled, err := prompt.route(tx, events, &sent, target, in); handled || err != nil {
+			return sent, err
+		}
 		if in.SteerTurnID != "" {
 			return sent, s.reserveMessageSteer(tx, sent.Message, in.SteerTurnID)
 		}

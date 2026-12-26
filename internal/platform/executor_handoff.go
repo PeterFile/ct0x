@@ -92,6 +92,9 @@ func settleExecutorSwitch(tx domain.Transaction, events *[]domain.Event, t domai
 			return fail("未切换 Agent。" + stop.reason)
 		}
 	}
+	if err := revokePublication(tx, events, t.Scope, t.TaskID); err != nil {
+		return err
+	}
 	x.Status = domain.SwitchReady
 	return tx.SaveExecutorSwitch(x, prior)
 }

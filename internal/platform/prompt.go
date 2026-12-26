@@ -374,6 +374,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 			}
 		}
+		turnInstructions += " The workspace handles remote Git operations requested by the user. Do not push, open or merge pull requests yourself."
 		if tree := job.attempt.Worktree; tree != nil {
 			req.CWD = tree.Path
 			input.Worktree = &contextpack.WorktreeTarget{Path: tree.Path, Instruction: "Use native tools to edit and verify changes in this separate Git worktree. Report the result. The user can review the diff and merge manually."}

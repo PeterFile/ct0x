@@ -15,10 +15,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func attachmentURL(scope domain.Scope, id domain.ID) string {
-	return "/api/v1/projects/" + string(scope.ProjectID) + "/channels/" + string(scope.ChannelID) + "/attachments/" + string(id) + "/content"
-}
-
 func (s *Service) UploadAttachment(ctx context.Context, scope domain.Scope, name string, body io.Reader, key string) (domain.Attachment, error) {
 	if key == "" || strings.TrimSpace(name) == "" || name == "." || name == ".." || len(name) > 2048 ||
 		!utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {

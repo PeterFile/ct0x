@@ -162,7 +162,7 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 		return err
 	}
 	emit(events, domain.EventTask, scope, task.ID)
-	return nil
+	return completePublicationRequest(tx, events, task.Task, owner)
 }
 
 func displayOwnerAnnouncement(m *domain.Message) {

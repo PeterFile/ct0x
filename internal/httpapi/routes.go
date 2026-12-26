@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"agentworkspace/internal/agentdiscovery"
+	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/providerdir"
 )
@@ -16,11 +17,28 @@ const worktreePublicationPath = attemptPath + "/worktree/publication"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
 
+func localUserRequest(r *http.Request) bool {
+	return len(r.Header.Values("Authorization")) == 0 && (r.Header.Get("Sec-Fetch-Site") != "cross-site" || r.Header.Get("Origin") != "")
+}
+
+func localPromptRequest(r *http.Request) bool {
+	if !localUserRequest(r) || r.Header.Get("Origin") == "" {
+		return false
+	}
+	for header := range r.Header {
+		key := strings.ToLower(header)
+		if key == "authorization" || key == "proxy-authorization" || key == "forwarded" || strings.HasPrefix(key, "x-forwarded-") {
+			return false
+		}
+	}
+	return true
+}
+
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
 	route.Handler = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		if len(r.Header.Values("Authorization")) > 0 || r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Origin") == "" {
+		if !localUserRequest(r) {
 			writeProblem(w, domain.Forbidden)
 			return
 		}
@@ -451,6 +469,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.LeaveMember(q.ctx, q.scope, q.id("member"), mutation)
 		})),
 		change(http.MethodPost, messagesPath, "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
+			if !localPromptRequest(q.r) && publication.Message(q.scope, body).Requested() {
+				return domain.MessageResult{}, domain.Forbidden
+			}
 			return s.SendMessage(q.ctx, q.scope, body, mutation)
 		}),
 		localAccountRoute(read(channelPath+"/dead-letters", pageFields+" state stage recipient_member_id message_id q", func(q request) (domain.Page[domain.DeadLetter], error) {
@@ -476,6 +497,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.RecoverCompaction(q.ctx, q.scope, q.id("session"), mutation)
 		}),
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
+			if !localPromptRequest(q.r) && publication.Task(body).Requested() {
+				return domain.Task{}, domain.Forbidden
+			}
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
 		}),
 		change(http.MethodPut, taskPath+"/dependencies", "", http.StatusOK, func(q request, body domain.TaskDependencyInput, mutation domain.Mutation) (domain.Task, error) {
@@ -485,6 +509,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.RestoreTask(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
+			if !localPromptRequest(q.r) && publication.Task(body.TaskInput).Requested() {
+				return domain.Task{}, domain.Forbidden
+			}
 			return s.CreateSubarea(q.ctx, q.scope, body, mutation)
 		}),
 		change(http.MethodPost, messagesPath+"/{message}/sync", "", http.StatusOK, func(q request, body domain.SyncMessageInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
@@ -506,6 +533,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.StartAttempt(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/work-inputs", "", http.StatusCreated, func(q request, body domain.WorkInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
+			if !localPromptRequest(q.r) && publication.Input(body).Requested() {
+				return domain.TaskWorkInput{}, domain.Forbidden
+			}
 			return s.AddWorkInput(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, taskPath+"/delegations", "", http.StatusCreated, func(q request, body domain.DelegationInput, mutation domain.Mutation) (domain.WorkDelegation, error) {

@@ -8,11 +8,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
 )
 
 func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in domain.SubareaInput, m domain.Mutation) (domain.Task, error) {
+	prompt := s.publicationPrompt(ctx, scope, publication.Task(in.TaskInput))
 	return mutateScope(ctx, s, "create_subarea", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		setup, err := s.channelSetup(tx, scope)
 		if err != nil {
@@ -45,7 +47,11 @@ func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in doma
 		if err != nil {
 			return task, err
 		}
-		return queueNewTask(tx, events, scope, task, assignment, result.Message)
+		queued, err := queueNewTask(tx, events, scope, task, assignment, result.Message)
+		if err != nil {
+			return queued, err
+		}
+		return queued, prompt.record(tx, events, result.Message, task.ID, domain.PublicationInitial)
 	})
 }
 
@@ -183,6 +189,9 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		}
 	}
 	if paused && task.PauseState != domain.TaskPaused {
+		if err := revokePublication(tx, events, scope, task.ID); err != nil {
+			return task.Task, err
+		}
 		turns, err := interruptTaskTurns(tx, events, scope, task.ID)
 		if err != nil {
 			return task.Task, err

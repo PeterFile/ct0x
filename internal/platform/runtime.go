@@ -137,6 +137,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
+	s.wg.Go(func() { s.schedulePublications(ctx) })
 	s.wg.Go(func() { s.initializeBotDocuments(ctx) })
 	s.wg.Go(func() { s.reconcileInterruptedRuns(ctx) })
 	skillState := make(skillScanState)
@@ -582,6 +583,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					TaskRevision: task.Revision, AssignmentID: w.AssignmentID, ActorID: w.MemberID, State: domain.RunStarting, CreatedAt: at, UpdatedAt: at}
 			}
 			attempt.TurnID, w.AttemptID = turn.ID, attempt.ID
+			if err := bindPublicationRun(tx, events, attempt, trigger.ID, w, previousWorktree); err != nil {
+				return err
+			}
 			if err := tx.SaveAttempt(attempt); err != nil {
 				return err
 			}
