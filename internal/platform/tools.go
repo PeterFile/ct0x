@@ -24,6 +24,7 @@ type access struct {
 	policy     domain.Policy
 	attempt    domain.Attempt
 	delegation *domain.WorkDelegation
+	botSkills  []domain.SkillSnapshot
 }
 
 func tokenGeneration(t domain.Turn) int64 {
@@ -124,7 +125,7 @@ func memberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.Tool
 
 func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdentity) ([]domain.ToolName, error) {
 	return view(ctx, s, func(r domain.Reader) ([]domain.ToolName, error) {
-		a, tools, err := memberCatalog(r, id)
+		a, tools, err := memberCatalog(r, id, "")
 		if err != nil {
 			return nil, err
 		}
@@ -134,14 +135,14 @@ func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdenti
 }
 
 func boundMemberAccess(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, error) {
-	a, tools, err := memberCatalog(r, id)
+	a, tools, err := memberCatalog(r, id, tool)
 	if err == nil && !slices.Contains(tools, tool) {
 		return a, domain.Forbidden
 	}
 	return a, err
 }
 
-func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []domain.ToolName, error) {
+func memberCatalog(r domain.Reader, id domain.ExecutionIdentity, tool domain.ToolName) (access, []domain.ToolName, error) {
 	a, err := boundAccess(r, id)
 	if err != nil {
 		return a, nil, err
@@ -182,10 +183,20 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity) (access, []doma
 	if err != nil {
 		return a, nil, err
 	}
-	return a, a.availableTools(guest), nil
+	if (tool == "" || tool == domain.ToolLoadSkill) && a.member.BotID != "" && len(a.member.Tools) == 0 &&
+		len(a.member.Skills) != 0 && teamCoordinator(a.policy, a.member.ID) {
+		a.botSkills, err = r.TurnSkills(a.turn.ID)
+		if err != nil {
+			return a, nil, err
+		}
+		a.botSkills = slices.DeleteFunc(a.botSkills, func(skill domain.SkillSnapshot) bool {
+			return !slices.Contains(a.member.Skills, skill.Name) && !slices.Contains(a.member.Skills, string(skill.ID))
+		})
+	}
+	return a, a.availableTools(guest, len(a.botSkills) != 0), nil
 }
 
-func (a *access) availableTools(guest bool) []domain.ToolName {
+func (a *access) availableTools(guest, hasBoundSkills bool) []domain.ToolName {
 	tools := []domain.ToolName{domain.ToolReadHistory}
 	includeSkillTools := true
 	switch {
@@ -234,6 +245,8 @@ func (a *access) availableTools(guest bool) []domain.ToolName {
 		if a.discussion == publicChat {
 			tools = append(tools, domain.ToolCreateSkillDraft)
 		}
+	} else if a.member.BotID != "" && hasBoundSkills {
+		tools = append(tools, domain.ToolLoadSkill)
 	}
 	return grantedTools(a.member, tools)
 }
@@ -520,9 +533,12 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if err != nil {
 				return err
 			}
-			pinned, err := tx.TurnSkills(a.turn.ID)
-			if err != nil {
-				return err
+			pinned := a.botSkills
+			if len(pinned) == 0 {
+				pinned, err = tx.TurnSkills(a.turn.ID)
+				if err != nil {
+					return err
+				}
 			}
 			for _, r := range pinned {
 				if r.ID == in.SnapshotID {
@@ -538,6 +554,9 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 				if r.Name == record.Name && r.SourceURI == record.SourceURI {
 					return domain.Conflict
 				}
+			}
+			if len(a.botSkills) != 0 {
+				return domain.Forbidden
 			}
 			if err := tx.BindSkill(a.turn.ID, record.ID, now()); err != nil {
 				return err
