@@ -209,7 +209,7 @@ func confirmWorkInput(tx domain.Transaction, events *[]domain.Event, a access, i
 	return out, nil
 }
 
-func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressInput) (domain.ToolReadTaskProgressResult, error) {
+func readTaskProgress(r domain.Reader, dataDir string, a access, in domain.ToolReadTaskProgressInput) (domain.ToolReadTaskProgressResult, error) {
 	taskID := in.TaskID
 	var out domain.ToolReadTaskProgressResult
 	if a.task.ID != "" && a.task.ID != taskID {
@@ -221,18 +221,76 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 	}
 	out = domain.ToolReadTaskProgressResult{TaskID: t.ID, Title: t.Title, Status: t.Status,
 		AssigneeMemberID: t.AssigneeMemberID}
-	owner := a.task.ID == taskID
+	owner := a.member.ID != "" && t.AssigneeMemberID == a.member.ID
+	coordinator := false
 	if !owner {
 		p, err := policy(r, a.turn.Scope)
 		if err != nil {
 			return out, err
 		}
-		if !teamCoordinator(p, a.member.ID) {
-			if in.ReportID != "" {
-				return out, domain.Forbidden
-			}
-			return out, nil
+		coordinator = teamCoordinator(p, a.member.ID)
+	}
+	if !owner && !coordinator {
+		if in.ReportID != "" {
+			return out, domain.Forbidden
 		}
+		return out, nil
+	}
+	attemptID := t.ActiveAttemptID
+	if attemptID == "" {
+		attemptID = t.CompletedAttemptID
+	}
+	if attemptID != "" {
+		attempt, err := r.Attempt(a.turn.Scope.ProjectID, attemptID)
+		if err != nil {
+			return out, err
+		}
+		if attempt.TaskID != t.ID || attempt.ChannelID != a.turn.ChannelID {
+			return out, domain.PreconditionFailed
+		}
+		out.AttemptState = attempt.State
+		out.NeedsReconciliation = attempt.State == domain.RunUnknown
+		if attempt.TurnID != "" {
+			turn, err := r.Turn(attempt.TurnID)
+			if err != nil {
+				return out, err
+			}
+			if turn.TaskID != t.ID || turn.Scope != a.turn.Scope {
+				return out, domain.PreconditionFailed
+			}
+			if turn.Reason == "" && turn.Receipt != nil {
+				turn.Reason = turn.Receipt.Reason
+			}
+			out.AttemptReason = liveRunReason(turn, "", turn.ClaimToken)
+			out.NeedsReconciliation = out.NeedsReconciliation || turn.State == domain.RunUnknown
+		}
+	}
+	readDir, _ := taskArtifactReadDir(dataDir, a.turn.ProjectID, taskID)
+	if readDir != "" {
+		out.ArtifactReadDir = readDir
+		out.Artifacts = scanTaskArtifacts(readDir, "")
+	}
+	for q := (domain.PageQuery{Limit: 100}); ; {
+		delegations, err := r.Delegations(a.turn.Scope, taskID, q)
+		if err != nil {
+			return out, err
+		}
+		for _, d := range delegations.Items {
+			if d.TaskRevision != t.Revision {
+				continue
+			}
+			if readDir != "" {
+				d.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(d.ID))
+			}
+			if d.ExecutionState == domain.RunUnknown || d.State == "awaiting_reconciliation" {
+				out.NeedsReconciliation = true
+			}
+			out.Delegations = append(out.Delegations, d)
+		}
+		if delegations.NextCursor == "" || len(out.Delegations) >= 100 {
+			break
+		}
+		q.Before = delegations.NextCursor
 	}
 	for q := (domain.PageQuery{Limit: 20}); ; {
 		reports, err := r.WorkReports(a.turn.Scope, taskID, q)
@@ -241,9 +299,6 @@ func readTaskProgress(r domain.Reader, a access, in domain.ToolReadTaskProgressI
 		}
 		for _, report := range reports.Items {
 			if report.TaskRevision != t.Revision || in.ReportID != "" && report.ID != in.ReportID {
-				continue
-			}
-			if !owner && (report.CoordinatorMemberID != a.member.ID || report.Kind != "handback") {
 				continue
 			}
 			out.Outcome = report.Outcome

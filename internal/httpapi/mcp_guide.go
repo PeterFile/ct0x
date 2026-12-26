@@ -26,9 +26,9 @@ type toolGuide struct {
 var guideTool = makeTool[toolGuideInput](domain.MemberMCPReadToolGuide)
 
 func readToolGuide(ctx context.Context, s domain.Service, identity domain.ExecutionIdentity, args json.RawMessage) (toolGuide, error) {
-	input, valid := guideTool.decode(args)
-	if !valid {
-		return toolGuide{}, domain.Invalid
+	input, err := guideTool.decode(args)
+	if err != nil {
+		return toolGuide{}, err
 	}
 	name := input.(toolGuideInput).Name
 	names, err := s.ListMemberTools(ctx, identity)
@@ -48,5 +48,5 @@ func readToolGuide(ctx context.Context, s domain.Service, identity domain.Execut
 		}
 		return toolGuide{Name: tool.Name, Description: strings.TrimSpace(string(body)), Schema: tool.Schema}, nil
 	}
-	return toolGuide{}, domain.Invalid
+	return toolGuide{}, domain.Problem{Code: domain.Invalid, Message: "参数 name 不是有效的成员工具名，请传入 tools/list 返回的裸工具名"}
 }

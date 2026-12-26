@@ -1,1 +1,1 @@
-Delegate a focused question to a teammate in this channel. Include the necessary context in question because the teammate does not share your working directory. The task owner summarizes the reports.
+Delegate a focused question to a teammate in this channel. Keep question within 4096 UTF-8 bytes. Include the context or cite files relative to task_artifacts.read_dir. The teammate has a separate working directory and can read shared task artifacts. The task owner summarizes the reports.

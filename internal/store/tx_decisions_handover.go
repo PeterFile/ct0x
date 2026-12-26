@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -226,19 +228,102 @@ const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
 		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
- COALESCE((SELECT t.state FROM turns t WHERE t.project_id=d.project_id AND t.channel_id=d.channel_id
- AND t.task_id=d.task_id AND t.member_id=d.member_id AND t.delivery_id=d.delivery_id
- ORDER BY t.created_at DESC LIMIT 1),'')
- FROM task_work_delegations d JOIN deliveries delivery ON delivery.id=d.delivery_id
+		COALESCE(t.state,''),COALESCE(t.id,''),
+		COALESCE(NULLIF(t.reason,''),NULLIF(t.receipt_json,'')->>'reason',''),COALESCE(t.claim_token,''),
+		COALESCE(w.state,''),COALESCE(r.id,''),
+		CASE WHEN t.id IS NOT NULL THEN NULLIF(COALESCE(NULLIF(t.accepted_at,''),t.created_at),'') END,
+		CASE WHEN t.id IS NOT NULL THEN COALESCE(
+			NULLIF(NULLIF(t.receipt_json,'')->>'finished_at',''),
+			CASE WHEN t.state IN ('not_started','succeeded','failed','aborted','truncated','failed_reconciled','aborted_after_crash')
+				THEN NULLIF(t.updated_at,'') END
+		) END,
+		EXISTS(SELECT 1 FROM task_work_delegations child WHERE child.parent_delegation_id=d.id AND t.id IS NOT NULL AND child.author_turn_id=t.id)
+		FROM task_work_delegations d
+		JOIN deliveries delivery ON delivery.id=d.delivery_id
 		JOIN messages notice ON notice.id=delivery.message_id
+		LEFT JOIN wakeups w ON w.delivery_id=d.delivery_id
+		LEFT JOIN turns t ON t.id=(
+			SELECT t2.id FROM turns t2
+			WHERE t2.project_id=d.project_id AND t2.channel_id=d.channel_id
+				AND t2.task_id=d.task_id AND t2.member_id=d.member_id
+				AND (t2.delivery_id=d.delivery_id OR t2.wakeup_id IN (
+					SELECT w2.id FROM wakeups w2
+					WHERE w2.project_id=d.project_id AND w2.channel_id=d.channel_id
+						AND w2.task_id=d.task_id AND w2.member_id=d.member_id
+						AND w2.reason='delegation_report:'||d.id
+				))
+			ORDER BY t2.created_at DESC, t2.id DESC LIMIT 1
+		)
+		LEFT JOIN task_work_reports r ON r.id=(
+			SELECT r2.id FROM task_work_reports r2
+			WHERE r2.delegation_id=d.id AND r2.kind='delivered'
+			ORDER BY r2.ordinal DESC LIMIT 1
+		)
 		WHERE d.project_id=? AND d.channel_id=?`
 
 func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
+	var hasChild bool
+	var claimToken string
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt), &d.ExecutionState)
-	return
+		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt),
+		&d.ExecutionState, &d.TurnID, &d.ExecutionReason, &claimToken, &d.WakeupState, &d.ReportID,
+		maybeWhen(&d.StartedAt), maybeWhen(&d.FinishedAt), &hasChild)
+	if err != nil {
+		return d, err
+	}
+	if claimToken != "" && strings.Contains(d.ExecutionReason, claimToken) {
+		d.ExecutionReason = ""
+	}
+	deriveDelegationState(&d, hasChild)
+	return d, nil
+}
+
+func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
+	if strings.ContainsAny(d.ExecutionReason, "/\\\r\n\x00") || len(d.ExecutionReason) > 512 {
+		d.ExecutionReason = ""
+	} else {
+		d.ExecutionReason = publicHistory(d.ExecutionReason)
+	}
+	reasonOr := func(fallback string) string {
+		if d.ExecutionReason != "" {
+			return d.ExecutionReason
+		}
+		return fallback
+	}
+	switch {
+	case d.ExecutionState == domain.RunUnknown:
+		d.State = "awaiting_reconciliation"
+		d.NeedsAttention = true
+		d.AttentionReason = reasonOr("委派执行结果待核对，确认前请勿重复执行")
+	case d.ReportID != "" || d.Status == "reported":
+		d.State = "reported"
+	case d.Status == "suppressed" || d.WakeupState == domain.WakeupSuppressed:
+		d.State = "suppressed"
+		d.NeedsAttention = true
+		d.AttentionReason = reasonOr("委派唤醒已被抑制，未执行")
+	case d.ExecutionState == domain.RunStarting || d.ExecutionState == domain.RunRunning || d.ExecutionState == domain.RunCancelRequested:
+		d.State = "running"
+		if d.ExecutionState == domain.RunCancelRequested {
+			d.NeedsAttention = true
+			d.AttentionReason = reasonOr("委派执行正在取消中")
+		}
+	case d.ExecutionState == domain.RunSucceeded:
+		if hasChild {
+			d.State = "waiting_for_children"
+		} else {
+			d.State = "missing_handback"
+			d.NeedsAttention = true
+			d.AttentionReason = reasonOr("委派执行已结束但未调用 handback_work 提交正式报告")
+		}
+	case d.ExecutionState != "":
+		d.State = "failed"
+		d.NeedsAttention = true
+		d.AttentionReason = reasonOr(fmt.Sprintf("委派执行未成功（%s）", d.ExecutionState))
+	default:
+		d.State = "queued"
+	}
 }
 
 func (r repository) Delegation(s domain.Scope, id domain.ID) (domain.WorkDelegation, error) {

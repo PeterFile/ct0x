@@ -363,6 +363,7 @@ type RunRequest struct {
 	OrdinaryKernel    bool
 	NativeScope       *NativeExecutionScope
 	WorktreeVolume    *WorktreeVolumeExecution
+	TaskArtifacts     *TaskArtifactSpace
 	BindCompaction    func(ProviderEvent) error
 }
 

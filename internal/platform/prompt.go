@@ -175,6 +175,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					turnInstructions += " Review only the working copy in review_copy, without editing it. Compare changes against base_commit. Work in progress may change. Explain any missing or unreadable path. The original directory cannot stand in for unmerged changes."
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
+				if area.OwnerID == job.member.ID || coordinator {
+					artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, input.SubareaID, "", false)
+					if err != nil {
+						return err
+					}
+					req.TaskArtifacts = artifacts
+					input.TaskArtifacts = artifacts
+				}
 				if job.wakeup.Reason == "work_handback" {
 					turnInstructions += " The owner returned a work report. Check the whole request, distinguish partial progress from delivery, and surface blockers. The owner resumes incomplete work within budget. Avoid duplicate assignments."
 					if canUse(domain.ToolReadTaskProgress) {
@@ -274,6 +282,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
+			artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, task.ID, "", true)
+			if err != nil {
+				return err
+			}
+			req.TaskArtifacts = artifacts
+			input.TaskArtifacts = artifacts
 			facts, err := taskPromptFacts(tx, scope, task)
 			if err != nil {
 				return err
@@ -283,7 +297,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if job.project.RootPath != "" {
 				req.SystemPrompt += " For main-channel handoffs, check the referenced files in the original project directory. Carry over only changes you can attribute to this task. Preserve the user's drafts."
 			}
-			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it."
+			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it. Write supporting files in task_artifacts.write_dir. Cite paths relative to task_artifacts.read_dir, where you can also read peer files. Keep requested project deliverables in the project."
 			if memberAllowsTool(job.member, domain.ToolHandbackWork) {
 				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, and completed after verifying all requirements together. Do not request acceptance. Ask a question only when a user decision is needed. State gaps first. A mock or a single part is insufficient."
 			}
@@ -402,28 +416,34 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.SystemPrompt += " Explain each option's impact. Ask once and wait for the answer before proceeding."
 		}
+		var artifactReadDir, artifactWriteDir string
+		if input.TaskArtifacts != nil {
+			artifactReadDir, artifactWriteDir = input.TaskArtifacts.ReadDir, input.TaskArtifacts.WriteDir
+		}
 		serialized, err := json.Marshal(struct {
-			Policy        domain.ID
-			Coordinator   domain.ID               `json:"coordinator,omitempty"`
-			Subarea       domain.ID               `json:"subarea,omitempty"`
-			Guest         bool                    `json:"guest,omitempty"`
-			ReviewCopy    *contextpack.ReviewCopy `json:"review_copy,omitempty"`
-			Task          domain.ID
-			Assignment    domain.ID
-			TaskRevision  int64
-			Role          string
-			Tools         []domain.ToolName
-			Facts         []domain.ContextFact
-			Experience    []domain.ProjectExperience
-			Skills        []domain.ID
-			Node          domain.ExecutionNodeID
-			Provider      domain.ProviderSelection
-			Account       string
-			Model         string
-			ThinkingLevel string
-			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
-			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+			Policy           domain.ID
+			Coordinator      domain.ID               `json:"coordinator,omitempty"`
+			Subarea          domain.ID               `json:"subarea,omitempty"`
+			Guest            bool                    `json:"guest,omitempty"`
+			ReviewCopy       *contextpack.ReviewCopy `json:"review_copy,omitempty"`
+			Task             domain.ID
+			Assignment       domain.ID
+			TaskRevision     int64
+			Role             string
+			Tools            []domain.ToolName
+			Facts            []domain.ContextFact
+			Experience       []domain.ProjectExperience
+			Skills           []domain.ID
+			Node             domain.ExecutionNodeID
+			Provider         domain.ProviderSelection
+			Account          string
+			Model            string
+			ThinkingLevel    string
+			Summary          *contextpack.Summary        `json:"Summary,omitempty"`
+			Worktree         *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
+			ArtifactReadDir  string                      `json:"artifact_read_dir,omitempty"`
+			ArtifactWriteDir string                      `json:"artifact_write_dir,omitempty"`
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir})
 		if err != nil {
 			return err
 		}
@@ -604,6 +624,11 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
+		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, d.ID, true)
+		if err != nil {
+			return err
+		}
+		req.TaskArtifacts = artifacts
 		type childReportContext struct {
 			DelegationID domain.ID `json:"delegation_id"`
 			MemberID     domain.ID `json:"member_id"`
@@ -611,17 +636,18 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			ReportID     domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
-			TaskID              domain.ID            `json:"task_id"`
-			TaskRevision        int64                `json:"task_revision"`
-			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
-			Question            string               `json:"question,omitempty"`
-			ChildReports        []childReportContext `json:"child_reports,omitempty"`
-			Title               string               `json:"title,omitempty"`
-			Requirement         string               `json:"requirement,omitempty"`
-			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
-			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
-			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
+			TaskID              domain.ID                 `json:"task_id"`
+			TaskRevision        int64                     `json:"task_revision"`
+			DelegationID        domain.ID                 `json:"delegation_id,omitempty"`
+			Question            string                    `json:"question,omitempty"`
+			ChildReports        []childReportContext      `json:"child_reports,omitempty"`
+			Title               string                    `json:"title,omitempty"`
+			Requirement         string                    `json:"requirement,omitempty"`
+			RequirementSourceID domain.ID                 `json:"requirement_source_id,omitempty"`
+			Constraints         []domain.ContextFact      `json:"constraints,omitempty"`
+			TaskArtifacts       *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
+			AvailableTools      []domain.ToolName         `json:"available_tools,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID, TaskArtifacts: artifacts}
 		delegate := access{member: member, task: task, wakeup: w}
 		snapshot.AvailableTools = delegate.availableTools(false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
@@ -633,7 +659,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator."
+		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator. Write supporting files in task_artifacts.write_dir. Cite paths relative to task_artifacts.read_dir, where you can also read peer files. Keep requested project deliverables in the project."
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -655,6 +681,11 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
+		var budget *contextpack.BudgetError
+		if errors.As(err, &budget) && len(artifacts.Files) > 0 {
+			artifacts.Files = nil
+			req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
+		}
 		return err
 	})
 }
