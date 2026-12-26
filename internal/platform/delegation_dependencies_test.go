@@ -325,3 +325,50 @@ func TestDelegationPausedRestartConcurrentRelease(t *testing.T) {
 		t.Fatalf("重启后重复派工 %v %v", runs, err)
 	}
 }
+
+func TestMessageCannotBypassWaitingDelegation(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "验收版本", DependsOn: []domain.ID{domain.OwnerPrerequisite}}, key("verify"))
+	if err != nil || d.State != domain.DelegationWaiting {
+		t.Fatalf("未进入依赖等待 %+v %v", d, err)
+	}
+	blocked := func(outcomes []domain.RecipientDeliveryOutcome) bool {
+		return slices.ContainsFunc(outcomes, func(o domain.RecipientDeliveryOutcome) bool {
+			return o.RecipientMemberID == f.child.ID && o.Status == domain.DeliveryOutcomeTaskStateDisallowed && o.DeliveryID == "" && strings.Contains(o.Reason, "等待依赖")
+		})
+	}
+	peer, err := budgetedDiscussionPost(f.fixture, owner.identity, "peer", "当前版本可以测试了吗？", f.child.ID)
+	if err != nil || !blocked(peer.DeliveryOutcomes) || len(peer.Deliveries) != 0 {
+		t.Fatalf("成员消息绕过等待或无明确原因 %+v %v", peer, err)
+	}
+	user := f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "验收到哪了？", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("user"))
+	route := routeMessage(t, f.fixture, user.Message.ID, domain.MessageRouteUnavailable).Route
+	if !blocked(route.DeliveryOutcomes) || len(route.RecipientMemberIDs) != 0 {
+		t.Fatalf("子区消息绕过等待 %+v", route)
+	}
+	mixed := f.message(t, domain.MessageInput{SubareaID: f.task.ID, Content: "你们的进度如何？", RecipientMemberIDs: []domain.ID{f.child.ID, f.coordinator.ID}}, key("mixed"))
+	route = routeMessage(t, f.fixture, mixed.Message.ID, domain.MessageRouteResolved).Route
+	if !blocked(route.DeliveryOutcomes) || !slices.Equal(route.RecipientMemberIDs, []domain.ID{f.coordinator.ID}) {
+		t.Fatalf("部分送达未按成员区分 %+v", route)
+	}
+	active := f.next(t)
+	if active.identity.MemberID != f.coordinator.ID {
+		t.Fatal("等待依赖的成员被普通消息提前拉起")
+	}
+	close(active.release)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		pending, err := r.PendingChatWakeups(f.scope, f.child.ID, 10)
+		if len(pending) != 0 {
+			t.Fatal("等待成员生成额外的聊天唤醒")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.message(t, domain.MessageInput{Content: "另问一个独立问题", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("unrelated"))
+	chat := f.next(t)
+	if chat.identity.MemberID != f.child.ID || chat.identity.TaskID != "" || !strings.Contains(chat.request.Prompt, "另问一个独立问题") {
+		t.Fatal("误拦截无关的频道聊天")
+	}
+}

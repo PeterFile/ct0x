@@ -720,6 +720,16 @@ func clarifyMessageRoute(tx domain.Transaction, events *[]domain.Event, intent d
 }
 
 func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, recipients []domain.ID, priorOutcomes ...domain.RecipientDeliveryOutcome) error {
+	recipients, blocked, err := dependencyRecipients(tx, source, recipients)
+	if err != nil {
+		return err
+	}
+	if len(blocked) > 0 {
+		priorOutcomes = append(priorOutcomes, blocked...)
+		if len(recipients) == 0 && status == domain.MessageRouteResolved && intent.RouteKind != "task_continue" && intent.RouteKind != "task_supplement" {
+			status = domain.MessageRouteUnavailable
+		}
+	}
 	if len(recipients) > 1 && discussionRequest(source) == privateDiscussion {
 		priorOutcomes = append(priorOutcomes, recipientOutcomes(recipients[1:], domain.DeliveryOutcomeCollecting, "等待发起人转交私下讨论邀请")...)
 		recipients = recipients[:1]
@@ -740,6 +750,9 @@ func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent do
 		}
 	}
 	outcomes := append(out.DeliveryOutcomes, priorOutcomes...)
+	if len(blocked) > 0 {
+		out.DeliveryNotice = summarizeDeliveryNotice(outcomes)
+	}
 	if len(recipients) > 0 && len(out.Deliveries) == 0 && status == domain.MessageRouteResolved {
 		status = domain.MessageRouteUnavailable
 	}

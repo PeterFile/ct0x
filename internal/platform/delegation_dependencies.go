@@ -204,3 +204,63 @@ func dependencyReports(r domain.Reader, task domain.TaskDetails, d domain.WorkDe
 	}
 	return ids, "", nil
 }
+
+func dependencyRecipients(r domain.Reader, m domain.Message, recipients []domain.ID) ([]domain.ID, []domain.RecipientDeliveryOutcome, error) {
+	taskID := m.SubareaID
+	if taskID == "" {
+		taskID = m.TaskID
+	}
+	if taskID == "" || len(recipients) == 0 {
+		return recipients, nil, nil
+	}
+	task, err := r.Task(m.Scope, taskID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if task.Status != domain.TaskOpen || task.Assignment == nil {
+		return recipients, nil, nil
+	}
+	waiting := map[domain.ID]bool{}
+	if task.ActiveAttemptID == "" {
+		queued, err := assignmentRequests(r, m.Scope, task.Assignment.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, d := range queued {
+			if d.Status == "queued" && len(d.DependsOn) > 0 {
+				waiting[d.DelegateMemberID] = true
+			}
+		}
+	} else {
+		page, err := r.Delegations(m.Scope, taskID, domain.PageQuery{Limit: 100})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, d := range page.Items {
+			if d.AssignmentID == task.Assignment.ID && d.TaskRevision == task.Revision && len(d.DependsOn) > 0 && d.WakeupState == domain.WakeupPending {
+				waiting[d.DelegateMemberID] = true
+			}
+		}
+		for _, d := range page.Items {
+			if d.AssignmentID == task.Assignment.ID && d.TaskRevision == task.Revision && d.State == "running" {
+				delete(waiting, d.DelegateMemberID)
+			}
+		}
+	}
+	if len(waiting) == 0 {
+		return recipients, nil, nil
+	}
+	const reason = "收件人的分工正在等待依赖或排队，本次消息未投递。前序交回后将按原分工启动"
+	if waiting[recipients[0]] && len(recipients) > 1 && discussionRequest(m) == privateDiscussion {
+		return nil, recipientOutcomes(recipients, domain.DeliveryOutcomeTaskStateDisallowed, "私下讨论的接话人正在等待依赖，本次讨论未启动"), nil
+	}
+	var available, blocked []domain.ID
+	for _, id := range recipients {
+		if waiting[id] {
+			blocked = append(blocked, id)
+		} else {
+			available = append(available, id)
+		}
+	}
+	return available, recipientOutcomes(blocked, domain.DeliveryOutcomeTaskStateDisallowed, reason), nil
+}

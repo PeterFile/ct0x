@@ -264,6 +264,19 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 			return domain.Problem{Code: domain.Forbidden, Message: "第 " + strings.Join(positions, "、") + " 位收件人不可用，本次消息未投递。请核对频道名单和成员状态后重试"}
 		}
 	}
+	recipients, blocked, err := dependencyRecipients(tx, sent.Message, recipients)
+	if err != nil {
+		return err
+	}
+	if len(blocked) > 0 {
+		defer func() {
+			sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, blocked...)
+			sent.DeliveryNotice = summarizeDeliveryNotice(sent.DeliveryOutcomes)
+		}()
+		if len(recipients) == 0 {
+			return nil
+		}
+	}
 	branch, err := tx.DiscussionBranch(scope, t.DeliveryID, t.MemberID)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return err
