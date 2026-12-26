@@ -237,6 +237,8 @@ export interface RecipientDeliveryOutcome {
 }
 
 export interface MessageRoute {
+  failure_id?: ID;
+  archived?: boolean;
   work_input_state?: "queued" | "received" | "processed";
   status: "pending" | "resolved" | "clarification" | "unavailable";
   detail?: string;
@@ -249,7 +251,41 @@ export interface MessageRoute {
 export type MessageSteerState = "pending" | "sending" | "accepted" | "rejected" | "unknown";
 
 export interface RerouteMessageInput {
+  failure_id?: ID;
   recipient_member_ids?: ID[];
+}
+
+export interface DeadLetter {
+  id: ID;
+  message: Message;
+  stage: "route" | "delivery" | "recovery";
+  state: "open" | "replayed" | "archived";
+  reason: string;
+  failed_at: Timestamp;
+  recipient_member_ids: ID[];
+  delivery_id?: ID;
+  turn_id?: ID;
+  can_replay: boolean;
+  can_reassign: boolean;
+  advice?: string;
+  history: { at: Timestamp; detail: string; recipient_member_ids?: ID[]; turn_id?: ID }[];
+}
+
+export interface DeadLetterQuery extends PageQuery {
+  state?: DeadLetter["state"] | "all";
+  stage?: DeadLetter["stage"];
+  recipient_member_id?: ID;
+  message_id?: ID;
+  q?: string;
+}
+
+export interface DeadLetterInput {
+  action: "replay" | "archive";
+  items: { id: ID; recipient_member_ids?: ID[] }[];
+}
+
+export interface DeadLetterResult {
+  items: { id: ID; status: "replayed" | "archived" | "unchanged" | "skipped"; detail: string }[];
 }
 
 export interface ReplySteps {
@@ -1239,6 +1275,8 @@ export type REST = {
   & Record<`POST ${ChannelPath}/messages`, Command<MessageInput, MessageResult>>
   & Record<`POST ${ChannelPath}/messages/{message}/sync`, Command<{ task_id: ID }, TaskWorkInput>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
+  & Record<`GET ${ChannelPath}/dead-letters`, Query<DeadLetterQuery, Page<DeadLetter>>>
+  & Record<`POST ${ChannelPath}/dead-letters/actions`, Command<DeadLetterInput, DeadLetterResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>

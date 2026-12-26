@@ -104,7 +104,9 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 	WHEN t.state='unknown' AND w.state IN ('pending','claimed') THEN 5
 	WHEN w.state='claimed' THEN 4
 	WHEN w.state='pending' THEN 3
-	WHEN w.state='suppressed' THEN 2
+	WHEN w.state='suppressed' AND NOT EXISTS (SELECT 1 FROM delivery_recovery_actions a
+		WHERE a.project_id=d.project_id AND a.channel_id=d.channel_id AND a.message_id=d.message_id
+		AND a.delivery_id=d.id AND a.state='replayed' AND a.targets->>0<>d.recipient_member_id) THEN 2
 	WHEN w.state='settled' THEN 1 END)
 	WHEN 5 THEN 'awaiting_reconciliation'
 	WHEN 4 THEN 'processing'
@@ -126,8 +128,16 @@ const queuedDeliveryOutcome = `json_object('recipient_member_id',d.recipient_mem
 		WHEN d.state='failed' OR w.state='settled' THEN '原执行已结束，成员未确认接收此消息'
 		ELSE '已排队，等待成员接收' END)`
 
+const dispatchWithReceipt = `SELECT i.source_id,i.message_id,i.state,i.detail,i.delivery_id,i.created_at,i.completed_at,
+	(SELECT a.payload_json FROM audit_events a
+		WHERE i.state<>'pending' AND a.entity_type='message_route' AND a.entity_id=i.message_id
+			AND a.project_id=i.project_id AND a.channel_id=i.channel_id AND a.event_type='chat_route_receipt'
+		ORDER BY a.seq DESC LIMIT 1) AS receipt
+	FROM channel_dispatch_intents i WHERE i.input_json IS NOT NULL`
+
 const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
-	WHEN o.value->>'status'='queued' AND d.id IS NOT NULL THEN ` + queuedDeliveryOutcome + `
+	WHEN d.id IS NOT NULL AND (o.value->>'status'='queued' OR
+		(w.state='settled' AND d.state<>'accepted' AND d.acked_at IS NULL AND o.value->>'status'='delivered')) THEN ` + queuedDeliveryOutcome + `
 	WHEN w.state='suppressed' THEN json_set(o.value,'$.status','suppressed','$.reason','投递已停止，成员未继续处理此消息')
 	WHEN o.value->>'status'='collecting' AND EXISTS (
 		SELECT 1 FROM wakeups inviter WHERE inviter.delivery_id=i.delivery_id
@@ -135,10 +145,7 @@ const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
 			AND inviter.state IN ('settled','suppressed')
 	) THEN json_set(o.value,'$.status','failed','$.reason','发起人的执行已结束，未转交私下讨论邀请')
 	ELSE o.value END))
-	FROM json_each((SELECT a.payload_json FROM audit_events a
-		WHERE i.state<>'pending' AND a.entity_type='message_route' AND a.entity_id=m.id
-			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type='chat_route_receipt'
-		ORDER BY a.seq DESC LIMIT 1),'$.route.delivery_outcomes') o
+	FROM json_each(i.receipt,'$.route.delivery_outcomes') o
 	LEFT JOIN deliveries d ON d.id=COALESCE(o.value->>'delivery_id',
 		(SELECT task_input.id FROM deliveries task_input WHERE task_input.message_id=m.id
 			AND task_input.recipient_member_id=o.value->>'recipient_member_id' AND task_input.task_input=1
@@ -153,8 +160,8 @@ const steerDeliveryOutcomes = `json(CASE
 	WHEN s.state='rejected' THEN COALESCE(
 		(SELECT json_array(` + queuedDeliveryOutcome + `) FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
 			AND w.member_id=d.recipient_member_id AND w.project_id=d.project_id AND w.channel_id=d.channel_id
-			WHERE d.message_id=m.id AND d.recipient_member_id=s.member_id
-			AND d.project_id=m.project_id AND d.channel_id=m.channel_id ORDER BY d.task_input LIMIT 1),
+			WHERE d.message_id=m.id AND d.project_id=m.project_id AND d.channel_id=m.channel_id
+			ORDER BY d.task_input,d.created_at DESC,d.id DESC LIMIT 1),
 		json_array(json_object('recipient_member_id',s.member_id,
 			'status',CASE WHEN m.task_id IS NULL THEN 'recipient_unavailable' ELSE 'task_state_disallowed' END,
 			'reason','当前运行未接受插话，未能转入队列')))
@@ -179,15 +186,22 @@ const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),
 			WHEN s.state IN ('pending','sending','unknown') THEN 'pending'
 			WHEN s.state='rejected' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id) THEN 'unavailable'
 			ELSE 'resolved' END,
-		'recipient_member_ids',json_array(s.member_id),'steer_state',s.state,
+		'recipient_member_ids',json_array(COALESCE((SELECT d.recipient_member_id FROM deliveries d WHERE d.message_id=m.id
+			ORDER BY d.task_input,d.created_at DESC,d.id DESC LIMIT 1),s.member_id)),'steer_state',s.state,
 		'delivery_outcomes',` + steerDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
 		FROM message_steers s WHERE s.message_id=m.id),
 	(SELECT json_object(
 		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
-		'work_input_state',` + workInputState + `,'detail',i.detail,'recipient_member_ids',` + messageRecipientIDs + `,'delivery_outcomes',` + messageDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
-		FROM channel_dispatch_intents i
-		WHERE i.message_id=m.id AND i.input_json IS NOT NULL
-		ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1),
+		'failure_id',CASE WHEN i.state='unavailable' THEN 'route:'||i.source_id END,
+		'archived',json(CASE WHEN i.state='unavailable' AND EXISTS(
+			SELECT 1 FROM delivery_recovery_actions a WHERE a.id='route:'||i.source_id AND a.state='archived')
+			THEN 'true' ELSE 'false' END),
+		'work_input_state',` + workInputState + `,
+		'detail',CASE WHEN i.detail<>'' AND i.receipt->>'$.recovered' THEN COALESCE(i.receipt->>'$.route.detail','') ELSE i.detail END,
+		'recipient_member_ids',CASE WHEN i.receipt->>'$.recovered' THEN json(i.receipt->'$.route.recipient_member_ids')
+			ELSE ` + messageRecipientIDs + ` END,
+		'delivery_outcomes',` + messageDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
+		FROM (` + dispatchWithReceipt + ` AND i.message_id=m.id ORDER BY i.created_at DESC,i.source_id DESC LIMIT 1) i),
 	(SELECT json_object('status','resolved','work_input_state',` + workInputState + `,'recipient_member_ids',` + messageRecipientIDs + `)
 		FROM task_work_inputs w WHERE w.source_id=m.id AND w.source_message_id=m.id),'null')`
 

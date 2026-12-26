@@ -17,6 +17,7 @@ import { AppShell, journalHint } from "./shell/AppShell";
 import { useChannelSpace } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
+import { DeadLetters } from "./features/chat/DeadLetters";
 import { useExperienceShares, type ExperiencePage } from "./features/chat/ExperienceNotice";
 import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
@@ -166,6 +167,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
   const [pane, setPane] = useState<"list" | "chat">(selection.projectId || initial.panel ? "chat" : "list");
   const [jump, setJump] = useState<Target>();
+  const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
+  const deadLetterButton = useRef<HTMLButtonElement>(null);
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
   const [mention, setMention] = useState<Target>();
   const [taskReference, setTaskReference] = useState<{ path: string; ticket: number; task: Pick<Task, "id" | "title"> }>();
@@ -230,6 +233,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const channelId = channel?.id;
   const scope: Scope | undefined = projectId ? { project_id: projectId, channel_id: channelId } : undefined;
   const path = scope?.channel_id ? channelPath(scope) : "";
+  useLayoutEffect(() => {
+    if (deadLetters && (deadLetters.path !== path || page || inbox)) setDeadLetters(undefined);
+  }, [path, page, inbox, deadLetters]);
   const shares = useExperienceShares(scopeArchived ? "" : path);
   const experiencePage = experienceEntry?.path === path && !scopeArchived ? experienceEntry : undefined;
   useLayoutEffect(() => {
@@ -870,6 +876,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      onDeadLetters={(trigger, messageId) => setDeadLetters({ path, trigger, messageId })}
       experienceShares={!areaId && !scopeArchived ? shares.items : undefined}
       onOpenExperience={({ id, keyword, before }) => {
         setExperienceEntry({ id, keyword, before, path, ticket: ++ticket.current });
@@ -1054,6 +1061,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             if (panel === "history") historyInput.current?.focus({ preventScroll: true });
             else { setPanel("history"); setPane("chat"); }
           }}><Icon name="search" size={16} /></button>
+        <button type="button" ref={deadLetterButton} className="icon-button" aria-label="死信中心" data-tip="死信中心" aria-haspopup="dialog"
+          onClick={event => setDeadLetters({ path, trigger: event.currentTarget })}><Icon name="deadLetters" size={16} /></button>
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
         {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip="侧栏"
           aria-expanded={false} aria-controls="channel-context" aria-description={pendingLabel}
@@ -1149,6 +1158,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
+        {deadLetters?.path === path && !page && !inbox && <DeadLetters key={path} {...deadLetters}
+          channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
+          revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
+          fallback={deadLetterButton} onLocate={locateMessage} onClose={() => setDeadLetters(undefined)}
+          onChange={() => invalidate("message")} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}

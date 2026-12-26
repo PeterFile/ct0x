@@ -167,6 +167,8 @@ type Service interface {
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	RerouteMessage(context.Context, Scope, ID, RerouteMessageInput, Mutation) (MessageResult, error)
+	DeadLetters(context.Context, Scope, DeadLetterQuery) (Page[DeadLetter], error)
+	ResolveDeadLetters(context.Context, Scope, DeadLetterInput, Mutation) (DeadLetterResult, error)
 	Policy(context.Context, Scope) (Policy, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)

@@ -1,6 +1,6 @@
 import { matchesImport, matchesSkillImport } from "./skills";
 import type {
-  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, Attachment, Attempt, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
@@ -341,6 +341,19 @@ function checkMessageReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkDeadLetterReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !write.path.endsWith("/dead-letters/actions")) return;
+  const body = write.body as DeadLetterInput;
+  const items = (result as DeadLetterResult | undefined)?.items;
+  const expected = new Set(body.items.map(item => item.id));
+  const outcome = body.action === "replay" ? "replayed" : "archived";
+  if (!Array.isArray(items) || !items.length || items.length !== expected.size ||
+    items.some(item => !expected.delete(item?.id) || ![outcome, "unchanged", "skipped"].includes(item.status) ||
+      typeof item.detail !== "string" || !item.detail.trim())) {
+    throw new ApiError(0, { code: "unavailable", message: "死信处理回执与原请求不符，请在「写入待确认」核对原请求。" });
+  }
+}
+
 function checkWorkInputReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/work-inputs$/.test(write.path)) return;
   const input = result as TaskWorkInput | undefined;
@@ -504,6 +517,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
     checkMessageReceipt(write, value);
+    checkDeadLetterReceipt(write, value);
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);

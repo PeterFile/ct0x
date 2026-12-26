@@ -217,6 +217,9 @@ type Reader interface {
 	MessagesByID(Scope, []ID) (map[ID]Message, error)
 	PrivateDiscussionReplies(Scope, ID) ([]Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
+	DeadLetters(Scope, DeadLetterQuery, []ID) (Page[DeadLetterRecord], error)
+	DeadLetterHistory(Scope, ID) ([]DeadLetterEvent, error)
+	UnsentDelivery(Wakeup) (bool, error)
 	InterruptedAdministrator(Scope) (ID, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	AssignmentRequests(Scope, ID) ([]AuditEvent, error)
@@ -376,6 +379,8 @@ type Transaction interface {
 	AcceptDelivery(ID, time.Time) error
 	SaveWakeup(Wakeup) error
 	SaveDispatch(DispatchIntent) error
+	RecordDeadLetterAction(DeadLetter, DeadLetterState, []ID, time.Time) error
+	RequeueDeadLetter(Wakeup, time.Time) error
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error

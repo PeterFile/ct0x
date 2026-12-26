@@ -1650,8 +1650,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
-		safeRetry := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
-			!changes.Partial && len(changes.Files) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil && job.wakeup.RetryCount < 3
+		unstarted := terminal && receipt.State == domain.RunNotStarted && t.AcceptedAt == nil && t.CancelRequestedAt == nil &&
+			!changes.Partial && len(changes.Files) == 0 && job.attempt.Worktree == nil && plan.request.NativeScope == nil
+		safeRetry := unstarted && job.wakeup.RetryCount < 3
 		retry := safeRetry && receipt.Provider != nil && (receipt.Provider.Outcome == domain.ModelNetworkFailure || receipt.Provider.Outcome == domain.ModelRateLimited)
 		if terminal && receipt.Provider != nil && receipt.Provider.Outcome.Exhausted() {
 			retry, err = s.finishRoute(tx, job, t, receipt, safeRetry)
@@ -1696,6 +1697,12 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 			if !retry {
+				if unstarted && replayableChatReceipt(job.wakeup, receipt) {
+					if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: t.Scope, ActorID: domain.Platform, Type: "delivery_not_started",
+						EntityType: "turn", EntityID: t.ID, Payload: auditPayload(t.DeliveryID), CreatedAt: t.UpdatedAt}); err != nil {
+						return err
+					}
+				}
 				if err := settleRunBatch(tx, events, t, domain.WakeupSettled); err != nil {
 					return err
 				}
