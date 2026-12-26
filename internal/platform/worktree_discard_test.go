@@ -110,7 +110,7 @@ func verifyProductWorktreeDiscard(t *testing.T, f fixture, receipts *discardRece
 	}
 	input.Revision = preview.Revision
 	if os.Getenv("AW_RUN_WORKTREE_DISCARD_E2E") == "1" {
-		verifyWorktreeDiscardBrowser(t, f.s, project.Name, channel.Name, task.Title+" · 已完成")
+		verifyWorktreeDiscardBrowser(t, f.s, project.Name, channel.Name, task.Title+" 已完成")
 	} else {
 		archived, restored := true, false
 		if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive before discard")); err != nil {
