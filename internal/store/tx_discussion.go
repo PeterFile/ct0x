@@ -9,8 +9,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const discussionWakeEligibility = `w.reason IN ('discussion_invitation','discussion_reply')
-	AND w.task_id IS NULL AND w.assignment_id IS NULL AND w.attempt_id IS NULL`
+const discussionWakeEligibility = `w.attempt_id IS NULL AND (
+	(w.reason IN ('discussion_invitation','discussion_reply') AND w.task_id IS NULL AND w.assignment_id IS NULL)
+	OR (w.reason GLOB 'discussion_invitation:?*' AND w.task_id IS NOT NULL AND w.assignment_id IS NOT NULL
+		AND EXISTS(SELECT 1 FROM turns source JOIN wakeups origin ON origin.id=source.wakeup_id
+		WHERE source.id=substr(w.reason, length('discussion_invitation:')+1) AND source.task_id=w.task_id
+		AND source.member_id=w.member_id AND source.channel_id=w.channel_id AND source.project_id=w.project_id
+		AND origin.assignment_id=w.assignment_id AND (origin.reason GLOB 'delegation:*' OR origin.reason GLOB 'delegation_report:*'))))`
 
 const discussionWakeJoin = `w.delivery_id=dl.id AND w.project_id=dl.project_id AND w.channel_id=dl.channel_id
 	AND w.member_id=dl.recipient_member_id AND ` + discussionWakeEligibility

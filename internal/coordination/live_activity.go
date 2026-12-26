@@ -681,7 +681,7 @@ func (b *Events) liveActivityFrames(scope domain.Scope, after map[domain.ID]uint
 			continue
 		}
 		f := domain.LiveActivityFrame{
-			Scope: r.scope, SubareaID: r.subareaID, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
+			Delegated: r.delegated, Scope: r.scope, SubareaID: r.subareaID, TurnID: id, MemberID: r.memberID, AttemptID: r.attemptID, State: r.state, Phase: r.phase,
 			Sequence: r.sequence, TextSequence: r.textSequence, Tools: r.snapshotTools(false), Text: r.text, Replace: true, Cropped: r.cropped, Steerable: r.steerable,
 		}
 		if previous := after[id]; previous > 0 && previous >= r.textReset && !r.cropped {

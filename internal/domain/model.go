@@ -270,6 +270,7 @@ type MessageInput struct {
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
 	TaskID             ID   `json:"task_id,omitempty"`
 	SteerTurnID        ID   `json:"steer_turn_id,omitempty"`
+	QueueTurnID        ID   `json:"queue_turn_id,omitempty"`
 }
 
 type RerouteMessageInput struct {

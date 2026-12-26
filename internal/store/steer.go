@@ -41,7 +41,10 @@ func (r repository) InsertMessageSteer(x domain.SteerRecord) error {
 		SELECT ?,t.project_id,t.channel_id,t.id,s.id,t.member_id,s.generation,t.claim_token,?,'pending',?
 		FROM turns t JOIN sessions s ON s.id=t.session_id
 		WHERE t.id=? AND t.project_id=? AND t.channel_id=? AND t.session_id=? AND t.member_id=? AND t.claim_token=?
-		AND s.generation=? AND COALESCE(t.task_id,'')='' AND COALESCE(s.task_id,'')=''`,
+		AND s.generation=? AND t.task_id IS s.task_id AND s.member_id=t.member_id
+			AND s.project_id=t.project_id AND s.channel_id=t.channel_id
+			AND EXISTS(SELECT 1 FROM messages m WHERE m.id=?1 AND m.project_id=t.project_id AND m.channel_id=t.channel_id
+				AND m.task_id IS t.task_id AND (t.task_id IS NULL OR m.subarea_id IS NULL OR m.subarea_id=t.task_id))`,
 		domain.PreconditionFailed, x.MessageID, asJSON(x.Target), stamp(x.UpdatedAt),
 		x.TurnID, x.ProjectID, x.ChannelID, x.SessionID, x.MemberID, x.ClaimToken, x.Generation)
 }
