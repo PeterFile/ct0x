@@ -1052,10 +1052,11 @@ export type SkillLocation = { location: string; subdir?: string } & (
 
 export type SkillPreviewInput = { project_id?: ID } & (SkillLocation | { snapshot_id: ID });
 type CurrentSkillVersion = { current_id: ID; current_commit?: string };
-export type SkillPreviewItem = { skill: SkillSnapshot } & Partial<CurrentSkillVersion>;
+type SkillPreviewVersion = Partial<CurrentSkillVersion> & { directory_revision?: string };
+export type SkillPreviewItem = { skill: SkillSnapshot } & SkillPreviewVersion;
 export type SkillPreview = SkillLocation & { items: SkillPreviewItem[]; commit?: string };
 export type SkillImportSelection = Pick<SkillSnapshot, "name" | "content_sha256"> &
-  Partial<CurrentSkillVersion> & { snapshot_id: ID };
+  SkillPreviewVersion & { snapshot_id: ID };
 export type SkillImportInput = SkillPreviewInput & { items: SkillImportSelection[]; commit?: string } &
   ({ kind: "local"; watch_local: true } | { watch_local?: never });
 export type SkillImportResult = { items: SkillSnapshot[] };

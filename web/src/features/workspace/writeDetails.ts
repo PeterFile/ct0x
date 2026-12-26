@@ -99,6 +99,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = field("snapshot_id") ? "更新技能" : "导入技能";
     if (input.watch_local) scope = "监听本地更新";
     const items = Array.isArray(input.items) ? input.items : [];
+    if (items.some(item => item?.directory_revision)) warning = "重试将授权使用新目录，沿用现有监听设置。";
     summary = items.map(item => item?.name).join("、");
     evidence = [field("commit") && "Git 提交　" + field("commit"),
       ...items.map(item => [item?.name, item?.snapshot_id && "快照 ID　" + item.snapshot_id,

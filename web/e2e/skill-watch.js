@@ -88,5 +88,28 @@ async page => {
     await assertCurrent(original.id, 2);
     await button(projectID ? "返回聊天" : "关闭设置，返回聊天").click();
   }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
+  await button("技能库").click();
+  await button("导入技能").click();
+  await by("textbox", "目录路径").fill(project.root_path + "/same-copy");
+  const [copy] = (await submit(button("预览导入"), "skill-imports/preview")).items;
+  if (!copy.directory_revision || copy.current_id !== copy.skill.id) throw Error("未识别相同内容的新目录");
+  await by("article", "same-copy").getByText("目录已更换", { exact: true }).waitFor();
+  const authorize = by("checkbox", "same-copy");
+  if (await authorize.isChecked() || await button("确认导入").isEnabled()) throw Error("未选择时允许重新授权");
+  await authorize.check();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await capture("directory-replaced-" + width, button("确认导入"));
+  }
+  const [rebound] = (await submit(button("确认导入"), "skill-imports")).items;
+  if (rebound.id !== copy.current_id || rebound.local_watch) throw Error("重新授权改变了快照或监听");
+  await panel.waitFor();
+  const enabled = await submit(check(), "skills/" + rebound.id + "/local-watch", "PUT");
+  if (enabled.local_watch !== "watching" || (await read("skills/" + rebound.id + "/versions")).items.length !== 1) {
+    throw Error("同内容授权后没有恢复监听或产生了额外版本");
+  }
+  await capture("directory-restored-390", button("检查更新"));
   return "skill-watch-e2e passed";
 }

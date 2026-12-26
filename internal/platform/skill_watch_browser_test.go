@@ -18,6 +18,17 @@ func TestSkillWatchBrowser(t *testing.T) {
 	for _, name := range files {
 		writeImportFixture(t, root, name, "第一版资料")
 	}
+	const copyName = "same-copy"
+	dir := filepath.Join(root, copyName)
+	writeImportFixture(t, root, copyName, "核对材料")
+	_, selection := previewImport(t, f, domain.SkillPreviewInput{
+		SkillImportSource: domain.SkillImportSource{Kind: domain.LocalSkillImport, Location: dir},
+	})
+	confirmImport(t, f, selection, "original-directory")
+	if err := os.Rename(dir, dir+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	writeImportFixture(t, root, copyName, "核对材料")
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}

@@ -108,6 +108,30 @@ it("监听导入只暂存摘要，同页重试保留原目录和标识，回执�
   expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
 });
 
+it("重新授权只在原页保留目录标识和路径，重试沿用原始选择", async () => {
+  const directory_revision = "a".repeat(64);
+  const body = { kind: "local", project_id: "p", location: "/private/skills", items: [
+    { name: "audit", snapshot_id: "new", current_id: "new", content_sha256: "sum", directory_revision },
+  ] };
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ items: [local] }));
+  send.mockRejectedValueOnce(new TypeError("断开连接"));
+  vi.stubGlobal("fetch", send);
+  await expect(request(imports, { method: "POST", body })).rejects.toThrow(/结果未知/);
+  const summary = localStorage.getItem("aw:v1:writes")!;
+  expect(summary).toContain("audit");
+  expect(summary).not.toContain("private");
+  expect(summary).not.toContain(directory_revision);
+  render(<Journal onRetry={vi.fn()} />);
+  expect(screen.getByText(/授权使用新目录/)).toBeVisible();
+  fireEvent.click(screen.getByText("请求详情"));
+  expect(screen.queryByText(directory_revision, { exact: false })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(await screen.findByText("已收到技能请求的回执。")).toBeVisible();
+  expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+  expect(JSON.parse(String(send.mock.calls[1][1].body))).toEqual(body);
+  expect(pendingWrites()).toEqual([]);
+});
+
 it("监听操作核对本地来源、项目、当前快照和开关，原标识可重试", async () => {
   const path = "/api/v1/skills/new/local-watch";
   const body = { project_id: "p", enabled: true };

@@ -104,7 +104,8 @@ function journalEntry(write: Write) {
   const body = write.body as SkillImportInput | undefined;
   if (!body || !("location" in body) || (body.kind === "git" && /^https:\/\//i.test(body.location))) return write;
   const entry = { ...write, body: {
-    kind: body.kind, project_id: body.project_id, items: body.items, commit: body.commit, watch_local: body.watch_local,
+    kind: body.kind, project_id: body.project_id, commit: body.commit, watch_local: body.watch_local,
+    items: body.items.map(({ directory_revision: _, ...item }) => item),
   } };
   localImports.set(write.key, { summary: JSON.stringify(entry), original: JSON.stringify(write) });
   return entry;
