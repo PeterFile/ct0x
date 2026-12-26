@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -97,10 +96,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err := runtimeMemberCurrent(tx, job); err != nil {
 			return err
 		}
-		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
-		if strings.TrimSpace(input.Responsibility) == "" {
-			input.Responsibility = "Channel teammate"
-		}
+		input := contextpack.Input{Scope: scope, MaxBytes: maxPromptBytes}
 		p, err := policy(tx, scope)
 		if err != nil {
 			return err
@@ -379,42 +375,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		if len(job.member.Skills) != 0 {
-			type skillSourceKey struct {
-				source domain.SkillSource
-				uri    string
-			}
-			selected := make(map[skillSourceKey]domain.SkillSnapshot)
-			for q := (domain.PageQuery{Limit: 100}); ; {
-				page, err := tx.Skills(scope, "", q)
-				if err != nil {
-					return err
-				}
-				for _, skill := range page.Items {
-					explicit := slices.Contains(job.member.Skills, string(skill.ID))
-					if !explicit && (skill.SourceMissing || skill.Conflict || !slices.Contains(job.member.Skills, skill.Name)) {
-						continue
-					}
-					key := skillSourceKey{source: skill.Source, uri: skill.SourceURI}
-					prev := selected[key]
-					prevExplicit := prev.ID != "" && slices.Contains(job.member.Skills, string(prev.ID))
-					if prev.ID == "" || (explicit && !prevExplicit) || (explicit == prevExplicit && skillObservedAt(prev).Before(skillObservedAt(skill))) {
-						selected[key] = skill
-					}
-				}
-				if page.NextCursor == "" {
-					break
-				}
-				q.Before = page.NextCursor
-			}
-			for _, skill := range selected {
-				input.SkillIDs = append(input.SkillIDs, skill.ID)
-			}
-			slices.Sort(input.SkillIDs)
-			for _, id := range input.SkillIDs {
-				if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
-					return err
-				}
+		expected := channelSessionRef(job.project, job.member.BotID, job.session, job.subareaID)
+		prepared, err := prepareBotSession(expected, func() (botSessionData, error) {
+			return s.readChannelSession(tx, job, input.SubareaID, status, req.SingleUse)
+		})
+		if err != nil {
+			return err
+		}
+		input.Responsibility, input.SkillIDs = prepared.role, prepared.skillIDs
+		for _, id := range input.SkillIDs {
+			if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
+				return err
 			}
 		}
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
@@ -469,27 +440,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			return err
 		}
 		if hasMCP {
-			input.AvailableTools = reader.availableTools(guest)
+			input.AvailableTools = reader.availableTools(guest, len(input.SkillIDs) != 0)
 			req.SystemPrompt += ownerToolPrompt
 		} else if input.TaskID != "" {
 			req.SystemPrompt += " Report any work_inputs still awaiting confirmation."
 		}
-		resume := !req.SingleUse && job.session.NativeSessionID != "" && status.Capabilities.Resume
-		build := func(revision string) ([]byte, error) {
-			if req.SingleUse {
-				revision = toolRevisionPrefix(job.member) + hash(string(job.turn.ID))
-			}
-			plan.revision = revision
-			req.NativeSessionID, input.AfterSequence = "", 0
-			if resume {
-				switch job.session.ContextRevision {
-				case revision:
-					req.NativeSessionID = job.session.NativeSessionID
-					input.AfterSequence = job.session.DeliveredThroughSequence
-				case "compacted:" + revision:
-					req.NativeSessionID = job.session.NativeSessionID
-				}
-			}
+		var next sessionContinuation
+		build := func(channelContext string) ([]byte, error) {
+			next = prepared.continuation(channelContext)
+			plan.revision = next.revision
+			req.NativeSessionID, input.AfterSequence = next.nativeID, next.afterSequence
 			deliveredThrough, err := loadRunHistory(tx, job, assignment, &input)
 			if err != nil {
 				return nil, err
@@ -519,17 +479,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			plan.sequence, err = confirmedContextThrough(packed, input.AfterSequence, deliveredThrough)
 			return packed, err
 		}
-		packed, err := build(toolRevisionPrefix(job.member) + hash(string(serialized)))
+		packed, err := build(string(serialized))
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
 			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
-			packed, err = build(toolRevisionPrefix(job.member) + hash("without compaction summary\n"+string(serialized)))
+			packed, err = build("without compaction summary\n" + string(serialized))
 		}
 		if err != nil {
 			return err
 		}
-		if req.NativeSessionID == "" && (job.session.NativeSessionID != "" ||
-			job.session.ContextRevision != "" && job.session.ContextRevision != plan.revision) {
+		if next.rotate {
 			session, err := rotateRunSession(tx, events, job, input.Summary)
 			if err != nil {
 				return err
@@ -569,6 +528,7 @@ func runtimeMemberCurrent(r domain.Reader, job run) error {
 	}
 	configured := job.configuredMember()
 	if member.Status != domain.MemberActive || member.ProviderID != configured.ProviderID ||
+		member.BotID != configured.BotID || member.BotID != "" && member.Role != configured.Role ||
 		member.Model != configured.Model || member.ThinkingLevel != configured.ThinkingLevel ||
 		member.TaskID != "" && member.TaskID != job.turn.TaskID || member.ToolRevision != job.member.ToolRevision ||
 		!slices.Equal(member.Tools, job.member.Tools) ||
@@ -697,7 +657,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			AvailableTools      []domain.ToolName         `json:"available_tools,omitempty"`
 		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: req.CWD, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID, TaskArtifacts: artifacts}
 		delegate := access{member: member, task: task, wakeup: w}
-		snapshot.AvailableTools = delegate.availableTools(false)
+		snapshot.AvailableTools = delegate.availableTools(false, false)
 		if w.Reason == delegationPrefix+string(d.ID) {
 			for _, id := range d.PrerequisiteReportIDs {
 				report, err := r.WorkReport(w.Scope, task.ID, id)
@@ -774,11 +734,4 @@ func messageOrder(a, b domain.Message) int {
 
 func toolRevisionPrefix(member domain.Member) string {
 	return "tools:" + strconv.FormatInt(member.ToolRevision, 10) + ":"
-}
-
-func skillObservedAt(s domain.SkillSnapshot) time.Time {
-	if !s.ObservedAt.IsZero() {
-		return s.ObservedAt
-	}
-	return s.CreatedAt
 }

@@ -571,7 +571,7 @@ func TestProviderAcceptedDisconnectRemainsUnknown(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	p := testRegistry(t, map[string]string{"codex": fixture(t, "codex", "lost")}, t.TempDir())
 	r, err := p.Run(context.Background(), domain.RunRequest{ProviderID: "codex", SessionID: "s-1", Prompt: "only new input", CWD: t.TempDir()}, nil)
-	if err == nil || r.State != domain.RunUnknown || r.AcceptedAt == nil || r.FinishedAt != nil || r.Process.PID <= 1 {
+	if err == nil || r.State != domain.RunUnknown || r.Interruption != domain.RunDriverDisconnected || r.AcceptedAt == nil || r.FinishedAt != nil || r.Process.PID <= 1 {
 		t.Fatalf("receipt %#v: %v", r, err)
 	}
 }
