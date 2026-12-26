@@ -112,6 +112,7 @@ const taskPhase = `CASE
 			m.task_revision_at_admission<>t.revision OR m.assignee_member_id IS NOT a.worker_member_id)) THEN 'blocked'
 	WHEN (` + taskPauseEvent + `)='pause_requested' THEN 'blocked'
 	` + taskDependencyPhase + `
+	WHEN ` + failedExecutorSwitch + ` THEN 'failed'
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
 	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN ` + failedAttemptStates + `) THEN 'failed'
 	WHEN (` + taskOutcome + `) ='partial' THEN 'partial'
@@ -137,6 +138,22 @@ func (r repository) TaskView(scope domain.Scope, id domain.ID) (domain.TaskDetai
 	task.Startable = task.Status == domain.TaskOpen && task.Mandate != nil && task.Assignment != nil &&
 		task.Mandate.ID == task.Assignment.MandateID && !queued &&
 		(status == domain.TaskQueued || status == domain.TaskFailed)
+	if status == domain.TaskFailed && task.Assignment != nil {
+		x, err := r.CurrentExecutorSwitch(task.Assignment.ID)
+		if err != nil {
+			return task, err
+		}
+		if x.Status == domain.SwitchReady {
+			failed, err := r.ExecutorRetrySource(task, x)
+			if err != nil {
+				return task, err
+			}
+			task.Startable = failed.ID != ""
+			if task.Startable {
+				task.RetryExecutorSwitch = &x.ExecutorSwitch
+			}
+		}
+	}
 	task.Status = status
 	return task, nil
 }

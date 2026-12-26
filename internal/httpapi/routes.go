@@ -490,6 +490,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, messagesPath+"/{message}/sync", "", http.StatusOK, func(q request, body domain.SyncMessageInput, mutation domain.Mutation) (domain.TaskWorkInput, error) {
 			return s.SyncMessage(q.ctx, q.scope, q.id("message"), body, mutation)
 		}),
+		change(http.MethodPost, taskPath+"/executor-switch", "", http.StatusOK, func(q request, body domain.ExecutorSwitchInput, mutation domain.Mutation) (domain.ExecutorSwitch, error) {
+			return s.SwitchTaskExecutor(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
 		change(http.MethodPost, taskPath+"/pause", "", http.StatusOK, func(q request, _ struct{}, mutation domain.Mutation) (domain.Task, error) {
 			return s.SetTaskPause(q.ctx, q.scope, q.id("task"), true, mutation)
 		}),

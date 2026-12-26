@@ -169,6 +169,15 @@ func dependencyReports(r domain.Reader, task domain.TaskDetails, d domain.WorkDe
 				continue
 			}
 			report := reports[""]
+			if owner.CancelRequestedAt != nil {
+				switched, err := r.ExecutorSwitchOwner(task, owner.ID)
+				if err != nil {
+					return nil, "", err
+				}
+				if switched {
+					continue
+				}
+			}
 			if owner.State != domain.RunSucceeded || owner.CancelRequestedAt != nil || report.AuthorTurnID == owner.ID && report.Outcome == domain.TaskBlocked {
 				return nil, "依赖的负责人执行失败、取消或受阻，本次分工未启动", nil
 			}
