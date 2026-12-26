@@ -159,3 +159,57 @@ func TestDirectReconcileBrowser(t *testing.T) {
 	}
 	f.directState(t, chat.ID, domain.RunSucceeded)
 }
+
+func TestDirectRetiredProjectBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_DIRECT_CHAT_E2E") != "1" {
+		t.Skip("设置 AW_RUN_DIRECT_CHAT_E2E=1 验证项目删除后私聊只读")
+	}
+	root := t.TempDir()
+	target := filepath.Join(root, "keep.txt")
+	if err := os.WriteFile(target, []byte("保留原文件"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f := newDirectFixture(t, true, func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) string {
+		if strings.Contains(req.Prompt, "只用公开资料") {
+			if strings.Contains(req.Prompt, "海棠") || strings.Contains(req.Prompt, "内部里程碑") {
+				t.Error("删除关联项目后，另一段私聊获得了项目内容")
+			}
+			return "只查公开资料。"
+		}
+		if !strings.Contains(req.Prompt, "内部里程碑") {
+			t.Error("未获得原项目适用的资料")
+		}
+		return "表格的日期列已经核对。"
+	})
+	bot := f.documentBot(t, "林星")
+	p, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "临时月报", RootPath: root, CreateDefaultChannel: true}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	memory := f.readBotMemory(t, bot)
+	f.applyBotMemory(t, memory, domain.MemoryAction{Action: "save", Content: "内部里程碑", ProjectID: p.ID}, "milestone")
+	a := f.directChat(t, bot, p.ID, "月报核对")
+	f.directChat(t, bot, "", "未关联笔记")
+	file, err := f.s.UploadDirectAttachment(f.ctx, a.ID, "海棠.csv", strings.NewReader("日期,金额"), "retired-file")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := "核对海棠表格\n[海棠.csv](/api/v1/direct-chats/" + string(a.ID) + "/attachments/" + string(file.ID) + "/content)"
+	_, err = f.s.SendDirectMessage(f.ctx, a.ID, domain.DirectMessageInput{Content: content, AttachmentIDs: []domain.ID{file.ID}}, key("retired-msg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextRun(t, f.p)
+	f.directState(t, a.ID, domain.RunSucceeded)
+	runChatBrowser(t, f.s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-retired-project")
+	later := nextRun(t, f.p)
+	if len(f.p.runs) != 0 || !strings.Contains(later.Prompt, "只用公开资料") {
+		t.Fatal("只读私聊重新启动了执行")
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "保留原文件" {
+		t.Fatal("项目原文件被改写")
+	}
+	if _, err := f.s.DirectAttachmentContent(f.ctx, a.ID, file.ID); err == nil {
+		t.Fatal("删除后旧附件仍然可读")
+	}
+}
