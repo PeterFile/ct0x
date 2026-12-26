@@ -356,8 +356,11 @@ func TestTeamBatchWaitsForBothReports(t *testing.T) {
 	one := report(first, a, "格式正确")
 	progress := teamChat(t, f, "核对到哪了？")
 	check := toolResponse[domain.ToolReadTaskProgressResult](t, f.tool(progress, domain.MemberMCPPath, "read_task_progress", fmt.Sprintf(`{"task_id":%q}`, f.task.ID)))
-	if check.LatestReport != "" || strings.Contains(progress.request.Prompt, "格式正确") {
-		t.Fatal("管理员收到受托人仅交给负责人的报告")
+	if strings.Contains(progress.request.Prompt, "格式正确") {
+		t.Fatal("管理员主聊天提示词不应自动注入受托人报告正文")
+	}
+	if check.LatestReport != "格式正确" || check.ReportID != one.ID || len(check.Delegations) != 2 {
+		t.Fatalf("管理员查询进度应可见委派状态和已交回报告，实际 %+v", check)
 	}
 	close(progress.release)
 	checkDelivery(one, domain.DeliveryQueued)

@@ -27,11 +27,12 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   const profile = { ...member, role, provider_id: "pi", model: "local/long-model-code-for-testing",
     skills: ["归档", "归档", " 复核 ", "阅读", "图表", "", "撰写"] };
   const mention = vi.fn();
-  render(<MemberWork value={{ ...work, administratorId: member.id, recipientTarget: "讨论" }}>
+  render(<MemberWork value={{ ...work, onDocuments: vi.fn(), administratorId: member.id, recipientTarget: "讨论" }}>
     <MemberAvatar member={profile} onRecipient={mention} recipientTarget="核对原文" />
   </MemberWork>);
   fireEvent.click(screen.getByRole("button", { name: /成员头像 小林/ }));
   const card = within(screen.getByRole("menu", { name: /^小林/ }));
+  expect(card.queryByRole("menuitem", { name: "Bot 文档" })).toBeNull();
   const recipient = card.getByRole("menuitem", { name: "设为「核对原文」的收件人" });
   expect(recipient).toHaveFocus();
   expect(card.getByText("管理员")).toBeVisible();

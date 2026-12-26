@@ -14,7 +14,7 @@ import (
 type codexRun struct {
 	profile   string
 	protocol  codexProtocol
-	steering  *codexSteering
+	steering  *turnSteering
 	identity  domain.ProcessIdentity
 	claim     [32]byte
 	cancelled bool

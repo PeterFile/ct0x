@@ -26,6 +26,12 @@ type wire struct {
 
 var protocolError = domain.Problem{Code: domain.Unavailable, Message: "提供方协议回执不完整或不匹配"}
 
+type protocolEOF struct{}
+
+func (protocolEOF) Error() string { return protocolError.Error() }
+
+func (protocolEOF) Unwrap() []error { return []error{protocolError, io.ErrUnexpectedEOF} }
+
 const maxWireFrame = 16 << 20
 
 func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {

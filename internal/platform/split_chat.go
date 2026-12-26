@@ -68,7 +68,7 @@ func (s *Service) splitChatWork(tx domain.Transaction, events *[]domain.Event, a
 		if !toolActive(a.turn) && a.turn.State != domain.RunStarting {
 			return nil, domain.PreconditionFailed
 		}
-		result, err = s.delegateWork(tx, events, a, admin.member.ID, req)
+		result, err = s.delegateWork(tx, events, a, admin.member.ID, rootBudgetCoordinatorSplit, req)
 		if err != nil || result.Status != "active" {
 			return &result, err
 		}
@@ -100,16 +100,22 @@ func (s *Service) launchAssignmentRequests(tx domain.Transaction, events *[]doma
 		if d.Status != "queued" {
 			continue
 		}
+		var reason string
 		if teamCoordinator(a.policy, d.AuthorID) && memberAllowsTool(a.member, domain.ToolDelegateWork) {
-			result, err := s.delegateWork(tx, events, a, d.AuthorID, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question})
+			result, err := s.delegateWork(tx, events, a, d.AuthorID, rootBudgetCoordinatorSplit, domain.DelegationInput{DelegateMemberID: d.DelegateMemberID, Question: d.Question})
 			if err == nil && result.Status == "active" {
 				continue
 			}
 			if err != nil && !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.Conflict) && !errors.Is(err, domain.NotFound) {
 				return err
 			}
+			reason = result.Notice
 		}
-		if _, err := recordTaskMessage(tx, events, scope, task.ID, domain.Platform, domain.SourcePlatform, "分工未能启动，请负责人接手或重新安排："+d.Question); err != nil {
+		noticeText := "分工未能启动，请负责人接手或重新安排：" + d.Question
+		if reason != "" {
+			noticeText = "分工未能启动（" + reason + "），请负责人接手或重新安排：" + d.Question
+		}
+		if _, err := recordTaskMessage(tx, events, scope, task.ID, domain.Platform, domain.SourcePlatform, noticeText); err != nil {
 			return err
 		}
 	}

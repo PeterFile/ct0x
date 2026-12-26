@@ -31,6 +31,7 @@ type nativeScope struct {
 
 type piRun struct {
 	wire            *wire
+	steering        *turnSteering
 	scope           nativeScope
 	identity        domain.ProcessIdentity
 	native          string
@@ -261,12 +262,21 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 		return r, piConfigChanged
 	}
 	cache := run.armPromptCache(req.PromptCacheKey)
-	err = runPi(run.wire, req, state, &r, event, compact)
+	var steering *piSteering
+	if state.canSteer() {
+		if active := newTurnSteering(binding, req, compact, "rpc"); active != nil {
+			steering = &piSteering{turnSteering: active, runtimeDir: p.runtimeDir}
+			p.runMu.Lock()
+			run.steering = active
+			p.runMu.Unlock()
+		}
+	}
+	err = runPi(run.wire, req, state, &r, event, compact, steering)
 	if r.Provider != nil {
 		r.Provider.Connection.ConfigRevision = account.revision()
 	}
 	applied, clean := cache.finish()
-	retireAfterRun = !clean
+	retireAfterRun = !clean || steering != nil && steering.uncertain
 	if r.Provider != nil && (r.Provider.Outcome == domain.ModelResponse || compact && r.State == domain.RunSucceeded) {
 		r.Provider.PromptCacheKeyApplied = applied
 	}

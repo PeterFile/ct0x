@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -13,12 +14,15 @@ const maxChatMessageBytes = 256 << 10
 const maxChatRecipients = 64
 
 func validMessageInput(in domain.MessageInput) bool {
-	return len(in.Content) <= maxChatMessageBytes && utf8.ValidString(in.Content) && strings.TrimSpace(in.Content) != "" &&
-		len(in.RecipientMemberIDs) <= maxChatRecipients && len(in.AttachmentIDs) <= 64
+	return validateMessageInput(in) == nil
 }
 
 func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain.MessageInput, m domain.Mutation) (domain.MessageResult, error) {
 	sent, err := mutateScope(ctx, s, messageRouteOperation, domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
+		target, err := messageTaskTarget(tx, scope, &in)
+		if err != nil {
+			return domain.MessageResult{}, err
+		}
 		sent, err := sendMessage(tx, events, scope, in, domain.LocalUser, domain.SourceUser)
 		if err != nil {
 			return sent, err
@@ -34,6 +38,44 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 		sent.Message.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
 		if in.SteerTurnID != "" {
 			return sent, s.reserveMessageSteer(tx, sent.Message, in.SteerTurnID)
+		}
+		if target.ID != "" {
+			intent := newMessageDispatch(sent.Message, sent.Message.RecipientMemberIDs)
+			intent.RouteKind = "explicit"
+			if len(sent.Message.RecipientMemberIDs) > 1 {
+				setup, err := s.chatRouteSetup(tx, sent.Message)
+				if err != nil {
+					return sent, err
+				}
+				handled, err := s.routeWithoutModel(tx, events, intent, sent.Message, setup)
+				if !handled && err == nil {
+					return sent, domain.PreconditionFailed
+				}
+				if err == nil {
+					sent.Message, err = tx.Message(scope, sent.Message.ID)
+					if err == nil && sent.Message.Route != nil {
+						sent.DeliveryOutcomes = sent.Message.Route.DeliveryOutcomes
+					}
+				}
+				return sent, err
+			}
+			intent.Input.QueueTurnID = target.ID
+			sent.Deliveries, err = queueTaskMessage(tx, events, sent.Message, target)
+			if err != nil {
+				return sent, err
+			}
+			outcome := domain.RecipientDeliveryOutcome{RecipientMemberID: target.MemberID, Status: domain.DeliveryOutcomeQueued}
+			if len(sent.Deliveries) != 0 {
+				outcome.DeliveryID = sent.Deliveries[0].ID
+			} else {
+				intent.RouteKind = "task_continue"
+			}
+			sent.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{outcome}
+			if err := finishMessageRoute(tx, events, intent, sent.Message, nil, domain.MessageRouteResolved, "", sent.Deliveries, outcome); err != nil {
+				return sent, err
+			}
+			sent.Message, err = tx.Message(scope, sent.Message.ID)
+			return sent, err
 		}
 		return sent, saveMessageRoute(tx, sent.Message, sent.Message.RecipientMemberIDs, nil)
 	})
@@ -94,10 +136,32 @@ func validRecipientIDs(ids []domain.ID) bool {
 	return true
 }
 
+func validateMessageInput(in domain.MessageInput) error {
+	if !utf8.ValidString(in.Content) {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 content 必须是有效的 UTF-8 字符串"}
+	}
+	if strings.TrimSpace(in.Content) == "" {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 content 不能为空"}
+	}
+	if len(in.Content) > maxChatMessageBytes {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 content 超过 %d UTF-8 字节上限（当前 %d 字节），请精简消息内容", maxChatMessageBytes, len(in.Content))}
+	}
+	if len(in.RecipientMemberIDs) > maxChatRecipients {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 recipient_member_ids 最多指定 %d 位成员（当前 %d 位）", maxChatRecipients, len(in.RecipientMemberIDs))}
+	}
+	if len(in.AttachmentIDs) > 64 {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 attachment_ids 最多包含 64 个附件（当前 %d 个）", len(in.AttachmentIDs))}
+	}
+	if !validRecipientIDs(in.RecipientMemberIDs) {
+		return domain.Problem{Code: domain.Invalid, Message: "参数 recipient_member_ids 包含空值、前后空白或超过 256 字节的成员 ID"}
+	}
+	return nil
+}
+
 func sendMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.MessageInput, actor domain.ID, kind domain.SourceKind) (domain.MessageResult, error) {
 	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
-	if !validMessageInput(in) || !validRecipientIDs(in.RecipientMemberIDs) {
-		return out, domain.Invalid
+	if err := validateMessageInput(in); err != nil {
+		return out, err
 	}
 	quote, err := loadRouteQuote(tx, scope, in.ReplyToMessageID)
 	if err != nil {
@@ -143,13 +207,17 @@ func quotedMessage(scope domain.Scope, actor domain.ID, kind domain.SourceKind, 
 		QuoteExcerpt: string(excerpt[:min(len(excerpt), 240)]), QuotedSourceKind: quote.SourceKind, CreatedAt: now()}
 }
 
-func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID, prior *domain.DispatchIntent) error {
-	intent := domain.DispatchIntent{
+func newMessageDispatch(m domain.Message, recipients []domain.ID) domain.DispatchIntent {
+	return domain.DispatchIntent{
 		Sequence: m.Sequence, SourceID: newID(), MessageID: m.ID, Scope: m.Scope, State: "pending", CreatedAt: now(),
 		Input: &domain.MessageInput{
 			Content: m.Content, ReplyToMessageID: m.ReplyToMessageID, RecipientMemberIDs: recipients, TaskID: m.TaskID, SubareaID: m.SubareaID,
 		},
 	}
+}
+
+func saveMessageRoute(tx domain.Transaction, m domain.Message, recipients []domain.ID, prior *domain.DispatchIntent) error {
+	intent := newMessageDispatch(m, recipients)
 	if len(recipients) == 0 && m.TaskID == "" && m.SubareaID == "" {
 		if prior != nil && prior.RouteKind == "explicit" && len(prior.Input.RecipientMemberIDs) == 0 {
 			intent.RouteKind, intent.MemberID = prior.RouteKind, prior.MemberID

@@ -37,7 +37,7 @@ CREATE TABLE IF NOT EXISTS turn_skill_commits (
 ) STRICT, WITHOUT ROWID;`
 
 func (r repository) ImportedSkill(project, id domain.ID) (domain.SkillSnapshot, domain.SkillImportSource, error) {
-	record, err := readOne(r, scanSkill, originalSkillSelect+` AND s.id=? AND s.project_id IS ?`, project, "", project, "", id, nullZero(project))
+	record, err := readOne(r, scanSkill, originalSkillSelect+` AND s.id=? AND s.project_id IS ?`, project, "", id, nullZero(project))
 	if err != nil {
 		return record, domain.SkillImportSource{}, err
 	}
@@ -106,5 +106,5 @@ func (r repository) SkillImportConflict(project domain.ID, name, uri string) (bo
 func (r repository) SkillVersions(project domain.ID, uri string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return timeKey(s.CreatedAt, s.ID) },
 		originalSkillSelect+` AND s.project_id IS ? AND s.source_uri=?`, "s.created_at, s.id",
-		project, "", project, "", nullZero(project), uri)
+		project, "", nullZero(project), uri)
 }

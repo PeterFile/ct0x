@@ -188,7 +188,7 @@ func respond(w http.ResponseWriter, status int, result any, err error) {
 	WriteJSON(w, status, result)
 }
 
-func writeProblem(w http.ResponseWriter, err error) {
+func resolveProblem(err error) domain.Problem {
 	problem := domain.Problem{Code: domain.Internal}
 	var detail domain.Problem
 	var detailPtr *domain.Problem
@@ -203,16 +203,27 @@ func writeProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		problem.Code = domain.Unavailable
 	}
+	switch problem.Code {
+	case domain.Invalid, domain.Unauthorized, domain.Forbidden, domain.NotFound,
+		domain.Conflict, domain.PreconditionFailed, domain.PreconditionRequired, domain.Unavailable:
+	default:
+		problem = domain.Problem{Code: domain.Internal}
+	}
+	problem.Message = problem.Error()
+	return problem
+}
+
+func writeProblem(w http.ResponseWriter, err error) {
+	problem := resolveProblem(err)
 	status := map[domain.Code]int{
 		domain.Invalid: 400, domain.Unauthorized: 401, domain.Forbidden: 403, domain.NotFound: 404,
 		domain.Conflict: 409, domain.PreconditionFailed: 412, domain.PreconditionRequired: 428,
 		domain.Unavailable: 503, domain.Internal: 500,
 	}[problem.Code]
-	if status == 0 || problem.Code == domain.Internal {
+	if status == 0 {
 		status = http.StatusInternalServerError
-		problem = domain.Problem{Code: domain.Internal}
+		problem = domain.Problem{Code: domain.Internal, Message: domain.Internal.Error()}
 	}
-	problem.Message = problem.Error()
 	WriteJSON(w, status, struct {
 		Error domain.Problem `json:"error"`
 	}{problem})

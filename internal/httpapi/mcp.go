@@ -152,7 +152,7 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 		case "tools/call":
 			var params toolParams
 			if !decodeObject(call.Params, &params, false) {
-				writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
+				writeRPCError(w, 200, call.ID, -32602, "tools/call 的 params 必须是有效的 JSON 对象，包含必填字段 name 及可选对象 arguments")
 				return
 			}
 			if params.Name == guideTool.Name {
@@ -168,9 +168,9 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				if len(args) == 0 {
 					args = json.RawMessage("{}")
 				}
-				input, valid := tool.decode(args)
-				if !valid {
-					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
+				input, decodeErr := tool.decode(args)
+				if decodeErr != nil {
+					writeRPCError(w, 200, call.ID, -32602, decodeErr.Error())
 					return
 				}
 				read, isSkill := input.(skillRead)
@@ -186,7 +186,7 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 				writeToolResult(w, call.ID, result, err, observe)
 				return
 			}
-			writeRPCError(w, 200, call.ID, -32602, "未定义此成员工具")
+			writeRPCError(w, 200, call.ID, -32602, "参数 name 不是有效的成员工具名，请先调用 tools/list 查看当前可用工具")
 		default:
 			writeRPCError(w, 200, call.ID, -32601, "此 JSON-RPC 方法不可用")
 		}
@@ -244,19 +244,15 @@ func writeRPCResult(w http.ResponseWriter, id json.RawMessage, result any, obser
 }
 
 func writeToolResult(w http.ResponseWriter, id json.RawMessage, result any, err error, observe func()) {
-	var code domain.Code
-	if err != nil {
-		if errors.Is(err, domain.Invalid) {
-			writeRPCError(w, http.StatusOK, id, -32602, domain.Invalid.Error())
-			return
-		}
-		if !errors.As(err, &code) {
-			code = domain.Internal
-		}
-	}
 	var payload any = result
 	if err != nil {
-		payload = domain.Problem{Code: code, Message: code.Error()}
+		problem := resolveProblem(err)
+		problem.NativeReview = nil
+		if problem.Code == domain.Invalid {
+			writeRPCError(w, http.StatusOK, id, -32602, problem.Message)
+			return
+		}
+		payload = problem
 		observe = nil
 	}
 	body, encodeErr := domain.MarshalMCPToolPayload(payload)

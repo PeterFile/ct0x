@@ -13,7 +13,6 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -26,7 +25,6 @@ const (
 	maxProductionAdapters      = 16
 	maxOfflineExecutable       = 64 << 20
 	maxOpenCodeExecutable      = 512 << 20
-	offlineAdapterTimeout      = 2 * time.Minute
 )
 
 type adapterMode uint8
@@ -172,7 +170,7 @@ func (r *DriverRegistry) registerAdapters(paths map[string]string, offlineDir, c
 		default:
 			return domain.Invalid
 		}
-		descriptor.Timeout, descriptor.NoAccount = offlineAdapterTimeout, true
+		descriptor.Timeout, descriptor.NoAccount = runIdleTimeout, true
 		driver, err := newAdapterDriver(descriptor, &policy)
 		if err != nil {
 			return err

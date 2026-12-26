@@ -42,7 +42,7 @@ func (roots executionRoots) resolveExecutionRoot(id domain.ExecutionNodeID, path
 	if err != nil {
 		return NodeRoot{}, err
 	}
-	return node.ResolveRoot(path)
+	return roots.service.resolveProjectDirectory(node, path)
 }
 
 func (roots executionRoots) managedProjectWorkDir(project domain.Project) string {

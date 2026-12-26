@@ -10,6 +10,7 @@ import (
 )
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
@@ -107,6 +108,15 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
 			return s.Bot(q.ctx, q.id("bot"))
 		})),
+		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {
+			return s.BotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")))
+		})),
+		localAccountRoute(read(botDocumentPath+"/versions", pageFields, func(q request) (domain.Page[domain.BotDocument], error) {
+			return s.BotDocumentVersions(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), q.page)
+		})),
+		localAccountRoute(change(http.MethodPut, botDocumentPath, "", http.StatusOK, func(q request, body domain.BotDocumentInput, m domain.Mutation) (domain.BotDocument, error) {
+			return s.SaveBotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), body, m)
+		})),
 		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
 		})),
@@ -141,6 +151,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.SessionLogs(q.ctx, domain.SessionLogQuery{PageQuery: q.page, Scope: q.scope,
 				MemberID: domain.ID(q.query.Get("member_id")), SessionID: domain.ID(q.query.Get("session_id")),
 				AnchorRunID: domain.ID(q.query.Get("anchor_run_id"))})
+		}),
+		read("/api/v1/me/run-targets", scopeFields, func(q request) (domain.Page[domain.RunTarget], error) {
+			return s.RunTargets(q.ctx, q.scope)
 		}),
 		read("/api/v1/me/agent-runs", pageFields+" "+scopeFields+" "+"member_id", func(q request) (domain.Page[domain.AgentRun], error) {
 			return s.AgentRuns(q.ctx, q.scope, domain.ID(q.query.Get("member_id")), q.page)

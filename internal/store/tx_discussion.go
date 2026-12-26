@@ -9,8 +9,13 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-const discussionWakeEligibility = `w.reason IN ('discussion_invitation','discussion_reply')
-	AND w.task_id IS NULL AND w.assignment_id IS NULL AND w.attempt_id IS NULL`
+const discussionWakeEligibility = `w.attempt_id IS NULL AND (
+	(w.reason IN ('discussion_invitation','discussion_reply') AND w.task_id IS NULL AND w.assignment_id IS NULL)
+	OR (w.reason GLOB 'discussion_invitation:?*' AND w.task_id IS NOT NULL AND w.assignment_id IS NOT NULL
+		AND EXISTS(SELECT 1 FROM turns source JOIN wakeups origin ON origin.id=source.wakeup_id
+		WHERE source.id=substr(w.reason, length('discussion_invitation:')+1) AND source.task_id=w.task_id
+		AND source.member_id=w.member_id AND source.channel_id=w.channel_id AND source.project_id=w.project_id
+		AND origin.assignment_id=w.assignment_id AND (origin.reason GLOB 'delegation:*' OR origin.reason GLOB 'delegation_report:*'))))`
 
 const discussionWakeJoin = `w.delivery_id=dl.id AND w.project_id=dl.project_id AND w.channel_id=dl.channel_id
 	AND w.member_id=dl.recipient_member_id AND ` + discussionWakeEligibility
@@ -208,6 +213,46 @@ func (r repository) DiscussionParticipants(scope domain.Scope, root domain.ID) (
 		SELECT b.recipient_id FROM root_budget_deliveries b JOIN wakeups w ON w.delivery_id=b.delivery_id
 		WHERE b.project_id=?1 AND b.channel_id=?2 AND b.root_message_id=?3 AND `+discussionWakeEligibility,
 		scope.ProjectID, scope.ChannelID, root)
+}
+
+func (r repository) PrivateDiscussionBarrier(scope domain.Scope, originID, excludeDeliveryID domain.ID) (domain.PrivateDiscussionBarrier, error) {
+	var b domain.PrivateDiscussionBarrier
+	err := r.tx.QueryRowContext(r.ctx, `SELECT
+		(SELECT COUNT(w.id)
+			FROM channel_discussion_events e
+			JOIN deliveries dl ON dl.message_id=e.message_id AND dl.project_id=e.project_id AND dl.channel_id=e.channel_id
+			JOIN wakeups w ON `+discussionWakeJoin+`
+			WHERE e.origin_message_id=?1 AND e.step=1 AND e.project_id=?2 AND e.channel_id=?3
+				AND w.reason='discussion_invitation' AND w.state IN ('pending','claimed')
+				AND (?4='' OR dl.id<>?4)
+				AND NOT EXISTS(
+					SELECT 1 FROM channel_discussion_events f
+					WHERE f.project_id=e.project_id AND f.channel_id=e.channel_id
+						AND f.message_json->>'v'=2 AND f.message_json->>'parent_delivery_id'=dl.id
+				)),
+		EXISTS(
+			SELECT 1 FROM channel_discussion_events e
+			JOIN deliveries dl ON dl.id=e.delivery_id AND dl.project_id=e.project_id AND dl.channel_id=e.channel_id
+			JOIN wakeups w ON `+discussionWakeJoin+`
+			WHERE e.origin_message_id=?1 AND e.step>1 AND e.project_id=?2 AND e.channel_id=?3
+				AND w.reason='discussion_reply'
+		),
+		(SELECT COUNT(*) FROM messages m
+			JOIN channel_discussion_events e ON e.message_id=m.id AND e.project_id=m.project_id AND e.channel_id=m.channel_id
+			WHERE m.project_id=?2 AND m.channel_id=?3 AND m.background=1 AND m.reply_to_message_id=?1
+				AND e.origin_message_id=?1),
+		EXISTS(
+			SELECT 1 FROM channel_discussions d
+			WHERE d.origin_message_id=?1 AND d.project_id=?2 AND d.channel_id=?3
+				AND (d.work_returned_at IS NOT NULL OR EXISTS(
+					SELECT 1 FROM channel_discussion_events e
+					WHERE e.origin_message_id=d.origin_message_id AND e.project_id=d.project_id AND e.channel_id=d.channel_id
+						AND e.kind='resolve'
+				))
+		)`, originID, scope.ProjectID, scope.ChannelID, excludeDeliveryID).Scan(
+		&b.WaitingInvitees, &b.ReplyScheduled, &b.RepliesCount, &b.ExplicitlyClosed,
+	)
+	return b, dbError(err)
 }
 
 func discussionEventExists(r repository, predicate string, scope domain.Scope, args ...any) (bool, error) {

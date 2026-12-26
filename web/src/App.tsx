@@ -152,7 +152,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [selection, setSelection] = useState<Selection>(() => selectScope(readLocal<Selection>(selectionKey, { channels: {} }), initial.scope));
   const exit = useRef<((leave: () => void) => void) | null>(null);
   const restored = useRef(false);
-  const skipTabs = useRef<(() => void) | undefined>(undefined);
+  const afterHistoryStep = useRef<(() => void) | undefined>(undefined);
   const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
   const setSubareaView = useCallback((next: SubareaView) => {
     writeLocal(subareaViewKey, next);
@@ -253,6 +253,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
+  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
   const loadMembers = memberPanel || !!editMember;
@@ -340,6 +341,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   useEffect(() => {
     cancelSearch();
   }, [page, panel]);
+
+  useLayoutEffect(() => {
+    if (!documentTarget || page === "bots") return;
+    const { trigger } = documentTarget;
+    if (!page && trigger instanceof HTMLElement && trigger.isConnected && !trigger.closest("[hidden]")) {
+      trigger.focus({ preventScroll: true });
+    }
+    setDocumentTarget(undefined);
+  }, [documentTarget, page]);
 
   useEffect(() => cancelSearch, []);
 
@@ -455,7 +465,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (!target.channel_id || !inbox) return;
     const depth = history.state?.awDepth ?? 0;
     if (depth > 1) {
-      skipTabs.current = () => jumpFromInbox(target, message, decision);
+      afterHistoryStep.current = () => jumpFromInbox(target, message, decision);
       history.go(1 - depth);
       return;
     }
@@ -507,9 +517,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   useLayoutEffect(() => {
     function back() {
-      if (skipTabs.current) {
-        const jump = skipTabs.current;
-        skipTabs.current = undefined;
+      if (afterHistoryStep.current) {
+        const jump = afterHistoryStep.current;
+        afterHistoryStep.current = undefined;
         jump();
         return;
       }
@@ -523,7 +533,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setInbox(undefined);
         return;
       }
-      if (origins.length) {
+      if (origins.length && !page) {
         restored.current = true;
         returnFromInbox();
         return;
@@ -545,15 +555,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setTaskReference(undefined);
       }
       if (page && exit.current) {
-        const url = window.location.href;
-        const state = history.state;
         let accepted = false;
+        let deferred = false;
         exit.current(() => {
           accepted = true;
-          history.replaceState(state, "", url);
-          apply();
+          if (!deferred) return apply();
+          afterHistoryStep.current = apply;
+          history.back();
         });
-        if (!accepted) history.pushState(null, "", viewLink(new URLSearchParams(route)));
+        if (!accepted) {
+          deferred = true;
+          pushView(new URLSearchParams(route));
+        }
       } else apply();
     }
     window.addEventListener("popstate", back);
@@ -932,7 +945,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "bots" ? <Bots providers={providers.data ?? []} revision={revision("bot")} templateRevision={revision("agent_profile")}
+    page={page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} revision={revision("bot")} templateRevision={revision("agent_profile")}
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
@@ -1106,6 +1119,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
+        onDocuments: bot => {
+          setDocumentTarget({ bot, trigger: document.activeElement });
+          setPage("bots");
+          setPanel(undefined);
+        },
         onHistory: member => {
           setFocusedMember({ path, member });
           setPanel("member");
