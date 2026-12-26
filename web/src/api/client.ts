@@ -1,6 +1,8 @@
+import { matchesImport, matchesSkillImport } from "./skills";
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
+  SkillImportInput, SkillImportResult, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -59,8 +61,8 @@ export function query(path: string, values: object) {
 
 const journalKey = "aw:v1:writes";
 const inFlight = new Map<string, Promise<unknown>>();
-function isQuotaRefresh(path: string, method?: string) {
-  return method === "POST" && path === `${api}/me/quotas/refresh`;
+function isReadOnlyPost(path: string, method?: string) {
+  return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview`);
 }
 export function readJournal(): Write[] | undefined {
   try {
@@ -70,7 +72,7 @@ export function readJournal(): Write[] | undefined {
     if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
       entry.path.startsWith(api + "/") && typeof entry.key === "string" && entry.key &&
       ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) {
-      return entries.filter(entry => !isQuotaRefresh(entry.path, entry.method));
+      return entries.filter(entry => !isReadOnlyPost(entry.path, entry.method));
     }
   } catch {
     return undefined;
@@ -102,7 +104,7 @@ export function dismissWrite(key: string) {
 
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
-  const readLike = method === "GET" || isQuotaRefresh(path, method);
+  const readLike = method === "GET" || isReadOnlyPost(path, method);
   let response: Response;
   try {
     response = await fetch(path, {
@@ -299,7 +301,23 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
 }
 
 function checkSkillReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || write.path !== api + "/skills") return;
+  if (write.method !== "POST") return;
+  if (write.path === api + "/skill-imports") {
+    if (!matchesSkillImport(write.body as SkillImportInput, result as SkillImportResult)) {
+      throw new ApiError(0, { code: "unavailable", message: "导入的技能与预览不符，请在「写入待确认」核对。" });
+    }
+    return;
+  }
+  if (/^\/api\/v1\/skills\/[^/]+\/rollback$/.test(write.path)) {
+    const body = write.body as SkillRollbackInput;
+    const skill = result as SkillSnapshot;
+    if (!body?.current_id || !matchesImport(skill, body.project_id) ||
+        api + "/skills/" + encodeURIComponent(skill.id) + "/rollback" !== write.path) {
+      throw new ApiError(0, { code: "unavailable", message: "技能回滚与目标版本不符，请在「写入待确认」核对。" });
+    }
+    return;
+  }
+  if (write.path !== api + "/skills") return;
   const body = write.body as SkillInput | undefined;
   const snapshot = result as SkillSnapshot | undefined;
   const global = !!body?.promote_from || !body?.project_id;
@@ -385,7 +403,10 @@ function checkSubareaReceipt(write: Write, result: unknown) {
 
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
-  if (method === "GET" || isQuotaRefresh(path, method)) return fetchJSON<T>(path, options);
+  if (method === "GET") return fetchJSON<T>(path, options);
+  if (isReadOnlyPost(path, method)) {
+    return fetchJSON<T>(path, path === api + "/skill-imports/preview" ? { ...options, key: key || crypto.randomUUID() } : options);
+  }
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||

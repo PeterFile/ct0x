@@ -1002,6 +1002,7 @@ export interface SkillSnapshot {
   description: string;
   source: "builtin" | "user" | "native" | "project_draft";
   source_uri: string;
+  commit?: string;
   content_sha256: string;
   compatibility?: string;
   tools?: string[];
@@ -1011,6 +1012,22 @@ export interface SkillSnapshot {
   source_missing?: boolean;
   created_at: Timestamp;
 }
+
+export type SkillLocation = { location: string; subdir?: string } & (
+  | { kind: "local" }
+  | { kind: "git"; ref?: string }
+);
+
+export type SkillPreviewInput = { project_id?: ID } & (SkillLocation | { snapshot_id: ID });
+export type SkillPreviewItem = { skill: SkillSnapshot; current_id?: ID };
+export type SkillPreview = SkillLocation & { items: SkillPreviewItem[]; commit?: string };
+export type SkillImportInput = SkillPreviewInput & {
+  items: (Pick<SkillSnapshot, "name" | "content_sha256"> & { current_id?: ID })[];
+  commit?: string;
+};
+export type SkillImportResult = { items: SkillSnapshot[] };
+export type SkillVersions = SkillLocation & Page<SkillSnapshot> & { current_id: ID };
+export type SkillRollbackInput = { project_id?: ID; current_id: ID };
 
 export interface HistoryRecord {
   next_offset?: number;
@@ -1117,6 +1134,10 @@ export type REST = {
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
+  "POST /api/v1/skill-imports/preview": Command<SkillPreviewInput, SkillPreview>;
+  "POST /api/v1/skill-imports": Command<SkillImportInput, SkillImportResult>;
+  "GET /api/v1/skills/{skill}/versions": Query<PageQuery & { project_id?: ID }, SkillVersions>;
+  "POST /api/v1/skills/{skill}/rollback": Command<SkillRollbackInput, SkillSnapshot>;
   "GET /api/v1/agent-profiles": Paged<AgentProfile>;
   "POST /api/v1/agent-profiles": Command<ProfileInput, AgentProfile>;
   "PUT /api/v1/agent-profiles/{profile}": Command<ProfileInput, AgentProfile>;
