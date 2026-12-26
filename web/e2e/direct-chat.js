@@ -1,0 +1,131 @@
+async page => {
+  page.setDefaultTimeout(15000);
+  const button = (name, root = page) => root.getByRole("button", { name, exact: typeof name === "string" });
+  const dialog = name => page.getByRole("dialog", { name, exact: true });
+  const byText = text => page.getByText(text, { exact: true });
+  const composer = page.getByRole("textbox", { name: "消息", exact: true });
+  const a = "周报核对";
+  const b = "阅读计划";
+  const first = "核对海棠表格的日期列";
+  const second = "只讨论云杉书单";
+  const one = "海棠表格有日期和金额两列。";
+  const two = "云杉书单已按作者排序。";
+  const row = title => button(new RegExp("^私聊 " + title), page.locator("#project-list"));
+  const capture = async (name, width, target) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await target.scrollIntoViewIfNeeded();
+    const issue = await target.evaluate(async node => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (document.documentElement.scrollWidth > innerWidth) return "页面横向溢出";
+      const rect = node.getBoundingClientRect();
+      const element = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      if (!node.contains(element)) return "操作被遮挡";
+      if (rect.x < 0 || rect.right > innerWidth) return "操作超出窗口";
+    });
+    await page.screenshot({ path: name + "-" + width + ".png", animations: "disabled" });
+    if (issue) throw Error(name + " " + issue);
+  };
+  const create = async title => {
+    await button("新建私聊").click();
+    const modal = dialog("新建私聊");
+    await button("林星", modal).click();
+    await modal.getByLabel("私聊名称", { exact: true }).fill(title);
+    const project = modal.getByRole("combobox", { name: "关联项目", exact: true });
+    if (await project.inputValue() !== "") throw Error("私聊错误绑定了项目");
+    await capture("create-" + title, title === a ? 1440 : 390, button("开始私聊", modal));
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/direct-chats"),
+      button("开始私聊", modal).click(),
+    ]);
+    if (!response.ok()) throw Error("创建私聊失败 " + response.status());
+    const chat = await response.json();
+    if (!chat.id || chat.project_id || chat.title !== title || !chat.bot_id) throw Error("私聊身份不符");
+    await composer.waitFor();
+    return chat;
+  };
+  const assertDraft = async text => {
+    await composer.waitFor();
+    if (await composer.inputValue() !== text) throw Error("当前私聊草稿不符");
+  };
+  const assertHidden = async text => {
+    if (await byText(text).count()) throw Error("私聊出现了其他会话的内容");
+  };
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const chatA = await create(a);
+  await composer.fill(first);
+  await button("添加附件").waitFor();
+  const [uploaded] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/" + chatA.id + "/attachments")),
+    page.getByLabel("选择附件文件", { exact: true }).setInputFiles({ name: "海棠.csv", mimeType: "text/csv", buffer: Buffer.from("日期,金额\n12月,16") }),
+  ]);
+  if (!uploaded.ok()) throw Error("附件上传失败");
+  await byText("海棠.csv").first().waitFor();
+  const chatB = await create(b);
+  if (chatA.id === chatB.id || chatA.bot_id !== chatB.bot_id) throw Error("两段私聊没有复用同一个 Bot");
+  await assertDraft("");
+  await assertHidden("海棠.csv");
+  await composer.fill(second);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await row(a).click();
+  await assertDraft(first);
+  await byText("海棠.csv").first().waitFor();
+  await composer.press("Enter");
+  await byText("正在逐行核对海棠表格").first().waitFor();
+  await capture("stream", 1200, composer);
+  await row(b).click();
+  await assertDraft(second);
+  await assertHidden("正在逐行核对海棠表格");
+  await assertHidden("海棠.csv");
+  await composer.press("Enter");
+  await byText(two).first().waitFor();
+  await row(a).filter({ hasText: /未读\s*1/ }).waitFor();
+  await assertHidden(one);
+  const local = "明天再读下一章";
+  await composer.fill(local);
+  await capture("unread", 1440, row(a));
+  await button("收件箱").click();
+  await page.getByRole("tab", { name: "未读消息", exact: true }).click();
+  await button(new RegExp("^私聊 " + a), dialog("收件箱")).click();
+  await byText(one).first().waitFor();
+  await assertDraft("");
+  await assertHidden(second);
+  await assertHidden(two);
+  await row(a).filter({ hasText: /未读\s*1/ }).waitFor({ state: "hidden" });
+  await composer.fill("继续核对海棠表格");
+  await composer.press("Enter");
+  await byText("继续核对时保留原表头。").first().waitFor();
+  await page.reload();
+  await byText(one).first().waitFor();
+  await assertHidden(two);
+  await capture("history", 900, composer);
+  await capture("history", 390, composer);
+  await button("返回私聊和项目列表").click();
+  await row(b).click();
+  await byText(two).first().waitFor();
+  await assertDraft(local);
+  await assertHidden(one);
+  await capture("draft", 390, composer);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
+  const [report] = await Promise.all([
+    page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage"),
+    button("工作区用量").click(),
+  ]);
+  const { items } = await report.json();
+  const rows = items.filter(item => item.direct_chat_id === chatA.id);
+  if (rows.length !== 2 || items.filter(item => item.direct_chat_id === chatB.id).length !== 1 ||
+      items.some(item => item.channel_id || item.project_id || item.member_id || item.bot_id !== chatA.bot_id || !item.reply_message_id)) {
+    throw Error("私聊用量没有归入各自的消息和 Bot");
+  }
+  const ledger = page.getByRole("region", { name: "用量明细" });
+  const record = ledger.locator(".usage-record").filter({ hasText: "私聊 " + a }).first();
+  await record.locator("summary").click();
+  if (page.url().includes(chatB.id) || page.url().includes(chatA.id)) throw Error("用量页分享地址包含私聊标识");
+  await capture("usage", 1440, button("查看答复", record));
+  await button("查看答复", record).click();
+  await page.locator('[data-message="' + rows[0].reply_message_id + '"][data-located="true"]').waitFor();
+  await byText(one).first().waitFor();
+  await assertHidden(two);
+  await assertDraft("");
+  return "direct-chat-e2e passed";
+}

@@ -114,8 +114,9 @@ function usagePath(context: PanelContext, session: Session, limit: string) {
 }
 
 function matchesUsage(items: UsageRow[], session: Session, context: PanelContext) {
-  return items.every(row => row.session_id === session.id && row.channel_id === context.scope?.channel_id &&
-    row.project_id === context.scope.project_id);
+  const { scope } = context;
+  return !!scope?.channel_id && items.every(row => !row.direct_chat_id && row.session_id === session.id &&
+    row.channel_id === scope.channel_id && row.project_id === scope.project_id);
 }
 
 function SessionRecords({ session, context, report }: { session: Session; context: PanelContext; report: UsageReport }) {

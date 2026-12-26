@@ -3,6 +3,7 @@ package domain
 import "time"
 
 type Attachment struct {
+	DirectChatID ID `json:"direct_chat_id,omitempty"`
 	Scope
 	ID              ID        `json:"id"`
 	Name            string    `json:"name"`

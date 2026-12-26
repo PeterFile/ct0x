@@ -58,6 +58,52 @@ it("工作区金额按来源列出，缺少金额和实际为零分别展示，�
   expect(jump.mock.calls).toEqual(["answer", "original"].map(message_id => [{ project_id: "p2", channel_id: "c7", message_id }]));
 });
 
+const privateCall: UsageRow = {
+  ...call, direct_chat_id: "personal", bot_id: "bot", channel_id: undefined, channel_name: "访谈笔记",
+  member_id: "", member_name: "林青", project_id: "", project_name: "", task_id: undefined, task_title: undefined,
+};
+
+it("无项目与关联项目的私聊按会话定位原消息和答复，不显示频道前缀", async () => {
+  const bound = { ...privateCall, id: "r:2", direct_chat_id: "bound", project_id: "p2", project_name: "结算" };
+  const jump = openUsage(async () => ({ ...report, items: [privateCall, bound] }));
+  const list = within(await screen.findByRole("region", { name: "用量明细" }));
+  expect(list.getByText("私聊 访谈笔记 模型调用")).toBeVisible();
+  expect(list.getByText("结算 / 私聊 访谈笔记 模型调用")).toBeVisible();
+  expect(list.queryByText(/#/)).toBeNull();
+  for (const label of list.getAllByText("林青 local/模型 A+B")) {
+    fireEvent.click(label);
+    const item = within(label.closest<HTMLElement>(".usage-record")!);
+    fireEvent.click(item.getByRole("button", { name: "定位消息" }));
+    fireEvent.click(item.getByRole("button", { name: "查看答复" }));
+  }
+  expect(jump.mock.calls).toEqual(["personal", "bound"].flatMap(direct_chat_id =>
+    ["original", "answer"].map(message_id => [{ direct_chat_id, message_id }])));
+});
+
+it.each([
+  ["project", "", /结算/],
+  ["project", "p1", /结算/],
+  ["channel", "p2", /结算/],
+  ["member", "p2", /小雨/],
+  ["task", "p2", /导出年报/],
+] as const)("筛选 %s 后拒绝项目标识为「%s」的越界私聊用量", async (dimension, project_id, name) => {
+  openUsage(async params => params.has(dimension + "_id") ?
+    { ...report, items: [{ ...privateCall, project_id }] } : report);
+  fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });
+  fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("用量明细与当前筛选范围不符");
+  expect(screen.queryByText(/访谈笔记/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "定位消息" })).toBeNull();
+});
+
+it("项目筛选保留本项目关联的私聊并按私聊定位", async () => {
+  const jump = openUsage(async () => ({ ...report, items: [{ ...privateCall, project_id: "p2", project_name: "结算" }] }));
+  fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "project" } });
+  fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name: /结算/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "定位消息" }));
+  expect(jump).toHaveBeenCalledWith({ direct_chat_id: "personal", message_id: "original" });
+});
+
 it("合计已含整轮差额，部分覆盖和费用冲突各自说明，单次价格仍可未知", async () => {
   const turn_costs = { applied: 2, actual_usd: 0, estimated_usd: 0.005, subscription_usd: 0.001, partial: 3, conflicts: 1 };
   openUsage(async () => ({ ...report, totals: { ...totals, turn_costs } }));
