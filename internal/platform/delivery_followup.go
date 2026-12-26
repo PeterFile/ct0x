@@ -20,8 +20,9 @@ func resumeIncompleteDelivery(tx domain.Transaction, events *[]domain.Event, tas
 	if err != nil {
 		return err
 	}
-	activity, stopped, err := prepareRootBudgetChild(tx, events, turn, turn.MemberID, rootBudgetFollowup, p)
-	if err != nil || stopped != "" {
+	p = discussionPolicy(delegationPolicy(p, task))
+	activity, stop, err := prepareRootBudgetChild(tx, events, turn, turn.MemberID, rootBudgetFollowup, p)
+	if err != nil || stop.stopped() {
 		return err
 	}
 	const request = "整体交付尚未确认。请对照用户原始需求和已有报告，补派或接手遗漏的工作，集成并验证。已完成的部分无需重做。交回完整结果或说明阻塞原因。"

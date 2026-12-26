@@ -31,8 +31,16 @@ func (r repository) InsertRootBudgetActivity(a domain.RootBudgetActivity) error 
 func (r repository) RootBudgetUsage(scope domain.Scope, root, actor, recipient domain.ID, at time.Time) (domain.RootBudgetUsage, error) {
 	var usage domain.RootBudgetUsage
 	row := r.tx.QueryRowContext(r.ctx, `SELECT COUNT(*),COUNT(CASE WHEN ?<>'' AND ?<>? AND
-		((actor_id=? AND recipient_id=?) OR (actor_id=? AND recipient_id=?)) THEN 1 END)
-		FROM root_budget_deliveries WHERE project_id=? AND channel_id=? AND root_message_id=? AND directed=1`,
+		((a.actor_id=? AND a.recipient_id=?) OR (a.actor_id=? AND a.recipient_id=?)) THEN 1 END)
+		FROM root_budget_deliveries a
+		LEFT JOIN wakeups w ON w.delivery_id=a.delivery_id AND w.project_id=a.project_id AND w.channel_id=a.channel_id
+		WHERE a.project_id=? AND a.channel_id=? AND a.root_message_id=? AND a.directed=1
+			AND COALESCE(w.state,'')<>'suppressed'
+			AND NOT (w.state='settled' AND EXISTS(
+				SELECT 1 FROM turn_wakeups tw JOIN turns t ON t.id=tw.turn_id WHERE tw.wakeup_id=w.id
+			) AND NOT EXISTS(
+				SELECT 1 FROM turn_wakeups tw JOIN turns t ON t.id=tw.turn_id WHERE tw.wakeup_id=w.id AND t.state<>'not_started'
+			))`,
 		actor, actor, recipient, actor, recipient, recipient, actor, scope.ProjectID, scope.ChannelID, root)
 	if err := row.Scan(&usage.DirectedWakeups, &usage.PairWakeups); err != nil {
 		return usage, err
@@ -40,7 +48,7 @@ func (r repository) RootBudgetUsage(scope domain.Scope, root, actor, recipient d
 	rows, err := r.tx.QueryContext(r.ctx, `SELECT DISTINCT t.id,t.state,t.created_at,t.updated_at
 		FROM root_budget_deliveries a JOIN wakeups w ON w.delivery_id=a.delivery_id
 		JOIN turn_wakeups tw ON tw.wakeup_id=w.id JOIN turns t ON t.id=tw.turn_id
-		WHERE a.project_id=? AND a.channel_id=? AND a.root_message_id=?`, scope.ProjectID, scope.ChannelID, root)
+		WHERE a.project_id=? AND a.channel_id=? AND a.root_message_id=? AND t.state<>'not_started'`, scope.ProjectID, scope.ChannelID, root)
 	if err != nil {
 		return usage, err
 	}

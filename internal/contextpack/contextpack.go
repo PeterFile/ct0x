@@ -257,6 +257,15 @@ type packet struct {
 	Pending        []domain.Message     `json:"pending"`
 }
 
+func promptMessage(m domain.Message) domain.Message {
+	if m.Route != nil && len(m.Route.DeliveryOutcomes) > 0 {
+		route := *m.Route
+		route.DeliveryOutcomes = nil
+		m.Route = &route
+	}
+	return m
+}
+
 func Build(in Input) ([]byte, error) {
 	if in.Scope.ProjectID == "" || in.Scope.ChannelID == "" ||
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
@@ -340,6 +349,7 @@ func Build(in Input) ([]byte, error) {
 				return nil, ErrInvalid
 			}
 			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
+			m = promptMessage(m)
 			if i == 1 {
 				p.Pending = append(p.Pending, m)
 			} else if (in.TaskID != "" || m.Sequence > max(covered, in.AfterSequence)) &&
@@ -362,7 +372,7 @@ func Build(in Input) ([]byte, error) {
 	}
 	for _, message := range retained {
 		if !slices.ContainsFunc(p.Pending, func(pending domain.Message) bool { return pending.ID == message.ID }) {
-			p.Retained = append(p.Retained, message)
+			p.Retained = append(p.Retained, promptMessage(message))
 		}
 	}
 	minimal, err := json.Marshal(p)

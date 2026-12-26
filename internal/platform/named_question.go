@@ -115,14 +115,23 @@ func (s *Service) routeNamedQuestion(tx domain.Transaction, events *[]domain.Eve
 		return err
 	}
 	if unavailable {
-		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil)
+		outcomes := recipientOutcomes([]domain.ID{intent.MemberID}, domain.DeliveryOutcomeRecipientUnavailable, "指定成员当前不可用，请重新安排")
+		return finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil, outcomes...)
 	}
 	sent, err := deliverNamedQuestion(tx, events, setup.policy, source, recipients[0])
 	if err != nil {
 		return err
 	}
 	proposal := &routeproposal.Proposal{Intent: routeproposal.DiscussOnly}
-	return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteResolved, "", sent.Deliveries)
+	status := domain.MessageRouteResolved
+	detail := sent.DeliveryNotice
+	if len(sent.Deliveries) == 0 {
+		status = domain.MessageRouteUnavailable
+		if detail == "" {
+			detail = "未能向指定成员投递该问题"
+		}
+	}
+	return finishMessageRoute(tx, events, intent, source, proposal, status, detail, sent.Deliveries, sent.DeliveryOutcomes...)
 }
 
 func deliverNamedQuestion(tx domain.Transaction, events *[]domain.Event, p domain.Policy, source domain.Message, target domain.ID) (domain.MessageResult, error) {
@@ -202,7 +211,11 @@ func (s *Service) forwardQuestion(tx domain.Transaction, events *[]domain.Event,
 		return out, err
 	}
 	if len(out.Deliveries) != 1 {
-		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "未能转交原问题，已达到本轮讨论限额"}
+		msg := "未能转交原问题，已达到本轮讨论限额"
+		if out.DeliveryNotice != "" {
+			msg = out.DeliveryNotice
+		}
+		return out, domain.Problem{Code: domain.PreconditionFailed, Message: msg}
 	}
 	emitMessage(events, source)
 	emit(events, domain.EventTurn, a.turn.Scope, a.turn.ID)
