@@ -217,14 +217,19 @@ func (r repository) SaveDecision(d domain.Decision) error {
 		d.AnswerOptionIndex, nullZero(d.AnswerMessageID), stamp(d.CreatedAt), optionalTime(d.ExpiresAt), optionalTime(d.AnsweredAt), optionalTime(d.WithdrawnAt))
 }
 
+const waitingDelegation = `(SELECT event_type FROM audit_events WHERE entity_type='delegation_gate' AND entity_id=d.delivery_id
+     AND project_id=d.project_id AND channel_id=d.channel_id ORDER BY seq DESC LIMIT 1)='` + domain.DelegationWaiting + `'`
+
 const delegationStatus = `CASE WHEN EXISTS(SELECT 1 FROM task_work_reports
 		WHERE delegation_id=d.id AND kind='delivered') THEN 'reported'
 		WHEN EXISTS(SELECT 1 FROM wakeups w WHERE w.delivery_id=d.delivery_id AND w.state='suppressed')
-		THEN 'suppressed' ELSE 'active' END`
+		THEN 'suppressed' WHEN ` + waitingDelegation + ` THEN '` + domain.DelegationWaiting + `' ELSE 'active' END`
 
 const delegationSelect = `SELECT d.id,d.project_id,d.channel_id,d.task_id,d.task_revision,d.assignment_id,d.mandate_id,
 		d.authority_generation,d.owner_member_id,COALESCE(d.parent_delegation_id,''),d.delegator_member_id,d.depth,
 		notice.sender_id,d.author_turn_id,COALESCE(d.author_attempt_id,''),d.member_id,d.question,
+		COALESCE((SELECT payload_json FROM audit_events WHERE entity_type='delegation_gate' AND entity_id=d.delivery_id
+			AND project_id=d.project_id AND channel_id=d.channel_id ORDER BY seq DESC LIMIT 1),'{}'),
 		delivery.message_id,d.delivery_id,d.max_delegations,` + delegationStatus + `,d.created_at,
  COALESCE((SELECT t.state FROM turns t WHERE t.project_id=d.project_id AND t.channel_id=d.channel_id
  AND t.task_id=d.task_id AND t.member_id=d.member_id AND t.delivery_id=d.delivery_id
@@ -237,7 +242,12 @@ func scanDelegation(row scanner) (d domain.WorkDelegation, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.TaskID, &d.TaskRevision, &d.AssignmentID, &d.MandateID,
 		&d.AuthorityGeneration, &d.OwnerMemberID, &d.ParentDelegationID, &d.DelegatorMemberID, &d.Depth,
 		&d.AuthorID, &d.AuthorTurnID, &d.AuthorAttemptID, &d.DelegateMemberID, &d.Question,
-		&d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt), &d.ExecutionState)
+		jsonInto(&d.DelegationPrerequisites), &d.NoticeMessageID, &d.DeliveryID, &d.MaxDelegations, &d.Status, when(&d.CreatedAt), &d.ExecutionState)
+	if d.Status == domain.DelegationWaiting {
+		d.Notice = "等待依赖的工作交回"
+	} else if d.DependencyFailure != "" {
+		d.Notice = d.DependencyFailure
+	}
 	return
 }
 
@@ -262,7 +272,7 @@ func (r repository) DelegationCount(s domain.Scope, task domain.ID) (int, error)
 func (r repository) ChildDelegationReports(s domain.Scope, parentDelegationID domain.ID) ([]domain.WorkReport, error) {
 	query, args := `SELECT r.id,r.project_id,r.channel_id,r.task_id,d.task_revision,r.delegation_id,
 		d.assignment_id,d.mandate_id,d.authority_generation,r.worker_member_id,r.worker_member_id,r.source_turn_id,'','',
-		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,''
+		r.kind,r.summary,COALESCE(dl.message_id,''),COALESCE(r.delivery_id,''),r.created_at,'',0
 		FROM task_work_reports r
 		JOIN task_work_delegations d ON d.id=r.delegation_id
 		LEFT JOIN deliveries dl ON dl.id=r.delivery_id
@@ -299,12 +309,14 @@ const workReportSelect = `WITH reports(id,project_id,channel_id,task_id,task_rev
  SELECT id,project_id,channel_id,task_id,task_revision,'',assignment_id,mandate_id,authority_generation,owner_member_id,
  author_id,author_turn_id,author_attempt_id,coordinator_member_id,'handback',summary,notice_message_id,COALESCE(delivery_id,''),created_at,outcome
  FROM task_owner_reports WHERE task_id=?3 AND project_id=?1 AND channel_id=?2
- ) SELECT * FROM reports WHERE 1=1`
+ ) SELECT *,EXISTS(SELECT 1 FROM audit_events WHERE entity_type='work_report' AND entity_id=reports.id
+ AND event_type='ready_for_dependents' AND project_id=reports.project_id AND channel_id=reports.channel_id)
+ FROM reports WHERE 1=1`
 
 func scanWorkReport(row scanner) (w domain.WorkReport, err error) {
 	err = row.Scan(&w.ID, &w.ProjectID, &w.ChannelID, &w.TaskID, &w.TaskRevision, &w.DelegationID,
 		&w.AssignmentID, &w.MandateID, &w.AuthorityGeneration, &w.MemberID, &w.AuthorID, &w.AuthorTurnID, &w.AuthorAttemptID,
-		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome)
+		&w.CoordinatorMemberID, &w.Kind, &w.Report, &w.NoticeMessageID, &w.DeliveryID, when(&w.CreatedAt), &w.Outcome, &w.ReadyForDependents)
 	return
 }
 

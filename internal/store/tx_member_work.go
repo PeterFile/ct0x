@@ -18,7 +18,7 @@ const memberWorkSelect = `WITH delegated AS (
 		id,substr(title,1,140),` + taskPhase + `,created_at
 	FROM tasks t WHERE project_id=? AND channel_id=? AND assignee_member_id=?
 	UNION ALL
-	SELECT id,'delegation',CASE WHEN state='active' AND assignment_status='active' THEN 'tasks' ELSE 'history' END,
+	SELECT id,'delegation',CASE WHEN state IN ('active','` + domain.DelegationWaiting + `') AND assignment_status='active' THEN 'tasks' ELSE 'history' END,
 		task_id,substr(question,1,140),state,created_at FROM delegated
 ) SELECT id,kind,section,task_id,title,state,created_at FROM work WHERE 1=1`
 

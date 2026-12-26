@@ -53,9 +53,9 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 				SELECT 1 FROM task_work_delegations d JOIN owners t ON t.id=d.author_attempt_id AND t.turn_id=d.author_turn_id
 				WHERE d.project_id=w.project_id AND d.channel_id=w.channel_id AND d.task_id=w.task_id
 				AND d.assignment_id=a.id AND d.task_revision=?7 AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation
-				AND d.parent_delegation_id IS NULL AND d.owner_member_id=w.member_id AND w.id=?11||d.author_turn_id))
+				AND d.parent_delegation_id IS NULL AND d.owner_member_id=w.member_id AND w.id IN (?11||d.author_turn_id,?13||d.author_turn_id)))
 		))`, previous.ID, w.ProjectID, w.ChannelID, w.MemberID, w.TaskID, w.AssignmentID, previous.TaskRevision,
-		w.ID, w.DeliveryID, w.AttemptID, domain.DelegationBatchIDPrefix, previous.AssignmentID)
+		w.ID, w.DeliveryID, w.AttemptID, domain.DelegationBatchIDPrefix, previous.AssignmentID, domain.DelegationInterimIDPrefix)
 }
 
 func (r repository) InterruptedWorktreeSource(a domain.Attempt) (domain.ID, error) {

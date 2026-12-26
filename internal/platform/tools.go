@@ -459,7 +459,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			if in.TaskID != a.task.ID {
 				return domain.WorkDelegation{}, domain.Forbidden
 			}
-			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput)
+			return s.delegateWork(tx, events, a, a.member.ID, in.DelegationInput, "")
 		})
 	case domain.ToolHandbackWork:
 		in, ok := call.Input.(domain.ToolHandbackInput)
@@ -726,6 +726,8 @@ func (s *Service) proposeChatWork(tx domain.Transaction, events *[]domain.Event,
 	out.Decision, out.Task, err = admitChatProposal(tx, events, source, []domain.ID{owner}, proposal, handoff)
 	if err == nil && in.AssigneeMemberID != "" && out.Task != nil && out.Task.AssigneeMemberID != owner {
 		out.Delegation, err = s.splitChatWork(tx, events, a, source, *out.Task, in)
+	} else if err == nil && len(in.DependsOn) != 0 {
+		return domain.MessageResult{}, domain.Problem{Code: domain.Invalid, Message: "参数 depends_on 仅用于同一任务的后续分工，请先指定负责人，再为其他成员设置依赖"}
 	}
 	return out, err
 }

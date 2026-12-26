@@ -38,7 +38,7 @@ func coordinatorPrompt(member domain.Member, project bool) string {
 		work += " For explicit requests to extend existing work, append the user's original message from this turn to the relevant active subarea."
 	}
 	if memberAllowsTool(member, domain.ToolCreateTask) {
-		work += " Assign substantial, independent work. For a multi-part request choose one integration owner, then assign distinct contributions under the same source. If dispatch fails, try an eligible alternative within scope or ensure the owner takes over. When handing off a growing job, describe progress and remaining work."
+		work += " Assign substantial, independent work. For a multi-part request choose one integration owner, then assign distinct contributions under the same source. Use depends_on for dependent work, including [\"owner\"] for tests that need the owner's working build. Do not start a separate chat to wait for results. If dispatch fails, try an eligible alternative within scope or ensure the owner takes over. When handing off a growing job, describe progress and remaining work."
 		if project {
 			work += " Reference relevant files in the original directory and preserve drafts."
 		}
@@ -288,7 +288,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, and completed after verifying all requirements together. Do not request acceptance. Ask a question only when a user decision is needed. State gaps first. A mock or a single part is insufficient."
 			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				ownerToolPrompt += " Integrate transferable results from isolated teammates into your own workspace. If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
+				ownerToolPrompt += " Integrate transferable results from isolated teammates into your own workspace. If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. Use depends_on for prerequisites. When your output is ready for dependent work, include its location in a partial handback and set ready_for_dependents=true. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					ownerToolPrompt += " To request another teammate, give channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
@@ -615,6 +615,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			TaskRevision        int64                `json:"task_revision"`
 			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
 			Question            string               `json:"question,omitempty"`
+			Prerequisites       []childReportContext `json:"prerequisite_reports,omitempty"`
 			ChildReports        []childReportContext `json:"child_reports,omitempty"`
 			Title               string               `json:"title,omitempty"`
 			Requirement         string               `json:"requirement,omitempty"`
@@ -634,6 +635,18 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator."
+		for _, id := range d.PrerequisiteReportIDs {
+			report, err := r.WorkReport(w.Scope, task.ID, id)
+			if err != nil {
+				return err
+			}
+			if report.AssignmentID != d.AssignmentID || report.TaskRevision != d.TaskRevision || report.MandateID != d.MandateID || report.AuthorityGeneration != d.AuthorityGeneration {
+				return domain.PreconditionFailed
+			}
+			snapshot.Prerequisites = append(snapshot.Prerequisites, childReportContext{
+				DelegationID: report.DelegationID, MemberID: report.MemberID, Report: textExcerpt(report.Report, 2000), ReportID: report.ID,
+			})
+		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {

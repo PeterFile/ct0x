@@ -16,6 +16,7 @@ const (
 )
 
 const DelegationBatchIDPrefix = "delegation-batch-"
+const DelegationInterimIDPrefix = "delegation-interim-"
 
 type Wakeup struct {
 	ID ID

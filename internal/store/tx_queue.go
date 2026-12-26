@@ -32,6 +32,12 @@ const readyWakeupScopes = ` AND (project_id,channel_id,member_id) IN (
 const modelWakeupScopes = ` OR (model <> '' AND provider_id IN (SELECT value FROM json_each(?)))`
 
 var wakeupLaneTail = ` AND ` + activeQueueScope("wakeups") + `
+	AND (wakeups.reason NOT LIKE 'delegation:%' OR NOT EXISTS(
+		SELECT 1 FROM task_work_delegations d
+		JOIN tasks t ON t.id=d.task_id AND t.revision=d.task_revision AND t.status='open'
+		JOIN assignments a ON a.id=d.assignment_id AND a.status='active'
+		JOIN mandates m ON m.id=d.mandate_id AND m.status='active' AND m.authority_generation=d.authority_generation
+		WHERE d.delivery_id=wakeups.delivery_id AND ` + waitingDelegation + `))
 	AND (wakeups.reason<>'task_input' OR NOT EXISTS(SELECT 1 FROM wakeups seed
 		WHERE seed.project_id=wakeups.project_id AND seed.channel_id=wakeups.channel_id AND seed.task_id=wakeups.task_id
 			AND seed.assignment_id=wakeups.assignment_id AND seed.member_id=wakeups.member_id

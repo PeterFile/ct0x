@@ -1,9 +1,11 @@
 package platform_test
 
 import (
-	"encoding/json"
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -126,11 +128,7 @@ func TestSplitWorkWaitsForOwnerOutput(t *testing.T) {
 	chat := next(admin.ID)
 	assign := func(name string, id domain.ID, dependencies ...domain.ID) domain.MessageResult {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"idempotency_key": name, "source_message_id": source.ID, "assignee_member_id": id, "title": name, "depends_on": dependencies})
-		var input domain.ToolCreateTaskInput
-		if err := json.Unmarshal(body, &input); err != nil {
-			t.Fatal(err)
-		}
+		input := domain.ToolCreateTaskInput{ToolWrite: domain.ToolWrite{IdempotencyKey: name}, SourceMessageID: source.ID, AssigneeMemberID: id, Title: name, DependsOn: dependencies}
 		out, err := f.s.CallMemberTool(f.ctx, chat.id, domain.MemberCall{Name: domain.ToolCreateTask, Input: input, PayloadSHA256: csvKey(name).PayloadSHA256})
 		if err != nil {
 			t.Fatal(err)
@@ -151,11 +149,7 @@ func TestSplitWorkWaitsForOwnerOutput(t *testing.T) {
 	start.finish <- "等待设计稿"
 	handback := func(run rootBudgetRun, id domain.ID, report string, output bool) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"idempotency_key": report, "task_id": task.ID, "delegation_id": id, "report": report, "ready_for_dependents": output})
-		var input domain.ToolHandbackInput
-		if err := json.Unmarshal(body, &input); err != nil {
-			t.Fatal(err)
-		}
+		input := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: report}, TaskID: task.ID, DelegationID: id, HandbackInput: domain.HandbackInput{Report: report, ReadyForDependents: output}}
 		if _, err := f.s.CallMemberTool(f.ctx, run.id, domain.MemberCall{Name: domain.ToolHandbackWork, Input: input, PayloadSHA256: csvKey(report).PayloadSHA256}); err != nil {
 			t.Fatal(err)
 		}
@@ -167,7 +161,6 @@ func TestSplitWorkWaitsForOwnerOutput(t *testing.T) {
 		t.Fatal("负责人未收到设计结果或下游就绪要求")
 	}
 	handback(build, "", "游戏入口 game.html，已可测试", true)
-	next(admin.ID).finish <- "收到"
 	check := next(tester.ID)
 	if !strings.Contains(check.request.Prompt, "game.html") || !strings.Contains(check.request.Prompt, "按单键操作设计") || !strings.Contains(check.request.Prompt, string(last.ID)) {
 		t.Fatal("下游缺少负责人或先行委派交回")
@@ -176,5 +169,153 @@ func TestSplitWorkWaitsForOwnerOutput(t *testing.T) {
 	summary := next(owner.ID)
 	if !strings.Contains(summary.request.Prompt, "游戏验收记录") {
 		t.Fatal("负责人未收到迟到结果")
+	}
+}
+
+func TestDelegationDependencyScopeAndOwnerSignal(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	tester := f.member(t, "交付检查", domain.Permanent)
+	for i, ids := range [][]domain.ID{{""}, {"other-task"}, {"owner", "owner"}} {
+		_, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: tester.ID, Question: "不能进入执行", DependsOn: ids}, key(fmt.Sprint("invalid-", i)))
+		if !errors.Is(err, domain.Invalid) || !strings.Contains(err.Error(), "depends_on") {
+			t.Fatalf("无效依赖未被拒绝 %v", err)
+		}
+	}
+	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: tester.ID, Question: "核验可用交付", DependsOn: []domain.ID{"owner"}}, key("review"))
+	if err != nil || d.Status != domain.DelegationWaiting {
+		t.Fatalf("登记失败 %+v %v", d, err)
+	}
+	if _, err := f.s.HandbackWork(f.ctx, f.scope, f.task.ID, domain.HandbackInput{Report: "缺少授权", Outcome: domain.TaskBlocked, ReadyForDependents: true}, key("invalid-report")); !errors.Is(err, domain.Invalid) {
+		t.Fatalf("受阻报告不能确认就绪 %v", err)
+	}
+	close(owner.release)
+	follow := f.next(t)
+	if follow.identity.MemberID != f.owner.ID || !strings.Contains(follow.request.Prompt, "正在等待负责人产出") {
+		t.Fatalf("未先唤醒负责人 %v", follow.identity)
+	}
+	close(follow.release)
+	notice := f.next(t)
+	if notice.identity.MemberID != f.owner.ID || !strings.Contains(notice.request.Prompt, "未确认产出可用") {
+		t.Fatalf("缺少不满足依赖的明确结论 %v", notice.identity)
+	}
+	page, err := f.s.Delegations(f.ctx, f.scope, f.task.ID, domain.PageQuery{})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Status != "suppressed" || page.Items[0].ExecutionState != "" {
+		t.Fatalf("缺少正式交回时仍派工 %+v %v", page, err)
+	}
+}
+
+func TestDelegationLateReportReachesOwner(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	second := f.member(t, "版本检查", domain.Permanent)
+	if _, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "准备样本"}, key("first")); err != nil {
+		t.Fatal(err)
+	}
+	early := f.next(t)
+	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: second.ID, Question: "复核原始版本"}, key("second"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(owner.release)
+	late := f.next(t)
+	early.outcome <- domain.RunFailed
+	first := f.next(t)
+	if first.identity.MemberID != f.owner.ID || !strings.Contains(first.request.Prompt, "至少一项执行失败") {
+		t.Fatal("缺少首个失败的通知")
+	}
+	close(first.release)
+	f.waitForSettled(t, first.identity.TurnID)
+	report := toolResponse[domain.WorkReport](t, f.tool(late, domain.MemberMCPPath, "handback_work", fmt.Sprintf(`{"idempotency_key":"late","task_id":%q,"delegation_id":%q,"report":"迟到的版本核验记录"}`, f.task.ID, d.ID)))
+	close(late.release)
+	summary := f.next(t)
+	if summary.identity.MemberID != f.owner.ID || !strings.Contains(summary.request.Prompt, string(report.ID)) || !strings.Contains(summary.request.Prompt, "迟到的版本核验记录") {
+		t.Fatalf("迟到的报告未反馈负责人 %v", summary.identity)
+	}
+	runs, err := f.s.AgentRuns(f.ctx, f.scope, f.owner.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != 3 {
+		t.Fatalf("汇总重复 %+v %v", runs, err)
+	}
+}
+
+func TestDelegationPausedRestartConcurrentRelease(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	consoleQuestion(t, f.fixture, owner.identity, f.task.ID, "是否增加独立样本？", "extra")
+	close(owner.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	second := f.member(t, "数据检查", domain.Permanent)
+	final := f.member(t, "结果汇总", domain.Permanent)
+	if _, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, true, key("hold")); err != nil {
+		t.Fatal(err)
+	}
+	delegate := func(m domain.Member, depends ...domain.ID) domain.WorkDelegation {
+		t.Helper()
+		d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: m.ID, Question: m.Name, DependsOn: depends}, key(m.Name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	a, b := delegate(f.child), delegate(second)
+	c := delegate(final, a.ID, b.ID)
+	reopenFixture(t, &f.fixture)
+	ready := make(chan taskRun, 4)
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		id, err := f.s.AuthenticateMember(ctx, req.MCPToken)
+		if err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		step := taskRun{identity: id, request: req, release: make(chan struct{})}
+		ready <- step
+		select {
+		case <-ctx.Done():
+			return domain.ExecutionReceipt{}, ctx.Err()
+		case <-step.release:
+		}
+		end := time.Now().UTC()
+		return domain.ExecutionReceipt{Process: process, AcceptedAt: &at, FinishedAt: &end, State: domain.RunSucceeded}, nil
+	}
+	f.running = ready
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	page, err := f.s.Delegations(f.ctx, f.scope, f.task.ID, domain.PageQuery{})
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("恢复后分工错误 %+v %v", page, err)
+	}
+	for _, job := range page.Items {
+		if job.ExecutionState != "" || job.ID == c.ID && (job.Status != domain.DelegationWaiting || !slices.Equal(job.DependsOn, []domain.ID{a.ID, b.ID})) {
+			t.Fatalf("暂停期间被错误调度 %+v", job)
+		}
+	}
+	if _, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, false, key("release")); err != nil {
+		t.Fatal(err)
+	}
+	workers := []taskRun{f.next(t), f.next(t)}
+	jobs := map[domain.ID]domain.ID{f.child.ID: a.ID, second.ID: b.ID}
+	for _, r := range workers {
+		d := jobs[r.identity.MemberID]
+		if d == "" {
+			t.Fatalf("并发分工未满足前置条件 %v", r.identity)
+		}
+		in := domain.ToolHandbackInput{ToolWrite: domain.ToolWrite{IdempotencyKey: "done"}, TaskID: f.task.ID, DelegationID: d, HandbackInput: domain.HandbackInput{Report: "检查完成"}}
+		if _, err := f.s.CallMemberTool(f.ctx, r.identity, domain.MemberCall{Name: domain.ToolHandbackWork, Input: in, PayloadSHA256: key(string(d)).PayloadSHA256}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(workers[0].release)
+	close(workers[1].release)
+	last := f.next(t)
+	if last.identity.MemberID != final.ID || !strings.Contains(last.request.Prompt, string(a.ID)) || !strings.Contains(last.request.Prompt, string(b.ID)) {
+		t.Fatalf("汇总没有同时拿到两个交回 %v", last.identity)
+	}
+	runs, err := f.s.AgentRuns(f.ctx, f.scope, final.ID, domain.PageQuery{})
+	if err != nil || len(runs.Items) != 1 {
+		t.Fatalf("重启后重复派工 %v %v", runs, err)
 	}
 }

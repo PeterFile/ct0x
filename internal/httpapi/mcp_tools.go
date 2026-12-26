@@ -100,6 +100,12 @@ func schemaFor(t reflect.Type, descriptions bool) toolSchema {
 }
 
 func describeToolField(parent reflect.Type, name string, field *toolSchema) {
+	switch name {
+	case "depends_on":
+		field.Description = "Wait for all listed earlier delegation IDs in this task or owner for the task owner's ready output. Omit for independent work."
+	case "ready_for_dependents":
+		field.Description = "Only the task owner may set true when the output in a partial report is ready for dependent work."
+	}
 	switch parent {
 	case reflect.TypeFor[domain.ToolChannelTodoInput]():
 		if name == "action" {

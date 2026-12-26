@@ -45,6 +45,9 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 			if err := suppressWake(tx, events, wake); err != nil {
 				return nil, err
 			}
+			if err := settleSuppressedDelegation(tx, events, wake); err != nil {
+				return nil, err
+			}
 			if i == 0 {
 				return nil, releaseRootBudgetRetryPeers(tx, batch)
 			}

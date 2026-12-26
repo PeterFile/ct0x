@@ -202,6 +202,7 @@ type RunExplanation struct {
 
 type ToolCreateTaskInput struct {
 	ToolWrite
+	DependsOn            []ID     `json:"depends_on,omitempty"`
 	Handoff              string   `json:"handoff,omitempty"`
 	HandoffFiles         []string `json:"handoff_files,omitempty"`
 	SourceMessageID      ID       `json:"source_message_id,omitempty"`
@@ -229,11 +230,24 @@ type ToolDelegateInput struct {
 }
 
 type DelegationInput struct {
+	DependsOn        []ID   `json:"depends_on,omitempty"`
 	DelegateMemberID ID     `json:"delegate_member_id"`
 	Question         string `json:"question"`
 }
 
+const (
+	OwnerPrerequisite ID = "owner"
+	DelegationWaiting    = "waiting_dependencies"
+)
+
+type DelegationPrerequisites struct {
+	DependsOn             []ID   `json:"depends_on,omitempty"`
+	PrerequisiteReportIDs []ID   `json:"prerequisite_report_ids,omitempty"`
+	DependencyFailure     string `json:"dependency_failure,omitempty"`
+}
+
 type WorkDelegation struct {
+	DelegationPrerequisites
 	ExecutionState RunState `json:"execution_state,omitempty"`
 	ID             ID       `json:"id"`
 	Scope
@@ -274,13 +288,15 @@ type ToolHandbackInput struct {
 }
 
 type HandbackInput struct {
-	Outcome TaskStatus `json:"outcome,omitempty"`
-	Report  string     `json:"report"`
+	ReadyForDependents bool       `json:"ready_for_dependents,omitempty"`
+	Outcome            TaskStatus `json:"outcome,omitempty"`
+	Report             string     `json:"report"`
 }
 
 type WorkReport struct {
-	Outcome TaskStatus `json:"outcome,omitempty"`
-	ID      ID         `json:"id"`
+	ReadyForDependents bool       `json:"ready_for_dependents,omitempty"`
+	Outcome            TaskStatus `json:"outcome,omitempty"`
+	ID                 ID         `json:"id"`
 	Scope
 	TaskID              ID        `json:"task_id"`
 	TaskRevision        int64     `json:"task_revision"`

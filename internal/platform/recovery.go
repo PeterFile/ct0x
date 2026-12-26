@@ -34,6 +34,15 @@ func requeueUnstartedTurn(tx domain.Transaction, events *[]domain.Event, t domai
 	if err := requeueRunBatch(tx, events, t, state, nil); err != nil {
 		return err
 	}
+	if state == domain.WakeupSuppressed && t.TaskID != "" {
+		wake, err := tx.Wakeup(t.WakeupID)
+		if err != nil {
+			return err
+		}
+		if err := settleDelegationBatches(tx, events, t, wake, t.State); err != nil {
+			return err
+		}
+	}
 	if err := tx.ReleaseClaims(t.ID); err != nil {
 		return err
 	}
