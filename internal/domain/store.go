@@ -128,6 +128,13 @@ type DiscussionBranch struct {
 	PolicyRevision int64
 }
 
+type PrivateDiscussionBarrier struct {
+	WaitingInvitees  int
+	ReplyScheduled   bool
+	RepliesCount     int
+	ExplicitlyClosed bool
+}
+
 type ResourceClaim struct {
 	Key    string
 	NodeID ExecutionNodeID
@@ -309,6 +316,7 @@ type Reader interface {
 	DiscussionHasFollowup(Scope, ID) (bool, error)
 	DiscussionFingerprintSeen(Scope, ID, string) (bool, error)
 	DiscussionParticipants(Scope, ID) ([]ID, error)
+	PrivateDiscussionBarrier(Scope, ID, ID) (PrivateDiscussionBarrier, error)
 }
 
 type Transaction interface {

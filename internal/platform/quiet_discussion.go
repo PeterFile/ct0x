@@ -70,6 +70,9 @@ func discussionFor(w domain.Wakeup, trigger domain.Message) discussionStage {
 	if w.TaskID != "" || trigger.TaskID != "" || trigger.SubareaID != "" {
 		return publicChat
 	}
+	if w.Reason == discussionReply && trigger.Background && trigger.QuotedSourceKind == domain.SourceMember {
+		return summarizeDiscussion
+	}
 	if isDiscussionWake(w.Reason) && trigger.SourceKind == domain.SourceMember {
 		if !trigger.Background {
 			return openDiscussion

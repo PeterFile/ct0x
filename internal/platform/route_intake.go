@@ -347,8 +347,16 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	if err != nil {
 		return false, err
 	}
+	var unavailableOutcomes []domain.RecipientDeliveryOutcome
+	if len(targets) != 0 && unavailable {
+		reason := "指定成员当前不可用，请检查成员状态和频道名单"
+		if !explicit {
+			reason = "引用的成员当前不可用，请重新安排"
+		}
+		unavailableOutcomes = unavailableRecipients(targets, members, reason)
+	}
 	if !explicit && len(targets) != 0 && unavailable {
-		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil)
+		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "引用的成员当前不可用，请重新安排", nil, unavailableOutcomes...)
 	}
 	if !explicit && len(members) == 0 && setup.channel.DefaultChatMemberID == "" && source.TaskID == "" {
 		if err := s.restoreChatAdministrator(tx, events, &setup); err != nil {
@@ -381,7 +389,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 	if action == "handoff" && len(members) != 1 {
 		detail := "请选择一位可接手的频道成员"
 		if explicit && len(members) == 0 {
-			return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的接手成员当前不可用", nil)
+			return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定的接手成员当前不可用", nil, unavailableOutcomes...)
 		}
 		return true, clarifyMessageRoute(tx, events, intent, source, setup.policy, detail, proposal)
 	}
@@ -405,7 +413,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 			if action == "handoff" {
 				members = nil
 			}
-			return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteClarification, "请查看任务安排的待决事项", members)
+			return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteClarification, "请查看任务安排的待决事项", members, unavailableOutcomes...)
 		}
 		if task != nil {
 			members = slices.DeleteFunc(members, func(id domain.ID) bool { return id == task.AssigneeMemberID })
@@ -415,10 +423,10 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 		if explicit && unavailable {
 			detail = "任务已收到新的输入，部分指定成员当前不可用"
 		}
-		return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
+		return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members, unavailableOutcomes...)
 	}
 	if explicit && (len(members) == 0 || unavailable && discussionRequest(source) == privateDiscussion) {
-		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil)
+		return true, finishMessageRoute(tx, events, intent, source, nil, domain.MessageRouteUnavailable, "指定成员当前不可用，请重新安排", nil, unavailableOutcomes...)
 	}
 	if len(members) == 0 {
 		return false, nil
@@ -428,7 +436,7 @@ func (s *Service) routeWithoutModel(tx domain.Transaction, events *[]domain.Even
 		detail = "部分指定成员当前不可用"
 	}
 	intent.RouteKind = kind
-	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members)
+	return true, completeRoutedChat(tx, events, intent, source, proposal, domain.MessageRouteResolved, detail, members, unavailableOutcomes...)
 }
 
 const currentWorkPrefix = `(?:(?:本次|本轮|这次|这轮|现在|目前|暂时|暂且|请|先)\s*)*`
@@ -711,8 +719,9 @@ func clarifyMessageRoute(tx domain.Transaction, events *[]domain.Event, intent d
 	return finishMessageRoute(tx, events, intent, source, proposal, domain.MessageRouteClarification, question, nil)
 }
 
-func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, recipients []domain.ID) error {
+func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, recipients []domain.ID, priorOutcomes ...domain.RecipientDeliveryOutcome) error {
 	if len(recipients) > 1 && discussionRequest(source) == privateDiscussion {
+		priorOutcomes = append(priorOutcomes, recipientOutcomes(recipients[1:], domain.DeliveryOutcomeCollecting, "等待发起人转交私下讨论邀请")...)
 		recipients = recipients[:1]
 	}
 	out := domain.MessageResult{Message: source}
@@ -727,13 +736,24 @@ func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent do
 				return err
 			}
 			out.Deliveries = append(out.Deliveries, delivery)
+			out.DeliveryOutcomes = append(out.DeliveryOutcomes, deliveredOutcome(delivery))
 		}
 	}
-	return finishMessageRoute(tx, events, intent, source, proposal, status, detail, out.Deliveries)
+	outcomes := append(out.DeliveryOutcomes, priorOutcomes...)
+	if len(recipients) > 0 && len(out.Deliveries) == 0 && status == domain.MessageRouteResolved {
+		status = domain.MessageRouteUnavailable
+	}
+	if detail == "" {
+		detail = summarizeDeliveryNotice(outcomes)
+	} else if out.DeliveryNotice != "" {
+		detail += "；" + out.DeliveryNotice
+	}
+	return finishMessageRoute(tx, events, intent, source, proposal, status, detail, out.Deliveries, outcomes...)
 }
 
-func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, deliveries []domain.Delivery) error {
-	facts := messageRouteFacts{Proposal: proposal, Route: domain.MessageRouteReceipt{Status: status, Detail: detail}}
+func finishMessageRoute(tx domain.Transaction, events *[]domain.Event, intent domain.DispatchIntent, source domain.Message, proposal *routeproposal.Proposal, status domain.MessageRouteStatus, detail string, deliveries []domain.Delivery, outcomes ...domain.RecipientDeliveryOutcome) error {
+	outcomes = routeDeliveryOutcomes(intent, status, detail, deliveries, outcomes)
+	facts := messageRouteFacts{Proposal: proposal, Route: domain.MessageRouteReceipt{Status: status, Detail: detail, DeliveryOutcomes: outcomes}}
 	for _, d := range deliveries {
 		facts.Route.RecipientMemberIDs = append(facts.Route.RecipientMemberIDs, d.RecipientMemberID)
 	}
