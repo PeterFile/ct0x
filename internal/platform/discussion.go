@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -17,7 +18,7 @@ const (
 )
 
 func isDiscussionWake(reason string) bool {
-	return reason == discussionInvitation || reason == discussionReply
+	return reason == discussionInvitation || reason == discussionReply || strings.HasPrefix(reason, discussionFollowupPrefix)
 }
 
 func discussionPolicy(p domain.Policy) domain.Policy {
@@ -72,9 +73,10 @@ func beginUserDiscussion(tx domain.Transaction, events *[]domain.Event, sent *do
 	}
 	m := sent.Message
 	p, err := policy(tx, m.Scope)
-	if err != nil || p.MaxInviteHops == 0 || p.DiscussionBudget == 0 {
+	if err != nil {
 		return false, err
 	}
+	p = discussionPolicy(p)
 	if err := validateDiscussionRecipients(tx, m.Scope, p, domain.LocalUser, recipients); err != nil {
 		return true, err
 	}
@@ -102,6 +104,7 @@ func discussionEvent(m domain.Message, p domain.Policy, origin, parent domain.ID
 
 func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *domain.MessageResult, event domain.DiscussionEvent,
 	recipients []domain.ID, p domain.Policy, limit int, fallback domain.ID, outcome string) error {
+	requested := recipients
 	base := domain.RootBudgetActivity{Scope: event.Scope, RootMessageID: event.TriggerMessageID}
 	if event.Route.ParentDeliveryID != "" && (len(recipients) != 0 || outcome == "hop_limit" || outcome == "wake_budget") {
 		var err error
@@ -120,6 +123,24 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			return domain.Problem{Code: domain.Invalid, Message: "自动讨论含接话人最多五位成员，请减少收件人或直接回应已有观点"}
 		}
 	}
+	var failStatus domain.DeliveryOutcomeStatus
+	var failReason string
+	if outcome != "" && len(requested) > 0 {
+		failStatus, failReason = discussionOutcomeFailure(outcome)
+		if outcome == "wake_budget" {
+			notice, err := tx.Message(event.Scope, rootBudgetNoticeID(base.RootMessageID))
+			if err == nil {
+				failStatus = domain.DeliveryOutcomeCircuitOpen
+				if notice.Content != "" {
+					failReason = notice.Content
+				} else {
+					failReason = "本次请求已触发协作熔断，已停止安排新的活动"
+				}
+			} else if !errors.Is(err, domain.NotFound) {
+				return err
+			}
+		}
+	}
 	if outcome == "hop_limit" || outcome == "wake_budget" {
 		reason := "定向唤醒次数已达上限"
 		if outcome == "hop_limit" {
@@ -130,12 +151,17 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 		}
 	}
 	partial := outcome == "" && len(recipients) > limit
+	var truncated []domain.ID
 	if outcome != "" {
 		recipients = nil
+		if len(requested) > 0 {
+			sent.DeliveryOutcomes = recipientOutcomes(requested, failStatus, failReason)
+		}
 	} else {
 		outcome = "scheduled"
 		if partial {
 			outcome = "wake_budget_partial"
+			truncated = recipients[limit:]
 			recipients = recipients[:limit]
 		}
 	}
@@ -144,12 +170,25 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 	if sent.Message.Background && event.RelatedInvitationID != "" {
 		reason, edge = discussionReply, rootBudgetFollowup
 	}
+	var targets map[domain.ID]activeDelegate
+	if reason == discussionInvitation && !sent.Message.Background {
+		var err error
+		targets, err = activeDelegates(tx, sent.Message.Scope, followupTask(sent.Message.TaskID, sent.Message.SubareaID), recipients)
+		if err != nil {
+			return err
+		}
+	}
 	for _, recipient := range recipients {
 		activity, stop, err := prepareRootBudgetEdge(tx, events, base, event.ActorID, recipient, sent.Message.TaskID, edge, p)
 		if err != nil {
 			return err
 		}
-		if stop != "" {
+		if stop.stopped() {
+			sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, domain.RecipientDeliveryOutcome{
+				RecipientMemberID: recipient,
+				Status:            stop.status,
+				Reason:            stop.reason,
+			})
 			if event.DeliveryID == "" {
 				outcome = "wake_budget"
 			} else {
@@ -157,7 +196,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 			continue
 		}
-		d, err := enqueue(tx, events, sent.Message, recipient, domain.Wakeup{Reason: reason})
+		d, err := enqueueFollowup(tx, events, sent.Message, recipient, reason, targets[recipient])
 		if err != nil {
 			return err
 		}
@@ -174,7 +213,10 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
+		sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, targets[recipient].deliveryOutcome(d))
 	}
+	sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, recipientOutcomes(truncated, domain.DeliveryOutcomeBudgetExhausted, "定向唤醒次数已达上限")...)
+	sent.DeliveryNotice = summarizeDeliveryNotice(sent.DeliveryOutcomes)
 	if partial {
 		if err := recordDiscussionBudgetStop(tx, events, base, sent.Message, "定向唤醒次数已达上限"); err != nil {
 			return err
@@ -216,12 +258,18 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 		if slices.Contains(recipients, actor.ID) || slices.Contains(recipients, "") {
 			return domain.Invalid
 		}
-		_, unavailable, err := s.chatRecipients(tx, setup, recipients)
+		available, unavailable, err := s.chatRecipients(tx, setup, recipients)
 		if err != nil {
 			return err
 		}
 		if unavailable {
-			return domain.Problem{Code: domain.Forbidden, Message: "未能联系指定成员，请检查频道名单和 Agent 状态，或选择其他可用成员"}
+			var positions []string
+			for i, id := range recipients {
+				if !slices.Contains(available, id) {
+					positions = append(positions, fmt.Sprint(i+1))
+				}
+			}
+			return domain.Problem{Code: domain.Forbidden, Message: "第 " + strings.Join(positions, "、") + " 位收件人不可用，本次消息未投递。请核对频道名单和成员状态后重试"}
 		}
 	}
 	branch, err := tx.DiscussionBranch(scope, t.DeliveryID, t.MemberID)
@@ -235,8 +283,12 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 		return beginMemberDiscussion(tx, events, t, w, sent, p, recipients)
 	}
 	seen, err := tx.DiscussionHasFollowup(scope, t.DeliveryID)
-	if err != nil || seen || branch.Closed {
+	if err != nil {
 		return err
+	}
+	if seen || branch.Closed {
+		stopDiscussionDelivery(sent, recipients, seen)
+		return nil
 	}
 
 	event := discussionEvent(sent.Message, p, branch.OriginMessageID, t.DeliveryID, branch.Depth+1)
@@ -252,7 +304,11 @@ func (s *Service) routeDiscussionTurn(tx domain.Transaction, events *[]domain.Ev
 		if branch.Depth != 1 || len(recipients) != 1 || recipients[0] != branch.RootInviterID {
 			return domain.Forbidden
 		}
-		if branch.Step < branch.TargetedWakes {
+		barrier, err := tx.PrivateDiscussionBarrier(scope, branch.OriginMessageID, t.DeliveryID)
+		if err != nil {
+			return err
+		}
+		if barrier.ReplyScheduled || barrier.WaitingInvitees > 0 {
 			outcome = "collecting"
 		}
 		remaining = 1
@@ -309,13 +365,76 @@ func beginMemberDiscussion(tx domain.Transaction, events *[]domain.Event, t doma
 		return domain.Forbidden
 	}
 	seen, err := tx.DiscussionHasFollowup(t.Scope, t.DeliveryID)
-	if err != nil || seen {
+	if err != nil {
 		return err
+	}
+	if seen {
+		stopDiscussionDelivery(sent, recipients, true)
+		return nil
 	}
 	event := discussionEvent(sent.Message, p, sent.Message.ID, t.DeliveryID, 1)
 	event.TriggerMessageID = trigger.ID
 	event.Route.TaskTurnID = taskTurn
 	return startDiscussion(tx, events, sent, p, recipients, event, t.MemberID)
+}
+
+func unblockPrivateDiscussion(tx domain.Transaction, events *[]domain.Event, wake domain.Wakeup) error {
+	branch, err := tx.DiscussionBranch(wake.Scope, wake.DeliveryID, wake.MemberID)
+	if errors.Is(err, domain.NotFound) || errors.Is(err, domain.Invalid) || errors.Is(err, domain.PreconditionFailed) {
+		return nil
+	}
+	if err != nil || branch.Depth != 1 {
+		return err
+	}
+	origin, err := tx.Message(wake.Scope, branch.OriginMessageID)
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil || !origin.Background || origin.QuotedSourceKind != domain.SourceUser {
+		return err
+	}
+	seen, err := tx.DiscussionHasFollowup(wake.Scope, wake.DeliveryID)
+	if err != nil || seen {
+		return err
+	}
+	barrier, err := tx.PrivateDiscussionBarrier(wake.Scope, branch.OriginMessageID, wake.DeliveryID)
+	if err != nil || barrier.WaitingInvitees > 0 || barrier.ReplyScheduled || barrier.ExplicitlyClosed {
+		return err
+	}
+	p, err := policy(tx, wake.Scope)
+	if err != nil {
+		return err
+	}
+	p = discussionPolicy(p)
+	if !discussionPolicyMatches(branch, p) {
+		return nil
+	}
+	ok, err := discussionTaskCurrent(tx, branch.Discussion)
+	if err != nil || !ok {
+		return err
+	}
+	inviter, err := tx.Member(wake.Scope, branch.RootInviterID)
+	if errors.Is(err, domain.NotFound) {
+		return nil
+	}
+	if err != nil || !discussionMember(p, inviter) {
+		return err
+	}
+	content := "部分受邀成员未能完成私下回复，请基于已收到的成员意见汇总最终结论。"
+	if barrier.RepliesCount == 0 {
+		content = "受邀成员未能完成私下回复，请直接向用户给出你的最终结论。"
+	}
+	msg := quotedMessage(wake.Scope, wake.MemberID, domain.SourcePlatform, content, origin)
+	msg.Background = true
+	msg.RecipientMemberIDs = []domain.ID{branch.RootInviterID}
+	msg, err = tx.InsertMessage(msg)
+	if err != nil {
+		return err
+	}
+	sent := domain.MessageResult{Message: msg}
+	event := discussionEvent(msg, p, branch.OriginMessageID, wake.DeliveryID, branch.Depth+1)
+	event.RelatedInvitationID = branch.MessageID
+	return sendDiscussionEvent(tx, events, &sent, event, []domain.ID{branch.RootInviterID}, p, 1, branch.RootInviterID, "")
 }
 
 func discussionPolicyMatches(branch domain.DiscussionBranch, p domain.Policy) bool {
@@ -357,7 +476,7 @@ func discussionTaskCurrent(r domain.Reader, d domain.Discussion) (bool, error) {
 }
 
 func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
-	if w.TaskID != "" {
+	if w.TaskID != "" && queuedDelegateTurn(w.Reason) == "" {
 		return false, nil
 	}
 	member, err := r.Member(w.Scope, w.MemberID)
@@ -380,7 +499,7 @@ func discussionWakeAllowed(r domain.Reader, w domain.Wakeup) (bool, error) {
 		return false, err
 	}
 	if branch.Closed || !discussionPolicyMatches(branch, p) ||
-		w.Reason == discussionInvitation && branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
+		w.Reason != discussionReply && branch.Depth > min(branch.MaxInviteHops, p.MaxInviteHops) ||
 		branch.TargetedWakes > min(branch.MaxTargetedWakes, p.DiscussionBudget) {
 		return false, nil
 	}

@@ -114,6 +114,12 @@ type ReviewCopy struct {
 	State      domain.RunState `json:"state"`
 }
 
+type DelegationSummary struct {
+	Pending int `json:"pending,omitempty"`
+	Failed  int `json:"failed,omitempty"`
+	Unknown int `json:"unknown,omitempty"`
+}
+
 type TaskCard struct {
 	PauseState      domain.TaskPauseState `json:"pause_state,omitempty"`
 	ReviewCopy      *ReviewCopy           `json:"review_copy,omitempty"`
@@ -123,6 +129,7 @@ type TaskCard struct {
 	Status          domain.TaskStatus     `json:"status"`
 	OwnerID         domain.ID             `json:"owner_id,omitempty"`
 	Team            []Teammate            `json:"team,omitempty"`
+	Delegations     *DelegationSummary    `json:"delegations,omitempty"`
 }
 
 type ChangedFile struct {
@@ -175,6 +182,7 @@ type TurnControls struct {
 
 type Input struct {
 	TurnControls
+	WorkspaceDir     string
 	ReferenceRoots   map[domain.ID]string
 	Collaboration    *CollaborationBudget
 	SubareaID        domain.ID
@@ -183,6 +191,7 @@ type Input struct {
 	Responsibility   string
 	SkillIDs         []domain.ID
 	Worktree         *WorktreeTarget
+	TaskArtifacts    *domain.TaskArtifactSpace
 	TaskID           domain.ID
 	TaskRevision     int64
 	Facts            []domain.ContextFact
@@ -232,27 +241,38 @@ type contextState struct {
 
 type packet struct {
 	TurnControls
-	ReferenceRoots map[domain.ID]string `json:"reference_roots,omitempty"`
-	Collaboration  *CollaborationBudget `json:"collaboration_budget,omitempty"`
-	AfterSequence  int64                `json:"after_sequence,omitempty"`
-	Scope          domain.Scope         `json:"scope"`
-	Responsibility string               `json:"responsibility,omitempty"`
-	SkillIDs       []domain.ID          `json:"skill_snapshot_ids,omitempty"`
-	Worktree       *WorktreeTarget      `json:"worktree,omitempty"`
-	State          *contextState        `json:"context_state,omitempty"`
-	TaskID         domain.ID            `json:"task_id,omitempty"`
-	TaskRevision   int64                `json:"task_revision,omitempty"`
-	Teammates      []Teammate           `json:"teammates,omitempty"`
-	TaskBoard      []TaskCard           `json:"task_board,omitempty"`
-	Reports        []Report             `json:"reports,omitempty"`
-	WorkInputs     []WorkInput          `json:"work_inputs,omitempty"`
-	AvailableTools []domain.ToolName    `json:"available_tools,omitempty"`
-	ProtectedFacts []ProtectedFact      `json:"protected_facts,omitempty"`
-	Summary        *Summary             `json:"summary,omitempty"`
-	Retained       []domain.Message     `json:"retained,omitempty"`
-	History        []HistoryMessage     `json:"history"`
-	Overflow       []Source             `json:"overflow"`
-	Pending        []domain.Message     `json:"pending"`
+	WorkspaceDir   string                    `json:"workspace_dir,omitempty"`
+	ReferenceRoots map[domain.ID]string      `json:"reference_roots,omitempty"`
+	Collaboration  *CollaborationBudget      `json:"collaboration_budget,omitempty"`
+	AfterSequence  int64                     `json:"after_sequence,omitempty"`
+	Scope          domain.Scope              `json:"scope"`
+	Responsibility string                    `json:"responsibility,omitempty"`
+	SkillIDs       []domain.ID               `json:"skill_snapshot_ids,omitempty"`
+	Worktree       *WorktreeTarget           `json:"worktree,omitempty"`
+	TaskArtifacts  *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
+	State          *contextState             `json:"context_state,omitempty"`
+	TaskID         domain.ID                 `json:"task_id,omitempty"`
+	TaskRevision   int64                     `json:"task_revision,omitempty"`
+	Teammates      []Teammate                `json:"teammates,omitempty"`
+	TaskBoard      []TaskCard                `json:"task_board,omitempty"`
+	Reports        []Report                  `json:"reports,omitempty"`
+	WorkInputs     []WorkInput               `json:"work_inputs,omitempty"`
+	AvailableTools []domain.ToolName         `json:"available_tools,omitempty"`
+	ProtectedFacts []ProtectedFact           `json:"protected_facts,omitempty"`
+	Summary        *Summary                  `json:"summary,omitempty"`
+	Retained       []domain.Message          `json:"retained,omitempty"`
+	History        []HistoryMessage          `json:"history"`
+	Overflow       []Source                  `json:"overflow"`
+	Pending        []domain.Message          `json:"pending"`
+}
+
+func promptMessage(m domain.Message) domain.Message {
+	if m.Route != nil && len(m.Route.DeliveryOutcomes) > 0 {
+		route := *m.Route
+		route.DeliveryOutcomes = nil
+		m.Route = &route
+	}
+	return m
 }
 
 func Build(in Input) ([]byte, error) {
@@ -260,9 +280,10 @@ func Build(in Input) ([]byte, error) {
 		in.MaxBytes < 0 || in.AfterSequence < 0 || (in.TaskID == "") != (in.TaskRevision == 0) || in.TaskRevision < 0 {
 		return nil, ErrInvalid
 	}
-	p := packet{TurnControls: in.TurnControls, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
+	p := packet{TurnControls: in.TurnControls, WorkspaceDir: in.WorkspaceDir, ReferenceRoots: in.ReferenceRoots, Scope: in.Scope,
 		AfterSequence: in.AfterSequence, TaskID: in.TaskID, TaskRevision: in.TaskRevision,
-		Collaboration: in.Collaboration, History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
+		Collaboration: in.Collaboration, TaskArtifacts: in.TaskArtifacts,
+		History: []HistoryMessage{}, Overflow: []Source{}, Pending: []domain.Message{}}
 	if in.TaskID == "" {
 		p.Teammates, p.TaskBoard = in.Teammates, in.TaskBoard
 	} else {
@@ -338,6 +359,7 @@ func Build(in Input) ([]byte, error) {
 				return nil, ErrInvalid
 			}
 			previous, ids[m.ID], sequences[m.Sequence] = m.Sequence, true, true
+			m = promptMessage(m)
 			if i == 1 {
 				p.Pending = append(p.Pending, m)
 			} else if (in.TaskID != "" || m.Sequence > max(covered, in.AfterSequence)) &&
@@ -360,10 +382,20 @@ func Build(in Input) ([]byte, error) {
 	}
 	for _, message := range retained {
 		if !slices.ContainsFunc(p.Pending, func(pending domain.Message) bool { return pending.ID == message.ID }) {
-			p.Retained = append(p.Retained, message)
+			p.Retained = append(p.Retained, promptMessage(message))
 		}
 	}
 	minimal, err := json.Marshal(p)
+	if len(minimal) > in.MaxBytes && p.TaskArtifacts != nil && len(p.TaskArtifacts.Files) > 0 {
+		compact := *p.TaskArtifacts
+		compact.Files = nil
+		p.TaskArtifacts = &compact
+		minimal, err = json.Marshal(p)
+	}
+	if len(minimal) > in.MaxBytes && p.WorkspaceDir != "" {
+		p.WorkspaceDir = ""
+		minimal, err = json.Marshal(p)
+	}
 	if len(minimal) > in.MaxBytes && p.Collaboration != nil {
 		p.Collaboration = nil
 		minimal, err = json.Marshal(p)

@@ -26,15 +26,18 @@ type nativeScope struct {
 	cwd, model, effort, instructions, cacheKey, mcpURL string
 	networkMode                                        domain.NetworkMode
 	trust                                              domain.TrustLevel
+	boundaryKey                                        string
 }
 
 type piRun struct {
 	wire            *wire
+	steering        *turnSteering
 	scope           nativeScope
 	identity        domain.ProcessIdentity
 	native          string
 	claim           [32]byte
 	dir, bindingDir string
+	boundary        boundaryResult
 	idle            *time.Timer
 	expires         time.Time
 	cancelled       bool
@@ -109,7 +112,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 			account.baseURL, account.api = selected.BaseURL, selected.API
 		}
 	}
-	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust}
+	scope := nativeScope{binary, binding, req.CWD, req.Model, req.ThinkingLevel, req.SystemPrompt, req.PromptCacheKey, req.MCPURL, req.NetworkMode, req.Trust, req.Boundary.Fingerprint()}
 	claim := sha256.Sum256([]byte(req.ClaimToken))
 	reusable := !account.named && !compact && !req.SingleUse && event != nil && req.ClaimToken != "" && req.MCPToken == req.ClaimToken && req.MCPURL != ""
 	id := req.SessionID
@@ -182,6 +185,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 	if warm {
 		identity := run.identity
 		r.Process = identity
+		r.BoundaryEnforcement, r.BoundaryReason = run.boundary.Enforcement, run.boundary.Reason
 		if err = binding.launchGate(event)(domain.ProviderEvent{Process: &identity}); err != nil {
 			return r, err
 		}
@@ -197,6 +201,7 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 	for {
 		if !warm {
 			uncertain, startErr := p.startPi(ctx, run, req, account, event)
+			r.BoundaryEnforcement, r.BoundaryReason = run.boundary.Enforcement, run.boundary.Reason
 			if startErr != nil {
 				if req.WorktreeVolume != nil {
 					r.Process = run.identity
@@ -257,12 +262,21 @@ func (p *piDriver) executeCLI(ctx context.Context, binary domain.ProviderSelecti
 		return r, piConfigChanged
 	}
 	cache := run.armPromptCache(req.PromptCacheKey)
-	err = runPi(run.wire, req, state, &r, event, compact)
+	var steering *piSteering
+	if state.canSteer() {
+		if active := newTurnSteering(binding, req, compact, "rpc"); active != nil {
+			steering = &piSteering{turnSteering: active, runtimeDir: p.runtimeDir}
+			p.runMu.Lock()
+			run.steering = active
+			p.runMu.Unlock()
+		}
+	}
+	err = runPi(run.wire, req, state, &r, event, compact, steering)
 	if r.Provider != nil {
 		r.Provider.Connection.ConfigRevision = account.revision()
 	}
 	applied, clean := cache.finish()
-	retireAfterRun = !clean
+	retireAfterRun = !clean || steering != nil && steering.uncertain
 	if r.Provider != nil && (r.Provider.Outcome == domain.ModelResponse || compact && r.State == domain.RunSucceeded) {
 		r.Provider.PromptCacheKeyApplied = applied
 	}

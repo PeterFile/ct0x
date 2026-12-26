@@ -136,6 +136,8 @@ const (
 )
 
 type MemberInput struct {
+	BotID                  ID              `json:"bot_id,omitempty"`
+	BotOverrides           *BotOverrides   `json:"bot_overrides,omitempty"`
 	AccountPolicy          *AccountPolicy  `json:"account_policy,omitempty"`
 	UseRunnerThinkingLevel bool            `json:"use_runner_thinking_level,omitempty"`
 	UseRunnerModel         bool            `json:"use_runner_model,omitempty"`
@@ -153,6 +155,7 @@ type MemberInput struct {
 }
 
 type Member struct {
+	Avatar          *BotAvatar    `json:"avatar,omitempty"`
 	AssignedAccount AccountPolicy `json:"-"`
 	ToolRevision    int64         `json:"-"`
 	ID              ID            `json:"id"`
@@ -267,6 +270,7 @@ type MessageInput struct {
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
 	TaskID             ID   `json:"task_id,omitempty"`
 	SteerTurnID        ID   `json:"steer_turn_id,omitempty"`
+	QueueTurnID        ID   `json:"queue_turn_id,omitempty"`
 }
 
 type RerouteMessageInput struct {
@@ -282,13 +286,43 @@ const (
 	MessageRouteUnavailable   MessageRouteStatus = "unavailable"
 )
 
+type DeliveryOutcomeStatus string
+
+const (
+	DeliveryOutcomeDelivered            DeliveryOutcomeStatus = "delivered"
+	DeliveryOutcomeQueued               DeliveryOutcomeStatus = "queued"
+	DeliveryOutcomeSteered              DeliveryOutcomeStatus = "steered"
+	DeliveryOutcomeSuppressed           DeliveryOutcomeStatus = "suppressed"
+	DeliveryOutcomeAwaitingDecision     DeliveryOutcomeStatus = "awaiting_decision"
+	DeliveryOutcomeDuplicateInTurn      DeliveryOutcomeStatus = "duplicate_in_turn"
+	DeliveryOutcomeBranchClosed         DeliveryOutcomeStatus = "branch_closed"
+	DeliveryOutcomeRecipientUnavailable DeliveryOutcomeStatus = "recipient_unavailable"
+	DeliveryOutcomeBudgetExhausted      DeliveryOutcomeStatus = "budget_exhausted"
+	DeliveryOutcomeCircuitOpen          DeliveryOutcomeStatus = "circuit_open"
+	DeliveryOutcomeHopLimit             DeliveryOutcomeStatus = "hop_limit"
+	DeliveryOutcomeRepeated             DeliveryOutcomeStatus = "repeated"
+	DeliveryOutcomePolicyChanged        DeliveryOutcomeStatus = "policy_changed"
+	DeliveryOutcomeCollecting           DeliveryOutcomeStatus = "collecting"
+	DeliveryOutcomeTaskStateDisallowed  DeliveryOutcomeStatus = "task_state_disallowed"
+	DeliveryOutcomeDriverUnsupported    DeliveryOutcomeStatus = "driver_unsupported"
+	DeliveryOutcomeFailed               DeliveryOutcomeStatus = "failed"
+)
+
+type RecipientDeliveryOutcome struct {
+	RecipientMemberID ID                    `json:"recipient_member_id"`
+	Status            DeliveryOutcomeStatus `json:"status"`
+	DeliveryID        ID                    `json:"delivery_id,omitempty"`
+	Reason            string                `json:"reason,omitempty"`
+}
+
 type MessageRouteReceipt struct {
-	WorkInputState     string             `json:"work_input_state,omitempty"`
-	Status             MessageRouteStatus `json:"status"`
-	Detail             string             `json:"detail,omitempty"`
-	RecipientMemberIDs []ID               `json:"recipient_member_ids,omitempty"`
-	SteerState         SteerState         `json:"steer_state,omitempty"`
-	QueueState         string             `json:"queue_state,omitempty"`
+	WorkInputState     string                     `json:"work_input_state,omitempty"`
+	Status             MessageRouteStatus         `json:"status"`
+	Detail             string                     `json:"detail,omitempty"`
+	RecipientMemberIDs []ID                       `json:"recipient_member_ids,omitempty"`
+	DeliveryOutcomes   []RecipientDeliveryOutcome `json:"delivery_outcomes,omitempty"`
+	SteerState         SteerState                 `json:"steer_state,omitempty"`
+	QueueState         string                     `json:"queue_state,omitempty"`
 }
 
 type ReplyTool struct {
@@ -356,11 +390,13 @@ type Delivery struct {
 }
 
 type MessageResult struct {
-	Delegation *WorkDelegation `json:"delegation,omitempty"`
-	Message    Message         `json:"message"`
-	Deliveries []Delivery      `json:"deliveries"`
-	Decision   *Decision       `json:"decision,omitempty"`
-	Task       *Task           `json:"task,omitempty"`
+	Delegation       *WorkDelegation            `json:"delegation,omitempty"`
+	Message          Message                    `json:"message"`
+	Deliveries       []Delivery                 `json:"deliveries"`
+	DeliveryOutcomes []RecipientDeliveryOutcome `json:"delivery_outcomes,omitempty"`
+	DeliveryNotice   string                     `json:"delivery_notice,omitempty"`
+	Decision         *Decision                  `json:"decision,omitempty"`
+	Task             *Task                      `json:"task,omitempty"`
 }
 
 type HistoryQuery struct {

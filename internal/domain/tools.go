@@ -30,6 +30,7 @@ type SkillSnapshot struct {
 	Description   string      `json:"description"`
 	Source        SkillSource `json:"source"`
 	SourceURI     string      `json:"source_uri"`
+	Commit        string      `json:"commit,omitempty"`
 	ContentSHA256 string      `json:"content_sha256"`
 	Compatibility string      `json:"compatibility,omitempty"`
 	Tools         []string    `json:"tools,omitempty"`
@@ -235,28 +236,38 @@ type DelegationInput struct {
 
 type WorkDelegation struct {
 	ExecutionState RunState `json:"execution_state,omitempty"`
+	State          string   `json:"state,omitempty"`
 	ID             ID       `json:"id"`
 	Scope
-	TaskID              ID        `json:"task_id"`
-	TaskRevision        int64     `json:"task_revision"`
-	AssignmentID        ID        `json:"assignment_id"`
-	MandateID           ID        `json:"mandate_id"`
-	AuthorityGeneration int64     `json:"authority_generation"`
-	OwnerMemberID       ID        `json:"owner_member_id"`
-	ParentDelegationID  ID        `json:"parent_delegation_id,omitempty"`
-	DelegatorMemberID   ID        `json:"delegator_member_id,omitempty"`
-	Depth               int       `json:"depth,omitempty"`
-	AuthorID            ID        `json:"author_id"`
-	AuthorTurnID        ID        `json:"author_turn_id"`
-	AuthorAttemptID     ID        `json:"author_attempt_id,omitempty"`
-	DelegateMemberID    ID        `json:"delegate_member_id"`
-	Question            string    `json:"question"`
-	NoticeMessageID     ID        `json:"notice_message_id,omitempty"`
-	Status              string    `json:"status"`
-	CreatedAt           time.Time `json:"created_at"`
-	DeliveryID          ID        `json:"delivery_id,omitempty"`
-	MaxDelegations      int       `json:"-"`
-	Notice              string    `json:"notice,omitempty"`
+	TaskID              ID                 `json:"task_id"`
+	TaskRevision        int64              `json:"task_revision"`
+	AssignmentID        ID                 `json:"assignment_id"`
+	MandateID           ID                 `json:"mandate_id"`
+	AuthorityGeneration int64              `json:"authority_generation"`
+	OwnerMemberID       ID                 `json:"owner_member_id"`
+	ParentDelegationID  ID                 `json:"parent_delegation_id,omitempty"`
+	DelegatorMemberID   ID                 `json:"delegator_member_id,omitempty"`
+	Depth               int                `json:"depth,omitempty"`
+	AuthorID            ID                 `json:"author_id"`
+	AuthorTurnID        ID                 `json:"author_turn_id"`
+	AuthorAttemptID     ID                 `json:"author_attempt_id,omitempty"`
+	DelegateMemberID    ID                 `json:"delegate_member_id"`
+	Question            string             `json:"question"`
+	NoticeMessageID     ID                 `json:"notice_message_id,omitempty"`
+	Status              string             `json:"status"`
+	TurnID              ID                 `json:"turn_id,omitempty"`
+	ExecutionReason     string             `json:"execution_reason,omitempty"`
+	WakeupState         WakeupState        `json:"wakeup_state,omitempty"`
+	ReportID            ID                 `json:"report_id,omitempty"`
+	StartedAt           *time.Time         `json:"started_at,omitempty"`
+	FinishedAt          *time.Time         `json:"finished_at,omitempty"`
+	Artifacts           []TaskArtifactFile `json:"artifacts,omitempty"`
+	NeedsAttention      bool               `json:"needs_attention,omitempty"`
+	AttentionReason     string             `json:"attention_reason,omitempty"`
+	CreatedAt           time.Time          `json:"created_at"`
+	DeliveryID          ID                 `json:"delivery_id,omitempty"`
+	MaxDelegations      int                `json:"-"`
+	Notice              string             `json:"notice,omitempty"`
 }
 
 func (d WorkDelegation) DirectDelegator() ID {
@@ -282,22 +293,23 @@ type WorkReport struct {
 	Outcome TaskStatus `json:"outcome,omitempty"`
 	ID      ID         `json:"id"`
 	Scope
-	TaskID              ID        `json:"task_id"`
-	TaskRevision        int64     `json:"task_revision"`
-	DelegationID        ID        `json:"delegation_id,omitempty"`
-	AssignmentID        ID        `json:"assignment_id"`
-	MandateID           ID        `json:"mandate_id"`
-	MemberID            ID        `json:"member_id"`
-	AuthorID            ID        `json:"author_id"`
-	AuthorTurnID        ID        `json:"author_turn_id"`
-	AuthorAttemptID     ID        `json:"author_attempt_id,omitempty"`
-	Kind                string    `json:"kind"`
-	Report              string    `json:"report"`
-	NoticeMessageID     ID        `json:"notice_message_id,omitempty"`
-	CreatedAt           time.Time `json:"created_at"`
-	DeliveryID          ID        `json:"delivery_id,omitempty"`
-	CoordinatorMemberID ID        `json:"coordinator_member_id,omitempty"`
-	AuthorityGeneration int64     `json:"authority_generation"`
+	TaskID              ID                 `json:"task_id"`
+	TaskRevision        int64              `json:"task_revision"`
+	DelegationID        ID                 `json:"delegation_id,omitempty"`
+	AssignmentID        ID                 `json:"assignment_id"`
+	MandateID           ID                 `json:"mandate_id"`
+	MemberID            ID                 `json:"member_id"`
+	AuthorID            ID                 `json:"author_id"`
+	AuthorTurnID        ID                 `json:"author_turn_id"`
+	AuthorAttemptID     ID                 `json:"author_attempt_id,omitempty"`
+	Kind                string             `json:"kind"`
+	Report              string             `json:"report"`
+	NoticeMessageID     ID                 `json:"notice_message_id,omitempty"`
+	CreatedAt           time.Time          `json:"created_at"`
+	DeliveryID          ID                 `json:"delivery_id,omitempty"`
+	CoordinatorMemberID ID                 `json:"coordinator_member_id,omitempty"`
+	AuthorityGeneration int64              `json:"authority_generation"`
+	Artifacts           []TaskArtifactFile `json:"artifacts,omitempty"`
 }
 
 const MaxWorkspaceReadChunkBytes = 1 << 17
@@ -323,9 +335,11 @@ type ToolLoadSkillInput struct {
 }
 
 type ToolLoadSkillResult struct {
-	Skill    SkillSnapshot `json:"skill"`
-	Resource string        `json:"resource,omitempty"`
-	Content  string        `json:"content"`
+	Skill      SkillSnapshot `json:"skill"`
+	Resource   string        `json:"resource,omitempty"`
+	Content    string        `json:"content"`
+	Encoding   string        `json:"encoding,omitempty"`
+	NextOffset int           `json:"next_offset,omitempty"`
 }
 
 type ToolCreateSkillDraftInput struct {

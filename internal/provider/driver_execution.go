@@ -22,6 +22,9 @@ func (r *DriverRegistry) execution(ctx context.Context, req *domain.RunRequest) 
 	if req.SessionID == "" || !filepath.IsAbs(req.CWD) || strings.ContainsRune(req.CWD, 0) {
 		return nil, domain.Invalid
 	}
+	if err := validateRunBoundary(req.Boundary); err != nil {
+		return nil, err
+	}
 	caps := d.spec.Capabilities
 	if hasNamedAccount(*req) {
 		if !caps.Accounts {
@@ -62,10 +65,14 @@ func (r *DriverRegistry) Run(ctx context.Context, req domain.RunRequest, event f
 	if req.Prompt == "" || req.NativeSessionID != "" && (!d.spec.Capabilities.Resume || !validDriverText(req.NativeSessionID)) {
 		return initial, domain.Invalid
 	}
-	out, err := d.driver.Run(ctx, req, redactedDriverEvents(event, token))
+	out, err := d.run(ctx, req, redactedDriverEvents(event, token))
+	if req.Boundary != nil && out.BoundaryEnforcement == "" {
+		out.BoundaryEnforcement, out.BoundaryReason = domain.BoundaryUnavailable, "未收到驱动的执行边界回执"
+	}
 	if token != "" {
 		out.Text = redactDriverText(out.Text, token)
 		out.Reason = redactDriverText(out.Reason, token)
+		out.BoundaryReason = redactDriverText(out.BoundaryReason, token)
 		out.NativeSessionID = safeIdentifier(out.NativeSessionID, token)
 		out.Accounting = redactAccounting(out.Accounting, token)
 		if w := out.ContextWindow; w != nil && (strings.Contains(w.NativeSessionID, token) || strings.Contains(w.Generation, token) || strings.Contains(w.Model, token) || strings.Contains(string(w.Basis), token)) {

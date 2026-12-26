@@ -30,6 +30,7 @@ import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnsw
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
+import { Bots } from "./features/members/Bots";
 import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -50,7 +51,7 @@ type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
+type GlobalPage = "bots" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = { path: string; subareaId?: string; id: string; ticket: number; focusNotice?: boolean };
 const selectionKey = "aw:v1:selection";
@@ -152,7 +153,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [selection, setSelection] = useState<Selection>(() => selectScope(readLocal<Selection>(selectionKey, { channels: {} }), initial.scope));
   const exit = useRef<((leave: () => void) => void) | null>(null);
   const restored = useRef(false);
-  const skipTabs = useRef<(() => void) | undefined>(undefined);
+  const afterHistoryStep = useRef<(() => void) | undefined>(undefined);
   const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
   const setSubareaView = useCallback((next: SubareaView) => {
     writeLocal(subareaViewKey, next);
@@ -255,6 +256,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
+  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
   const loadMembers = memberPanel || !!editMember;
@@ -262,7 +264,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
-  const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", providerRevision);
+  const providers = useQuery<ProviderStatus[]>(page === "profiles" || page === "bots" || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
@@ -342,6 +344,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   useEffect(() => {
     cancelSearch();
   }, [page, panel]);
+
+  useLayoutEffect(() => {
+    if (!documentTarget || page === "bots") return;
+    const { trigger } = documentTarget;
+    if (!page && trigger instanceof HTMLElement && trigger.isConnected && !trigger.closest("[hidden]")) {
+      trigger.focus({ preventScroll: true });
+    }
+    setDocumentTarget(undefined);
+  }, [documentTarget, page]);
 
   useEffect(() => cancelSearch, []);
 
@@ -457,7 +468,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (!target.channel_id || !inbox) return;
     const depth = history.state?.awDepth ?? 0;
     if (depth > 1) {
-      skipTabs.current = () => jumpFromInbox(target, message, decision);
+      afterHistoryStep.current = () => jumpFromInbox(target, message, decision);
       history.go(1 - depth);
       return;
     }
@@ -509,9 +520,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   useLayoutEffect(() => {
     function back() {
-      if (skipTabs.current) {
-        const jump = skipTabs.current;
-        skipTabs.current = undefined;
+      if (afterHistoryStep.current) {
+        const jump = afterHistoryStep.current;
+        afterHistoryStep.current = undefined;
         jump();
         return;
       }
@@ -525,7 +536,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setInbox(undefined);
         return;
       }
-      if (origins.length) {
+      if (origins.length && !page) {
         restored.current = true;
         returnFromInbox();
         return;
@@ -547,15 +558,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setTaskReference(undefined);
       }
       if (page && exit.current) {
-        const url = window.location.href;
-        const state = history.state;
         let accepted = false;
+        let deferred = false;
         exit.current(() => {
           accepted = true;
-          history.replaceState(state, "", url);
-          apply();
+          if (!deferred) return apply();
+          afterHistoryStep.current = apply;
+          history.back();
         });
-        if (!accepted) history.pushState(null, "", viewLink(new URLSearchParams(route)));
+        if (!accepted) {
+          deferred = true;
+          pushView(new URLSearchParams(route));
+        }
       } else apply();
     }
     window.addEventListener("popstate", back);
@@ -714,6 +728,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
+    { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
     { id: "journal", label: "写入待确认", reminder: queued ? String(queued) : undefined },
   ];
@@ -933,7 +948,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
+    page={page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} revision={revision("bot")} templateRevision={revision("agent_profile")}
+      onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
+      page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
@@ -1083,7 +1100,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name}
+        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name} botRevision={revision("bot")}
             members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
             onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
             catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
@@ -1105,6 +1122,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
+        onDocuments: bot => {
+          setDocumentTarget({ bot, trigger: document.activeElement });
+          setPage("bots");
+          setPanel(undefined);
+        },
         onHistory: member => {
           setFocusedMember({ path, member });
           setPanel("member");
@@ -1127,7 +1149,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
-        {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}
+        {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>

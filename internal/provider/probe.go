@@ -76,6 +76,7 @@ func (p *cliBinary) probeOne(ctx context.Context, timeout time.Duration, probe *
 	parent := ctx
 	s := probe.status
 	s.DriverSpec = p.Spec()
+	s.BoundaryEnforcement, s.BoundaryReason = boundaryCapability()
 	p.beginExecutableProbe()
 	remembered := false
 	defer func() {

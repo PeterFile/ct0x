@@ -2,11 +2,14 @@ package platform
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
 )
 
 func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
@@ -24,9 +27,15 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 	}
 	var rootKey string
 	if in.RootPath != "" {
-		root, err := node.ResolveRoot(in.RootPath)
+		root, err := s.resolveProjectDirectory(node, in.RootPath)
+		if err == documentOverlap {
+			return domain.Project{}, err
+		}
 		if err != nil {
 			return domain.Project{}, domain.Problem{Code: domain.Invalid, Message: "项目目录无法解析"}
+		}
+		if err := s.validateProjectRoot(node.ID, root.Path); err != nil {
+			return domain.Project{}, err
 		}
 		in.RootPath, rootKey = root.Path, root.ResourceKey
 	}
@@ -244,8 +253,14 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		if member.Status != domain.MemberActive {
 			return member, domain.Conflict
 		}
-		in.ProfileID = member.ProfileID
-		if in.Tools == nil {
+		if in.BotID != "" && in.BotID != member.BotID {
+			return member, domain.Conflict
+		}
+		in.BotID = member.BotID
+		if in.BotID == "" {
+			in.ProfileID = member.ProfileID
+		}
+		if in.Tools == nil && in.BotID == "" {
 			in.Tools = member.Tools
 		}
 		if in.Lifecycle == "" {
@@ -259,7 +274,16 @@ func saveMember(tx domain.Transaction, scope domain.Scope, id, creator domain.ID
 		member = domain.Member{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, Status: domain.MemberActive,
 			JoinKind: join, CreatorID: creator, OwnerID: domain.LocalUser, OriginMessageID: origin, CreatedAt: now()}
 	}
-	if in.ProfileID != "" {
+	if in.BotID != "" {
+		if creator != domain.LocalUser {
+			return member, domain.Forbidden
+		}
+		if err := configureBotMember(tx, &member, &in); err != nil {
+			return member, err
+		}
+	} else if in.BotOverrides != nil {
+		return member, domain.Invalid
+	} else if in.ProfileID != "" {
 		profile, err := tx.Profile(in.ProfileID)
 		if err != nil {
 			return member, err
@@ -404,6 +428,104 @@ func (s *Service) SavePolicy(ctx context.Context, scope domain.Scope, in domain.
 		}
 		return p, publishPolicyChange(tx, events, p)
 	})
+}
+
+func (s *Service) projectWorkDir(project domain.Project) string {
+	if project.RootPath != "" {
+		return project.RootPath
+	}
+	if project.ID == "" {
+		return ""
+	}
+	return filepath.Join(s.cfg.DataDir, "projects", string(project.ID), "work")
+}
+
+func (s *Service) ensureProjectWorkDir(project domain.Project) (string, error) {
+	if project.RootPath != "" {
+		return project.RootPath, nil
+	}
+	dir := s.projectWorkDir(project)
+	if dir == "" {
+		return "", domain.Invalid
+	}
+	root, err := os.OpenRoot(s.cfg.DataDir)
+	if err != nil {
+		return "", err
+	}
+	defer root.Close()
+	var rel string
+	for _, name := range []string{"projects", string(project.ID), "work"} {
+		rel = filepath.Join(rel, name)
+		if err := root.Mkdir(rel, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		info, err := root.Lstat(rel)
+		if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return "", domain.Problem{Code: domain.PreconditionFailed, Message: "托管项目目录已更换或不再私有"}
+		}
+	}
+	return dir, nil
+}
+
+func (s *Service) protectedHostPaths() ([]string, error) {
+	blocked, err := workspacefs.NativeHostCredentialPaths()
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(blocked)+8)
+	out := make([]string, 0, len(blocked)+8)
+	add := func(raw string) {
+		if raw == "" {
+			return
+		}
+		abs, err := filepath.Abs(raw)
+		if err != nil {
+			return
+		}
+		candidates := []string{abs}
+		if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
+			candidates = append(candidates, real)
+		}
+		for _, candidate := range candidates {
+			if !seen[candidate] {
+				seen[candidate] = true
+				out = append(out, candidate)
+			}
+		}
+	}
+	for _, path := range blocked {
+		add(path)
+	}
+	if specs, ok := s.DriverSpecs(); ok {
+		for _, spec := range specs {
+			for _, envVar := range spec.ProtectedHomeEnvVars {
+				if val := os.Getenv(envVar); val != "" {
+					add(val)
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (s *Service) validateProjectRoot(nodeID domain.ExecutionNodeID, rootPath string) error {
+	if containsPath(rootPath, s.cfg.DataDir) || containsPath(s.cfg.DataDir, rootPath) {
+		return domain.Problem{Code: domain.Forbidden, Message: "项目目录不能与工作台私有数据重叠"}
+	}
+	if nodeID != s.defaultNode {
+		return nil
+	}
+	blocked, err := s.protectedHostPaths()
+	if err != nil {
+		return err
+	}
+	for _, path := range blocked {
+		if containsPath(rootPath, path) || containsPath(path, rootPath) {
+			return domain.Problem{Code: domain.Forbidden, Message: "项目目录不能与宿主机凭据或配置目录重叠"}
+		}
+	}
+	return nil
 }
 
 func containsPath(root, path string) bool {

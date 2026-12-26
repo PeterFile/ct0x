@@ -25,6 +25,7 @@ type WorkContext = {
   onTask: (id: string) => void;
   onRun: (member: Member, turn: string, target: "timeline" | "usage" | "reconcile") => void;
   onEdit?: (id: string) => void;
+  onDocuments?: (bot: { id: string; name: string }) => void;
   onHistory: (member: Member) => void;
   onRuns: (member: Member) => void;
 };
@@ -176,6 +177,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
   const name = member.name || "成员";
   const questions = decisions.filter(item => decisionMember(item) === member.id);
   const canEdit = member.status === "active" && context?.onEdit && !context.readOnly;
+  const botId = member.bot_id;
   const avatar = <Avatar id={member.id} size={50} mood={member.status === "left" ? undefined : action.mood} />;
   const recipient = member.status === "active" && !context?.readOnly && !member.task_id;
   const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
@@ -263,7 +265,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
         </button>
       </div>
       <div className="profile-avatar-wrap">
-        {canEdit ? <ProfileAvatarButton key={member.id} id={member.id}
+        {canEdit && !member.bot_id ? <ProfileAvatarButton key={member.id} id={member.id}
           name={identity.suffix ? name + " " + identity.suffix : name}>{avatar}</ProfileAvatarButton> : avatar}
       </div>
       <div className="profile-heading" role="presentation">
@@ -295,6 +297,10 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
         onClick={() => choose(() => context.onEdit?.(member.id))}>
         <Icon name="settings" size={16} />Agent 设置
+      </button>}
+      {canEdit && botId && context.onDocuments && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+        className="profile-agent-button" onClick={() => choose(() => context.onDocuments?.({ id: botId, name }))}>
+        <Icon name="file" size={16} />Bot 文档
       </button>}
       {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
         <Icon name="at" size={16} />{recipientTarget ? `设为「${recipientTarget}」的收件人` : "设为消息接收者"}

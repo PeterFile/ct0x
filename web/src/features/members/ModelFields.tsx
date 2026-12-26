@@ -57,8 +57,9 @@ function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent)
 
 const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
 
-export function ModelFields({ providers, initial, owner, invalid, onApply }: {
-  providers: ProviderStatus[]; initial?: MemberInput; owner?: string; invalid?: boolean; onApply?: () => void;
+export function ModelFields({ providers, initial, owner, invalid, onApply, withAccount = true }: {
+  providers: ProviderStatus[]; initial?: MemberInput; owner?: string; invalid?: boolean; onApply?: (value: Selection) => void;
+  withAccount?: boolean;
 }) {
   const errorId = useId();
   const [value, setValue] = useState<Selection>({
@@ -87,14 +88,14 @@ export function ModelFields({ providers, initial, owner, invalid, onApply }: {
       <Icon name="down" size={16} />
     </button>
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
-    <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
-      changed={!!initial?.provider_id && initial.provider_id !== value.agent} />
+    {withAccount && <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
+      changed={!!initial?.provider_id && initial.provider_id !== value.agent} />}
     {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {
         if (next) {
           setValue(next);
-          onApply?.();
+          onApply?.(next);
         }
         setOpen(false);
       }} />, document.body)}

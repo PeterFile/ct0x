@@ -35,7 +35,7 @@ func TestPiConnectionRefusalIsRedacted(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w, state, _ := questionWire(t, append(tc.events, settled)...)
 			var r domain.ExecutionReceipt
-			err := runPi(w, domain.RunRequest{Prompt: "测试"}, state, &r, nil, false)
+			err := runPi(w, domain.RunRequest{Prompt: "测试"}, state, &r, nil, false, nil)
 			if err != nil || r.Provider == nil || r.State != tc.state || r.Provider.Outcome != tc.outcome || r.AcceptedAt == nil {
 				t.Fatalf("state=%s outcome=%+v err=%v", r.State, r.Provider, err)
 			}

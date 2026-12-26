@@ -73,7 +73,7 @@ func newPiDriver(paths map[string]string, runtimeDir string) *piDriver {
 		ID: "pi", DisplayName: "Pi", Transport: "rpc",
 		NativeSkillDir: ".pi/agent/skills", ProtectedHomeEnvVars: []string{"PI_CODING_AGENT_DIR"},
 		Capabilities: domain.DriverCapabilities{
-			Resume: true, Compact: true, Accounts: true, ConnectionConfig: true,
+			Resume: true, Compact: true, Steer: true, Accounts: true, ConnectionConfig: true,
 			MCPToolRoute: true, MachineModel: true, BinarySelection: true, Workspace: true, Network: true, Direct: true, GatedLaunch: true,
 		},
 		AccountSpec: &domain.AccountSpec{

@@ -79,6 +79,7 @@ const (
 	EventDecision   EventType = "decision"
 	EventSkill      EventType = "skill"
 	EventExperience EventType = "experience"
+	EventBot        EventType = "bot"
 	EventProfile    EventType = "agent_profile"
 	EventProvider   EventType = "provider"
 	EventReset      EventType = "reset"
@@ -143,6 +144,12 @@ type Service interface {
 	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
 	UpdateChannel(context.Context, Scope, ScopeUpdate, Mutation) (Channel, error)
 	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)
+	Bots(context.Context, PageQuery) (Page[Bot], error)
+	Bot(context.Context, ID) (Bot, error)
+	SaveBot(context.Context, ID, BotInput, Mutation) (Bot, error)
+	BotDocument(context.Context, ID, BotDocumentKind) (BotDocument, error)
+	BotDocumentVersions(context.Context, ID, BotDocumentKind, PageQuery) (Page[BotDocument], error)
+	SaveBotDocument(context.Context, ID, BotDocumentKind, BotDocumentInput, Mutation) (BotDocument, error)
 	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
 	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)
@@ -208,6 +215,10 @@ type Service interface {
 	Skills(context.Context, Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(context.Context, Scope, ID) (SkillSnapshot, error)
 	SaveSkill(context.Context, SkillInput, Mutation) (SkillSnapshot, error)
+	PreviewSkills(context.Context, SkillPreviewInput) (SkillImportPreview, error)
+	ImportSkills(context.Context, SkillImportInput, Mutation) (Page[SkillSnapshot], error)
+	SkillVersions(context.Context, ID, ID, PageQuery) (SkillVersions, error)
+	RollbackSkill(context.Context, ID, SkillRollbackInput, Mutation) (SkillSnapshot, error)
 	ProviderAccounts(context.Context) ([]ProviderAccountStatus, error)
 	CreateProviderAccount(context.Context, ProviderAccountInput, Mutation) (ProviderAccountStatus, error)
 	UpdateProviderAccount(context.Context, ID, ProviderAccountUpdate, Mutation) (ProviderAccountStatus, error)
@@ -219,6 +230,7 @@ type Service interface {
 	ConfigureProviderConnection(context.Context, string, ConnectionModel, Mutation) (ConnectionModel, error)
 	UnknownAttempts(context.Context, Scope, PageQuery) (Page[UnknownAttempt], error)
 	SessionLogs(context.Context, SessionLogQuery) (Page[SessionLog], error)
+	RunTargets(context.Context, Scope) (Page[RunTarget], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
 	Budgets(context.Context) (BudgetReport, error)
 	BudgetTargets(context.Context, BudgetScope, string) (Page[BudgetTarget], error)

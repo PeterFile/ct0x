@@ -8,7 +8,7 @@ import type { EventType, Scope, WorkspaceEvent } from "./types";
 const eventTypes: readonly EventType[] = [
   "project", "channel", "message", "delivery", "member", "policy",
   "session", "turn", "task", "decision", "inbox", "skill",
-  "experience", "agent_profile", "provider", "terminal", "reset",
+  "experience", "agent_profile", "bot", "provider", "terminal", "reset",
 ];
 const cursorKey = "aw:v1:event-cursor";
 const batchLimit = 128;

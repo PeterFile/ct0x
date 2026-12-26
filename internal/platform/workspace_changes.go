@@ -39,16 +39,50 @@ type liveWorkspaceChanges struct {
 	stopOnce sync.Once
 }
 
+func (s *Service) resolveProjectWorkspaceRoot(project domain.Project) (NodeRoot, bool) {
+	if project.RootPath != "" {
+		node, err := s.executionNode(project.NodeID)
+		if err != nil {
+			return NodeRoot{}, false
+		}
+		root, err := checkedNodeRoot(node.ResolveRoot, project.RootPath, project.RootResourceKey)
+		if err != nil || root.LocalPath == "" {
+			return NodeRoot{}, false
+		}
+		return root, true
+	}
+	if project.NodeID != s.defaultNode {
+		return NodeRoot{}, false
+	}
+	dir := s.projectWorkDir(project)
+	if dir == "" {
+		return NodeRoot{}, false
+	}
+	root, err := localNodeRoot(dir)
+	if err != nil || root.LocalPath != dir {
+		return NodeRoot{}, false
+	}
+	return root, true
+}
+
+func usesProjectGit(project domain.Project, dir string) bool {
+	if project.RootPath == "" || dir == "" {
+		return false
+	}
+	common, err := workspacefs.ProjectGitCommon(dir)
+	return err == nil && common != ""
+}
+
 func (s *Service) startLiveWorkspaceChanges(ctx context.Context, job run, _ preparedRun) *liveWorkspaceChanges {
-	if job.project.RootPath == "" || job.view.mode == discussionView {
+	if job.view.mode == discussionView {
 		return nil
 	}
-	root, err := checkedNodeRoot(job.node.ResolveRoot, job.project.RootPath, job.project.RootResourceKey)
-	if err != nil || root.LocalPath == "" {
+	root, ok := s.resolveProjectWorkspaceRoot(job.project)
+	if !ok {
 		return nil
 	}
-	common, gitErr := workspacefs.ProjectGitCommon(root.LocalPath)
-	isGit := gitErr == nil && common != ""
+	managed := job.project.RootPath == ""
+	isGit := usesProjectGit(job.project, root.LocalPath)
 
 	var branch string
 	var baseline []domain.WorkspaceFileChange
@@ -76,8 +110,8 @@ func (s *Service) startLiveWorkspaceChanges(ctx context.Context, job run, _ prep
 			before = job.projectBefore
 		} else {
 			inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
-			if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) == nil &&
-				!containsPath(s.cfg.DataDir, root.LocalPath) && !containsPath(root.LocalPath, s.cfg.DataDir) {
+			if s.validateProjectInventory(job.project, inventory) == nil &&
+				(managed || !containsPath(s.cfg.DataDir, root.LocalPath) && !containsPath(root.LocalPath, s.cfg.DataDir)) {
 				var err error
 				before, err = workspacefs.ObserveProject(sampleCtx, inventory)
 				if err != nil {
@@ -263,7 +297,7 @@ func (s *Service) WorkspaceChanges(ctx context.Context, projectID domain.ID) (do
 		return domain.WorkspaceChanges{}, err
 	}
 	empty := domain.WorkspaceChanges{ProjectID: projectID, Files: []domain.WorkspaceFileChange{}}
-	if project.ArchivedAt != nil || project.RootPath == "" {
+	if project.ArchivedAt != nil {
 		return empty, nil
 	}
 	snap, hasSnap := s.events.WorkspaceChangesSnapshot(projectID)
@@ -272,20 +306,13 @@ func (s *Service) WorkspaceChanges(ctx context.Context, projectID domain.ID) (do
 	}
 
 	var rootPath string
-	if node, err := s.executionNode(project.NodeID); err == nil {
-		if root, err := checkedNodeRoot(node.ResolveRoot, project.RootPath, project.RootResourceKey); err == nil {
-			rootPath = root.LocalPath
-		}
+	if root, ok := s.resolveProjectWorkspaceRoot(project); ok {
+		rootPath = root.LocalPath
+	} else if project.RootPath == "" {
+		return empty, nil
 	}
 
-	isGit := false
-	if rootPath != "" {
-		if common, err := workspacefs.ProjectGitCommon(rootPath); err == nil && common != "" {
-			isGit = true
-		}
-	}
-
-	if isGit {
+	if usesProjectGit(project, rootPath) {
 		branch, files, _, partial, err := workspacefs.GitBranchChanges(ctx, rootPath)
 		if err != nil {
 			return domain.WorkspaceChanges{}, workspaceChangeError(err)
@@ -407,16 +434,25 @@ func (s *Service) WorkspaceFile(ctx context.Context, projectID domain.ID, relPat
 	if err != nil {
 		return domain.WorkspaceFileContent{}, err
 	}
-	if project.ArchivedAt != nil || project.RootPath == "" {
+	if project.ArchivedAt != nil {
 		return domain.WorkspaceFileContent{}, domain.NotFound
 	}
-	node, err := s.executionNode(project.NodeID)
-	if err != nil {
-		return domain.WorkspaceFileContent{}, err
-	}
-	root, err := checkedNodeRoot(node.ResolveRoot, project.RootPath, project.RootResourceKey)
-	if err != nil {
-		return domain.WorkspaceFileContent{}, err
+	var root NodeRoot
+	if project.RootPath != "" {
+		node, err := s.executionNode(project.NodeID)
+		if err != nil {
+			return domain.WorkspaceFileContent{}, err
+		}
+		root, err = checkedNodeRoot(node.ResolveRoot, project.RootPath, project.RootResourceKey)
+		if err != nil {
+			return domain.WorkspaceFileContent{}, err
+		}
+	} else {
+		var ok bool
+		root, ok = s.resolveProjectWorkspaceRoot(project)
+		if !ok {
+			return domain.WorkspaceFileContent{}, domain.NotFound
+		}
 	}
 	content, binary, deleted, truncated, err := workspacefs.ReadWorkspaceFile(ctx, root.LocalPath, root.ResourceKey, relPath)
 	if err != nil {
@@ -468,7 +504,7 @@ func (s *Service) WorkspaceFile(ctx context.Context, projectID domain.ID, relPat
 	}
 
 	if !foundPatch {
-		if common, gitErr := workspacefs.ProjectGitCommon(root.LocalPath); gitErr == nil && common != "" {
+		if usesProjectGit(project, root.LocalPath) {
 			if _, files, patches, _, diffErr := workspacefs.GitBranchChanges(ctx, root.LocalPath); diffErr == nil {
 				if p, ok := patches[relPath]; ok {
 					patch = p

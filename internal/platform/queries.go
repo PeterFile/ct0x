@@ -117,7 +117,9 @@ func (s *Service) Experiences(ctx context.Context, scope domain.Scope, component
 }
 
 func (s *Service) Skills(ctx context.Context, scope domain.Scope, search string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
-	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.SkillSnapshot], error) { return r.Skills(scope, search, q) })
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.SkillSnapshot], error) {
+		return r.AvailableSkills(scope, search, q)
+	})
 }
 
 func (s *Service) Skill(ctx context.Context, scope domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {

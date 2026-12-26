@@ -97,6 +97,34 @@ export interface AgentProfile extends ProfileInput {
   archived_at?: Timestamp;
 }
 
+export interface BotAvatar {
+  shape: string;
+  tint: string;
+}
+
+export interface BotInput extends Omit<ProfileInput, "account_policy"> {
+  avatar: BotAvatar;
+}
+
+export interface Bot extends BotInput {
+  id: ID;
+  workspace_id: ID;
+  template_profile_id?: ID;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface BotOverrides {
+  role?: string;
+  model?: Pick<BotInput, "provider_id" | "model" | "thinking_level">;
+}
+
+export interface BotMemberInput {
+  bot_id: ID;
+  bot_overrides?: BotOverrides;
+  account_policy?: AccountPolicy;
+}
+
 export interface MemberInput {
   account_policy?: AccountPolicy;
   use_runner_model?: boolean;
@@ -115,6 +143,9 @@ export interface MemberInput {
 
 export interface Member extends MemberInput, Scope {
   id: ID;
+  bot_id?: ID;
+  bot_overrides?: BotOverrides;
+  avatar?: BotAvatar;
   channel_id: ID;
   status: "active" | "left";
   join_kind: "manual" | "preset" | "create";
@@ -1026,6 +1057,7 @@ export interface SkillSnapshot {
   description: string;
   source: "builtin" | "user" | "native" | "project_draft";
   source_uri: string;
+  commit?: string;
   content_sha256: string;
   compatibility?: string;
   tools?: string[];
@@ -1035,6 +1067,22 @@ export interface SkillSnapshot {
   source_missing?: boolean;
   created_at: Timestamp;
 }
+
+export type SkillLocation = { location: string; subdir?: string } & (
+  | { kind: "local" }
+  | { kind: "git"; ref?: string }
+);
+
+export type SkillPreviewInput = { project_id?: ID } & (SkillLocation | { snapshot_id: ID });
+type CurrentSkillVersion = { current_id: ID; current_commit?: string };
+export type SkillPreviewItem = { skill: SkillSnapshot } & Partial<CurrentSkillVersion>;
+export type SkillPreview = SkillLocation & { items: SkillPreviewItem[]; commit?: string };
+export type SkillImportSelection = Pick<SkillSnapshot, "name" | "content_sha256"> &
+  Partial<CurrentSkillVersion> & { snapshot_id: ID };
+export type SkillImportInput = SkillPreviewInput & { items: SkillImportSelection[]; commit?: string };
+export type SkillImportResult = { items: SkillSnapshot[] };
+export type SkillVersions = SkillLocation & Page<SkillSnapshot> & CurrentSkillVersion;
+export type SkillRollbackInput = { project_id?: ID } & CurrentSkillVersion;
 
 export interface HistoryRecord {
   next_offset?: number;
@@ -1091,7 +1139,7 @@ export interface ProjectExperience extends ExperienceInput {
 export type EventType =
   | "project" | "channel" | "message" | "delivery" | "member" | "policy"
   | "session" | "turn" | "task" | "decision" | "inbox"
-  | "skill" | "experience" | "agent_profile" | "provider" | "terminal" | "reset";
+  | "skill" | "experience" | "agent_profile" | "bot" | "provider" | "terminal" | "reset";
 
 export interface WorkspaceEvent extends Partial<Scope> {
   id: string;
@@ -1141,10 +1189,18 @@ export type REST = {
   "GET /api/v1/skills": Query<PageQuery & Partial<Scope> & { q?: string }, Page<SkillSnapshot>>;
   "GET /api/v1/skills/{skill}": Query<Partial<Scope>, SkillSnapshot>;
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
+  "POST /api/v1/skill-imports/preview": Command<SkillPreviewInput, SkillPreview>;
+  "POST /api/v1/skill-imports": Command<SkillImportInput, SkillImportResult>;
+  "GET /api/v1/skills/{skill}/versions": Query<PageQuery & { project_id?: ID }, SkillVersions>;
+  "POST /api/v1/skills/{skill}/rollback": Command<SkillRollbackInput, SkillSnapshot>;
   "GET /api/v1/agent-profiles": Paged<AgentProfile>;
   "POST /api/v1/agent-profiles": Command<ProfileInput, AgentProfile>;
   "PUT /api/v1/agent-profiles/{profile}": Command<ProfileInput, AgentProfile>;
   "DELETE /api/v1/agent-profiles/{profile}": Command<null, AgentProfile>;
+  "GET /api/v1/bots": Paged<Bot>;
+  "GET /api/v1/bots/{bot}": Response<Bot>;
+  "POST /api/v1/bots": Command<BotInput | (Partial<BotInput> & { template_profile_id: ID }), Bot>;
+  "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/projects": Paged<Project>;
   "POST /api/v1/projects": Command<ProjectInput, Project>;
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
@@ -1165,7 +1221,7 @@ export type REST = {
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>
   & Record<`GET ${ChannelPath}/members`, Paged<Member>>
-  & Record<`POST ${ChannelPath}/members` | `PATCH ${ChannelPath}/members/{member}`, Command<MemberInput, Member>>
+  & Record<`POST ${ChannelPath}/members` | `PATCH ${ChannelPath}/members/{member}`, Command<MemberInput | BotMemberInput, Member>>
   & Record<`DELETE ${ChannelPath}/members/{member}`, Command<null, Member>>
   & Record<`GET ${ChannelPath}/messages` | `GET ${ChannelPath}/history`, Query<HistoryQuery, Page<Message>>>
   & Record<`GET ${ChannelPath}/references`, Query<{ task_id?: ID; q?: string }, { items: MessageReference[]; partial?: boolean }>>

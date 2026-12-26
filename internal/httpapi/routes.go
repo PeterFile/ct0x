@@ -10,6 +10,7 @@ import (
 )
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
@@ -95,9 +96,27 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/skills", pageFields+" "+scopeFields+" "+"q", func(q request) (domain.Page[domain.SkillSnapshot], error) {
 			return s.Skills(q.ctx, q.scope, q.query.Get("q"), q.page)
 		}),
+		localAccountRoute(read("/api/v1/skills/{skill}/versions", pageFields+" project_id", func(q request) (domain.SkillVersions, error) {
+			return s.SkillVersions(q.ctx, q.scope.ProjectID, q.id("skill"), q.page)
+		})),
 		read("/api/v1/skills/{skill}", scopeFields, func(q request) (domain.SkillSnapshot, error) {
 			return s.Skill(q.ctx, q.scope, q.id("skill"))
 		}),
+		localAccountRoute(read("/api/v1/bots", pageFields, func(q request) (domain.Page[domain.Bot], error) {
+			return s.Bots(q.ctx, q.page)
+		})),
+		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
+			return s.Bot(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {
+			return s.BotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")))
+		})),
+		localAccountRoute(read(botDocumentPath+"/versions", pageFields, func(q request) (domain.Page[domain.BotDocument], error) {
+			return s.BotDocumentVersions(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), q.page)
+		})),
+		localAccountRoute(change(http.MethodPut, botDocumentPath, "", http.StatusOK, func(q request, body domain.BotDocumentInput, m domain.Mutation) (domain.BotDocument, error) {
+			return s.SaveBotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), body, m)
+		})),
 		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
 		})),
@@ -132,6 +151,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.SessionLogs(q.ctx, domain.SessionLogQuery{PageQuery: q.page, Scope: q.scope,
 				MemberID: domain.ID(q.query.Get("member_id")), SessionID: domain.ID(q.query.Get("session_id")),
 				AnchorRunID: domain.ID(q.query.Get("anchor_run_id"))})
+		}),
+		read("/api/v1/me/run-targets", scopeFields, func(q request) (domain.Page[domain.RunTarget], error) {
+			return s.RunTargets(q.ctx, q.scope)
 		}),
 		read("/api/v1/me/agent-runs", pageFields+" "+scopeFields+" "+"member_id", func(q request) (domain.Page[domain.AgentRun], error) {
 			return s.AgentRuns(q.ctx, q.scope, domain.ID(q.query.Get("member_id")), q.page)
@@ -310,9 +332,24 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/providers/{provider}/configuration", "", http.StatusOK, func(q request, body domain.ConnectionModel, mutation domain.Mutation) (domain.ConnectionModel, error) {
 			return s.ConfigureProviderConnection(q.ctx, string(q.id("provider")), body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports/preview", "", http.StatusOK, func(q request, body domain.SkillPreviewInput, _ domain.Mutation) (domain.SkillImportPreview, error) {
+			return s.PreviewSkills(q.ctx, body)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports", "", http.StatusCreated, func(q request, body domain.SkillImportInput, m domain.Mutation) (domain.Page[domain.SkillSnapshot], error) {
+			return s.ImportSkills(q.ctx, body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skills/{skill}/rollback", "", http.StatusOK, func(q request, body domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.RollbackSkill(q.ctx, q.id("skill"), body, m)
+		})),
 		change(http.MethodPost, "/api/v1/skills", "", http.StatusCreated, func(q request, body domain.SkillInput, mutation domain.Mutation) (domain.SkillSnapshot, error) {
 			return s.SaveSkill(q.ctx, body, mutation)
 		}),
+		localAccountRoute(change(http.MethodPost, "/api/v1/bots", "", http.StatusCreated, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
+			return s.SaveBot(q.ctx, "", body, mutation)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/bots/{bot}", "", http.StatusOK, func(q request, body domain.BotInput, mutation domain.Mutation) (domain.Bot, error) {
+			return s.SaveBot(q.ctx, q.id("bot"), body, mutation)
+		})),
 		localAccountRoute(change(http.MethodPost, "/api/v1/agent-profiles", "", http.StatusCreated, func(q request, body domain.ProfileInput, mutation domain.Mutation) (domain.AgentProfile, error) {
 			return s.SaveProfile(q.ctx, "", body, mutation)
 		})),

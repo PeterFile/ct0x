@@ -2,7 +2,11 @@ package domain
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -23,6 +27,32 @@ const (
 	RunFailedReconciled  RunState = "failed_reconciled"
 	RunAbortedAfterCrash RunState = "aborted_after_crash"
 )
+
+type RunInterruption string
+
+const (
+	RunIdleTimeout        RunInterruption = "idle_timeout"
+	RunRepeatedActivity   RunInterruption = "repeated_activity"
+	RunToolTimeout        RunInterruption = "tool_timeout"
+	RunReceiptTimeout     RunInterruption = "receipt_timeout"
+	RunDriverDisconnected RunInterruption = "driver_disconnected"
+)
+
+func (i RunInterruption) Message() string {
+	switch i {
+	case RunIdleTimeout:
+		return "执行长时间没有有效进展，已停止等待"
+	case RunRepeatedActivity:
+		return "执行重复相同活动且没有新进展，已停止等待"
+	case RunToolTimeout:
+		return "工具长时间没有新进展，已停止等待"
+	case RunReceiptTimeout:
+		return "长时间未收到外部执行回执，已停止等待"
+	case RunDriverDisconnected:
+		return "驱动连接已断开，执行结果未确认"
+	}
+	return ""
+}
 
 type CompactionState string
 
@@ -283,6 +313,7 @@ type Usage struct {
 }
 
 type ExecutionReceipt struct {
+	Interruption                RunInterruption              `json:"interruption,omitempty"`
 	UsageCalls                  []UsageCall                  `json:"usage_calls,omitempty"`
 	Tools                       []LiveToolActivity           `json:"tools,omitempty"`
 	ToolsCropped                bool                         `json:"tools_cropped,omitempty"`
@@ -303,6 +334,8 @@ type ExecutionReceipt struct {
 	NativeWorker                *NativeWorkerReceipt         `json:"native_worker,omitempty"`
 	WorktreeVolumeLease         *WorktreeVolumeLease         `json:"worktree_volume_lease,omitempty"`
 	WorktreeVolumeLaunchStopped *WorktreeVolumeLaunchStopped `json:"worktree_volume_launch_stopped,omitempty"`
+	BoundaryEnforcement         BoundaryEnforcement          `json:"boundary_enforcement,omitempty"`
+	BoundaryReason              string                       `json:"boundary_reason,omitempty"`
 }
 
 type Turn struct {
@@ -339,6 +372,45 @@ func (trust TrustLevel) Sandboxed() bool {
 	return trust == ProviderSandbox || trust == OSKernelSandbox
 }
 
+type BoundaryEnforcement string
+
+const (
+	BoundaryEnforced    BoundaryEnforcement = "os_sandbox"
+	BoundaryUnavailable BoundaryEnforcement = "unavailable"
+)
+
+type RunBoundary struct {
+	DataDir        string   `json:"data_dir,omitempty"`
+	HostRepoRoot   string   `json:"host_repo_root,omitempty"`
+	ProjectWorkDir string   `json:"project_work_dir,omitempty"`
+	ReadOnlyRoots  []string `json:"read_only_roots,omitempty"`
+	WritableRoots  []string `json:"writable_roots,omitempty"`
+	ProtectedHomes []string `json:"protected_homes,omitempty"`
+}
+
+func (b *RunBoundary) Fingerprint() string {
+	if b == nil {
+		return ""
+	}
+	normalized := RunBoundary{
+		DataDir:        b.DataDir,
+		HostRepoRoot:   b.HostRepoRoot,
+		ProjectWorkDir: b.ProjectWorkDir,
+		ReadOnlyRoots:  slices.Clone(b.ReadOnlyRoots),
+		WritableRoots:  slices.Clone(b.WritableRoots),
+		ProtectedHomes: slices.Clone(b.ProtectedHomes),
+	}
+	slices.Sort(normalized.ReadOnlyRoots)
+	normalized.ReadOnlyRoots = slices.Compact(normalized.ReadOnlyRoots)
+	slices.Sort(normalized.WritableRoots)
+	normalized.WritableRoots = slices.Compact(normalized.WritableRoots)
+	slices.Sort(normalized.ProtectedHomes)
+	normalized.ProtectedHomes = slices.Compact(normalized.ProtectedHomes)
+	encoded, _ := json.Marshal(normalized)
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
+}
+
 type RunRequest struct {
 	AccountHome       string `json:"-"`
 	AccountID         ID
@@ -363,6 +435,8 @@ type RunRequest struct {
 	OrdinaryKernel    bool
 	NativeScope       *NativeExecutionScope
 	WorktreeVolume    *WorktreeVolumeExecution
+	TaskArtifacts     *TaskArtifactSpace
+	Boundary          *RunBoundary
 	BindCompaction    func(ProviderEvent) error
 }
 
@@ -518,6 +592,8 @@ type ProviderStatus struct {
 	Evidence             string                        `json:"evidence,omitempty"`
 	CheckedAt            time.Time                     `json:"checked_at"`
 	Trust                TrustLevel                    `json:"trust"`
+	BoundaryEnforcement  BoundaryEnforcement           `json:"boundary_enforcement,omitempty"`
+	BoundaryReason       string                        `json:"boundary_reason,omitempty"`
 	ConnectivityEvidence *ProviderConnectivityEvidence `json:"connectivity_evidence,omitempty"`
 	CapabilityObservedAt *time.Time                    `json:"capability_observed_at,omitempty"`
 	TrustObservedAt      *time.Time                    `json:"trust_observed_at,omitempty"`

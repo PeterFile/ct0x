@@ -42,7 +42,8 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     setReceipt("");
     const saved = readJournal()?.find(item => item.key === write.key);
     if (detail.blocked || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
-        saved.experienceChannel !== write.experienceChannel || JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
+        saved.skillCommit !== write.skillCommit || saved.experienceChannel !== write.experienceChannel ||
+        JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || "原请求已变化，请重新核对本浏览器的暂存记录。");
       refresh();
       return;

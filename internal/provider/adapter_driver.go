@@ -100,6 +100,13 @@ func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error
 	s := domain.ProviderStatus{DriverSpec: d.Spec(), Path: d.Path,
 		Install: d.install(), Account: domain.AccountUnknown, Connectivity: domain.ConnectivityUnchecked,
 		Trust: domain.TrustedLocal, CheckedAt: time.Now().UTC()}
+	if d.direct() {
+		s.BoundaryEnforcement, s.BoundaryReason = boundaryCapability()
+	} else if d.production != nil && d.production.available() {
+		s.BoundaryEnforcement = domain.BoundaryEnforced
+	} else {
+		s.BoundaryEnforcement, s.BoundaryReason = domain.BoundaryUnavailable, "适配器的执行边界不可用"
+	}
 	if s.Install != domain.InstallPresent {
 		return s, ctx.Err()
 	}
@@ -112,7 +119,7 @@ func (d *adapterDriver) Probe(ctx context.Context) (domain.ProviderStatus, error
 		s.Models = modelChoices([]domain.ProviderModel{{ID: openCodeModelPrefix + d.production.openCode.id, IsDefault: true}})
 		s.Evidence = "启动时登记的本地模型 OpenCode ACP，已核验程序摘要"
 	case d.direct():
-		s.Evidence = "已登记为本机直接运行，未启用工作台沙箱"
+		s.Evidence = "已登记为本机直接运行，执行边界以本次运行回执为准"
 	case d.production != nil && !d.production.pinnedHash:
 		s.Evidence = "启动时登记并完成运行时实证绑定的适配器"
 	case d.production != nil && d.production.mode == adapterScoped:
@@ -306,12 +313,18 @@ type compactAdapterDriver struct {
 }
 
 func (d *compactAdapterDriver) Compact(ctx context.Context, req domain.RunRequest) (domain.CompactionReceipt, error) {
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
+	defer cancel()
 	req.Prompt, req.SystemPrompt = "", ""
 	receipt, err := d.execute(ctx, req, req.BindCompaction, true)
 	return compactionReceipt(req.NativeSessionID, receipt), err
 }
 
 func (d *adapterDriver) Run(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+	return runWithActivity(ctx, req, event, d.Timeout, d.runAdapter)
+}
+
+func (d *adapterDriver) runAdapter(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 	return d.execute(ctx, req, event, false)
 }
 
@@ -359,8 +372,6 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 			return receipt, domain.Problem{Code: domain.Unavailable, Message: "本地 OpenCode 需要 Linux amd64、bubblewrap 与 Landlock"}
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
-	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return receipt, err
 	}
@@ -387,6 +398,9 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		}
 		defer launch.close()
 		cmd, req.CWD = launch.command, launch.work
+		if req.Boundary != nil {
+			receipt.BoundaryEnforcement = domain.BoundaryEnforced
+		}
 		cleanup = func() { launch.remove() }
 	} else {
 		plan, err := d.command(ctx, req, nil)
@@ -395,6 +409,7 @@ func (d *adapterDriver) execute(ctx context.Context, req domain.RunRequest, even
 		}
 		defer plan.revoke()
 		cmd, req, cleanup = plan.cmd, plan.request, plan.cleanup
+		receipt.BoundaryEnforcement, receipt.BoundaryReason = plan.boundary.Enforcement, plan.boundary.Reason
 		if !d.direct() {
 			fence, err = attachPolicySandboxFence(cmd)
 			if err != nil {

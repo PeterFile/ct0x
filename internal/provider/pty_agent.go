@@ -82,8 +82,6 @@ func (s *ptyAgentStream) complete() bool {
 }
 
 func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-	ctx, stop := context.WithTimeout(ctx, d.Timeout)
-	defer stop()
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	if d.install() != domain.InstallPresent {
 		return receipt, domain.Unavailable
@@ -172,6 +170,9 @@ func (d *adapterDriver) runPTYAgent(ctx context.Context, req domain.RunRequest, 
 		return receipt, err
 	}
 	caps := d.Spec().Capabilities
+	if req.Boundary != nil {
+		receipt.BoundaryEnforcement = domain.BoundaryEnforced
+	}
 	receipt, promptCacheKeyApplied, drained, err := runPTYProtocol(ctx, process, &stream, run.cancel, data, requestID, req, caps.Resume || caps.Compact, receipt, event)
 	if drained {
 		forget()
@@ -352,6 +353,9 @@ func runPTYProtocol(ctx context.Context, process domain.TerminalProcess, stream 
 			}
 			if failure != nil {
 				return unknownPTYReceipt(receipt), nil, true, failure
+			}
+			if result == "" {
+				return unknownPTYReceipt(receipt), nil, true, protocolEOF{}
 			}
 			if !exit.OutputComplete || !stream.complete() || exit.Code == nil ||
 				(result != domain.RunSucceeded || *exit.Code != 0) && (result != domain.RunFailed || *exit.Code != 1) {

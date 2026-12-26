@@ -3,8 +3,10 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/coordination/routeproposal"
 	"agentworkspace/internal/domain"
@@ -66,6 +68,14 @@ func (s *Service) SyncMessage(ctx context.Context, scope domain.Scope, id domain
 	})
 }
 
+func validateTaskInputSize(content string) error {
+	const maxBytes = 8192
+	if len(content) > maxBytes {
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 content 有 %d 个 UTF-8 字节，负责人追加输入最多允许 %d 字节，请拆分后发送", len(content), maxBytes)}
+	}
+	return nil
+}
+
 func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domain.Message, target domain.ID, action string, nextOwner domain.ID) (domain.TaskWorkInput, error) {
 	var out domain.TaskWorkInput
 	record := domain.IdempotencyRecord{Operation: "forward_task_input", ActorID: domain.LocalUser, ScopeID: target, Key: string(source.ID), PayloadSHA256: hash(source.Content), CreatedAt: now()}
@@ -81,8 +91,8 @@ func appendChatInput(tx domain.Transaction, events *[]domain.Event, source domai
 		err = json.Unmarshal(prior.Result, &out)
 		return out, err
 	}
-	if len(source.Content) > 8192 {
-		return out, domain.Problem{Code: domain.Invalid, Message: "追加内容超过 8192 字节，请拆分后发送"}
+	if err := validateTaskInputSize(source.Content); err != nil {
+		return out, err
 	}
 	if task.Status == domain.TaskCompleted && (action == "continue" || action == "append") {
 		if err := reopenTask(tx, source.Scope, task, nextOwner); err != nil {
@@ -165,7 +175,7 @@ func setTaskPause(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		return task.Task, domain.Problem{Code: domain.PreconditionFailed, Message: "已请求暂停，请等到子区已暂停后再继续工作"}
 	}
 	if len(correction) > 8192 {
-		return task.Task, domain.Invalid
+		return task.Task, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 correction 超过 8192 UTF-8 字节上限（当前 %d 字节，%d 字符），请精简纠偏说明", len(correction), utf8.RuneCountInString(correction))}
 	}
 	if correction != "" {
 		note, err := recordTaskMessage(tx, events, scope, task.ID, actor, domain.SourceMember, correction)
@@ -233,8 +243,14 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 	if a.wakeup.TaskID != "" || a.turn.AcceptedAt == nil {
 		return domain.Task{}, domain.Forbidden
 	}
-	if in.TaskID == "" || in.Correction != "" && in.Action != "pause" {
-		return domain.Task{}, domain.Invalid
+	if in.Action == "cancel" {
+		return domain.Task{}, domain.Problem{Code: domain.Forbidden, Message: "成员无权使用 action=cancel 取消任务。仅可使用 append、pause 或 resume 协调任务。"}
+	}
+	if in.TaskID == "" {
+		return domain.Task{}, domain.Problem{Code: domain.Invalid, Message: "参数 task_id 不能为空，请指定要协调的任务 ID"}
+	}
+	if in.Correction != "" && in.Action != "pause" {
+		return domain.Task{}, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 correction 仅允许在 action=pause 时传入，当前 action=%q，请移除 correction", in.Action)}
 	}
 	messages, err := runBatchMessages(tx, a.turn)
 	if err != nil {
@@ -276,8 +292,6 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 		return task.Task, domain.Forbidden
 	}
 	switch in.Action {
-	case "cancel":
-		return task.Task, domain.Forbidden
 	case "resume":
 		return setTaskPause(tx, events, scope, task, a.member.ID, false, "", signals)
 	case "append":
@@ -306,6 +320,6 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 		record.Result = auditPayload(chatAdmission{Route: routeproposal.Proposal{Intent: routeproposal.ContinueTask, TaskID: task.ID}, Task: &updated.Task})
 		return updated.Task, tx.CompleteIdempotency(record)
 	default:
-		return task.Task, domain.Invalid
+		return task.Task, domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 action=%q 无效，允许值为：append、pause、resume", in.Action)}
 	}
 }

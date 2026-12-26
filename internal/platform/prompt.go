@@ -4,10 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"agentworkspace/internal/contextpack"
 	"agentworkspace/internal/domain"
@@ -63,6 +64,7 @@ type preparedRun struct {
 	session          domain.Session
 	delivered        deliveredContext
 	reportDeliveries []domain.ID
+	referenceRoots   []string
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
@@ -74,11 +76,18 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 	}
 	const guidePrompt = ` If you need a member tool, choose from the current available_tools and read its guide and schema via read_tool_guide with {"name":"<bare tool name>"}.`
 	if usesTaskLocalContext(job.wakeup.Reason) {
-		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. Your directory is isolated. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		req.SystemPrompt = "In the background, answer only the delegated question or complete the specific assigned contribution. Return transferable results, including the implementation or patch when requested. The task owner remains responsible for the work. Use the language of the question unless asked otherwise."
+		if queuedDelegateTurn(job.wakeup.Reason) != "" {
+			req.SystemPrompt = "Reply only to the queued follow-up to your delegated work. Do not rerun the task, submit another report or change files. Keep private task context and reports private. Use the language of the new message."
+		} else if job.project.RootPath == "" {
+			req.SystemPrompt += " Work in the shared managed workspace. Preserve files created by other members."
+		} else {
+			req.SystemPrompt += " Your directory is separate from the owner's project. Put files for the owner in task_artifacts.write_dir."
+		}
 		if s.supportsMCPTools(s.nodeProviderStatus(job.node, job.member.ProviderID)) {
 			req.SystemPrompt += guidePrompt
 		}
-		req.SessionID = job.turn.ID
+		req.SessionID = driverSessionID(job.turn, job.wakeup)
 		req.SingleUse = true
 		req.PromptCacheKey = string(job.wakeup.ID)
 		err = s.prepareCollaborationRun(ctx, job.wakeup, &plan)
@@ -89,10 +98,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err := runtimeMemberCurrent(tx, job); err != nil {
 			return err
 		}
-		input := contextpack.Input{Scope: scope, Responsibility: job.member.Role, MaxBytes: maxPromptBytes}
-		if strings.TrimSpace(input.Responsibility) == "" {
-			input.Responsibility = "Channel teammate"
-		}
+		input := contextpack.Input{Scope: scope, MaxBytes: maxPromptBytes}
 		p, err := policy(tx, scope)
 		if err != nil {
 			return err
@@ -175,6 +181,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 					turnInstructions += " Review only the working copy in review_copy, without editing it. Compare changes against base_commit. Work in progress may change. Explain any missing or unreadable path. The original directory cannot stand in for unmerged changes."
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
+				if area.OwnerID == job.member.ID || coordinator {
+					artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, input.SubareaID, "")
+					if err != nil {
+						return err
+					}
+					req.TaskArtifacts = artifacts
+					input.TaskArtifacts = artifacts
+				}
 				if job.wakeup.Reason == "work_handback" {
 					turnInstructions += " The owner returned a work report. Check the whole request, distinguish partial progress from delivery, and surface blockers. The owner resumes incomplete work within budget. Avoid duplicate assignments."
 					if canUse(domain.ToolReadTaskProgress) {
@@ -274,6 +288,12 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
+			artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, task.ID, taskArtifactSlot(assignment, ""))
+			if err != nil {
+				return err
+			}
+			req.TaskArtifacts = artifacts
+			input.TaskArtifacts = artifacts
 			facts, err := taskPromptFacts(tx, scope, task)
 			if err != nil {
 				return err
@@ -283,12 +303,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			if job.project.RootPath != "" {
 				req.SystemPrompt += " For main-channel handoffs, check the referenced files in the original project directory. Carry over only changes you can attribute to this task. Preserve the user's drafts."
 			}
-			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it."
+			ownerToolPrompt = " Use the confirmation tool for each item in work_inputs only after completing it. Write supporting files in task_artifacts.write_dir. Cite paths relative to task_artifacts.read_dir, where you can also read peer files. Keep requested project deliverables in the project."
 			if memberAllowsTool(job.member, domain.ToolHandbackWork) {
 				ownerToolPrompt += " Report the outcome for the entire user request with the handback tool. Use partial for remaining work, blocked for impediments, and completed after verifying all requirements together. Do not request acceptance. Ask a question only when a user decision is needed. State gaps first. A mock or a single part is insufficient."
 			}
 			if preparationAllowed(delegationPolicy(p, task)) && memberAllowsTool(job.member, domain.ToolDelegateWork) {
-				ownerToolPrompt += " Integrate transferable results from isolated teammates into your own workspace. If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
+				if job.project.RootPath == "" {
+					ownerToolPrompt += " Teammates share the managed project workspace. Review their changes before integrating."
+				} else {
+					ownerToolPrompt += " Teammates use separate working directories. Integrate their contributions into your own workspace."
+				}
+				ownerToolPrompt += " If a contribution failed or is missing, reassign it within budget or implement it yourself. Delegate if useful and within budget. You may end your turn after delegating. The platform will notify you to summarize when all reports arrive or any delegation fails."
 				if p.CoordinatorMemberID != "" && p.CoordinatorMemberID != job.member.ID && teamCoordinator(p, p.CoordinatorMemberID) && memberAllowsTool(job.member, domain.ToolSendMessage) {
 					ownerToolPrompt += " To request another teammate, give channel administrator " + string(p.CoordinatorMemberID) + " the task ID and the role you need."
 				}
@@ -333,7 +358,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			req.CWD = root.LocalPath
+		} else {
+			workDir, err := s.ensureProjectWorkDir(job.project)
+			if err != nil {
+				return err
+			}
+			req.CWD = workDir
 		}
+		input.WorkspaceDir = req.CWD
 		reader := access{turn: job.turn, member: job.member, task: task, wakeup: job.wakeup,
 			trigger: input.Pending[0], discussion: plan.discussion, policy: p}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
@@ -345,42 +377,17 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 		if err != nil {
 			return err
 		}
-		if len(job.member.Skills) != 0 {
-			type skillSourceKey struct {
-				source domain.SkillSource
-				uri    string
-			}
-			selected := make(map[skillSourceKey]domain.SkillSnapshot)
-			for q := (domain.PageQuery{Limit: 100}); ; {
-				page, err := tx.Skills(scope, "", q)
-				if err != nil {
-					return err
-				}
-				for _, skill := range page.Items {
-					explicit := slices.Contains(job.member.Skills, string(skill.ID))
-					if !explicit && (skill.SourceMissing || skill.Conflict || !slices.Contains(job.member.Skills, skill.Name)) {
-						continue
-					}
-					key := skillSourceKey{source: skill.Source, uri: skill.SourceURI}
-					prev := selected[key]
-					prevExplicit := prev.ID != "" && slices.Contains(job.member.Skills, string(prev.ID))
-					if prev.ID == "" || (explicit && !prevExplicit) || (explicit == prevExplicit && skillObservedAt(prev).Before(skillObservedAt(skill))) {
-						selected[key] = skill
-					}
-				}
-				if page.NextCursor == "" {
-					break
-				}
-				q.Before = page.NextCursor
-			}
-			for _, skill := range selected {
-				input.SkillIDs = append(input.SkillIDs, skill.ID)
-			}
-			slices.Sort(input.SkillIDs)
-			for _, id := range input.SkillIDs {
-				if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
-					return err
-				}
+		expected := channelSessionRef(job.project, job.member.BotID, job.session, job.subareaID)
+		prepared, err := prepareBotSession(expected, func() (botSessionData, error) {
+			return s.readChannelSession(tx, job, input.SubareaID, status, req.SingleUse)
+		})
+		if err != nil {
+			return err
+		}
+		input.Responsibility, input.SkillIDs = prepared.role, prepared.skillIDs
+		for _, id := range input.SkillIDs {
+			if err := tx.BindSkill(job.turn.ID, id, now()); err != nil {
+				return err
 			}
 		}
 		if err := loadSessionSummary(tx, job.session, assignment, &input); err != nil {
@@ -402,53 +409,49 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			}
 			req.SystemPrompt += " Explain each option's impact. Ask once and wait for the answer before proceeding."
 		}
+		var artifactReadDir, artifactWriteDir string
+		if input.TaskArtifacts != nil {
+			artifactReadDir, artifactWriteDir = input.TaskArtifacts.ReadDir, input.TaskArtifacts.WriteDir
+		}
 		serialized, err := json.Marshal(struct {
-			Policy        domain.ID
-			Coordinator   domain.ID               `json:"coordinator,omitempty"`
-			Subarea       domain.ID               `json:"subarea,omitempty"`
-			Guest         bool                    `json:"guest,omitempty"`
-			ReviewCopy    *contextpack.ReviewCopy `json:"review_copy,omitempty"`
-			Task          domain.ID
-			Assignment    domain.ID
-			TaskRevision  int64
-			Role          string
-			Tools         []domain.ToolName
-			Facts         []domain.ContextFact
-			Experience    []domain.ProjectExperience
-			Skills        []domain.ID
-			Node          domain.ExecutionNodeID
-			Provider      domain.ProviderSelection
-			Account       string
-			Model         string
-			ThinkingLevel string
-			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
-			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+			Policy           domain.ID
+			Coordinator      domain.ID               `json:"coordinator,omitempty"`
+			Subarea          domain.ID               `json:"subarea,omitempty"`
+			Guest            bool                    `json:"guest,omitempty"`
+			ReviewCopy       *contextpack.ReviewCopy `json:"review_copy,omitempty"`
+			Task             domain.ID
+			Assignment       domain.ID
+			TaskRevision     int64
+			Role             string
+			Tools            []domain.ToolName
+			Facts            []domain.ContextFact
+			Experience       []domain.ProjectExperience
+			Skills           []domain.ID
+			Node             domain.ExecutionNodeID
+			Provider         domain.ProviderSelection
+			Account          string
+			Model            string
+			ThinkingLevel    string
+			WorkspaceDir     string                      `json:"workspace_dir,omitempty"`
+			Summary          *contextpack.Summary        `json:"Summary,omitempty"`
+			Worktree         *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
+			ArtifactReadDir  string                      `json:"artifact_read_dir,omitempty"`
+			ArtifactWriteDir string                      `json:"artifact_write_dir,omitempty"`
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree, artifactReadDir, artifactWriteDir})
 		if err != nil {
 			return err
 		}
 		if hasMCP {
-			input.AvailableTools = reader.availableTools(guest)
+			input.AvailableTools = reader.availableTools(guest, len(input.SkillIDs) != 0)
 			req.SystemPrompt += ownerToolPrompt
 		} else if input.TaskID != "" {
 			req.SystemPrompt += " Report any work_inputs still awaiting confirmation."
 		}
-		resume := !req.SingleUse && job.session.NativeSessionID != "" && status.Capabilities.Resume
-		build := func(revision string) ([]byte, error) {
-			if req.SingleUse {
-				revision = toolRevisionPrefix(job.member) + hash(string(job.turn.ID))
-			}
-			plan.revision = revision
-			req.NativeSessionID, input.AfterSequence = "", 0
-			if resume {
-				switch job.session.ContextRevision {
-				case revision:
-					req.NativeSessionID = job.session.NativeSessionID
-					input.AfterSequence = job.session.DeliveredThroughSequence
-				case "compacted:" + revision:
-					req.NativeSessionID = job.session.NativeSessionID
-				}
-			}
+		var next sessionContinuation
+		build := func(channelContext string) ([]byte, error) {
+			next = prepared.continuation(channelContext)
+			plan.revision = next.revision
+			req.NativeSessionID, input.AfterSequence = next.nativeID, next.afterSequence
 			deliveredThrough, err := loadRunHistory(tx, job, assignment, &input)
 			if err != nil {
 				return nil, err
@@ -458,6 +461,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				referenceRoot = job.project.RootPath
 			}
 			input.ReferenceRoots = referenceRoots(tx, scope, referenceRoot, input.Pending, input.History)
+			plan.referenceRoots = nil
+			for _, root := range input.ReferenceRoots {
+				if root != "" {
+					plan.referenceRoots = append(plan.referenceRoots, root)
+				}
+			}
+			slices.Sort(plan.referenceRoots)
+			plan.referenceRoots = slices.Compact(plan.referenceRoots)
 			instructions := turnInstructions
 			if len(input.ReferenceRoots) > 0 {
 				instructions += " Look up other copies by copy_id in reference_roots. An empty root means the source is unavailable. Do not substitute a file with the same name from the current directory."
@@ -470,17 +481,16 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			plan.sequence, err = confirmedContextThrough(packed, input.AfterSequence, deliveredThrough)
 			return packed, err
 		}
-		packed, err := build(toolRevisionPrefix(job.member) + hash(string(serialized)))
+		packed, err := build(string(serialized))
 		var budget *contextpack.BudgetError
 		if input.Summary != nil && input.AfterSequence == 0 && errors.As(err, &budget) {
 			input.Summary, input.SummaryEvidence, input.SummarySnapshot, input.SummaryManifest = nil, nil, nil, nil
-			packed, err = build(toolRevisionPrefix(job.member) + hash("without compaction summary\n"+string(serialized)))
+			packed, err = build("without compaction summary\n" + string(serialized))
 		}
 		if err != nil {
 			return err
 		}
-		if req.NativeSessionID == "" && (job.session.NativeSessionID != "" ||
-			job.session.ContextRevision != "" && job.session.ContextRevision != plan.revision) {
+		if next.rotate {
 			session, err := rotateRunSession(tx, events, job, input.Summary)
 			if err != nil {
 				return err
@@ -520,6 +530,7 @@ func runtimeMemberCurrent(r domain.Reader, job run) error {
 	}
 	configured := job.configuredMember()
 	if member.Status != domain.MemberActive || member.ProviderID != configured.ProviderID ||
+		member.BotID != configured.BotID || member.BotID != "" && member.Role != configured.Role ||
 		member.Model != configured.Model || member.ThinkingLevel != configured.ThinkingLevel ||
 		member.TaskID != "" && member.TaskID != job.turn.TaskID || member.ToolRevision != job.member.ToolRevision ||
 		!slices.Equal(member.Tools, job.member.Tools) ||
@@ -597,13 +608,55 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
-		if task.Status != domain.TaskOpen || d.Status == "reported" {
+		followup := queuedDelegateTurn(w.Reason) != ""
+		if task.Status != domain.TaskOpen || d.Status == "reported" && !followup {
 			return domain.PreconditionFailed
+		}
+		project, err := r.Project(w.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.RootPath == "" {
+			workDir, err := s.ensureProjectWorkDir(project)
+			if err != nil {
+				return err
+			}
+			req.CWD = workDir
+		} else {
+			req.CWD = filepath.Join(s.cfg.DataDir, "execution", string(req.SessionID))
+			if err := os.MkdirAll(req.CWD, 0700); err != nil {
+				return err
+			}
+		}
+		workspaceDir := req.CWD
+		if followup {
+			if project.RootPath == "" {
+				req.CWD = filepath.Join(s.cfg.DataDir, "execution", string(req.SessionID))
+				if err := os.MkdirAll(req.CWD, 0700); err != nil {
+					return err
+				}
+			} else {
+				workspaceDir = filepath.Join(s.cfg.DataDir, "execution", string(queuedDelegateTurn(w.Reason)))
+				info, err := os.Lstat(workspaceDir)
+				if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+					return domain.Problem{Code: domain.PreconditionFailed, Message: "原委派目录不可用，已停止续答"}
+				}
+			}
+			plan.referenceRoots = append(plan.referenceRoots, workspaceDir)
 		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
 		if err != nil {
 			return err
 		}
+		writeSlot := taskArtifactSlot(d.AssignmentID, d.ID)
+		if followup {
+			writeSlot = ""
+		}
+		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, writeSlot)
+		if err != nil {
+			return err
+		}
+		req.TaskArtifacts = artifacts
 		type childReportContext struct {
 			DelegationID domain.ID `json:"delegation_id"`
 			MemberID     domain.ID `json:"member_id"`
@@ -611,19 +664,35 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			ReportID     domain.ID `json:"report_id"`
 		}
 		snapshot := struct {
-			TaskID              domain.ID            `json:"task_id"`
-			TaskRevision        int64                `json:"task_revision"`
-			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
-			Question            string               `json:"question,omitempty"`
-			ChildReports        []childReportContext `json:"child_reports,omitempty"`
-			Title               string               `json:"title,omitempty"`
-			Requirement         string               `json:"requirement,omitempty"`
-			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
-			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
-			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
+			TaskID              domain.ID                 `json:"task_id"`
+			TaskRevision        int64                     `json:"task_revision"`
+			DelegationID        domain.ID                 `json:"delegation_id,omitempty"`
+			WorkspaceDir        string                    `json:"workspace_dir,omitempty"`
+			Question            string                    `json:"question,omitempty"`
+			Followup            *domain.Message           `json:"followup,omitempty"`
+			PreviousReport      string                    `json:"previous_report,omitempty"`
+			ChildReports        []childReportContext      `json:"child_reports,omitempty"`
+			Title               string                    `json:"title,omitempty"`
+			Requirement         string                    `json:"requirement,omitempty"`
+			RequirementSourceID domain.ID                 `json:"requirement_source_id,omitempty"`
+			Constraints         []domain.ContextFact      `json:"constraints,omitempty"`
+			TaskArtifacts       *domain.TaskArtifactSpace `json:"task_artifacts,omitempty"`
+			AvailableTools      []domain.ToolName         `json:"available_tools,omitempty"`
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: workspaceDir, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID, TaskArtifacts: artifacts}
 		delegate := access{member: member, task: task, wakeup: w}
-		snapshot.AvailableTools = delegate.availableTools(false)
+		if followup {
+			delivery, err := r.Delivery(w.Scope, w.DeliveryID)
+			if err != nil {
+				return err
+			}
+			source, err := r.Message(w.Scope, delivery.MessageID)
+			if err != nil {
+				return err
+			}
+			snapshot.Followup = &source
+			delegate.trigger = source
+		}
+		snapshot.AvailableTools = delegate.availableTools(false, false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
 			return err
@@ -633,7 +702,20 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				snapshot.Constraints = append(snapshot.Constraints, fact)
 			}
 		}
-		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator."
+		instruction := "Use the handback tool to report your conclusion and supporting evidence to the delegator. Write supporting files in task_artifacts.write_dir. Cite paths relative to task_artifacts.read_dir, where you can also read peer files."
+		if followup {
+			reports, err := r.WorkReports(w.Scope, w.TaskID, domain.PageQuery{Limit: 100})
+			if err != nil {
+				return err
+			}
+			for _, rep := range reports.Items {
+				if rep.DelegationID == d.ID && rep.MemberID == w.MemberID && rep.AssignmentID == w.AssignmentID && rep.Kind == "delivered" {
+					snapshot.PreviousReport = rep.Report
+					break
+				}
+			}
+			instruction = "Answer followup using the original question and any previous_report. Read workspace_dir and task_artifacts.read_dir only as needed. Do not repeat work."
+		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)
 			if err != nil {
@@ -655,6 +737,11 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			}
 		}
 		req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
+		var budget *contextpack.BudgetError
+		if errors.As(err, &budget) && len(artifacts.Files) > 0 {
+			artifacts.Files = nil
+			req.Prompt, err = renderTaskLocalPrompt(instruction, snapshot)
+		}
 		return err
 	})
 }
@@ -682,11 +769,4 @@ func messageOrder(a, b domain.Message) int {
 
 func toolRevisionPrefix(member domain.Member) string {
 	return "tools:" + strconv.FormatInt(member.ToolRevision, 10) + ":"
-}
-
-func skillObservedAt(s domain.SkillSnapshot) time.Time {
-	if !s.ObservedAt.IsZero() {
-		return s.ObservedAt
-	}
-	return s.CreatedAt
 }

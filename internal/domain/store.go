@@ -128,6 +128,13 @@ type DiscussionBranch struct {
 	PolicyRevision int64
 }
 
+type PrivateDiscussionBarrier struct {
+	WaitingInvitees  int
+	ReplyScheduled   bool
+	RepliesCount     int
+	ExplicitlyClosed bool
+}
+
 type ResourceClaim struct {
 	Key    string
 	NodeID ExecutionNodeID
@@ -166,6 +173,7 @@ type Store interface {
 }
 
 type Reader interface {
+	DocumentReader
 	RoutingReader
 	SteerReader
 	RootBudgetReader
@@ -186,6 +194,9 @@ type Reader interface {
 	Channels(ID, PageQuery) (Page[Channel], error)
 	Channel(Scope) (Channel, error)
 	ChannelByName(ID, string) (Channel, error)
+	Bots(PageQuery) (Page[Bot], error)
+	Bot(ID) (Bot, error)
+	ActiveBotMembers(Scope, ID) ([]Member, error)
 	Profiles(PageQuery) (Page[AgentProfile], error)
 	Profile(ID) (AgentProfile, error)
 	Members(Scope, PageQuery) (Page[Member], error)
@@ -292,7 +303,12 @@ type Reader interface {
 	DecisionReceipts(Scope, PageQuery) (Page[Decision], error)
 	Decision(ID) (Decision, error)
 	Skills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
+	AvailableSkills(Scope, string, PageQuery) (Page[SkillSnapshot], error)
 	Skill(Scope, ID) (SkillSnapshot, error)
+	SkillSourceLatest(Scope, SkillSource, string) (SkillSourceHead, error)
+	ImportedSkill(ID, ID) (SkillSnapshot, SkillImportSource, error)
+	SkillImportConflict(ID, string, string) (bool, error)
+	SkillVersions(ID, string, PageQuery) (Page[SkillSnapshot], error)
 	TurnSkills(ID) ([]SkillSnapshot, error)
 	Experiences(Scope, string, PageQuery) (Page[ProjectExperience], error)
 	PromptExperiences(Scope, ID) ([]ProjectExperience, error)
@@ -309,9 +325,11 @@ type Reader interface {
 	DiscussionHasFollowup(Scope, ID) (bool, error)
 	DiscussionFingerprintSeen(Scope, ID, string) (bool, error)
 	DiscussionParticipants(Scope, ID) ([]ID, error)
+	PrivateDiscussionBarrier(Scope, ID, ID) (PrivateDiscussionBarrier, error)
 }
 
 type Transaction interface {
+	DocumentTransaction
 	RoutingTransaction
 	SteerTransaction
 	RootBudgetTransaction
@@ -332,6 +350,7 @@ type Transaction interface {
 	SaveChannelMetadata(Channel) error
 	PurgeScope(AuditEvent, string) error
 	ScopeBusy(Scope) (bool, error)
+	SaveBot(Bot) error
 	SaveProfile(AgentProfile) error
 	SaveMember(Member) error
 	NextPolicyRevision(Scope) (int64, error)
@@ -380,7 +399,8 @@ type Transaction interface {
 	SaveDecision(Decision) error
 	WithdrawNativeQuestions(time.Time) error
 	InsertSkill(SkillSnapshot) error
-	SkillSourceLatest(Scope, SkillSource, string) (ID, time.Time, error)
+	SaveSkillImportSource(ID, string, SkillImportSource) error
+	SelectSkillCommit(SkillSnapshot) error
 	TouchSkill(Scope, ID, time.Time) error
 	MarkUndeclaredNativeSkillsMissing([]string) ([]ID, error)
 	ReconcileSkillSources(ID, SkillSource, string, []string, []string) ([]SkillSourceChange, error)

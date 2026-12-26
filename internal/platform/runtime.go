@@ -136,6 +136,7 @@ func (s *Service) Start(ctx context.Context) error {
 		}
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
+	s.wg.Go(func() { s.initializeBotDocuments(ctx) })
 	s.wg.Go(func() { s.reconcileInterruptedChats(ctx) })
 	skillState := make(skillScanState)
 	if err := s.scanSkillCatalog(ctx, skillState); err != nil {
@@ -606,7 +607,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		}
 		emit(events, domain.EventTurn, w.Scope, turn.ID)
 		subarea := w.TaskID
-		if subarea == "" {
+		if subarea == "" || queuedDelegateTurn(w.Reason) != "" {
 			subarea = trigger.SubareaID
 		}
 		job = run{subareaID: subarea, turn: turn, wakeup: w, member: member, route: route, attempt: attempt, session: session, project: project, sources: sources,
@@ -747,7 +748,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 	defer s.providerRuns.Delete(job.turn.ClaimToken)
 	s.events.PublishLiveActivity(job.turn.Scope, job.turn.ID, job.member.ID, domain.ProviderActivity{
 		SubareaID: job.subareaID, AttemptID: job.attempt.ID, State: domain.RunStarting,
-		Delegated: strings.HasPrefix(job.wakeup.Reason, delegationPrefix),
+		Delegated: usesTaskLocalContext(job.wakeup.Reason),
 	})
 	receipt := domain.ExecutionReceipt{State: domain.RunNotStarted}
 	var plan preparedRun
@@ -805,13 +806,39 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil && plan.request.CWD == "" {
-		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
-		err = os.MkdirAll(plan.request.CWD, 0700)
+		if job.project.RootPath == "" {
+			plan.request.CWD, err = s.ensureProjectWorkDir(job.project)
+		} else {
+			plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
+			err = os.MkdirAll(plan.request.CWD, 0700)
+		}
+	}
+	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+		err = s.observeManagedProject(ctx, &job, plan.request.CWD)
 	}
 	if err == nil && plan.request.NativeScope == nil {
 		if kernel, ok := job.node.Transport.(domain.OrdinaryKernelProvider); ok {
 			plan.request.OrdinaryKernel = kernel.OrdinaryKernelRun(plan.request.ProviderID)
 		}
+	}
+	if err == nil && plan.request.NativeScope == nil && plan.request.WorktreeVolume == nil && job.node.ID == s.defaultNode {
+		var writable []string
+		if job.attempt.Worktree != nil {
+			if common, gitErr := workspacefs.ProjectGitCommon(job.attempt.Worktree.Path); gitErr == nil && common != "" {
+				writable = append(writable, common)
+			}
+		}
+		if plan.request.AccountHome != "" {
+			writable = append(writable, plan.request.AccountHome)
+		}
+		readOnly := plan.referenceRoots
+		if artifacts := plan.request.TaskArtifacts; artifacts != nil {
+			readOnly = append(readOnly, artifacts.ReadDir)
+			if artifacts.WriteDir != "" {
+				writable = append(writable, artifacts.WriteDir)
+			}
+		}
+		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, readOnly, writable)
 	}
 	if err == nil {
 		if plan.discussion != publicChat || job.wakeup.Reason == independentReply && job.view.mode == independentView {
@@ -822,7 +849,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 				return s.openNativeQuestion(ctx, job, question)
 			}
 		}
-		if job.project.RootPath != "" && job.view.mode != discussionView {
+		if (job.project.RootPath != "" || job.node.ID == s.defaultNode) && job.view.mode != discussionView && !usesTaskLocalContext(job.wakeup.Reason) {
 			job.liveChanges = s.startLiveWorkspaceChanges(ctx, job, plan)
 		} else if job.project.RootPath != "" && job.view.mode == discussionView {
 			if snap, ok := s.events.WorkspaceChangesSnapshot(job.project.ID); ok && !snap.IsGit {
@@ -891,6 +918,67 @@ func (s *Service) execute(ctx context.Context, job run) {
 	}
 }
 
+func detectHostRepoRoot(dataDir string) string {
+	home, _ := os.UserHomeDir()
+	if realHome, err := filepath.EvalSymlinks(home); err == nil {
+		home = realHome
+	}
+	search := func(start string) string {
+		if start == "" {
+			return ""
+		}
+		cur, err := filepath.Abs(start)
+		if err != nil {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			cur = real
+		}
+		for cur != "" && cur != "/" && cur != "." {
+			if home != "" && cur == home {
+				break
+			}
+			for _, marker := range []string{".git", "AGENTS.md"} {
+				if _, err := os.Lstat(filepath.Join(cur, marker)); err == nil {
+					return cur
+				}
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+		return ""
+	}
+	if root := search(dataDir); root != "" {
+		return root
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return search(wd)
+	}
+	return ""
+}
+
+func (s *Service) buildRunBoundary(project domain.Project, workDir string, readOnlyRoots, writableRoots []string) *domain.RunBoundary {
+	hostRepo := detectHostRepoRoot(s.cfg.DataDir)
+	if hostRepo != "" && project.RootPath != "" && containsPath(hostRepo, project.RootPath) {
+		hostRepo = ""
+	}
+	protected, err := s.protectedHostPaths()
+	if err != nil {
+		protected = nil
+	}
+	return &domain.RunBoundary{
+		DataDir:        s.cfg.DataDir,
+		HostRepoRoot:   hostRepo,
+		ProjectWorkDir: workDir,
+		ReadOnlyRoots:  readOnlyRoots,
+		WritableRoots:  writableRoots,
+		ProtectedHomes: protected,
+	}
+}
+
 func (s *Service) publishProviderActivity(job run, event domain.ProviderEvent) {
 	if event.Activity == nil && event.AcceptedAt == nil {
 		return
@@ -931,7 +1019,16 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 	var fallback string
 	switch turn.State {
 	case domain.RunUnknown:
-		return "请核对原运行。在确认前，执行锁会保留。"
+		const review = "请核对原运行。在确认前，执行锁会保留。"
+		if turn.CancelRequestedAt != nil {
+			return "已请求停止，执行结果未确认。" + review
+		}
+		if turn.Receipt != nil {
+			if reason := turn.Receipt.Interruption.Message(); reason != "" {
+				return reason + "。" + review
+			}
+		}
+		return review
 	case domain.RunNotStarted:
 		fallback = "提供方未能启动，请查看运行日志。"
 	case domain.RunFailed:
@@ -1178,7 +1275,14 @@ func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.Pro
 }
 
 func checkRunAuthorization(r domain.Reader, job run) error {
-	if !usesTaskLocalContext(job.wakeup.Reason) {
+	if queuedDelegateTurn(job.wakeup.Reason) != "" {
+		if err := runtimeMemberCurrent(r, job); err != nil {
+			return err
+		}
+		if _, err := taskTargetWake(r, job.turn); err != nil {
+			return err
+		}
+	} else if !usesTaskLocalContext(job.wakeup.Reason) {
 		if err := runtimeMemberCurrent(r, job); err != nil {
 			return err
 		}
@@ -1409,7 +1513,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.Interruption != "" || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {
@@ -1433,7 +1537,8 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 					return err
 				}
 			}
-			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.CancelRequestedAt == nil && t.ReplyMessageID == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+			followup := queuedDelegateTurn(job.wakeup.Reason) != ""
+			if receipt.Text != "" && receipt.State == domain.RunSucceeded && t.CancelRequestedAt == nil && t.ReplyMessageID == "" && (!usesTaskLocalContext(job.wakeup.Reason) || followup) {
 				current := true
 				if job.attempt.ID != "" {
 					task, err := tx.Task(t.Scope, job.attempt.TaskID)
@@ -1445,7 +1550,15 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						task.Status != domain.TaskHandoverPending
 				}
 				var replyTo domain.ID
-				if job.wakeup.Reason == independentReply || plan.discussion != publicChat {
+				if followup {
+					if err := checkRunAuthorization(tx, job); err != nil {
+						if !staleMessageRoute(err) {
+							return err
+						}
+						current = false
+					}
+				}
+				if job.wakeup.Reason == independentReply || plan.discussion != publicChat || followup {
 					delivery, err := tx.Delivery(t.Scope, t.DeliveryID)
 					if err != nil {
 						return err
@@ -1488,6 +1601,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 						return err
 					}
 					t.ReplyMessageID = message.ID
+					if followup {
+						if err := linkTaskMessage(tx, t.Scope, t.TaskID, message.ID, t.MemberID, "delegate_answer"); err != nil {
+							return err
+						}
+					}
 					if discussing {
 						sent := domain.MessageResult{Message: message}
 						err := s.routeDiscussionTurn(tx, events, t, &sent, nil)
