@@ -72,12 +72,16 @@ func (l *Ledger) count(r domain.UsageRow, groups receiptGroups) {
 		}
 		groups.addRow(&m[id].UsageTotals, r)
 	}
-	share("project", string(r.ProjectID), r.ProjectName)
-	share("channel", string(r.ChannelID), r.ChannelName)
+	if r.DirectChatID == "" || r.ProjectID != "" {
+		share("project", string(r.ProjectID), r.ProjectName)
+	}
+	if r.DirectChatID == "" {
+		share("channel", string(r.ChannelID), r.ChannelName)
+		share("member", string(r.MemberID), r.MemberName)
+	}
 	if r.TaskID != "" {
 		share("task", string(r.TaskID), r.TaskTitle)
 	}
-	share("member", string(r.MemberID), r.MemberName)
 	share("session", string(r.SessionID), string(r.SessionID))
 	share("model", r.Model, r.Model)
 	share("account", string(r.AccountID), r.ProviderID+" · "+r.AccountName)

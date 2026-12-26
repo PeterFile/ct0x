@@ -53,6 +53,9 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.initializeExecutionNodes(ctx); err != nil {
 		return err
 	}
+	if err := s.recoverDirect(ctx); err != nil {
+		return err
+	}
 	var recovery []domain.Turn
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if err := tx.WithdrawNativeQuestions(now()); err != nil {
@@ -163,6 +166,7 @@ func (s *Service) schedule(ctx context.Context) {
 		}
 		s.scheduleNativeCapabilityPreparations(ctx, nativePreparations)
 		s.scheduleWakeups(ctx, batch)
+		s.scheduleDirect(ctx)
 	}
 }
 

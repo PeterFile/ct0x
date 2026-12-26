@@ -7,8 +7,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func attachmentUploadRoute(s domain.Service) Route {
-	return Route{http.MethodPost, channelPath + "/attachments", func(w http.ResponseWriter, r *http.Request) {
+func attachmentUploadRoute(s domain.Service, path string) Route {
+	return Route{http.MethodPost, path + "/attachments", func(w http.ResponseWriter, r *http.Request) {
 		q, err := readRequest(r, "name")
 		if err != nil {
 			writeProblem(w, err)
@@ -25,7 +25,12 @@ func attachmentUploadRoute(s domain.Service) Route {
 			WriteError(w, http.StatusUnsupportedMediaType, "invalid", "上传附件需要使用 application/octet-stream 内容类型")
 			return
 		}
-		attachment, err := s.UploadAttachment(q.ctx, q.scope, name, r.Body, keys[0])
+		var attachment domain.Attachment
+		if path == directChatPath {
+			attachment, err = s.UploadDirectAttachment(q.ctx, q.id("chat"), name, r.Body, keys[0])
+		} else {
+			attachment, err = s.UploadAttachment(q.ctx, q.scope, name, r.Body, keys[0])
+		}
 		respond(w, http.StatusCreated, attachment, err)
 	}}
 }

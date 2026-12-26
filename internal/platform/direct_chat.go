@@ -1,0 +1,260 @@
+package platform
+
+import (
+	"context"
+	"io"
+	"regexp"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"agentworkspace/internal/domain"
+)
+
+type directTarget struct {
+	bot     domain.Bot
+	project domain.Project
+	node    *executionNode
+}
+
+func (s *Service) directTarget(r domain.Reader, in domain.DirectChatInput) (target directTarget, err error) {
+	target.bot, err = r.Bot(in.BotID)
+	if err != nil {
+		return target, err
+	}
+	workspace, err := r.Workspace()
+	if err != nil {
+		return target, err
+	}
+	node, err := r.DefaultExecutionNode()
+	if err != nil {
+		return target, err
+	}
+	if node != s.defaultNode || target.bot.WorkspaceID != workspace.ID {
+		return target, domain.Forbidden
+	}
+	target.node, err = s.executionNode(node)
+	if err != nil || in.ProjectID == "" {
+		return target, err
+	}
+	project, err := r.Project(in.ProjectID)
+	if err != nil {
+		return target, err
+	}
+	if project.WorkspaceID != workspace.ID || project.NodeID != node {
+		return target, domain.Problem{Code: domain.Forbidden, Message: "私聊只支持当前工作区的本机项目"}
+	}
+	if project.ArchivedAt != nil {
+		return target, archivedScope
+	}
+	if project.RootPath != "" {
+		if _, err := checkedNodeRoot(target.node.ResolveRoot, project.RootPath, project.RootResourceKey); err != nil {
+			return target, err
+		}
+		if err := s.validateProjectRoot(node, project.RootPath); err != nil {
+			return target, err
+		}
+	}
+	target.project = project
+	return target, nil
+}
+
+func (s *Service) DirectChats(ctx context.Context, q domain.PageQuery) (domain.Page[domain.DirectChat], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.DirectChat], error) { return r.DirectChats(q) })
+}
+
+func (s *Service) CreateDirectChat(ctx context.Context, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	if in.BotID == "" || !utf8.ValidString(in.Title) || utf8.RuneCountInString(in.Title) > 120 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
+		return domain.DirectChat{}, domain.Invalid
+	}
+	var target directTarget
+	return guardedMutation(ctx, s, "create_direct_chat", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
+		var err error
+		target, err = s.directTarget(tx, in)
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.DirectChat, error) {
+		if in.Title == "" {
+			in.Title = target.bot.Name
+		}
+		at := now()
+		chat := domain.DirectChat{DirectChatInput: in, ID: newID(), BotName: target.bot.Name, BotAvatar: target.bot.Avatar,
+			ProjectName: target.project.Name, OwnerID: domain.LocalUser, WorkspaceID: target.bot.WorkspaceID, NodeID: target.node.ID,
+			CreatedAt: at, UpdatedAt: at, Session: domain.DirectSession{ID: newID(), Generation: 1}}
+		emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
+		return chat, tx.InsertDirectChat(chat)
+	})
+}
+
+func (s *Service) directChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
+	c, err := r.DirectChat(id)
+	if err != nil {
+		return c, err
+	}
+	if c.NodeID != s.defaultNode || c.OwnerID != domain.LocalUser || c.WorkspaceID == "" || c.ID != id || c.Session.Generation < 1 || c.Session.ID == "" {
+		return domain.DirectChat{}, domain.Forbidden
+	}
+	return c, nil
+}
+
+func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op string, m domain.Mutation, change func(domain.Transaction, *[]domain.Event, domain.DirectChat) (T, error)) (T, error) {
+	var c domain.DirectChat
+	return guardedMutation(ctx, s, op, domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		c, err = s.directChat(tx, id)
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (T, error) {
+		return change(tx, events, c)
+	})
+}
+
+func (s *Service) DirectHistory(ctx context.Context, id domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) {
+		if _, err := s.directChat(r, id); err != nil {
+			return domain.Page[domain.Message]{}, err
+		}
+		if q.AfterSequence < 0 || q.MessageID != "" && (q.AfterSequence > 0 || q.Before != "") ||
+			q.SubareaID != nil && *q.SubareaID != "" || q.Text != "" || q.Fuzzy || q.ThroughSequence != 0 || len(q.SourceKinds) > 0 {
+			return domain.Page[domain.Message]{}, domain.Invalid
+		}
+		return r.DirectHistory(id, q)
+	})
+}
+
+func (s *Service) ReadDirectChat(ctx context.Context, id domain.ID, in domain.DirectReadInput, m domain.Mutation) (domain.DirectChat, error) {
+	if in.ThroughMessageID == "" {
+		return domain.DirectChat{}, domain.Invalid
+	}
+	return mutateDirect(ctx, s, id, "read_direct_chat", m, func(tx domain.Transaction, events *[]domain.Event, c domain.DirectChat) (domain.DirectChat, error) {
+		msg, err := tx.DirectMessage(id, in.ThroughMessageID)
+		if err != nil {
+			return domain.DirectChat{}, err
+		}
+		if err := tx.MarkDirectRead(id, msg.Sequence); err != nil {
+			return domain.DirectChat{}, err
+		}
+		updated, err := tx.DirectChat(id)
+		if err == nil && c.ThroughMessageID != updated.ThroughMessageID {
+			emit(events, domain.EventDirectChat, domain.Scope{}, id)
+		}
+		return updated, err
+	})
+}
+
+func (s *Service) UploadDirectAttachment(ctx context.Context, id domain.ID, name string, body io.Reader, key string) (domain.Attachment, error) {
+	if _, err := view(ctx, s, func(r domain.Reader) (domain.DirectChat, error) { return s.directChat(r, id) }); err != nil {
+		return domain.Attachment{}, err
+	}
+	file, m, err := s.storeUpload(name, body, key)
+	if err != nil {
+		return domain.Attachment{}, err
+	}
+	return mutateDirect(ctx, s, id, "upload_direct_attachment", m, func(tx domain.Transaction, _ *[]domain.Event, c domain.DirectChat) (domain.Attachment, error) {
+		file.DirectChatID, file.ProjectID = id, c.ProjectID
+		return file, tx.InsertDirectAttachment(file)
+	})
+}
+
+func (s *Service) DirectAttachmentContent(ctx context.Context, id, fileID domain.ID) (domain.AttachmentContent, error) {
+	file, err := view(ctx, s, func(r domain.Reader) (domain.Attachment, error) {
+		if _, err := s.directChat(r, id); err != nil {
+			return domain.Attachment{}, err
+		}
+		return r.DirectAttachment(id, fileID)
+	})
+	if err != nil {
+		return domain.AttachmentContent{}, err
+	}
+	return s.attachmentPage(ctx, file, 0, max(1, int(file.Size)))
+}
+
+var chatFileLink = regexp.MustCompile(`/api/v1/(?:direct-chats/[^/\s]+|projects/[^/\s]+/channels/[^/\s]+)/attachments/[^/\s]+/content`)
+
+func bindDirectFiles(tx domain.Transaction, msg domain.Message, ids []domain.ID) error {
+	links := map[string]bool{}
+	for _, id := range ids {
+		path := "/api/v1/direct-chats/" + string(msg.DirectChatID) + "/attachments/" + string(id) + "/content"
+		if links[path] || !strings.Contains(msg.Content, path) {
+			return domain.Invalid
+		}
+		links[path] = true
+		if err := tx.BindDirectAttachment(msg.DirectChatID, id, msg.ID); err != nil {
+			return err
+		}
+	}
+	for _, path := range chatFileLink.FindAllString(msg.Content, -1) {
+		if !links[path] {
+			return domain.Forbidden
+		}
+	}
+	return nil
+}
+
+func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain.DirectMessageInput, m domain.Mutation) (domain.MessageResult, error) {
+	return mutateDirect(ctx, s, id, "send_direct_message", m, func(tx domain.Transaction, events *[]domain.Event, c domain.DirectChat) (domain.MessageResult, error) {
+		out := domain.MessageResult{Deliveries: []domain.Delivery{}}
+		if err := validateMessageInput(domain.MessageInput{Content: in.Content, AttachmentIDs: in.AttachmentIDs}); err != nil {
+			return out, err
+		}
+		var quote domain.Message
+		var err error
+		if in.ReplyToMessageID != "" {
+			quote, err = tx.DirectMessage(id, in.ReplyToMessageID)
+			if err != nil {
+				return out, err
+			}
+		}
+		current, err := tx.DirectActivity(id)
+		if err != nil {
+			return out, err
+		}
+		if current.State == domain.RunUnknown {
+			return out, domain.Problem{Code: domain.Conflict, Message: "上一轮的执行结果尚未确认，暂时无法继续此私聊"}
+		}
+		msg := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.LocalUser, domain.SourceUser, in.Content, quote)
+		msg.DirectChatID = id
+		msg, err = tx.InsertDirectMessage(msg)
+		if err != nil {
+			return out, err
+		}
+		if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
+			return out, err
+		}
+		turn := newID()
+		admission, err := s.directAdmission(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
+		if err != nil {
+			return out, err
+		}
+		files, err := tx.DirectMessageFiles(id, msg.ID)
+		if err != nil {
+			return out, err
+		}
+		if _, err := directInput(admission.bot, admission.project, msg, files).encode(); err != nil {
+			return out, err
+		}
+		if _, err := directBudget(tx, c.ProjectID, admission.route, msg.CreatedAt); err != nil {
+			return out, err
+		}
+		if err := tx.EnqueueDirectTurn(turn, msg); err != nil {
+			return out, err
+		}
+		emit(events, domain.EventDirectChat, domain.Scope{}, id)
+		out.Message = msg
+		return out, nil
+	})
+}
+
+func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.DirectActivity, error) {
+	a, err := view(ctx, s, func(r domain.Reader) (domain.DirectActivity, error) {
+		if _, err := s.directChat(r, id); err != nil {
+			return domain.DirectActivity{}, err
+		}
+		return r.DirectActivity(id)
+	})
+	if err == nil && (a.State == domain.RunStarting || a.State == domain.RunRunning) {
+		if stream, ok := s.directStreams.Load(a.TurnID); ok {
+			a.Text = stream.(*directStream).snapshot()
+		}
+	}
+	return a, err
+}
