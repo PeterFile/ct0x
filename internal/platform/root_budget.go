@@ -21,8 +21,9 @@ const (
 )
 
 type rootBudgetStop struct {
-	status domain.DeliveryOutcomeStatus
-	reason string
+	status      domain.DeliveryOutcomeStatus
+	reason      string
+	runtimeOnly bool
 }
 
 func (s rootBudgetStop) stopped() bool {
@@ -49,8 +50,12 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 		if err != nil {
 			return nil, err
 		}
-		if reason := runBudgetStopReason(usage, p); reason != "" {
-			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, reason, usage, false); err != nil {
+		stop, err := runBudgetStop(tx, activity, wake, usage, p)
+		if err != nil {
+			return nil, err
+		}
+		if stop.stopped() {
+			if err := recordRootBudgetStop(tx, events, activity, wake.TaskID, stop, usage, false); err != nil {
 				return nil, err
 			}
 			if err := suppressWake(tx, events, wake); err != nil {
@@ -59,10 +64,19 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 			if err := settleSuppressedDelegation(tx, events, wake); err != nil {
 				return nil, err
 			}
+			if wake.TaskID != "" {
+				emit(events, domain.EventTask, wake.Scope, wake.TaskID)
+			}
 			if i == 0 {
 				return nil, releaseRootBudgetRetryPeers(tx, batch)
 			}
 			continue
+		}
+		if wake.Reason == "delegation_report" && usage.RunTime >= rootBudgetRunTime {
+			if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: wake.Scope, ActorID: domain.Platform, Type: "runtime_reserved",
+				EntityType: "root_budget_summary", EntityID: wake.ID, Payload: auditPayload(wake.DeliveryID), CreatedAt: now()}); err != nil {
+				return nil, err
+			}
 		}
 		allowed = append(allowed, wake)
 		if !existing {
@@ -127,11 +141,6 @@ func rootBudgetForWake(r domain.Reader, wake domain.Wakeup) (domain.RootBudgetAc
 	return activity, false, nil
 }
 
-func prepareRootBudgetChild(tx domain.Transaction, events *[]domain.Event, author domain.Turn, recipient domain.ID,
-	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
-	return prepareRootBudgetActorChild(tx, events, author, author.MemberID, recipient, kind, p)
-}
-
 func prepareRootBudgetActorChild(tx domain.Transaction, events *[]domain.Event, author domain.Turn, actor, recipient domain.ID,
 	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
 	parent, err := tx.RootBudgetActivity(author.Scope, author.DeliveryID)
@@ -141,10 +150,10 @@ func prepareRootBudgetActorChild(tx domain.Transaction, events *[]domain.Event, 
 	if actor == "" {
 		actor = author.MemberID
 	}
-	return prepareRootBudgetEdge(tx, events, parent, actor, recipient, author.TaskID, kind, p)
+	return prepareRootBudgetEdge(tx, events, parent, actor, recipient, domain.Wakeup{TaskID: author.TaskID}, kind, p)
 }
 
-func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, actor, recipient, task domain.ID,
+func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, actor, recipient domain.ID, wake domain.Wakeup,
 	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
 	activity.DeliveryID, activity.ActorID, activity.RecipientID = "", actor, recipient
 	activity.Directed = kind != rootBudgetFollowup && kind != rootBudgetCoordinatorSplit
@@ -171,10 +180,13 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 	if err != nil {
 		return activity, rootBudgetStop{}, err
 	}
-	if reason := runBudgetStopReason(usage, p); reason != "" {
-		return activity, rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: reason}, recordRootBudgetStop(tx, events, activity, task, reason, usage, false)
+	stop, err := runBudgetStop(tx, activity, wake, usage, p)
+	if err != nil {
+		return activity, stop, err
 	}
-	var stop rootBudgetStop
+	if stop.stopped() {
+		return activity, stop, recordRootBudgetStop(tx, events, activity, wake.TaskID, stop, usage, false)
+	}
 	if activity.Directed {
 		switch {
 		case usage.DirectedWakeups >= p.DiscussionBudget:
@@ -190,7 +202,7 @@ func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activi
 		stop = rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "委派深度已达上限"}
 	}
 	if stop.stopped() {
-		err = recordRootBudgetStop(tx, events, activity, task, stop.reason, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
+		err = recordRootBudgetStop(tx, events, activity, wake.TaskID, stop, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
 	}
 	return activity, stop, err
 }
@@ -242,15 +254,18 @@ func maxRootTurns(p domain.Policy) int {
 	return max(8, 1+p.DiscussionBudget)
 }
 
-func runBudgetStopReason(usage domain.RootBudgetUsage, p domain.Policy) string {
-	switch {
-	case usage.Turns >= maxRootTurns(p):
-		return "本次请求的运行轮数已达上限"
-	case usage.RunTime >= rootBudgetRunTime:
-		return "本次请求的累计运行时长已达上限"
-	default:
-		return ""
+func runBudgetStop(r domain.Reader, activity domain.RootBudgetActivity, wake domain.Wakeup, usage domain.RootBudgetUsage, p domain.Policy) (rootBudgetStop, error) {
+	if usage.Turns >= maxRootTurns(p) {
+		return rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "本次请求的运行轮数已达上限"}, nil
 	}
+	if usage.RunTime < rootBudgetRunTime {
+		return rootBudgetStop{}, nil
+	}
+	allowed, err := reservedOwnerWork(r, activity, wake)
+	if err != nil || allowed {
+		return rootBudgetStop{}, err
+	}
+	return rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "本次请求的累计运行时长已达上限", runtimeOnly: true}, nil
 }
 
 func bindRootBudgetDelivery(tx domain.Transaction, activity domain.RootBudgetActivity, delivery domain.Delivery) error {
@@ -263,20 +278,26 @@ func recordDiscussionBudgetStop(tx domain.Transaction, events *[]domain.Event, a
 	if err != nil {
 		return err
 	}
-	return recordRootBudgetStop(tx, events, activity, message.TaskID, reason, usage, message.SourceKind == domain.SourceMember)
+	return recordRootBudgetStop(tx, events, activity, message.TaskID, rootBudgetStop{reason: reason}, usage, message.SourceKind == domain.SourceMember)
 }
 
 func recordRootBudgetStop(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, task domain.ID,
-	reason string, usage domain.RootBudgetUsage, discussion bool) error {
+	stop rootBudgetStop, usage domain.RootBudgetUsage, discussion bool) error {
 	id := rootBudgetNoticeID(activity.RootMessageID)
 	if _, err := tx.Message(activity.Scope, id); !errors.Is(err, domain.NotFound) {
 		return err
+	}
+	if stop.runtimeOnly {
+		if err := tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: activity.Scope, ActorID: domain.Platform, Type: "runtime_exhausted",
+			EntityType: "root_budget_notice", EntityID: id, Payload: auditPayload(activity.RootMessageID), CreatedAt: now()}); err != nil {
+			return err
+		}
 	}
 	_, err := insertMessage(tx, events, domain.Message{ID: id, Scope: activity.Scope, SubareaID: task, TaskID: task, SenderID: domain.Platform,
 		Background: discussion && task == "",
 		SourceKind: domain.SourcePlatform, ReplyToMessageID: activity.RootMessageID, CreatedAt: now(),
 		Content: fmt.Sprintf("%s，已停止安排新的活动。已有 %d 次运行结束，已安排 %d 次定向唤醒。可查看已有结果，再决定是否继续。",
-			reason, usage.FinishedTurns, usage.DirectedWakeups)})
+			stop.reason, usage.FinishedTurns, usage.DirectedWakeups)})
 	return err
 }
 

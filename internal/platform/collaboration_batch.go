@@ -196,13 +196,6 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 		return err
 	}
 	p = discussionPolicy(delegationPolicy(p, task))
-	activity, stop, err := prepareRootBudgetChild(tx, events, author, author.MemberID, rootBudgetFollowup, p)
-	if err == nil && stop.stopped() && waitingOwner {
-		return suppressOwnerDependencies(tx, events, task, author.ID)
-	}
-	if err != nil || stop.stopped() {
-		return err
-	}
 	reason := "delegation_report"
 	if parent != "" {
 		reason = delegationReportPrefix + string(parent)
@@ -228,7 +221,11 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 			}
 		}
 	}
-	return enqueueTaskFollowup(tx, events, author, task, activity, id, reason, summary)
+	stop, err := enqueueTaskFollowup(tx, events, author, task, p, id, reason, summary)
+	if err == nil && stop.stopped() && waitingOwner {
+		return suppressOwnerDependencies(tx, events, task, author.ID)
+	}
+	return err
 }
 
 func unfinishedDelegation(d domain.WorkDelegation, t domain.Turn, delegations []domain.WorkDelegation) delegationOutcome {

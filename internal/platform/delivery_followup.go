@@ -21,33 +21,40 @@ func resumeIncompleteDelivery(tx domain.Transaction, events *[]domain.Event, tas
 		return err
 	}
 	p = discussionPolicy(delegationPolicy(p, task))
-	activity, stop, err := prepareRootBudgetChild(tx, events, turn, turn.MemberID, rootBudgetFollowup, p)
-	if err != nil || stop.stopped() {
-		return err
-	}
 	const request = "整体交付尚未确认。请对照用户原始需求和已有报告，补派或接手遗漏的工作，集成并验证。已完成的部分无需重做。交回完整结果或说明阻塞原因。"
-	return enqueueTaskFollowup(tx, events, turn, task, activity, id, "task_resume", request)
+	_, err = enqueueTaskFollowup(tx, events, turn, task, p, id, "task_resume", request)
+	return err
 }
 
-func enqueueTaskFollowup(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, task domain.TaskDetails, activity domain.RootBudgetActivity, id domain.ID, reason, content string) error {
+func enqueueTaskFollowup(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, task domain.TaskDetails, p domain.Policy, id domain.ID, reason, content string) (rootBudgetStop, error) {
 	scope := turn.Scope
+	parent, err := tx.RootBudgetActivity(scope, turn.DeliveryID)
+	if err != nil {
+		return rootBudgetStop{}, err
+	}
+	wake := domain.Wakeup{ID: id, Scope: scope, MemberID: turn.MemberID, TaskID: task.ID, AssignmentID: task.Assignment.ID, Reason: reason, State: domain.WakeupPending}
+	activity, stop, err := prepareRootBudgetEdge(tx, events, parent, turn.MemberID, turn.MemberID, wake, rootBudgetFollowup, p)
+	if err != nil || stop.stopped() {
+		return stop, err
+	}
 	msg, err := tx.InsertMessage(domain.Message{ID: newID(), Scope: scope, TaskID: task.ID, SubareaID: task.ID, SenderID: domain.Platform, SourceKind: domain.SourcePlatform, Background: true, CreatedAt: now(), Content: content})
 	if err != nil {
-		return err
+		return stop, err
 	}
 	delivery := domain.Delivery{ID: newID(), Scope: scope, MessageID: msg.ID, RecipientMemberID: turn.MemberID, State: domain.DeliveryQueued, CreatedAt: now()}
 	if err = tx.InsertDelivery(delivery); err != nil {
-		return err
+		return stop, err
 	}
 	if err = bindRootBudgetDelivery(tx, activity, delivery); err != nil {
-		return err
+		return stop, err
 	}
-	if err = tx.SaveWakeup(domain.Wakeup{ID: id, Scope: scope, DeliveryID: delivery.ID, MemberID: turn.MemberID, TaskID: task.ID, AssignmentID: task.Assignment.ID, Reason: reason, State: domain.WakeupPending, CreatedAt: delivery.CreatedAt, UpdatedAt: delivery.CreatedAt}); err != nil {
-		return err
+	wake.DeliveryID, wake.CreatedAt, wake.UpdatedAt = delivery.ID, delivery.CreatedAt, delivery.CreatedAt
+	if err = tx.SaveWakeup(wake); err != nil {
+		return stop, err
 	}
 	emit(events, domain.EventDelivery, scope, delivery.ID)
 	emit(events, domain.EventTask, scope, task.ID)
-	return nil
+	return stop, nil
 }
 
 func announceRemainingWork(tx domain.Transaction, events *[]domain.Event, task domain.TaskDetails, turn domain.Turn) error {

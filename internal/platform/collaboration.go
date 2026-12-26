@@ -372,11 +372,21 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 			if coordinator.Status != domain.MemberActive || coordinator.TaskID != "" || !teamCoordinator(a.policy, coordinator.ID) {
 				return out, domain.Conflict
 			}
-			d, err := enqueue(tx, events, notice, coordinator.ID, domain.Wakeup{Reason: "work_handback"})
-			if err != nil {
-				return out, err
+			out.Kind, out.CoordinatorMemberID = "handback", coordinator.ID
+			var reserved bool
+			if strings.HasPrefix(string(a.turn.WakeupID), domain.DelegationBatchIDPrefix) {
+				reserved, err = tx.ReservedSummaryDelivery(a.turn.Scope, a.turn.WakeupID, a.turn.DeliveryID)
+				if err != nil {
+					return out, err
+				}
 			}
-			out.Kind, out.CoordinatorMemberID, out.DeliveryID = "handback", coordinator.ID, d.ID
+			if !reserved {
+				d, err := enqueue(tx, events, notice, coordinator.ID, domain.Wakeup{Reason: "work_handback"})
+				if err != nil {
+					return out, err
+				}
+				out.DeliveryID = d.ID
+			}
 		}
 		out.Outcome = in.Outcome
 		if !stage && out.Outcome != domain.TaskCompleted {
