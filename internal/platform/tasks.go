@@ -40,7 +40,10 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
 	repositories, selectionErr := s.selectTaskRepositories(ctx, scope, in.RepositoryIDs)
-	prompt := s.publicationPrompt(ctx, scope, publication.Task(in), repositories)
+	var prompt publicationPrompt
+	if selectionErr == nil {
+		prompt = s.publicationPrompt(ctx, scope, publication.Task(in), repositories)
+	}
 	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		if selectionErr != nil {
 			return domain.Task{}, selectionErr

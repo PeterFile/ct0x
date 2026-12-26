@@ -15,7 +15,10 @@ import (
 
 func (s *Service) CreateSubarea(ctx context.Context, scope domain.Scope, in domain.SubareaInput, m domain.Mutation) (domain.Task, error) {
 	repositories, selectionErr := s.selectTaskRepositories(ctx, scope, in.RepositoryIDs)
-	prompt := s.publicationPrompt(ctx, scope, publication.Task(in.TaskInput), repositories)
+	var prompt publicationPrompt
+	if selectionErr == nil {
+		prompt = s.publicationPrompt(ctx, scope, publication.Task(in.TaskInput), repositories)
+	}
 	return mutateScope(ctx, s, "create_subarea", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
 		if selectionErr != nil {
 			return domain.Task{}, selectionErr

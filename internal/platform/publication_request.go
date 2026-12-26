@@ -71,6 +71,9 @@ func (p publicationPrompt) record(tx domain.Transaction, events *[]domain.Event,
 	}
 	q := domain.PublicationRequest{PublicationAuthority: domain.PublicationAuthority{Scope: source.Scope, SourceMessageID: source.ID, SourceHash: publicationSourceHash(source.Content, p.constraint),
 		Source: kind, TaskID: taskID, Action: p.Action, Selected: p.selected, State: domain.PublicationWaiting}, Targets: p.targets}
+	if p.Repository != "" && len(q.Targets) == 1 {
+		q.NamedRepositoryID = q.Targets[0].RepositoryID
+	}
 	if taskID == "" {
 		return savePublicationRequest(tx, &q)
 	}
@@ -196,6 +199,11 @@ func readyPublicationRequest(tx domain.Transaction, events *[]domain.Event, q do
 	if !pending {
 		return settlePublicationRequest(tx, events, q, publicationResults(q.Targets))
 	}
+	if skipped := publicationResults(q.Targets); skipped != "" {
+		if err := publicationNotice(tx, events, q.Scope, q.TaskID, skipped); err != nil {
+			return err
+		}
+	}
 	q.State = domain.PublicationReady
 	q.ExpiresAt = now().Add(10 * time.Minute)
 	emit(events, domain.EventTask, q.Scope, q.TaskID)
@@ -205,6 +213,13 @@ func readyPublicationRequest(tx domain.Transaction, events *[]domain.Event, q do
 func publicationSelectionMatches(task domain.Task, q domain.PublicationRequest) bool {
 	if !q.Selected {
 		return len(task.RepositoryIDs) == 0 && len(q.Targets) == 1 && q.Targets[0].RepositoryID == task.ProjectID
+	}
+	if q.NamedRepositoryID != "" {
+		if len(q.Targets) != 1 || q.Targets[0].RepositoryID != q.NamedRepositoryID {
+			return false
+		}
+	} else if len(q.Targets) != len(task.RepositoryIDs) {
+		return false
 	}
 	last := -1
 	for _, target := range q.Targets {

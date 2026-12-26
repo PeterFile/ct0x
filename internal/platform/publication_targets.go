@@ -85,16 +85,19 @@ func (s *Service) publicationPrompt(ctx context.Context, scope domain.Scope, ins
 		return p
 	}
 	for position, repo := range repos {
-		if p.Repository != "" && !strings.EqualFold(p.Repository, repo.Name) {
+		if p.Repository != "" && !strings.EqualFold(p.Repository, repo.Name) && !strings.EqualFold(p.RepositoryAlias, repo.Name) {
 			continue
 		}
 		p.targets = append(p.targets, domain.PublicationTarget{Position: position, RepositoryID: repo.ID, Name: repo.Name, RootKey: repo.ResourceKey, NodeID: repo.NodeID})
 	}
-	if p.Repository != "" && len(p.targets) != 1 {
+	if p.Repository != "" && len(p.targets) > 1 {
+		p.Reason = "仓库名称有歧义，未自动发布。请用「准确仓名」指定一个仓库。"
+		return p
+	}
+	if p.Repository != "" && len(p.targets) == 0 {
 		p.Reason = "指定的仓库与本次任务不符，未自动发布。请核对仓库名称。"
 		return p
 	}
-	var available bool
 	for i := range p.targets {
 		target := &p.targets[i]
 		target.Result = s.capturePublicationTarget(ctx, scope, repos[target.Position], p.selected, target)
@@ -109,10 +112,7 @@ func (s *Service) publicationPrompt(ctx context.Context, scope domain.Scope, ins
 			}
 		}
 	}
-	for _, target := range p.targets {
-		available = available || target.Result == ""
-	}
-	if !available {
+	if !slices.ContainsFunc(p.targets, func(t domain.PublicationTarget) bool { return t.Result == "" }) {
 		p.Reason = publicationResults(p.targets)
 	}
 	return p

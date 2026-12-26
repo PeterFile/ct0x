@@ -231,3 +231,70 @@ func TestPublicationRevocationOutlivesDiscussion(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationRepositoryScope(t *testing.T) {
+	for _, tc := range []struct {
+		title, requirement, name string
+		count                    int
+		action                   domain.PublicationAction
+	}{
+		{"修复两个仓库的接口", "完成后分别推送并创建 PR", "", 2, domain.PublicationCreate},
+		{"修复「web」的接口", "请推送", "web", 0, domain.PublicationPush},
+		{"修复 web 仓库后请建 PR", "", "web", 0, domain.PublicationCreate},
+		{"Fix the web repository and open a PR.", "", "web", 0, domain.PublicationCreate},
+		{"请只推送 web 仓库的修改", "", "web", 0, domain.PublicationPush},
+		{"给 web 仓库创建 PR", "", "web", 0, domain.PublicationCreate},
+		{"请修复 web 仓的返回值。完成后请推送。", "", "web", 0, domain.PublicationPush},
+		{"Fix only web, then push.", "", "web", 0, domain.PublicationPush},
+		{"Fix the web repository, then push.", "", "web", 0, domain.PublicationPush},
+		{"Fix just the web repo, then push.", "", "web", 0, domain.PublicationPush},
+		{"Please push just the web changes.", "", "web", 0, domain.PublicationPush},
+		{"只给 web 提 PR。", "", "web", 0, domain.PublicationCreate},
+		{"请只推送 web。", "", "web", 0, domain.PublicationPush},
+		{"只推 web 仓的修改。", "", "web", 0, domain.PublicationPush},
+		{"请修复 web 仓的返回值", "只给 api 提 PR", "", 0, ""},
+		{"Fix only web, then push just the api changes.", "", "", 0, ""},
+		{"Fix web only if tests pass, then push.", "", "", 0, ""},
+		{"请只推送 web 或 api。", "", "", 0, ""},
+		{"只推 web 仓的修改，先不要推送。", "", "", 0, ""},
+		{"推送并", "", "", 0, ""},
+		{"推送然后", "", "", 0, ""},
+		{"修复「web」的接口", "给「api」建 PR", "", 0, ""},
+		{"修复「web」的接口", "给全部仓库建 PR", "", 0, ""},
+		{"修复「web」和「api」", "请推送", "", 0, ""},
+		{"修改了未知仓库和 web 仓库", "请推送", "", 0, ""},
+	} {
+		got := Task(domain.TaskInput{Title: tc.title, Requirement: tc.requirement})
+		if got.Action != tc.action || got.Repository != tc.name || got.RepositoryCount != tc.count {
+			t.Errorf("%s %s: %+v", tc.title, tc.requirement, got)
+		}
+	}
+}
+
+func TestPublicationShortRepositoryWithdrawal(t *testing.T) {
+	for _, text := range []string{"先别推 web 仓的修改。", "不要推 web。"} {
+		if got := Message(domain.Scope{}, domain.MessageInput{Content: text}); !got.Revoke || got.Action != "" {
+			t.Fatalf("%s: %+v", text, got)
+		}
+	}
+}
+
+func TestPublicationRepositorySuffix(t *testing.T) {
+	for _, tc := range []struct{ text, name, alias string }{
+		{"请给网页仓建 PR。", "网页", "网页仓"},
+		{"只推送网页仓的修改。", "网页", "网页仓"},
+		{"请只推送接口仓。", "接口", "接口仓"},
+		{"修复网页仓的首页后，请推送。", "网页", "网页仓"},
+		{"请给网站仓库开 PR。", "网站", "网站仓库"},
+		{"请给「网站仓库」开 PR。", "网站仓库", ""},
+		{"请给「网站」仓库开 PR。", "网站", ""},
+		{"请给 web 仓库开 PR。", "web", ""},
+		{"只推 web 仓的修改", "web", ""},
+		{"只推送 web仓的修改", "web", "web仓"},
+	} {
+		got := Message(domain.Scope{}, domain.MessageInput{Content: tc.text})
+		if got.Action == "" || got.Repository != tc.name || got.RepositoryAlias != tc.alias {
+			t.Errorf("%s: %+v", tc.text, got)
+		}
+	}
+}

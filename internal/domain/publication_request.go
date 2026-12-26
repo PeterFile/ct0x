@@ -37,21 +37,22 @@ const (
 
 type PublicationAuthority struct {
 	Scope
-	SourceMessageID ID
-	Source          PublicationSource
-	SourceHash      string
-	InputTurnID     ID
-	TaskID          ID
-	TaskRevision    int64
-	MandateID       ID
-	Generation      int64
-	AssignmentID    ID
-	AttemptID       ID
-	TurnID          ID
-	Action          PublicationAction
-	Selected        bool
-	State           PublicationRequestState
-	ExpiresAt       time.Time
+	SourceMessageID   ID
+	Source            PublicationSource
+	SourceHash        string
+	InputTurnID       ID
+	TaskID            ID
+	TaskRevision      int64
+	MandateID         ID
+	Generation        int64
+	AssignmentID      ID
+	AttemptID         ID
+	TurnID            ID
+	Action            PublicationAction
+	Selected          bool
+	NamedRepositoryID ID
+	State             PublicationRequestState
+	ExpiresAt         time.Time
 }
 
 type PublicationRequest struct {

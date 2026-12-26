@@ -1,6 +1,7 @@
 package platform_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,11 @@ type publicationPair struct {
 
 func newPublicationPair(t *testing.T) publicationPair {
 	t.Helper()
+	return namedPublicationPair(t, "api", "web")
+}
+
+func namedPublicationPair(t *testing.T, primary, secondary string) publicationPair {
+	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +37,11 @@ func newPublicationPair(t *testing.T) publicationPair {
 	t.Setenv("GH_CONFIG_DIR", commands)
 	var sources []answerWorkspace
 	for _, name := range []string{"api", "web"} {
-		root := filepath.Join(directProjectRoot(t), name)
+		local := primary
+		if name == "web" {
+			local = secondary
+		}
+		root := filepath.Join(directProjectRoot(t), local)
 		if err := os.Mkdir(root, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -112,7 +122,7 @@ esac
 	w.executor = &simulatedRepositoryProvider{testProvider: w.p, receipt: domain.BoundaryEnforced}
 	reopenFixture(t, &w.fixture)
 	w.owner = w.member(t, "开发", domain.Permanent)
-	second, err := w.s.AddProjectRepository(w.ctx, w.scope.ProjectID, domain.ProjectRepositoryInput{Name: "web", RootPath: sources[1].root}, key("bind"))
+	second, err := w.s.AddProjectRepository(w.ctx, w.scope.ProjectID, domain.ProjectRepositoryInput{Name: secondary, RootPath: sources[1].root}, key("bind"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +156,62 @@ func (w publicationPair) finish(t *testing.T, run taskRun, changed ...string) []
 	return trees
 }
 
+func (w publicationPair) source(t *testing.T, task domain.ID) domain.ID {
+	t.Helper()
+	var message domain.ID
+	if err := w.db.View(w.ctx, func(r domain.Reader) error {
+		q, err := r.ActivePublicationRequest(w.scope, task)
+		message = q.SourceMessageID
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return message
+}
+
+func (w publicationPair) verifyPush(t *testing.T, message domain.ID, tree domain.RepositoryWorktree) {
+	t.Helper()
+	var head, branch string
+	waitFor(t, func() bool {
+		if err := w.db.View(w.ctx, func(r domain.Reader) error {
+			q, err := r.PublicationRequest(w.scope, message)
+			if err != nil {
+				return err
+			}
+			for _, target := range q.Targets {
+				if target.TreeID != tree.ID || target.Head == "" {
+					continue
+				}
+				p, err := r.WorktreePublication(w.scope, q.TaskID, target.RepositoryKey)
+				if errors.Is(err, domain.NotFound) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if p.AttemptID == tree.ID && p.PublishedHead == target.Head && p.RemoteHead == target.Head {
+					if p.Branch != "worktree/"+string(q.TaskID) || target.RepositoryID != tree.RepositoryID || p.Head != target.Head {
+						t.Fatal("push used another target")
+					}
+					head, branch = target.Head, p.Branch
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return head != ""
+	})
+	remoteName := "api"
+	if tree.RepositoryID == w.second {
+		remoteName = "web"
+	}
+	remote := answerWorkspace{root: filepath.Join(w.commands, remoteName)}
+	if remote.git(t, "rev-parse", "refs/heads/"+branch) != head || remote.git(t, "show", head+":shared.txt") != tree.Name+"-"+string(tree.ID) {
+		t.Fatal("remote tree or commit differs from the pinned target")
+	}
+}
+
 func (w publicationPair) published(t *testing.T, tree domain.RepositoryWorktree) domain.PublicationView {
 	t.Helper()
 	p, err := w.s.WorktreePublication(w.ctx, w.scope.ProjectID, tree.ID, "")
@@ -167,11 +233,13 @@ func TestPublicationPromptSelectedRepositories(t *testing.T) {
 	}
 	first := w.next(t)
 	checkPublicationGuidance(t, first.request, domain.PublicationCreate)
+	source := w.source(t, w.task.ID)
 	trees := w.finish(t, first, "api", "web")
 	if len(trees) != 2 || trees[0].ID != first.identity.AttemptID || trees[1].ID == first.identity.AttemptID {
 		t.Fatal("invalid owner and tree mapping")
 	}
 	waitFor(t, func() bool { _, err := os.Stat(filepath.Join(api.commands, "waiting")); return err == nil })
+	w.verifyPush(t, source, trees[1])
 	w.result(t, w.task.ID, "fixture/web")
 	b := w.published(t, trees[1])
 	if b.PullRequest != 42 {
@@ -184,30 +252,60 @@ func TestPublicationPromptSelectedRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := w.next(t)
+	otherSource := w.source(t, independent.ID)
 	one := w.finish(t, other, "web")
 	if len(one) != 1 || one[0].ID != other.identity.AttemptID || one[0].RepositoryID != w.second {
 		t.Fatal("second-only task used primary")
 	}
+	w.verifyPush(t, otherSource, one[0])
 	w.result(t, independent.ID, "fixture/web")
 	if p := w.published(t, one[0]); p.PullRequest != 0 || p.TaskID != independent.ID || p.Branch == b.Branch {
 		t.Fatal("unrelated task reused publication")
 	}
+	w.message(t, domain.MessageInput{TaskID: independent.ID, Content: "请给「api」建 PR。"}, key("unselected"))
+	w.result(t, independent.ID, "指定的仓库")
 	web.expectWrites(t, "push create push")
 	api.expectWrites(t, "")
 	if err := os.Remove(filepath.Join(api.commands, "hold")); err != nil {
 		t.Fatal(err)
 	}
+	w.verifyPush(t, source, trees[0])
 	w.result(t, w.task.ID, "已确认 2 个仓库")
+	history, err := w.s.History(w.ctx, w.scope, domain.HistoryQuery{SubareaID: &w.task.ID, SourceKinds: []domain.SourceKind{domain.SourcePlatform}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices string
+	for _, m := range history.Items {
+		notices += m.Content + "\n"
+	}
+	if err := w.db.View(w.ctx, func(r domain.Reader) error {
+		q, err := r.PublicationRequest(w.scope, source)
+		if err != nil {
+			return err
+		}
+		for _, name := range []string{"api", "web"} {
+			label := "fixture/" + name + " 的远端分支"
+			if strings.Count(notices, label) != 1 || strings.Count(q.Result, label) != 1 {
+				t.Fatalf("missing or repeated %s result", name)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	a := w.published(t, trees[0])
 	if a.PullRequest != 42 || a.Head == b.Head {
 		t.Fatal("first target missing or aliased")
 	}
 	api.expectWrites(t, "push create")
 	review := continueReview(t, w.answerWorkspace, b, "修复评审后只推送「web」的修改。")
+	reviewSource := w.source(t, w.task.ID)
 	next := w.finish(t, review, "api", "web")
 	if next[0].Worktree.BaseCommit != a.Head || next[1].Worktree.BaseCommit != b.Head {
 		t.Fatal("review used another repository's published base")
 	}
+	w.verifyPush(t, reviewSource, next[1])
 	w.result(t, w.task.ID, "提交为")
 	update := w.published(t, next[1])
 	if update.Parent != b.Head || update.PullRequest != b.PullRequest || update.Branch != b.Branch || update.Head == b.Head {
@@ -247,9 +345,11 @@ func TestPublicationPromptSelectedResults(t *testing.T) {
 	}
 	api.expectWrites(t, "")
 	web.expectWrites(t, "")
-	if _, err := w.s.AddWorkInput(w.ctx, w.scope, w.task.ID, domain.WorkInput{Content: "请给「api」建 PR。"}, key("api retry")); err != nil {
+	input, err := w.s.AddWorkInput(w.ctx, w.scope, w.task.ID, domain.WorkInput{Content: "请给「api」建 PR。"}, key("api retry"))
+	if err != nil {
 		t.Fatal(err)
 	}
+	w.verifyPush(t, input.SourceMessageID, trees[1])
 	w.result(t, w.task.ID, "PR #42")
 	p := w.published(t, trees[1])
 	if p.PullRequest != 42 || len(w.running) > 0 {
@@ -257,4 +357,157 @@ func TestPublicationPromptSelectedResults(t *testing.T) {
 	}
 	api.expectWrites(t, "push create")
 	web.expectWrites(t, "")
+}
+
+func TestPublicationPromptPrivateChatCannotAuthorize(t *testing.T) {
+	f := newDirectFixture(t, false, nil)
+	repo := repositoryFixture(t, directProjectRoot(t), "")
+	project, err := f.s.CreateProject(f.ctx, domain.ProjectInput{Name: "测试项目", RootPath: repo.root}, key("project"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, err := f.s.CreateChannel(f.ctx, project.ID, domain.ChannelInput{Name: "项目频道"}, key("channel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := domain.Scope{ProjectID: project.ID, ChannelID: channel.ID}
+	chat := f.directChat(t, f.documentBot(t, "私聊助手"), project.ID, "沟通")
+	m := f.directSend(t, chat.ID, "修复后请推送并创建 PR。")
+	req := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunSucceeded)
+	if req.Boundary == nil || len(req.Boundary.WritableRoots) > 0 || strings.Contains(req.Prompt, "The workspace handles") || strings.Contains(req.Prompt, repo.root) {
+		t.Fatal("private chat acquired task permissions")
+	}
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		for _, s := range []domain.Scope{scope, m.Scope} {
+			if _, err := r.PublicationRequest(s, m.ID); !errors.Is(err, domain.NotFound) {
+				t.Fatal("private chat became a publication request", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := f.s.Tasks(f.ctx, scope, domain.PageQuery{}); err != nil || len(page.Items) != 0 {
+		t.Fatal("private chat dispatched task work", err)
+	}
+}
+
+func TestPublicationPromptTargetsSurvivePartialCompletion(t *testing.T) {
+	for _, mode := range []string{"restart", "withdraw", "failed"} {
+		t.Run(mode, func(t *testing.T) {
+			w := newPublicationPair(t)
+			api, web := w.remote(t, "api"), w.remote(t, "web")
+			flag := "hold"
+			if mode == "failed" {
+				flag = "fail"
+			}
+			marker := filepath.Join(api.commands, flag)
+			api.write(t, flag, "")
+			defer os.Remove(marker)
+			task, err := w.s.CreateTask(w.ctx, w.scope, domain.TaskInput{Title: "更新接口", AssigneeMemberID: w.owner.ID, RepositoryIDs: []domain.ID{w.scope.ProjectID, w.second}}, key("task"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			trees := w.finish(t, w.next(t), "web", "api")
+			in := domain.MessageInput{SubareaID: task.ID, Content: "请推送并建 PR"}
+			request := w.message(t, in, key("publish"))
+			w.verifyPush(t, request.Message.ID, trees[1])
+			w.result(t, task.ID, "fixture/web")
+			web.expectWrites(t, "push create")
+			api.expectWrites(t, "")
+			if mode != "failed" {
+				waitFor(t, func() bool { _, err := os.Stat(filepath.Join(api.commands, "waiting")); return err == nil })
+				if err := w.db.View(w.ctx, func(r domain.Reader) error {
+					q, err := r.PublicationRequest(w.scope, request.Message.ID)
+					if err != nil {
+						return err
+					}
+					if q.State != domain.PublicationReady || len(q.Targets) != 2 || q.Targets[0].Head == "" || q.Targets[0].Result != "" || q.Targets[1].Head == "" || !q.Targets[1].Succeeded {
+						t.Fatal("concurrent progress lost")
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			switch mode {
+			case "restart":
+				reopenFixture(t, &w.fixture)
+			case "withdraw":
+				w.message(t, domain.MessageInput{ReplyToMessageID: request.Message.ID, Content: "先别推送。"}, key("withdraw"))
+				w.result(t, task.ID, "已撤销")
+			case "failed":
+				w.result(t, task.ID, "已确认 1 个仓库")
+				w.result(t, task.ID, "1 个仓库未完成发布")
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "restart":
+				if err := w.s.Start(w.ctx); err != nil {
+					t.Fatal(err)
+				}
+				w.verifyPush(t, request.Message.ID, trees[0])
+				w.result(t, task.ID, "已确认 2 个仓库")
+			case "withdraw":
+				if _, err := w.s.WorktreePublication(w.ctx, w.scope.ProjectID, trees[0].ID, domain.PublicationPush); err != nil {
+					t.Fatal(err)
+				}
+			case "failed":
+				retry := w.message(t, domain.MessageInput{TaskID: task.ID, Content: "只给 api 提 PR。"}, key("retry"))
+				w.verifyPush(t, retry.Message.ID, trees[0])
+				w.result(t, task.ID, "fixture/api 的远端分支")
+			}
+			if replay := w.message(t, in, key("publish")); replay.Message.ID != request.Message.ID {
+				t.Fatal("original replay changed the request")
+			}
+			if mode == "withdraw" {
+				api.expectWrites(t, "")
+			} else {
+				api.expectWrites(t, "push create")
+			}
+			web.expectWrites(t, "push create")
+		})
+	}
+}
+
+func TestPublicationPromptRepositorySuffix(t *testing.T) {
+	w := namedPublicationPair(t, "网页", "网页仓")
+	api, web := w.remote(t, "api"), w.remote(t, "web")
+	create := func(ids ...domain.ID) (domain.Task, []domain.RepositoryWorktree) {
+		t.Helper()
+		task, err := w.s.CreateTask(w.ctx, w.scope, domain.TaskInput{Title: "修改返回值", AssigneeMemberID: w.owner.ID, RepositoryIDs: ids}, key("task-"+string(ids[0])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task, w.finish(t, w.next(t), "网页", "网页仓")
+	}
+	both, trees := create(w.scope.ProjectID, w.second)
+	for _, text := range []string{"请给网页仓建 PR。", "只推送网页仓的修改。"} {
+		result := w.message(t, domain.MessageInput{TaskID: both.ID, Content: text}, key(text))
+		if err := w.db.View(w.ctx, func(r domain.Reader) error {
+			if _, err := r.PublicationRequest(w.scope, result.Message.ID); !errors.Is(err, domain.NotFound) {
+				t.Fatal("ambiguous repository authorized", err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.result(t, both.ID, "「准确仓名」")
+	api.expectWrites(t, "")
+	web.expectWrites(t, "")
+	exact := w.message(t, domain.MessageInput{TaskID: both.ID, Content: "只推送「网页仓」的修改。"}, key("quoted"))
+	w.verifyPush(t, exact.Message.ID, trees[1])
+	w.result(t, both.ID, "fixture/web")
+	api.expectWrites(t, "")
+	web.expectWrites(t, "push")
+	only, single := create(w.second)
+	implicit := w.message(t, domain.MessageInput{TaskID: only.ID, Content: "请给网页仓建 PR。"}, key("full-name"))
+	w.verifyPush(t, implicit.Message.ID, single[0])
+	w.result(t, only.ID, "PR #42")
+	api.expectWrites(t, "")
+	web.expectWrites(t, "push push create")
 }

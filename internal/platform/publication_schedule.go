@@ -28,7 +28,7 @@ func (j publicationJob) slot() publicationSlot {
 
 func (j publicationJob) matches(current domain.PublicationRequest) bool {
 	return j.State == domain.PublicationReady && j.PublicationAuthority == current.PublicationAuthority &&
-		j.index < len(current.Targets) && j.Target == current.Targets[j.index] && j.Target.Result == ""
+		j.index >= 0 && j.index < len(current.Targets) && j.Target == current.Targets[j.index] && j.Target.Result == ""
 }
 
 func (s *Service) schedulePublications(ctx context.Context) {
@@ -90,6 +90,9 @@ func availablePublications(r domain.Reader, running map[publicationSlot]bool, de
 			break
 		}
 		for _, q := range requests {
+			if q.SourceMessageID <= after {
+				return nil, domain.Invalid
+			}
 			after = q.SourceMessageID
 			for i, target := range q.Targets {
 				if counts[q.TaskID] >= 2 {

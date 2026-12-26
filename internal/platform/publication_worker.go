@@ -187,22 +187,30 @@ func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) e
 		target := &current.Targets[q.index]
 		target.Result = result
 		target.Succeeded = pushed && (q.Action == domain.PublicationPush || created)
-		succeeded := 0
+		if len(current.Targets) == 1 {
+			return settlePublicationRequest(tx, events, current, result)
+		}
+		notice := publicationText(target.Name) + "：" + result
+		succeeded, remaining := 0, 0
 		for _, item := range current.Targets {
 			if item.Result == "" {
-				if err := savePublicationRequest(tx, &current); err != nil {
-					return err
-				}
-				return publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(target.Name)+"："+result)
+				remaining++
 			}
 			if item.Succeeded {
 				succeeded++
 			}
 		}
-		result = publicationResults(current.Targets)
-		if len(current.Targets) > 1 {
-			result = fmt.Sprintf("已确认 %d 个仓库的发布结果，共 %d 个仓库。\n%s", succeeded, len(current.Targets), result)
+		if remaining == 0 {
+			current.State = domain.PublicationSettled
+			current.Result = publicationResults(current.Targets)
+			notice += fmt.Sprintf("\n已确认 %d 个仓库发布成功。", succeeded)
+			if incomplete := len(current.Targets) - succeeded; incomplete > 0 {
+				notice += fmt.Sprintf("另有 %d 个仓库未完成发布，请核对各仓库的结果。", incomplete)
+			}
 		}
-		return settlePublicationRequest(tx, events, current, result)
+		if err := savePublicationRequest(tx, &current); err != nil {
+			return err
+		}
+		return publicationNotice(tx, events, q.Scope, q.TaskID, notice)
 	})
 }
