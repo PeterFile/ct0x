@@ -1,10 +1,12 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandidate,
   type MemoryFields, type MemoryItem, type PendingCandidate } from "../../api/botMemory";
+import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
 import { MemoryOrganization, useMemoryPage } from "./MemoryOrganization";
+import { MemoryPromotion } from "./MemoryPromotion";
 import { ScopeFields, useMemoryScopes, type Scopes } from "./MemoryScopes";
 import { changedMemory, type MemoryDraft, type MemoryPreview, type MemoryState } from "./useBotDocuments";
 import "./memory-entries.css";
@@ -99,15 +101,17 @@ type Props = {
   refresh: number;
   reload: () => void;
   editor: RefObject<HTMLTextAreaElement | null>;
+  promotionExit: RefObject<(() => void) | null>;
 };
 
-export function MemoryEntries({ state, browse, edit, preview, save, busy, exiting, refresh, reload, editor }: Props) {
+export function MemoryEntries({ state, browse, edit, preview, save, busy, exiting, refresh, reload, editor, promotionExit }: Props) {
   const { disk, draft, result, readError, view } = state;
   const page = useMemoryPage(disk?.items ?? []);
   const candidates = useCandidates(refresh, disk?.bot_id, view);
   const scopes = useMemoryScopes(disk?.items, draft, view && candidates.page?.items);
   const [choice, setChoice] = useState<Confirmation>();
   const [selected, setSelected] = useState<string>();
+  const [promotion, setPromotion] = useState<PromotionSource & { button: HTMLButtonElement }>();
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const organize = useRef<HTMLButtonElement>(null);
@@ -350,6 +354,9 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
             <MemoryInfo item={item} scopes={scopes}
               duplicate={item.revoked && !!item.source && currentSources.has(item.source.candidate_id)} />
             <div className="button-row">
+              {!locked && activeMemory(item) && scopes.available(item) && <button type="button" className="button-link"
+                onClick={event => setPromotion({ bot: disk.bot_id, revision: disk.revision, item, button: event.currentTarget })}>
+                提升为项目经验</button>}
               {!item.revoked && <button type="button" className="button-link" disabled={locked}
                 ref={item.id === selected || selected && item.source?.candidate_id === selected ? trigger : undefined} onClick={() => start(item)}>
                 {item.issue === "conflict" ? "核对记忆" : "编辑记忆"}</button>}
@@ -361,6 +368,11 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           </article>)}
         </>}
       </fieldset>}
+      {promotion && <MemoryPromotion initial={promotion} disk={disk} readError={readError} reload={reload}
+        exit={promotionExit} close={() => {
+          setPromotion(undefined);
+          (promotion.button.isConnected ? promotion.button : add.current)?.focus({ preventScroll: true });
+        }} />}
     </>}
   </section>;
 }

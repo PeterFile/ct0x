@@ -17,7 +17,7 @@ function names(items: (Project | Channel)[]) {
 
 type ChannelNames = { attempt: number; names?: Map<string, string>; error?: string };
 
-export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft, sources?: MemorySource[]) {
+export function useMemoryScopes(items?: MemoryItem[], draft?: Pick<MemoryDraft, "project_id" | "candidate">, sources?: MemorySource[]) {
   const [attempt, retry] = useReducer(value => value + 1, 0);
   const catalog = useCatalog<Project>(api + "/projects", attempt);
   const projects = useMemo(() => names(catalog.data?.filter(item => !item.archived_at) ?? []), [catalog.data]);
@@ -57,11 +57,14 @@ export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft, sourc
     const project = "项目 " + (projects.get(project_id) ?? project_id);
     return channel_id ? project + " · 频道 " + (channels.get(project_id)?.names?.get(channel_id) ?? channel_id) : project;
   }
+  function available({ project_id, channel_id }: MemoryFields) {
+    return !project_id || projects.has(project_id) && (!channel_id || channels.get(project_id)?.names?.has(channel_id));
+  }
   const projectsLocked = catalog.revision !== attempt || !!catalog.error;
   const missingSource = !!source && !loading && !error &&
     (!projects.has(source.project_id) || !channels.get(source.project_id)?.names?.has(source.channel_id));
   return { projects, projectsLocked, channels: selected ? channels.get(selected)?.names : undefined,
-    missingSource, loading, error, retry, label };
+    missingSource, loading, error, retry, label, available };
 }
 
 export type Scopes = ReturnType<typeof useMemoryScopes>;

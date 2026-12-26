@@ -47,6 +47,7 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
   const historyButton = useRef<HTMLButtonElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const memoryButton = useRef<HTMLButtonElement>(null);
+  const promotionExit = useRef<(() => void) | null>(null);
   const name = documentNames[kind];
   const content = draft?.content ?? disk?.content ?? "";
   const modified = [...dirty, ...waiting].join("、");
@@ -65,6 +66,7 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
 
   function leave(action: () => void) {
     if (busy) return;
+    if (promotionExit.current) return promotionExit.current();
     if (confirmation) continueEditing();
     else if (modified) setConfirmation({ kind: "exit", leave: action });
     else action();
@@ -135,6 +137,7 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
         </div>}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
           preview={previewMemory}
+          promotionExit={promotionExit}
           reload={reload} refresh={revision + refresh} exiting={!!confirmation} editor={editor} /> :
           !disk ? !readError && <p role="status">正在读取文档…</p> : <>
           <DocumentLocation key={disk.path} path={disk.path} />

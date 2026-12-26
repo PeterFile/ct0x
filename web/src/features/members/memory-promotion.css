@@ -1,0 +1,53 @@
+.memory-promotion.ui-dialog {
+  width: min(36rem, calc(100vw - var(--space-5)));
+  max-height: calc(var(--viewport-height, 100dvh) - var(--space-5));
+  font-size: var(--text-small);
+  overflow-wrap: anywhere;
+}
+.memory-promotion .ui-dialog-body {
+  grid-template-columns: minmax(0, 1fr);
+  overscroll-behavior: contain;
+  padding: var(--space-4);
+}
+.memory-promotion .ui-dialog-footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-3) var(--space-4);
+}
+.memory-promotion .button-row { justify-content: flex-end; }
+.memory-promotion code { white-space: normal; }
+.memory-promotion .technical-facts summary {
+  padding-block: var(--space-2);
+  font-size: var(--text-compact);
+}
+.memory-promotion .ops-facts > div {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: var(--space-1);
+}
+.memory-promotion [role="alert"] { color: var(--color-warning); }
+.memory-promotion [role="alert"] .memory-text { max-height: 5rem; }
+.memory-promotion h3 { font-size: var(--text-body); }
+.promotion-fields {
+  margin: 0;
+  display: grid;
+  gap: var(--space-3);
+}
+.promotion-fields dt, .promotion-impact { font-size: var(--text-compact); color: var(--color-secondary); }
+.promotion-impact strong {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.promotion-fields dd, .promotion-impact bdi {
+  display: block;
+  margin: var(--space-1) 0 0;
+  white-space: pre-wrap;
+  line-height: var(--leading-chat);
+  color: var(--color-text);
+}
+@media (pointer: coarse) {
+  .memory-promotion :is(button, input, select, summary) { min-height: 44px; }
+}

@@ -55,7 +55,7 @@ export type MemoryAction = { base_revision: string } & (
 );
 export type MemoryWrite = { key: string; body: MemoryAction; expected?: MemoryItem[] };
 
-function memoryPath(bot: string) {
+export function memoryPath(bot: string) {
   return api + "/bots/" + encodeURIComponent(bot) + "/memory";
 }
 
@@ -122,7 +122,7 @@ export function validCandidates(page: CandidatePage, bot: string, status: Memory
     new Set(page.items.map(item => item.candidate_id)).size === page.items.length;
 }
 
-function valid(value: BotMemory, bot: string) {
+export function validMemory(value: BotMemory, bot: string) {
   return value?.bot_id === bot && typeof value.revision === "string" && !!value.revision &&
     (value.conflict === undefined || typeof value.conflict === "boolean") &&
     (value.can_undo === undefined || typeof value.can_undo === "boolean") &&
@@ -142,7 +142,7 @@ function valid(value: BotMemory, bot: string) {
 
 export async function readMemory(bot: string, signal: AbortSignal) {
   const value = await request<BotMemory>(memoryPath(bot), { signal });
-  if (!valid(value, bot)) {
+  if (!validMemory(value, bot)) {
     throw new ApiError(0, { code: "unavailable", message: "记忆与所选 Bot 不符或内容不完整，请重新读取。" });
   }
   return value;
@@ -181,7 +181,7 @@ function matches({ items, revision, conflict, can_undo }: BotMemory, body: Memor
 
 export async function writeMemory(bot: string, { key, body, expected }: MemoryWrite) {
   const value = await request<BotMemory>(memoryPath(bot) + "/actions", { method: "POST", key, body });
-  if (!valid(value, bot) || !matches(value, body, expected)) {
+  if (!validMemory(value, bot) || !matches(value, body, expected)) {
     throw new ApiError(0, { code: "unavailable", message: "记忆回执与原请求不符，请核对最新内容。" });
   }
   return value;

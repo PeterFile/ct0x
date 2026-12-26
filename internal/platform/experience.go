@@ -170,6 +170,13 @@ func (s *Service) RetireExperience(ctx context.Context, project, id domain.ID, i
 		if message.Sequence <= confirmation.Sequence {
 			return out, domain.PreconditionFailed
 		}
+		sources, err := tx.ExperienceMemorySources([]domain.ID{id})
+		if err != nil {
+			return out, err
+		}
+		if source, ok := sources[id]; ok {
+			out.MemorySource = &source
+		}
 		at := now()
 		out.RetiredAt, out.Retirement = &at, &in
 		emit(events, domain.EventExperience, scope, id)

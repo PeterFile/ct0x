@@ -168,33 +168,47 @@ func (s *Service) withBotDocument(ctx context.Context, id domain.ID, kind domain
 	return s.accessDocument(ctx, id, kind, roots, edit)
 }
 
+func (s *Service) lockDocument(key domain.BotDocumentKey, roots documentRoots, create bool) (botDocument, func(), error) {
+	if key.RelativePath() == "" {
+		return botDocument{}, nil, domain.Invalid
+	}
+	dir := filepath.Dir(filepath.Join(s.cfg.DataDir, key.RelativePath()))
+	for _, root := range roots.projects {
+		if documentDirectoriesOverlap(root, dir) {
+			return botDocument{}, nil, documentOverlap
+		}
+	}
+	release := s.guardFiles("documents:" + dir)
+	open := roots.data.OpenExistingBotDocument
+	if create {
+		open = roots.data.OpenBotDocument
+	}
+	disk, err := open(key)
+	if err != nil {
+		release()
+		return botDocument{}, nil, documentError(err)
+	}
+	return botDocument{service: s, key: key, disk: disk}, func() {
+		disk.Close()
+		release()
+	}, nil
+}
+
 func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.BotDocumentKind, roots documentRoots, edit documentEdit) (domain.BotDocument, error) {
 	key := domain.BotDocumentKey{BotID: id, Kind: kind}
 	if kind == domain.UserDocument {
 		key.BotID = ""
 	}
-	if key.RelativePath() == "" {
-		return domain.BotDocument{}, domain.Invalid
-	}
-	dir := filepath.Dir(filepath.Join(s.cfg.DataDir, key.RelativePath()))
-	for _, root := range roots.projects {
-		if documentDirectoriesOverlap(root, dir) {
-			return domain.BotDocument{}, documentOverlap
-		}
-	}
-	release := s.guardFiles("documents:" + dir)
-	defer release()
-	disk, err := roots.data.OpenBotDocument(key)
+	doc, release, err := s.lockDocument(key, roots, true)
 	if err != nil {
-		return domain.BotDocument{}, documentError(err)
+		return domain.BotDocument{}, err
 	}
-	defer disk.Close()
-	doc := botDocument{service: s, key: key, disk: disk}
+	defer release()
 	current, err := doc.reconcile(ctx)
 	var invalidBackup string
 	if cursor, ok := s.documentScans.Load(key); ok {
 		if issue := cursor.(documentScan).invalid; issue != "" {
-			invalidBackup = disk.BackupPath(issue)
+			invalidBackup = doc.disk.BackupPath(issue)
 		}
 	}
 	if err == nil && edit != nil {
@@ -204,7 +218,7 @@ func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.
 	if err != nil {
 		return domain.BotDocument{}, err
 	}
-	current.Path, current.InvalidBackup = disk.Path, invalidBackup
+	current.Path, current.InvalidBackup = doc.disk.Path, invalidBackup
 	return current, nil
 }
 

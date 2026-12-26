@@ -72,6 +72,7 @@ type MemoryWrite struct {
 }
 
 type MemoryReader interface {
+	ExperienceMemorySources([]ID) (map[ID]ExperienceMemorySource, error)
 	MemoryCandidate(ID, ID) (MemoryCandidate, error)
 	ApprovedMemorySource(ID, ID) (*MemorySource, error)
 	MemoryCandidates(ID, string, PageQuery) (MemoryCandidatePage, error)
@@ -81,6 +82,7 @@ type MemoryReader interface {
 }
 
 type MemoryTransaction interface {
+	InsertExperienceMemorySource(ID, ExperienceMemorySource) error
 	InsertMemoryCandidate(MemoryCandidate) error
 	ReviewMemoryCandidate(bot, candidate, memory ID, at time.Time) error
 	InsertMemoryIndex(ID, string, MemoryIndex) error
