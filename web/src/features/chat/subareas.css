@@ -431,6 +431,14 @@
   .subarea-bar strong { font-size: var(--text-small); }
 }
 .subarea-bar > span { overflow-wrap: anywhere; }
+.subarea-bar .switch-status, .subarea-split-actions .switch-status {
+  min-height: 28px;
+  padding: 0 var(--space-1);
+  color: var(--color-warning);
+  font-size: var(--text-compact);
+}
+.executor-switch .ui-dialog-body { overflow-wrap: anywhere; }
+.executor-switch .ui-dialog-footer { justify-content: space-between; }
 .subarea-bar > p { width: 100%; }
 @container main (max-width: 520px) {
   .subarea-bar { gap: 6px; }

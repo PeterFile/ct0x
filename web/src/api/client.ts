@@ -1,11 +1,12 @@
 import { matchesImport, matchesSkillImport } from "./skills";
 import { confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
+import { matchesExecutorSwitch } from "./executorSwitch";
 import type {
-  AgentProfile, Attachment, Attempt, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -233,6 +234,7 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   const attempt = result as Attempt | undefined;
   if (/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/attempts$/.test(write.path)) {
     if (!attempt?.id || !attempt.task_id || attempt.state !== "starting" ||
+        attempt.id === (write.body as AttemptInput | undefined)?.active_attempt_id ||
         channelPath(attempt) + "/tasks/" + encodeURIComponent(attempt.task_id) + "/attempts" !== write.path) {
       throw new ApiError(0, { code: "unavailable", message: "新一轮执行回执与任务不符，请核对原请求。" });
     }
@@ -557,6 +559,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
+    if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
+        !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
+      throw new ApiError(0, { code: "unavailable", message: "切换回执与原请求不符。" });
+    }
     checkTaskDependencyReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);

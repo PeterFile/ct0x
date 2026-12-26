@@ -120,7 +120,7 @@ function NewDirectChat({ list, projects, close }: { list: DirectList; projects?:
             {choices?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
           </select>
         </label>
-        {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。</small>}
+        {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
         {bots.error && <p role="alert">Bot 读取失败，{bots.error} <button type="button" className="button-link" onClick={refresh}>重新读取</button></p>}
         {failure && <p role="alert">{failure}</p>}
       </div>
@@ -143,12 +143,13 @@ export function DirectChats({ list, projects, drafts }: { list: DirectList; proj
     {list.chats?.map(chat => {
       const draft = drafts.has(directPath(chat.id));
       const selected = chat.id === list.current;
-      const description = [chat.bot_name, chat.project_name, chat.unread && `${chat.unread} 条未读`, draft && "聊天草稿"].filter(Boolean).join("，");
+      const description = [chat.bot_name, chat.project_name, chat.read_only && "只读", chat.unread && `${chat.unread} 条未读`, draft && "聊天草稿"].filter(Boolean).join("，");
       return <div key={chat.id} className="tree-scope-row" data-selected={selected} data-unread={chat.unread > 0 || undefined}>
         <button className="tree-channel" type="button" aria-label={`私聊 ${chat.title}`} aria-description={description}
           aria-current={selected ? "page" : undefined} onClick={() => list.open(chat.id)}>
           <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
           <span>{chat.title}</span>
+          {chat.read_only && <small>只读</small>}
           {draft && <small className="channel-draft">草稿</small>}
           {chat.unread > 0 && <small className="inbox-unread">未读 {chat.unread}</small>}
         </button>
@@ -164,7 +165,7 @@ export function DirectHeader({ chat }: { chat?: DirectChat }) {
     <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={28} />
     <div>
       <h2>{chat.title}</h2>
-      <small>{chat.bot_name} · {chat.project_name || "未关联项目"}</small>
+      <small><span>{chat.bot_name} · {chat.project_name || "未关联项目"}</span>{chat.read_only && " · 只读"}</small>
     </div>
   </div>;
 }

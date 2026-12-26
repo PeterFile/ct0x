@@ -27,13 +27,15 @@
 .direct-modal select { min-width: 0; width: 100%; }
 .direct-heading > div { min-width: 0; }
 .direct-heading h2 { font-size: var(--text-body); line-height: 20px; }
-.direct-heading :is(h2, small) {
+.direct-heading :is(h2, small > span) {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .direct-heading small {
+  display: flex;
+  white-space: nowrap;
   font-size: var(--text-meta);
   color: var(--color-secondary);
   line-height: 1.3;

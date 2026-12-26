@@ -24,6 +24,7 @@ import { ChangeProjects } from "./features/changes/ChangeProjects";
 import { clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useRunTargets } from "./features/chat/RunDestination";
+import { ExecutorSwitch } from "./features/chat/ExecutorSwitch";
 import { useChatUploads } from "./features/chat/uploads";
 import { HistorySearch, type HistorySession } from "./features/chat/HistorySearch";
 import { captureReadingPosition } from "./features/chat/history";
@@ -221,10 +222,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const { changes, status, activity, activityFresh } = useEvents(!directId && selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
-  const directRevision = revision("direct_chat") + projectRevision + revision("bot") + Number(status === "live");
+  const bindingRevision = projectRevision + Number(status === "live");
+  const directRevision = revision("direct_chat") + bindingRevision + revision("bot");
   const directList = useCatalog<DirectChat>(directChatsPath, directRevision);
   const chats = useMemo(() => directList.data && directTitles(directList.data), [directList.data]);
   const direct = chats?.find(chat => chat.id === directId);
+  const directReady = directList.revision === directRevision && !directList.error;
+  const [verifiedBinding, setVerifiedBinding] = useState(bindingRevision);
+  useLayoutEffect(() => {
+    if (directReady) setVerifiedBinding(bindingRevision);
+  }, [directReady, bindingRevision]);
+  const directCheck = direct?.project_id && !direct.read_only && !directReady ?
+    directList.error ? "unavailable" : verifiedBinding !== bindingRevision ? "checking" : undefined : undefined;
   const refreshDirect = useCallback(() => invalidate("direct_chat"), []);
   const projects = useCatalog<Project>(`${api}/projects`, projectRevision);
   const availableProjects = useMemo(() => projects.data?.filter(item => !removedScopes.has(projectPath(item.id))), [projects.data, removedScopes]);
@@ -897,6 +906,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [], waiting,
     questionError: scopeArchived ? undefined : decisions.error,
     view: subareaView, onViewChange: setSubareaView,
+    executorSwitch: activeTask && !scopeArchived && !page && <ExecutorSwitch task={activeTask} targets={runTargets}
+      activity={activity} providerRevision={providerRevision} unavailable={!!tasks.error || !!members.error ||
+        !members.data?.some(member => member.id === activeTask.assignee_member_id && member.status === "active")} />,
     onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
   const trimmedSearch = searchInput.trim();
@@ -907,7 +919,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     const visible = !inbox && !page && (!mobile || (pane === "chat" && !panel));
-    if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} onDirectChange={refreshDirect}
+    if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
       messageRevision={revision("direct_chat", { entity_id: direct.id })} activityFresh={status === "live"}
       jump={jump?.path === location ? jump : undefined}
@@ -1001,7 +1013,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels} directChats={directList.error ? undefined : chats}
+      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels} directChats={directReady ? chats : undefined}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={<>

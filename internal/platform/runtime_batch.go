@@ -32,6 +32,20 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 				batch = append(batch, wake)
 			}
 		}
+		if first.TaskID != "" && first.AttemptID != "" {
+			x, err := r.CurrentExecutorSwitch(first.AssignmentID)
+			if err != nil {
+				return nil, 0, err
+			}
+			if x.Status == domain.SwitchReady && x.WakeupID == first.ID && x.DeliveryID == first.DeliveryID {
+				additional, err := r.PendingExecutorInputs(first)
+				if err != nil {
+					return nil, 0, err
+				}
+				through, err := r.TaskMessageTail(first.Scope, first.TaskID)
+				return append(batch, additional...), through, err
+			}
+		}
 		return batch, prior.ContextThrough, nil
 	}
 	if first.TaskID != "" {

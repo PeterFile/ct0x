@@ -88,7 +88,7 @@ func (s *Service) RestoreTask(ctx context.Context, scope domain.Scope, id domain
 		if stopped {
 			err = restoreStoppedTask(tx, events, scope, task.Task, policy)
 		} else {
-			_, err = startAttempt(tx, events, scope, id)
+			_, err = startAttempt(tx, events, scope, id, domain.AttemptInput{})
 		}
 		if err != nil {
 			return domain.Task{}, err

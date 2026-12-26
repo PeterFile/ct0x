@@ -4,7 +4,7 @@ import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeade
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
-import type { Task } from "../../api/types";
+import type { ExecutorSwitchInput, RunTarget, Task } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
@@ -675,4 +675,190 @@ it("整页栏与右侧分栏通过状态图标描述暴露重名消歧、不可�
   const unassignedSplit = render(<SubareaSplitHeader task={{ ...running, assignee_member_id: undefined }} context={{ ...baseContext, view: "split" }} onDetails={vi.fn()} onClose={vi.fn()} />);
   expect(screen.getByRole("img", { name: "进行中" })).toHaveAccessibleDescription("待分派");
   unassignedSplit.unmount();
+});
+
+const switchPath = path + "/tasks/a/executor-switch";
+const switching = "切换 Agent 和模型";
+const waitForTurn = "等待本轮结束后切换";
+const initialModel = { provider_id: "codex", model: "mini", thinking_level: "low" };
+const nextModel = { provider_id: "gemini", model: "pro", thinking_level: "high" };
+const owner: RunTarget = {
+  task_id: "a", turn_id: "turn-a", state: "running", member_id: "m", delegated: false, steerable: false, current_model: initialModel,
+};
+const waiting: NonNullable<RunTarget["pending_switch"]> = {
+  id: "switch-a", turn_id: owner.turn_id, status: "waiting", target: nextModel,
+};
+
+async function switchFixture(run: RunTarget | RunTarget[], post: (body: ExecutorSwitchInput) => Promise<Response>) {
+  localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: "p", channels: { p: "c" }, subareaId: "a" }));
+  const original = fetch;
+  const state = { items: Array.isArray(run) ? run : [run], offline: false, taskStatus: "running" };
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === switchPath) {
+      const body = JSON.parse(String(init?.body));
+      writes.push({ url, body });
+      return post(body);
+    }
+    if (url.startsWith("/api/v1/me/run-targets?")) {
+      return state.offline ? new Response(null, { status: 503 }) : Response.json({ items: state.items });
+    }
+    if (url.startsWith(path + "/tasks?")) return Response.json({ items: [{ ...task, status: state.taskStatus }] });
+    if (url === "/api/v1/providers") return Response.json([
+      { id: "codex", capabilities: { accounts: true }, account_spec: {}, models: [{ id: "mini", thinking_levels: ["low", "medium"] }] },
+      { id: "gemini", models: [{ id: "pro", thinking_levels: ["high"] }] },
+    ]);
+    if (url === "/api/v1/me/inbox/read") return Response.json({});
+    return original(url, init);
+  });
+  await act(async () => { render(<App />); });
+  return state;
+}
+
+async function chooseNextModel() {
+  await act(async () => { fireEvent.click(button(switching)); });
+  const dialog = within(screen.getByRole("dialog", { name: switching }));
+  expect(dialog.getByRole("button", { name: waitForTurn })).toBeDisabled();
+  expect(dialog.queryByRole("button", { name: "选择账号" })).toBeNull();
+  fireEvent.click(dialog.getByRole("button", { name: /选择 Agent 和模型，当前 codex/ }));
+  const picker = within(screen.getByRole("dialog", { name: "选择 Agent 和模型" }));
+  for (const name of ["gemini", "pro", "高", "应用选择"]) fireEvent.click(picker.getByRole("button", { name }));
+  expect(dialog.getByRole("button", { name: /选择 Agent 和模型，当前 gemini pro 高/ })).toHaveFocus();
+}
+
+it("只切换当前负责人的任务配置，等待、取消后保留草稿和焦点", async () => {
+  let respond!: (reply: Response) => void;
+  const state = await switchFixture([owner, { ...owner, task_id: "other" }, { ...owner, turn_id: "delegate", delegated: true }], async body => {
+    if (body.action === "wait") return new Promise(resolve => { respond = resolve; });
+    state.items = [owner];
+    return Response.json({ ...waiting, status: "cancelled" });
+  });
+  fireEvent.change(composer(), { target: { value: "请保留这段补充" } });
+  await chooseNextModel();
+  fireEvent.click(button(waitForTurn));
+  expect(button("立即切换")).toBeDisabled();
+  fireEvent.click(button(waitForTurn));
+  expect(writes).toEqual([{ url: switchPath, body: { turn_id: "turn-a", action: "wait", target: nextModel } }]);
+  state.items = [{ ...owner, pending_switch: waiting }];
+  await act(async () => { respond(Response.json(waiting)); });
+  expect(button("等待切换")).toHaveFocus();
+  fireEvent.click(button("等待切换"));
+  expect(screen.getByText("gemini pro 高")).toBeVisible();
+  await act(async () => { fireEvent.click(button("取消等待")); });
+  expect(button(switching)).toHaveFocus();
+  expect(writes[1]).toEqual({ url: switchPath, body: { turn_id: "turn-a", action: "cancel", switch_id: "switch-a" } });
+  expect(composer()).toHaveValue("请保留这段补充");
+});
+
+it.each([true, false])("立即切换说明中断和接续条件，停止时不可再提交，已有等待=%s", async pending => {
+  const stopping = { ...waiting, status: "stopping" as const };
+  const state = await switchFixture({ ...owner, pending_switch: pending ? waiting : undefined }, async () => {
+    state.items = [{ ...owner, state: "cancel_requested", pending_switch: stopping }];
+    return Response.json(stopping);
+  });
+  if (pending) fireEvent.click(button("等待切换"));
+  else await chooseNextModel();
+  expect(screen.getByText(/中断本轮.*确认.*退出/)).toBeVisible();
+  expect(button("立即切换")).toHaveAccessibleDescription(/中断本轮.*确认.*退出/);
+  await act(async () => { fireEvent.click(button("立即切换")); });
+  fireEvent.click(button("正在停止"));
+  expect(screen.queryByRole("button", { name: "立即切换" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "取消等待" })).toBeNull();
+  expect(writes).toEqual([{ url: switchPath, body: { action: "force", turn_id: "turn-a",
+    ...(pending ? { switch_id: "switch-a" } : { target: nextModel }) } }]);
+});
+
+it("切换时运行读取失败保留选择，轮次变化后禁止提交", async () => {
+  const state = await switchFixture(owner, async () => Response.json({}));
+  await chooseNextModel();
+  const dialog = within(screen.getByRole("dialog", { name: switching }));
+  state.offline = true;
+  act(() => source.dispatchEvent(new MessageEvent("turn", { lastEventId: "changed", data: JSON.stringify({ ...scope, type: "turn" }) })));
+  const retry = await dialog.findByRole("button", { name: "重新核对切换" });
+  expect(dialog.getByRole("button", { name: waitForTurn })).toBeDisabled();
+  expect(dialog.getByRole("button", { name: /选择 Agent 和模型，当前 gemini pro 高/ })).toBeVisible();
+  state.offline = false;
+  state.items = [{ ...owner, turn_id: "turn-b" }];
+  await act(async () => { fireEvent.click(retry); });
+  expect(dialog.getByText(/本轮运行或切换请求已变化/)).toBeVisible();
+  expect(dialog.getByRole("button", { name: "立即切换" })).toBeDisabled();
+  fireEvent.click(dialog.getByRole("button", { name: "关闭切换" }));
+  expect(button(switching)).toHaveFocus();
+  expect(writes).toEqual([]);
+});
+
+it("切换回执不匹配时保留原请求，拒绝再发另一种操作", async () => {
+  await switchFixture(owner, async () => Response.json({ ...waiting, turn_id: "other" }));
+  await chooseNextModel();
+  await act(async () => { fireEvent.click(button(waitForTurn)); });
+  expect(screen.getByText(/切换回执与原请求不符/)).toBeVisible();
+  expect(button("立即切换")).toBeDisabled();
+  expect(button(/选择 Agent 和模型，当前 gemini pro 高/)).toBeVisible();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toMatchObject([
+    { path: switchPath, body: { action: "wait", turn_id: "turn-a", target: nextModel } },
+  ]);
+});
+
+it("分栏中委派无切换入口，负责人只改推理级别时保留原模型和失败后的选择", async () => {
+  localStorage.setItem("aw:v1:subarea-view", JSON.stringify("split"));
+  const state = await switchFixture({ ...owner, delegated: true }, async () => Response.json({
+    error: { code: "conflict", message: "本轮暂时不能切换。" },
+  }, { status: 409 }));
+  const split = within(screen.getByRole("complementary", { name: "子区 整理目录" }));
+  expect(split.getByRole("option", { name: /当前委派/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: switching })).toBeNull();
+  state.items = [owner];
+  act(() => source.dispatchEvent(new MessageEvent("turn", { lastEventId: "new-owner", data: JSON.stringify({ ...scope, type: "turn" }) })));
+  const trigger = await split.findByRole("button", { name: switching });
+  await act(async () => { fireEvent.click(trigger); });
+  fireEvent.click(button(/选择 Agent 和模型，当前 codex/));
+  fireEvent.click(button("中"));
+  fireEvent.click(button("应用选择"));
+  expect(screen.queryByRole("button", { name: "选择账号" })).toBeNull();
+  await act(async () => { fireEvent.click(button(waitForTurn)); });
+  expect(screen.getByText("本轮暂时不能切换。")).toBeVisible();
+  expect(button(/选择 Agent 和模型，当前 codex mini 中/)).toBeVisible();
+  expect(writes).toEqual([{ url: switchPath, body: { action: "wait", turn_id: "turn-a",
+    target: { provider_id: "codex", model: "mini", thinking_level: "medium" } } }]);
+});
+
+it("另一处替换了同一轮的切换请求后，原对话框不能撤销或强制切换", async () => {
+  const state = await switchFixture({ ...owner, pending_switch: waiting }, async () => Response.json({}));
+  fireEvent.click(button("等待切换"));
+  const dialog = within(screen.getByRole("dialog", { name: switching }));
+  state.items = [{ ...owner, pending_switch: { ...waiting, id: "switch-b" } }];
+  act(() => source.dispatchEvent(new MessageEvent("turn", { lastEventId: "replacement", data: JSON.stringify({ ...scope, type: "turn" }) })));
+  expect(await dialog.findByText(/本轮运行或切换请求已变化/)).toBeVisible();
+  expect(button("取消等待")).toBeDisabled();
+  expect(button("立即切换")).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+it("模型选择器先处理 Escape，关闭切换对话框后焦点回到子区入口", async () => {
+  await switchFixture(owner, async () => Response.json({}));
+  fireEvent.click(button(switching));
+  fireEvent.click(button(/选择 Agent 和模型，当前 codex/));
+  const picker = screen.getByRole("dialog", { name: "选择 Agent 和模型" });
+  fireEvent.keyDown(within(picker).getByRole("searchbox"), { key: "Escape" });
+  expect(picker).not.toBeInTheDocument();
+  expect(button(/选择 Agent 和模型，当前 codex/)).toHaveFocus();
+  fireEvent(screen.getByRole("dialog", { name: switching }), new Event("cancel", { cancelable: true }));
+  expect(button(switching)).toHaveFocus();
+  expect(writes).toEqual([]);
+});
+
+it("任务转为等待你时仍可撤销负责人的等待切换，运行结束后不再显示切换", async () => {
+  const state = await switchFixture({ ...owner, pending_switch: waiting }, async () => {
+    state.items = [];
+    return Response.json({ ...waiting, status: "cancelled" });
+  });
+  const header = within(screen.getByRole("region", { name: "当前子区" }));
+  expect(header.getByRole("button", { name: "等待切换" })).toBeVisible();
+  state.taskStatus = "waiting_answer";
+  act(() => source.dispatchEvent(new MessageEvent("task", { lastEventId: "asked", data: JSON.stringify({ ...scope, type: "task" }) })));
+  await header.findByRole("img", { name: "等待你" });
+  await waitFor(() => expect(header.getByRole("button", { name: "等待切换" })).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(header.getByRole("button", { name: "等待切换" }));
+  await act(async () => { fireEvent.click(button("取消等待")); });
+  expect(writes).toEqual([{ url: switchPath, body: { turn_id: "turn-a", action: "cancel", switch_id: "switch-a" } }]);
+  expect(header.queryByRole("button", { name: /等待切换|切换 Agent 和模型/ })).toBeNull();
 });

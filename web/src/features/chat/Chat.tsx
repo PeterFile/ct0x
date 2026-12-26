@@ -50,7 +50,7 @@ import {
   type ComposerToken,
   type ComposerTrigger,
 } from "./composerTokens";
-import { clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
+import { attachmentText, clearSentDraft, draftAttachmentIDs, draftChanged, draftContent, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "./draft";
 import type { Draft, Quote, TaskReference } from "./draft";
 import type { ChatUpload } from "./uploads";
 import { MessageReferences, ReferenceDialog, ReferenceList, SyncMessage } from "./References";
@@ -195,6 +195,7 @@ export type ComposerPosition = Pick<HTMLTextAreaElement, "selectionStart" | "sel
 type Props = {
   channelName?: string;
   direct?: DirectChat;
+  directCheck?: "checking" | "unavailable";
   onDirectChange?: () => void;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
@@ -243,14 +244,16 @@ type Props = {
 
 export function Chat({
   channelName, direct, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision,
-  experienceShares, onOpenExperience,
+  experienceShares, onOpenExperience, directCheck,
   changes,
-  receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly = false,
+  receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
 }: Props) {
+  const readOnly = Boolean(archived || direct?.read_only || directCheck);
+  const filesUnavailable = Boolean(direct && readOnly);
   const draftKey = draftStorageKey(streamKey(path, subareaId));
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
@@ -292,9 +295,10 @@ export function Chat({
   const locationFailure = timeline.failure;
   const hasAnswers = feed.items.some(item => item.source_kind === "local_user_policy" && item.reply_to_message_id);
   const hasEntries = !subareaId && feed.items.some(item => item.subarea_entry || item.task_id);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setMessageMenu(null);
-  }, [path, subareaId, readOnly]);
+    if (filesUnavailable) setPreview(undefined);
+  }, [path, subareaId, readOnly, filesUnavailable]);
   useEffect(() => {
     if (!copyFeedback) return;
     const timer = window.setTimeout(() => setCopyFeedback(undefined), 2000);
@@ -340,6 +344,19 @@ export function Chat({
     if (seen && inbox) onRead?.(inbox);
   }, [seen, inbox?.through_message_id, onRead]);
   const textarea = useRef<HTMLTextAreaElement>(null);
+  const resumeDraft = useRef(false);
+  useLayoutEffect(() => {
+    if (!direct || !visible) return;
+    if (readOnly && document.activeElement === document.body) {
+      resumeDraft.current = !!directCheck;
+      timeline.list.current?.focus({ preventScroll: true });
+    } else if (!readOnly && resumeDraft.current) {
+      resumeDraft.current = false;
+      if (document.activeElement === timeline.list.current || document.activeElement === document.body) {
+        textarea.current?.focus({ preventScroll: true });
+      }
+    }
+  }, [direct, directCheck, readOnly, visible, timeline.list]);
   const returnFromReference = useRef(false);
   useLayoutEffect(() => {
     if (referenceOpen || !returnFromReference.current) return;
@@ -1227,7 +1244,8 @@ export function Chat({
             const references = <MessageReferences message={message} latest={taskId} task={linkedTask}
               subareaId={subareaId} names={names} onOpenTask={onOpenTask} />;
             const combined = notice && notice.result && taskId && linkedTask && !linkedTask.pause_state && !message.references?.length;
-            const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path} onPreview={setPreview}
+            const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
+              onPreview={filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
@@ -1366,8 +1384,8 @@ export function Chat({
         </LiveActivity>
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
-          <DirectActivity chat={direct} messages={feed.items} revision={messageRevision + Number(activityFresh)}
-            visible={visible} refresh={onDirectChange} onPreview={setPreview} />
+          {!readOnly && <DirectActivity chat={direct} messages={feed.items} revision={messageRevision + Number(activityFresh)}
+            visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
         {changed.error && <div className="button-row history-state" role="alert">
           <span>本页消息的文件变更读取失败</span>
@@ -1410,7 +1428,18 @@ export function Chat({
           timeline.latest();
         }}>回到最新消息</button>
       </div>}
-      {readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
+      {readOnly && direct ? <div className="composer-notice">
+        {direct.read_only ? <p role="status">关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。</p> :
+          directCheck === "unavailable" ? <p role="alert">暂时无法核对关联项目，不能发送消息或打开附件。{" "}
+            <button type="button" className="button-link" onClick={onDirectChange}>重新核对关联项目</button>
+          </p> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
+        {drafted && <details>
+          <summary>查看未发送的草稿</summary>
+          {draft.quote && <p>回复 {plainMessageExcerpt(draft.quote.content)}</p>}
+          {draft.content && <p className="scope-confirm-name">{draft.content}</p>}
+          {draft.attachments?.map(item => <p key={attachmentText(item)}>附件 {plainMessageExcerpt(attachmentText(item))}</p>)}
+        </details>}
+      </div> : readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
         <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} data-has-files={hasFiles || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -1639,7 +1668,7 @@ export function Chat({
       setSync(undefined);
       focusMessageAction(sync.message.id);
     }} />}
-    {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {!filesUnavailable && preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups}
       anchor={messageMenu.anchor} avoid={messageMenu.avoid} onClose={reason => {
         setMessageMenu(null);

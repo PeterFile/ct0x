@@ -36,6 +36,10 @@ class Events extends EventTarget {
     const data = JSON.stringify({ type: "direct_chat", entity_id, id: crypto.randomUUID() });
     Events.current.dispatchEvent(new MessageEvent("direct_chat", { data }));
   }
+  static projectChanged() {
+    const data = JSON.stringify({ type: "project", entity_id: project.id, id: crypto.randomUUID() });
+    Events.current.dispatchEvent(new MessageEvent("project", { data }));
+  }
 }
 
 beforeEach(() => {
@@ -180,6 +184,7 @@ it("窄屏选择真实项目后可返回列表，引用、发送失败和未确�
   expect(dialog.queryByRole("option", { name: "旧项目" })).toBeNull();
   fireEvent.change(dialog.getByRole("textbox", { name: "私聊名称" }), { target: { value: "项目复核" } });
   fireEvent.change(dialog.getByRole("combobox", { name: "关联项目" }), { target: { value: project.id } });
+  expect(dialog.getByText(/永久删除项目后/)).toHaveTextContent(/只读历史/);
   fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
   expect(await screen.findByText("林青 · 周报")).toBeVisible();
   expect(writes[0].body).toEqual({ bot_id: "bot", title: "项目复核", project_id: "p" });
@@ -589,4 +594,135 @@ it("旧核对回执晚到时不改变新未知轮次，也不续用先前的确�
   expect(writes).toHaveLength(1);
   fireEvent.click(button("核对私聊执行"));
   expect(screen.getByRole("dialog", { name: "核对私聊执行" })).toHaveTextContent("next");
+});
+
+const retired = { ...chat(a, "复核"), project_name: project.name, read_only: true };
+const bound = { ...chat(a, "复核"), project_name: project.name, project_id: project.id };
+const privateFile = direct + "/" + a + "/attachments/sample/content";
+
+it("项目删除通知到达时先暂停操作，确认只读后保留草稿与附件名，跨聊和重载仍隔离", async () => {
+  const chats: DirectChat[] = [bound, chat(b, "个人")];
+  const { feeds, fetcher, writes, reads, activities } = setup(chats, true);
+  feeds.set(a, [message(a, `历史资料 [报告.txt](${privateFile})`)]);
+  activities.set(a, { turn_id: "turn", state: "unknown" });
+  const view = render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 复核" }));
+  const editor = input();
+  type("保留的原稿");
+  fireEvent.click(await screen.findByRole("button", { name: "报告.txt" }));
+  await screen.findByText("私聊附件正文");
+  let finish!: (result: Response) => void;
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => url.startsWith(direct + "?")
+    ? new Promise<Response>(resolve => { finish = resolve; }) : fetcher(url, init));
+  Events.projectChanged();
+  await screen.findByText(/正在核对关联项目/);
+  expect(screen.queryByRole("dialog", { name: "报告.txt" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "核对私聊执行" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "报告.txt" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "回复" })).toBeNull();
+  expect(screen.queryByText(/关联项目已永久删除/)).toBeNull();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  chats[0] = retired;
+  vi.stubGlobal("fetch", fetcher);
+  await act(async () => finish(page(chats)));
+  expect(await screen.findByText(/关联项目已永久删除/)).toHaveTextContent("不再使用项目记忆和文件");
+  expect(button("私聊 复核")).toHaveTextContent("只读");
+  expect(button("私聊 复核")).toHaveAccessibleDescription(/周报.*只读/);
+  expect(screen.getByRole("heading", { name: "复核" }).parentElement).toHaveTextContent("林青 · 周报 · 只读");
+  expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
+  expect(screen.queryByLabelText("选择附件文件")).toBeNull();
+  expect(screen.queryByRole("button", { name: "添加附件" })).toBeNull();
+  expect(screen.getByText("报告.txt")).toBeVisible();
+  fireEvent.click(screen.getByText("查看未发送的草稿"));
+  expect(screen.getByText("保留的原稿")).toBeVisible();
+  fireEvent.click(button("私聊 个人"));
+  expect(input()).toHaveValue("");
+  type("我的独立草稿");
+  fireEvent.click(button("私聊 复核"));
+  view.unmount();
+  render(<App />);
+  await screen.findByText(/关联项目已永久删除/);
+  expect(await screen.findByText("报告.txt")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "报告.txt" })).toBeNull();
+  fireEvent.click(screen.getByText("查看未发送的草稿"));
+  expect(screen.getByText("保留的原稿")).toBeVisible();
+  fireEvent.click(button("私聊 个人"));
+  expect(input()).toHaveValue("我的独立草稿");
+  expect(reads.filter(url => url === privateFile)).toHaveLength(1);
+  expect(writes).toEqual([]);
+});
+
+it("只读私聊允许更新实际读位，不读取运行或附件，不展示回复或核对操作", async () => {
+  const { feeds, reads, writes, activities } = setup([{ ...retired, unread: 1, first_unread_message_id: "m1", last_message_id: "m1" }]);
+  feeds.set(a, [message(a, `![截图.png](${privateFile})`)]);
+  activities.set(a, { turn_id: "old", state: "unknown" });
+  vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private callback: (entries: unknown[]) => void) {}
+    observe(target: Element) { this.callback([{ target, isIntersecting: true, intersectionRect: { height: 18 } }]); }
+    disconnect() {}
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 复核" }));
+  expect(await screen.findByText("截图.png")).toBeVisible();
+  await waitFor(() => expect(button("私聊 复核")).not.toHaveTextContent("未读"));
+  expect(screen.queryByRole("button", { name: "回复" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "核对私聊执行" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "截图.png" })).toBeNull();
+  expect(reads.filter(url => url.endsWith("/activity") || url.endsWith("/content"))).toEqual([]);
+  expect(writes).toEqual([{ path: direct + "/" + a + "/read", body: { through_message_id: "m1" }, key: expect.any(String) }]);
+});
+
+it("关联项目核对失败时暂停发送，不把暂时失败当删除，恢复后仍可继续原稿", async () => {
+  const { writes, options } = setup([bound], true);
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 复核" }));
+  const editor = input();
+  editor.focus();
+  type("待补充");
+  options.unavailable = true;
+  Events.projectChanged();
+  await screen.findByText(/暂时无法核对关联项目/);
+  expect(screen.getByRole("region", { name: "消息时间线" })).toHaveFocus();
+  expect(button("私聊 复核")).not.toHaveTextContent("只读");
+  expect(screen.queryByText(/关联项目已永久删除/)).toBeNull();
+  fireEvent.keyDown(editor, { key: "Enter" });
+  expect(writes).toEqual([]);
+  options.unavailable = false;
+  fireEvent.click(button("重新核对关联项目"));
+  expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("待补充");
+  expect(button("发送")).toBeEnabled();
+});
+
+it("只有服务端确认只读后才能清除待确认发送与核对，已读请求仍有效", async () => {
+  const chats: DirectChat[] = [];
+  const { options, writes, reads } = setup(chats);
+  const saved = [
+    { path: direct + "/" + a + "/messages", body: { content: "原消息" } },
+    { path: direct + "/" + a + "/reconcile", body: { turn_id: "old" } },
+    { path: direct + "/" + a + "/read", body: { through_message_id: "m1" } },
+  ].map((write, index) => ({ ...write, key: "key" + index, method: "POST" }));
+  localStorage.setItem("aw:v1:writes", JSON.stringify(saved));
+  options.unavailable = true;
+  render(<App />);
+  await screen.findByText(/私聊读取失败/);
+  fireEvent.click(button("写入待确认"));
+  const journal = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  for (const retry of journal.getAllByRole("button", { name: "重试原请求" })) expect(retry).toBeDisabled();
+  expect(journal.queryByText("清除失效记录")).toBeNull();
+  options.unavailable = false;
+  Events.projectChanged();
+  await waitFor(() => expect(reads.filter(path => path.startsWith(direct + "?"))).toHaveLength(2));
+  expect(journal.queryByText("清除失效记录")).toBeNull();
+  expect(pendingWrites()).toEqual(saved);
+  chats.push(retired);
+  Events.projectChanged();
+  await waitFor(() => expect(journal.getAllByText(/关联项目已永久删除，此私聊已只读/)).toHaveLength(2));
+  expect(journal.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+  const clear = journal.getAllByRole("button", { name: "清除失效记录" });
+  expect(clear).toHaveLength(2);
+  clear.forEach(button => fireEvent.click(button));
+  expect(pendingWrites()).toEqual([saved[2]]);
+  expect(writes).toEqual([]);
 });
