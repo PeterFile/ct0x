@@ -38,7 +38,7 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
 		original := preview
 		original.Branch = state.seal.Branch
-		if worktreeSealFromPreview(state.attempt.ID, original, state.volume) != state.seal {
+		if worktreeSealFromPreview(state.treeID, original, state.volume) != state.seal {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
 		if state.volume != nil {
@@ -97,7 +97,12 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 		return state, err
 	}
 	a, t := state.attempt, state.turn
-	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, a.ID); err != nil {
+	if job.repository.ID != "" && (state.repository == nil || state.repository.ID != job.repository.ID ||
+		t.Scope != job.turn.Scope || a.TaskID != job.turn.TaskID || a.TaskRevision != job.attempt.TaskRevision || t.Receipt == nil ||
+		t.Receipt.BoundaryEnforcement != domain.BoundaryEnforced) {
+		return state, domain.PreconditionFailed
+	}
+	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, state.treeID); err != nil {
 		return state, err
 	}
 	if state.application.State == domain.WorktreeApplicationConfirmed {

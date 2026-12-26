@@ -25,7 +25,7 @@ func (s *Service) ChangeFile(ctx context.Context, project, run domain.ID, key st
 
 func (job run) worktreeSourceRoot() domain.ProjectRoot {
 	for _, g := range job.sources {
-		if g.ResolvedRoot == job.project.RootPath && g.MemberID == job.member.ID {
+		if g.MemberID == job.member.ID && (job.repository.ID != "" && g.ID == job.repository.ID || job.repository.ID == "" && g.ResolvedRoot == job.project.RootPath) {
 			return g
 		}
 	}
@@ -62,7 +62,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 		slog.Warn("原目录身份变化，未记录工作树变更", "attempt_id", job.attempt.ID)
 		return seal, result
 	}
-	state := worktreeReviewState{attempt: job.attempt, treeID: job.attempt.ID, root: directory.LocalPath}
+	state := worktreeReviewState{attempt: job.attempt, treeID: job.treeID, root: directory.LocalPath}
 	if volume.sealed {
 		state.volume = &volume.after
 	}
@@ -72,7 +72,7 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 		defer cancel()
 	}
 	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
-		actual := worktreeSealFromPreview(job.attempt.ID, preview, state.volume)
+		actual := worktreeSealFromPreview(job.treeID, preview, state.volume)
 		if seal.Revision != "" && actual != seal {
 			return workspacefs.ErrWorktreeReviewChanged
 		}
@@ -96,6 +96,9 @@ func (s *Service) captureWorktreeChanges(ctx context.Context, job run, seal doma
 	})
 	if err != nil {
 		slog.Warn("工作树终态差异不可用", "attempt_id", job.attempt.ID, "error", err)
+		if job.repository.ID != "" {
+			return domain.WorktreeSeal{}, domain.RunChanges{}
+		}
 		return seal, domain.RunChanges{}
 	}
 	return seal, result

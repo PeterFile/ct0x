@@ -12,7 +12,7 @@ const taskBeforeStatus = `SELECT t.id,t.project_id,t.channel_id,t.title,t.descri
 	COALESCE(t.assignee_member_id,''),`
 const taskAfterStatus = `,t.revision,COALESCE(t.active_attempt_id,''),COALESCE(t.completed_attempt_id,''),t.completed_at,
 	t.cancelled_at,t.cancel_reason,t.created_at,` + taskPauseStatus + `,NULLIF((SELECT json_group_array(repository_id ORDER BY position)
-    FROM task_repositories WHERE task_id=t.id),'[]')`
+	FROM task_repositories WHERE task_id=t.id),'[]')`
 const taskPauseStatus = `CASE WHEN t.status='open' AND (` + taskPauseEvent + `)='pause_requested' THEN
 		CASE WHEN EXISTS(SELECT 1 FROM turns x WHERE x.task_id=t.id AND x.state IN ` + activeRunStates + `)
 			OR EXISTS(SELECT 1 FROM resource_claims c JOIN turns x ON x.id=c.turn_id WHERE x.task_id=t.id)

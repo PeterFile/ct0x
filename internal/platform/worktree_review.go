@@ -32,10 +32,13 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 		return state, err
 	}
 	state.treeID = attemptID
-	if len(a.RepositoryWorktrees) > 0 {
-		repos, err := r.TaskRepositories(domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID)
-		if err != nil {
-			return state, err
+	repos, err := r.TaskRepositories(domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID)
+	if err != nil {
+		return state, err
+	}
+	if len(repos) > 0 || len(a.RepositoryWorktrees) > 0 {
+		if len(a.RepositoryWorktrees) == 0 || a.Worktree == nil || a.RepositoryWorktrees[0].Worktree == nil || *a.RepositoryWorktrees[0].Worktree != *a.Worktree {
+			return state, domain.PreconditionFailed
 		}
 		a.Worktree = nil
 		for i, tree := range a.RepositoryWorktrees {
@@ -83,6 +86,9 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	state.volume, err = readWorktreeVolume(r, state.turn, a.ID)
 	if err != nil {
 		return state, err
+	}
+	if state.repository != nil && state.volume != nil {
+		return state, domain.PreconditionFailed
 	}
 	state.seal, err = r.WorktreeSeal(projectID, attemptID)
 	if err != nil {

@@ -68,23 +68,6 @@ func verifyTaskRepository(r domain.Reader, repo domain.ProjectRepository) error 
 }
 
 func selectedTaskSources(r domain.Reader, task domain.Task, member domain.ID) ([]domain.ProjectRoot, error) {
-	scope := domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}
-	repos, err := r.TaskRepositories(scope, task.ID)
-	if err != nil {
-		return nil, err
-	}
-	if len(repos) != len(task.RepositoryIDs) || len(repos) == 0 {
-		return nil, repositoryChanged
-	}
-	sources := make([]domain.ProjectRoot, len(repos))
-	for i, repo := range repos {
-		if repo.ID != task.RepositoryIDs[i] {
-			return nil, repositoryChanged
-		}
-		if err := verifyTaskRepository(r, repo); err != nil {
-			return nil, err
-		}
-		sources[i] = repositorySource(repo, member)
-	}
-	return sources, nil
+	sources, _, err := claimTaskRepositories(r, task, member)
+	return sources, err
 }
