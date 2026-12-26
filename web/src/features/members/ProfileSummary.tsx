@@ -1,8 +1,8 @@
-import type { AgentProfile, ProviderStatus } from "../../api/types";
+import type { BotModel, ProviderStatus } from "../../api/types";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { levels } from "./ModelFields";
 
-export function ProfileSummary({ profile, providers, showId }: { profile: AgentProfile; providers: ProviderStatus[]; showId?: boolean }) {
+export function ProfileSummary({ profile, providers, showId }: { profile: BotModel; providers: ProviderStatus[]; showId?: boolean }) {
   const name = providers.find(provider => provider.id === profile.provider_id)?.display_name;
   const level = profile.thinking_level;
   const model = profile.model || "默认模型";

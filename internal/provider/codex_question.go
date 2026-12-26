@@ -3,6 +3,7 @@ package provider
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -19,6 +20,7 @@ type codexQuestion struct {
 	operation          commandOperation
 	permission         *codexTurnEvents
 	reject, decision   string
+	autoDeclined       bool
 }
 
 type codexInput struct {
@@ -82,6 +84,9 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 		(json.Unmarshal(frame.ID, &number) != nil && (json.Unmarshal(frame.ID, &text) != nil || text == "")) {
 		return protocolError
 	}
+	if cancelRequested(c.interrupt) {
+		return c.rejectRequest(frame.ID)
+	}
 	if digest, exists := t.approvalIDs[rpcRequestID(frame.ID)]; exists {
 		if frame.Method != "item/commandExecution/requestApproval" || sha256.Sum256(frame.Params) != digest {
 			return protocolError
@@ -95,10 +100,14 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 				return err
 			}
 		}
-		if q.openPermission(c, t, frame, open) {
+		err := q.openPermission(c, t, frame, open)
+		if err == nil {
 			return nil
 		}
-		t.permissionFailure = approvalBlocked
+		t.blockApproval(err)
+		if cancelRequested(c.interrupt) {
+			return nil
+		}
 	case "item/fileChange/requestApproval", "item/permissions/requestApproval", "execCommandApproval", "applyPatchApproval":
 		t.permissionFailure = approvalBlocked
 	case "mcpServer/elicitation/request":
@@ -140,7 +149,15 @@ func (q *codexQuestion) requestFrame(c *codexProtocol, t *codexTurnEvents, frame
 	return nil
 }
 
-func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, frame codexFrame, open domain.OpenQuestion) bool {
+func (t *codexTurnEvents) blockApproval(err error) {
+	if errors.Is(err, domain.PreconditionFailed) {
+		t.staleApproval = true
+	} else {
+		t.permissionFailure = approvalBlocked
+	}
+}
+
+func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, frame codexFrame, open domain.OpenQuestion) error {
 	var kind, environment, thread, turn, item string
 	var ignore json.RawMessage
 	var options []json.RawMessage
@@ -150,7 +167,7 @@ func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, fra
 		"threadId": &thread, "turnId": &turn, "itemId": &item, "kind": &kind, "environmentId": &environment, "command": &op.command, "cwd": &op.cwd, "availableDecisions": &options,
 		"startedAtMs": &ignore, "reason": &ignore, "commandActions": &ignore, "proposedExecpolicyAmendment": &ignore,
 	}, false) != nil || thread != t.thread || turn != t.turn || kind != "command" || environment != "local" || op.command == "" || t.commands[item] != op {
-		return false
+		return domain.Forbidden
 	}
 	allow, deny := false, ""
 	for _, option := range options {
@@ -166,11 +183,11 @@ func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, fra
 		}
 	}
 	if !allow || deny == "" {
-		return false
+		return domain.Forbidden
 	}
 	prompt, err := op.prompt(c.w.ctx, open, thread, "codex-permission:"+turn+":"+item, "Codex", t.activity.token)
 	if err != nil {
-		return false
+		return err
 	}
 	if t.approvalIDs == nil {
 		t.approvalIDs = make(map[string][sha256.Size]byte)
@@ -178,7 +195,7 @@ func (q *codexQuestion) openPermission(c *codexProtocol, t *codexTurnEvents, fra
 	t.approvalIDs[key] = sha256.Sum256(frame.Params)
 	t.commands[item] = commandOperation{}
 	*q = codexQuestion{id: frame.ID, request: codexInput{ItemID: item}, prompt: prompt, permission: t, operation: op, reject: deny}
-	return true
+	return nil
 }
 
 func (q *codexQuestion) reply(c *codexProtocol) error {
@@ -189,19 +206,23 @@ func (q *codexQuestion) reply(c *codexProtocol) error {
 			if err == nil && allowOnce(answer) {
 				q.decision = "accept"
 			} else if err != nil || answer.Permission != domain.DenyOnce {
-				t.permissionFailure = approvalBlocked
+				q.autoDeclined = true
+				t.blockApproval(err)
 			}
 		}
 		if err := c.w.ctx.Err(); err != nil {
 			return err
 		}
-		if len(c.w.incoming) != 0 {
+		if cancelRequested(c.interrupt) || len(c.w.incoming) != 0 {
 			return nil
 		}
 		q.prompt.Ready = nil
 		return c.w.send(map[string]any{"id": q.id, "result": map[string]string{"decision": q.decision}})
 	}
 	answer, err := q.prompt.Claim(c.w.ctx)
+	if cancelRequested(c.interrupt) {
+		return nil
+	}
 	if err != nil {
 		id := q.id
 		q.close()
@@ -269,7 +290,7 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 					q.close()
 					return nil
 				}
-				if q.resolved && t.permissionFailure == "" && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
+				if q.resolved && !q.autoDeclined && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
 					item.Command == q.operation.command && item.CWD == q.operation.cwd {
 					return q.recordReceived(c)
 				}
@@ -301,6 +322,9 @@ func (q *codexQuestion) recordReceived(c *codexProtocol) error {
 
 func (q *codexQuestion) resumed(c *codexProtocol) error {
 	defer q.close()
+	if q.autoDeclined {
+		return nil
+	}
 	if err := q.recordReceived(c); err != nil {
 		return err
 	}

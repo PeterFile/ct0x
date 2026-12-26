@@ -14,7 +14,9 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 		WHERE e.project_id=?2 AND e.channel_id=?3 AND e.actor_id=?4 AND e.payload_json->>'continued_from' IS NOT NULL
 	), owners AS (
 		SELECT id,turn_id FROM attempts WHERE id IN sources AND task_id=?5 AND assignment_id=?6
-			AND task_revision=?7 AND state='succeeded'
+			AND task_revision=?7 AND (state='succeeded' OR (state='aborted' AND EXISTS (
+				SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=?6 AND x.attempt_id=attempts.id AND x.turn_id=attempts.turn_id
+					AND x.status IN ('ready','applied'))))
 	)
 	SELECT EXISTS(SELECT 1 FROM wakeups w
 		JOIN deliveries v ON v.id=w.delivery_id AND v.project_id=w.project_id AND v.channel_id=w.channel_id AND v.recipient_member_id=w.member_id
@@ -23,6 +25,9 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 		JOIN mandates g ON g.id=a.mandate_id AND g.task_id=w.task_id AND g.status='active'
 		WHERE w.project_id=?2 AND w.channel_id=?3 AND w.member_id=?4 AND w.task_id=?5 AND w.assignment_id=?6
 			AND w.id=?8 AND w.delivery_id=?9 AND w.attempt_id=?10 AND w.state='claimed'
+			AND NOT EXISTS(SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=w.assignment_id AND x.wakeup_id=w.id
+				AND (x.attempt_id<>?1 OR x.mandate_id<>g.id OR x.authority_generation<>g.authority_generation OR x.task_revision<>?7
+					OR x.status NOT IN ('ready','applied') OR x.delivery_id<>w.delivery_id))
 			AND (w.assignment_id=?12 OR (w.reason='task_input' AND EXISTS(
 				SELECT 1 FROM audit_events e INDEXED BY idx_audit_events_entity
 				JOIN assignments prior ON prior.id=?12 AND prior.task_id=w.task_id AND prior.status='completed'
@@ -41,6 +46,9 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 				AND COALESCE(d.question_json->>'action','')='' AND d.assignment_id=a.id AND d.task_revision=?7
 				AND d.owner_member_id=w.member_id AND d.author_member_id=d.owner_member_id
 				AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation))
+			OR (w.reason='execution_switch' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=w.task_id AND EXISTS(
+				SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=w.assignment_id AND x.attempt_id=?1 AND x.wakeup_id=w.id
+				AND x.delivery_id=w.delivery_id AND x.mandate_id=g.id AND x.authority_generation=g.authority_generation AND x.status IN ('ready','applied')))
 			OR (w.reason='task_resume' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=w.task_id AND EXISTS(
 				SELECT 1 FROM audit_events e WHERE e.entity_type='task_pause' AND e.entity_id=w.task_id AND e.event_type='resumed'
 				AND e.project_id=w.project_id AND e.channel_id=w.channel_id AND e.payload_json->>'notice_id'=m.id

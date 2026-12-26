@@ -220,6 +220,9 @@ type Reader interface {
 	MessagesByID(Scope, []ID) (map[ID]Message, error)
 	PrivateDiscussionReplies(Scope, ID) ([]Message, error)
 	LatestMessageDispatch(Scope, ID) (DispatchIntent, error)
+	DeadLetters(Scope, DeadLetterQuery, []ID) (Page[DeadLetterRecord], error)
+	DeadLetterHistory(Scope, ID) ([]DeadLetterEvent, error)
+	UnsentDelivery(Wakeup) (bool, error)
 	InterruptedAdministrator(Scope) (ID, error)
 	PendingChannelRoutes(int) ([]DispatchIntent, error)
 	AssignmentRequests(Scope, ID) ([]AuditEvent, error)
@@ -247,6 +250,15 @@ type Reader interface {
 	TurnHasAdditionalInput(ID) (bool, error)
 	LastDeliveryTurn(Scope, ID) (Turn, error)
 	Turn(ID) (Turn, error)
+	ExecutorSwitchOwner(TaskDetails, ID) (bool, error)
+	ExecutorInputOutstanding(ID) (bool, error)
+	ExecutorRetrySource(TaskDetails, TaskExecutorSwitch) (Turn, error)
+	PendingExecutorInputs(Wakeup) ([]Wakeup, error)
+	ExecutorSwitchRetry(Attempt, Wakeup) (bool, error)
+	ExecutorSwitchMatches(TaskExecutorSwitch, Wakeup) (bool, error)
+	CurrentExecutorSwitch(assignment ID) (TaskExecutorSwitch, error)
+	PreviousExecutorTurns(TaskExecutorSwitch) ([]Turn, error)
+	ExecutorSwitchInputPending(TaskExecutorSwitch) (bool, error)
 	TurnRoute(ID) (ExecutionRoute, error)
 	ActiveTurns() ([]Turn, error)
 	HasRetiredExecution(Scope, ID) (bool, error)
@@ -390,9 +402,13 @@ type Transaction interface {
 	AcceptDelivery(ID, time.Time) error
 	SaveWakeup(Wakeup) error
 	SaveDispatch(DispatchIntent) error
+	RecordDeadLetterAction(DeadLetter, DeadLetterState, []ID, time.Time) error
+	RequeueDeadLetter(Wakeup, time.Time) error
 	SaveSession(Session) error
 	MarkInterruptedCompactions(time.Time, string) error
 	InsertTurn(Turn) error
+	RetryExecutorSwitch(TaskExecutorSwitch, ID, Attempt) error
+	SaveExecutorSwitch(TaskExecutorSwitch, ExecutorSwitchStatus) error
 	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
 	SavePublicationRequest(PublicationRequest) error

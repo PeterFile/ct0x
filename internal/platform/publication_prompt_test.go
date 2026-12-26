@@ -513,3 +513,49 @@ func TestPublicationPromptReplyRevokesOriginalRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestPublicationPromptExecutorSwitchWithdrawsPriorRequest(t *testing.T) {
+	for _, action := range []domain.ExecutorSwitchAction{domain.SwitchWait, domain.SwitchForce} {
+		t.Run(string(action), func(t *testing.T) {
+			f := newPublicationFixture(t)
+			f.remote(t, f.preview(t, domain.PublicationPush))
+			f.executor = switchProvider{f.p}
+			f.restart(t, f.db)
+			ready := budgetedDiscussionProvider(f.fixture)
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			task, err := f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "修复登录后推送", AssigneeMemberID: f.task.AssigneeMemberID}, key("switchable"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return len(ready) > 0 })
+			before := <-ready
+			publicationFile(t, filepath.Join(before.request.CWD, "draft.txt"), "retained")
+			target := domain.BotModel{ProviderID: "other", Model: "pro", ThinkingLevel: "high"}
+			in := domain.ExecutorSwitchInput{TurnID: before.id.TurnID, Action: action, Target: &target}
+			if _, err := f.s.SwitchTaskExecutor(f.ctx, f.scope, task.ID, in, key("switch")); err != nil {
+				t.Fatal(err)
+			}
+			before.finish <- "原负责人已完成"
+			waitFor(t, func() bool { return len(ready) > 0 })
+			after := <-ready
+			if after.request.ProviderID != "other" || after.id.AttemptID == before.id.AttemptID {
+				t.Fatal("executor did not change")
+			}
+			if draft, err := os.ReadFile(filepath.Join(after.request.CWD, "draft.txt")); err != nil || string(draft) != "retained" {
+				t.Fatal("lost prior work")
+			}
+			after.finish <- "完成"
+			waitFor(t, func() bool {
+				current, err := f.s.Task(f.ctx, f.scope, task.ID)
+				return err == nil && current.CompletedAttemptID == after.id.AttemptID
+			})
+			f.publicationMessage(t, task.ID, "已撤销")
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			f.expectWrites(t, "")
+		})
+	}
+}

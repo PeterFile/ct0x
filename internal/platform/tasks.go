@@ -236,14 +236,9 @@ func interruptTaskTurns(tx domain.Transaction, events *[]domain.Event, scope dom
 		if turn.State == domain.RunUnknown || turn.State == domain.RunCancelRequested {
 			continue
 		}
-		turn.State, turn.CancelRequestedAt, turn.UpdatedAt = domain.RunCancelRequested, &at, at
-		if err := tx.UpdateTurn(turn, turn.ClaimToken); err != nil {
+		if err := requestTurnStop(tx, events, &turn, at); err != nil {
 			return nil, err
 		}
-		if err := updateAttempt(tx, turn); err != nil {
-			return nil, err
-		}
-		emit(events, domain.EventTurn, turn.Scope, turn.ID)
 		signals = append(signals, turn)
 	}
 	return signals, nil
@@ -384,7 +379,32 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 	}
-	_, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID})
+	if _, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID}); err != nil {
+		return w, err
+	}
+	if retried, err := retryExecutorOnInput(tx, events, t, source, ""); err != nil || retried {
+		return w, err
+	}
 	emit(events, domain.EventTask, scope, id)
-	return w, err
+	return w, nil
+}
+
+func retryExecutorOnInput(tx domain.Transaction, events *[]domain.Event, t domain.TaskDetails, source domain.Message, authorTurn domain.ID) (bool, error) {
+	if t.ActiveAttemptID == "" || t.Assignment == nil || source.SenderID != domain.LocalUser {
+		return false, nil
+	}
+	x, err := tx.CurrentExecutorSwitch(t.Assignment.ID)
+	if err != nil || x.Status != domain.SwitchReady || x.DeliveryID == "" || authorTurn != "" && authorTurn != x.TurnID {
+		return false, err
+	}
+	failed, err := tx.ExecutorRetrySource(t, x)
+	if err != nil || failed.ID == "" || source.CreatedAt.Before(failed.UpdatedAt) {
+		return false, err
+	}
+	current, err := tx.TaskView(source.Scope, t.ID)
+	if err != nil || current.RetryExecutorSwitch == nil || current.RetryExecutorSwitch.ID != x.ID || !current.Startable {
+		return false, err
+	}
+	_, err = startTaskAttempt(tx, events, source.Scope, t, x)
+	return true, err
 }

@@ -495,6 +495,7 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 		cmd.Env = append(cmd.Env, "CLAUDE_CODE_EXTRA_BODY="+string(extra))
 	}
 	cmd.Env = cleanProcessEnv(cmd.Env, workDir)
+	var gate *workerGate
 	if req.Boundary != nil {
 		var files []executableFile
 		if binding != nil {
@@ -539,9 +540,10 @@ func (p *claudeDriver) runClaudeOnce(ctx context.Context, selection domain.Provi
 			return r, false, wrapErr
 		}
 		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
+		gate = res.gate
 	}
 
-	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
+	w, execRun, err := p.startManaged(ctx, cmd, gate, binding, req.ClaimToken, event, &r)
 	if err != nil {
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()

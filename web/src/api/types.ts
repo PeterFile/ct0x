@@ -152,9 +152,11 @@ export interface Bot extends BotInput {
   updated_at: Timestamp;
 }
 
+export type BotModel = Pick<BotInput, "provider_id" | "model" | "thinking_level">;
+
 export interface BotOverrides {
   role?: string;
-  model?: Pick<BotInput, "provider_id" | "model" | "thinking_level">;
+  model?: BotModel;
 }
 
 export interface BotMemberInput {
@@ -243,6 +245,18 @@ export interface SubareaInput extends TaskInput {
   references?: MessageReference[];
 }
 
+export type ExecutorSwitchInput = { turn_id: ID } & (
+  | { action: "wait" | "force"; target: BotModel; switch_id?: never }
+  | { action: "force" | "cancel"; switch_id: ID; target?: never }
+);
+
+export interface ExecutorSwitchReceipt {
+  id: ID;
+  turn_id: ID;
+  status: "waiting" | "stopping" | "cancelled";
+  target: BotModel;
+}
+
 export interface RunTarget {
   task_id: ID;
   turn_id: ID;
@@ -250,6 +264,8 @@ export interface RunTarget {
   state: RunState;
   steerable: boolean;
   delegated: boolean;
+  current_model?: BotModel;
+  pending_switch?: ExecutorSwitchReceipt & { status: "waiting" | "stopping" };
 }
 
 export type MessageInput = {
@@ -275,6 +291,8 @@ export interface RecipientDeliveryOutcome {
 }
 
 export interface MessageRoute {
+  failure_id?: ID;
+  archived?: boolean;
   work_input_state?: "queued" | "received" | "processed";
   status: "pending" | "resolved" | "clarification" | "unavailable";
   detail?: string;
@@ -287,7 +305,41 @@ export interface MessageRoute {
 export type MessageSteerState = "pending" | "sending" | "accepted" | "rejected" | "unknown";
 
 export interface RerouteMessageInput {
+  failure_id?: ID;
   recipient_member_ids?: ID[];
+}
+
+export interface DeadLetter {
+  id: ID;
+  message: Message;
+  stage: "route" | "delivery" | "recovery";
+  state: "open" | "replayed" | "archived";
+  reason: string;
+  failed_at: Timestamp;
+  recipient_member_ids: ID[];
+  delivery_id?: ID;
+  turn_id?: ID;
+  can_replay: boolean;
+  can_reassign: boolean;
+  advice?: string;
+  history: { at: Timestamp; detail: string; recipient_member_ids?: ID[]; turn_id?: ID }[];
+}
+
+export interface DeadLetterQuery extends PageQuery {
+  state?: DeadLetter["state"] | "all";
+  stage?: DeadLetter["stage"];
+  recipient_member_id?: ID;
+  message_id?: ID;
+  q?: string;
+}
+
+export interface DeadLetterInput {
+  action: "replay" | "archive";
+  items: { id: ID; recipient_member_ids?: ID[] }[];
+}
+
+export interface DeadLetterResult {
+  items: { id: ID; status: "replayed" | "archived" | "unchanged" | "skipped"; detail: string }[];
 }
 
 export interface ReplySteps {
@@ -458,6 +510,7 @@ export interface TaskDetails extends Task {
   activity?: TaskEvent[];
   handover_pending?: boolean;
   startable: boolean;
+  retry_executor_switch?: Omit<ExecutorSwitchReceipt, "status"> & { status: "ready" };
   mandate?: Mandate;
   assignment?: Assignment;
   impacts: ConstraintImpact[];
@@ -788,7 +841,7 @@ export interface WorktreeApplyResult {
   applied: boolean;
 }
 
-export type AttemptInput = Record<string, never>;
+export type AttemptInput = Record<string, never> | { switch_id: ID; active_attempt_id: ID };
 
 export interface Attempt {
   id: ID;
@@ -1297,6 +1350,8 @@ export type REST = {
   & Record<`POST ${ChannelPath}/messages`, Command<MessageInput, MessageResult>>
   & Record<`POST ${ChannelPath}/messages/{message}/sync`, Command<{ task_id: ID }, TaskWorkInput>>
   & Record<`POST ${ChannelPath}/messages/{message}/reroute`, Command<RerouteMessageInput, MessageResult>>
+  & Record<`GET ${ChannelPath}/dead-letters`, Query<DeadLetterQuery, Page<DeadLetter>>>
+  & Record<`POST ${ChannelPath}/dead-letters/actions`, Command<DeadLetterInput, DeadLetterResult>>
   & Record<`GET ${ChannelPath}/policy`, Response<Policy>>
   & Record<`GET ${ChannelPath}/sessions`, Paged<Session>>
   & Record<`GET ${ChannelPath}/sessions/{session}/context`, Query<PageQuery, SessionContext>>
@@ -1310,6 +1365,7 @@ export type REST = {
   & Record<`POST ${TaskPath}/restore`, Command<TaskRestoreInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/pause` | `POST ${TaskPath}/resume`, Command<Record<string, never>, Task>>
+  & Record<`POST ${TaskPath}/executor-switch`, Command<ExecutorSwitchInput, ExecutorSwitchReceipt>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>
   & Record<`GET ${TaskPath}/attempts`, Paged<Attempt>>
   & Record<`POST ${TaskPath}/attempts`, Command<AttemptInput, Attempt>>

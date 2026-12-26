@@ -1,10 +1,11 @@
 import { matchesImport, matchesSkillImport } from "./skills";
+import { matchesExecutorSwitch } from "./executorSwitch";
 import type {
-  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -228,6 +229,7 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   const attempt = result as Attempt | undefined;
   if (/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/attempts$/.test(write.path)) {
     if (!attempt?.id || !attempt.task_id || attempt.state !== "starting" ||
+        attempt.id === (write.body as AttemptInput | undefined)?.active_attempt_id ||
         channelPath(attempt) + "/tasks/" + encodeURIComponent(attempt.task_id) + "/attempts" !== write.path) {
       throw new ApiError(0, { code: "unavailable", message: "新一轮执行回执与任务不符，请核对原请求。" });
     }
@@ -340,6 +342,19 @@ function checkMessageReceipt(write: Write, result: unknown) {
       channelPath(message) + "/messages" !== write.path || message.subarea_id !== body?.subarea_id ||
       typeof message.content !== "string" || typeof body?.content !== "string" || message.content.trim() !== body.content.trim()) {
     throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
+  }
+}
+
+function checkDeadLetterReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || !write.path.endsWith("/dead-letters/actions")) return;
+  const body = write.body as DeadLetterInput;
+  const items = (result as DeadLetterResult | undefined)?.items;
+  const expected = new Set(body.items.map(item => item.id));
+  const outcome = body.action === "replay" ? "replayed" : "archived";
+  if (!Array.isArray(items) || !items.length || items.length !== expected.size ||
+    items.some(item => !expected.delete(item?.id) || ![outcome, "unchanged", "skipped"].includes(item.status) ||
+      typeof item.detail !== "string" || !item.detail.trim())) {
+    throw new ApiError(0, { code: "unavailable", message: "死信处理回执与原请求不符，请在「写入待确认」核对原请求。" });
   }
 }
 
@@ -530,9 +545,14 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
     checkMessageReceipt(write, value);
+    checkDeadLetterReceipt(write, value);
     checkWorkInputReceipt(write, value);
     checkSubareaReceipt(write, value);
     checkTaskStopReceipt(write, value);
+    if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
+        !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
+      throw new ApiError(0, { code: "unavailable", message: "切换回执与原请求不符。" });
+    }
     checkTaskDependencyReceipt(write, value);
     checkCompactionReceipt(write, value);
     checkExperienceDelivery(write, value);

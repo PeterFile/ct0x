@@ -286,6 +286,12 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if err := recordDecisionAnswer(tx, d, in); err != nil {
 			return d, err
 		}
+		if d.Kind == domain.GeneralDecision && d.Question.Action == "" && d.Relay == "task_owner" &&
+			d.OwnerMemberID == t.AssigneeMemberID && d.AuthorMemberID == d.OwnerMemberID && d.AuthorTurnID != "" &&
+			d.AssignmentID != "" && d.MandateID != "" {
+			_, err := retryExecutorOnInput(tx, events, t, answer, d.AuthorTurnID)
+			return d, err
+		}
 		if d.Question.Action == domain.HandoverTask && option.Effect == "dismiss" {
 			return d, completeTaskIfReady(tx, events, d.Scope, d.TaskID)
 		}

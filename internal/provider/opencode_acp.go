@@ -154,6 +154,7 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 			mcp = nil
 		}
 	}
+	var gate *workerGate
 	if req.Boundary != nil {
 		dir, err := ensureRuntimeDir()
 		if err != nil {
@@ -199,8 +200,9 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 			return r, wrapErr
 		}
 		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
+		gate = res.gate
 	}
-	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
+	w, execRun, err := p.startManaged(ctx, cmd, gate, binding, req.ClaimToken, event, &r)
 	if err != nil {
 		if errors.Is(err, errAdapterCancelRequested) {
 			now := time.Now().UTC()
