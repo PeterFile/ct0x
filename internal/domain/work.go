@@ -289,9 +289,12 @@ const (
 )
 
 type Decision struct {
-	SubareaID  ID     `json:"subarea_id,omitempty"`
-	AuthorName string `json:"author_name,omitempty"`
-	ID         ID     `json:"id"`
+	DirectChatID    ID     `json:"direct_chat_id,omitempty"`
+	DirectChatTitle string `json:"direct_chat_title,omitempty"`
+	BotID           ID     `json:"bot_id,omitempty"`
+	SubareaID       ID     `json:"subarea_id,omitempty"`
+	AuthorName      string `json:"author_name,omitempty"`
+	ID              ID     `json:"id"`
 	Scope
 	ProjectName         string           `json:"project_name,omitempty"`
 	ChannelName         string           `json:"channel_name,omitempty"`
@@ -338,12 +341,13 @@ type DecisionReport struct {
 }
 
 type AnswerInput struct {
-	Permission  NativePermission  `json:"permission,omitempty"`
-	ChatSource  *ChatAnswerSource `json:"chat_source,omitempty"`
-	Answers     []QuestionAnswer  `json:"answers,omitempty"`
-	Version     int64             `json:"version"`
-	Text        string            `json:"text,omitempty"`
-	OptionIndex *int              `json:"option_index,omitempty"`
-	MemberID    ID                `json:"member_id,omitempty"`
-	Permanent   bool              `json:"permanent,omitempty"`
+	DirectSource *DirectAnswerSource `json:"direct_source,omitempty"`
+	Permission   NativePermission    `json:"permission,omitempty"`
+	ChatSource   *ChatAnswerSource   `json:"chat_source,omitempty"`
+	Answers      []QuestionAnswer    `json:"answers,omitempty"`
+	Version      int64               `json:"version"`
+	Text         string              `json:"text,omitempty"`
+	OptionIndex  *int                `json:"option_index,omitempty"`
+	MemberID     ID                  `json:"member_id,omitempty"`
+	Permanent    bool                `json:"permanent,omitempty"`
 }

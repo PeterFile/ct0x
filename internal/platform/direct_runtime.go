@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,11 +15,13 @@ import (
 )
 
 type directStream struct {
-	mu      sync.Mutex
-	closed  bool
-	process domain.ProcessIdentity
-	text    strings.Builder
-	token   string
+	mu       sync.Mutex
+	closed   bool
+	process  domain.ProcessIdentity
+	accepted time.Time
+	native   string
+	text     strings.Builder
+	token    string
 }
 
 func (stream *directStream) snapshot() string {
@@ -42,6 +45,17 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 		defer s.directStreams.Delete(j.turn.ID)
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		if len(j.bot.Tools) == 0 || slices.Contains(j.bot.Tools, domain.ToolProposeTaskDecision) {
+			p.req.SystemPrompt += " Use a native prompt if the user must decide. Explain each option's impact and wait for the answer. Answers to work questions do not authorize operations."
+			p.req.OpenQuestion = func(ctx context.Context, in domain.NativeQuestion) (domain.NativePrompt, error) {
+				stream.mu.Lock()
+				defer stream.mu.Unlock()
+				if stream.closed || runCtx.Err() != nil || stream.accepted.IsZero() || stream.native == "" || stream.native != in.NativeSessionID {
+					return domain.NativePrompt{}, domain.PreconditionFailed
+				}
+				return s.openDirectQuestion(ctx, runCtx, j, p, stream, in)
+			}
+		}
 		receipt, err = j.node.Transport.Run(runCtx, p.req, func(e domain.ProviderEvent) error {
 			stream.mu.Lock()
 			defer stream.mu.Unlock()
@@ -60,6 +74,7 @@ func (s *Service) executeDirect(ctx context.Context, j directJob) {
 			err = domain.PreconditionFailed
 		}
 		stream.closed = true
+		cancel()
 		stream.mu.Unlock()
 	}
 	save, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -83,7 +98,6 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 		strings.Contains(e.NativeSessionID, j.turn.ClaimToken) {
 		return domain.PreconditionFailed
 	}
-	var docs checkedBotDocuments
 	if e.Process != nil {
 		if stream.process.PID != 0 || e.Selection != j.status.Selection() {
 			return domain.PreconditionFailed
@@ -92,10 +106,7 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return err
 		}
 		stream.process = *e.Process
-		if err := s.checkDirectWork(ctx, j, p); err != nil {
-			return err
-		}
-		docs = s.checkBotDocuments(ctx, directRef(j.chat))
+		p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
 	} else if stream.process.PID == 0 {
 		return domain.PreconditionFailed
 	}
@@ -106,10 +117,13 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 				return err
 			}
 			if e.Process != nil {
+				if err := s.checkDirectWork(tx, j, p); err != nil {
+					return err
+				}
 				if !stoppedBeforeLaunch(t.Turn) {
 					return domain.PreconditionFailed
 				}
-				_, next, err := s.directSession(ctx, tx, j, docs, p)
+				_, next, err := s.directSession(ctx, tx, j, p)
 				if err != nil {
 					return err
 				}
@@ -132,6 +146,9 @@ func (s *Service) directEvent(ctx context.Context, j directJob, p directPlan, st
 			return tx.UpdateDirectTurn(t, j.turn.ClaimToken)
 		}); err != nil {
 			return err
+		}
+		if e.AcceptedAt != nil {
+			stream.accepted, stream.native = *e.AcceptedAt, e.NativeSessionID
 		}
 	}
 	if a := e.Activity; a != nil && !a.Delegated && a.SubareaID == "" && a.AttemptID == "" {
