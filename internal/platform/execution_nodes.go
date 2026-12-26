@@ -45,6 +45,13 @@ func (roots executionRoots) resolveExecutionRoot(id domain.ExecutionNodeID, path
 	return node.ResolveRoot(path)
 }
 
+func (roots executionRoots) managedProjectWorkDir(project domain.Project) string {
+	if project.RootPath != "" || project.NodeID != roots.service.defaultNode {
+		return ""
+	}
+	return roots.service.projectWorkDir(project)
+}
+
 type executionReader struct {
 	domain.Reader
 	executionRoots
@@ -53,6 +60,16 @@ type executionReader struct {
 type executionTransaction struct {
 	domain.Transaction
 	executionRoots
+}
+
+func managedProjectWorkDir(reader domain.Reader, project domain.Project) string {
+	roots, ok := reader.(interface {
+		managedProjectWorkDir(domain.Project) string
+	})
+	if !ok {
+		return ""
+	}
+	return roots.managedProjectWorkDir(project)
 }
 
 func resolveExecutionRoot(reader domain.Reader, node domain.ExecutionNodeID, path string) (NodeRoot, error) {

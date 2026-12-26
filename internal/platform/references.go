@@ -24,6 +24,17 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 		return referenceCopy{}, err
 	}
 	name := "项目原目录"
+	if id == project.ID && project.RootPath == "" {
+		dir := managedProjectWorkDir(r, project)
+		if dir == "" {
+			return referenceCopy{}, staleReference
+		}
+		node, err := localNodeRoot(dir)
+		if err != nil || node.LocalPath != dir {
+			return referenceCopy{}, staleReference
+		}
+		return referenceCopy{id, "项目托管工作区", node.LocalPath, node.Identity}, nil
+	}
 	source := domain.ProjectRoot{NodeID: project.NodeID, ResolvedRoot: project.RootPath, ResourceKey: project.RootResourceKey}
 	if id != project.ID {
 		a, err := r.Attempt(scope.ProjectID, id)
@@ -71,6 +82,14 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 				return nil, err
 			}
 			copies = append(copies, origin)
+		} else if dir := s.projectWorkDir(project); dir != "" {
+			if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+				origin, err := fileCopy(r, scope, scope.ProjectID)
+				if err != nil {
+					return nil, err
+				}
+				copies = append(copies, origin)
+			}
 		}
 		if taskID != "" {
 			task, err := r.Task(scope, taskID)

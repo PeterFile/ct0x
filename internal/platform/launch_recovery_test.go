@@ -98,6 +98,7 @@ func runLaunchGateStub(dir, bin, boot string, bind func(domain.ProviderEvent) er
 	defer gate.Close()
 	defer permit.Close()
 	cmd := exec.Command(os.Args[0], "agent-workspace-provider-launch-gate", "3", bin, bin)
+	cmd.Dir = filepath.Join(dir, "files")
 	cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 	cmd.ExtraFiles = []*os.File{gate}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -174,7 +175,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(pkgRoot, "package.json"), []byte(manifest), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n: > \"$0.started\"\nexec /bin/sleep 120\n"), 0700); err != nil {
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n: > codex.started\nexec /bin/sleep 120\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	block := func(identity domain.ProcessIdentity) error {
@@ -289,7 +290,7 @@ func TestProviderLaunchCrashFixture(t *testing.T) {
 }
 
 func nativeLaunchMarker(dir string) bool {
-	_, err := os.Stat(filepath.Join(dir, "node_modules", "@openai", "codex", "bin", "codex.started"))
+	_, err := os.Stat(filepath.Join(dir, "files", "codex.started"))
 	return err == nil
 }
 

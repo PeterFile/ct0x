@@ -213,8 +213,17 @@ func (r repository) runWorkingDirectory(run domain.AgentRun) (string, error) {
 		}
 		return "项目原目录", nil
 	}
-	if len(roots) == 0 && (run.TaskID == "" || run.Attempt != nil) {
-		return "会话目录", nil
+	if len(roots) == 0 {
+		project, err := r.Project(run.ProjectID)
+		if err != nil {
+			return "", err
+		}
+		if project.RootPath == "" {
+			return "项目托管工作区", nil
+		}
+		if run.TaskID == "" || run.Attempt != nil {
+			return "会话目录", nil
+		}
 	}
 	return "未确认", nil
 }

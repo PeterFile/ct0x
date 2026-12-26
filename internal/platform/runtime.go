@@ -805,13 +805,32 @@ func (s *Service) execute(ctx context.Context, job run) {
 		}
 	}
 	if err == nil && plan.request.CWD == "" {
-		plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
-		err = os.MkdirAll(plan.request.CWD, 0700)
+		if job.project.RootPath == "" {
+			plan.request.CWD, err = s.ensureProjectWorkDir(job.project)
+		} else {
+			plan.request.CWD = filepath.Join(s.cfg.DataDir, "execution", string(plan.request.SessionID))
+			err = os.MkdirAll(plan.request.CWD, 0700)
+		}
+	}
+	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+		err = s.observeManagedProject(ctx, &job, plan.request.CWD)
 	}
 	if err == nil && plan.request.NativeScope == nil {
 		if kernel, ok := job.node.Transport.(domain.OrdinaryKernelProvider); ok {
 			plan.request.OrdinaryKernel = kernel.OrdinaryKernelRun(plan.request.ProviderID)
 		}
+	}
+	if err == nil && plan.request.NativeScope == nil && plan.request.WorktreeVolume == nil && job.node.ID == s.defaultNode {
+		var writable []string
+		if job.attempt.Worktree != nil {
+			if common, gitErr := workspacefs.ProjectGitCommon(job.attempt.Worktree.Path); gitErr == nil && common != "" {
+				writable = append(writable, common)
+			}
+		}
+		if plan.request.AccountHome != "" {
+			writable = append(writable, plan.request.AccountHome)
+		}
+		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, plan.referenceRoots, writable)
 	}
 	if err == nil {
 		if plan.discussion != publicChat || job.wakeup.Reason == independentReply && job.view.mode == independentView {
@@ -822,7 +841,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 				return s.openNativeQuestion(ctx, job, question)
 			}
 		}
-		if job.project.RootPath != "" && job.view.mode != discussionView {
+		if (job.project.RootPath != "" || job.node.ID == s.defaultNode) && job.view.mode != discussionView && !usesTaskLocalContext(job.wakeup.Reason) {
 			job.liveChanges = s.startLiveWorkspaceChanges(ctx, job, plan)
 		} else if job.project.RootPath != "" && job.view.mode == discussionView {
 			if snap, ok := s.events.WorkspaceChangesSnapshot(job.project.ID); ok && !snap.IsGit {
@@ -888,6 +907,67 @@ func (s *Service) execute(ctx context.Context, job run) {
 				s.finishLiveWorkspaceChanges(freezeCtx, job, domain.RunUnknown, domain.RunChanges{})
 			}
 		}
+	}
+}
+
+func detectHostRepoRoot(dataDir string) string {
+	home, _ := os.UserHomeDir()
+	if realHome, err := filepath.EvalSymlinks(home); err == nil {
+		home = realHome
+	}
+	search := func(start string) string {
+		if start == "" {
+			return ""
+		}
+		cur, err := filepath.Abs(start)
+		if err != nil {
+			return ""
+		}
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			cur = real
+		}
+		for cur != "" && cur != "/" && cur != "." {
+			if home != "" && cur == home {
+				break
+			}
+			for _, marker := range []string{".git", "AGENTS.md"} {
+				if _, err := os.Lstat(filepath.Join(cur, marker)); err == nil {
+					return cur
+				}
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+		return ""
+	}
+	if root := search(dataDir); root != "" {
+		return root
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return search(wd)
+	}
+	return ""
+}
+
+func (s *Service) buildRunBoundary(project domain.Project, workDir string, readOnlyRoots, writableRoots []string) *domain.RunBoundary {
+	hostRepo := detectHostRepoRoot(s.cfg.DataDir)
+	if hostRepo != "" && project.RootPath != "" && containsPath(hostRepo, project.RootPath) {
+		hostRepo = ""
+	}
+	protected, err := s.protectedHostPaths()
+	if err != nil {
+		protected = nil
+	}
+	return &domain.RunBoundary{
+		DataDir:        s.cfg.DataDir,
+		HostRepoRoot:   hostRepo,
+		ProjectWorkDir: workDir,
+		ReadOnlyRoots:  readOnlyRoots,
+		WritableRoots:  writableRoots,
+		ProtectedHomes: protected,
 	}
 }
 
