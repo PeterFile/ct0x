@@ -43,7 +43,7 @@ function readableText(node: Nodes): string {
 
 export function plainMessageExcerpt(content: string) {
   const complete = content.replace(/(\]\(\/api\/v1\/[^\s()]*)$/i, "$1)");
-  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/projects\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
+  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/(?:projects|direct-chats)\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
 }
 
 function webURL(url?: string) {
@@ -142,7 +142,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
   names?: RecipientNames;
   content: string;
   path: string;
-  onPreview: (reference: PreviewReference) => void;
+  onPreview?: (reference: PreviewReference) => void;
 }) {
   const plugins = discussion && /^## 方案[ \t]*\r?\n/.test(content) ? planPlugins : rehypePlugins;
   return <div className="chat-markdown">
@@ -153,7 +153,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
           const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
-            return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
+            return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
           }
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
           return href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>;
@@ -161,7 +161,7 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
         img: ({ src, alt }) => {
           const name = alt || "图片";
           const preview = previewURL(path, typeof src === "string" ? src : undefined);
-          if (preview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
+          if (preview && onPreview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
           return <span>{name}</span>;
         },
         pre: CopyableCodeBlock,

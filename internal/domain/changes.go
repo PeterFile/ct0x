@@ -87,13 +87,22 @@ type ProjectFileVersion struct {
 
 type FileChange struct {
 	WorktreeDiffFile
-	Attribution string `json:"attribution,omitempty"`
-	Additions   int    `json:"additions"`
-	Deletions   int    `json:"deletions"`
-	Binary      bool   `json:"binary,omitempty"`
-	Preexisting *bool  `json:"preexisting,omitempty"`
-	Partial     bool   `json:"partial,omitempty"`
-	Patch       string `json:"-"`
+	BaseCommit     string                   `json:"base_commit,omitempty"`
+	Revision       string                   `json:"revision,omitempty"`
+	TreeID         ID                       `json:"tree_id,omitempty"`
+	RepositoryID   ID                       `json:"repository_id,omitempty"`
+	WorktreeState  WorktreeState            `json:"worktree_state,omitempty"`
+	Application    WorktreeApplicationState `json:"application,omitempty"`
+	Branch         string                   `json:"branch,omitempty"`
+	Continuation   *WorktreeDestination     `json:"continuation,omitempty"`
+	RepositoryName string                   `json:"repository_name,omitempty"`
+	Attribution    string                   `json:"attribution,omitempty"`
+	Additions      int                      `json:"additions"`
+	Deletions      int                      `json:"deletions"`
+	Binary         bool                     `json:"binary,omitempty"`
+	Preexisting    *bool                    `json:"preexisting,omitempty"`
+	Partial        bool                     `json:"partial,omitempty"`
+	Patch          string                   `json:"-"`
 }
 
 type WorktreeDestination struct {

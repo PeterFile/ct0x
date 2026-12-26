@@ -21,6 +21,8 @@ func (r repository) ScopeBusy(s domain.Scope) (bool, error) {
 		return
 	}, `SELECT
 		EXISTS(SELECT 1 FROM turns WHERE `+scope+` AND state IN `+activeRunStates+`)
+		OR EXISTS(SELECT 1 FROM direct_turns t JOIN direct_chats c ON c.id=t.chat_id
+			WHERE ?2='' AND c.project_id=?1 AND (t.state='queued' OR t.state IN `+activeRunStates+`))
 		OR EXISTS(SELECT 1 FROM terminal_runs WHERE `+scope+` AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM sessions WHERE `+scope+` AND compaction_state='requested')
 		OR EXISTS(SELECT 1 FROM audit_events a

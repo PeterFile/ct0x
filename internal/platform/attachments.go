@@ -20,27 +20,14 @@ func attachmentURL(scope domain.Scope, id domain.ID) string {
 }
 
 func (s *Service) UploadAttachment(ctx context.Context, scope domain.Scope, name string, body io.Reader, key string) (domain.Attachment, error) {
-	if key == "" || strings.TrimSpace(name) == "" || name == "." || name == ".." || len(name) > 2048 ||
-		!utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return domain.Attachment{}, domain.Invalid
-	}
 	if _, err := s.Channel(ctx, scope); err != nil {
 		return domain.Attachment{}, err
 	}
-	reader := bufio.NewReader(body)
-	prefix, err := reader.Peek(512)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return domain.Attachment{}, err
-	}
-	mediaType := http.DetectContentType(prefix)
-	blob, err := s.blobs.Put(reader)
-	if errors.Is(err, artifactfs.ErrTooLarge) {
-		return domain.Attachment{}, domain.Problem{Code: domain.Invalid, Message: "附件超过大小上限"}
-	}
+	file, mutation, err := s.storeUpload(name, body, key)
 	if err != nil {
 		return domain.Attachment{}, err
 	}
-	mutation := domain.Mutation{Key: key, PayloadSHA256: hash(name + "\x00" + blob.Hash)}
+	file.Scope = scope
 	return guardedMutation(ctx, s, "upload_attachment", domain.LocalUser, scopeID(scope), mutation, func(tx domain.Transaction) error {
 		_, err := tx.Channel(scope)
 		return err
@@ -48,10 +35,32 @@ func (s *Service) UploadAttachment(ctx context.Context, scope domain.Scope, name
 		if err := requireActiveScope(tx, scope); err != nil {
 			return domain.Attachment{}, err
 		}
-		file := domain.Attachment{Scope: scope, ID: newID(), Name: name, MediaType: mediaType, BlobHash: blob.Hash, Size: blob.Size,
-			AuthorID: domain.LocalUser, CreatedAt: now()}
 		return file, tx.InsertAttachment(file)
 	})
+}
+
+func (s *Service) storeUpload(name string, body io.Reader, key string) (domain.Attachment, domain.Mutation, error) {
+	if key == "" || strings.TrimSpace(name) == "" || name == "." || name == ".." || len(name) > 2048 ||
+		!utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return domain.Attachment{}, domain.Mutation{}, domain.Invalid
+	}
+	reader := bufio.NewReader(body)
+	prefix, err := reader.Peek(512)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return domain.Attachment{}, domain.Mutation{}, err
+	}
+	mediaType := http.DetectContentType(prefix)
+	blob, err := s.blobs.Put(reader)
+	if errors.Is(err, artifactfs.ErrTooLarge) {
+		return domain.Attachment{}, domain.Mutation{}, domain.Problem{Code: domain.Invalid, Message: "附件超过大小上限"}
+	}
+	if err != nil {
+		return domain.Attachment{}, domain.Mutation{}, err
+	}
+	mutation := domain.Mutation{Key: key, PayloadSHA256: hash(name + "\x00" + blob.Hash)}
+	file := domain.Attachment{ID: newID(), Name: name, MediaType: mediaType, BlobHash: blob.Hash, Size: blob.Size,
+		AuthorID: domain.LocalUser, CreatedAt: now()}
+	return file, mutation, nil
 }
 
 func (s *Service) AttachmentContent(ctx context.Context, scope domain.Scope, id domain.ID) (domain.AttachmentContent, error) {

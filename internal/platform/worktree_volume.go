@@ -592,5 +592,5 @@ func (s *Service) releaseVolumeWorktree(ctx context.Context, attempt domain.Atte
 	if _, err := workspacefs.UnmountWorktreeVolumeReview(ctx, s.worktreeVolumesDir(), attempt.ID, record.Generation); err != nil {
 		return err
 	}
-	return dropWorktreeApplication(ctx, worktreeReviewState{attempt: attempt, root: source}, application)
+	return dropWorktreeApplication(ctx, worktreeReviewState{attempt: attempt, treeID: attempt.ID, root: source}, application)
 }

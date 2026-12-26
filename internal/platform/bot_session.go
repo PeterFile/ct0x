@@ -44,12 +44,13 @@ func (c subareaConversation) sessionScope(member *domain.Member) (domain.Scope, 
 }
 
 type directConversation struct {
+	ProjectID      domain.ID
 	OwnerID        domain.ID
 	ConversationID domain.ID
 }
 
 func (c directConversation) sessionScope(member *domain.Member) (domain.Scope, bool) {
-	return domain.Scope{}, member == nil && c.OwnerID != "" && c.ConversationID != ""
+	return domain.Scope{ProjectID: c.ProjectID}, member == nil && c.OwnerID != "" && c.ConversationID != ""
 }
 
 type branchConversation struct {

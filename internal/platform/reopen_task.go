@@ -6,6 +6,11 @@ func reopenTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	if task.Mandate == nil || task.Assignment != nil || task.Status != domain.TaskCompleted {
 		return domain.Conflict
 	}
+	if len(task.Task.RepositoryIDs) != 0 {
+		if _, err := selectedTaskSources(tx, task.Task, task.Task.AssigneeMemberID); err != nil {
+			return err
+		}
+	}
 	if owner == "" {
 		owner = task.AssigneeMemberID
 	}

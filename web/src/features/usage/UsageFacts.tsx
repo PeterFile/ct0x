@@ -67,14 +67,19 @@ export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals
 export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMessageJump?: PanelContext["onMessageJump"] }) {
   return <div className="usage-records">
     {rows.map(row => {
-      const jump = (id: string, label: string) => onMessageJump && <button type="button" className="usage-link"
-        onClick={() => onMessageJump({ project_id: row.project_id, channel_id: row.channel_id, message_id: id })}>{label}</button>;
+      const origin = row.direct_chat_id ? { direct_chat_id: row.direct_chat_id } :
+        row.project_id && row.channel_id ? { project_id: row.project_id, channel_id: row.channel_id } : undefined;
+      const place = row.direct_chat_id ? `私聊 ${row.channel_name || row.direct_chat_id}` :
+        row.channel_id && `#${row.channel_name || row.channel_id}`;
+      const source = [row.project_name || row.project_id, place].filter(Boolean).join(" / ");
+      const jump = (id: string, label: string) => origin && onMessageJump && <button type="button" className="usage-link"
+        onClick={() => onMessageJump({ ...origin, message_id: id })}>{label}</button>;
       return <div key={row.id} className="usage-record">
         <details>
           <summary>
             <span className="usage-subject">
-              <strong>{row.member_name || row.member_id} {row.model || "未报告模型"}</strong>
-              <small>{row.project_name || row.project_id} / #{row.channel_name || row.channel_id} {kinds[row.kind]}</small>
+              <strong>{row.member_name || row.bot_id || row.member_id} {row.model || "未报告模型"}</strong>
+              <small>{source} {kinds[row.kind]}</small>
             </span>
             <span className="usage-amount">
               <strong>{count(totalTokens(row))} Token</strong>

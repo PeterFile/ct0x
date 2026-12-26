@@ -174,6 +174,7 @@ type Store interface {
 }
 
 type Reader interface {
+	DirectChatReader
 	DocumentReader
 	MemoryReader
 	RoutingReader
@@ -193,6 +194,8 @@ type Reader interface {
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
+	TaskRepositories(Scope, ID) ([]ProjectRepository, error)
+	WorktreeOwner(ID, ID) (Attempt, error)
 	ProjectRepositories(ID) ([]ProjectRepository, error)
 	ProjectRepository(ID, ID) (ProjectRepository, error)
 	RepositoryBindings(ExecutionNodeID) ([]ProjectRepository, error)
@@ -310,6 +313,7 @@ type Reader interface {
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
+	ContinuationPublications(Scope, ID) ([]WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
@@ -354,6 +358,7 @@ type Reader interface {
 }
 
 type Transaction interface {
+	DirectChatTransaction
 	DocumentTransaction
 	MemoryTransaction
 	RoutingTransaction
@@ -371,6 +376,9 @@ type Transaction interface {
 	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
+	InsertTaskRepositories(Task, []ProjectRepository) error
+	InsertRepositoryWorktree(Attempt, RepositoryWorktree) error
+	ReleaseRepositoryWorktree(Attempt, ID) error
 	SaveProjectRepository(ProjectRepository) error
 	RemoveProjectRepository(ID, ID) error
 	InsertChannel(Channel) error

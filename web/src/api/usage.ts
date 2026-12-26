@@ -31,8 +31,10 @@ export type UsageCall = UsageTokens & {
 } & ({ cost_basis: "unknown"; cost_usd?: never } |
   { cost_basis: "actual" | "estimated" | "subscription"; cost_usd: number });
 
-export type UsageRow = UsageCall & Required<Scope> & {
+export type UsageRow = UsageCall & Scope & {
   id: string;
+  direct_chat_id?: ID;
+  bot_id?: ID;
   kind: "call" | "turn" | "compaction";
   project_name: string;
   channel_name: string;
