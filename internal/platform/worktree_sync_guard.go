@@ -77,6 +77,37 @@ func requireSyncAttempt(r domain.Reader, state worktreeReviewState, task domain.
 	return verifyAttemptActor(r, a, wake)
 }
 
+func recordWorktreeSyncRetry(tx domain.Transaction, task domain.TaskDetails, prior domain.ID, attempt domain.Attempt, notice domain.ID) error {
+	failed, err := tx.Attempt(task.ProjectID, prior)
+	if err != nil || failed.State != domain.RunNotStarted {
+		return err
+	}
+	source, err := tx.InterruptedWorktreeSource(failed)
+	if err != nil || source == "" {
+		return err
+	}
+	owner, err := tx.Attempt(task.ProjectID, source)
+	if err != nil {
+		return err
+	}
+	for _, record := range owner.WorktreeSyncs {
+		if record.Status != domain.WorktreeSyncCurrent {
+			continue
+		}
+		for _, a := range []domain.Attempt{failed, owner} {
+			if a.TaskID != task.ID || a.ChannelID != task.ChannelID || a.TaskRevision != task.Revision || a.AssignmentID != attempt.AssignmentID {
+				return syncWorktreeUnavailable
+			}
+		}
+		return tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: domain.Scope{ProjectID: task.ProjectID, ChannelID: task.ChannelID}, ActorID: domain.LocalUser, Type: "worktree_sync_retry",
+			EntityType: "worktree", EntityID: attempt.ID, CreatedAt: now(), Payload: auditPayload(map[string]any{
+				"continued_from": owner.ID, "retry_of": failed.ID, "notice_id": notice,
+				"mandate_id": task.Mandate.ID, "authority_generation": task.Mandate.AuthorityGeneration,
+			})})
+	}
+	return nil
+}
+
 func readSyncPublication(r domain.Reader, scope domain.Scope, task domain.ID, merge domain.WorktreeMergeBinding) (domain.WorktreePublication, error) {
 	var none domain.WorktreePublication
 	p, err := r.WorktreePublication(scope, task, merge.Repository)

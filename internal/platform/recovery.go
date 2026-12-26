@@ -190,6 +190,7 @@ func startTaskAttempt(tx domain.Transaction, events *[]domain.Event, scope domai
 			return a, err
 		}
 	}
+	prior := t.ActiveAttemptID
 	t.ActiveAttemptID = a.ID
 	if err := tx.SaveTask(t.Task); err != nil {
 		return a, err
@@ -201,6 +202,11 @@ func startTaskAttempt(tx domain.Transaction, events *[]domain.Event, scope domai
 	message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
 	if err != nil {
 		return a, err
+	}
+	if prior != "" {
+		if err := recordWorktreeSyncRetry(tx, t, prior, a, message.ID); err != nil {
+			return a, err
+		}
 	}
 	if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
 		AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {

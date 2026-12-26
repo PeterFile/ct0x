@@ -29,10 +29,11 @@ var (
 )
 
 type publicationPlan struct {
-	state       worktreeReviewState
-	git         *workspacefs.PublicationGit
-	publication domain.WorktreePublication
-	retargeted  bool
+	state               worktreeReviewState
+	git                 *workspacefs.PublicationGit
+	publication         domain.WorktreePublication
+	retargeted          bool
+	publishedHeadTreeID domain.ID
 }
 
 type publicationGrant func(domain.Reader, domain.WorktreePublication) error
@@ -128,6 +129,18 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 	if p.Repository != git.Repository || publicationText(p.Repository) != p.Repository || p.RepositoryKey != git.Key || p.Scope != state.turn.Scope || p.TaskID != state.attempt.TaskID {
 		return publicationChanged
 	}
+	if p.Version > 0 && !retry && state.synced != nil && p.AttemptID != attempt &&
+		(action == "" || action == domain.PublicationCreate || action == domain.PublicationMerge) {
+		if action == domain.PublicationCreate && p.PullRequest != 0 {
+			return publicationChanged
+		}
+		if err := s.verifySyncedPublication(ctx, *plan); err == nil {
+			plan.publishedHeadTreeID = attempt
+			return checkPublicationAction(action, *p)
+		} else if action != "" {
+			return err
+		}
+	}
 	if p.Version > 0 && !retry && (action == "" || action == domain.PublicationRefresh || action == domain.PublicationImport) {
 		if action == domain.PublicationImport && p.PullRequest == 0 {
 			return publicationRequiresPR
@@ -201,6 +214,37 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 	if git.VerifyCommit(ctx, *p) != nil {
 		return publicationChanged
 	}
+	return checkPublicationAction(action, *p)
+}
+
+func (s *Service) verifySyncedPublication(ctx context.Context, plan publicationPlan) error {
+	state, p := plan.state, plan.publication
+	if published, ok := publicationBase(p); !ok || published.Head != p.Head || p.Tree != state.seal.Tree ||
+		state.synced.Merge.Repository != p.RepositoryKey || state.application.State == domain.WorktreeApplicationApplied {
+		return publicationChanged
+	}
+	if err := s.read(ctx, func(r domain.Reader) error {
+		if _, err := readPublicationOwner(r, state); err != nil {
+			return err
+		}
+		return checkPublicationSource(r, state, state.treeID, p)
+	}); err != nil {
+		return err
+	}
+	if _, err := s.checkWorktreeApplication(ctx, state); err != nil {
+		return publicationNotReady
+	}
+	if source, err := plan.git.VerifiedSource(ctx, p); err != nil || source != p.Head {
+		return publicationChanged
+	}
+	preview, err := s.previewAttemptWorktree(plan.git.LocalContext(ctx), state)
+	if err != nil || preview.Changed || worktreeSealFromPreview(state.treeID, preview, nil) != state.seal {
+		return publicationChanged
+	}
+	return nil
+}
+
+func checkPublicationAction(action domain.PublicationAction, p domain.WorktreePublication) error {
 	switch action {
 	case domain.PublicationCreate:
 		if p.RemoteHead != p.Head || p.PublishedHead != p.Head {
@@ -219,7 +263,7 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 
 func (s *Service) publicationConfirmation(plan publicationPlan, action domain.PublicationAction, expires string) string {
 	mac := hmac.New(sha256.New, s.promotionKey[:])
-	_ = json.NewEncoder(mac).Encode([]any{"worktree_publication", action, expires, plan.publication, plan.state.application.State, plan.state.application.Commit})
+	_ = json.NewEncoder(mac).Encode([]any{"worktree_publication", action, expires, plan.publication, plan.state.treeID, plan.state.seal.Revision, plan.state.application.State, plan.state.application.Commit})
 	return expires + "." + hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -236,6 +280,7 @@ func (s *Service) WorktreePublication(ctx context.Context, project, attempt doma
 	}
 	defer plan.git.Close()
 	out.WorktreePublication = plan.publication
+	out.PublishedHeadTreeID = plan.publishedHeadTreeID
 	if action != "" {
 		out.Preview = action
 		out.Confirmation = s.publicationConfirmation(plan, action, strconv.FormatInt(now().Add(10*time.Minute).Unix(), 10))
@@ -293,7 +338,7 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 		}
 		idem = *prior
 	} else if grant != nil {
-		if plan.retargeted {
+		if plan.retargeted || plan.publishedHeadTreeID != "" {
 			return out, domain.Forbidden
 		}
 		p.Action = in.Action
@@ -429,13 +474,20 @@ func publicationOperation(p domain.WorktreePublication) domain.ID {
 }
 
 func authorizePublication(r domain.Reader, p domain.WorktreePublication, state worktreeReviewState, grant publicationGrant) error {
-	current, err := readWorktreeReview(r, p.ProjectID, p.AttemptID)
+	current, err := readWorktreeReview(r, p.ProjectID, state.treeID)
 	if err != nil || current.attempt.ID != state.attempt.ID || current.treeID != state.treeID || current.root != state.root || current.seal != state.seal ||
 		current.application.State != state.application.State || current.application.Commit != state.application.Commit {
 		return publicationChanged
 	}
 	if _, err := readPublicationOwner(r, current); err != nil {
 		return err
+	}
+	if p.AttemptID != current.treeID {
+		if grant != nil || current.synced == nil || current.seal.Tree != p.Tree ||
+			(p.Action != domain.PublicationCreate && p.Action != domain.PublicationMerge) ||
+			p.Head != p.PublishedHead || p.Head != p.RemoteHead || checkPublicationSource(r, current, current.treeID, p) != nil {
+			return publicationChanged
+		}
 	}
 	if grant != nil {
 		return grant(r, p)

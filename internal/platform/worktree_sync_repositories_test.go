@@ -165,3 +165,71 @@ func TestWorktreeSyncSelectedRepository(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeSyncRetryAfterAnswer(t *testing.T) {
+	f, extra := simulatedRepositoryTask(t, domain.BoundaryEnforced)
+	api := libraryAPI(t, f.fixture)
+	run := f.next(t)
+	trees := selectedTrees(t, f, run)
+	if len(trees) != 2 || trees[1].RepositoryID != extra.ID {
+		t.Fatal("unexpected selection")
+	}
+	for _, tree := range trees {
+		syncWrite(t, tree.Worktree.Path, "draft", tree.Name)
+	}
+	question := f.ask(t, run, "需要保留两边的草稿吗？")
+	f.complete(t, run)
+	b := answerWorkspace{root: extra.RootPath}
+	syncWrite(t, b.root, "upstream", "new")
+	b.git(t, "add", "upstream")
+	b.git(t, "commit", "-qm", "new second baseline")
+	f.answer(t, question)
+	var task domain.TaskDetails
+	waitForLaunchTest(t, func() bool {
+		var err error
+		task, err = f.s.Task(f.ctx, f.scope, f.task.ID)
+		return err == nil && task.Status == domain.TaskFailed && task.Startable && task.ActiveAttemptID != run.identity.AttemptID
+	})
+	failed := syncOwner(t, f, task.ActiveAttemptID)
+	if failed.State != domain.RunNotStarted {
+		t.Fatalf("unexpected failure: %s", failed.State)
+	}
+	project, treeID := f.scope.ProjectID, trees[1].ID
+	review, err := f.s.WorktreeReview(f.ctx, project, treeID, domain.WorktreeReviewQuery{})
+	if err != nil || !review.SyncPreview || review.ApplyAllowed {
+		t.Fatalf("cannot sync prior worktree: %v", err)
+	}
+	plan, err := f.s.WorktreeThreeWay(f.ctx, project, treeID, review.Revision)
+	if err != nil || !plan.SyncAllowed || plan.TargetCommit != b.git(t, "rev-parse", "HEAD") {
+		t.Fatalf("unverified prior worktree: %v", err)
+	}
+	in := domain.WorktreeSyncInput{Revision: review.Revision, MergeVersion: plan.Version}
+	url := "/api/v1/projects/" + string(project) + "/attempts/" + string(treeID) + "/worktree/sync"
+	result := libraryResponse[domain.WorktreeSyncResult](t, libraryRequest(t, api, "POST", url, "sync-retry", "", in), 200)
+	if result.AttemptID != run.identity.AttemptID || result.RepositoryID != extra.ID {
+		t.Fatal("wrong predecessor")
+	}
+	restore := func(id domain.ID, key string, expected int) {
+		t.Helper()
+		res := libraryRequest(t, api, "POST", f.path()+"/restore", key, "", domain.RestoreTaskInput{ActiveAttemptID: id})
+		if res.Code != expected {
+			t.Fatalf("restore returned %d, want %d", res.Code, expected)
+		}
+	}
+	restore(result.AttemptID, "old", 409)
+	restore(failed.ID, "retry", 200)
+	next := f.next(t)
+	current := selectedTrees(t, f, next)
+	if len(current) != 2 || current[1].Worktree.BaseCommit != plan.TargetCommit {
+		t.Fatal("lost synchronized baseline")
+	}
+	for i, tree := range current {
+		if tree.RepositoryID != trees[i].RepositoryID || tree.ID == trees[i].ID || tree.ID == result.TreeID {
+			t.Fatal("wrong retry tree")
+		}
+		syncFile(t, tree.Worktree.Path, "draft", trees[i].Name)
+		syncFile(t, trees[i].Worktree.Path, "draft", trees[i].Name)
+	}
+	syncFile(t, current[1].Worktree.Path, "upstream", "new")
+	f.complete(t, next)
+}

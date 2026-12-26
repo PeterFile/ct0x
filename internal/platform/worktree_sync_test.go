@@ -465,3 +465,160 @@ func TestWorktreeSyncRejectsStaleConfirmation(t *testing.T) {
 	reject(in, "owner")
 	syncFile(t, first.request.CWD, "draft", "original")
 }
+
+func TestWorktreeSyncManagesOriginalPullRequest(t *testing.T) {
+	w, f, p := pushedTask(t, false)
+	project, id := w.scope.ProjectID, f.attempt.ID
+	read := func(treeID domain.ID, action domain.PublicationAction) domain.PublicationView {
+		t.Helper()
+		view, err := w.s.WorktreePublication(w.ctx, project, treeID, action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if view.AttemptID != id || view.Revision != p.Revision || view.Parent != p.Parent || view.Head != p.Head {
+			t.Fatal("changed original publication identity")
+		}
+		return view
+	}
+	old := read(id, domain.PublicationCreate)
+	w.git(t, "merge", "--ff-only", p.Head)
+	result, err := w.s.SyncWorktree(w.ctx, project, id, syncPreview(t, w, id, true), key("sync-after-push"))
+	if err != nil || result.TargetCommit != p.Head {
+		t.Fatalf("could not sync published head: %v", err)
+	}
+	treeID := result.TreeID
+	if _, err := w.s.WorktreePublication(w.ctx, project, id, domain.PublicationCreate); err == nil {
+		t.Fatal("superseded worktree still allowed to create PR")
+	}
+	syncDiscard(t, w, id)
+	f.attempt.ID = treeID
+	if read(treeID, "").PublishedHeadTreeID != treeID || read(id, "").PublishedHeadTreeID != "" {
+		t.Fatal("only the current synchronized tree can manage the published head")
+	}
+	if _, err := w.s.WorktreePublication(w.ctx, project, treeID, domain.PublicationPush); err == nil {
+		t.Fatal("offered to push an unchanged tree")
+	}
+	if _, err := w.s.PublishWorktree(w.ctx, project, treeID, domain.PublicationInput{Action: domain.PublicationCreate, Confirmation: old.Confirmation}, key("old-confirm")); !errors.Is(err, domain.Conflict) {
+		t.Fatalf("accepted old confirmation: %v", err)
+	}
+	create := read(treeID, domain.PublicationCreate)
+	if create.PublishedHeadTreeID != treeID || create.Confirmation == "" {
+		t.Fatal("missing confirmation for synchronized tree")
+	}
+	dir := syncOwner(t, w, id).WorktreeSyncs[0].Worktree.Path
+	syncWrite(t, dir, "work.txt", "changed")
+	if read(treeID, "").PublishedHeadTreeID != "" {
+		t.Fatal("changed tree presented as authorized")
+	}
+	if _, err := w.s.PublishWorktree(w.ctx, project, treeID, domain.PublicationInput{Action: domain.PublicationCreate, Confirmation: create.Confirmation}, key("changed")); err == nil {
+		t.Fatal("created PR from changed tree")
+	}
+	syncWrite(t, dir, "work.txt", "reviewed")
+	f.expectWrites(t, "push")
+	created := f.perform(t, domain.PublicationCreate, create.Confirmation, "create-after-sync")
+	if created.Status != "succeeded" || created.PullRequest != 42 || created.PRState != "OPEN" || created.Head != p.Head || created.AttemptID != id {
+		t.Fatalf("PR not created at original head: %s", created.Message)
+	}
+	if _, err := w.s.WorktreePublication(w.ctx, project, treeID, domain.PublicationCreate); err == nil {
+		t.Fatal("offered to recreate the same PR")
+	}
+	if _, err := w.s.WorktreePublication(w.ctx, project, treeID, domain.PublicationMerge); err == nil {
+		t.Fatal("allowed merge with incomplete checks")
+	}
+	f.write(t, "threads2.json", `{"data":{"node":{"id":"pr","headRefOid":"`+p.Head+`","reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}`)
+	f.write(t, "open.json", publicationRepository(p, "OPEN", "SUCCESS", true))
+	if refreshed := f.perform(t, domain.PublicationRefresh, "", "refresh-after-sync"); !refreshed.CanMerge || refreshed.Head != p.Head || refreshed.AttemptID != id {
+		t.Fatalf("original PR not verifiable: %s", refreshed.Message)
+	}
+	merge := read(treeID, domain.PublicationMerge)
+	if merge.PublishedHeadTreeID != treeID || merge.Confirmation == "" || merge.PullRequest != created.PullRequest {
+		t.Fatal("merge preview not bound to original PR")
+	}
+	f.expectWrites(t, "push create")
+	merged := f.perform(t, domain.PublicationMerge, merge.Confirmation, "merge-after-sync")
+	if merged.Status != "succeeded" || merged.PRState != "MERGED" || merged.Head != p.Head || merged.AttemptID != id {
+		t.Fatalf("original PR not merged: %s", merged.Message)
+	}
+	if read(treeID, "").PublishedHeadTreeID != "" {
+		t.Fatal("offered a merged PR for new changes")
+	}
+	f.expectWrites(t, "push create merge")
+}
+
+type syncActivationDrift struct {
+	domain.Store
+	before func(domain.Reader)
+}
+
+func (s syncActivationDrift) Update(ctx context.Context, fn func(domain.Transaction) error) error {
+	return s.Store.Update(ctx, func(tx domain.Transaction) error {
+		s.before(tx)
+		return fn(tx)
+	})
+}
+
+func TestWorktreeSyncDriftBeforeActivation(t *testing.T) {
+	for _, mode := range []string{"head", "previous", "candidate", "source_file", "tracked_file"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newAnswerWorkspace(t, false)
+			first := f.next(t)
+			project, id := f.scope.ProjectID, first.identity.AttemptID
+			syncWrite(t, first.request.CWD, "draft", "original")
+			f.complete(t, first)
+			syncWrite(t, f.root, "upstream", "latest")
+			f.git(t, "add", "upstream")
+			f.git(t, "commit", "-qm", "reviewed target")
+			in := syncPreview(t, f, id, true)
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			changed := false
+			db := syncActivationDrift{Store: f.db, before: func(r domain.Reader) {
+				owner, err := r.Attempt(project, id)
+				if changed || err != nil || len(owner.WorktreeSyncs) != 1 {
+					return
+				}
+				record, err := r.WorktreeSync(project, owner.WorktreeSyncs[0].TreeID)
+				if err != nil || record.RootKey == "" || record.Status != domain.WorktreeSyncPending {
+					return
+				}
+				changed = true
+				switch mode {
+				case "head":
+					f.git(t, "commit", "--allow-empty", "-qm", "moved before activation")
+				case "previous":
+					syncWrite(t, first.request.CWD, "draft", "later")
+				case "candidate":
+					syncWrite(t, record.Worktree.Path, "draft", "foreign")
+				case "source_file":
+					syncWrite(t, f.root, "upstream", "edited")
+				case "tracked_file":
+					syncWrite(t, record.Worktree.Path, "upstream", "edited")
+				}
+			}}
+			service, err := platform.New(f.serviceConfig, db, f.executor)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = service.Close() })
+			f.s = service
+			if _, err := service.SyncWorktree(f.ctx, project, id, in, key("activate")); !changed || !errors.Is(err, domain.Conflict) {
+				t.Fatalf("accepted late change: %t %v", changed, err)
+			}
+			rows := syncOwner(t, f, id).WorktreeSyncs
+			if len(rows) != 1 || rows[0].Status != domain.WorktreeSyncPending || rows[0].Revision != "" {
+				t.Fatal("activated or lost unverified worktree")
+			}
+			expect := func(at, original, changed string) string {
+				if mode == at {
+					return changed
+				}
+				return original
+			}
+			syncFile(t, first.request.CWD, "draft", expect("previous", "original", "later"))
+			syncFile(t, rows[0].Worktree.Path, "draft", expect("candidate", "original", "foreign"))
+			syncFile(t, f.root, "upstream", expect("source_file", "latest", "edited"))
+			syncFile(t, rows[0].Worktree.Path, "upstream", expect("tracked_file", "latest", "edited"))
+		})
+	}
+}

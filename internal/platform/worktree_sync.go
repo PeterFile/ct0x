@@ -181,6 +181,7 @@ func (s *Service) materializeWorktreeSync(ctx context.Context, state worktreeRev
 	}
 	version := candidate.Merge.Version
 	var seal domain.WorktreeSeal
+	var verifyInputs func() error
 	err = s.visitWorktreeThreeWay(ctx, state, candidate.SourceKey, func(_ workspacefs.WorktreePreview, plan domain.WorktreeMergePlan, merge domain.WorktreeMergeBinding, files workspacefs.WorktreeMergeDiff) error {
 		if err := requireSyncPlan(plan, version); err != nil {
 			return err
@@ -213,7 +214,8 @@ func (s *Service) materializeWorktreeSync(ctx context.Context, state worktreeRev
 			return err
 		}
 		seal = worktreeSealFromPreview(candidate.TreeID, preview, nil)
-		return nil
+		verifyInputs, err = files.SyncInputs(candidate.TaskID, state.attempt.Worktree.Path, candidate.Worktree.Path)
+		return err
 	})
 	if err != nil {
 		return empty, worktreeReviewError(err)
@@ -234,6 +236,9 @@ func (s *Service) materializeWorktreeSync(ctx context.Context, state worktreeRev
 				return err
 			}
 			if err := checkWorktreeRoot(candidate.Worktree.Path, candidate.RootKey); err != nil {
+				return err
+			}
+			if err := verifyInputs(); err != nil {
 				return err
 			}
 			return saveWorktreeSync(tx, events, candidate, seal, idem)

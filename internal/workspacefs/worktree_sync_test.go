@@ -127,3 +127,22 @@ func TestWorktreeSyncProtectsOriginals(t *testing.T) {
 		})
 	}
 }
+
+func TestWorktreeSyncInputPathsStream(t *testing.T) {
+	list := syncFileList{roots: []string{"previous", "target"}, paths: syncInputPaths{}}
+	for _, chunk := range [][]byte{[]byte("dir/sp"), []byte("lit\x00"), bytes.Repeat([]byte("repeated-path\x00"), 80000)} {
+		if n, err := list.Write(chunk); err != nil || n != len(chunk) {
+			t.Fatalf("cannot collect all paths: %d %v", n, err)
+		}
+	}
+	for _, root := range list.roots {
+		for _, name := range []string{".", "dir", "dir/split", "repeated-path"} {
+			if _, ok := list.paths[root][name]; !ok {
+				t.Fatalf("missing path %s/%s", root, name)
+			}
+		}
+	}
+	if _, err := list.Write([]byte("../foreign\x00")); !errors.Is(err, ErrPath) {
+		t.Fatalf("allowed foreign path: %v", err)
+	}
+}
