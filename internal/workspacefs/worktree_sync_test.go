@@ -11,7 +11,7 @@ import (
 )
 
 func TestWorktreeSyncProtectsOriginals(t *testing.T) {
-	for _, mode := range []string{"clean", "included", "conflict", "dirty", "moved", "interrupted"} {
+	for _, mode := range []string{"clean", "included", "conflict", "dirty", "moved", "interrupted", "dirty-after-registration"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
 			source, parent := threeWayRepository(t, "sha1")
@@ -48,6 +48,9 @@ func TestWorktreeSyncProtectsOriginals(t *testing.T) {
 					}
 					initial, err := files.Sync(parent, "next", next, "", func(key string) error {
 						bound = key
+						if mode == "dirty-after-registration" {
+							writeWorktreeFile(t, source, "upstream", "local\n")
+						}
 						if mode == "interrupted" {
 							return domain.Conflict
 						}
@@ -65,9 +68,13 @@ func TestWorktreeSyncProtectsOriginals(t *testing.T) {
 						if _, err := os.Lstat(next.Path); !errors.Is(err, os.ErrNotExist) {
 							t.Fatalf("unexpected candidate: %v", err)
 						}
-					case "interrupted":
-						if !errors.Is(err, domain.Conflict) || bound == "" {
-							t.Fatalf("missing registration: %v, %q", err, bound)
+					case "interrupted", "dirty-after-registration":
+						var want error = domain.Conflict
+						if mode == "dirty-after-registration" {
+							want = ErrWorktreeDirty
+						}
+						if !errors.Is(err, want) || bound == "" {
+							t.Fatalf("registration returned %v, %q, want %v with a bound root", err, bound, want)
 						}
 						if _, err := files.Sync(parent, "next", next, bound, nil); err == nil {
 							t.Fatal("unverified candidate was promoted")
@@ -84,6 +91,12 @@ func TestWorktreeSyncProtectsOriginals(t *testing.T) {
 						if mode == "clean" {
 							if _, err := git(ctx, source, "cat-file", "-e", m.Tree); err == nil {
 								t.Fatal("merged objects leaked into source")
+							}
+							if _, err := files.Sync(parent, "next", next, "replacement", nil); !errors.Is(err, ErrRootChanged) {
+								t.Fatalf("replaced root accepted: %v", err)
+							}
+							if _, err := files.Sync(parent, "next", next, "", nil); !errors.Is(err, ErrRootChanged) {
+								t.Fatalf("accepted existing tree without a binding: %v", err)
 							}
 							again, err := files.Sync(parent, "next", next, bound, nil)
 							must(t, err)
@@ -106,7 +119,9 @@ func TestWorktreeSyncProtectsOriginals(t *testing.T) {
 			must(t, err)
 			after, err := os.ReadFile(index)
 			must(t, err)
-			if string(data) != "reviewed\n" || !bytes.Equal(before, after) || reviewGit(t, source, "rev-parse", "HEAD") != head || (reviewGit(t, source, "status", "--porcelain") != "") != (mode == "dirty") {
+			dirty := reviewGit(t, source, "status", "--porcelain") != ""
+			if string(data) != "reviewed\n" || !bytes.Equal(before, after) || reviewGit(t, source, "rev-parse", "HEAD") != head ||
+				dirty != (mode == "dirty" || mode == "dirty-after-registration") {
 				t.Fatal("source or original worktree changed")
 			}
 		})

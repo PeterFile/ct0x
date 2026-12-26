@@ -56,5 +56,8 @@ func (merged WorktreeMergeDiff) Sync(parent string, id domain.ID, expected domai
 	if err := sameDiscardRoot(path, key); err != nil {
 		return empty, err
 	}
-	return preview, merged.checkSource()
+	if err := merged.checkClean(); err != nil {
+		return empty, err
+	}
+	return preview, nil
 }
