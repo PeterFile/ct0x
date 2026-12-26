@@ -372,3 +372,53 @@ func TestMessageCannotBypassWaitingDelegation(t *testing.T) {
 		t.Fatal("误拦截无关的频道聊天")
 	}
 }
+
+func TestHandoverHoldsDelegationSummaryUntilDismissed(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{DelegateMemberID: f.child.ID, Question: "核对已交付字段"}, key("check"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := f.next(t)
+	f.message(t, domain.MessageInput{TaskID: f.task.ID, Content: "请接手修改", RecipientMemberIDs: []domain.ID{f.coordinator.ID}}, key("transfer"))
+	var transfer domain.Decision
+	waitFor(t, func() bool {
+		page, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+		if err != nil || len(page.Items) != 1 {
+			return false
+		}
+		transfer = page.Items[0]
+		return transfer.Kind == domain.HandoverDecision && transfer.TaskID == f.task.ID
+	})
+	report := toolResponse[domain.WorkReport](t, f.tool(child, domain.MemberMCPPath, "handback_work", fmt.Sprintf(`{"idempotency_key":"checked","task_id":%q,"delegation_id":%q,"report":"字段核验通过"}`, f.task.ID, d.ID)))
+	close(owner.release)
+	close(child.release)
+	f.waitForSettled(t, owner.identity.TurnID)
+	f.waitForSettled(t, child.identity.TurnID)
+	if err := f.db.View(f.ctx, func(r domain.Reader) error {
+		id := domain.ID(domain.DelegationBatchIDPrefix + string(owner.identity.TurnID))
+		wake, err := r.Wakeup(id)
+		if err != nil || wake.State != domain.WakeupPending {
+			t.Fatalf("交接待确认时原负责人不应启动汇总 %+v %v", wake, err)
+		}
+		ready, err := r.WakeupQueue(100, domain.Wakeup{})
+		if slices.ContainsFunc(ready, func(w domain.Wakeup) bool { return w.ID == id }) {
+			t.Fatal("交接待确认时汇总仍可认领")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	keep := slices.IndexFunc(transfer.Question.Options, func(option domain.DecisionOption) bool { return option.Effect == "dismiss" })
+	if keep < 0 {
+		t.Fatal("缺少保持原负责人的处理选项")
+	}
+	if _, err := f.s.AnswerDecision(f.ctx, transfer.ID, domain.AnswerInput{Version: transfer.Version, OptionIndex: &keep}, key("keep")); err != nil {
+		t.Fatal(err)
+	}
+	summary := f.next(t)
+	if summary.identity.MemberID != f.owner.ID || !strings.Contains(summary.request.Prompt, string(report.ID)) {
+		t.Fatal("拒绝交接后原负责人未收到汇总")
+	}
+}

@@ -99,6 +99,10 @@ func settleDelegationAuthors(tx domain.Transaction, events *[]domain.Event, task
 	return nil
 }
 
+func canSummarizeReport(d domain.WorkDelegation) bool {
+	return d.Status == "reported" && (d.ExecutionState == domain.RunRunning || d.ExecutionState == domain.RunStarting || d.ExecutionState == domain.RunSucceeded)
+}
+
 func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, author domain.Turn, task domain.TaskDetails, delegations []domain.WorkDelegation, outcome delegationOutcome) error {
 	if author.State != domain.RunSucceeded {
 		return nil
@@ -126,17 +130,18 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 			running = true
 			continue
 		}
+		if canSummarizeReport(d) {
+			reported++
+			running = running || scheduler.Active(d.ExecutionState)
+			continue
+		}
 		if d.Status == "reported" {
 			if scheduler.Active(d.ExecutionState) {
 				pending++
 				running = true
 				continue
 			}
-			if d.ExecutionState != domain.RunSucceeded {
-				outcome.failed = true
-				continue
-			}
-			reported++
+			outcome.failed = true
 			continue
 		}
 		if d.Status == "suppressed" {
@@ -215,7 +220,7 @@ func scheduleDelegationBatch(tx domain.Transaction, events *[]domain.Event, auth
 	if outcome.failed || outcome.missingHandoff {
 		summary += "请核对未交付部分，重新分派或直接接手，完成集成验证后交回整体结果。"
 		for _, d := range delegations {
-			if d.AuthorTurnID == author.ID && d.AssignmentID == task.Assignment.ID && (d.Status != "reported" || d.ExecutionState != domain.RunSucceeded) {
+			if d.AuthorTurnID == author.ID && d.AssignmentID == task.Assignment.ID && !canSummarizeReport(d) {
 				summary += "\n尚未交回：" + textExcerpt(d.Question, 500)
 				if d.DependencyFailure != "" {
 					summary += "（" + d.DependencyFailure + "）"

@@ -228,6 +228,7 @@ type Reader interface {
 	CompactionProcessEvents(Scope, ID) ([]AuditEvent, error)
 	WakeupQueue(n int, after Wakeup, providers ...WakeupProvider) ([]Wakeup, error)
 	Wakeup(ID) (Wakeup, error)
+	DelegationHandoverPending(ID) (bool, error)
 	PendingAttemptWakeup(Attempt) (Wakeup, error)
 	PendingAuthorizedWorkWakeups(Attempt, ID) ([]Wakeup, error)
 	HasCanceledUnclaimedAttempt(Wakeup) (bool, error)

@@ -348,6 +348,15 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if task.PauseState != "" {
 				return domain.Conflict
 			}
+			if w.Reason == "delegation_report" {
+				held, err := tx.DelegationHandoverPending(w.ID)
+				if err != nil {
+					return err
+				}
+				if held {
+					return domain.Conflict
+				}
+			}
 			if task.Status != domain.TaskOpen || task.Assignment == nil || task.Mandate == nil ||
 				task.Assignment.ID != w.AssignmentID || task.Assignment.MandateID != task.Mandate.ID {
 				return suppress()
