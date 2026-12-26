@@ -20,9 +20,10 @@ import (
 const boundaryRunner = "agent-workspace-provider-boundary"
 
 type linuxBoundaryPolicy struct {
-	ReadOnly  []string `json:"ro,omitempty"`
-	ReadExec  []string `json:"rx,omitempty"`
-	ReadWrite []string `json:"rw,omitempty"`
+	LockParent string   `json:"lock_parent,omitempty"`
+	ReadOnly   []string `json:"ro,omitempty"`
+	ReadExec   []string `json:"rx,omitempty"`
+	ReadWrite  []string `json:"rw,omitempty"`
 }
 
 func boundaryLandlockABI() int {
@@ -198,6 +199,12 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		}
 	}
 
+	if spec.directoryLock != "" {
+		policy.LockParent = filepath.Dir(spec.directoryLock)
+		if boundaryContainedByAny(policy.LockParent, policy.ReadWrite) {
+			return boundaryResult{}, domain.Problem{Code: domain.Unavailable, Message: "无法保护执行凭据，登录锁与可写目录重叠"}
+		}
+	}
 	encoded, err := json.Marshal(policy)
 	if err != nil {
 		return boundaryResult{}, err
@@ -263,6 +270,11 @@ func applyLinuxBoundary(policy linuxBoundaryPolicy) error {
 	}
 	for _, root := range policy.ReadWrite {
 		if err := addLandlockPath(ruleset, root, fsRead|fsExec|fsWrite, handledFS, true); err != nil {
+			return err
+		}
+	}
+	if policy.LockParent != "" {
+		if err := addLandlockPath(ruleset, policy.LockParent, unix.LANDLOCK_ACCESS_FS_MAKE_DIR|unix.LANDLOCK_ACCESS_FS_REMOVE_DIR, handledFS, false); err != nil {
 			return err
 		}
 	}

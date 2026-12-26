@@ -15,7 +15,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -448,13 +450,65 @@ func stagePiPackages(source, profile string) error {
 	return os.WriteFile(filepath.Join(npm, "package.json"), data, 0600)
 }
 
+func (r *piRun) stageLoginFile(source, profile string) (string, error) {
+	if source == "" {
+		return "", nil
+	}
+	auth, err := filepath.EvalSymlinks(filepath.Join(source, "auth.json"))
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	unavailable := domain.Problem{Code: domain.Unavailable, Message: "无法为 Pi 创建只读登录文件和临时锁，请检查登录文件与运行目录"}
+	if err != nil {
+		return "", unavailable
+	}
+	original, err := os.Lstat(auth)
+	if err != nil || !original.Mode().IsRegular() {
+		return "", unavailable
+	}
+	if runtime.GOOS == "linux" {
+		if r.bindingDir == "" {
+			r.bindingDir, err = os.MkdirTemp(filepath.Dir(r.dir), "pi-binding-")
+			if err != nil {
+				return "", unavailable
+			}
+		}
+		view := filepath.Join(r.bindingDir, "auth.json")
+		if err = os.Link(auth, view); err != nil {
+			if errors.Is(err, syscall.EXDEV) {
+				return "", domain.Problem{Code: domain.Unavailable, Message: "Pi 登录文件与运行目录不在同一文件系统，无法建立只读登录视图"}
+			}
+			return "", unavailable
+		}
+		alias, err := os.Lstat(view)
+		if err != nil || !os.SameFile(original, alias) {
+			return "", unavailable
+		}
+		auth = view
+	}
+	if err := os.Symlink(auth, filepath.Join(profile, "auth.json")); err != nil {
+		return "", unavailable
+	}
+	return auth, nil
+}
+
 func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccountBinding, binding string) (*exec.Cmd, error) {
 	path, dir := run.scope.binary.Path, run.dir
 	profile := filepath.Join(dir, "profile")
 	if err := os.Mkdir(profile, 0700); err != nil {
 		return nil, err
 	}
-	links := []string{"auth.json", "models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "themes", "node_modules"}
+	links := []string{"models.json", "mcp.json", "AGENTS.md", "SYSTEM.md", "APPEND_SYSTEM.md", "skills", "prompts", "themes", "node_modules"}
+	var login string
+	if req.Boundary != nil && !account.named {
+		var err error
+		login, err = run.stageLoginFile(account.source, profile)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		links = append(links, "auth.json")
+	}
 	if err := linkProfileFiles(account.source, profile, links...); err != nil {
 		return nil, err
 	}
@@ -525,6 +579,11 @@ func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 			files = run.scope.binding.files
 		}
 		roRoots := profileReadRoots(account.source, append(links, "extensions", "packages", "npm/node_modules")...)
+		var lock string
+		if login != "" {
+			roRoots = append(roRoots, login)
+			lock = login + ".lock"
+		}
 		if run.bindingDir != "" {
 			roRoots = append(roRoots, run.bindingDir)
 		}
@@ -533,6 +592,7 @@ func (p *piDriver) piCommand(run *piRun, req domain.RunRequest, account piAccoun
 			rwRoots = append(rwRoots, account.source)
 		}
 		res, err := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			DirectoryLock:   lock,
 			PolicyDir:       dir,
 			ExecutableFiles: files,
 			ReadOnlyRoots:   roRoots,
@@ -598,6 +658,7 @@ func piSessionFile(path, id string) bool {
 }
 
 type piFrame struct {
+	Error                 json.RawMessage
 	ID, Type, Command     string
 	Success, Aborted      *bool
 	Data                  json.RawMessage
@@ -770,6 +831,14 @@ func runPi(w *wire, req domain.RunRequest, state piState, r *domain.ExecutionRec
 			}
 			if frame.ID != promptID || frame.Command != "prompt" {
 				continue
+			}
+			if !accepted && frame.Success != nil && !*frame.Success {
+				var problem string
+				r.Reason = "Pi 拒绝接收本轮输入，执行情况待核对"
+				if json.Unmarshal(frame.Error, &problem) == nil && strings.HasPrefix(problem, "Credential store read failed for ") {
+					r.Reason = "Pi 无法读取登录凭据，请检查登录状态和文件权限，本轮执行情况待核对"
+				}
+				return piRejected
 			}
 			var data struct{ Disposition string }
 			if frame.Success == nil || !*frame.Success || json.Unmarshal(frame.Data, &data) != nil || data.Disposition != "started" {
