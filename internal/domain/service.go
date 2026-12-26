@@ -153,6 +153,8 @@ type Service interface {
 	BotMemory(context.Context, ID) (BotMemory, error)
 	BotMemoryCandidates(context.Context, ID, string, PageQuery) (MemoryCandidatePage, error)
 	ApplyMemoryAction(context.Context, ID, MemoryAction, Mutation) (BotMemory, error)
+	PreviewMemoryPromotion(context.Context, ID, MemoryPromotionDraft) (MemoryPromotionPreview, error)
+	PromoteMemory(context.Context, ID, MemoryPromotionConfirmation, Mutation) (ProjectExperience, error)
 	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
 	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)
 	ArchiveProfile(context.Context, ID, Mutation) (AgentProfile, error)

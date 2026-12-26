@@ -246,7 +246,7 @@ function RetireExperience({ item, path, scope, context, write }: ViewProps & { i
   const [opened, setOpened] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [orderError, setOrderError] = useState(false);
-  const reference = item.confirmation_message_id ? "确认消息" : "原始消息";
+  const reference = item.confirmation_message_id ? "确认消息" : item.memory_source?.system_receipt ? "系统确认记录" : "原始消息";
   const subject = `「${item.problem}」（${item.applicable_version || "当前版本"}）`;
   return <details className="experience-retire" open={expanded} onChangeCapture={event => {
     if (event.target instanceof HTMLSelectElement && event.target.name === "retirement_message_id") setOrderError(false);

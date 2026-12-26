@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { memoryPath, validMemory, type BotMemory } from "../../api/botMemory";
+import { activeMemory } from "../../api/memoryPromotion";
 import type { ProjectExperience, Scope, WorkReport } from "../../api/types";
 import { memberLabels } from "../../memberLabels";
 import { Data } from "../../ui/ReadState";
@@ -7,6 +9,26 @@ import { channelPath, id, useRead, type PanelContext } from "./shared";
 import "./experience-evidence.css";
 
 type SourceProps = { context: PanelContext; scope: Required<Scope> };
+
+function ExperienceMemory({ context, scope, source }: SourceProps & { source: NonNullable<ProjectExperience["memory_source"]> }) {
+  const [open, setOpen] = useState(false);
+  const { data, error, retry, loading } = useRead<BotMemory>(context, open ? memoryPath(source.bot_id) : undefined, true);
+  const valid = data && validMemory(data, source.bot_id);
+  const item = valid && !data.conflict && data.items.find(entry => entry.id === source.source_memory_id &&
+    entry.source_revision === source.source_revision && (!entry.project_id || entry.project_id === scope.project_id) &&
+    (!entry.channel_id || entry.channel_id === scope.channel_id) && activeMemory(entry));
+  return <details className="experience-report" open={open}>
+    <summary onClick={event => {
+      event.preventDefault();
+      setOpen(previous => !previous);
+    }}>查看来源记忆</summary>
+    {open && <Data data={valid ? data : undefined} loading={loading} retry={retry} label="来源记忆"
+      error={data && !valid ? "记忆与来源 Bot 不符或内容不完整。" : error}>
+      {item ? <p className="ops-prose"><bdi>{item.content}</bdi></p> :
+        <p>原记忆已变更或不可用。可在此 Bot 的「文档」中打开 MEMORY.md 的「版本历史」，按来源版本核对。</p>}
+    </Data>}
+  </details>;
+}
 
 function ExperienceReport({ context, scope, label, task, report }: SourceProps & {
   label: string; task: string; report: string;
@@ -37,6 +59,8 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
 
 export function ExperienceEvidence({ item, context, scope }: SourceProps & { item: ProjectExperience }) {
   const retired = item.retirement;
+  const memory = item.memory_source;
+  const original = memory?.system_receipt ? "系统确认记录" : "原始消息";
   function sourceMessage(label: string, message_id?: string) {
     if (!message_id || !context.onMessageJump) return;
     return <button type="button" className="button-link" onClick={() => context.onMessageJump?.({ ...scope, message_id })}>
@@ -58,22 +82,25 @@ export function ExperienceEvidence({ item, context, scope }: SourceProps & { ite
         {sourceMessage("查看停用消息", retired?.retirement_message_id)}
       </div>}
       {item.confirmed_at && <p className="experience-meta">确认时间 <TimeHint at={item.confirmed_at} className="experience-time" invalid="未检测" /></p>}
+      {memory && <p className="experience-meta">来自 Bot 记忆 · {original}</p>}
       {context.onMessageJump && (item.original_message_id || item.confirmation_message_id) &&
         <div className="experience-links">
-          {sourceMessage("查看原始消息", item.original_message_id)}
+          {sourceMessage("查看" + original, item.original_message_id)}
           {sourceMessage("查看确认消息", item.confirmation_message_id)}
         </div>}
     </div>
     <div className="experience-references">
+      {memory && <ExperienceMemory context={context} scope={scope} source={memory} />}
       {item.task_id && item.report_id && <ExperienceReport context={context} scope={scope}
         label="来源报告" task={item.task_id} report={item.report_id} />}
       {retired?.task_id && retired.report_id && <ExperienceReport context={context} scope={scope}
         label="停用报告" task={retired.task_id} report={retired.report_id} />}
       <TechnicalFacts label={item.selected_at ? "收录时间与技术标识" : "查看技术标识"} rows={[
+        ["Bot ID", memory?.bot_id], ["记忆 ID", memory?.source_memory_id], ["来源版本", memory?.source_revision],
         ["经验 ID", item.id], ["项目 ID", item.project_id], ["频道 ID", item.channel_id],
         ["收录时间", item.selected_at && <TimeHint at={item.selected_at} className="experience-time" invalid="未检测" />],
         ["确认时间原值", item.confirmed_at], ["停用时间原值", item.retired_at],
-        ["原始消息 ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
+        [original + " ID", item.original_message_id], ["确认消息 ID", item.confirmation_message_id],
         ["停用消息 ID", retired?.retirement_message_id], ["来源任务", item.task_id], ["来源报告", item.report_id],
         ["停用任务", retired?.task_id], ["停用报告", retired?.report_id],
       ]} />

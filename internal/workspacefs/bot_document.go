@@ -27,6 +27,14 @@ type DocumentSnapshot struct {
 }
 
 func (root *Root) OpenBotDocument(key domain.BotDocumentKey) (*BotDocument, error) {
+	return root.openBotDocument(key, true)
+}
+
+func (root *Root) OpenExistingBotDocument(key domain.BotDocumentKey) (*BotDocument, error) {
+	return root.openBotDocument(key, false)
+}
+
+func (root *Root) openBotDocument(key domain.BotDocumentKey, create bool) (*BotDocument, error) {
 	relative := key.RelativePath()
 	if relative == "" {
 		return nil, ErrPath
@@ -45,12 +53,14 @@ func (root *Root) OpenBotDocument(key domain.BotDocumentKey) (*BotDocument, erro
 		if parent != root.root {
 			defer parent.Close()
 		}
-		if err := parent.Mkdir(part, 0700); err == nil {
-			if err := syncApplyDirectory(parent, "."); err != nil {
+		if create {
+			if err := parent.Mkdir(part, 0700); err == nil {
+				if err := syncApplyDirectory(parent, "."); err != nil {
+					return nil, err
+				}
+			} else if !errors.Is(err, os.ErrExist) {
 				return nil, err
 			}
-		} else if !errors.Is(err, os.ErrExist) {
-			return nil, err
 		}
 		next, err := openDirAt(parent, part)
 		if err != nil {
