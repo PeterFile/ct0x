@@ -1,4 +1,4 @@
-import { useReducer, type ReactNode, type RefObject } from "react";
+import { useEffect, useReducer, type ReactNode, type RefObject } from "react";
 import { candidatePath, validCandidates, type BotMemory, type CandidatePage, type CandidateQuery,
   type MemorySource, type PendingCandidate } from "../../api/botMemory";
 import { useQuery } from "../../api/queries";
@@ -9,6 +9,18 @@ const labels = { pending: "待审核", approved: "已批准", rejected: "已拒�
 
 export function useCandidates(refresh: number, bot?: string, view?: CandidateQuery) {
   const [attempt, retry] = useReducer(value => value + 1, 0);
+  useEffect(() => {
+    if (!bot) return;
+    const check = () => {
+      if (!document.hidden) retry();
+    };
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [bot]);
   const result = useQuery<CandidatePage>(bot ? candidatePath(bot, view) : "", refresh + attempt);
   const page = bot && result.data && validCandidates(result.data, bot, view?.status ?? "pending") ? result.data : undefined;
   const loading = !("revision" in result) || result.revision !== refresh + attempt;

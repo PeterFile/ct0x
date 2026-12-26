@@ -37,7 +37,7 @@ function DocumentLocation({ path }: { path: string }) {
   </div>;
 }
 
-export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; close: () => void }) {
+export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id" | "name">; close: () => void; revision?: number }) {
   const { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
     memory, manage, browseMemory, editMemory, saveMemory } = useBotDocuments(bot.id);
   const { disk, draft, readError, result } = file;
@@ -132,7 +132,7 @@ export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; cl
           <button type="button" className="button-link" onClick={reload}>重新读取文档</button>
         </div>}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
-          reload={reload} refresh={refresh} exiting={!!confirmation} editor={editor} /> :
+          reload={reload} refresh={revision + refresh} exiting={!!confirmation} editor={editor} /> :
           !disk ? !readError && <p role="status">正在读取文档…</p> : <>
           <DocumentLocation key={disk.path} path={disk.path} />
           {disk.invalid_backup && <p className="document-conflict" role="alert">

@@ -82,3 +82,7 @@ func markRevokedMemoryCopies(r domain.Reader, doc domain.BotDocument, entries []
 	}
 	return nil
 }
+
+func (d botDocument) notifyCandidateReview() {
+	d.service.events.Publish(domain.Event{Type: domain.EventBot, EntityID: d.key.BotID, At: now()})
+}

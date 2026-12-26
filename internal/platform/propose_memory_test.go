@@ -77,10 +77,12 @@ func TestProposeMemoryMCP(t *testing.T) {
 		}
 		return got["candidate_id"]
 	}
+	checkChange := f.expectCandidateChange(t, bot)
 	id := propose()
 	if propose() != id {
 		t.Fatal("相同请求重复创建候选")
 	}
+	checkChange()
 	changed := in
 	changed.Source = "另一个出处"
 	if _, err := policyMCP[domain.ToolProposeMemoryResult](t, api.server, run.request.MCPToken, domain.ToolProposeMemory, changed); !errors.Is(err, domain.Conflict) {

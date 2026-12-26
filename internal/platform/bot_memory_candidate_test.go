@@ -70,6 +70,31 @@ func (f fixture) checkProposal(t *testing.T, c domain.MemoryCandidate, status st
 	}
 }
 
+func (f fixture) expectCandidateChange(t *testing.T, bot domain.ID) func() {
+	t.Helper()
+	events, err := f.s.Events().Subscribe(t.Context(), domain.Scope{}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		count := 0
+		for len(events) > 0 {
+			event := <-events
+			if event.Type != domain.EventBot {
+				continue
+			}
+			if event.EntityID != bot || event.Scope != (domain.Scope{}) || event.SubareaID != "" {
+				t.Fatal("建议更新通知只应指向当前 Bot")
+			}
+			count++
+		}
+		if count != 1 {
+			t.Fatalf("实际变更及同键重试应只通知一次，收到 %d 次", count)
+		}
+	}
+}
+
 func TestBotMemoryCandidateApproval(t *testing.T) {
 	f := newFixture(t)
 	bot := f.documentBot(t, "校对")
@@ -81,6 +106,7 @@ func TestBotMemoryCandidateApproval(t *testing.T) {
 	if got := f.readBotMemory(t, bot); !reflect.DeepEqual(before, got) {
 		t.Fatalf("待审内容进入记忆 %+v", got)
 	}
+	checkChange := f.expectCandidateChange(t, bot)
 	in := domain.MemoryAction{Action: "approve", BaseRevision: before.Revision, CandidateID: c.CandidateID, Content: "报告第 3 页有勘误。"}
 	saved := f.applyBotMemory(t, before, in, "approve")
 	if len(saved.Items) != 2 || !saved.CanUndo || !reflect.DeepEqual(saved.Items[0], before.Items[0]) {
@@ -104,6 +130,7 @@ func TestBotMemoryCandidateApproval(t *testing.T) {
 	if replay, err := f.s.ApplyMemoryAction(f.ctx, bot, in, key("approve")); err != nil || !reflect.DeepEqual(replay, saved) {
 		t.Fatalf("同键重试结果不一致 %+v %v", replay, err)
 	}
+	checkChange()
 	in.BaseRevision = saved.Revision
 	if _, err := f.s.ApplyMemoryAction(f.ctx, bot, in, key("another")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("重复审批结果 %v", err)
@@ -176,6 +203,7 @@ func TestBotMemoryCandidateRejectAndIsolation(t *testing.T) {
 		}
 	}
 	f.checkProposal(t, c, "pending", "")
+	checkChange := f.expectCandidateChange(t, bot)
 	in := domain.MemoryAction{Action: "reject", BaseRevision: current.Revision, CandidateID: c.CandidateID}
 	for range 2 {
 		result, err := f.s.ApplyMemoryAction(f.ctx, bot, in, key("reject"))
@@ -183,6 +211,7 @@ func TestBotMemoryCandidateRejectAndIsolation(t *testing.T) {
 			t.Fatalf("拒绝改写了记忆 %+v %v", result, err)
 		}
 	}
+	checkChange()
 	f.checkProposal(t, c, "rejected", "")
 	if _, err := f.s.ApplyMemoryAction(f.ctx, bot, in, key("reject-again")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("重复拒绝返回 %v", err)

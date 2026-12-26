@@ -58,7 +58,7 @@ func (s *Service) proposeMemory(ctx context.Context, id domain.ExecutionIdentity
 			return domain.Forbidden
 		}
 		return nil
-	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ToolProposeMemoryResult, error) {
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.ToolProposeMemoryResult, error) {
 		if strings.Contains(in.Content, id.ClaimToken) || strings.Contains(in.Source, id.ClaimToken) {
 			return domain.ToolProposeMemoryResult{}, domain.Problem{Code: domain.Invalid, Message: "候选记忆和出处不能含有运行凭据"}
 		}
@@ -72,6 +72,7 @@ func (s *Service) proposeMemory(ctx context.Context, id domain.ExecutionIdentity
 		if err := tx.InsertMemoryCandidate(c); err != nil {
 			return domain.ToolProposeMemoryResult{}, err
 		}
+		emit(events, domain.EventBot, domain.Scope{}, c.BotID)
 		return domain.ToolProposeMemoryResult{CandidateID: c.CandidateID, Status: c.Status}, nil
 	})
 }

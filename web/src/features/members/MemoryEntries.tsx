@@ -23,10 +23,10 @@ function scopePurpose({ channel_id, project_id }: MemoryFields) {
     "此 Bot 在所有项目和私聊中都能参考。";
 }
 
-function MemoryInfo({ item, scopes }: { item: MemoryItem; scopes: Scopes }) {
+function MemoryInfo({ item, scopes, duplicate }: { item: MemoryItem; scopes: Scopes; duplicate?: boolean }) {
   return <>
     <div className="document-version">
-      {item.revoked ? <strong className="document-conflict">已撤销 · 副本不生效</strong> :
+      {item.revoked ? <strong className="document-conflict">{duplicate ? "重复副本不生效" : "已撤销 · 副本不生效"}</strong> :
         item.issue && <strong className="document-conflict">{item.issue === "expired" ? "已过期" : "待核对"}</strong>}
       <strong>{scopes.label(item)}</strong>
       <span>{expiry(item.expires_at)}</span>
@@ -118,6 +118,7 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
   const invalidScope = !scopes.loading && !scopes.error && !!draft && (
     !!draft.project_id && !scopes.projects.has(draft.project_id) || !!draft.channel_id && !scopes.channels?.has(draft.channel_id));
   const original = choice && "id" in choice ? disk?.items.find(item => item.id === choice.id) : undefined;
+  const currentSources = new Set(disk?.items.flatMap(item => item.source && !item.revoked ? [item.source.candidate_id] : []));
   const revoking = choice?.action === "remove" && original?.source && !original.revoked;
   const reviewID = choice?.action === "reject" ? choice.candidate_id : draft?.candidate?.candidate_id;
   const candidate = candidates.page?.items.find(item => item.candidate_id === reviewID);
@@ -320,7 +321,8 @@ export function MemoryEntries({ state, browse, edit, save, busy, exiting, refres
           </div>
           {!disk.items.length && !disk.conflict && <p className="document-purpose">暂无记忆，可新增条目或直接编辑原文。</p>}
           {disk.items.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (index + 1)} key={item.id}>
-            <MemoryInfo item={item} scopes={scopes} />
+            <MemoryInfo item={item} scopes={scopes}
+              duplicate={item.revoked && !!item.source && currentSources.has(item.source.candidate_id)} />
             <div className="button-row">
               {!item.revoked && <button type="button" className="button-link" disabled={locked}
                 ref={item.id === selected || selected && item.source?.candidate_id === selected ? trigger : undefined} onClick={() => start(item)}>

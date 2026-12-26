@@ -48,7 +48,8 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		},
 		BaseRevision: in.BaseRevision, Original: current.File, RestoreRevision: in.RestoreRevision,
 	}
-	var alreadySaved bool
+	reject := action != nil && action.Action == "reject"
+	var replay bool
 	err = d.service.db.Update(ctx, func(tx domain.Transaction) error {
 		prior, err := tx.ReserveIdempotency(write.Request)
 		if err != nil {
@@ -62,17 +63,16 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 			if receipt.Revision != current.Revision {
 				return documentChanged
 			}
-			alreadySaved = true
+			replay = true
 			return nil
 		}
 		if in.BaseRevision != current.Revision {
 			return documentChanged
 		}
-		if action != nil && action.Action == "reject" {
+		if reject {
 			if err := tx.ReviewMemoryCandidate(d.key.BotID, action.CandidateID, "", now()); err != nil {
 				return err
 			}
-			alreadySaved = true
 			write.Request.Result, _ = json.Marshal(documentReceipt{Revision: current.Revision})
 			return tx.CompleteIdempotency(write.Request)
 		}
@@ -94,8 +94,12 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		}
 		return tx.SaveDocumentWrite(d.key, write)
 	})
-	if err != nil || alreadySaved {
+	if err != nil || replay {
 		return current, err
+	}
+	if reject {
+		d.notifyCandidateReview()
+		return current, nil
 	}
 	var candidate domain.DocumentFile
 	if !write.Missing {
@@ -181,5 +185,8 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 		}
 		return tx.FinishDocumentWrite(d.key, write.Request.RecordID)
 	})
+	if err == nil && !conflict && write.Memory != nil && write.Memory.CandidateID != "" {
+		d.notifyCandidateReview()
+	}
 	return current, err
 }

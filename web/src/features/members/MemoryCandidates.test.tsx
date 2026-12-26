@@ -347,3 +347,42 @@ it("来源频道不可核对时不能换成更宽范围绕过，仍可拒绝", a
   expect(button("确认拒绝")).toBeEnabled();
   expect(writes).toEqual([]);
 });
+
+it("返回审核窗口时重新读取另一窗口的决定，即使拒绝没有改变文档版本", async () => {
+  let pending = true;
+  const writes = await open({ read: () => Response.json({
+    items: pending ? [suggestion] : [], pending_count: pending ? 1 : 0,
+  }) });
+  await screen.findByRole("button", { name: "待审核 1" });
+  click("待审核 1");
+  await screen.findByRole("article", { name: "待审核 1" });
+  pending = false;
+  fireEvent.focus(window);
+  await screen.findByRole("button", { name: "待审核 0" });
+  expect(screen.queryByRole("article")).toBeNull();
+  expect(writes).toEqual([]);
+});
+
+it("另一窗口完成审核后保留本地修改稿，不允许重复批准", async () => {
+  let pending = true;
+  const writes = await open({ read: () => Response.json({
+    items: pending ? [suggestion] : [], pending_count: pending ? 1 : 0,
+  }) });
+  await review();
+  change("记忆内容", "保留我的修订");
+  pending = false;
+  fireEvent(document, new Event("visibilitychange"));
+  await screen.findByText(/本页已找不到这条待审核建议/);
+  expect(screen.getByLabelText("记忆内容")).toHaveValue("保留我的修订");
+  expect(button("批准为参考")).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+it("有效条目的同文副本不会显示为原批准已撤销", async () => {
+  await open({ disk: { ...empty, items: [saved, { ...saved, id: "copy", issue: "conflict", revoked: true }] } });
+  const copy = await screen.findByRole("article", { name: "记忆 2" });
+  expect(copy).toHaveTextContent("重复副本不生效");
+  expect(copy).not.toHaveTextContent("已撤销");
+  expect(within(copy).getByRole("button", { name: "移除副本" })).toBeEnabled();
+  expect(within(screen.getByRole("article", { name: "记忆 1" })).getByRole("button", { name: "撤销批准" })).toBeEnabled();
+});

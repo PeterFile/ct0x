@@ -23,7 +23,7 @@ async page => {
     if (request.method() === "POST" && path.endsWith("/memory/actions")) actionCount++;
     if (request.method() === "PUT" && path.includes("/documents/")) errors.push("审批期间直接改写了文档");
   });
-  await page.route("https://memory.invalid/**", route => {
+  await page.context().route("https://memory.invalid/**", route => {
     errors.push("浏览器请求了候选资料中的外部链接");
     return route.abort();
   });
@@ -184,6 +184,25 @@ async page => {
   }
   await inspectSource(row(approved), keep);
   await capture("approved", button("撤销批准", row(approved)));
+  const observer = await page.context().newPage();
+  observer.on("pageerror", error => errors.push(error.message));
+  await observer.setViewportSize({ width: 1440, height: 900 });
+  await observer.goto(new URL("/", page.url()).href);
+  await button("测试", observer).click();
+  await button("群", observer).click();
+  const second = by(observer, "dialog", "工作区设置");
+  await button("工作区设置", observer).click();
+  await button("Bot 管理", second).click();
+  await button("Bot 文档", by(second, "article", "林星")).click();
+  await by(second, "tab", "MEMORY.md").click();
+  await button("管理记忆", second).click();
+  await button("待审核 1", second).click();
+  await button("审核记忆", second).click();
+  const note = by(second, "textbox", "记忆内容");
+  const unsaved = "这是另一窗口的草稿，仍待本人核对。";
+  await note.fill(unsaved);
+  await observer.setViewportSize({ width: 390, height: 844 });
+  await page.bringToFront();
   await button("待审核 1").click();
   await button("拒绝", row(rejected)).click();
   await settings.getByRole("alert").filter({ hasText: rejected }).waitFor();
@@ -196,6 +215,19 @@ async page => {
   if (refused.revision !== saved.revision || refused.items.length !== 1 || refused.items[0].id !== item.id ||
       refused.items[0].content !== approved) throw Error("拒绝时改写了已批准的记忆");
   await button("待审核 0").waitFor();
+  await observer.bringToFront();
+  const notice = second.getByText("本页已找不到这条待审核建议");
+  await notice.waitFor();
+  if (await note.inputValue() !== unsaved || !await button("批准为参考", second).isDisabled()) {
+    throw Error("另一窗口已审核后没有保留草稿或未阻止重复提交");
+  }
+  await notice.scrollIntoViewIfNeeded();
+  await observer.screenshot({ path: "reviewed-elsewhere-390.png", animations: "disabled" });
+  await button("取消编辑", second).click();
+  await button("放弃草稿", second).click();
+  await button("待审核 0", second).waitFor();
+  await observer.close();
+  await page.bringToFront();
   await verifyPrivate(2);
   await close();
   await ask("核对本频道周报。", "本频道有周报资料。");
