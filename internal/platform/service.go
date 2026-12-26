@@ -40,6 +40,7 @@ type Service struct {
 	blobs         *artifactfs.Store
 	dataIdentity  os.FileInfo
 	documentScans sync.Map
+	promotionKey  [32]byte
 
 	fileGuards         sync.Mutex
 	heldFiles          map[string]*fileGuard
@@ -105,9 +106,11 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	if err != nil {
 		return nil, err
 	}
+	var promotionKey [32]byte
+	rand.Read(promotionKey[:])
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
-		dataIdentity: dataIdentity, steerWake: make(chan struct{}, 1)}, nil
+		dataIdentity: dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }

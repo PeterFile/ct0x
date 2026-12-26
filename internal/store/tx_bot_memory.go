@@ -2,7 +2,7 @@ package store
 
 import "agentworkspace/internal/domain"
 
-const botMemorySchema = botMemoryCandidateSchema + `
+const botMemorySchema = botMemoryCandidateSchema + experienceMemorySchema + `
 CREATE TABLE IF NOT EXISTS bot_memory_indexes (
 	bot_id TEXT NOT NULL REFERENCES bots(id),
 	revision TEXT NOT NULL REFERENCES bot_document_versions(revision),

@@ -112,7 +112,24 @@ func (s *Service) WorkInputs(ctx context.Context, scope domain.Scope, id domain.
 
 func (s *Service) Experiences(ctx context.Context, scope domain.Scope, component string, q domain.PageQuery) (domain.Page[domain.ProjectExperience], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ProjectExperience], error) {
-		return r.Experiences(scope, component, q)
+		page, err := r.Experiences(scope, component, q)
+		if err != nil || len(page.Items) == 0 {
+			return page, err
+		}
+		ids := make([]domain.ID, len(page.Items))
+		for i, item := range page.Items {
+			ids[i] = item.ID
+		}
+		sources, err := r.ExperienceMemorySources(ids)
+		if err != nil {
+			return domain.Page[domain.ProjectExperience]{}, err
+		}
+		for i, item := range page.Items {
+			if source, ok := sources[item.ID]; ok {
+				page.Items[i].MemorySource = &source
+			}
+		}
+		return page, nil
 	})
 }
 

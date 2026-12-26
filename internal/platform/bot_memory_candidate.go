@@ -30,18 +30,36 @@ func pendingMemoryApproval(r domain.Reader, bot, id domain.ID) (domain.MemoryCan
 	if c.Status != domain.MemoryCandidatePending {
 		return c, domain.Problem{Code: domain.Conflict, Message: "这条候选记忆已审核，请刷新列表"}
 	}
-	scope := domain.Scope{ProjectID: c.ProjectID, ChannelID: c.ChannelID}
-	if err := requireActiveScope(r, scope); err != nil {
-		return c, err
+	return c, requireMemorySourceMember(r, bot, c.MemorySource)
+}
+
+func requireApprovedMemorySource(r domain.Reader, bot domain.ID, item domain.MemoryItem) error {
+	if item.Source == nil {
+		return nil
 	}
-	member, err := r.Member(scope, c.MemberID)
+	c, err := r.MemoryCandidate(bot, item.Source.CandidateID)
 	if err != nil {
-		return c, err
+		return err
+	}
+	if c.Status != domain.MemoryCandidateApproved || c.MemoryID != item.ID || c.MemorySource != *item.Source {
+		return domain.Problem{Code: domain.Conflict, Message: "记忆来源与审批记录不符，请重新核对"}
+	}
+	return requireMemorySourceMember(r, bot, c.MemorySource)
+}
+
+func requireMemorySourceMember(r domain.Reader, bot domain.ID, source domain.MemorySource) error {
+	scope := domain.Scope{ProjectID: source.ProjectID, ChannelID: source.ChannelID}
+	if err := requireActiveScope(r, scope); err != nil {
+		return err
+	}
+	member, err := r.Member(scope, source.MemberID)
+	if err != nil {
+		return err
 	}
 	if member.BotID != bot || member.Status != domain.MemberActive || member.Lifecycle != domain.Permanent {
-		return c, domain.Problem{Code: domain.Conflict, Message: "无法核对建议来源，请检查 Bot 是否仍在原频道"}
+		return domain.Problem{Code: domain.Conflict, Message: "无法核对建议来源，请检查 Bot 是否仍在原频道"}
 	}
-	return c, nil
+	return nil
 }
 
 func finishMemoryWrite(tx domain.Transaction, doc domain.BotDocument, edit *domain.MemoryWrite) error {

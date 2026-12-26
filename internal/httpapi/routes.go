@@ -121,6 +121,18 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.ApplyMemoryAction(q.ctx, q.id("bot"), body, m)
 		})),
+		localAccountRoute(change(http.MethodPost, botMemoryPath+"/promotions/preview", "", http.StatusOK, func(q request, body domain.MemoryPromotionDraft, _ domain.Mutation) (domain.MemoryPromotionPreview, error) {
+			if q.r.Header.Get("Origin") == "" {
+				return domain.MemoryPromotionPreview{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面预览项目经验"}
+			}
+			return s.PreviewMemoryPromotion(q.ctx, q.id("bot"), body)
+		})),
+		localAccountRoute(change(http.MethodPost, botMemoryPath+"/promotions", "", http.StatusCreated, func(q request, body domain.MemoryPromotionConfirmation, m domain.Mutation) (domain.ProjectExperience, error) {
+			if q.r.Header.Get("Origin") == "" {
+				return domain.ProjectExperience{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面确认提升"}
+			}
+			return s.PromoteMemory(q.ctx, q.id("bot"), body, m)
+		})),
 		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {
 			return s.BotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")))
 		})),
@@ -333,9 +345,9 @@ func restRoutes(s domain.Service) []Route {
 			return s.WorkReport(q.ctx, q.scope, q.id("task"), q.id("report"))
 		}),
 
-		read(projectPath+"/project-experiences", pageFields+" "+"q"+" "+"channel_id", func(q request) (domain.Page[domain.ProjectExperience], error) {
+		localAccountRoute(read(projectPath+"/project-experiences", pageFields+" "+"q"+" "+"channel_id", func(q request) (domain.Page[domain.ProjectExperience], error) {
 			return s.Experiences(q.ctx, q.scope, q.query.Get("q"), q.page)
-		}),
+		})),
 		change(http.MethodPost, "/api/v1/providers/reprobe", "", http.StatusOK, func(q request, _ noBody, _ domain.Mutation) ([]domain.ProviderStatus, error) {
 			return s.ReprobeProviders(q.ctx)
 		}),
@@ -477,9 +489,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, projectPath+"/project-experiences", "", http.StatusCreated, func(q request, body domain.ExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
 			return s.SaveExperience(q.ctx, q.id("project"), body, mutation)
 		}),
-		change(http.MethodPost, projectPath+"/project-experiences/{experience}/retire", "", http.StatusOK, func(q request, body domain.RetireExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
+		localAccountRoute(change(http.MethodPost, projectPath+"/project-experiences/{experience}/retire", "", http.StatusOK, func(q request, body domain.RetireExperienceInput, mutation domain.Mutation) (domain.ProjectExperience, error) {
 			return s.RetireExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
-		}),
+		})),
 		change(http.MethodPost, projectPath+"/project-experiences/{experience}/share", "", http.StatusCreated, func(q request, body domain.ShareExperienceInput, mutation domain.Mutation) (domain.MessageResult, error) {
 			return s.ShareExperience(q.ctx, q.id("project"), q.id("experience"), body, mutation)
 		}),

@@ -62,14 +62,15 @@ export function query(path: string, values: object) {
 
 function isDocumentWrite(path: string, method?: string) {
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
-    method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/actions$/.test(path);
+    method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/(actions|promotions)$/.test(path);
 }
 
 const journalKey = "aw:v1:writes";
 const localImports = new Map<string, { summary: string; original: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
-  return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview`);
+  return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
+    /^\/api\/v1\/bots\/[^/]+\/memory\/promotions\/preview$/.test(path));
 }
 function storedJournal(): Write[] | undefined {
   try {

@@ -79,10 +79,11 @@ type ProjectExperience struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
 	ExperienceInput
-	ConfirmedAt time.Time              `json:"confirmed_at"`
-	SelectedAt  time.Time              `json:"selected_at"`
-	RetiredAt   *time.Time             `json:"retired_at,omitempty"`
-	Retirement  *RetireExperienceInput `json:"retirement,omitempty"`
+	MemorySource *ExperienceMemorySource `json:"memory_source,omitempty"`
+	ConfirmedAt  time.Time               `json:"confirmed_at"`
+	SelectedAt   time.Time               `json:"selected_at"`
+	RetiredAt    *time.Time              `json:"retired_at,omitempty"`
+	Retirement   *RetireExperienceInput  `json:"retirement,omitempty"`
 }
 
 const MemberMCPName = "aw_member"

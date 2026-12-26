@@ -1138,6 +1138,12 @@ export interface ProjectExperience extends ExperienceInput {
   selected_at: Timestamp;
   retired_at?: Timestamp;
   retirement?: RetireExperienceInput;
+  memory_source?: {
+    bot_id: ID;
+    source_memory_id: ID;
+    source_revision: string;
+    system_receipt: boolean;
+  };
 }
 
 export type EventType =
