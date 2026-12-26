@@ -138,9 +138,20 @@ func (s *Service) bindPublication(ctx context.Context, plan *publicationPlan, at
 		return publicationChanged
 	}
 	same := p.AttemptID == attempt && p.Revision == state.seal.Revision
-	if p.Version > 0 && !same && !retry && (action != domain.PublicationPush || p.PublishedHead != p.Head || p.RemoteHead != p.Head ||
-		state.seal.BaseCommit != p.Head || (p.PRState != "" && p.PRState != "OPEN")) {
+	if p.Version > 0 && !same && !retry && (action != domain.PublicationPush || p.PublishedHead == "") {
 		return publicationChanged
+	}
+	if action == domain.PublicationPush && p.PublishedHead != "" && (!same || p.Head != p.PublishedHead) {
+		published, ok := publicationBase(*p)
+		if !ok || published.Head != state.seal.BaseCommit || published.TaskRevision != state.attempt.TaskRevision {
+			return publicationChanged
+		}
+		source, err := git.VerifiedSource(ctx, published)
+		if err != nil {
+			return publicationChanged
+		}
+		p.SourceHead = source
+		p.PublishedTree = &domain.PublishedTree{AttemptID: published.AttemptID, Revision: published.Revision, Parent: published.Parent, Tree: published.Tree}
 	}
 	if !same {
 		p.Base, p.Revision, p.AttemptID, p.TaskRevision = base, state.seal.Revision, attempt, state.attempt.TaskRevision
@@ -319,6 +330,7 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 		(plan.publication.Version == 0 || plan.publication.PreflightOnly)
 	if p.Status == "succeeded" && p.RemoteHead == p.Head {
 		p.PublishedHead = p.Head
+		p.PublishedTree = nil
 	}
 	return s.savePublicationResult(ctx, p, comments, idem)
 }
