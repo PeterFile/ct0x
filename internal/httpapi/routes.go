@@ -12,6 +12,7 @@ import (
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const worktreePublicationPath = attemptPath + "/worktree/publication"
 const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
 
@@ -299,6 +300,9 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath+"/attempts", pageFields, func(q request) (domain.Page[domain.Attempt], error) {
 			return s.Attempts(q.ctx, q.scope, q.id("task"), q.page)
 		}),
+		localAccountRoute(read(worktreePublicationPath, "action", func(q request) (domain.PublicationView, error) {
+			return s.WorktreePublication(q.ctx, q.id("project"), q.id("attempt"), domain.PublicationAction(q.query.Get("action")))
+		})),
 		read(worktreeDiscardPath, "", func(q request) (domain.WorktreeDiscardPreview, error) {
 			return s.WorktreeDiscardPreview(q.ctx, q.id("project"), q.id("attempt"))
 		}),
@@ -449,6 +453,15 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, messagesPath, "", http.StatusCreated, func(q request, body domain.MessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
 			return s.SendMessage(q.ctx, q.scope, body, mutation)
 		}),
+		localAccountRoute(read(channelPath+"/dead-letters", pageFields+" state stage recipient_member_id message_id q", func(q request) (domain.Page[domain.DeadLetter], error) {
+			return s.DeadLetters(q.ctx, q.scope, domain.DeadLetterQuery{
+				PageQuery: q.page, State: domain.DeadLetterState(q.query.Get("state")), Stage: domain.DeadLetterStage(q.query.Get("stage")),
+				RecipientMemberID: domain.ID(q.query.Get("recipient_member_id")), MessageID: q.history.MessageID, Text: q.history.Text,
+			})
+		})),
+		localAccountRoute(change(http.MethodPost, channelPath+"/dead-letters/actions", "", http.StatusOK, func(q request, body domain.DeadLetterInput, mutation domain.Mutation) (domain.DeadLetterResult, error) {
+			return s.ResolveDeadLetters(q.ctx, q.scope, body, mutation)
+		})),
 		change(http.MethodPost, messagesPath+"/{message}/reroute", "", http.StatusOK, func(q request, body domain.RerouteMessageInput, mutation domain.Mutation) (domain.MessageResult, error) {
 			return s.RerouteMessage(q.ctx, q.scope, q.id("message"), body, mutation)
 		}),
@@ -506,6 +519,12 @@ func restRoutes(s domain.Service) []Route {
 		read(channelPath+"/attachments/{attachment}/content", "", func(q request) (domain.AttachmentContent, error) {
 			return s.AttachmentContent(q.ctx, q.scope, q.id("attachment"))
 		}),
+		localAccountRoute(change(http.MethodPost, worktreePublicationPath, "", http.StatusOK, func(q request, body domain.PublicationInput, m domain.Mutation) (domain.PublicationView, error) {
+			if q.r.Header.Get("Origin") == "" {
+				return domain.PublicationView{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面操作工作树发布"}
+			}
+			return s.PublishWorktree(q.ctx, q.id("project"), q.id("attempt"), body, m)
+		})),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		}),

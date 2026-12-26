@@ -701,9 +701,10 @@ it("已安排时按需查看选人说明，澄清问题仅保留一个就地入�
   expect(fetch).toHaveBeenCalledOnce();
 });
 
-it("重新安排只沿用最近一次安排，未知结果锁定原请求并允许同键核对", async () => {
+it.each([undefined, "route:latest"])("重新安排沿用失败记录 %s，未知结果锁定原请求并允许同键核对", async failureId => {
+  const failure = failureId ? { failure_id: failureId } : {};
   const original: Message = { ...message, content: "请 @林青 核实", source_kind: "local_user_chat", sender_id: "user",
-    recipient_member_ids: ["a"], route: { status: "unavailable", detail: "上次安排失败" } };
+    recipient_member_ids: ["a"], route: { status: "unavailable", detail: "上次安排失败", ...failure } };
   const posts: { path: string; key: string | null; body: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     if (init.method !== "POST") return page(original);
@@ -718,7 +719,7 @@ it("重新安排只沿用最近一次安排，未知结果锁定原请求并允�
   expect(screen.getByLabelText("重新安排给")).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "确认安排" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("改派请求被拒绝");
-  expect(posts[0].body).toEqual({});
+  expect(posts[0].body).toEqual(failure);
   expect(screen.getByText(/上次安排失败/)).toBeVisible();
   fireEvent.change(screen.getByLabelText("重新安排给"), { target: { value: "b" } });
   fireEvent.click(screen.getByRole("button", { name: "确认安排" }));
@@ -732,9 +733,19 @@ it("重新安排只沿用最近一次安排，未知结果锁定原请求并允�
   fireEvent.click(screen.getByRole("button", { name: "重试原安排" }));
   await screen.findByText("李彤 排队中");
   expect(posts).toHaveLength(3);
-  expect(posts[1]).toMatchObject({ path: "/api/v1/projects/p1/channels/c1/messages/m1/reroute", body: { recipient_member_ids: ["b"] } });
+  expect(posts[1]).toMatchObject({ path: "/api/v1/projects/p1/channels/c1/messages/m1/reroute", body: { ...failure, recipient_member_ids: ["b"] } });
   expect(posts[1].key).toBeTruthy();
   expect(posts[2]).toEqual(posts[1]);
+});
+
+it("已归档的路由失败保留原消息，不再提供重新安排", async () => {
+  const item: Message = { ...message, source_kind: "local_user_chat", sender_id: "user", route: {
+    status: "unavailable", archived: true, failure_id: "route:archived", detail: "成员暂不可用",
+  } };
+  vi.stubGlobal("fetch", vi.fn(async () => page(item)));
+  openChat();
+  expect(await screen.findByText(/成员暂不可用/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重新安排" })).toBeNull();
 });
 
 it.each(["pending", "sending", "unknown"] as const)("本轮补充 %s 不得重新安排", async steer_state => {

@@ -174,6 +174,8 @@ type Service interface {
 	History(context.Context, Scope, HistoryQuery) (Page[Message], error)
 	SendMessage(context.Context, Scope, MessageInput, Mutation) (MessageResult, error)
 	RerouteMessage(context.Context, Scope, ID, RerouteMessageInput, Mutation) (MessageResult, error)
+	DeadLetters(context.Context, Scope, DeadLetterQuery) (Page[DeadLetter], error)
+	ResolveDeadLetters(context.Context, Scope, DeadLetterInput, Mutation) (DeadLetterResult, error)
 	Policy(context.Context, Scope) (Policy, error)
 	SavePolicy(context.Context, Scope, PolicyInput, Mutation) (Policy, error)
 	Sessions(context.Context, Scope, PageQuery) (Page[Session], error)
@@ -206,6 +208,8 @@ type Service interface {
 	WorktreeDiffFile(context.Context, ID, ID, string, string, int64, string) (WorktreeDiffPage, error)
 	WriteWorktreePatch(context.Context, ID, ID, string, io.Writer) error
 	ApplyWorktree(context.Context, ID, ID, WorktreeApplyInput, Mutation) (WorktreeApplyResult, error)
+	WorktreePublication(context.Context, ID, ID, PublicationAction) (PublicationView, error)
+	PublishWorktree(context.Context, ID, ID, PublicationInput, Mutation) (PublicationView, error)
 	ReleaseWorktree(context.Context, ID, ID, Mutation) (Attempt, error)
 	CancelAttempt(context.Context, ID, ID, Mutation) (Attempt, error)
 	ReconcileAttempt(context.Context, ID, ID, ReconcileInput, Mutation) (ReconcileResult, error)

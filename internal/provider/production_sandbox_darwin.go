@@ -44,7 +44,7 @@ func policySandboxCommand(c adapterSandbox) (*exec.Cmd, error) {
 	read = append(read, c.writable...)
 	profile := darwinNativeProfile{
 		readTrees: read, readFiles: []string{c.binary}, writeTrees: append([]string{c.profile}, c.writable...),
-		execFiles: []string{c.binary}, loopback: c.ports,
+		execFiles: []string{c.binary}, loopback: c.ports, denyWrites: c.worktreeMarkers,
 	}
 	if c.terminal != nil {
 		profile.terminal = c.terminal.slave
