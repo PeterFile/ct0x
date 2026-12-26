@@ -103,7 +103,6 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     pendingWrites().find(entry => entry.path === applyPath && entry.method === "POST")?.key);
   const outstanding = !!previous && !write.busy && !applied;
   const reconcileNeeded = current?.reconcile_needed && !applied;
-  const reconcileRevision = reconcileNeeded && !stale && !context.readOnly && target ? current.revision : undefined;
   const patchURL = !applied && !reconcileNeeded && (selected || fileStarts.length > 1) && current?.revision && !stale
     ? query(endpoint + "/worktree/patch", { revision: current.revision })
     : undefined;
@@ -122,6 +121,11 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key }) :
     selected && query(endpoint + "/worktree/file", { revision: current.revision, key: selected.key }) : undefined;
   const diff = useWorktreeFileDiff({ path: diffPath, file: selectedConflict ?? selected, context, conflict: !!selectedConflict });
+  const pending = previous ? pendingWrites().find(item => item.key === previous) : undefined;
+  const pendingInput = pending?.body as WorktreeApplyInput | undefined;
+  const recoverTarget = current && (current.applied || (current.apply_allowed && diff.ready)) && pending && !pending.worktreeBranch &&
+    !pendingInput?.new_branch && pendingInput?.revision === current.revision;
+  const reconcileRevision = (reconcileNeeded || recoverTarget) && !stale && !context.readOnly && target ? current.revision : undefined;
   const fields = active && (active.mode !== "three_way" || mergeVersion);
   const missing = fields ? [
     active.mode === "new_branch" && !active.branch.trim() && "新分支名称",
@@ -206,8 +210,9 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     if (mode === "reconcile" && reconcileRevision) {
       const original = pendingWrites().find(item => item.path === applyPath && item.method === "POST");
       const input = original?.body as WorktreeApplyInput | undefined;
-      if (original && (input?.revision !== reconcileRevision ||
-        (input.new_branch && branchName(input.new_branch) !== target))) {
+      if (original?.key !== previous || (original && (input?.revision !== reconcileRevision ||
+        (original.worktreeBranch && original.worktreeBranch !== target) ||
+        (input.new_branch && branchName(input.new_branch) !== target)))) {
         setApplyError("原请求和当前待核对范围不符，请在「写入待确认」核对原请求。");
         return;
       }
@@ -224,12 +229,15 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       return;
     }
     setApplyError(undefined);
-    const result = await write.send<WorktreeApplyResult>(applyPath, "POST", body, receipt => {
-      const expected = branchName(body.new_branch || target);
-      if (receipt?.applied !== true || !receipt.branch?.trim() || (expected && branchName(receipt.branch) !== expected)) {
-        throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
-      }
-      return `“${taskTitle}”已合回 ${branchName(receipt.branch)}。`;
+    const result = await write.send<WorktreeApplyResult>(applyPath, "POST", body, {
+      target: taskTitle, action: "合回工作树", worktreeBranch: body.new_branch ? undefined : target,
+      receipt: receipt => {
+        const expected = branchName(body.new_branch || target);
+        if (receipt?.applied !== true || !receipt.branch?.trim() || branchName(receipt.branch) !== expected) {
+          throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
+        }
+        return `工作树已合回 ${branchName(receipt.branch)}。`;
+      },
     }, error => failed(error, mode));
     if (result?.applied) {
       setAppliedBranch(result.branch);
@@ -314,13 +322,16 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {preview.error && !current && fileStarts.length > 1 &&
             <button type="button" className="button-link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</button>}
           {applied && <p role="status">已合回 {target || "目标分支"}。</p>}
-          {!applied && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
+          {(!applied || pending) && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
           {write.busy && <p role="status">正在等待合回回执…</p>}
           {reconcileNeeded && <p role="status">
             {!applyError && "已确认的合回尚无最终回执。"}{!target ? "缺少目标分支，请重新读取变更。" :
               context.readOnly ? "请在可写状态下核对。" : "核对可能继续写入原目标分支，或创建原定的新分支。"}
           </p>}
-          {!applied && !reconcileNeeded && !write.busy && (unresolved || outstanding) && <p role="status">
+          {recoverTarget && reconcileRevision && <p role="status">
+            原请求缺少目标分支记录。核对将沿用原请求标识，可能继续写入 <code>{target}</code>。
+          </p>}
+          {!applied && !reconcileNeeded && !recoverTarget && !write.busy && (unresolved || outstanding) && <p role="status">
             合回结果待核对。请重新读取变更，或到「写入待确认」核对原请求。
           </p>}
           {canApply && !active && saved && <p role="status">

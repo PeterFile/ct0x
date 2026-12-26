@@ -224,7 +224,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :
-      input.mode ? "可能继续写入原先确认的当前分支。" : "核对合回回执时可能继续写入原目标分支。";
+      write.worktreeBranch ? `可能继续写入原目标分支 ${write.worktreeBranch}。` : "请在任务工作树中重新读取变更并核对原目标分支。";
     if (!version) blocked = "缺少原工作树版本，请回到任务重新读取变更。";
     evidence = field("message");
     danger = true;

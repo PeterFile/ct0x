@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { pendingWrites, request as apiRequest } from "../../api/client";
 import { stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest } from "./shared";
 
@@ -24,11 +25,11 @@ const file = endpoint + "/worktree/file?revision=rev1&key=first";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
 
-async function openList(handle: (url: string, method: string) => unknown, readOnly = false) {
+async function openList(handle: (url: string, method: string, options?: Parameters<ApiRequest>[1]) => unknown, readOnly = false) {
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (url === taskPath) return task;
     if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
-    return handle(url, options?.method ?? "GET") ?? (url === attempts ? { items: [attempt] } :
+    return handle(url, options?.method ?? "GET", options) ?? (url === attempts ? { items: [attempt] } :
       url === endpoint + "/worktree" ? preview : url === file ? { patch: "原始差异", partial: true } : { items: [] });
   });
   const panel = (focusedTask: string, revision: number) => <OperationsPanel section="tasks" scope={scope} members={[]}
@@ -47,7 +48,7 @@ async function openList(handle: (url: string, method: string) => unknown, readOn
   };
 }
 
-async function openReview(handle: (url: string, method: string) => unknown, readOnly = false) {
+async function openReview(handle: Parameters<typeof openList>[0], readOnly = false) {
   const list = await openList(handle, readOnly);
   fireEvent.click(await screen.findByRole("button", { name: "查看本轮变更" }));
   await screen.findByRole("dialog", { name: "审阅工作树变更" });
@@ -205,7 +206,7 @@ it("三方合回只发送确认的计划，遇到并发改动必须重新确认"
   expect(within(screen.getByRole("dialog", { name: "审阅工作树变更" })).getByRole("alert")).toHaveTextContent("目标已改变");
   expect(screen.queryByText("确认合回")).toBeNull();
   expect(writes()).toEqual([[endpoint + "/apply-worktree", {
-    method: "POST", body: { revision: "rev1", mode: "three_way", merge_version: "plan1", message: task.title, author },
+    method: "POST", worktreeBranch: "master", body: { revision: "rev1", mode: "three_way", merge_version: "plan1", message: task.title, author },
   }]]);
 });
 
@@ -220,7 +221,7 @@ it("未确认合回先只读刷新，用户确认后才按原版本对账", asyn
   expect(writes()).toEqual([]);
   click("核对并完成原合回");
   await screen.findByText("已合回 master。");
-  expect(writes()).toEqual([[endpoint + "/apply-worktree", { method: "POST", body: { revision: "rev1" } }]]);
+  expect(writes()).toEqual([[endpoint + "/apply-worktree", { method: "POST", worktreeBranch: "master", body: { revision: "rev1" } }]]);
 });
 
 it("切换任务忽略迟到的执行与差异，不复用原合回确认", async () => {
@@ -317,6 +318,7 @@ it("合回收到异分支回执不会显示成功，也不发起第二次合回"
   expect(review.queryByText(/已合回/)).toBeNull();
   expect(review.queryByText("选择合回方式")).toBeNull();
   expect(writes()).toHaveLength(1);
+  expect(writes()[0][1]).toMatchObject({ worktreeBranch: "master" });
 });
 
 it("原请求与丢弃范围不符时拒绝重放，禁用同一轮的释放操作", async () => {
@@ -343,4 +345,77 @@ it("缺少审阅版本时只能重新读取，不提供合回或补丁操作", a
   expect(screen.queryByText("导出 .patch")).toBeNull();
   expect(screen.queryByText("选择合回方式")).toBeNull();
   expect(writes()).toEqual([]);
+});
+
+it("旧合回缺目标时先读取服务端确认分支，再沿用原请求标识核对", async () => {
+  const path = endpoint + "/apply-worktree";
+  const body = { revision: "rev1", mode: "three_way", merge_version: "original-plan", message: "原提交", author };
+  const original = { path, method: "POST" as const, body, key: "original-key" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([original]));
+  const replies = ["other", "master"];
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ applied: true, branch: replies.shift() }));
+  vi.stubGlobal("fetch", send);
+  try {
+    await expect(apiRequest(path, original)).rejects.toThrow("缺少原目标分支");
+    expect(pendingWrites()).toEqual([original]);
+    await openReview((url, method, options) => {
+      if (url === endpoint + "/worktree") return {
+        ...preview, branch: "refs/heads/master", files: null, apply_allowed: false, reconcile_needed: true,
+      };
+      if (method === "POST") return apiRequest(url, options);
+    });
+    await screen.findByText(/待核对目标分支/);
+    expect(send).not.toHaveBeenCalled();
+    click("核对并完成原合回");
+    const dialog = within(screen.getByRole("dialog", { name: "审阅工作树变更" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("尚未收到目标分支的最终合回回执");
+    expect(pendingWrites()).toEqual([{ ...original, worktreeBranch: "master" }]);
+    fireEvent.click(await dialog.findByRole("button", { name: "核对并完成原合回" }));
+    await dialog.findByText("已合回 master。");
+    expect(pendingWrites()).toEqual([]);
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const [url, init] of send.mock.calls) {
+      expect(url).toBe(path);
+      expect(new Headers(init.headers).get("Idempotency-Key")).toBe(original.key);
+      expect(JSON.parse(String(init.body))).toEqual(body);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem("aw:v1:writes");
+  }
+});
+
+it.each([false, true])("原请求缺目标且尚无待对账标记时，按服务端分支恢复，已合回=%s", async applied => {
+  const path = endpoint + "/apply-worktree";
+  const body = { revision: "rev1", mode: "current", message: task.title, author };
+  const original = { path, method: "POST", body, key: "legacy-key" };
+  let readFailed = true;
+  localStorage.setItem("aw:v1:writes", JSON.stringify([original]));
+  const send = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ applied: true, branch: "master" }));
+  vi.stubGlobal("fetch", send);
+  try {
+    await openReview((url, method, options) => {
+      if (url === endpoint + "/worktree") return { ...preview, applied, apply_allowed: !applied, files: applied ? null : preview.files };
+      if (url === file && readFailed) throw { status: 503 };
+      if (method === "POST") return apiRequest(url, options);
+    });
+    if (!applied) {
+      await screen.findByText(/文件差异读取失败/);
+      expect(screen.queryByText("核对并完成原合回")).toBeNull();
+      readFailed = false;
+      click("重试读取文件差异");
+    }
+    expect(await screen.findByText(/原请求缺少目标分支记录/)).toHaveTextContent("可能继续写入 master");
+    expect(send).not.toHaveBeenCalled();
+    click("核对并完成原合回");
+    await waitFor(() => expect(pendingWrites()).toEqual([]));
+    expect(send).toHaveBeenCalledTimes(1);
+    const [url, init] = send.mock.calls[0];
+    expect(url).toBe(path);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe(original.key);
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem("aw:v1:writes");
+  }
 });

@@ -15,6 +15,7 @@ export type ApiRequest = <T>(path: string, options?: {
   skillChecksum?: string;
   skillCommit?: string;
   experienceChannel?: string;
+  worktreeBranch?: string;
 }) => Promise<T>;
 
 export interface PanelContext {
@@ -168,7 +169,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
-  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel">;
+  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch">;
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
@@ -192,6 +193,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
         ...(notice?.skillChecksum && { skillChecksum: notice.skillChecksum }),
         ...(notice?.skillCommit && { skillCommit: notice.skillCommit }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
+        ...(notice?.worktreeBranch && { worktreeBranch: notice.worktreeBranch }),
       });
       setStatus({ path, target, text: typeof receipt === "function" ? receipt(result) : receipt });
       refresh();
