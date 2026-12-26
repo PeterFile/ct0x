@@ -53,7 +53,8 @@ export function clearSentDraft(path: string, input: unknown) {
   const body = input as MessageInput;
   const key = draftStorageKey(streamKey(path.slice(0, -"/messages".length), body.subarea_id));
   const draft = readLocal(key, emptyDraft);
-  if (draft.runTarget !== undefined && draft.runTarget !== (body.queue_turn_id ?? body.steer_turn_id ?? "")) return false;
+  if (draft.runTarget && draft.runTarget !== (body.queue_turn_id ?? body.steer_turn_id)) return false;
+  if (draft.runTarget === "" && body.queue_turn_id) return false;
   if (JSON.stringify(draftAttachmentIDs(draft)) !== JSON.stringify(body.attachment_ids) ||
       draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||
       JSON.stringify(draft.recipients) !== JSON.stringify(body.recipient_member_ids ?? []) ||

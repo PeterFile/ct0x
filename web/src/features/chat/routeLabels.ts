@@ -55,7 +55,6 @@ const steerLabels = {
   pending: "正在补充到当前轮",
   sending: "正在补充到当前轮",
   accepted: "已补充到当前轮",
-  rejected: "已排到下一轮",
   unknown: "等待确认",
 };
 
@@ -63,12 +62,22 @@ function join(...parts: (string | undefined)[]) {
   return [...new Set(parts.filter(Boolean))].join(" ");
 }
 
+function rejectedSteer(route: MessageRoute) {
+  const outcome = route.delivery_outcomes?.[0]?.status;
+  if (outcome === "suppressed" || route.queue_state === "suppressed") return "插话未送达，后续投递已停止";
+  if (outcome === "failed") return "插话未送达，后续投递失败";
+  if (outcome === "delivered") return "插话未送达，成员已收到后续消息";
+  if (route.status === "unavailable") return "插话未送达";
+  if (route.queue_state === "awaiting_reconciliation") return "插话未送达，后续投递待核对";
+  if (route.queue_state === "settled") return "插话未送达，后续投递结果待核对";
+  if (route.queue_state === "processing") return "插话未送达，正在转交后续消息";
+  if (route.queue_state === "queued" || outcome === "queued") return "已排到下一轮";
+  return "插话未送达";
+}
+
 export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {
   const detail = route.detail?.trim() ?? "";
-  if (route.steer_state === "rejected") {
-    if (route.queue_state === "suppressed") return { text: "插话未送达，后续投递已停止" };
-    if (route.status === "unavailable") return { text: join("插话未送达", detail) };
-  }
+  if (route.steer_state === "rejected") return { text: join(rejectedSteer(route), detail) };
   const input = route.work_input_state && { queued: "补充已排队", received: "负责人已收到", processed: "负责人已处理" }[route.work_input_state];
   const primary = input || route.steer_state && steerLabels[route.steer_state];
   if (route.status === "unavailable") {

@@ -896,7 +896,7 @@ describe("原生工作台", () => {
     await openChannel();
     const row = within((await screen.findByText(pending.content)).closest("article")!);
     expect(row.getByLabelText("消息路由状态")).toHaveTextContent("正在补充到当前轮");
-    feed[1] = { ...pending, route: { status: "resolved", steer_state } };
+    feed[1] = { ...pending, route: { status: "resolved", steer_state, queue_state: steer_state === "rejected" ? "queued" : undefined } };
     act(() => FakeSource.instances.at(-1)!.send("message", "steer-receipt", { ...scope, entity_id: pending.id }));
     await row.findByText(text);
     expect(screen.getAllByText(pending.content)).toHaveLength(1);

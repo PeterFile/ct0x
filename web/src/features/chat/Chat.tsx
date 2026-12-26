@@ -1208,7 +1208,8 @@ export function Chat({
             </time>;
             const replyAction = readOnly ? undefined : () => {
               if (elsewhere && sameQuestion?.source_message_id === message.id) editor.edit();
-              storeDraft({ ...draft, ordinary: undefined, quote: canReply(path, message, decision) ? answerQuote(message, decision) : message });
+              const answer = canReply(path, message, decision) ? answerQuote(message, decision) : undefined;
+              storeDraft({ ...draft, ordinary: undefined, runTarget: answer ? undefined : draft.runTarget, quote: answer ?? message });
               textarea.current?.focus();
             };
             const syncAction = !readOnly && !subareaId && !message.subarea_id && message.source_kind === "local_user_chat"
