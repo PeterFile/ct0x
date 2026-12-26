@@ -56,6 +56,7 @@ type BotDocument struct {
 	BotDocumentKey
 	Path            string            `json:"path"`
 	Revision        string            `json:"revision"`
+	InvalidBackup   string            `json:"invalid_backup,omitempty"`
 	ParentRevision  string            `json:"parent_revision,omitempty"`
 	RestoreRevision string            `json:"restore_revision,omitempty"`
 	Content         string            `json:"content"`

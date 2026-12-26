@@ -119,6 +119,10 @@ export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; cl
         </div>}
         {!disk ? !readError && <p role="status">正在读取文档…</p> : <>
           <DocumentLocation key={disk.path} path={disk.path} />
+          {disk.invalid_backup && <p className="document-conflict" role="alert">
+            有一份旧文件副本超出大小限制或格式不符，尚未写入历史。请先备份，再将副本修正为 64 KiB 以内的 UTF-8 文本。
+            <code>{disk.invalid_backup}</code>
+          </p>}
           <div className="page-heading">
             <DocumentVersion file={disk} />
             <button type="button" ref={historyButton} className="button-link" aria-expanded={history}

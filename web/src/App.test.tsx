@@ -321,7 +321,7 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "star", tint: "red" });
 });
 
-it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关闭设置前保护草稿", async () => {
+function setupBotDocument() {
   const { roster } = setup();
   const bot = { name: "资料校对", id: "writer", role: "复核", avatar: { shape: "leaf", tint: "cyan" } };
   roster[0] = { ...author, ...bot, id: author.id, bot_id: bot.id };
@@ -333,6 +333,10 @@ it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关�
     if (path.startsWith(base + "/bots?")) return page([bot]);
     return fallback(path, init);
   });
+}
+
+it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关闭设置前保护草稿", async () => {
+  setupBotDocument();
   render(<App />);
   await openChannel();
   const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
@@ -355,6 +359,48 @@ it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关�
   fireEvent.click(screen.getByRole("button", { name: "Bot 管理" }));
   expect(await screen.findByRole("article", { name: "资料校对" })).toBeVisible();
   expect(screen.queryByLabelText("USER.md 内容")).toBeNull();
+});
+
+it("收件箱跳到频道作答后进入 Bot 文档，后退保留草稿", async () => {
+  setupBotDocument();
+  render(<App />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
+  const cards = await within(screen.getByRole("dialog", { name: "收件箱" })).findAllByRole("article");
+  const second = cards.find(card => card.closest('[aria-label="结算"]'))!;
+  fireEvent.click(within(second).getByRole("button", { name: "到频道作答" }));
+  await screen.findByRole("complementary", { name: "频道详情" });
+  await screen.findByRole("button", { name: "返回原频道" });
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  fireEvent.click(settings.getByRole("button", { name: "Bot 管理" }));
+  fireEvent.click(await settings.findByRole("button", { name: "Bot 文档" }));
+  const input = await settings.findByLabelText("USER.md 内容");
+  fireEvent.change(input, { target: { value: "新的偏好" } });
+  expect(input).toHaveValue("新的偏好");
+  expect(location.hash).toContain("page=bots");
+  async function back() {
+    await act(async () => {
+      const changed = new Promise<void>(resolve => window.addEventListener("popstate", () => resolve(), { once: true }));
+      history.back();
+      await changed;
+    });
+  }
+  await back();
+  expect(input).toHaveValue("新的偏好");
+  expect(location.hash).toContain("page=bots");
+  fireEvent.click(settings.getByRole("button", { name: "继续编辑" }));
+  expect(input).toBeInTheDocument();
+  await back();
+  fireEvent.click(settings.getByRole("button", { name: "放弃修改" }));
+  await waitFor(() => expect(location.hash).toContain("page=providers"));
+  expect(screen.queryByLabelText("USER.md 内容")).toBeNull();
+  await back();
+  await screen.findByRole("button", { name: "返回原频道" });
+  expect(JSON.parse(localStorage.getItem("aw:v1:selection")!).projectId).toBe("p2");
+  await back();
+  expect(JSON.parse(localStorage.getItem("aw:v1:selection")!).projectId).toBe("p1");
+  expect(screen.queryByRole("button", { name: "返回原频道" })).toBeNull();
 });
 
 it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并定位问题与任务", async () => {

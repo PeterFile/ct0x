@@ -3,6 +3,7 @@ package platform
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
@@ -102,7 +103,8 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 
 func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (domain.BotDocument, error) {
 	stage, err := d.disk.Read(write.Request.RecordID)
-	if err != nil {
+	invalidBackup := errors.Is(err, domain.Invalid)
+	if err != nil && !invalidBackup {
 		return domain.BotDocument{}, documentError(err)
 	}
 	active, err := d.disk.Read("")
@@ -110,7 +112,7 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 		return domain.BotDocument{}, documentError(err)
 	}
 	installed := write.Candidate != nil && *write.Candidate == active.File && write.Content == active.Content && write.Missing == (active.File.Identity == "")
-	conflict := !installed || stage.File != write.Original
+	conflict := !installed || invalidBackup || stage.File != write.Original
 	origin := domain.DocumentDisk
 	if installed {
 		origin = domain.DocumentEditor
@@ -123,8 +125,8 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 		current.RestoreRevision = write.RestoreRevision
 	}
 	err = d.service.db.Update(ctx, func(tx domain.Transaction) error {
-		if stage.File.Identity != "" {
-			if stage.File != write.Original {
+		if stage.File.Identity != "" || invalidBackup {
+			if !invalidBackup && stage.File != write.Original {
 				copy := d.version(write.BaseRevision, domain.DocumentConflict, stage, true)
 				if err := tx.InsertDocumentVersion(copy); err != nil {
 					return err

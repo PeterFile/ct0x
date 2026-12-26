@@ -251,3 +251,12 @@ it("拒绝不属于当前 Bot 的读取和版本，错误不会伪装成空文�
   expect(screen.queryByText("其他 Bot 的秘密")).toBeNull();
   expect(screen.queryByText("恢复此版本")).toBeNull();
 });
+
+it("旧文件副本无法写入历史时仍可编辑主文件并找到异常副本", async () => {
+  const backup = "/工作区/用户资料/.USER.md.swap-123";
+  const input = await open(() => Response.json({ ...initial, invalid_backup: backup }));
+  expect(screen.getByRole("alert")).toHaveTextContent(backup);
+  expect(input).toHaveValue("使用中文\n");
+  edit("核对新资料");
+  expect(button("保存文档")).toBeEnabled();
+});

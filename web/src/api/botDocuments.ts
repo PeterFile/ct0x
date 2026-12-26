@@ -14,6 +14,7 @@ export type BotDocument = {
   origin: "initial" | "disk" | "editor" | "restore" | "conflict";
   updated_at: string;
   missing?: boolean;
+  invalid_backup?: string;
   conflict?: boolean;
 };
 
@@ -31,6 +32,7 @@ function matches(value: BotDocument, bot: string, kind: DocumentKind) {
   return value?.kind === kind && (kind === "user" ? !value.bot_id : value.bot_id === bot) &&
     typeof value.path === "string" && !!value.path && typeof value.revision === "string" && !!value.revision &&
     typeof value.content === "string" && (!value.missing || !value.content) && typeof value.updated_at === "string" &&
+    (value.invalid_backup === undefined || typeof value.invalid_backup === "string") &&
     (value.missing === undefined || typeof value.missing === "boolean") &&
     (value.conflict === undefined || typeof value.conflict === "boolean") &&
     (value.restore_revision === undefined || typeof value.restore_revision === "string") &&

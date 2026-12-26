@@ -606,3 +606,61 @@ func TestBotDocumentProjectCaseAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestBotDocumentInvalidLateWriteKeepsCurrentAndHistory(t *testing.T) {
+	f := newFixture(t)
+	id := f.documentBot(t, "校对")
+	base := f.readDocument(t, id, domain.MemoryDocument)
+	writer, err := os.OpenFile(base.Path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := f.saveDocument(t, id, base, "已保存的记忆", "save")
+	if _, err := writer.WriteString(strings.Repeat("x", domain.MaxBotDocumentBytes+1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	current := f.readDocument(t, id, base.Kind)
+	if current.Revision != saved.Revision || current.Content != saved.Content || current.InvalidBackup == "" || current.InvalidBackup == base.Path {
+		t.Fatalf("旧文件超限不应阻止读取主文件 %+v", current)
+	}
+	if info, err := os.Stat(current.InvalidBackup); err != nil || info.Size() != domain.MaxBotDocumentBytes+1 {
+		t.Fatalf("旧文件副本未原样保留 %v", err)
+	}
+	if err := errors.Join(f.s.Close(), f.db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(f.databasePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	service, err := platform.New(f.serviceConfig, db, f.executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	reopened, err := service.BotDocument(f.ctx, id, base.Kind)
+	if err != nil || reopened.Content != saved.Content || reopened.InvalidBackup != current.InvalidBackup {
+		t.Fatalf("重启后副本提示或正文丢失 %+v %v", reopened, err)
+	}
+	history, err := service.BotDocumentVersions(f.ctx, id, base.Kind, domain.PageQuery{})
+	if err != nil || len(history.Items) != 2 {
+		t.Fatalf("旧文件超限影响版本历史 %v", err)
+	}
+	if err := os.WriteFile(current.InvalidBackup, []byte("已修正的迟写"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repaired, err := service.BotDocument(f.ctx, id, base.Kind)
+	if err != nil || repaired.InvalidBackup != "" || !repaired.Conflict || repaired.Content != saved.Content {
+		t.Fatalf("修正副本后未提示核对 %+v %v", repaired, err)
+	}
+	history, err = service.BotDocumentVersions(f.ctx, id, base.Kind, domain.PageQuery{})
+	if err != nil || !slices.ContainsFunc(history.Items, func(d domain.BotDocument) bool {
+		return d.Origin == domain.DocumentConflict && d.Content == "已修正的迟写"
+	}) {
+		t.Fatalf("未保留修正的副本 %v", err)
+	}
+}

@@ -88,6 +88,10 @@ func (d *BotDocument) name(operation domain.ID) string {
 	return fmt.Sprintf(".%s.swap-%x", filepath.Base(d.Path), operation)
 }
 
+func (d *BotDocument) BackupPath(operation domain.ID) string {
+	return filepath.Join(filepath.Dir(d.Path), d.name(operation))
+}
+
 func (d *BotDocument) Read(operation domain.ID) (DocumentSnapshot, error) {
 	snap, err := d.read(d.name(operation))
 	if err != nil {

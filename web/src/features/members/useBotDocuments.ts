@@ -51,7 +51,7 @@ export function useBotDocuments(bot: string) {
         if (controller.signal.aborted) return;
         update(current => {
           const same = current.disk?.revision === latest.revision && current.disk.path === latest.path &&
-            !!current.disk.conflict === !!latest.conflict;
+            current.disk.invalid_backup === latest.invalid_backup && !!current.disk.conflict === !!latest.conflict;
           if (same && !current.readError) return current;
           return { ...current, disk: latest, readError: undefined,
             result: !same && current.result?.kind === "saved" ? undefined : current.result };

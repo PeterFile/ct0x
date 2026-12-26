@@ -60,13 +60,14 @@ export function query(path: string, values: object) {
   return string ? `${path}${path.includes("?") ? "&" : "?"}${string}` : path;
 }
 
+function isDocumentWrite(path: string, method?: string) {
+  return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path);
+}
+
 const journalKey = "aw:v1:writes";
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
   return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview`);
-}
-function isDocumentWrite(path: string, method?: string) {
-  return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path);
 }
 export function readJournal(): Write[] | undefined {
   try {

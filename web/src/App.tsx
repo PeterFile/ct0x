@@ -152,7 +152,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [selection, setSelection] = useState<Selection>(() => selectScope(readLocal<Selection>(selectionKey, { channels: {} }), initial.scope));
   const exit = useRef<((leave: () => void) => void) | null>(null);
   const restored = useRef(false);
-  const skipTabs = useRef<(() => void) | undefined>(undefined);
+  const afterHistoryStep = useRef<(() => void) | undefined>(undefined);
   const [subareaView, setSubareaViewState] = useState<SubareaView>(readSubareaView);
   const setSubareaView = useCallback((next: SubareaView) => {
     writeLocal(subareaViewKey, next);
@@ -465,7 +465,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (!target.channel_id || !inbox) return;
     const depth = history.state?.awDepth ?? 0;
     if (depth > 1) {
-      skipTabs.current = () => jumpFromInbox(target, message, decision);
+      afterHistoryStep.current = () => jumpFromInbox(target, message, decision);
       history.go(1 - depth);
       return;
     }
@@ -517,9 +517,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   useLayoutEffect(() => {
     function back() {
-      if (skipTabs.current) {
-        const jump = skipTabs.current;
-        skipTabs.current = undefined;
+      if (afterHistoryStep.current) {
+        const jump = afterHistoryStep.current;
+        afterHistoryStep.current = undefined;
         jump();
         return;
       }
@@ -533,7 +533,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setInbox(undefined);
         return;
       }
-      if (origins.length) {
+      if (origins.length && !page) {
         restored.current = true;
         returnFromInbox();
         return;
@@ -555,15 +555,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setTaskReference(undefined);
       }
       if (page && exit.current) {
-        const url = window.location.href;
-        const state = history.state;
         let accepted = false;
+        let deferred = false;
         exit.current(() => {
           accepted = true;
-          history.replaceState(state, "", url);
-          apply();
+          if (!deferred) return apply();
+          afterHistoryStep.current = apply;
+          history.back();
         });
-        if (!accepted) history.pushState(null, "", viewLink(new URLSearchParams(route)));
+        if (!accepted) {
+          deferred = true;
+          pushView(new URLSearchParams(route));
+        }
       } else apply();
     }
     window.addEventListener("popstate", back);

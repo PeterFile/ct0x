@@ -183,6 +183,11 @@ func (s *Service) accessDocument(ctx context.Context, id domain.ID, kind domain.
 		return domain.BotDocument{}, err
 	}
 	current.Path = disk.Path
+	if cursor, ok := s.documentScans.Load(key); ok {
+		if issue := cursor.(documentScan).invalid; issue != "" {
+			current.InvalidBackup = disk.BackupPath(issue)
+		}
+	}
 	return current, nil
 }
 
@@ -213,12 +218,17 @@ func (d botDocument) version(parent string, source domain.BotDocumentOrigin, sna
 
 const documentScanBatch = 16
 
+type documentScan struct {
+	before  int64
+	invalid domain.ID
+}
+
 func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) {
 	var current domain.BotDocument
 	var pending *domain.DocumentWrite
 	var backups []domain.DocumentBackup
 	cursor, _ := d.service.documentScans.Load(d.key)
-	before, _ := cursor.(int64)
+	scan, _ := cursor.(documentScan)
 	err := d.service.read(ctx, func(r domain.Reader) error {
 		var err error
 		current, err = r.BotDocumentVersion(d.key, "")
@@ -229,7 +239,7 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 		if err != nil {
 			return err
 		}
-		backups, err = r.DocumentBackups(d.key, before, documentScanBatch)
+		backups, err = r.DocumentBackups(d.key, scan.before, documentScanBatch)
 		return err
 	})
 	if err != nil {
@@ -245,8 +255,17 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 	var updates []domain.DocumentBackup
 	for _, backup := range backups {
 		snap, err := d.disk.Read(backup.Operation)
+		if errors.Is(err, domain.Invalid) {
+			if scan.invalid == "" {
+				scan.invalid = backup.Operation
+			}
+			continue
+		}
 		if err != nil {
 			return current, documentError(err)
+		}
+		if scan.invalid == backup.Operation {
+			scan.invalid = ""
 		}
 		if snap.File != backup.File && snap.File.Identity != "" {
 			copies = append(copies, d.version(current.Revision, domain.DocumentConflict, snap, true))
@@ -286,10 +305,14 @@ func (d botDocument) reconcile(ctx context.Context) (domain.BotDocument, error) 
 		})
 	}
 	if err == nil {
+		scan.before = 0
 		if len(backups) == documentScanBatch {
-			d.service.documentScans.Store(d.key, backups[len(backups)-1].Sequence)
-		} else {
+			scan.before = backups[len(backups)-1].Sequence
+		}
+		if scan == (documentScan{}) {
 			d.service.documentScans.Delete(d.key)
+		} else {
+			d.service.documentScans.Store(d.key, scan)
 		}
 	}
 	return current, err
