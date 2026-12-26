@@ -62,6 +62,14 @@ func requireCompletedTaskAttempt(r domain.Reader, task domain.TaskDetails, a dom
 	if err := verifyAttemptActor(r, a, wake); err != nil {
 		return err
 	}
+	if len(task.RepositoryIDs) > 0 {
+		if !repositoryReceipt(turn.Receipt) {
+			return domain.PreconditionFailed
+		}
+		if err := requireRepositorySeals(r, task.Task, a); err != nil {
+			return err
+		}
+	}
 	if turn.Receipt.NativeWorker != nil {
 		worker, err := matchedNativeWorker(r, turn, turn.Receipt)
 		if errors.Is(err, domain.PreconditionFailed) {
@@ -125,7 +133,7 @@ func completeTaskIfReady(tx domain.Transaction, events *[]domain.Event, scope do
 		}
 		return err
 	}
-	if owner.Worktree != nil {
+	if owner.Worktree != nil && len(task.RepositoryIDs) == 0 {
 		seal, err := tx.WorktreeSeal(task.ProjectID, owner.ID)
 		if err != nil || seal.Revision == "" {
 			return err

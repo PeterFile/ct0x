@@ -8,7 +8,7 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput) (domain.Task, error) {
+func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, in domain.TaskInput, repositories []domain.ProjectRepository) (domain.Task, error) {
 	if strings.TrimSpace(in.Title) == "" {
 		return domain.Task{}, domain.Invalid
 	}
@@ -18,6 +18,16 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	t := domain.Task{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskInput: in, Status: domain.TaskOpen, Revision: 1, CreatedAt: now()}
 	if err := tx.SaveTask(t); err != nil {
 		return t, err
+	}
+	if in.RepositoryIDs != nil {
+		for _, repo := range repositories {
+			if err := verifyTaskRepository(tx, repo); err != nil {
+				return t, err
+			}
+		}
+		if err := tx.InsertTaskRepositories(t, repositories); err != nil {
+			return t, err
+		}
 	}
 	if len(in.DependsOn) > 0 {
 		if err := replaceTaskDependencies(tx, t, in.DependsOn); err != nil {
@@ -29,8 +39,12 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 }
 
 func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.TaskInput, m domain.Mutation) (domain.Task, error) {
-	prompt := s.publicationPrompt(ctx, scope, publication.Task(in))
+	repositories, selectionErr := s.selectTaskRepositories(ctx, scope, in.RepositoryIDs)
+	prompt := s.publicationPrompt(ctx, scope, publication.Task(in), repositories)
 	return mutateScope(ctx, s, "create_task", domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Task, error) {
+		if selectionErr != nil {
+			return domain.Task{}, selectionErr
+		}
 		if in.AssigneeMemberID != "" {
 			p, err := policy(tx, scope)
 			if err != nil {
@@ -40,13 +54,13 @@ func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.
 			if err != nil {
 				return domain.Task{}, err
 			}
-			task, err := admitTask(tx, events, p, in, source, admissionAuthority{kind: domain.ExplicitAuthority, generation: 1})
+			task, err := admitTask(tx, events, p, in, source, admissionAuthority{kind: domain.ExplicitAuthority, generation: 1, repositories: repositories})
 			if err != nil {
 				return task, err
 			}
 			return task, prompt.record(tx, events, source, task.ID, domain.PublicationInitial)
 		}
-		task, err := createTask(tx, events, scope, in)
+		task, err := createTask(tx, events, scope, in, repositories)
 		if err == nil && prompt.Action != "" {
 			text := strings.Join([]string{in.Title, in.Description, in.Requirement}, "\n")
 			source, sourceErr := recordTaskMessage(tx, events, scope, task.ID, domain.LocalUser, domain.SourceUser, text)
@@ -64,9 +78,10 @@ func (s *Service) CreateTask(ctx context.Context, scope domain.Scope, in domain.
 }
 
 type admissionAuthority struct {
-	source     domain.ID
-	kind       domain.AuthorityKind
-	generation int64
+	repositories []domain.ProjectRepository
+	source       domain.ID
+	kind         domain.AuthorityKind
+	generation   int64
 }
 
 func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Task, member domain.ID, p domain.Policy, auth admissionAuthority) (domain.Mandate, domain.Assignment, error) {
@@ -97,7 +112,7 @@ func assignAuthorized(tx domain.Transaction, scope domain.Scope, task domain.Tas
 }
 
 func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, in domain.TaskInput, notice domain.Message, auth admissionAuthority) (domain.Task, error) {
-	t, err := createTask(tx, events, notice.Scope, in)
+	t, err := createTask(tx, events, notice.Scope, in, auth.repositories)
 	if err != nil {
 		return t, err
 	}
@@ -269,7 +284,7 @@ func (s *Service) CancelTask(ctx context.Context, scope domain.Scope, id domain.
 }
 
 func (s *Service) AddWorkInput(ctx context.Context, scope domain.Scope, id domain.ID, in domain.WorkInput, m domain.Mutation) (domain.TaskWorkInput, error) {
-	prompt := s.publicationPrompt(ctx, scope, publication.Input(in))
+	prompt := s.taskPublicationPrompt(ctx, scope, id, publication.Input(in))
 	return mutateScope(ctx, s, "add_work_input:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.TaskWorkInput, error) {
 		return prompt.addInput(tx, events, scope, id, in)
 	})

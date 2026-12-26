@@ -52,7 +52,17 @@ func settleExecutorSwitch(tx domain.Transaction, events *[]domain.Event, t domai
 	if err != nil {
 		return err
 	}
-	if a.Worktree != nil {
+	if len(task.RepositoryIDs) > 0 {
+		if !repositoryReceipt(t.Receipt) {
+			return fail("未能核实原执行的系统沙箱回执，工作树已保留，未切换 Agent。")
+		}
+		if err := requireRepositorySeals(tx, task.Task, a); err != nil {
+			if !errors.Is(err, domain.PreconditionFailed) && !errors.Is(err, domain.NotFound) {
+				return err
+			}
+			return fail("未能核实全部仓库的封存，工作树已保留，未切换 Agent。")
+		}
+	} else if a.Worktree != nil {
 		seal, err := tx.WorktreeSeal(t.ProjectID, a.ID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return err

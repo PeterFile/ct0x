@@ -11,6 +11,7 @@ const (
 )
 
 type PublicationTarget struct {
+	Position      int
 	RepositoryID  ID
 	Name          string
 	Revision      int64
@@ -22,6 +23,8 @@ type PublicationTarget struct {
 	TreeID        ID
 	Seal          WorktreeSeal
 	Head          string
+	Result        string
+	Succeeded     bool
 }
 
 type PublicationSource string
@@ -32,7 +35,7 @@ const (
 	PublicationCompleted PublicationSource = "completed"
 )
 
-type PublicationRequest struct {
+type PublicationAuthority struct {
 	Scope
 	SourceMessageID ID
 	Source          PublicationSource
@@ -46,9 +49,14 @@ type PublicationRequest struct {
 	AttemptID       ID
 	TurnID          ID
 	Action          PublicationAction
-	Target          PublicationTarget
+	Selected        bool
 	State           PublicationRequestState
 	ExpiresAt       time.Time
-	Result          string
-	Version         int64
+}
+
+type PublicationRequest struct {
+	PublicationAuthority
+	Targets []PublicationTarget
+	Result  string
+	Version int64
 }

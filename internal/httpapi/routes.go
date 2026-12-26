@@ -497,7 +497,7 @@ func restRoutes(s domain.Service) []Route {
 			return s.RecoverCompaction(q.ctx, q.scope, q.id("session"), mutation)
 		}),
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
-			if !localPromptRequest(q.r) && publication.Task(body).Requested() {
+			if body.RepositoryIDs != nil && !localUserRequest(q.r) || !localPromptRequest(q.r) && publication.Task(body).Requested() {
 				return domain.Task{}, domain.Forbidden
 			}
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
@@ -509,7 +509,7 @@ func restRoutes(s domain.Service) []Route {
 			return s.RestoreTask(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
-			if !localPromptRequest(q.r) && publication.Task(body.TaskInput).Requested() {
+			if body.RepositoryIDs != nil && !localUserRequest(q.r) || !localPromptRequest(q.r) && publication.Task(body.TaskInput).Requested() {
 				return domain.Task{}, domain.Forbidden
 			}
 			return s.CreateSubarea(q.ctx, q.scope, body, mutation)

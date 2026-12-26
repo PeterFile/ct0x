@@ -78,7 +78,7 @@ func (s *Service) SwitchTaskExecutor(ctx context.Context, scope domain.Scope, id
 		if in.Action == domain.SwitchCancel {
 			x.Status = domain.SwitchCancelled
 		} else {
-			if err := s.preflightExecutor(tx, &x, t, w, a); err != nil {
+			if err := s.preflightExecutor(tx, &x, t, w, task, a); err != nil {
 				return empty, err
 			}
 			if in.Action == domain.SwitchForce {
@@ -132,7 +132,7 @@ func requestTurnStop(tx domain.Transaction, events *[]domain.Event, t *domain.Tu
 	return nil
 }
 
-func (s *Service) preflightExecutor(r domain.Reader, x *domain.TaskExecutorSwitch, t domain.Turn, w domain.Wakeup, a domain.Attempt) error {
+func (s *Service) preflightExecutor(r domain.Reader, x *domain.TaskExecutorSwitch, t domain.Turn, w domain.Wakeup, task domain.TaskDetails, a domain.Attempt) error {
 	current, err := r.TurnRoute(t.ID)
 	if err != nil {
 		return err
@@ -167,6 +167,26 @@ func (s *Service) preflightExecutor(r domain.Reader, x *domain.TaskExecutorSwitc
 		a.Worktree != nil && supportsWorktreeVolume(node.Transport, current.ProviderID) != x.Binding.Volume ||
 		prior.Capabilities.Workspace && !x.Binding.Workspace || (len(member.Tools) != 0 || s.supportsMCPTools(prior)) && !x.Binding.Tools {
 		return domain.Problem{Code: domain.Forbidden, Message: "目标 Agent 无法保留当前沙箱、工作树或工具能力"}
+	}
+	if len(task.RepositoryIDs) != len(a.RepositoryWorktrees) {
+		return staleExecutorSwitch
+	}
+	if len(a.RepositoryWorktrees) > 0 {
+		if err := s.checkRepositoryDriver(node, x.Target.ProviderID); err != nil {
+			return err
+		}
+		for i, tree := range a.RepositoryWorktrees {
+			if task.RepositoryIDs[i] != tree.RepositoryID {
+				return staleExecutorSwitch
+			}
+			state, err := readWorktreeReview(r, t.ProjectID, tree.ID)
+			if err != nil {
+				return err
+			}
+			if state.attempt.ID != a.ID || state.turn.ID != t.ID || state.repository == nil || state.attempt.Worktree.State != domain.WorktreeActive {
+				return staleExecutorSwitch
+			}
+		}
 	}
 	activity, err := r.RootBudgetActivity(t.Scope, t.DeliveryID)
 	if err != nil {

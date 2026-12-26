@@ -20,8 +20,21 @@ CREATE INDEX IF NOT EXISTS idx_ready_publication_request
 	ON worktree_publication_requests(state) WHERE state='ready';`
 
 func scanPublicationRequest(row scanner) (p domain.PublicationRequest, err error) {
-	err = row.Scan(jsonInto(&p))
-	return
+	var record struct {
+		domain.PublicationRequest
+		Target *domain.PublicationTarget
+	}
+	if err := row.Scan(jsonInto(&record)); err != nil {
+		return p, err
+	}
+	p = record.PublicationRequest
+	if record.Target != nil {
+		if p.Selected || p.Targets != nil {
+			return p, domain.Invalid
+		}
+		p.Targets = []domain.PublicationTarget{*record.Target}
+	}
+	return p, nil
 }
 
 func (r repository) PublicationRequest(s domain.Scope, message domain.ID) (domain.PublicationRequest, error) {
@@ -34,9 +47,9 @@ func (r repository) ActivePublicationRequest(s domain.Scope, task domain.ID) (do
 		WHERE project_id=? AND channel_id=? AND task_id=? AND state<>'settled'`, s.ProjectID, s.ChannelID, task)
 }
 
-func (r repository) NextPublicationRequest() (domain.PublicationRequest, error) {
-	return readOne(r, scanPublicationRequest, `SELECT record_json FROM worktree_publication_requests
-		WHERE state='ready' ORDER BY rowid LIMIT 1`)
+func (r repository) ReadyPublicationRequests(after domain.ID) ([]domain.PublicationRequest, error) {
+	return readList(r, scanPublicationRequest, `SELECT record_json FROM worktree_publication_requests
+		WHERE state='ready' AND message_id>? ORDER BY message_id LIMIT 32`, after)
 }
 
 func (r repository) SavePublicationRequest(p domain.PublicationRequest) error {
@@ -61,4 +74,11 @@ func (r repository) PublicationWorkInput(p domain.PublicationRequest) (domain.Wo
 		WHERE source_id=? AND source_id=source_message_id AND project_id=? AND channel_id=?
 		AND task_id=? AND task_revision=? AND mandate_id=? AND assignment_id=?
 		AND consumed_turn_id=? AND status='consumed'`, p.SourceMessageID, p.ProjectID, p.ChannelID, p.TaskID, p.TaskRevision, p.MandateID, p.AssignmentID, p.InputTurnID)
+}
+
+func (r repository) PublicationTreeChanged(project, tree domain.ID, revision string) (bool, error) {
+	return readOne(r, scanBool, `SELECT payload_json->>'changed' FROM audit_events INDEXED BY idx_audit_events_entity
+        WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND event_type='worktree_seal'
+        AND payload_json->>'revision'=? AND json_type(payload_json,'$.changed') IN ('true','false')
+        ORDER BY seq DESC LIMIT 1`, tree, project, revision)
 }

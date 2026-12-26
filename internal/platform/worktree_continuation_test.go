@@ -44,6 +44,12 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 			t.Fatal(err)
 		}
 	}
+	startAnswerWorkspace(t, f)
+	return f
+}
+
+func startAnswerWorkspace(t *testing.T, f *answerWorkspace) {
+	t.Helper()
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}
@@ -73,7 +79,6 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	return f
 }
 
 func (f answerWorkspace) ask(t *testing.T, run taskRun, text string) domain.Decision {

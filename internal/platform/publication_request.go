@@ -1,14 +1,10 @@
 package platform
 
 import (
-	"context"
 	"errors"
-	"strings"
 	"time"
 
-	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
-	"agentworkspace/internal/workspacefs"
 )
 
 const (
@@ -17,60 +13,6 @@ const (
 	publicationRevoked  = "已撤销此前的自动发布请求。已写入远端的内容不会回退，请查看发布记录。"
 	publicationStale    = "原发布请求对应的执行、任务授权或仓库已变化，未继续自动发布。"
 )
-
-type publicationPrompt struct {
-	publication.Instruction
-	target     domain.PublicationTarget
-	constraint string
-}
-
-func (s *Service) publicationPrompt(ctx context.Context, scope domain.Scope, instruction publication.Instruction) publicationPrompt {
-	p := publicationPrompt{Instruction: instruction}
-	if p.Action == "" || p.Reason != "" {
-		return p
-	}
-	if p.RepositoryCount > 1 {
-		p.Reason = "本次任务无法核对多个仓库，请在任务中指定已选的仓库。"
-		return p
-	}
-	var root NodeRoot
-	repo, err := view(ctx, s, func(r domain.Reader) (domain.ProjectRepository, error) {
-		if err := requireActiveScope(r, scope); err != nil {
-			return domain.ProjectRepository{}, err
-		}
-		repo, err := r.ProjectRepository(scope.ProjectID, scope.ProjectID)
-		if err != nil {
-			return repo, err
-		}
-		root, err = resolveExecutionRoot(r, repo.NodeID, repo.RootPath)
-		return repo, err
-	})
-	if err != nil || root.Path != repo.RootPath || root.ResourceKey == "" || root.ResourceKey != repo.ResourceKey {
-		p.Reason = "本次任务没有绑定可核对的 Git 仓库，未自动发布。"
-		return p
-	}
-	if p.Repository != "" && !strings.EqualFold(p.Repository, repo.Name) {
-		p.Reason = "指定的仓库与本次任务不符，未自动发布。请核对仓库名称。"
-		return p
-	}
-	git, err := workspacefs.OpenPublicationGit(ctx, s.cfg.DataDir, root.LocalPath)
-	if err != nil {
-		p.Reason = publicationNoTree
-		if errors.Is(err, workspacefs.ErrPublicationOrigin) {
-			p.Reason = err.Error()
-		}
-		return p
-	}
-	defer git.Close()
-	branch, err := git.SourceBranch(ctx)
-	if err != nil || publicationText(branch) != branch || !publicationBranch.MatchString(worktreeBranch(branch)) {
-		p.Reason = "无法核对本次发布的目标分支，未自动发布。"
-		return p
-	}
-	p.target = domain.PublicationTarget{RepositoryID: repo.ID, Name: repo.Name, Revision: repo.Revision,
-		NodeID: repo.NodeID, RootKey: repo.ResourceKey, RepositoryKey: git.Key, Repository: git.Repository, Branch: branch}
-	return p
-}
 
 func publicationNotice(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.ID, body string) error {
 	if task == "" {
@@ -124,11 +66,11 @@ func (p publicationPrompt) record(tx domain.Transaction, events *[]domain.Event,
 	if p.Action == "" {
 		return nil
 	}
-	if !localRouteTextInScope(source.Scope, source) || source.WorkHold {
+	if !localRouteTextInScope(source.Scope, source) || source.WorkHold || p.taskID != taskID && p.taskID != "" {
 		return publicationNotice(tx, events, source.Scope, taskID, publicationStale)
 	}
-	q := domain.PublicationRequest{Scope: source.Scope, SourceMessageID: source.ID, SourceHash: publicationSourceHash(source.Content, p.constraint),
-		Source: kind, TaskID: taskID, Action: p.Action, Target: p.target, State: domain.PublicationWaiting}
+	q := domain.PublicationRequest{PublicationAuthority: domain.PublicationAuthority{Scope: source.Scope, SourceMessageID: source.ID, SourceHash: publicationSourceHash(source.Content, p.constraint),
+		Source: kind, TaskID: taskID, Action: p.Action, Selected: p.selected, State: domain.PublicationWaiting}, Targets: p.targets}
 	if taskID == "" {
 		return savePublicationRequest(tx, &q)
 	}
@@ -140,7 +82,7 @@ func bindPublicationTask(tx domain.Transaction, events *[]domain.Event, q domain
 	if err != nil {
 		return err
 	}
-	if task.Mandate == nil || task.PauseState != "" || task.Status != domain.TaskCompleted && task.Status != domain.TaskOpen {
+	if !publicationSelectionMatches(task.Task, q) || task.Mandate == nil || task.PauseState != "" || task.Status != domain.TaskCompleted && task.Status != domain.TaskOpen {
 		return publicationNotice(tx, events, q.Scope, q.TaskID, publicationStale)
 	}
 	q.TaskRevision, q.MandateID, q.Generation = task.Revision, task.Mandate.ID, task.Mandate.AuthorityGeneration
@@ -236,16 +178,69 @@ func readyPublicationRequest(tx domain.Transaction, events *[]domain.Event, q do
 	if owner.Worktree == nil {
 		return settlePublicationRequest(tx, events, q, publicationNoTree)
 	}
-	q.Target.TreeID = owner.ID
-	seal, err := tx.WorktreeSeal(q.ProjectID, q.Target.TreeID)
-	if err != nil || seal.Revision == "" {
-		return settlePublicationRequest(tx, events, q, publicationNoTree)
-	}
-	if seal.Branch != q.Target.Branch {
+
+	if !publicationSelectionMatches(task, q) || q.Selected && requireRepositorySeals(tx, task, owner) != nil {
 		return settlePublicationRequest(tx, events, q, publicationStale)
 	}
-	q.Target.Seal, q.State = seal, domain.PublicationReady
+	pending := false
+	for i := range q.Targets {
+		target := &q.Targets[i]
+		if target.Result != "" {
+			continue
+		}
+		target.Result = bindPublicationTree(tx, owner, target, q.Selected)
+		if target.Result == "" {
+			pending = true
+		}
+	}
+	if !pending {
+		return settlePublicationRequest(tx, events, q, publicationResults(q.Targets))
+	}
+	q.State = domain.PublicationReady
 	q.ExpiresAt = now().Add(10 * time.Minute)
 	emit(events, domain.EventTask, q.Scope, q.TaskID)
 	return savePublicationRequest(tx, &q)
+}
+
+func publicationSelectionMatches(task domain.Task, q domain.PublicationRequest) bool {
+	if !q.Selected {
+		return len(task.RepositoryIDs) == 0 && len(q.Targets) == 1 && q.Targets[0].RepositoryID == task.ProjectID
+	}
+	last := -1
+	for _, target := range q.Targets {
+		if target.Position <= last || target.Position >= len(task.RepositoryIDs) || target.RepositoryID != task.RepositoryIDs[target.Position] {
+			return false
+		}
+		last = target.Position
+	}
+	return len(q.Targets) > 0
+}
+
+func bindPublicationTree(r domain.Reader, owner domain.Attempt, target *domain.PublicationTarget, selected bool) string {
+	target.TreeID = owner.ID
+	if selected {
+		tree := owner.RepositoryWorktrees[target.Position]
+		if tree.RepositoryID != target.RepositoryID || tree.Name != target.Name || tree.Worktree == nil || tree.Worktree.State != domain.WorktreeActive {
+			return publicationStale
+		}
+		target.TreeID = tree.ID
+	}
+	seal, err := r.WorktreeSeal(owner.ProjectID, target.TreeID)
+	if err != nil || seal.Revision == "" {
+		return publicationNoTree
+	}
+	if seal.Branch != target.Branch {
+		return publicationStale
+	}
+	target.Seal = seal
+	if selected {
+		changed, err := r.PublicationTreeChanged(owner.ProjectID, target.TreeID, seal.Revision)
+		if err != nil {
+			return publicationNoTree
+		}
+		if !changed {
+			return "本次没有可发布的改动，已跳过。"
+		}
+	}
+	return ""
 }

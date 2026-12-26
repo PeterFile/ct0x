@@ -204,8 +204,8 @@ type offlinePublicationReader struct{ domain.Reader }
 func (s offlinePublicationStore) View(ctx context.Context, fn func(domain.Reader) error) error {
 	return s.Store.View(ctx, func(r domain.Reader) error { return fn(offlinePublicationReader{r}) })
 }
-func (offlinePublicationReader) NextPublicationRequest() (domain.PublicationRequest, error) {
-	return domain.PublicationRequest{}, domain.NotFound
+func (offlinePublicationReader) ReadyPublicationRequests(domain.ID) ([]domain.PublicationRequest, error) {
+	return nil, nil
 }
 
 func checkPublicationGuidance(t *testing.T, run domain.RunRequest, action domain.PublicationAction) {

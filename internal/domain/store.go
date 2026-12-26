@@ -193,6 +193,8 @@ type Reader interface {
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
+	TaskRepositories(Scope, ID) ([]ProjectRepository, error)
+	WorktreeOwner(ID, ID) (Attempt, error)
 	ProjectRepositories(ID) ([]ProjectRepository, error)
 	ProjectRepository(ID, ID) (ProjectRepository, error)
 	RepositoryBindings(ExecutionNodeID) ([]ProjectRepository, error)
@@ -311,9 +313,11 @@ type Reader interface {
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	PublicationRequest(Scope, ID) (PublicationRequest, error)
 	ActivePublicationRequest(Scope, ID) (PublicationRequest, error)
-	NextPublicationRequest() (PublicationRequest, error)
+	ReadyPublicationRequests(ID) ([]PublicationRequest, error)
+	PublicationTreeChanged(ID, ID, string) (bool, error)
 	PublicationWorkInput(PublicationRequest) (WorkInput, error)
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
+	ContinuationPublications(Scope, ID) ([]WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
@@ -375,6 +379,9 @@ type Transaction interface {
 	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
+	InsertTaskRepositories(Task, []ProjectRepository) error
+	InsertRepositoryWorktree(Attempt, RepositoryWorktree) error
+	ReleaseRepositoryWorktree(Attempt, ID) error
 	SaveProjectRepository(ProjectRepository) error
 	RemoveProjectRepository(ID, ID) error
 	InsertChannel(Channel) error

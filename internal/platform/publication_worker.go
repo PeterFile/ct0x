@@ -4,34 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
-
-func (s *Service) schedulePublications(ctx context.Context) {
-	retry := time.NewTicker(30 * time.Second)
-	defer retry.Stop()
-	for ctx.Err() == nil {
-		q, err := view(ctx, s, func(r domain.Reader) (domain.PublicationRequest, error) { return r.NextPublicationRequest() })
-		if err == nil {
-			err = s.runPublicationRequest(ctx, q)
-			if err == nil {
-				continue
-			}
-		}
-		if !errors.Is(err, domain.NotFound) && ctx.Err() == nil {
-			slog.Warn("无法处理任务发布请求，稍后将核对原记录")
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-retry.C:
-		case <-s.publicationWake:
-		}
-	}
-}
 
 func publicationSourceHash(content, constraint string) string {
 	return hash(string(auditPayload([2]string{content, constraint})))
@@ -65,15 +40,15 @@ func validatePublicationSource(r domain.Reader, q domain.PublicationRequest) err
 	return nil
 }
 
-func validatePublicationRequest(r domain.Reader, q domain.PublicationRequest) error {
+func validatePublicationRequest(r domain.Reader, q publicationJob) error {
 	current, err := r.PublicationRequest(q.Scope, q.SourceMessageID)
 	if !now().Before(q.ExpiresAt) {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "发布目标确定后已超过 10 分钟，为避免使用过期授权，工作台已停止自动发布。请在原任务中重新提出请求。"}
 	}
-	if err != nil || q != current || q.State != domain.PublicationReady {
+	if err != nil || !q.matches(current) {
 		return publicationChanged
 	}
-	if err := validatePublicationSource(r, q); err != nil {
+	if err := validatePublicationSource(r, current); err != nil {
 		return err
 	}
 	repo, err := r.ProjectRepository(q.ProjectID, q.Target.RepositoryID)
@@ -82,39 +57,50 @@ func validatePublicationRequest(r domain.Reader, q domain.PublicationRequest) er
 	}
 	state, err := readWorktreeReview(r, q.ProjectID, q.Target.TreeID)
 	if err != nil || state.attempt.ID != q.AttemptID || state.attempt.AssignmentID != q.AssignmentID ||
-		state.turn.ID != q.TurnID || state.turn.Scope != q.Scope || state.seal != q.Target.Seal {
+		state.turn.ID != q.TurnID || state.turn.Scope != q.Scope || state.seal != q.Target.Seal || state.treeID != q.Target.TreeID ||
+		q.Selected != (state.repository != nil) || state.repository != nil && state.repository.ID != q.Target.RepositoryID {
 		return publicationChanged
 	}
 	task, err := readPublicationOwner(r, state)
-	if err != nil || task.ID != q.TaskID || task.Revision != q.TaskRevision || task.Mandate.ID != q.MandateID || task.Mandate.AuthorityGeneration != q.Generation {
+	if err != nil || !publicationSelectionMatches(task.Task, current) || task.ID != q.TaskID || task.Revision != q.TaskRevision || task.Mandate.ID != q.MandateID || task.Mandate.AuthorityGeneration != q.Generation {
 		return publicationChanged
 	}
 	return nil
 }
 
-func matchesPublicationTarget(q domain.PublicationRequest, p domain.WorktreePublication) bool {
+func matchesPublicationTarget(q publicationJob, p domain.WorktreePublication) bool {
 	t := q.Target
 	return p.Scope == q.Scope && p.TaskID == q.TaskID && p.TaskRevision == q.TaskRevision && p.AttemptID == t.TreeID &&
 		p.RepositoryKey == t.RepositoryKey && p.Repository == t.Repository && p.Revision == t.Seal.Revision && t.Branch == t.Seal.Branch && p.Base == worktreeBranch(t.Branch) &&
 		p.Branch == "worktree/"+string(q.TaskID) && p.Tree == t.Seal.Tree && p.Parent == t.Seal.BaseCommit && p.Head != "" && p.Head == t.Head
 }
 
-func (s *Service) promptGrant(q *domain.PublicationRequest, action domain.PublicationAction) *publicationGrant {
+func (s *Service) promptGrant(q *publicationJob, action domain.PublicationAction) *publicationGrant {
 	return &publicationGrant{
 		pin: func(ctx context.Context, p domain.WorktreePublication) error {
 			if q.Target.Head != "" {
 				return nil
 			}
-			return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+			next := *q
+			next.Target.Head = p.Head
+			if !matchesPublicationTarget(next, p) {
+				return publicationChanged
+			}
+			err := s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 				if err := validatePublicationRequest(tx, *q); err != nil {
 					return err
 				}
-				q.Target.Head = p.Head
-				if !matchesPublicationTarget(*q, p) {
-					return publicationChanged
+				current, err := tx.PublicationRequest(q.Scope, q.SourceMessageID)
+				if err != nil {
+					return err
 				}
-				return savePublicationRequest(tx, q)
+				current.Targets[q.index] = next.Target
+				return savePublicationRequest(tx, &current)
 			})
+			if err == nil {
+				*q = next
+			}
+			return err
 		},
 		check: func(r domain.Reader, p domain.WorktreePublication) error {
 			allowed := q.Action == action || q.Action == domain.PublicationCreate && action == domain.PublicationPush
@@ -126,7 +112,7 @@ func (s *Service) promptGrant(q *domain.PublicationRequest, action domain.Public
 	}
 }
 
-func (s *Service) runPublicationRequest(ctx context.Context, q domain.PublicationRequest) error {
+func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) error {
 	var result string
 	var pushed, created bool
 	var err error
@@ -190,13 +176,32 @@ func (s *Service) runPublicationRequest(ctx context.Context, q domain.Publicatio
 			return err
 		}
 		if current.State == domain.PublicationSettled {
-			if pushed {
+			if pushed && q.index < len(current.Targets) && current.Targets[q.index].Result == "" {
 				return publicationNotice(tx, events, q.Scope, q.TaskID, result)
 			}
 			return nil
 		}
-		if current.Version != q.Version {
+		if !q.matches(current) {
 			return domain.Conflict
+		}
+		target := &current.Targets[q.index]
+		target.Result = result
+		target.Succeeded = pushed && (q.Action == domain.PublicationPush || created)
+		succeeded := 0
+		for _, item := range current.Targets {
+			if item.Result == "" {
+				if err := savePublicationRequest(tx, &current); err != nil {
+					return err
+				}
+				return publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(target.Name)+"："+result)
+			}
+			if item.Succeeded {
+				succeeded++
+			}
+		}
+		result = publicationResults(current.Targets)
+		if len(current.Targets) > 1 {
+			result = fmt.Sprintf("已确认 %d 个仓库的发布结果，共 %d 个仓库。\n%s", succeeded, len(current.Targets), result)
 		}
 		return settlePublicationRequest(tx, events, current, result)
 	})
