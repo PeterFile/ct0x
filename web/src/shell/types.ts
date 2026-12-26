@@ -7,6 +7,7 @@ export interface AppShellProps {
   projects: ReactNode;
   header?: ReactNode;
   chat: ReactNode;
+  chatLabel?: string;
   subarea?: ReactNode;
   context: ReactNode;
   page: ReactNode;
