@@ -354,8 +354,8 @@ func TestSubareaMCPUsesCurrentOriginalOnce(t *testing.T) {
 	if _, err := call("append", "forged", task.ID, ""); err == nil {
 		t.Fatal("允许伪造来源")
 	}
-	if _, err := call("cancel", "stop", main.Message.ID, ""); err == nil {
-		t.Fatal("允许协调人取消")
+	if _, err := call("cancel", "stop", main.Message.ID, ""); !errors.Is(err, domain.Forbidden) || !strings.Contains(err.Error(), "action=cancel") {
+		t.Fatalf("应明确拒绝协调人取消任务，实际为 %v", err)
 	}
 	if _, err := call("pause", "correction", main.Message.ID, "日期应按 UTC 保存，请保留原时区说明"); err != nil {
 		t.Fatal(err)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -32,9 +34,9 @@ func checkTaskDelivery(t *testing.T, f fixture, message, member domain.ID, steer
 }
 
 func TestDelegateFollowupWaitsForHandback(t *testing.T) {
-	for _, mode := range []string{"queue", "subarea", "peer", "unsupported", "mixed"} {
+	for _, mode := range []string{"queue", "queue_project", "subarea", "peer", "unsupported", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
-			f := collaborationSetup(t, false)
+			f := collaborationSetup(t, mode == "queue_project")
 			owner := f.next(t)
 			d, err := f.s.DelegateWork(f.ctx, f.scope, f.task.ID, domain.DelegationInput{
 				DelegateMemberID: f.child.ID, Question: "核对报表字段",
@@ -43,10 +45,17 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 				t.Fatal(err)
 			}
 			child := f.next(t)
+			original := child.request.TaskArtifacts
+			if original == nil || original.WriteDir == "" || original.ReadDir == "" || owner.request.TaskArtifacts == nil {
+				t.Fatal("原委派或负责人缺少产物目录")
+			}
+			if err := os.WriteFile(filepath.Join(original.WriteDir, "fields.md"), []byte("日期和金额"), 0600); err != nil {
+				t.Fatal(err)
+			}
 			const note = "哪些字段需要保留？"
 			var sent domain.MessageResult
 			switch mode {
-			case "queue":
+			case "queue", "queue_project":
 				body := fmt.Sprintf(`{"content":%q,"queue_turn_id":%q}`, note, child.identity.TurnID)
 				send := func() domain.MessageResult {
 					return response[domain.MessageResult](t, f.request("POST", channelAPI(f.scope)+"/messages", body, "queue", ""), 201)
@@ -106,6 +115,15 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 			boundary := follow.request.Boundary
 			if boundary == nil || follow.request.CWD == child.request.CWD || !slices.Contains(boundary.ReadOnlyRoots, child.request.CWD) || slices.Contains(boundary.WritableRoots, child.request.CWD) {
 				t.Fatal("续答没有保留原工作区的只读权限")
+			}
+			artifacts := follow.request.TaskArtifacts
+			if follow.identity.AssignmentID != d.AssignmentID || artifacts == nil || artifacts.ReadDir != original.ReadDir || artifacts.WriteDir != "" ||
+				!slices.Contains(boundary.ReadOnlyRoots, original.ReadDir) || slices.Contains(boundary.WritableRoots, original.ReadDir) ||
+				slices.Contains(boundary.WritableRoots, original.WriteDir) || slices.Contains(boundary.WritableRoots, owner.request.TaskArtifacts.WriteDir) {
+				t.Fatal("续答应沿用原分工，只读访问任务产物")
+			}
+			if !strings.Contains(follow.request.Prompt, filepath.Base(original.WriteDir)+"/fields.md") || strings.Contains(follow.request.Prompt, "write_dir") {
+				t.Fatal("续答上下文缺少原委派产物或误授写入目录")
 			}
 			tools, err := f.s.ListMemberTools(f.ctx, follow.identity)
 			if err != nil || !slices.Contains(tools, domain.ToolReadHistory) || slices.Contains(tools, domain.ToolHandbackWork) || slices.Contains(tools, domain.ToolDelegateWork) {

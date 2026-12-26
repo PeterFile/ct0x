@@ -830,7 +830,14 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if plan.request.AccountHome != "" {
 			writable = append(writable, plan.request.AccountHome)
 		}
-		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, plan.referenceRoots, writable)
+		readOnly := plan.referenceRoots
+		if artifacts := plan.request.TaskArtifacts; artifacts != nil {
+			readOnly = append(readOnly, artifacts.ReadDir)
+			if artifacts.WriteDir != "" {
+				writable = append(writable, artifacts.WriteDir)
+			}
+		}
+		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, readOnly, writable)
 	}
 	if err == nil {
 		if plan.discussion != publicChat || job.wakeup.Reason == independentReply && job.view.mode == independentView {

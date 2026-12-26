@@ -1,1 +1,1 @@
-Change a task in this channel at the user's request. Discussions, status checks and references alone require no action. Report pause_state without polling. A pause is pending when requested and in effect when paused.
+Change a task in this channel at the user's request. Only append, pause and resume are available. Members cannot cancel a task. Discussions, status checks and references alone require no action. Report pause_state without polling. A pause is pending when requested and in effect when paused.

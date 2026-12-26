@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -14,30 +15,48 @@ func validQuestionID(id domain.ID) bool {
 
 func validateQuestionItems(items []domain.QuestionItem) error {
 	if len(items) > 12 {
-		return domain.Invalid
+		return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items 最多包含 12 个问题（当前 %d 个），请合并后重试", len(items))}
 	}
 	questions := make(map[domain.ID]bool)
-	for _, item := range items {
-		if !validQuestionID(item.ID) || questions[item.ID] || strings.TrimSpace(item.Text) == "" || len(item.Options) < 2 || len(item.Options) > 20 {
-			return domain.Invalid
+	for i, item := range items {
+		if !validQuestionID(item.ID) {
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].id=%q 无效，必须为 1 到 128 字节且不含空白或控制字符的标识", i, item.ID)}
+		}
+		if questions[item.ID] {
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].id=%q 重复，每个问题的 id 必须唯一", i, item.ID)}
+		}
+		if strings.TrimSpace(item.Text) == "" {
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].text 不能为空，请填写问题内容", i)}
+		}
+		if len(item.Options) < 2 || len(item.Options) > 20 {
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].options 数量无效（当前 %d 项），必须提供 2 到 20 个选项", i, len(item.Options))}
 		}
 		questions[item.ID] = true
 		switch item.Kind {
 		case domain.QuestionYesNo:
 			if len(item.Options) != 2 {
-				return domain.Invalid
+				return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d] 题型为 yes_no 时必须恰好提供 2 个选项（当前 %d 个）", i, len(item.Options))}
 			}
 		case domain.QuestionSingle, domain.QuestionMultiple:
 		default:
-			return domain.Invalid
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].kind=%q 无效，允许值为：yes_no、single、multiple", i, item.Kind)}
 		}
 		options := make(map[domain.ID]bool)
 		labels := make(map[string]bool)
 		recommended := 0
-		for _, option := range item.Options {
+		for j, option := range item.Options {
 			label := strings.TrimSpace(option.Label)
-			if !validQuestionID(option.ID) || options[option.ID] || label == "" || labels[label] {
-				return domain.Invalid
+			if !validQuestionID(option.ID) {
+				return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].options[%d].id=%q 无效，必须为 1 到 128 字节且不含空白或控制字符的标识", i, j, option.ID)}
+			}
+			if options[option.ID] {
+				return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].options[%d].id=%q 重复，同题内选项 id 必须唯一", i, j, option.ID)}
+			}
+			if label == "" {
+				return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].options[%d].label 不能为空", i, j)}
+			}
+			if labels[label] {
+				return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d].options[%d].label=%q 重复，同题内选项文案必须唯一", i, j, label)}
 			}
 			options[option.ID], labels[label] = true, true
 			if strings.TrimSpace(option.RecommendedReason) != "" {
@@ -45,7 +64,7 @@ func validateQuestionItems(items []domain.QuestionItem) error {
 			}
 		}
 		if item.Kind != domain.QuestionMultiple && recommended > 1 {
-			return domain.Invalid
+			return domain.Problem{Code: domain.Invalid, Message: fmt.Sprintf("参数 items[%d] 为单选题（%s），最多只能推荐 1 个选项（当前 %d 个）", i, item.Kind, recommended)}
 		}
 	}
 	return nil

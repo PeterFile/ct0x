@@ -6,35 +6,12 @@ import (
 	"encoding/json"
 	"runtime"
 	"strings"
-	"sync/atomic"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
 
-const codexSteerTimeout = 5 * time.Second
-
-type codexSteering struct {
-	selection domain.ProviderSelection
-	target    atomic.Pointer[domain.SteerTarget]
-	requests  chan codexSteerCall
-	stopped   chan struct{}
-}
-
-type codexSteerCall struct {
-	ctx       context.Context
-	request   domain.SteerRequest
-	receipt   chan domain.SteerReceipt
-	reconcile bool
-}
-
-func newCodexSteering(binding *executableBinding, req domain.RunRequest, compact bool) *codexSteering {
-	if binding == nil || !binding.capabilities.AppendInput || binding.selection.Transport != "app-server" ||
-		!binding.selection.Bound() ||
-		compact || req.SingleUse || req.ClaimToken == "" {
-		return nil
-	}
-	return &codexSteering{selection: binding.selection, requests: make(chan codexSteerCall), stopped: make(chan struct{})}
+func newCodexSteering(binding *executableBinding, req domain.RunRequest, compact bool) *turnSteering {
+	return newTurnSteering(binding, req, compact, "app-server")
 }
 
 func probeCodexSteer(c *codexProtocol) bool {
@@ -52,7 +29,7 @@ func probeCodexSteer(c *codexProtocol) bool {
 		failure.Code == -32600 && failure.Message == "Invalid request: missing field `expectedTurnId`"
 }
 
-func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *codexSteering {
+func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *turnSteering {
 	p.runMu.Lock()
 	defer p.runMu.Unlock()
 	run := p.codexRuns[id]
@@ -64,19 +41,11 @@ func (p *codexDriver) codexSteerRun(id domain.ID, claimToken string) *codexSteer
 }
 
 func (p *codexDriver) ActiveSteerTarget(sessionID domain.ID, claimToken string) (domain.SteerTarget, bool) {
-	if steering := p.codexSteerRun(sessionID, claimToken); steering != nil {
-		if target := steering.target.Load(); target != nil {
-			return *target, true
-		}
-	}
-	return domain.SteerTarget{}, false
+	return p.codexSteerRun(sessionID, claimToken).active()
 }
 
 func (p *codexDriver) Steer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
-	if strings.TrimSpace(req.Text) == "" {
-		return domain.SteerReceipt{Outcome: domain.SteerRejected}
-	}
-	return p.requestCodexSteer(ctx, req, false)
+	return p.codexSteerRun(req.SessionID, req.ClaimToken).submit(ctx, req, false)
 }
 
 func (p *codexDriver) ReconcileSteer(ctx context.Context, req domain.SteerRequest) domain.SteerReceipt {
@@ -88,57 +57,16 @@ func (p *codexDriver) ReconcileSteer(ctx context.Context, req domain.SteerReques
 		if active != req.Target {
 			return domain.SteerReceipt{Outcome: domain.SteerUnknown}
 		}
-		if receipt := p.requestCodexSteer(ctx, req, true); receipt.Outcome == domain.SteerAccepted {
+		if receipt := p.codexSteerRun(req.SessionID, req.ClaimToken).submit(ctx, req, true); receipt.Outcome == domain.SteerAccepted {
 			return receipt
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, codexSteerTimeout)
+	ctx, cancel := context.WithTimeout(ctx, steerTimeout)
 	defer cancel()
 	return p.reconcileColdCodexSteer(ctx, req)
 }
 
-func (p *codexDriver) requestCodexSteer(ctx context.Context, req domain.SteerRequest, reconcile bool) domain.SteerReceipt {
-	unavailable := domain.SteerReceipt{Outcome: domain.SteerRejected}
-	if reconcile {
-		unavailable.Outcome = domain.SteerUnknown
-	}
-	if !nativeID.MatchString(string(req.MessageID)) {
-		return unavailable
-	}
-	steering := p.codexSteerRun(req.SessionID, req.ClaimToken)
-	if steering == nil {
-		return unavailable
-	}
-	target := steering.target.Load()
-	if target == nil || *target != req.Target {
-		return unavailable
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, codexSteerTimeout)
-	defer cancel()
-	call := codexSteerCall{ctx: ctx, request: req, receipt: make(chan domain.SteerReceipt, 1), reconcile: reconcile}
-	select {
-	case <-ctx.Done():
-		return unavailable
-	case <-steering.stopped:
-		return unavailable
-	case steering.requests <- call:
-	}
-
-	select {
-	case receipt := <-call.receipt:
-		return receipt
-	case <-ctx.Done():
-		select {
-		case receipt := <-call.receipt:
-			return receipt
-		default:
-			return domain.SteerReceipt{Outcome: domain.SteerUnknown}
-		}
-	}
-}
-
-func (call codexSteerCall) rpc() (string, map[string]any) {
+func (call steerCall) codexRPC() (string, map[string]any) {
 	req := call.request
 	if call.reconcile {
 		return "thread/items/list", codexSteerHistoryParams(req.Target, "")
@@ -149,7 +77,7 @@ func (call codexSteerCall) rpc() (string, map[string]any) {
 	}
 }
 
-func (call codexSteerCall) receive(frame codexFrame) domain.SteerReceipt {
+func (call steerCall) codexReceipt(frame codexFrame) domain.SteerReceipt {
 	if call.reconcile {
 		if count, next, ok := countCodexSteerItems(frame, call.request); ok && next == "" && count == 1 {
 			return domain.SteerReceipt{Outcome: domain.SteerAccepted, NativeTurnID: call.request.Target.NativeTurnID}
@@ -163,7 +91,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 	var question codexQuestion
 	defer question.close()
 	s := c.steering
-	var call codexSteerCall
+	var call steerCall
 	var wait <-chan struct{}
 	defer func() {
 		if wait != nil {
@@ -174,7 +102,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		if t.terminal != nil {
 			s.target.Store(nil)
 		}
-		var requests <-chan codexSteerCall
+		var requests <-chan steerCall
 		if s != nil && t.terminal == nil && wait == nil {
 			requests = s.requests
 		}
@@ -201,7 +129,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 			}
 			call, wait = next, next.ctx.Done()
 			c.id++
-			method, params := next.rpc()
+			method, params := next.codexRPC()
 			request := map[string]any{"id": c.id, "method": method, "params": params}
 			if err := c.w.send(request); err != nil {
 				return err
@@ -229,7 +157,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 			return protocolError
 		}
 		if wait != nil && frame.Method == "" && frame.matchesID(c.id) {
-			call.receipt <- call.receive(frame)
+			call.receipt <- call.codexReceipt(frame)
 			wait = nil
 			continue
 		}

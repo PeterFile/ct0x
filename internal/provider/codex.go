@@ -75,7 +75,7 @@ type codexProtocol struct {
 	total                codexReading
 	catalog              [32]byte
 
-	steering *codexSteering
+	steering *turnSteering
 }
 
 func (c *codexProtocol) call(method string, params any, consume func(codexFrame) error) (json.RawMessage, error) {

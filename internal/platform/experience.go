@@ -132,7 +132,7 @@ func requireExperienceAccess(r domain.Reader, a access, task, report domain.ID, 
 	if !memberAllowsTool(a.member, domain.ToolReadTaskProgress) {
 		return domain.Forbidden
 	}
-	_, err := readTaskProgress(r, a, domain.ToolReadTaskProgressInput{TaskID: task, ReportID: report})
+	_, err := readTaskProgress(r, "", a, domain.ToolReadTaskProgressInput{TaskID: task, ReportID: report})
 	return err
 }
 

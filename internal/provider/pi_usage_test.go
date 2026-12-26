@@ -35,7 +35,7 @@ func TestPiUsageLedger(t *testing.T) {
 	w.incoming <- json.RawMessage(`{"type":"agent_settled","aborted":false}`)
 	close(w.incoming)
 	var receipt domain.ExecutionReceipt
-	if err := runPi(w, domain.RunRequest{Prompt: "用量"}, state, &receipt, nil, false); err != nil {
+	if err := runPi(w, domain.RunRequest{Prompt: "用量"}, state, &receipt, nil, false, nil); err != nil {
 		t.Fatal(err)
 	}
 	if receipt.State != domain.RunSucceeded || len(receipt.UsageCalls) != 3 || receipt.Usage == nil ||
