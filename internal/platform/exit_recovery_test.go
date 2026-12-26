@@ -13,20 +13,12 @@ func TestInterruptedExecutionRecovery(t *testing.T) {
 	t.Run("safe_delegate_notifies_the_owner_once", func(t *testing.T) {
 		f := collaborationSetup(t, false)
 		owner := f.next(t)
-		run := f.p.run
-		f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
-			receipt, err := run(ctx, req, emit)
-			if receipt.State == domain.RunUnknown {
-				receipt.WriteEvidence = domain.WriteNoneConfirmed
-			}
-			return receipt, err
-		}
 		f.requestDelegation(t)
 		delegate := f.next(t)
 		close(owner.release)
 		f.waitForSettled(t, owner.identity.TurnID)
 		f.p.inspect.Store(domain.ProcessAbsent)
-		delegate.outcome <- domain.RunUnknown
+		delegate.interrupted <- domain.WriteNoneConfirmed
 		reply := f.next(t)
 		if reply.identity.MemberID != owner.identity.MemberID || reply.identity.TaskID != f.task.ID || reply.identity.TurnID == owner.identity.TurnID {
 			t.Fatalf("失败结果没有送回原任务的负责人 %v", reply.identity.TurnID)
