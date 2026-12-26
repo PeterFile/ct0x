@@ -206,6 +206,7 @@ type adapterTerminal struct {
 type adapterSandbox struct {
 	root, profile, work, binary          string
 	args, readOnly, writable, ports, env []string
+	worktreeMarkers                      []string
 	proxySock                            string
 	proxyPort                            uint16
 	terminal                             *adapterTerminal
@@ -284,9 +285,9 @@ func (d *adapterDriver) workspaceBoundary(req domain.RunRequest, work string) *d
 	return &b
 }
 
-func (d *adapterDriver) workspaceGrants(req domain.RunRequest, writable []string) ([]string, []string) {
+func (d *adapterDriver) workspaceGrants(req domain.RunRequest, writable []string) ([]string, []string, []string) {
 	if req.Boundary == nil || !d.Capabilities.Workspace {
-		return nil, writable
+		return nil, writable, nil
 	}
 	writable = append(writable, req.Boundary.WritableRoots...)
 	var readOnly []string
@@ -295,7 +296,7 @@ func (d *adapterDriver) workspaceGrants(req domain.RunRequest, writable []string
 			readOnly = append(readOnly, root)
 		}
 	}
-	return readOnly, writable
+	return readOnly, writable, req.Boundary.WorktreeMarkers
 }
 
 func (d *adapterDriver) directCommand(ctx context.Context, req domain.RunRequest, terminal bool) (*adapterCommand, error) {
@@ -362,6 +363,10 @@ func (d *adapterDriver) directCommand(ctx context.Context, req domain.RunRequest
 		if wrapErr != nil {
 			capsule.cleanup()
 			return nil, wrapErr
+		}
+		if terminal && boundary.gate != nil {
+			capsule.cleanup()
+			return nil, domain.Problem{Code: domain.Unavailable, Message: "直跑终端无法核实工作树只读指针的执行进程，请选择受限适配器"}
 		}
 	}
 	return &adapterCommand{cmd: cmd, request: req, cleanup: capsule.cleanup, boundary: boundary}, nil
@@ -471,10 +476,10 @@ func (d *adapterDriver) command(ctx context.Context, req domain.RunRequest, term
 		}
 	}
 	env = cleanProcessEnv(env, workDir)
-	readOnlyRoots, writableRoots := d.workspaceGrants(req, writableRoots)
+	readOnlyRoots, writableRoots, markers := d.workspaceGrants(req, writableRoots)
 	cmd, err := policySandboxCommand(adapterSandbox{
 		root: capsule.root, profile: profileDir, work: workDir, binary: capsule.executable,
-		args: d.Args, readOnly: readOnlyRoots, writable: writableRoots, ports: loopbackPorts, env: env,
+		args: d.Args, readOnly: readOnlyRoots, writable: writableRoots, worktreeMarkers: markers, ports: loopbackPorts, env: env,
 		proxySock: proxySock, proxyPort: proxyPort, terminal: terminal, scoped: d.production.mode == adapterScoped,
 	})
 	if err != nil {

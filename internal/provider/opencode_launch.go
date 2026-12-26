@@ -30,6 +30,7 @@ type openCodeLaunch struct {
 	root          string
 	dir           string
 	fence         *localsandbox.Attestation
+	gate          *workerGate
 	broker        func()
 	marker        string
 	delivered     atomic.Bool
@@ -148,11 +149,13 @@ func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, req domain.Run
 		launch.command = exec.Command(binary, args...)
 		launch.command.Dir, launch.command.Env = launch.work, cleanProcessEnv(env, launch.work)
 		if req.Boundary != nil {
-			if _, err := wrapBoundaryCommand(launch.command, d.workspaceBoundary(req, launch.work), boundaryLaunch{
+			boundary, err := wrapBoundaryCommand(launch.command, d.workspaceBoundary(req, launch.work), boundaryLaunch{
 				PolicyDir: dir, ExecutableFiles: []executableFile{d.file}, WritableRoots: append(roots, profile),
-			}); err != nil {
+			})
+			if err != nil {
 				return nil, req, err
 			}
+			launch.gate = boundary.gate
 		}
 		ready = true
 		return launch, req, nil
@@ -168,9 +171,9 @@ func prepareOpenCodeLaunch(ctx context.Context, d *adapterDriver, req domain.Run
 	if err := os.WriteFile(envFile, contents, 0400); err != nil {
 		return nil, req, err
 	}
-	readOnly, roots := d.workspaceGrants(req, roots)
+	readOnly, roots, markers := d.workspaceGrants(req, roots)
 	launch.command, err = localsandbox.CommandWithPrivateLoopback(binary, args, localsandbox.Spec{
-		WorkingDir: launch.work, PrivateDir: profile, ReadOnlyRoots: readOnly, WritableRoots: roots,
+		WorkingDir: launch.work, PrivateDir: profile, ReadOnlyRoots: readOnly, WritableRoots: roots, ReadOnlyFiles: markers,
 	}, localsandbox.PrivateLoopback{Socket: filepath.Join(dir, openCodeModelSocket), Port: port, EnvFile: envFile, Tunnel: tools.network || tools.member})
 	if err != nil {
 		return nil, req, err
