@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -27,6 +28,10 @@ func TestPiLoginLockDoesNotGrantConfigurationWrites(t *testing.T) {
 	t.Setenv("LOGIN_ROOT", source)
 	script := `#!/bin/sh
 set -eu
+test "$TMPDIR" = "$(dirname "$PI_CODING_AGENT_DIR")/tmp"
+mkdir "$TMPDIR/jiti"
+echo compiled > "$TMPDIR/jiti/extension.mjs"
+test "$(cat "$TMPDIR/jiti/extension.mjs")" = compiled
 auth=$(readlink "$PI_CODING_AGENT_DIR/auth.json")
 test "$(cat "$auth")" = '{}'
 mkdir "$auth.lock"
@@ -55,6 +60,12 @@ if (echo replace > "$LOGIN_ROOT/settings.json") 2>/dev/null; then exit 19; fi
 	cmd, err := driver.piCommand(run, req, piAccountBinding{source: source, model: domain.ConnectionModel{Provider: "local", Model: "fixture"}}, "")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" {
+		info, err := os.Lstat(filepath.Join(run.bindingDir, "auth.json"))
+		if err != nil || !info.Mode().IsRegular() || info.Size() != 0 || os.SameFile(before, info) {
+			t.Fatal("运行目录持有登录文件副本或持久链接")
+		}
 	}
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("登录锁或只读保护失效 %v %s", err, output)

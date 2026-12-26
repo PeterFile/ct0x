@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"unsafe"
 
@@ -214,7 +215,27 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		origArgs = append([]string(nil), cmd.Args[1:]...)
 	}
 	cmd.Path = "/proc/self/exe"
-	cmd.Args = append([]string{"/proc/self/exe", boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	if policy.LockParent != "" {
+		launcher, err := os.Executable()
+		if err != nil {
+			return boundaryResult{}, err
+		}
+		if _, err := os.Stat("/usr/bin/bwrap"); err != nil {
+			return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "受限执行需要 bubblewrap 建立只读登录视图"}, nil
+		}
+		view := strings.TrimSuffix(spec.directoryLock, ".lock")
+		if !filepath.IsAbs(spec.lockSource) || !filepath.IsAbs(view) || view == spec.directoryLock || view == spec.lockSource {
+			return boundaryResult{}, domain.Invalid
+		}
+		cmd.Path = "/usr/bin/bwrap"
+		args := []string{cmd.Path, "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev"}
+		for _, path := range policy.ReadWrite {
+			args = append(args, "--bind", path, path)
+		}
+		args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view, "--chdir", cmd.Dir, "--", launcher)
+		cmd.Args = append(args, cmd.Args[1:]...)
+	}
 	return boundaryResult{Enforcement: domain.BoundaryEnforced}, nil
 }
 

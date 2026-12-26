@@ -12,6 +12,7 @@ import (
 )
 
 type boundaryLaunch struct {
+	LockSource      string
 	DirectoryLock   string
 	PolicyDir       string
 	ExecutableFiles []executableFile
@@ -26,6 +27,7 @@ type boundaryResult struct {
 }
 
 type normalizedBoundary struct {
+	lockSource       string
 	directoryLock    string
 	origPath         string
 	dataDir          string
@@ -164,6 +166,7 @@ func normalizeBoundary(cmd *exec.Cmd, boundary *domain.RunBoundary, launch bound
 	}
 
 	return normalizedBoundary{
+		lockSource:       launch.LockSource,
 		directoryLock:    launch.DirectoryLock,
 		origPath:         origPath,
 		dataDir:          canonicalBoundaryRoot(boundary.DataDir),
