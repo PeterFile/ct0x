@@ -209,12 +209,26 @@ func (s *Service) copyDirectFile(work *os.Root, a domain.Attachment) error {
 	return nil
 }
 
+func (s *Service) directProtectedPaths(ctx context.Context, node domain.ExecutionNodeID) ([]string, error) {
+	protected, err := s.protectedHostPaths()
+	if err != nil {
+		return nil, err
+	}
+	roots, err := view(ctx, s, func(r domain.Reader) ([]string, error) { return r.DirectProtectedPaths(node) })
+	if err != nil {
+		return nil, err
+	}
+	protected = append(protected, roots...)
+	slices.Sort(protected)
+	return slices.Compact(protected), nil
+}
+
 func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan, err error) {
 	work, key, err := s.directWork(j.chat.ID, true)
 	if err != nil {
 		return p, err
 	}
-	protected, err := s.protectedHostPaths()
+	protected, err := s.directProtectedPaths(ctx, j.node.ID)
 	if err != nil {
 		return p, err
 	}
@@ -277,12 +291,12 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 	return p, nil
 }
 
-func (s *Service) checkDirectWork(j directJob, p directPlan) error {
+func (s *Service) checkDirectWork(ctx context.Context, j directJob, p directPlan) error {
 	work, key, err := s.directWork(j.chat.ID, false)
 	if err != nil || work != p.req.CWD || key != p.workKey {
 		return domain.PreconditionFailed
 	}
-	current, err := s.protectedHostPaths()
+	current, err := s.directProtectedPaths(ctx, j.node.ID)
 	if err != nil || !slices.Equal(current, p.req.Boundary.ProtectedHomes) {
 		return domain.Forbidden
 	}

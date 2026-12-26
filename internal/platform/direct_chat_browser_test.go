@@ -133,3 +133,29 @@ func TestDirectProjectChatBrowser(t *testing.T) {
 		t.Error("私聊意外修改了共享记忆")
 	}
 }
+
+func TestDirectReconcileBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_DIRECT_CHAT_E2E") != "1" {
+		t.Skip("设置 AW_RUN_DIRECT_CHAT_E2E=1 验证私聊未确认结果的核对")
+	}
+	f := newDirectFixture(t, true, nil)
+	driver := f.executor.(*directTestDriver)
+	driver.finish = func(req domain.RunRequest, r *domain.ExecutionReceipt) error {
+		if strings.Contains(req.Prompt, "待核对的请求") {
+			r.State, r.Reason = domain.RunUnknown, "private-receipt-"+req.ClaimToken
+		}
+		return nil
+	}
+	bot := f.documentBot(t, "林星")
+	chat := f.directChat(t, bot, "", "周报排版")
+	m := f.directSend(t, chat.ID, "待核对的请求")
+	old := nextRun(t, f.p)
+	f.directState(t, chat.ID, domain.RunUnknown)
+	runChatBrowser(t, f.s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-reconcile")
+	f.directNotice(t, chat.ID, m.ID, m.Content)
+	next := nextRun(t, f.p)
+	if next.SessionID == old.SessionID || next.NativeSessionID != "" || !strings.Contains(next.Prompt, "试试新格式") || strings.Contains(next.Prompt, "待核对的请求") || len(f.p.runs) != 0 {
+		t.Fatal("私聊核对后重放旧请求或复用未确认会话")
+	}
+	f.directState(t, chat.ID, domain.RunSucceeded)
+}

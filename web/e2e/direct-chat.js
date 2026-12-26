@@ -105,5 +105,27 @@ async page => {
   await assertDraft(local);
   await assertHidden(one);
   await capture("draft", 390, composer);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("工作区设置").click();
+  const [report] = await Promise.all([
+    page.waitForResponse(r => r.ok() && new URL(r.url()).pathname === "/api/v1/me/usage"),
+    button("工作区用量").click(),
+  ]);
+  const { items } = await report.json();
+  const rows = items.filter(item => item.direct_chat_id === chatA.id);
+  if (rows.length !== 2 || items.filter(item => item.direct_chat_id === chatB.id).length !== 1 ||
+      items.some(item => item.channel_id || item.project_id || item.member_id || item.bot_id !== chatA.bot_id || !item.reply_message_id)) {
+    throw Error("私聊用量没有归入各自的消息和 Bot");
+  }
+  const ledger = page.getByRole("region", { name: "用量明细" });
+  const record = ledger.locator(".usage-record").filter({ hasText: "私聊 " + a }).first();
+  await record.locator("summary").click();
+  if (page.url().includes(chatB.id) || page.url().includes(chatA.id)) throw Error("用量页分享地址包含私聊标识");
+  await capture("usage", 1440, button("查看答复", record));
+  await button("查看答复", record).click();
+  await page.locator('[data-message="' + rows[0].reply_message_id + '"][data-located="true"]').waitFor();
+  await byText(one).first().waitFor();
+  await assertHidden(two);
+  await assertDraft("");
   return "direct-chat-e2e passed";
 }
