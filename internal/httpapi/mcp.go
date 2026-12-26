@@ -173,9 +173,16 @@ func memberMCP(s domain.Service) http.HandlerFunc {
 					writeRPCError(w, 200, call.ID, -32602, "工具参数无效")
 					return
 				}
+				read, isSkill := input.(skillRead)
+				if isSkill {
+					input = read.ToolLoadSkillInput
+				}
 				result, err := s.CallMemberTool(r.Context(), identity, domain.MemberCall{
 					Name: tool.Name, Input: input, PayloadSHA256: canonicalSHA(input),
 				})
+				if skill, ok := result.(domain.ToolLoadSkillResult); ok && err == nil {
+					result, err = skillPage(skill, read.Offset)
+				}
 				writeToolResult(w, call.ID, result, err, observe)
 				return
 			}

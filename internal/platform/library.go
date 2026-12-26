@@ -148,9 +148,13 @@ func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, 
 	return record, nil
 }
 
+func skillSnapshotID(r domain.SkillSnapshot) domain.ID {
+	return domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
+}
+
 func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.SkillSnapshot) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: r.ProjectID, ChannelID: r.ChannelID}
-	r.ID = domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
+	r.ID = skillSnapshotID(r)
 	latestID, latestAt, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return r, err

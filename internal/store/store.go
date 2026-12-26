@@ -146,6 +146,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(routingSchema); err != nil {
 		return nil, storeError("初始化备用账号设置失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(skillImportSchema); err != nil {
+		return nil, storeError("初始化技能来源失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(changesSchema); err != nil {
 		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

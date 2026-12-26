@@ -1,1 +1,1 @@
-Load a skill or one of its resources by snapshot_id.
+Load a skill or one of its resources by snapshot_id. If next_offset is present, request the same snapshot and resource with that byte offset until next_offset is absent. When encoding is base64, decode each chunk before joining the bytes.

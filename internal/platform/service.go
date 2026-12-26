@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,7 @@ import (
 
 type Config struct {
 	DataDir        string
+	SkillHTTP      http.RoundTripper
 	MaxActive      int
 	MCPURL         string
 	MessageRouter  MessageRouter

@@ -8,6 +8,7 @@ import (
 )
 
 type skillMetadata struct {
+	Commit        string   `json:"commit,omitempty"`
 	Description   string   `json:"description"`
 	Compatibility string   `json:"compatibility"`
 	Tools         []string `json:"tools"`
@@ -37,6 +38,7 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
 	s.SourceMissing = m.SourceMissing
+	s.Commit = m.Commit
 	s.Conflict = s.Conflict && !s.SourceMissing
 	if err == nil && m.ObservedAt != "" {
 		s.ObservedAt, err = time.Parse(time.RFC3339Nano, m.ObservedAt)
@@ -45,6 +47,14 @@ func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 }
 
 func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
+	return r.listSkills(s, text, q, false)
+}
+
+func (r repository) AvailableSkills(s domain.Scope, text string, q domain.PageQuery) (domain.Page[domain.SkillSnapshot], error) {
+	return r.listSkills(s, text, q, true)
+}
+
+func (r repository) listSkills(s domain.Scope, text string, q domain.PageQuery, currentImports bool) (domain.Page[domain.SkillSnapshot], error) {
 	if text != "" {
 		if err := r.syncSearchIndex(); err != nil {
 			return domain.Page[domain.SkillSnapshot]{}, err
@@ -55,6 +65,12 @@ func (r repository) Skills(s domain.Scope, text string, q domain.PageQuery) (dom
 		return domain.Page[domain.SkillSnapshot]{}, err
 	}
 	query, args := skillsStatement(s, text, ordered)
+	if currentImports {
+		query += ` AND (s.source_uri NOT GLOB 'import/*' OR s.id=(
+			SELECT v.id FROM skill_snapshots v WHERE v.name=s.name AND v.project_id IS s.project_id
+				AND v.channel_id IS NULL AND v.source_kind=s.source_kind AND v.source_uri=s.source_uri
+			ORDER BY COALESCE(json_extract(v.metadata_json,'$.observed_at'),v.created_at) DESC,v.id DESC LIMIT 1))`
+	}
 	return readPage(r, scanSkill, q, func(s domain.SkillSnapshot) []string { return []string{s.Name, string(s.ID)} }, query, "s.name, s.id", args...)
 }
 
@@ -97,7 +113,7 @@ func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
 }
 
 func (r repository) InsertSkill(s domain.SkillSnapshot) error {
-	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content}
+	meta := skillMetadata{Description: s.Description, Compatibility: s.Compatibility, Tools: s.Tools, Resources: s.Resources, Content: s.Content, Commit: s.Commit}
 	if !s.ObservedAt.IsZero() {
 		meta.ObservedAt = stamp(s.ObservedAt)
 	}

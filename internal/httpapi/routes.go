@@ -98,6 +98,18 @@ func restRoutes(s domain.Service) []Route {
 		read("/api/v1/skills/{skill}", scopeFields, func(q request) (domain.SkillSnapshot, error) {
 			return s.Skill(q.ctx, q.scope, q.id("skill"))
 		}),
+		localAccountRoute(read("/api/v1/skills/{skill}/versions", pageFields+" project_id", func(q request) (domain.SkillVersions, error) {
+			return s.SkillVersions(q.ctx, q.scope.ProjectID, q.id("skill"), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports/preview", "", http.StatusOK, func(q request, body domain.SkillPreviewInput, _ domain.Mutation) (domain.SkillImportPreview, error) {
+			return s.PreviewSkills(q.ctx, body)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skill-imports", "", http.StatusCreated, func(q request, body domain.SkillImportInput, m domain.Mutation) (domain.Page[domain.SkillSnapshot], error) {
+			return s.ImportSkills(q.ctx, body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/skills/{skill}/rollback", "", http.StatusOK, func(q request, body domain.SkillRollbackInput, m domain.Mutation) (domain.SkillSnapshot, error) {
+			return s.RollbackSkill(q.ctx, q.id("skill"), body, m)
+		})),
 		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
 		})),
