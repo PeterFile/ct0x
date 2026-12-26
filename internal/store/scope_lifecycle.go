@@ -22,6 +22,7 @@ func (r repository) ScopeBusy(s domain.Scope) (bool, error) {
 	}, `SELECT
 		EXISTS(SELECT 1 FROM turns WHERE `+scope+` AND state IN `+activeRunStates+`)
 		OR EXISTS(SELECT 1 FROM terminal_runs WHERE `+scope+` AND state IN `+activeRunStates+`)
+		OR EXISTS(SELECT 1 FROM worktree_syncs WHERE `+scope+` AND status='pending' AND worktree_state='active')
 		OR EXISTS(SELECT 1 FROM sessions WHERE `+scope+` AND compaction_state='requested')
 		OR EXISTS(SELECT 1 FROM audit_events a
 			WHERE a.project_id=?1 AND (?2='' OR a.channel_id=?2)
