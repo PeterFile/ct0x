@@ -73,7 +73,7 @@ func (a *acpDriver) nextFrame() (json.RawMessage, error) {
 			}
 		}
 		if !ok {
-			return nil, protocolError
+			return nil, protocolEOF{}
 		}
 		return raw, nil
 	}

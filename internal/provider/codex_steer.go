@@ -148,7 +148,7 @@ func (c *codexProtocol) observeTurn(t *codexTurnEvents, open domain.OpenQuestion
 		}
 		if !ok {
 			if t.terminal == nil {
-				return protocolError
+				return protocolEOF{}
 			}
 			return nil
 		}

@@ -65,7 +65,7 @@ func (r *DriverRegistry) Run(ctx context.Context, req domain.RunRequest, event f
 	if req.Prompt == "" || req.NativeSessionID != "" && (!d.spec.Capabilities.Resume || !validDriverText(req.NativeSessionID)) {
 		return initial, domain.Invalid
 	}
-	out, err := d.driver.Run(ctx, req, redactedDriverEvents(event, token))
+	out, err := d.run(ctx, req, redactedDriverEvents(event, token))
 	if req.Boundary != nil && out.BoundaryEnforcement == "" {
 		out.BoundaryEnforcement, out.BoundaryReason = domain.BoundaryUnavailable, "未收到驱动的执行边界回执"
 	}
