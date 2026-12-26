@@ -265,7 +265,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = field("cancelled_at") ? "恢复任务" : "重试任务";
     warning = "重试可能启动新一轮执行，请核对任务的最新状态。";
     evidence = field("cancelled_at") ? "停止时间　" + field("cancelled_at") : "原执行　" + field("active_attempt_id");
-  } else if ((last === "dependencies" || last === "subareas") && Array.isArray(input.depends_on)) {
+  } else if ((last === "dependencies" || last === "subareas" || last === "tasks") && Array.isArray(input.depends_on)) {
     action = last === "dependencies" ? "保存依赖" : "创建并等待前置";
     scope = input.depends_on.length ? "前置任务　" + input.depends_on.map(id => context.tasks?.find(item =>
       item.project_id === projectId && item.channel_id === channelId && item.id === id)?.title || id).join("、") : "移除全部前置任务";
@@ -348,6 +348,9 @@ export function writeDetails(write: Write, context: JournalContext) {
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
+  if ((last === "subareas" || last === "tasks") && Array.isArray(input.repository_ids)) {
+    scope = [scope, "仓库顺序　" + input.repository_ids.join("、")].filter(Boolean).join("\n");
+  }
   if (!direct && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }

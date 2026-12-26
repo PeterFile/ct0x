@@ -40,6 +40,22 @@
 .dependency-options label:has(:disabled) { cursor: default; color: var(--color-secondary); }
 .dependency-options small { color: var(--color-secondary); }
 .dependency-options span { overflow-wrap: anywhere; }
+.task-repository-field {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.task-repository-field code {
+  display: block;
+  font: var(--text-meta)/1.4 var(--font-mono);
+  color: var(--color-muted);
+}
+.task-repository-field [role=alert] {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: var(--space-1);
+  color: var(--color-danger);
+  font-size: var(--text-meta);
+}
 @media (pointer: coarse) {
   .dependency-options label.ops-check { min-height: 44px; }
 }

@@ -506,14 +506,20 @@ function checkCompactionReceipt(write: Write, result: unknown) {
   }
 }
 
-function checkSubareaReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
+function checkTaskCreationReceipt(write: Write, result: unknown) {
+  const target = write.path.match(/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/(subareas|tasks)$/)?.[1];
+  if (write.method !== "POST" || !target) return;
   const task = result as Task | undefined;
   const body = write.body as TaskInput | undefined;
-  if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
+  const ids = body?.repository_ids;
+  const received = task?.repository_ids;
+  const sameRepositories = ids === undefined ? received === undefined :
+    Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length && Array.isArray(received) &&
+    ids.length === received.length && ids.every((id, index) => !!id && id === received[index]);
+  if (!task?.id || !body?.title || channelPath(task) + "/" + target !== write.path || task.title !== body.title || !sameRepositories ||
       !sameDependencies(task.depends_on, body.depends_on) ||
-      (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
-    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
+      (body.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道、任务目标和仓库。" });
   }
 }
 
@@ -566,7 +572,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkMessageReceipt(write, value);
     checkDeadLetterReceipt(write, value);
     checkWorkInputReceipt(write, value);
-    checkSubareaReceipt(write, value);
+    checkTaskCreationReceipt(write, value);
     checkTaskStopReceipt(write, value);
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
         !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {

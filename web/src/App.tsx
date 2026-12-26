@@ -850,6 +850,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </div>}
   </> : null;
   const entryTicket = operations === "tasks" ? focusedTask?.ticket : operations === "experiences" ? experiencePage?.ticket : "";
+  const taskProject = directId ? undefined : project && { ...project, revision: projectRevision, defaultMemberID: channel?.default_chat_member_id };
   const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${entryTicket}`} section={operations}
     experiencePage={experiencePage} onShare={shares.record}
     navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
@@ -880,7 +881,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     changesAccessRevision={projectRevision + channelRevision}
     messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} skillDrafts={skillDrafts} experienceDrafts={experienceDrafts}
-    taskChannelName={channel?.name} loadingMembers={!members.data && !members.error}
+    taskChannelName={channel?.name} taskProject={taskProject} loadingMembers={!members.data && !members.error}
     taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
     decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
     onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
@@ -900,7 +901,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     <button type="button" className="icon-button" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></button>
   </section>;
   const subareas: SubareaContext = {
-    channelName: channel?.name,
+    channelName: channel?.name, taskProject,
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
     readOnly: scopeArchived, unread: summary.byPath,
     questions: decisions.error || scopeArchived ? [] : channelItems, receipts: answers ?? [], waiting,

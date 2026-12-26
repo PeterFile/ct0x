@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { TaskDrafts } from "./task-draft";
+import type { TaskProject } from "./TaskRepositoryField";
 import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, FileChange, Member, Page, RunChanges, Scope, Task, UnknownAttempt } from "../../api/types";
@@ -45,6 +46,7 @@ export interface PanelContext {
   receiptGroup?: ReactNode;
   focusedDecision?: string;
   taskDrafts?: TaskDrafts;
+  taskProject?: TaskProject;
   skillDrafts?: SkillDrafts;
   taskChannelName?: string;
   messageRevision?: number;

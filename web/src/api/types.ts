@@ -457,6 +457,7 @@ export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
   title: string;
+  repository_ids?: ID[];
   depends_on?: ID[];
   description?: string;
   requirement?: string;

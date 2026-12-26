@@ -31,6 +31,32 @@ it.each([{ channel_id: "other" }, { title: "不同的任务" }, { assignee_membe
   },
 );
 
+it.each(["tasks", "subareas"])("核对 %s 的仓库顺序和归属后才清除原写入", async route => {
+  localStorage.clear();
+  const path = "/api/v1/projects/p/channels/c/" + route;
+  const body = { title: goal, repository_ids: ["b", "p"], assignee_member_id: "one" };
+  const task = { ...body, id: "task", project_id: "p", channel_id: "c" };
+  const calls = vi.fn();
+  vi.stubGlobal("fetch", calls);
+  for (const changes of [{ repository_ids: ["p", "b"] }, { repository_ids: ["b"] }, { repository_ids: undefined },
+    { project_id: "other" }, { assignee_member_id: undefined }]) {
+    calls.mockResolvedValueOnce(Response.json({ ...task, ...changes }));
+    await expect(request(path, { method: "POST", body })).rejects.toMatchObject({ status: 0 });
+    expect(pendingWrites()).toHaveLength(1);
+  }
+  const [original] = pendingWrites();
+  await expect(request(path, { ...original, body: { ...body, repository_ids: ["p", "b"] } })).rejects.toMatchObject({ status: 409 });
+  calls.mockResolvedValueOnce(Response.json(task));
+  await expect(request(path, original)).resolves.toEqual(task);
+  expect(new Set(calls.mock.calls.map(([, options]) => options.headers["Idempotency-Key"]))).toEqual(new Set([original.key]));
+  expect(pendingWrites()).toHaveLength(0);
+});
+
+const repositories = [
+  { project_id: "studio", node_id: "local", id: "studio", primary: true, name: "接口仓", root_path: "/app/api" },
+  { project_id: "studio", node_id: "local", id: "web", primary: false, name: "网页仓", root_path: "/app/web" },
+];
+
 async function start() {
   history.replaceState(null, "", "/");
   localStorage.clear();
@@ -40,7 +66,7 @@ async function start() {
   const message = { ...scope, id: "origin", sequence: 1, sender_id: member.id, source_kind: "member", content: "请核对列顺序",
     created_at: "2026-12-12T01:00:00Z", task_id: task.id };
   const writes: { path: string; body: unknown; key: string | null }[] = [];
-  const fixture = { writes, member, tasks: [task], fail: false };
+  const fixture = { writes, member, tasks: [task], fail: false, repositories, unavailable: false };
   const page = (items: unknown[]) => Response.json({ items });
   vi.stubGlobal("fetch", async (source: string, init?: RequestInit) => {
     const path = new URL(source, "http://localhost").pathname;
@@ -52,7 +78,8 @@ async function start() {
     }
     if (path === "/api/v1/me/inbox") return Response.json([]);
     if (path === "/api/v1/workspace") return Response.json({ name: "工作台" });
-    if (path.endsWith("/projects")) return page([{ id: "studio", name: "北辰", created_at: message.created_at }, { id: "other", name: "小满", created_at: message.created_at }]);
+    if (path.endsWith("/projects")) return page([{ id: "studio", name: "北辰", node_id: "local", root_path: "/app/api", created_at: message.created_at }, { id: "other", name: "小满", created_at: message.created_at }]);
+    if (path === "/api/v1/projects/studio/repositories") return fixture.unavailable ? Response.json({}, { status: 503 }) : Response.json(fixture.repositories);
     if (path.endsWith("/channels")) return page([{ id: "chat", name: "产品讨论", project_id: path.split("/").at(-2) },
       { id: "design", name: "设计评审", project_id: path.split("/").at(-2) }]);
     if (path.endsWith("/providers")) return Response.json([]);
@@ -191,6 +218,58 @@ it("跨面板保留多项前置任务，断线后按原选择和原键重试创�
   expect(fixture.writes[0].key).toBeTruthy();
   expect(fixture.writes[0]).toEqual(fixture.writes[1]);
   expect(pendingWrites()).toHaveLength(0);
+});
+
+it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的选仓", async () => {
+  const fixture = await start();
+  fireEvent.click(await screen.findByText("工作仓库"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "接口仓" }));
+  change("任务类型", "coding");
+  fireEvent.click(screen.getByText("前置任务"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "核对旧版订单样本" }));
+  click("频道管理");
+  click("任务");
+  expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "接口仓" })).toBeChecked();
+  fixture.fail = true;
+  click("创建并等待前置");
+  await screen.findByText(/写入结果未知/);
+  fireEvent.click(screen.getByRole("checkbox", { name: "接口仓" }));
+  fixture.fail = false;
+  click("写入待确认");
+  expect(await screen.findByText(/仓库顺序.*web.*studio/)).toBeVisible();
+  click("重试原请求");
+  await screen.findByText("已收到子区请求的回执。");
+  expect(fixture.writes[0]).toMatchObject({ body: { kind: "coding", assignee_member_id: "one",
+    depends_on: ["upstream"], repository_ids: ["web", "studio"] } });
+  expect(fixture.writes[1]).toEqual(fixture.writes[0]);
+  click("关闭设置，返回聊天");
+  click("频道侧栏");
+  expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "接口仓" })).not.toBeChecked();
+});
+
+it("仓库读取失败或被同名仓替换时保留原选择，只有主动移除后才使用默认目录", async () => {
+  const fixture = await start();
+  fireEvent.click(await screen.findByText("工作仓库"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
+  click("频道管理");
+  fixture.unavailable = true;
+  click("任务");
+  await screen.findByText(/仓库读取失败/);
+  expect(submit()).toBeDisabled();
+  fixture.unavailable = false;
+  fixture.repositories = [repositories[0], { ...repositories[1], id: "new" }];
+  click("重新读取仓库");
+  expect(await screen.findByRole("checkbox", { name: "网页仓" })).not.toBeChecked();
+  expect(submit()).toBeDisabled();
+  fireEvent.submit(submit().closest("form")!);
+  expect(fixture.writes).toHaveLength(0);
+  click("移除不可用的仓库 web");
+  click("创建并开始");
+  await screen.findByText("子区已创建 " + goal);
+  expect(fixture.writes[0].body).not.toHaveProperty("repository_ids");
 });
 
 it("恢复可选项时无需选择上游任务", async () => {
