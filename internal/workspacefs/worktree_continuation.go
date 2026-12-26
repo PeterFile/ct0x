@@ -10,8 +10,8 @@ import (
 )
 
 type WorktreeContinuation struct {
-	base, tree, branch string
-	pack               *os.File
+	base, tree, branch, sourceHead string
+	pack                           *os.File
 }
 
 func (diff WorktreeDiff) Continuation(scratch, branch string) (*WorktreeContinuation, error) {
@@ -27,14 +27,18 @@ func (diff WorktreeDiff) Continuation(scratch, branch string) (*WorktreeContinua
 	if err := runWorktreeGit(cmd, struct{ io.Writer }{f}); err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
-	return &WorktreeContinuation{base: diff.base, tree: diff.tree, branch: branch, pack: f}, nil
+	return &WorktreeContinuation{base: diff.base, tree: diff.tree, branch: branch, sourceHead: diff.base, pack: f}, nil
+}
+
+func (c *WorktreeContinuation) SourceHead() string {
+	return c.sourceHead
 }
 
 func (c *WorktreeContinuation) checkSource(ctx context.Context, source, base string) error {
 	if c.base != base {
 		return ErrWorktreeReviewChanged
 	}
-	_, err := checkApplyTarget(ctx, source, c.branch, c.base)
+	_, err := checkApplyTarget(ctx, source, c.branch, c.sourceHead)
 	return err
 }
 

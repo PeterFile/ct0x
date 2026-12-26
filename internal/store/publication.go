@@ -39,12 +39,23 @@ CREATE TABLE IF NOT EXISTS worktree_review_comments (
 ) STRICT, WITHOUT ROWID;`
 
 func (r repository) WorktreePublication(s domain.Scope, task domain.ID, repositoryKey string) (domain.WorktreePublication, error) {
-	return readOne(r, func(row scanner) (p domain.WorktreePublication, err error) {
-		err = row.Scan(jsonInto(&p))
-		return
-	}, `SELECT record_json FROM worktree_publications
+	return readOne(r, scanPublication, `SELECT record_json FROM worktree_publications
 		WHERE project_id=? AND channel_id=? AND task_id=? AND repository_key=?`,
 		s.ProjectID, s.ChannelID, task, repositoryKey)
+}
+
+func (r repository) ContinuationPublications(s domain.Scope, task domain.ID) ([]domain.WorktreePublication, error) {
+	return readList(r, scanPublication, `SELECT record_json FROM worktree_publications
+		WHERE project_id=? AND channel_id=? AND task_id=?
+		AND COALESCE(record_json->>'preflight_only',0)=0
+		AND COALESCE(record_json->>'pr_state','') NOT IN ('CLOSED','MERGED')
+		AND (pull_request>0 OR record_json->>'published_head'<>'' OR record_json->>'status' IN ('pending','uncertain'))`,
+		s.ProjectID, s.ChannelID, task)
+}
+
+func scanPublication(row scanner) (p domain.WorktreePublication, err error) {
+	err = row.Scan(jsonInto(&p))
+	return
 }
 
 func (r repository) SaveWorktreePublication(p domain.WorktreePublication) error {
