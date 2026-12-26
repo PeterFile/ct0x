@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { query, readLocal, writeLocal } from "./client";
+import { channelPath, query, readLocal, writeLocal } from "./client";
 import { applyLiveActivity } from "./liveActivity";
 import { eventsPath } from "./types";
 import type { LiveRunActivity } from "./liveActivity";
@@ -17,6 +17,17 @@ const emptyActivity: ReadonlyMap<string, LiveRunActivity> = new Map();
 export type Changes = { revision: number; reset: number; events: ReadonlyMap<string, { event: WorkspaceEvent; revision: number }> };
 export const eventKey = (type: EventType, scope?: Partial<Scope> & { entity_id?: string }) =>
   type === "direct_chat" ? JSON.stringify([type, scope?.entity_id ?? ""]) : JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
+
+const messageListeners = new Set<(path: string, id: string) => void>();
+
+export function subscribeMessageUpdates(update: (path: string, id: string) => void) {
+  messageListeners.add(update);
+  return () => { messageListeners.delete(update); };
+}
+
+export function markMessageUpdated(path: string, id: string) {
+  for (const update of messageListeners) update(path, id);
+}
 
 export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
   const project = activityScope?.project_id ?? "";
@@ -78,6 +89,9 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       const id = frame.lastEventId || event.id;
       if (event.type !== "reset" && id && id === durable.cursor) return;
       if (id || event.type === "reset") durable.cursor = id || "";
+      if (event.type === "message" && event.project_id && event.channel_id && event.entity_id) {
+        markMessageUpdated(channelPath({ project_id: event.project_id, channel_id: event.channel_id }), event.entity_id);
+      }
       if (event.type === "reset" || durable.events.size >= batchLimit) {
         durable.reset = true;
         durable.events.clear();

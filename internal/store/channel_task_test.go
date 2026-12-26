@@ -199,27 +199,64 @@ func TestClosedTaskArchivesOnlyItsWorkSessions(t *testing.T) {
 	}))
 }
 
+func pendingChatSteer(t *testing.T, tx domain.Transaction, f testFixture) domain.Message {
+	t.Helper()
+	s, at := f.scope, f.at
+	msg, err := tx.InsertMessage(f.message("before"))
+	requireOK(t, err)
+	requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "delivery", Scope: s, MessageID: msg.ID,
+		RecipientMemberID: "owner", State: domain.DeliveryQueued, CreatedAt: at}))
+	requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: "wake", Scope: s, DeliveryID: "delivery", MemberID: "owner", State: domain.WakeupClaimed,
+		Reason: "message", CreatedAt: at, UpdatedAt: at}))
+	requireOK(t, tx.SaveSession(domain.Session{ID: "session", Scope: s, MemberID: "owner", Generation: 1, ProviderID: "codex",
+		CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}))
+	requireOK(t, tx.InsertTurn(domain.Turn{ID: "turn", Scope: s, MemberID: "owner", SessionID: "session",
+		DeliveryID: "delivery", WakeupID: "wake", State: domain.RunRunning, ClaimToken: "token", CreatedAt: at, UpdatedAt: at}))
+	steer, err := tx.InsertMessage(f.message("steer"))
+	requireOK(t, err)
+	requireOK(t, tx.InsertMessageSteer(domain.SteerRecord{Scope: s, MessageID: steer.ID, TurnID: "turn", SessionID: "session",
+		MemberID: "owner", Generation: 1, ClaimToken: "token", Target: domain.SteerTarget{NativeSessionID: "native", NativeTurnID: "reply"},
+		State: domain.SteerStatePending, UpdatedAt: at}))
+	return steer
+}
+
+func TestRejectedSteerShowsReassignedRecipientWithEqualDeliveryTimes(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t)
+	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
+		steer := pendingChatSteer(t, tx, f)
+		requireOK(t, tx.UpdateMessageSteer(steer.ID, domain.SteerStatePending, domain.SteerStateSending, f.at))
+		requireOK(t, tx.UpdateMessageSteer(steer.ID, domain.SteerStateSending, domain.SteerStateRejected, f.at))
+		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "z-original", Scope: f.scope, MessageID: steer.ID,
+			RecipientMemberID: "owner", State: domain.DeliveryQueued, CreatedAt: f.at}))
+		requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: "original", Scope: f.scope, DeliveryID: "z-original", MemberID: "owner",
+			State: domain.WakeupSuppressed, Reason: "message", CreatedAt: f.at, UpdatedAt: f.at}))
+		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "a-replacement", Scope: f.scope, MessageID: steer.ID,
+			RecipientMemberID: "worker", State: domain.DeliveryAccepted, CreatedAt: f.at, AckedAt: &f.at}))
+		requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: "replacement", Scope: f.scope, DeliveryID: "a-replacement", MemberID: "worker",
+			State: domain.WakeupSettled, Reason: "message", CreatedAt: f.at, UpdatedAt: f.at}))
+		requireOK(t, tx.RecordDeadLetterAction(domain.DeadLetter{ID: "original-failure", Message: steer,
+			Stage: domain.DeadLetterDelivery, FailedAt: f.at, RecipientMemberIDs: []domain.ID{"owner"}, DeliveryID: "z-original"},
+			domain.DeadLetterReplayed, []domain.ID{"worker"}, f.at))
+		visible, err := tx.Message(f.scope, steer.ID)
+		requireOK(t, err)
+		r := visible.Route
+		if r == nil || !reflect.DeepEqual(r.RecipientMemberIDs, []domain.ID{"worker"}) || len(r.DeliveryOutcomes) != 1 ||
+			r.DeliveryOutcomes[0].RecipientMemberID != "worker" || r.DeliveryOutcomes[0].DeliveryID != "a-replacement" ||
+			r.DeliveryOutcomes[0].Status != domain.DeliveryOutcomeDelivered || r.QueueState != "settled" {
+			t.Fatalf("改派后的收件人和回执不一致 %+v", r)
+		}
+		return nil
+	}))
+}
+
 func TestChatSteerReceiptProjectsWithoutOrdinaryDispatch(t *testing.T) {
 	f := newFixture(t)
 	f.seed(t)
 	s := f.scope
 	at := f.at
 	requireOK(t, f.db.Update(f.ctx, func(tx domain.Transaction) error {
-		msg, err := tx.InsertMessage(f.message("before"))
-		requireOK(t, err)
-		requireOK(t, tx.InsertDelivery(domain.Delivery{ID: "delivery", Scope: s, MessageID: msg.ID,
-			RecipientMemberID: "owner", State: domain.DeliveryQueued, CreatedAt: at}))
-		requireOK(t, tx.SaveWakeup(domain.Wakeup{ID: "wake", Scope: s, DeliveryID: "delivery", MemberID: "owner", State: domain.WakeupClaimed,
-			Reason: "message", CreatedAt: at, UpdatedAt: at}))
-		requireOK(t, tx.SaveSession(domain.Session{ID: "session", Scope: s, MemberID: "owner", Generation: 1, ProviderID: "codex",
-			CompactionState: domain.CompactionIdle, CreatedAt: at, UpdatedAt: at}))
-		requireOK(t, tx.InsertTurn(domain.Turn{ID: "turn", Scope: s, MemberID: "owner", SessionID: "session",
-			DeliveryID: "delivery", WakeupID: "wake", State: domain.RunRunning, ClaimToken: "token", CreatedAt: at, UpdatedAt: at}))
-		steer, err := tx.InsertMessage(f.message("steer"))
-		requireOK(t, err)
-		requireOK(t, tx.InsertMessageSteer(domain.SteerRecord{Scope: s, MessageID: steer.ID, TurnID: "turn", SessionID: "session",
-			MemberID: "owner", Generation: 1, ClaimToken: "token", Target: domain.SteerTarget{NativeSessionID: "native", NativeTurnID: "reply"},
-			State: domain.SteerStatePending, UpdatedAt: at}))
+		steer := pendingChatSteer(t, tx, f)
 		for _, stage := range []struct {
 			old, next domain.SteerState
 			status    domain.MessageRouteStatus

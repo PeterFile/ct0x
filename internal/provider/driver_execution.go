@@ -26,6 +26,9 @@ func (r *DriverRegistry) execution(ctx context.Context, req *domain.RunRequest) 
 		return nil, err
 	}
 	caps := d.spec.Capabilities
+	if req.Boundary != nil && len(req.Boundary.WorktreeMarkers) != 0 && (!caps.Workspace || req.CWD != req.Boundary.ProjectWorkDir) {
+		return nil, domain.Invalid
+	}
 	if hasNamedAccount(*req) {
 		if !caps.Accounts {
 			return nil, domain.Problem{Code: domain.Unavailable, Message: "所选服务商不支持指定账号"}

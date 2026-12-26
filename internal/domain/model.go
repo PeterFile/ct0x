@@ -274,6 +274,7 @@ type MessageInput struct {
 }
 
 type RerouteMessageInput struct {
+	FailureID          ID   `json:"failure_id,omitempty"`
 	RecipientMemberIDs []ID `json:"recipient_member_ids,omitempty"`
 }
 
@@ -316,6 +317,8 @@ type RecipientDeliveryOutcome struct {
 }
 
 type MessageRouteReceipt struct {
+	Archived           bool                       `json:"archived,omitempty"`
+	FailureID          ID                         `json:"failure_id,omitempty"`
 	WorkInputState     string                     `json:"work_input_state,omitempty"`
 	Status             MessageRouteStatus         `json:"status"`
 	Detail             string                     `json:"detail,omitempty"`

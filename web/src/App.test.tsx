@@ -961,6 +961,63 @@ describe("原生工作台", () => {
     ]));
   });
 
+  it("频道工具和失败原文打开同一死信中心，关闭后回到各自入口", async () => {
+    const { feed } = setup();
+    const original: Message = { ...message, id: "suppressed", sequence: 2, sender_id: "user", source_kind: "local_user_chat",
+      content: "请复核退款流水", route: { status: "resolved", queue_state: "suppressed" } };
+    feed.push(original, { ...original, id: "processed", sequence: 3, content: "已用于任务的补充",
+      route: { ...original.route!, work_input_state: "processed" } });
+    const fallback = globalThis.fetch;
+    const queries: URLSearchParams[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const { pathname, searchParams } = new URL(url, "http://localhost");
+      if (pathname !== c("p1") + "/dead-letters") return fallback(url, init);
+      queries.push(searchParams);
+      return page([]);
+    });
+    render(<App />);
+    await openChannel();
+    const inline = await screen.findByRole("button", { name: "查看死信" });
+    expect(inline.closest("article")).toHaveTextContent(original.content);
+    expect(queries).toHaveLength(0);
+    fireEvent.click(inline);
+    const dialog = screen.getByRole("dialog", { name: "死信中心" });
+    await within(dialog).findByText("没有匹配的死信");
+    expect(queries.at(-1)?.get("message_id")).toBe(original.id);
+    expect(queries.at(-1)?.get("state")).toBe("all");
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(inline).toHaveFocus();
+    const header = within(screen.getByRole("navigation", { name: "频道工具" })).getByRole("button", { name: "死信中心" });
+    fireEvent.click(header);
+    await screen.findByText("暂无待处理的死信");
+    expect(queries.at(-1)?.has("message_id")).toBe(false);
+    expect(queries.at(-1)?.get("state")).toBe("open");
+    fireEvent.click(screen.getByRole("button", { name: "关闭死信中心" }));
+    expect(header).toHaveFocus();
+  });
+
+  it("同一批消息事件可刷新多条原失败回执，不重复读取未变化的历史", async () => {
+    const { feed, reads } = setup();
+    const failed: Message = { ...message, sender_id: "user", source_kind: "local_user_chat",
+      route: { status: "unavailable", detail: "找不到原收件人" } };
+    for (const id of ["retry", "archive", "other"]) feed.push({ ...failed, id, content: id, sequence: feed.length + 1 });
+    render(<App />);
+    await openChannel();
+    const rows = await screen.findAllByRole("button", { name: "重新安排" });
+    expect(rows).toHaveLength(3);
+    const source = FakeSource.instances.at(-1)!;
+    feed[1] = { ...feed[1], route: { status: "resolved", queue_state: "settled", recipient_member_ids: [author.id] } };
+    feed[2] = { ...feed[2], route: { ...failed.route!, archived: true } };
+    act(() => {
+      source.send("message", "retried", { ...scope, entity_id: "retry" });
+      source.send("message", "archived", { ...scope, entity_id: "archive" });
+      source.send("message", "foreign", { ...scope, channel_id: "c2", entity_id: "other" });
+    });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "重新安排" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "重新安排" }).closest("article")).toHaveTextContent("other");
+    expect(reads.some(path => path.includes("message_id=other"))).toBe(false);
+  });
+
   it("同一消息在 SSE 重连后更新路由，并按新选择重新安排", async () => {
     const { feed, writes } = setup();
     const original: Message = { ...message, id: "m-csv", sequence: 2, sender_id: "user", source_kind: "local_user_chat",

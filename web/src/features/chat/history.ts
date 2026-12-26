@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import type { PointerEvent, RefObject } from "react";
 import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directChatsPath, inDirectChat } from "../../api/directChats";
+import { subscribeMessageUpdates } from "../../api/events";
 import type { HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
@@ -48,6 +49,10 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
   const [paging, setPaging] = useState<Gap>();
   const latest = useRef(0);
   const unsettled = useRef(new Set<string>());
+  const routed = useRef(new Set<string>());
+  useEffect(() => subscribeMessageUpdates((channel, id) => {
+    if (channel === path && routed.current.has(id)) unsettled.current.add(id);
+  }), [path]);
   const ready = useRef(false);
   const alive = useRef(false);
   const add = useCallback((items: Message[]) => {
@@ -55,6 +60,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
     items = items.filter(item => item.subarea_id === subarea_id);
     if (!items.length) return;
     for (const item of items) {
+      if (item.route) routed.current.add(item.id);
       if (item.route?.work_input_state === "queued" || item.route?.work_input_state === "received" || item.route?.status === "pending" || item.route?.queue_state === "queued" ||
           item.route?.queue_state === "processing" || item.route?.queue_state === "awaiting_reconciliation" ||
           item.route?.steer_state === "pending" || item.route?.steer_state === "sending" || item.route?.steer_state === "unknown") unsettled.current.add(item.id);

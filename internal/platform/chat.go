@@ -106,18 +106,28 @@ func (s *Service) RerouteMessage(ctx context.Context, scope domain.Scope, id dom
 		if prior.State != "unavailable" {
 			return out, domain.Conflict
 		}
-		recipients := prior.Input.RecipientMemberIDs
-		if len(in.RecipientMemberIDs) != 0 {
-			recipients = in.RecipientMemberIDs
+		if in.FailureID != "" && in.FailureID != "route:"+prior.SourceID {
+			return out, domain.Problem{Code: domain.Conflict, Message: "消息已重新安排，请刷新后查看最新投递记录。"}
 		}
-		if len(recipients) > maxChatRecipients || !validRecipientIDs(recipients) {
+		if len(in.RecipientMemberIDs) > maxChatRecipients || !validRecipientIDs(in.RecipientMemberIDs) {
 			return out, domain.Invalid
 		}
-		if err := saveMessageRoute(tx, source, discussionRecipients(recipients), &prior); err != nil {
+		item := domain.DeadLetterItem{ID: "route:" + prior.SourceID, RecipientMemberIDs: in.RecipientMemberIDs}
+		rows, err := tx.DeadLetters(scope, domain.DeadLetterQuery{MessageID: id, State: domain.DeadLetterOpen}, []domain.ID{item.ID})
+		if err != nil {
 			return out, err
 		}
+		if len(rows.Items) != 1 {
+			return out, domain.Problem{Code: domain.Conflict, Message: "本次投递已处理，请刷新消息查看最新状态。"}
+		}
+		receipt, err := s.resolveDeadLetter(tx, events, &rows.Items[0], domain.DeadLetterReplay, item)
+		if err != nil {
+			return out, err
+		}
+		if receipt.Status != domain.DeadLetterReplayed {
+			return out, domain.Problem{Code: domain.Conflict, Message: receipt.Detail}
+		}
 		source.Route = &domain.MessageRouteReceipt{Status: domain.MessageRoutePending}
-		emitMessage(events, source)
 		out.Message, out.Deliveries = source, []domain.Delivery{}
 		return out, nil
 	})
