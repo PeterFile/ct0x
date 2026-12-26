@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -54,9 +55,6 @@ func interruptedSetup(r domain.Reader, t *domain.Turn) (bool, error) {
 }
 
 func (s *Service) checkSetupTarget(ctx context.Context, job run, repositoryID, treeID domain.ID, volume bool) (bool, error) {
-	if job.continuation != nil || job.previousWorktree != "" {
-		return false, nil
-	}
 	repo, err := view(ctx, s, func(r domain.Reader) (domain.ProjectRepository, error) {
 		return r.ProjectRepository(job.turn.ProjectID, repositoryID)
 	})
@@ -77,7 +75,7 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 		return r.ProjectRepository(job.turn.ProjectID, repositoryID)
 	})
 	if err != nil || repo.SetupTrust == "" {
-		return err
+		return setupRecheck
 	}
 	runner, ok := s.provider.(domain.RepositorySetupRunner)
 	if !ok || job.node.ID != s.defaultNode || repo.NodeID != s.defaultNode || supportsWorktreeVolume(job.node.Transport, job.member.ProviderID) {
@@ -91,6 +89,14 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 	if err != nil || root.Path != tree.Path {
 		return setupRecheck
 	}
+	parent := filepath.Join(s.cfg.DataDir, "worktrees")
+	sourceBase := tree.BaseCommit
+	if job.continuation != nil {
+		sourceBase, err = workspacefs.ResolveWorktreeBase(ctx, repo.RootPath)
+		if err != nil {
+			return setupRecheck
+		}
+	}
 	check := func(r domain.Reader) error {
 		return verifySetupLaunch(r, job, repo, treeID, tree, root.ResourceKey)
 	}
@@ -98,7 +104,7 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 		if err := check(r); err != nil {
 			return nil, err
 		}
-		return s.trustedRepositorySetup(ctx, r, repo, tree.BaseCommit)
+		return s.trustedRepositorySetup(ctx, r, repo, sourceBase)
 	})
 	if err != nil || len(script) == 0 {
 		return setupRecheck
@@ -117,8 +123,7 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 			return err
 		}
 		started = true
-		parent := filepath.Join(s.cfg.DataDir, "worktrees")
-		if err := workspacefs.CheckRepositorySetupTree(ctx, repo, parent, treeID, tree, root.ResourceKey); err != nil {
+		if err := workspacefs.CheckRepositorySetupTree(ctx, repo, parent, treeID, tree, root.ResourceKey, job.continuation); err != nil {
 			return setupRecheck
 		}
 		s.commit.Lock()
@@ -127,7 +132,7 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 			if err := check(r); err != nil {
 				return err
 			}
-			current, err := s.trustedRepositorySetup(ctx, r, repo, tree.BaseCommit)
+			current, err := s.trustedRepositorySetup(ctx, r, repo, sourceBase)
 			if err != nil || !bytes.Equal(current, script) {
 				return setupRecheck
 			}
@@ -145,6 +150,13 @@ func (s *Service) runRepositorySetup(ctx context.Context, job run, repositoryID,
 		err = s.read(ctx, check)
 		if _, identity, _, rootErr := workspacefs.ResolveRoot(tree.Path); rootErr != nil || identity != root.ResourceKey {
 			err = setupRecheck
+		}
+	}
+	if err == nil && job.continuation != nil {
+		if restoreErr := job.continuation.RestoreAfterSetup(ctx, repo, parent, treeID, tree, root.ResourceKey); restoreErr != nil {
+			err = worktreeContinuationBlocked
+		} else {
+			err = s.read(ctx, check)
 		}
 	}
 	state := "setup_succeeded"
@@ -210,6 +222,29 @@ func verifySetupLaunch(r domain.Reader, job run, repo domain.ProjectRepository, 
 		return c.Scope == job.turn.Scope && c.AttemptID == a.ID && c.NodeID == repo.NodeID && c.MemberID == job.member.ID && c.Key == key
 	}) {
 		return domain.Forbidden
+	}
+	return nil
+}
+
+func verifyPausedSetup(r domain.Reader, job run, state worktreeReviewState) error {
+	a, t := state.attempt, state.turn
+	if job.wakeup.Reason != "task_resume" || a.AssignmentID != job.attempt.AssignmentID || t.CancelRequestedAt == nil ||
+		t.AcceptedAt != nil || t.Receipt.AcceptedAt != nil || t.Receipt.Process != (domain.ProcessIdentity{}) ||
+		t.Process != (domain.ProcessIdentity{BootID: t.Process.BootID}) || t.Process.BootID != "" && !strings.HasPrefix(t.Process.BootID, gatedLaunchBootPrefix) ||
+		state.volume != nil || state.seal.Revision != "" || t.Receipt.NativeWorker != nil || t.Receipt.WorktreeVolumeLease != nil {
+		return domain.PreconditionFailed
+	}
+	events, err := r.RepositorySetupEvents(t.Scope, t.ID)
+	if err != nil {
+		return err
+	}
+	var record setupRecord
+	if len(events) != 2 || events[0].ActorID != domain.Platform || events[1].ActorID != domain.Platform ||
+		events[0].Type != "setup_started" || events[1].Type != "setup_failed" || !bytes.Equal(events[0].Payload, events[1].Payload) ||
+		json.Unmarshal(events[0].Payload, &record) != nil || record.RepositoryID != job.worktreeSourceRoot().ID ||
+		record.TreeID != job.previousWorktree || record.Commit != a.Worktree.BaseCommit ||
+		record.Process.PID <= 1 || record.Process.PID != record.Process.PGID || record.Process.BootID == "" || record.Process.StartedAt == "" {
+		return domain.PreconditionFailed
 	}
 	return nil
 }

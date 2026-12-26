@@ -213,6 +213,24 @@ func command(path string, args []string, spec Spec, relay *PrivateLoopback) (*ex
 		}
 	}
 	auxiliary := spec.AuxiliaryExecutables
+	if spec.RestrictExecutables {
+		auxiliary = slices.Clone(auxiliary)
+		for i, name := range auxiliary {
+			dir := filepath.Dir(name)
+			if dir != "/usr/bin" && dir != "/bin" {
+				continue
+			}
+			path, err := filepath.EvalSymlinks(name)
+			if err != nil {
+				return nil, err
+			}
+			auxiliary[i] = path
+			entry := filepath.Join("/usr/bin", filepath.Base(name))
+			if path != entry {
+				aliases = append(aliases, alias{path: entry, target: path})
+			}
+		}
+	}
 	if spec.WorktreeGit != nil {
 		auxiliary = append(slices.Clone(auxiliary), spec.WorktreeGit.Git)
 	}

@@ -29,13 +29,11 @@ func setupCommand(setup domain.RepositorySetup, private, home string) (setupLaun
 	if runtime.GOARCH == "arm64" {
 		loader = "/lib/ld-linux-aarch64.so.1"
 	}
-	for _, tool := range append([]string{loader}, setupTools...) {
-		path, err := filepath.EvalSymlinks(tool)
-		if err != nil {
-			return setupLaunch{}, err
-		}
-		spec.AuxiliaryExecutables = append(spec.AuxiliaryExecutables, path)
+	path, err := filepath.EvalSymlinks(loader)
+	if err != nil {
+		return setupLaunch{}, err
 	}
+	spec.AuxiliaryExecutables = append([]string{path}, setupTools...)
 	cmd, err := localsandbox.Command(setupShell, setupArgs(target), spec)
 	if err != nil {
 		return setupLaunch{}, err

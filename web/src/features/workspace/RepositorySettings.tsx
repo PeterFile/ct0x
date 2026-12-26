@@ -58,7 +58,7 @@ function SetupPreview({ path, repo, busy, onWrite, onRefresh }: {
         <small>SHA-256 <code>{preview.sha256}</code></small>
         <pre tabIndex={0} aria-label="初始化脚本原文">{preview.content}</pre>
         <p>信任后，新建任务工作树会在模型启动前离线运行脚本。确认时不会执行。后续提交中脚本内容不变，信任仍然有效。请核对脚本调用的其他文件，它们不在摘要中。</p>
-        <small>使用 Bash，限时 2 分钟。仅允许 cp、mkdir、touch、sed 等文件和文本命令。未处理的命令或管道错误会中止初始化。</small>
+        <small>使用 Bash，限时 2 分钟。提供 cp、mkdir、touch、sed 等文件和文本命令。未处理的命令或管道错误会中止初始化。</small>
         {preview.trusted ? <p role="status">已信任当前内容</p> : <>
           {repo.has_trust && <p role="alert">脚本内容已改变。重新确认或撤销信任后，任务才能继续启动。</p>}
           <label className="repository-consent">
