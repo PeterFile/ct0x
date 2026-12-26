@@ -1,5 +1,13 @@
 package domain
 
+import "time"
+
+type SkillSourceHead struct {
+	ID         ID
+	Commit     string
+	ObservedAt time.Time
+}
+
 type SkillImportKind string
 
 const (
@@ -21,8 +29,9 @@ type SkillPreviewInput struct {
 }
 
 type SkillPreviewItem struct {
-	Skill     SkillSnapshot `json:"skill"`
-	CurrentID ID            `json:"current_id,omitempty"`
+	Skill         SkillSnapshot `json:"skill"`
+	CurrentID     ID            `json:"current_id,omitempty"`
+	CurrentCommit string        `json:"current_commit,omitempty"`
 }
 
 type SkillImportPreview struct {
@@ -32,9 +41,11 @@ type SkillImportPreview struct {
 }
 
 type SkillImportSelection struct {
+	SnapshotID    ID     `json:"snapshot_id"`
 	Name          string `json:"name"`
 	ContentSHA256 string `json:"content_sha256"`
 	CurrentID     ID     `json:"current_id,omitempty"`
+	CurrentCommit string `json:"current_commit,omitempty"`
 }
 
 type SkillImportInput struct {
@@ -45,11 +56,13 @@ type SkillImportInput struct {
 
 type SkillVersions struct {
 	SkillImportSource
-	CurrentID ID `json:"current_id"`
+	CurrentID     ID     `json:"current_id"`
+	CurrentCommit string `json:"current_commit,omitempty"`
 	Page[SkillSnapshot]
 }
 
 type SkillRollbackInput struct {
-	ProjectID ID `json:"project_id,omitempty"`
-	CurrentID ID `json:"current_id"`
+	ProjectID     ID     `json:"project_id,omitempty"`
+	CurrentID     ID     `json:"current_id"`
+	CurrentCommit string `json:"current_commit,omitempty"`
 }

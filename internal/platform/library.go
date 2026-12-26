@@ -155,17 +155,17 @@ func skillSnapshotID(r domain.SkillSnapshot) domain.ID {
 func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.SkillSnapshot) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: r.ProjectID, ChannelID: r.ChannelID}
 	r.ID = skillSnapshotID(r)
-	latestID, latestAt, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
+	latest, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return r, err
 	}
 	at := now()
-	if !latestAt.IsZero() && !at.After(latestAt) {
-		at = latestAt.Add(time.Nanosecond)
+	if !latest.ObservedAt.IsZero() && !at.After(latest.ObservedAt) {
+		at = latest.ObservedAt.Add(time.Nanosecond)
 	}
 	existing, err := tx.Skill(scope, r.ID)
 	if err == nil {
-		if latestID != existing.ID {
+		if latest.ID != existing.ID {
 			if err := tx.TouchSkill(scope, existing.ID, at); err != nil {
 				return existing, err
 			}

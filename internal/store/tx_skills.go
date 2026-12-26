@@ -25,20 +25,26 @@ const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL
 
 const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0`
 
-const scopedSkillProjection = `SELECT ` + skillColumns + `,EXISTS(
+const selectedSkillCommit = `(SELECT git_commit FROM skill_import_selections WHERE snapshot_id=s.id)`
+
+const skillProjection = `SELECT ` + skillColumns + `,EXISTS(
 	SELECT 1 FROM skill_snapshots c WHERE c.name=s.name AND (c.source_kind<>s.source_kind OR c.source_uri<>s.source_uri)
 	AND ` + skillSourcePresent + `
 	AND ` + skillScope + `
 )`
 
+const scopedSkillProjection = skillProjection + `,COALESCE(` + selectedSkillCommit + `,'')`
 const scopedSkillSelect = scopedSkillProjection + ` FROM skill_snapshots s WHERE ` + skillScope
+const originalSkillSelect = skillProjection + `,'' FROM skill_snapshots s WHERE ` + skillScope
 
 func scanSkill(row scanner) (s domain.SkillSnapshot, err error) {
 	var m skillMetadata
-	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict)
+	err = row.Scan(&s.ID, &s.ProjectID, &s.ChannelID, &s.Name, &s.Source, &s.SourceURI, &s.ContentSHA256, jsonInto(&m), when(&s.CreatedAt), &s.Conflict, &s.Commit)
 	s.Description, s.Compatibility, s.Tools, s.Resources, s.Content = m.Description, m.Compatibility, m.Tools, m.Resources, m.Content
 	s.SourceMissing = m.SourceMissing
-	s.Commit = m.Commit
+	if s.Commit == "" {
+		s.Commit = m.Commit
+	}
 	s.Conflict = s.Conflict && !s.SourceMissing
 	if err == nil && m.ObservedAt != "" {
 		s.ObservedAt, err = time.Parse(time.RFC3339Nano, m.ObservedAt)
@@ -107,7 +113,8 @@ func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, e
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
-	return readList(r, scanSkill, `SELECT `+skillColumns+`,false FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
+	return readList(r, scanSkill, `SELECT `+skillColumns+`,false,COALESCE(c.git_commit,'') FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
+		LEFT JOIN turn_skill_commits c ON c.turn_id=b.turn_id AND c.skill_snapshot_id=b.skill_snapshot_id
 		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND (s.project_id IS NULL OR s.project_id=t.project_id)
 		AND (s.channel_id IS NULL OR s.channel_id=t.channel_id) ORDER BY b.loaded_at,s.id`, turn)
 }
@@ -127,19 +134,15 @@ func (r repository) InsertSkill(s domain.SkillSnapshot) error {
 	return err
 }
 
-func (r repository) SkillSourceLatest(s domain.Scope, source domain.SkillSource, sourceURI string) (domain.ID, time.Time, error) {
-	type latest struct {
-		id domain.ID
-		at time.Time
-	}
-	row, err := readOne(r, func(row scanner) (out latest, err error) {
-		err = row.Scan(&out.id, when(&out.at))
+func (r repository) SkillSourceLatest(s domain.Scope, source domain.SkillSource, sourceURI string) (domain.SkillSourceHead, error) {
+	return readOne(r, func(row scanner) (out domain.SkillSourceHead, err error) {
+		err = row.Scan(&out.ID, when(&out.ObservedAt), &out.Commit)
 		return
-	}, `SELECT id,COALESCE(json_extract(metadata_json,'$.observed_at'),created_at) AS observed_at
-		FROM skill_snapshots WHERE project_id IS ? AND channel_id IS ? AND source_kind=? AND source_uri=?
+	}, `SELECT id,COALESCE(json_extract(metadata_json,'$.observed_at'),created_at) AS observed_at,
+		COALESCE(`+selectedSkillCommit+`,json_extract(metadata_json,'$.commit'),'')
+		FROM skill_snapshots s WHERE project_id IS ? AND channel_id IS ? AND source_kind=? AND source_uri=?
 		ORDER BY observed_at DESC,id DESC LIMIT 1`,
 		nullZero(s.ProjectID), nullZero(s.ChannelID), source, sourceURI)
-	return row.id, row.at, err
 }
 
 func (r repository) TouchSkill(s domain.Scope, id domain.ID, at time.Time) error {
@@ -178,10 +181,15 @@ func (r repository) ReconcileSkillSources(project domain.ID, source domain.Skill
 }
 
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {
-	return r.change(`INSERT INTO turn_skill_bindings(turn_id,skill_snapshot_id,loaded_at)
+	err := r.change(`INSERT INTO turn_skill_bindings(turn_id,skill_snapshot_id,loaded_at)
 		SELECT t.id,s.id,? FROM turns t JOIN skill_snapshots s ON s.id=? WHERE t.id=?
 		AND (s.project_id IS NULL OR s.project_id=t.project_id) AND (s.channel_id IS NULL OR s.channel_id=t.channel_id)
 		ON CONFLICT(turn_id,skill_snapshot_id) DO NOTHING`, domain.PreconditionFailed, stamp(at), id, turn)
+	if err != nil {
+		return err
+	}
+	return r.exec(`INSERT INTO turn_skill_commits(turn_id,skill_snapshot_id,git_commit)
+		SELECT ?,snapshot_id,git_commit FROM skill_import_selections WHERE snapshot_id=?`, turn, id)
 }
 
 const experienceColumns = `e.id,e.project_id,e.channel_id,e.problem,e.decision,e.component,e.applicable_version,e.conditions,

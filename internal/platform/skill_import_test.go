@@ -59,7 +59,7 @@ func previewImport(t *testing.T, f fixture, input domain.SkillPreviewInput) (dom
 	preview := libraryResponse[domain.SkillImportPreview](t, response, 200)
 	request := domain.SkillImportInput{SkillPreviewInput: input, Commit: preview.Commit}
 	for _, item := range preview.Items {
-		request.Items = append(request.Items, domain.SkillImportSelection{Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256, CurrentID: item.CurrentID})
+		request.Items = append(request.Items, domain.SkillImportSelection{SnapshotID: item.Skill.ID, Name: item.Skill.Name, ContentSHA256: item.Skill.ContentSHA256, CurrentID: item.CurrentID, CurrentCommit: item.CurrentCommit})
 	}
 	return preview, request
 }
@@ -393,5 +393,121 @@ func TestSkillImportProjectDeletionIsolatesWorkspaceSource(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(root, "handover", "references", "sample.txt")); err != nil || string(data) != "初始资料" {
 		t.Fatalf("来源文件受到影响 %v", err)
+	}
+}
+
+func TestSkillImportRejectsMovedLocalSkillAndMissingIdentity(t *testing.T) {
+	f := newFixture(t)
+	root := t.TempDir()
+	writeImportFixture(t, root, "review", "相同内容")
+	input := domain.SkillPreviewInput{SkillImportSource: domain.SkillImportSource{Kind: domain.LocalSkillImport, Location: root}}
+	first, confirm := previewImport(t, f, input)
+	server := libraryAPI(t, f)
+	submit := func(key string) {
+		t.Helper()
+		response := libraryRequest(t, server, "POST", importsPath, key, "", confirm)
+		if response.Code != 412 {
+			t.Fatalf("未核对预览身份，收到 %d", response.Code)
+		}
+	}
+	confirm.Items[0].SnapshotID = ""
+	submit("missing")
+	confirm.Items[0].SnapshotID = first.Items[0].Skill.ID
+	for _, name := range []string{"SKILL.md", "references"} {
+		if err := os.Rename(filepath.Join(root, "review", name), filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	second, _ := previewImport(t, f, input)
+	if second.Items[0].Skill.ContentSHA256 != first.Items[0].Skill.ContentSHA256 || second.Items[0].Skill.SourceURI == first.Items[0].Skill.SourceURI {
+		t.Fatal("变更目录必须只改变来源，不改变内容")
+	}
+	submit("moved")
+	if page, err := f.s.Skills(f.ctx, domain.Scope{}, "", domain.PageQuery{}); err != nil || len(page.Items) != 0 {
+		t.Fatalf("失效预览写入技能库 %+v %v", page, err)
+	}
+}
+
+func TestSkillImportGitRevertedContentRetainsSelectedAndPinnedCommits(t *testing.T) {
+	f := newFixture(t)
+	repo := answerWorkspace{root: t.TempDir()}
+	repo.git(t, "init", "-q", "-b", "main")
+	input := domain.SkillPreviewInput{SkillImportSource: domain.SkillImportSource{Kind: domain.GitSkillImport, Location: repo.root}}
+	install := func(label, text string) (domain.SkillSnapshot, domain.SkillImportInput) {
+		t.Helper()
+		writeImportFixture(t, repo.root, "review", text)
+		repo.git(t, "add", ".")
+		repo.git(t, "commit", "--allow-empty", "-qm", label)
+		head := repo.git(t, "rev-parse", "HEAD")
+		preview, request := previewImport(t, f, input)
+		saved := confirmImport(t, f, request, label)[0]
+		if preview.Commit != head || saved.Commit != head || saved.ID != preview.Items[0].Skill.ID {
+			t.Fatalf("确认 %s 时 Git 提交或身份不符，预览 %s，回执 %s", head, preview.Commit, saved.Commit)
+		}
+		input = domain.SkillPreviewInput{SnapshotID: saved.ID}
+		return saved, request
+	}
+	member, err := f.s.SaveMember(f.ctx, f.scope, "", domain.MemberInput{Name: "校对", Role: "复核", ProviderID: "test", Skills: []string{"review"}}, key("review"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	run := func(label string) domain.ID {
+		t.Helper()
+		sent := f.message(t, domain.MessageInput{Content: label, RecipientMemberIDs: []domain.ID{member.ID}}, key(label))
+		nextRun(t, f.p)
+		return waitForContextRun(t, f, f.scope, member.ID, sent.Message.ID).ID
+	}
+	a, _ := install("first", "原版")
+	firstRun := run("查阅初版")
+	b, _ := install("second", "改版")
+	c, cRequest := install("restore", "原版")
+	if a.ID != c.ID || b.ID == a.ID || c.Commit == a.Commit {
+		t.Fatalf("应当按原始内容去重，不应复制快照")
+	}
+	currentRun := run("查阅恢复版")
+	d, dRequest := install("same-content", "原版")
+	if d.ID != a.ID || d.Commit == c.Commit || dRequest.Items[0].CurrentCommit != c.Commit {
+		t.Fatal("同一内容的新提交没有独立更新所选版本")
+	}
+	reopenFixture(t, &f)
+	server := libraryAPI(t, f)
+	path := "/api/v1/skills/" + string(a.ID)
+	checkCurrent := func(want domain.SkillSnapshot) {
+		t.Helper()
+		current := libraryResponse[domain.SkillSnapshot](t, libraryRequest(t, server, "GET", path, "", "", nil), 200)
+		list := libraryResponse[domain.Page[domain.SkillSnapshot]](t, libraryRequest(t, server, "GET", "/api/v1/skills", "", "", nil), 200)
+		versions := libraryResponse[domain.SkillVersions](t, libraryRequest(t, server, "GET", path+"/versions", "", "", nil), 200)
+		if current.Commit != want.Commit || len(list.Items) != 1 || list.Items[0].Commit != want.Commit ||
+			versions.CurrentCommit != want.Commit || versions.CurrentID != want.ID || len(versions.Items) != 2 ||
+			versions.Items[0].Commit != b.Commit || versions.Items[1].Commit != a.Commit {
+			t.Fatalf("所选提交和历史首次归档混淆，期望 %s，列表 %+v，历史 %+v", want.Commit, list, versions)
+		}
+	}
+	checkCurrent(d)
+	if replay := confirmImport(t, f, cRequest, "restore")[0]; replay.Commit != c.Commit {
+		t.Fatal("重放改变了原始的 Git 确认回执")
+	}
+	if response := libraryRequest(t, server, "POST", importsPath, "stale", "", dRequest); response.Code != 412 {
+		t.Fatalf("过时的所选提交未被拒绝 %d", response.Code)
+	}
+	stale := domain.SkillRollbackInput{CurrentID: c.ID, CurrentCommit: c.Commit}
+	if response := libraryRequest(t, server, "POST", path+"/rollback", "stale-rollback", "", stale); response.Code != 412 {
+		t.Fatalf("过时提交仍能回滚 %d", response.Code)
+	}
+	checkCurrent(d)
+	rollback := domain.SkillRollbackInput{CurrentID: d.ID, CurrentCommit: d.Commit}
+	restored := libraryResponse[domain.SkillSnapshot](t, libraryRequest(t, server, "POST", path+"/rollback", "rollback", "", rollback), 200)
+	if restored.ID != a.ID || restored.Commit != a.Commit {
+		t.Fatal("同一快照应允许恢复首次归档的提交")
+	}
+	checkCurrent(a)
+	for id, want := range map[domain.ID]domain.SkillSnapshot{firstRun: a, currentRun: c} {
+		got, err := f.s.AgentRun(f.ctx, id)
+		if err != nil || len(got.Skills) != 1 || got.Skills[0].ID != want.ID || got.Skills[0].Commit != want.Commit {
+			t.Fatalf("历史执行的技能来源被覆盖，应为 %s，实际 %+v，错误 %v", want.Commit, got.Skills, err)
+		}
 	}
 }

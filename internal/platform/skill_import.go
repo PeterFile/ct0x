@@ -37,18 +37,6 @@ func importedRecord(project domain.ID, item skills.ImportedSkill, commit string)
 	return record
 }
 
-func importSource(r domain.Reader, project, id domain.ID) (domain.SkillSnapshot, domain.SkillImportSource, error) {
-	record, err := r.Skill(domain.Scope{ProjectID: project}, id)
-	if err != nil {
-		return record, domain.SkillImportSource{}, err
-	}
-	if record.ProjectID != project || record.ChannelID != "" {
-		return record, domain.SkillImportSource{}, domain.NotFound
-	}
-	source, err := r.SkillImportSource(project, record.SourceURI)
-	return record, source, err
-}
-
 func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (skills.ImportPreview, error) {
 	var preview skills.ImportPreview
 	var prior domain.SkillSnapshot
@@ -63,7 +51,7 @@ func (s *Service) readImport(ctx context.Context, in domain.SkillPreviewInput) (
 		}
 		if in.SnapshotID != "" {
 			var err error
-			prior, in.SkillImportSource, err = importSource(r, in.ProjectID, in.SnapshotID)
+			prior, in.SkillImportSource, err = r.ImportedSkill(in.ProjectID, in.SnapshotID)
 			return err
 		}
 		return nil
@@ -92,11 +80,11 @@ func importStatus(r domain.Reader, record domain.SkillSnapshot) (domain.SkillPre
 	if err != nil {
 		return domain.SkillPreviewItem{}, err
 	}
-	current, _, err := r.SkillSourceLatest(domain.Scope{ProjectID: record.ProjectID}, record.Source, record.SourceURI)
+	current, err := r.SkillSourceLatest(domain.Scope{ProjectID: record.ProjectID}, record.Source, record.SourceURI)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return domain.SkillPreviewItem{}, err
 	}
-	return domain.SkillPreviewItem{Skill: record, CurrentID: current}, nil
+	return domain.SkillPreviewItem{Skill: record, CurrentID: current.ID, CurrentCommit: current.Commit}, nil
 }
 
 func (s *Service) PreviewSkills(ctx context.Context, in domain.SkillPreviewInput) (domain.SkillImportPreview, error) {
@@ -155,7 +143,7 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 	selected := make([]skills.ImportedSkill, len(in.Items))
 	for i, choice := range in.Items {
 		item, ok := byName[choice.Name]
-		if !ok || choice.ContentSHA256 != item.Snapshot.Version() {
+		if !ok || choice.ContentSHA256 != item.Snapshot.Version() || choice.SnapshotID != importedRecord(in.ProjectID, item, batch.Commit).ID {
 			return result, changedImport
 		}
 		delete(byName, choice.Name)
@@ -178,7 +166,7 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 			if err != nil {
 				return result, err
 			}
-			if status.CurrentID != in.Items[i].CurrentID {
+			if status.CurrentID != in.Items[i].CurrentID || status.CurrentCommit != in.Items[i].CurrentCommit {
 				return result, changedImport
 			}
 			if status.Skill.Conflict {
@@ -187,7 +175,7 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 			if err := tx.SaveSkillImportSource(in.ProjectID, record.SourceURI, item.Source); err != nil {
 				return result, err
 			}
-			saved, err := saveSkillRecord(tx, events, record)
+			saved, err := selectImportedSkill(tx, events, record, status.CurrentID, status.CurrentCommit)
 			if err != nil {
 				return result, err
 			}
@@ -197,18 +185,34 @@ func (s *Service) ImportSkills(ctx context.Context, in domain.SkillImportInput, 
 	})
 }
 
+func selectImportedSkill(tx domain.Transaction, events *[]domain.Event, record domain.SkillSnapshot, currentID domain.ID, currentCommit string) (domain.SkillSnapshot, error) {
+	saved, err := saveSkillRecord(tx, events, record)
+	if err != nil || record.Commit == "" || record.ID == currentID && record.Commit == currentCommit {
+		return saved, err
+	}
+	if err := tx.SelectSkillCommit(record); err != nil {
+		return domain.SkillSnapshot{}, err
+	}
+	if record.ID == currentID {
+		emit(events, domain.EventSkill, domain.Scope{ProjectID: record.ProjectID}, record.ID)
+	}
+	saved.Commit = record.Commit
+	return saved, nil
+}
+
 func (s *Service) SkillVersions(ctx context.Context, project, id domain.ID, q domain.PageQuery) (domain.SkillVersions, error) {
 	return view(ctx, s, func(r domain.Reader) (domain.SkillVersions, error) {
 		var out domain.SkillVersions
-		record, source, err := importSource(r, project, id)
+		record, source, err := r.ImportedSkill(project, id)
 		if err != nil {
 			return out, err
 		}
 		out.SkillImportSource = displaySource(source)
-		out.CurrentID, _, err = r.SkillSourceLatest(domain.Scope{ProjectID: project}, record.Source, record.SourceURI)
+		current, err := r.SkillSourceLatest(domain.Scope{ProjectID: project}, record.Source, record.SourceURI)
 		if err != nil {
 			return out, err
 		}
+		out.CurrentID, out.CurrentCommit = current.ID, current.Commit
 		out.Page, err = r.SkillVersions(project, record.SourceURI, q)
 		return out, err
 	})
@@ -222,20 +226,20 @@ func (s *Service) RollbackSkill(ctx context.Context, id domain.ID, in domain.Ski
 				return domain.SkillSnapshot{}, err
 			}
 		}
-		record, _, err := importSource(tx, in.ProjectID, id)
+		record, _, err := tx.ImportedSkill(in.ProjectID, id)
 		if err != nil {
 			return record, err
 		}
-		current, _, err := tx.SkillSourceLatest(scope, record.Source, record.SourceURI)
+		current, err := tx.SkillSourceLatest(scope, record.Source, record.SourceURI)
 		if err != nil {
 			return record, err
 		}
-		if current != in.CurrentID {
+		if current.ID != in.CurrentID || current.Commit != in.CurrentCommit {
 			return record, changedImport
 		}
 		if _, err := s.loadArchive(record, "SKILL.md"); err != nil {
 			return record, domain.Problem{Code: domain.PreconditionFailed, Message: "技能快照不完整，已保留当前版本"}
 		}
-		return saveSkillRecord(tx, events, record)
+		return selectImportedSkill(tx, events, record, current.ID, current.Commit)
 	})
 }
