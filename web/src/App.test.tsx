@@ -995,6 +995,28 @@ describe("原生工作台", () => {
     expect(header).toHaveFocus();
   });
 
+  it("同一批消息事件可刷新多条原失败回执，不重复读取未变化的历史", async () => {
+    const { feed, reads } = setup();
+    const failed: Message = { ...message, sender_id: "user", source_kind: "local_user_chat",
+      route: { status: "unavailable", detail: "找不到原收件人" } };
+    for (const id of ["retry", "archive", "other"]) feed.push({ ...failed, id, content: id, sequence: feed.length + 1 });
+    render(<App />);
+    await openChannel();
+    const rows = await screen.findAllByRole("button", { name: "重新安排" });
+    expect(rows).toHaveLength(3);
+    const source = FakeSource.instances.at(-1)!;
+    feed[1] = { ...feed[1], route: { status: "resolved", queue_state: "settled", recipient_member_ids: [author.id] } };
+    feed[2] = { ...feed[2], route: { ...failed.route!, archived: true } };
+    act(() => {
+      source.send("message", "retried", { ...scope, entity_id: "retry" });
+      source.send("message", "archived", { ...scope, entity_id: "archive" });
+      source.send("message", "foreign", { ...scope, channel_id: "c2", entity_id: "other" });
+    });
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "重新安排" })).toHaveLength(1));
+    expect(screen.getByRole("button", { name: "重新安排" }).closest("article")).toHaveTextContent("other");
+    expect(reads.some(path => path.includes("message_id=other"))).toBe(false);
+  });
+
   it("同一消息在 SSE 重连后更新路由，并按新选择重新安排", async () => {
     const { feed, writes } = setup();
     const original: Message = { ...message, id: "m-csv", sequence: 2, sender_id: "user", source_kind: "local_user_chat",

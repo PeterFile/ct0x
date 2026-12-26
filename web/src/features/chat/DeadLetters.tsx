@@ -1,6 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "../../Icon";
 import { channelPath, query, readJournal, request } from "../../api/client";
+import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
 import { openDialogStep } from "../../ui/dialogStep";
@@ -152,6 +153,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       action: action === "archive" ? "归档" : "重放", target: letters.length + " 条死信",
       receipt: response => response.items.map(item => {
         const original = letters.find(letter => letter.id === item.id)!;
+        markMessageUpdated(path, original.message.id);
         const source = letters.length === 1 ? "" : "#" + original.message.sequence + " " + recipients(names, original.recipient_member_ids) + "　";
         return source + (item.status === "skipped" ? "未处理。" : "") + item.detail;
       }).join("\n"),

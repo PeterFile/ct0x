@@ -1061,7 +1061,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             if (panel === "history") historyInput.current?.focus({ preventScroll: true });
             else { setPanel("history"); setPane("chat"); }
           }}><Icon name="search" size={16} /></button>
-        <button type="button" ref={deadLetterButton} className="icon-button" aria-label="死信中心" data-tip="死信中心" aria-haspopup="dialog"
+        <button type="button" ref={deadLetterButton} className="icon-button" aria-label="死信中心" data-tip="死信" aria-haspopup="dialog"
           onClick={event => setDeadLetters({ path, trigger: event.currentTarget })}><Icon name="deadLetters" size={16} /></button>
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
         {!sidebarOpen && <button type="button" className="icon-button channel-sidebar-toggle" aria-label="频道侧栏" data-tip="侧栏"

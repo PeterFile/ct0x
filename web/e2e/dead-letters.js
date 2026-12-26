@@ -73,8 +73,11 @@ async page => {
     await page.screenshot({ path: "history.png" });
     await button(failure(page), "定位原消息").click();
     const timeline = page.getByRole("region", { name: "消息时间线" });
-    await timeline.locator('[data-located="true"]').filter({ hasText: "请核对周五的出库数量" }).waitFor();
+    const original = timeline.locator('[data-located="true"]').filter({ hasText: "请核对周五的出库数量" });
+    await original.waitFor();
     await timeline.getByText("已收到", { exact: true }).waitFor();
+    await original.getByText(/已投递/).first().waitFor();
+    if (await original.getByText(/本次未安排|重新安排|查看死信/).count()) throw Error("原消息仍显示已经处理的失败");
     await page.screenshot({ path: "delivered.png" });
     return "dead-letters-e2e passed " + statuses.join();
   } catch (error) {

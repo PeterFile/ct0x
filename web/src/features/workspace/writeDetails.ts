@@ -13,11 +13,11 @@ export type JournalContext = {
 
 const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: "删除" };
 const resources: Record<string, string> = {
-  quotas: "额度", routing: "成员自动切换", bots: "Bot", "dead-letters": "死信",
+  quotas: "额度", routing: "成员自动切换", bots: "Bot",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
-  discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
+  discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息", "dead-letters": "死信",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
@@ -75,16 +75,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "dead-letters") {
-    const items = Array.isArray(input.items) ? input.items : [];
-    action = input.action === "archive" ? "归档死信" : items.some(item => item?.recipient_member_ids?.length) ? "改派并重放" : "重放死信";
-    summary = items.map(item => [item?.id, Array.isArray(item?.recipient_member_ids) &&
-      item.recipient_member_ids.map(memberName).join("、")].filter(Boolean).join(" · ")).join("\n");
-    warning = input.action === "archive" ? "归档后仍可查询原文和历史。" : "重试沿用原目标和处理记录。请到死信中心核对投递结果。";
-    if (last !== "actions" || !["replay", "archive"].includes(field("action")) || !items.length || items.some(item => !item?.id)) {
-      blocked = "处理记录不完整，请到死信中心核对。";
-    }
-  } else if (kind === "bots") {
+  if (kind === "bots") {
     action = write.method === "POST" ? "新建 Bot" : "编辑 Bot";
     if (write.method === "PUT") warning = "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。";
   } else if (kind === "members" && field("bot_id")) {
@@ -208,6 +199,15 @@ export function writeDetails(write: Write, context: JournalContext) {
     } else if (same?.question.options?.[answer.option_index ?? -1]?.effect === "cancel") {
       warning = "重试可能取消任务。";
       danger = true;
+    }
+  } else if (kind === "dead-letters") {
+    const items = Array.isArray(input.items) ? input.items : [];
+    action = input.action === "archive" ? "归档死信" : items.some(item => item?.recipient_member_ids?.length) ? "改派并重放" : "重放死信";
+    summary = items.map(item => [item?.id, Array.isArray(item?.recipient_member_ids) &&
+      item.recipient_member_ids.map(memberName).join("、")].filter(Boolean).join(" · ")).join("\n");
+    warning = input.action === "archive" ? "归档后仍可查询原文和历史。" : "重试沿用原目标和处理记录。请到死信中心核对投递结果。";
+    if (last !== "actions" || !["replay", "archive"].includes(field("action")) || !items.length || items.some(item => !item?.id)) {
+      blocked = "处理记录不完整，请到死信中心核对。";
     }
   } else if (last === "messages" || last === "reroute") {
     const ids = Array.isArray(input.recipient_member_ids) ? input.recipient_member_ids.filter(id => typeof id === "string") : [];
