@@ -43,12 +43,44 @@ func runBatchMessages(r domain.Reader, turn domain.Turn) ([]domain.Message, erro
 	return pending, nil
 }
 
+func taskBoardDelegations(r domain.Reader, scope domain.Scope, taskID domain.ID, revision int64, status domain.TaskStatus) (*contextpack.DelegationSummary, error) {
+	if revision <= 0 || status == domain.TaskCompleted || status == domain.TaskCancelled || status == domain.TaskStopped {
+		return nil, nil
+	}
+	page, err := r.Delegations(scope, taskID, domain.PageQuery{Limit: 100})
+	if err != nil {
+		return nil, err
+	}
+	var summary contextpack.DelegationSummary
+	for _, d := range page.Items {
+		if d.TaskRevision != revision {
+			continue
+		}
+		switch d.State {
+		case "queued", "running", "waiting_for_children":
+			summary.Pending++
+		case "failed", "missing_handback", "suppressed":
+			summary.Failed++
+		case "awaiting_reconciliation":
+			summary.Unknown++
+		}
+	}
+	if summary.Pending == 0 && summary.Failed == 0 && summary.Unknown == 0 {
+		return nil, nil
+	}
+	return &summary, nil
+}
+
 func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack.TaskCard, error) {
 	area, err := r.TaskView(scope, id)
 	if err != nil {
 		return contextpack.TaskCard{}, err
 	}
-	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, PauseState: area.PauseState, OwnerID: area.AssigneeMemberID}
+	delegations, err := taskBoardDelegations(r, scope, area.ID, area.Revision, area.Status)
+	if err != nil {
+		return contextpack.TaskCard{}, err
+	}
+	card := contextpack.TaskCard{ID: area.ID, Title: textExcerpt(area.Title, 240), Status: area.Status, PauseState: area.PauseState, OwnerID: area.AssigneeMemberID, Delegations: delegations}
 	id = area.ActiveAttemptID
 	if id == "" {
 		id = area.CompletedAttemptID
@@ -136,8 +168,15 @@ func (s *Service) loadChatBoard(r domain.Reader, job run, p domain.Policy, input
 		return err
 	}
 	for _, task := range tasks.Items {
+		var delegations *contextpack.DelegationSummary
+		if admin || task.AssigneeMemberID == job.member.ID {
+			delegations, err = taskBoardDelegations(r, job.turn.Scope, task.ID, task.Revision, task.Status)
+			if err != nil {
+				return err
+			}
+		}
 		input.TaskBoard = append(input.TaskBoard, contextpack.TaskCard{
-			ID: task.ID, Title: textExcerpt(task.Title, 240), Status: task.Status, PauseState: task.PauseState, OwnerID: task.AssigneeMemberID, Team: taskTeams[task.ID],
+			ID: task.ID, Title: textExcerpt(task.Title, 240), Status: task.Status, PauseState: task.PauseState, OwnerID: task.AssigneeMemberID, Team: taskTeams[task.ID], Delegations: delegations,
 		})
 	}
 	return nil
