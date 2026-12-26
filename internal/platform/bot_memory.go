@@ -18,7 +18,8 @@ func (s *Service) ApplyMemoryAction(ctx context.Context, id domain.ID, in domain
 	if in.BaseRevision == "" {
 		return domain.BotMemory{}, domain.Problem{Code: domain.PreconditionRequired, Message: "请先读取当前记忆版本"}
 	}
-	if (in.Action == "approve" || in.Action == "reject") != (in.CandidateID != "") ||
+	if (in.Action == "organize") != (in.Selections != nil) ||
+		(in.Action == "approve" || in.Action == "reject") != (in.CandidateID != "") ||
 		in.ConfirmGlobal && (in.Action != "approve" || in.ProjectID != "") {
 		return domain.BotMemory{}, domain.Invalid
 	}
@@ -36,8 +37,11 @@ func (s *Service) ApplyMemoryAction(ctx context.Context, id domain.ID, in domain
 		if strings.TrimSpace(in.Content) == "" || hasMemoryMarker(strings.Trim(in.Content, "\r\n")) {
 			return domain.BotMemory{}, domain.Problem{Code: domain.Invalid, Message: "记忆内容不能为空或含有记忆标记"}
 		}
-	case "remove", "undo", "reject":
+	case "remove", "undo", "reject", "organize":
 		if (in.Action == "remove") != (in.ID != "") || in.Content != "" || in.ProjectID != "" || in.ChannelID != "" || in.ExpiresAt != nil {
+			return domain.BotMemory{}, domain.Invalid
+		}
+		if in.Action == "organize" && (len(in.Selections) == 0 || len(in.Selections) > domain.MaxBotDocumentBytes/len("x\n\n")) {
 			return domain.BotMemory{}, domain.Invalid
 		}
 	default:
@@ -57,7 +61,12 @@ func (s *Service) botMemory(ctx context.Context, id domain.ID, action *domain.Me
 			}
 		}
 		result, err = view(ctx, s, func(r domain.Reader) (domain.BotMemory, error) {
-			return memoryForDocument(r, current, now())
+			memory, err := memoryForDocument(r, current, now())
+			if err != nil {
+				return memory, err
+			}
+			memory.Organization, err = memoryOrganization(r, memory)
+			return memory, err
 		})
 		return current, err
 	})
@@ -93,6 +102,14 @@ func planMemoryWrite(r domain.Reader, current domain.BotDocument, in domain.Memo
 	}
 	edit := &domain.MemoryWrite{PreviousID: in.ID}
 	write.Memory = edit
+	if in.Action == "organize" {
+		edit.Organization = &domain.MemoryOrganization{At: now(), Selections: in.Selections}
+		if err := checkMemoryOrganization(r, current, index, edit.Organization); err != nil {
+			return err
+		}
+		write.Content, _ = organizedMemory(current, index, edit.Organization)
+		return nil
+	}
 	if in.Action == "undo" {
 		if index.UndoRevision == "" || index.UndoRevision != current.ParentRevision {
 			return domain.Problem{Code: domain.Conflict, Message: "当前记忆没有可撤销的操作"}
@@ -105,12 +122,16 @@ func planMemoryWrite(r domain.Reader, current domain.BotDocument, in domain.Memo
 		if err != nil {
 			return err
 		}
+		write.Content, write.Missing, write.RestoreRevision = previous.Content, previous.Missing, previous.Revision
+		if index.UndoOrganization != nil {
+			edit.Organization = index.UndoOrganization
+			return checkMemoryOrganization(r, previous, prior, edit.Organization)
+		}
 		entry, err := memoryEntry(prior, index.UndoID)
 		if err != nil {
 			return err
 		}
 		edit.Entry = &entry
-		write.Content, write.Missing, write.RestoreRevision = previous.Content, previous.Missing, previous.Revision
 		return checkMemoryScope(r, edit)
 	}
 	old, err := memoryEntry(index, in.ID)

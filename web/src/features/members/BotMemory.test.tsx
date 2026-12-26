@@ -396,3 +396,226 @@ it("新增记忆时不重复提交，迟到的旧列表不能覆盖保存回执�
   fireEvent.focus(window);
   await screen.findByText("已过期");
 });
+
+const approved = { ...item, project_id: "p", channel_id: "c", source: {
+  candidate_id: "proposal", project_id: "p", channel_id: "c", member_id: "writer", turn_id: "turn",
+  source: "首次核对的出处", created_at: item.updated_at,
+} };
+const batch: BotMemory = { ...memory, items: [
+  { ...item, id: "old", content: "旧格式", issue: "expired", expires_at: "2020-03-01T00:00:00Z" },
+  approved, { ...approved, id: "copy", source: { ...approved.source, candidate_id: "other", source: "另一条独立出处" } },
+  { ...approved, id: "more", source: undefined },
+], organization: [{ id: "old", reason: "expired" }, { id: "copy", reason: "duplicate", keep_id: "m" },
+  { id: "more", reason: "duplicate", keep_id: "m" }] };
+const checkbox = (name: string) => screen.getByRole("checkbox", { name: "移出" + name });
+
+it("整理预览列出双方来源，只预选重复项，可取消、部分整理并整批撤销", async () => {
+  let disk = batch;
+  const writes: MemoryAction[] = [];
+  await previewBatch(init => {
+    if (init.method === "POST") {
+      writes.push(JSON.parse(String(init.body)));
+      disk = writes.length === 1 ? { ...batch, revision: "v2", can_undo: true, items: [approved, batch.items[3]],
+        organization: [{ id: "more", reason: "duplicate", keep_id: "m" }] } : { ...batch, revision: "v3" };
+    }
+    return Response.json(disk);
+  });
+  expect(button("取消整理")).toHaveFocus();
+  expect(button("编辑原文")).toBeDisabled();
+  expect(checkbox("重复记忆 3")).toBeChecked();
+  expect(checkbox("重复记忆 4")).toBeChecked();
+  expect(checkbox("过期记忆 1")).not.toBeChecked();
+  const copy = screen.getByRole("article", { name: "重复记忆 3" });
+  expect(copy).toHaveTextContent("保留记忆 2");
+  for (const source of within(copy).getAllByText("查看来源")) fireEvent.click(source);
+  expect(within(copy).getByText("首次核对的出处")).toBeVisible();
+  expect(within(copy).getByText("另一条独立出处")).toBeVisible();
+  expect(copy).toHaveTextContent("项目 产品 · 频道 写作");
+  expect(screen.getByRole("region", { name: "整理预览" })).toHaveTextContent("审核记录");
+  fireEvent.click(checkbox("重复记忆 3"));
+  fireEvent.click(checkbox("重复记忆 4"));
+  expect(button("确认整理")).toBeDisabled();
+  fireEvent.keyDown(checkbox("重复记忆 3"), { key: "Escape" });
+  expect(button("整理记忆")).toHaveFocus();
+  click("整理记忆");
+  fireEvent.click(checkbox("重复记忆 4"));
+  fireEvent.click(checkbox("过期记忆 1"));
+  select("SOUL.md");
+  await screen.findByLabelText("SOUL.md 内容");
+  select("MEMORY.md");
+  expect(checkbox("重复记忆 4")).not.toBeChecked();
+  expect(checkbox("过期记忆 1")).toBeChecked();
+  expect(writes).toEqual([]);
+  await waitFor(() => expect(button("确认整理")).toBeEnabled());
+  click("确认整理");
+  await screen.findByText("已整理 2 条记忆，可撤销上次操作。");
+  expect(button("撤销上次操作")).toHaveFocus();
+  expect(writes).toEqual([{ base_revision: "v1", action: "organize", selections: [
+    { id: "old", reason: "expired" }, { id: "copy", reason: "duplicate", keep_id: "m" },
+  ] }]);
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  click("撤销上次操作");
+  click("确认撤销");
+  await screen.findByText("已撤销上次操作");
+  expect(screen.getAllByRole("article")).toHaveLength(4);
+  expect(writes[1]).toEqual({ base_revision: "v2", action: "undo" });
+});
+
+async function previewBatch(handle: (init: RequestInit) => Response | Promise<Response>) {
+  await open(handle);
+  await waitFor(() => expect(button("整理记忆")).toBeEnabled());
+  click("整理记忆");
+}
+
+it("同版本到期使旧整理预览失效，旧选择仅供核对，重新预览的过期项都要手动勾选", async () => {
+  const timed = batch.items.map(entry => ({ ...entry, expires_at: entry.expires_at ?? "2030-01-01T10:00:00Z" }));
+  let disk: BotMemory = { ...batch, items: timed };
+  const writes: RequestInit[] = [];
+  await previewBatch(init => {
+    if (init.method === "POST") writes.push(init);
+    return Response.json(disk);
+  });
+  fireEvent.click(checkbox("重复记忆 3"));
+  disk = { ...batch, items: timed.map(entry => ({ ...entry, issue: "expired" })),
+    organization: timed.map(({ id }) => ({ id, reason: "expired" })) };
+  fireEvent.focus(window);
+  await screen.findByText(/已保留原选择/);
+  expect(checkbox("重复记忆 3")).not.toBeChecked();
+  expect(checkbox("重复记忆 4")).toBeChecked();
+  expect(checkbox("重复记忆 4")).toBeDisabled();
+  expect(button("确认整理")).toBeDisabled();
+  click("确认整理");
+  click("取消整理");
+  click("整理记忆");
+  expect(screen.getAllByRole("checkbox", { name: /移出过期记忆/, checked: false })).toHaveLength(4);
+  expect(button("确认整理")).toBeDisabled();
+  expect(writes).toEqual([]);
+});
+
+it("网络恢复后继续整理选择，同版本建议撤回时不能提交，也不会覆盖其他文档草稿", async () => {
+  let disk = batch;
+  let offline = false;
+  await previewBatch(() => offline ? failure(503) : Response.json(disk));
+  fireEvent.click(checkbox("过期记忆 1"));
+  offline = true;
+  fireEvent.focus(window);
+  await screen.findByText("重新读取记忆");
+  expect(button("确认整理")).toBeDisabled();
+  offline = false;
+  click("重新读取记忆");
+  await waitFor(() => expect(button("确认整理")).toBeEnabled());
+  expect(checkbox("过期记忆 1")).toBeChecked();
+  select("SOUL.md");
+  await screen.findByLabelText("SOUL.md 内容");
+  change("SOUL.md 内容", "仍在编辑的角色");
+  disk = { ...batch, organization: undefined };
+  select("MEMORY.md");
+  await screen.findByText(/已保留原选择/);
+  expect(button("确认整理")).toBeDisabled();
+  expect(checkbox("过期记忆 1")).toBeChecked();
+  click("取消整理");
+  expect(screen.queryByRole("button", { name: "整理记忆" })).toBeNull();
+  expect(button("新增记忆")).toHaveFocus();
+  select("SOUL.md");
+  expect(screen.getByLabelText("SOUL.md 内容")).toHaveValue("仍在编辑的角色");
+});
+
+it.each([409, 412])("服务拒绝旧整理预览 %i 后保留原勾选，必须重新预览", async status => {
+  const writes: RequestInit[] = [];
+  await previewBatch(init => {
+    if (init.method === "GET") return Response.json(status === 412 && writes.length ? { ...batch, revision: "v2" } : batch);
+    writes.push(init);
+    return failure(status);
+  });
+  fireEvent.click(checkbox("重复记忆 4"));
+  click("确认整理");
+  await screen.findByText(/已保留原选择/);
+  expect(button("取消整理")).toHaveFocus();
+  expect(checkbox("重复记忆 3")).toBeChecked();
+  expect(checkbox("重复记忆 4")).not.toBeChecked();
+  expect(button("确认整理")).toBeDisabled();
+  click("确认整理");
+  expect(writes).toHaveLength(1);
+});
+
+it("断线或整理回执丢失来源时原样重试，不在浏览器记录选择和出处", async () => {
+  const writes: RequestInit[] = [];
+  const storage = vi.spyOn(Storage.prototype, "setItem");
+  const saved: BotMemory = { ...batch, revision: "v2", can_undo: true, items: [batch.items[0], approved],
+    organization: [{ id: "old", reason: "expired" }] };
+  await previewBatch(init => {
+    if (init.method === "GET") return Response.json(writes.length ? saved : batch);
+    writes.push(init);
+    if (writes.length === 1) throw new TypeError();
+    if (writes.length === 2) return Response.json({ ...saved, items: [batch.items[0], { ...approved, source: undefined }] });
+    return Response.json(saved);
+  });
+  click("确认整理");
+  await screen.findByText("重试原请求");
+  expect(button("重试原请求")).toHaveFocus();
+  expect(checkbox("重复记忆 3")).toBeDisabled();
+  expect(button("编辑原文")).toBeDisabled();
+  expect(beforeUnload()).toBe(false);
+  expect(screen.queryByText("确认整理")).toBeNull();
+  click("重试原请求");
+  await screen.findByText(/记忆回执与原请求不符/);
+  expect(checkbox("重复记忆 3")).toBeChecked();
+  click("重试原请求");
+  await screen.findByText("已整理 2 条记忆，可撤销上次操作。");
+  expect(button("撤销上次操作")).toHaveFocus();
+  expect(beforeUnload()).toBe(true);
+  const keys = writes.map(write => new Headers(write.headers).get("Idempotency-Key"));
+  expect(keys[0]).toBeTruthy();
+  expect(new Set(keys).size).toBe(1);
+  expect(writes.map(write => JSON.parse(String(write.body)))).toEqual(Array(3).fill({
+    action: "organize", base_revision: "v1", selections: [
+      { id: "copy", reason: "duplicate", keep_id: "m" }, { id: "more", reason: "duplicate", keep_id: "m" },
+    ],
+  }));
+  expect(storage).not.toHaveBeenCalled();
+});
+
+it("长记忆按原文编号翻页，编辑后回到原条目，跨页整理保留全部勾选并按原序提交", async () => {
+  const copies = Array.from({ length: 51 }, (_, index) => ({ ...item, id: "copy-" + (index + 1) }));
+  const duplicates = copies.map(({ id }) => ({ id, reason: "duplicate" as const, keep_id: item.id }));
+  const expired = { id: "old", reason: "expired" as const };
+  const disk = { ...memory, items: [item, ...copies, batch.items[0]], organization: [...duplicates, expired] };
+  const writes: MemoryAction[] = [];
+  await open(init => {
+    if (init.method === "GET") return Response.json(disk);
+    writes.push(JSON.parse(String(init.body)));
+    return Response.json({ ...memory, revision: "v2", can_undo: true,
+      items: [item, copies[1]], organization: [duplicates[1]] });
+  });
+  const next = await screen.findByText("下一页");
+  expect(screen.getAllByRole("article")).toHaveLength(50);
+  expect(screen.getByText("上一页")).toBeDisabled();
+  fireEvent.click(next);
+  expect(screen.getByText("第 2 / 2 页，共 53 条")).toHaveFocus();
+  expect(next).toBeDisabled();
+  const edit = () => within(screen.getByRole("article", { name: "记忆 52" })).getByText("编辑记忆");
+  fireEvent.click(edit());
+  expect(screen.getByLabelText("记忆内容")).toHaveFocus();
+  click("取消编辑");
+  expect(edit()).toHaveFocus();
+  click("整理记忆");
+  expect(screen.getByText("第 1 / 2 页，共 52 条")).toBeVisible();
+  expect(screen.getByText("已选 51 条")).toBeVisible();
+  fireEvent.click(checkbox("重复记忆 3"));
+  fireEvent.click(screen.getByText("下一页"));
+  expect(checkbox("重复记忆 52")).toBeChecked();
+  expect(screen.getByText("保留记忆 1")).toBeVisible();
+  expect(checkbox("过期记忆 53")).not.toBeChecked();
+  fireEvent.click(checkbox("过期记忆 53"));
+  fireEvent.click(screen.getByText("上一页"));
+  expect(checkbox("重复记忆 3")).not.toBeChecked();
+  expect(screen.getByText("已选 51 条")).toBeVisible();
+  expect(writes).toEqual([]);
+  click("确认整理");
+  await screen.findByText("已整理 51 条记忆，可撤销上次操作。");
+  expect(writes).toEqual([{ action: "organize", base_revision: "v1",
+    selections: [duplicates[0], ...duplicates.slice(2), expired] }]);
+  expect(button("撤销上次操作")).toHaveFocus();
+  expect(screen.queryByText("下一页")).toBeNull();
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+});

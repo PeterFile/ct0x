@@ -39,7 +39,7 @@ function DocumentLocation({ path }: { path: string }) {
 
 export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id" | "name">; close: () => void; revision?: number }) {
   const { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
-    memory, manage, browseMemory, editMemory, saveMemory } = useBotDocuments(bot.id);
+    memory, manage, browseMemory, editMemory, previewMemory, saveMemory } = useBotDocuments(bot.id);
   const { disk, draft, readError, result } = file;
   const [history, setHistory] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -101,6 +101,8 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
     else if (history) {
       setHistory(false);
       historyButton.current?.focus();
+    } else if (memory?.preview && memory.result?.kind !== "pending") {
+      previewMemory();
     } else if (memory && !memory.draft && memory.result?.kind !== "pending") {
       manage(false);
       memoryButton.current?.focus();
@@ -124,7 +126,7 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
         {kind === "memory" && <div className="page-heading">
           <h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>
           <button type="button" className="button-secondary" ref={memoryButton}
-            disabled={!!draft || !!pending || !!memory?.draft || memory?.result?.kind === "pending" || !!conflict}
+            disabled={!!draft || !!pending || !!memory?.draft || !!memory?.preview || memory?.result?.kind === "pending" || !!conflict}
             onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</button>
         </div>}
         {!memory && <p className="document-purpose">{purposes[kind]}可直接修改磁盘文件，界面会自动同步。适用内容会发送到 Bot 所在的执行主机和所选模型，请勿填写密钥。
@@ -134,6 +136,7 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
           <button type="button" className="button-link" onClick={reload}>重新读取文档</button>
         </div>}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
+          preview={previewMemory}
           promotionExit={promotionExit}
           reload={reload} refresh={revision + refresh} exiting={!!confirmation} editor={editor} /> :
           !disk ? !readError && <p role="status">正在读取文档…</p> : <>

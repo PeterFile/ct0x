@@ -63,6 +63,22 @@ func requireMemorySourceMember(r domain.Reader, bot domain.ID, source domain.Mem
 }
 
 func finishMemoryWrite(tx domain.Transaction, doc domain.BotDocument, edit *domain.MemoryWrite) error {
+	if edit != nil && edit.Organization != nil {
+		revision := doc.RestoreRevision
+		if revision == "" {
+			revision = doc.ParentRevision
+			edit.Organization.At = now()
+		}
+		previous, err := tx.BotDocumentVersion(doc.BotDocumentKey, revision)
+		if err != nil {
+			return err
+		}
+		prior, err := readMemoryIndex(tx, previous)
+		if err != nil {
+			return err
+		}
+		return checkMemoryOrganization(tx, previous, prior, edit.Organization)
+	}
 	if err := checkMemoryScope(tx, edit); err != nil || edit == nil || edit.CandidateID == "" {
 		return err
 	}

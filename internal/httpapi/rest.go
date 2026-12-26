@@ -129,6 +129,24 @@ func read[R any](path, fields string, call func(request) (R, error)) Route {
 
 type noBody struct{}
 
+type changeRequest interface {
+	decodeRequest(http.ResponseWriter, *http.Request) bool
+}
+
+func (noBody) decodeRequest(w http.ResponseWriter, r *http.Request) bool {
+	raw, ok := readBody(w, r, false)
+	if !ok {
+		return false
+	}
+	switch strings.TrimSpace(string(raw)) {
+	case "", "null":
+		return true
+	default:
+		writeProblem(w, domain.Invalid)
+		return false
+	}
+}
+
 func change[B, R any](method, path, fields string, status int, call func(request, B, domain.Mutation) (R, error)) Route {
 	return Route{method, path, func(w http.ResponseWriter, r *http.Request) {
 		q, err := readRequest(r, fields)
@@ -146,15 +164,8 @@ func change[B, R any](method, path, fields string, status int, call func(request
 			mutation.Key = keys[0]
 		}
 		var body B
-		if _, unneeded := any(body).(noBody); unneeded {
-			raw, ok := readBody(w, r, false)
-			if !ok {
-				return
-			}
-			switch strings.TrimSpace(string(raw)) {
-			case "", "null":
-			default:
-				writeProblem(w, domain.Invalid)
+		if custom, ok := any(&body).(changeRequest); ok {
+			if !custom.decodeRequest(w, r) {
 				return
 			}
 		} else if !DecodeJSON(w, r, &body) {

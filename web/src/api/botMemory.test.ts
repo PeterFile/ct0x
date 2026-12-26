@@ -109,3 +109,42 @@ it("审批断线后只允许从本次编辑重试，不在浏览器日志记录�
   localStorage.setItem("aw:v1:writes", JSON.stringify(writes.map(write => ({ ...write, path, method: "POST", source }))));
   expect(pendingWrites()).toEqual([]);
 });
+
+it("整理建议必须按原文顺序指向可用条目，只能合并同内容、范围和精确期限的有效副本", async () => {
+  const first = { ...item, project_id: "p", channel_id: "c", expires_at: "2032-03-01T00:00:00.123456789Z" };
+  const second = { ...first, id: "b", expires_at: "2032-03-01T08:00:00.123456789+08:00" };
+  const past = { ...item, id: "c", issue: "expired", expires_at: item.updated_at };
+  const duplicate = { reason: "duplicate", id: "b", keep_id: "a" };
+  const expired = { reason: "expired", id: "c" };
+  const valid = { ...receipt, items: [first, second, past], organization: [duplicate, expired] };
+  const invalid = [
+    ...[{}, [null], [duplicate, duplicate], [expired, duplicate], [{ ...duplicate, reason: "similar" }],
+      [{ ...duplicate, keep_id: "b" }], [{ ...duplicate, keep_id: "c" }], [{ ...duplicate, keep_id: "" }],
+      [{ ...duplicate, id: "missing" }], [{ ...expired, keep_id: "a" }], [{ ...expired, id: "a" }], [{ ...duplicate, source }]]
+      .map(organization => ({ ...valid, organization })),
+    ...[{ content: first.content + " " }, { channel_id: "other" }, { project_id: "other" },
+      { expires_at: "2032-03-01T00:00:00.123456780Z" }, { issue: "conflict" }, { issue: "expired" }, { revoked: true }]
+      .map(change => ({ ...valid, items: [first, { ...second, ...change }, past] })),
+    { ...valid, items: [{ ...first, issue: "conflict" }, second, past] },
+    { ...valid, items: [first, second, { ...second, id: "c" }], organization: [duplicate, { ...duplicate, id: "c", keep_id: "b" }] },
+  ];
+  const replies = [...invalid, valid];
+  vi.stubGlobal("fetch", async () => Response.json(replies.shift()));
+  const read = () => readMemory(receipt.bot_id, new AbortController().signal);
+  for (const _ of invalid) await expect(read()).rejects.toThrow(/内容不完整/);
+  await expect(read()).resolves.toEqual(valid);
+});
+
+it("整理回执必须换版并可撤销，核对已移出项与保留项", async () => {
+  const body = { base_revision: "r1", action: "organize" as const, selections: [
+    { reason: "duplicate" as const, id: "b", keep_id: "a" }, { reason: "expired" as const, id: "c" },
+  ] };
+  const saved = { ...receipt, can_undo: true };
+  const invalid = [receipt, { ...saved, revision: "r1" }, { ...saved, items: [] }, { ...saved, items: [{ ...item, revoked: true }] },
+    ...["b", "c"].map(id => ({ ...saved, items: [item, { ...item, id }] }))];
+  const replies = [...invalid, saved];
+  vi.stubGlobal("fetch", async () => Response.json(replies.shift()));
+  const save = () => writeMemory(receipt.bot_id, { key: "arrange", body });
+  for (const _ of invalid) await expect(save()).rejects.toThrow(/记忆回执/);
+  await expect(save()).resolves.toEqual(saved);
+});
