@@ -1,7 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
-import { readMemory, writeMemory, type BotMemory, type MemoryAction, type MemoryFields, type MemoryItem, type MemoryWrite } from "../../api/botMemory";
+import { readMemory, writeMemory, type BotMemory, type CandidateQuery, type MemoryAction,
+  type MemoryFields, type MemoryItem, type MemoryWrite, type PendingCandidate } from "../../api/botMemory";
 
 type FileState<Disk = BotDocument, Draft = { base: BotDocument; content: string }, Write = DocumentWrite> = {
   disk?: Disk;
@@ -11,14 +12,16 @@ type FileState<Disk = BotDocument, Draft = { base: BotDocument; content: string 
     { kind: "pending"; message: string; write: Write } | { kind: "stale" };
 };
 
-export type MemoryDraft = MemoryFields & { revision: string; original?: MemoryItem; invalidDate?: boolean };
-export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite>;
+export type MemoryDraft = MemoryFields & { revision: string; invalidDate?: boolean } & (
+  { original?: MemoryItem; candidate?: never } | { original?: never; candidate: PendingCandidate }
+);
+export type MemoryState = FileState<BotMemory, MemoryDraft, MemoryWrite> & { view?: CandidateQuery };
 
 export function changedMemory(draft: MemoryDraft) {
-  const original = draft.original;
+  const original = draft.candidate ?? draft.original;
   return !!draft.invalidDate || draft.content !== (original?.content ?? "") ||
     draft.project_id !== original?.project_id || draft.channel_id !== original?.channel_id ||
-    draft.expires_at !== original?.expires_at;
+    draft.expires_at !== draft.original?.expires_at;
 }
 
 const kinds = Object.keys(documentNames) as DocumentKind[];
@@ -70,7 +73,8 @@ export function useBotDocuments(bot: string) {
             const previous = current.disk;
             const same = previous?.revision === latest.revision && previous.conflict === latest.conflict &&
               previous.can_undo === latest.can_undo && previous.items.length === latest.items.length &&
-              previous.items.every((item, index) => item.issue === latest.items[index].issue);
+              previous.items.every((item, index) =>
+                item.issue === latest.items[index].issue && item.revoked === latest.items[index].revoked);
             if (same && !current.readError) return current;
             return { ...current, disk: latest, readError: undefined,
               result: !same && current.result?.kind === "saved" ? undefined : current.result };
@@ -179,15 +183,24 @@ export function useBotDocuments(bot: string) {
     setMemory(current => current && { ...current, draft: next, result: undefined });
   }
 
+  function browseMemory(view?: CandidateQuery) {
+    if (saving.current || memory?.draft || memory?.result?.kind === "pending") return;
+    setMemory(current => current && { ...current, view, result: undefined });
+  }
+
   function saveMemory(action: MemoryAction | "retry") {
     if (!managing || saving.current) return;
     const retry = memory.result?.kind === "pending" ? memory.result.write : undefined;
-    if (action !== "retry" && (retry || memory.readError || memory.disk?.conflict || memory.disk?.revision !== action.base_revision)) return;
+    if (action !== "retry" && (retry || memory.readError || memory.disk?.revision !== action.base_revision ||
+        memory.disk.conflict && action.action !== "reject")) return;
     const write = action === "retry" ? retry : { key: crypto.randomUUID(), body: action };
     if (!write) return;
     return writing(async () => {
       const saved = await writeMemory(bot, write);
-      const messages = { save: "记忆已保存", resolve: "记忆已核对", remove: "记忆已删除", undo: "已撤销上次操作" };
+      const body = write.body;
+      const removed = body.action === "remove" && memory.disk?.items.find(item => item.id === body.id);
+      const messages = { approve: "已批准为参考", reject: "已拒绝建议", save: "记忆已保存", resolve: "记忆已核对",
+        remove: removed && removed.source && !removed.revoked ? "已撤销批准" : "记忆已删除", undo: "已撤销上次操作" };
       setMemory({ disk: saved, result: { kind: "saved", message: messages[write.body.action] } });
       if (action === "retry") reload();
     }).catch(error => {
@@ -200,6 +213,6 @@ export function useBotDocuments(bot: string) {
     });
   }
 
-  return { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload,
-    memory: managing ? memory : undefined, manage, editMemory, saveMemory };
+  return { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
+    memory: managing ? memory : undefined, manage, browseMemory, editMemory, saveMemory };
 }

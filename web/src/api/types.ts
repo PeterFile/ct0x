@@ -1396,6 +1396,7 @@ export interface MemberTools {
     artifacts?: TaskArtifactFile[];
   }>;
   propose_task_decision: Command<ToolWrite & { task_id?: ID; question: string; facts?: string; items?: QuestionItem[]; options?: DecisionOption[]; recommended?: number }, Decision>;
+  propose_memory: Command<ToolWrite & { content: string; source: string }, { candidate_id: ID; status: "pending" }>;
   delegate_work: Command<ToolWrite & DelegationInput & { task_id: ID }, WorkDelegation>;
   handback_work: Command<ToolWrite & HandbackInput & { task_id: ID; delegation_id?: ID }, WorkReport>;
   search_skills: Command<PageQuery & { query?: string }, Page<SkillSnapshot>>;

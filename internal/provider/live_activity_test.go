@@ -324,6 +324,37 @@ func TestThinkingSummaryMarkdownAndTokenRedaction(t *testing.T) {
 	}
 }
 
+func TestMemoryProposalActivityKeepsOnlyOperation(t *testing.T) {
+	var seen []domain.ProviderToolActivity
+	sink := activitySink{event: func(e domain.ProviderEvent) error {
+		seen = append(seen, *e.Activity.Tool)
+		return nil
+	}}
+	args := json.RawMessage(`{"content":"仅限审核","source":"资料第 9 页"}`)
+	failure := json.RawMessage(`{"message":"仅限审核，资料第 9 页"}`)
+	for _, state := range []domain.LiveToolState{domain.LiveToolRunning, domain.LiveToolFailed} {
+		if err := sink.connectorWithMeta("proposal", domain.MemberMCPName, "propose_memory", args, failure, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	driver := acpDriver{activity: &sink}
+	if err := driver.publishTool("tool_call", json.RawMessage(`"acp"`), json.RawMessage(`"aw_member_propose_memory"`),
+		nil, json.RawMessage(`"in_progress"`), nil, args, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.publishTool("tool_call_update", json.RawMessage(`"acp"`), nil, nil, json.RawMessage(`"failed"`), nil, nil, failure); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 4 {
+		t.Fatalf("应显示两个工具各自的启动与失败，收到 %d 条活动", len(seen))
+	}
+	for _, tool := range seen {
+		if tool.Operation != "propose_memory" || tool.LiveToolDetails != (domain.LiveToolDetails{}) {
+			t.Errorf("工具 %s 的 %s 活动应只显示提议操作", tool.Key, tool.State)
+		}
+	}
+}
+
 func TestPlatformAndExternalConnectorDetails(t *testing.T) {
 	for _, tc := range []struct {
 		op   domain.ToolName

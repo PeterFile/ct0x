@@ -140,6 +140,7 @@ const platformActions = new Map(Object.entries({
   channel_todos: "频道待办", coordinate_task: "协调子区工作",
   create_task: "创建子区", confirm_work_input: "确认任务输入", read_task_progress: "查看任务进度",
   propose_task_decision: "请求决定", delegate_work: "委派工作", handback_work: "交回工作",
+  propose_memory: "提交记忆建议",
   search_skills: "搜索技能", load_skill: "加载技能",
   create_skill_draft: "创建技能草稿",
 }));
@@ -148,6 +149,9 @@ export function publicTool({ index, kind, state, name, summary, detail, error, s
   if (!source && name) {
     const legacy = name.replace(/^mcp__aw_member__/, "");
     if (platformActions.has(legacy) && (legacy !== name || kind === "connector")) operation = legacy;
+  }
+  if (operation === "propose_memory") {
+    return { index, kind, state, source, operation, sequence, name: platformActions.get(operation) };
   }
   const cleanDetail = publicDetail(detail, 240);
   const cleanError = state === "failed" ? publicError(error, 320) : undefined;

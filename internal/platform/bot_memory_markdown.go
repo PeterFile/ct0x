@@ -138,6 +138,9 @@ func checkMemoryCopies(doc domain.BotDocument, entries []domain.MemoryEntry, gua
 		}
 		body := bodies.String()[offsets[i]:offsets[i+1]]
 		if exact, ok := known[body]; ok {
+			if changedOnly && !isTarget && e.Marker == "" && e.Source == nil && exact.Source != nil {
+				e.Source, e.Revoked = exact.Source, true
+			}
 			if !isTarget && e.ProjectID == "" && e.ExpiresAt == nil && exact.ID != e.ID {
 				e.ProjectID, e.ChannelID, e.ExpiresAt = exact.ProjectID, exact.ChannelID, exact.ExpiresAt
 			}

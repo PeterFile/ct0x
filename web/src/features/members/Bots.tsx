@@ -127,7 +127,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
         </button>
       </>}
     </header>
-    {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} close={close} /> :
+    {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} revision={revision} close={close} /> :
       copying && !source ? <div className="ws-stack" onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       event.preventDefault();

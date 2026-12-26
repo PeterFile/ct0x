@@ -18,18 +18,25 @@ func (s *Service) ApplyMemoryAction(ctx context.Context, id domain.ID, in domain
 	if in.BaseRevision == "" {
 		return domain.BotMemory{}, domain.Problem{Code: domain.PreconditionRequired, Message: "请先读取当前记忆版本"}
 	}
+	if (in.Action == "approve" || in.Action == "reject") != (in.CandidateID != "") ||
+		in.ConfirmGlobal && (in.Action != "approve" || in.ProjectID != "") {
+		return domain.BotMemory{}, domain.Invalid
+	}
 	switch in.Action {
-	case "save", "resolve":
+	case "save", "resolve", "approve":
+		if in.Action == "approve" && in.ID != "" {
+			return domain.BotMemory{}, domain.Invalid
+		}
 		if in.Action == "resolve" && in.ID == "" || in.ChannelID != "" && in.ProjectID == "" {
 			return domain.BotMemory{}, domain.Invalid
 		}
 		if err := domain.ValidateBotDocument(in.Content); err != nil {
 			return domain.BotMemory{}, err
 		}
-		if strings.TrimSpace(in.Content) == "" || hasMemoryMarker(in.Content) {
+		if strings.TrimSpace(in.Content) == "" || hasMemoryMarker(strings.Trim(in.Content, "\r\n")) {
 			return domain.BotMemory{}, domain.Problem{Code: domain.Invalid, Message: "记忆内容不能为空或含有记忆标记"}
 		}
-	case "remove", "undo":
+	case "remove", "undo", "reject":
 		if (in.Action == "remove") != (in.ID != "") || in.Content != "" || in.ProjectID != "" || in.ChannelID != "" || in.ExpiresAt != nil {
 			return domain.BotMemory{}, domain.Invalid
 		}
@@ -114,8 +121,21 @@ func planMemoryWrite(r domain.Reader, current domain.BotDocument, in domain.Memo
 		write.Content = current.Content[:old.Start] + current.Content[old.End:]
 		return nil
 	}
+	if old.Revoked {
+		return domain.Problem{Code: domain.Conflict, Message: "这条记忆已撤销，不能通过旧文件重新启用"}
+	}
 	if (in.Action == "resolve") != (old.Issue == "conflict") {
 		return domain.Problem{Code: domain.Conflict, Message: "记忆状态已变化，请重新核对内容和范围"}
+	}
+	if in.Action == "approve" {
+		c, err := pendingMemoryApproval(r, current.BotID, in.CandidateID)
+		if err != nil {
+			return err
+		}
+		edit.CandidateID = c.CandidateID
+		if in.ProjectID == "" && !in.ConfirmGlobal {
+			in.ProjectID, in.ChannelID = c.ProjectID, c.ChannelID
+		}
 	}
 	renderMemoryWrite(current, old, in, write)
 	if err := domain.ValidateBotDocument(write.Content); err != nil {
@@ -144,13 +164,14 @@ func renderMemoryWrite(doc domain.BotDocument, old domain.MemoryEntry, in domain
 		content = previous
 	}
 	entry := &domain.MemoryEntry{Start: len(before)}
+	entry.Source = old.Source
 	entry.ID, entry.ProjectID, entry.ChannelID, entry.ExpiresAt = old.ID, in.ProjectID, in.ChannelID, in.ExpiresAt
 	pieces, _ := parseMemory(content)
 	switch {
 	case old.Marker != "" && old.Marker == old.ID:
 		entry.Marker = old.Marker
 		before, after = doc.Content[:old.BodyStart], doc.Content[old.BodyEnd:]
-	case old.Marker != "" || in.Action == "resolve" || in.ProjectID != "" || in.ExpiresAt != nil ||
+	case old.Marker != "" || in.Action == "resolve" || in.Action == "approve" || in.ProjectID != "" || in.ExpiresAt != nil ||
 		len(pieces) != 1 || pieces[0].Start != 0 || pieces[0].End != len(content):
 		entry.ID = newID()
 		entry.Marker = entry.ID

@@ -151,6 +151,7 @@ type Service interface {
 	BotDocumentVersions(context.Context, ID, BotDocumentKind, PageQuery) (Page[BotDocument], error)
 	SaveBotDocument(context.Context, ID, BotDocumentKind, BotDocumentInput, Mutation) (BotDocument, error)
 	BotMemory(context.Context, ID) (BotMemory, error)
+	BotMemoryCandidates(context.Context, ID, string, PageQuery) (MemoryCandidatePage, error)
 	ApplyMemoryAction(context.Context, ID, MemoryAction, Mutation) (BotMemory, error)
 	Profiles(context.Context, PageQuery) (Page[AgentProfile], error)
 	SaveProfile(context.Context, ID, ProfileInput, Mutation) (AgentProfile, error)

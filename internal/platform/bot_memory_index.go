@@ -39,7 +39,7 @@ func memoryForDocument(r domain.Reader, doc domain.BotDocument, at time.Time) (d
 	for _, e := range index.Entries {
 		item := e.MemoryItem
 		item.Content = memoryText(doc, e)
-		if out.Conflict {
+		if out.Conflict || item.Revoked {
 			item.Issue = "conflict"
 		} else if item.Issue == "" && item.ExpiresAt != nil && !at.Before(*item.ExpiresAt) {
 			item.Issue = "expired"
@@ -151,6 +151,9 @@ func indexBotMemory(tx domain.Transaction, doc domain.BotDocument, edit *domain.
 	if edit != nil && edit.Entry == nil {
 		for _, e := range prior.Entries {
 			if e.ID == edit.PreviousID {
+				if e.Source != nil {
+					index.UndoRevision, index.UndoID = "", ""
+				}
 				body := memoryText(previous, e)
 				if err := tx.SaveMemoryGuard(doc.BotID, previous.Revision, hash(body), e); err != nil {
 					return err
@@ -173,6 +176,9 @@ func indexBotMemory(tx domain.Transaction, doc domain.BotDocument, edit *domain.
 	if checkHistory {
 		guards, err := tx.MemoryGuards(doc.BotID)
 		if err != nil {
+			return err
+		}
+		if err := markRevokedMemoryCopies(tx, doc, index.Entries, guards); err != nil {
 			return err
 		}
 		checkMemoryCopies(doc, index.Entries, guards, target, true)

@@ -129,7 +129,7 @@ func (r repository) deleteScopeRows(scope domain.Scope) error {
 		}
 	}
 	for _, table := range []string{
-		"message_steers", "turn_execution_roots",
+		"bot_memory_candidates", "message_steers", "turn_execution_roots",
 		"project_experiences", "decisions",
 		"task_message_links", "task_work_inputs", "task_constraint_impacts",
 		"task_work_delegations", "task_work_reports", "task_work_handbacks", "task_owner_reports", "run_explanations",

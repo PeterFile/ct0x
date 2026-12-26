@@ -129,8 +129,19 @@ func (s *Service) ListMemberTools(ctx context.Context, id domain.ExecutionIdenti
 		if err != nil {
 			return nil, err
 		}
-		_, err = currentMemberAccess(r, a)
-		return tools, err
+		if _, err := currentMemberAccess(r, a); err != nil {
+			return nil, err
+		}
+		if i := slices.Index(tools, domain.ToolProposeMemory); i >= 0 {
+			current, err := s.memoryProposalCurrent(r, a)
+			if err != nil {
+				return nil, err
+			}
+			if !current {
+				tools = slices.Delete(tools, i, i+1)
+			}
+		}
+		return tools, nil
 	})
 }
 
@@ -170,11 +181,14 @@ func memberCatalog(r domain.Reader, id domain.ExecutionIdentity, tool domain.Too
 		} else if a.wakeup.Reason != independentReply {
 			a.discussion = discussionFor(a.wakeup, a.trigger)
 			if area := a.trigger.SubareaID; area != "" {
-				task, err := r.Task(a.turn.Scope, area)
-				if err != nil {
-					return a, nil, err
+				task, taskErr := r.Task(a.turn.Scope, area)
+				if taskErr != nil {
+					return a, nil, taskErr
 				}
 				guest = task.AssigneeMemberID != a.member.ID || isDiscussionWake(a.wakeup.Reason)
+				if !guest && a.member.BotID != "" && (tool == "" || tool == domain.ToolProposeMemory) {
+					a.policy, err = policy(r, a.turn.Scope)
+				}
 			} else if !isDiscussionWake(a.wakeup.Reason) {
 				a.policy, err = policy(r, a.turn.Scope)
 			}
@@ -239,6 +253,11 @@ func (a *access) availableTools(guest, hasBoundSkills bool) []domain.ToolName {
 	}
 	if a.discussion == publicChat {
 		tools = append(tools, domain.ToolPublishRunExplanation)
+		if a.member.BotID != "" && a.member.Lifecycle == domain.Permanent && a.wakeup.Reason == "message" &&
+			a.wakeup.TaskID == "" && !a.trigger.Background && localRouteTextInScope(a.turn.Scope, a.trigger) &&
+			policyWorkerAllowed(a.policy, a.member.ID) {
+			tools = append(tools, domain.ToolProposeMemory)
+		}
 	}
 	if includeSkillTools {
 		tools = append(tools, domain.ToolSearchSkills, domain.ToolLoadSkill)
@@ -338,6 +357,8 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 	switch call.Name {
 	case domain.ToolChannelTodos:
 		return s.channelTodoTool(ctx, id, call)
+	case domain.ToolProposeMemory:
+		return s.proposeMemory(ctx, id, call)
 	case domain.ToolListMembers:
 		in, ok := call.Input.(domain.ToolPage)
 		if !ok {

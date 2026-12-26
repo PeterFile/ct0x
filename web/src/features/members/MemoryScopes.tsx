@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useReducer, useState } from "react";
-import type { MemoryFields, MemoryItem } from "../../api/botMemory";
+import type { MemoryFields, MemoryItem, MemorySource } from "../../api/botMemory";
 import { api, errorText, projectPath } from "../../api/client";
 import { readPages, useCatalog } from "../../api/queries";
 import type { Channel, Project } from "../../api/types";
@@ -17,19 +17,23 @@ function names(items: (Project | Channel)[]) {
 
 type ChannelNames = { attempt: number; names?: Map<string, string>; error?: string };
 
-export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft) {
+export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft, sources?: MemorySource[]) {
   const [attempt, retry] = useReducer(value => value + 1, 0);
   const catalog = useCatalog<Project>(api + "/projects", attempt);
   const projects = useMemo(() => names(catalog.data?.filter(item => !item.archived_at) ?? []), [catalog.data]);
   const selected = draft?.project_id;
+  const source = draft?.candidate;
   const targets = useMemo(() => {
     const ids = new Set<string>();
     if (selected && projects.has(selected)) ids.add(selected);
+    if (source && projects.has(source.project_id)) ids.add(source.project_id);
     for (const item of items ?? []) {
       if (item.channel_id && item.project_id && projects.has(item.project_id)) ids.add(item.project_id);
+      if (item.source && projects.has(item.source.project_id)) ids.add(item.source.project_id);
     }
+    for (const source of sources ?? []) if (projects.has(source.project_id)) ids.add(source.project_id);
     return ids;
-  }, [projects, items, selected]);
+  }, [projects, items, selected, sources, source]);
   const [channels, setChannels] = useState(new Map<string, ChannelNames>());
   useEffect(() => {
     const controller = new AbortController();
@@ -45,7 +49,7 @@ export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft) {
     }
     return () => controller.abort();
   }, [targets, attempt]);
-  const visible = [...targets].filter(id => !draft || id === selected).map(id => channels.get(id));
+  const visible = [...targets].filter(id => !draft || id === selected || id === source?.project_id).map(id => channels.get(id));
   const loading = catalog.revision !== attempt || visible.some(value => value?.attempt !== attempt);
   const error = !loading && (catalog.error || visible.find(value => value?.error)?.error);
   function label({ project_id, channel_id }: Partial<MemoryFields>) {
@@ -54,7 +58,10 @@ export function useMemoryScopes(items?: MemoryItem[], draft?: MemoryDraft) {
     return channel_id ? project + " · 频道 " + (channels.get(project_id)?.names?.get(channel_id) ?? channel_id) : project;
   }
   const projectsLocked = catalog.revision !== attempt || !!catalog.error;
-  return { projects, projectsLocked, channels: selected ? channels.get(selected)?.names : undefined, loading, error, retry, label };
+  const missingSource = !!source && !loading && !error &&
+    (!projects.has(source.project_id) || !channels.get(source.project_id)?.names?.has(source.channel_id));
+  return { projects, projectsLocked, channels: selected ? channels.get(selected)?.names : undefined,
+    missingSource, loading, error, retry, label };
 }
 
 export type Scopes = ReturnType<typeof useMemoryScopes>;

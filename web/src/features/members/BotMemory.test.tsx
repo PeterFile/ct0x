@@ -22,6 +22,7 @@ async function open(handle: (init: RequestInit) => Response | Promise<Response>,
   const guard = { current: null as null | ((leave: () => void) => void) };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url === path || url === path + "/actions") return handle(init);
+    if (url.startsWith(path + "/candidates?")) return Response.json({ items: [], pending_count: 0 });
     if (url.startsWith("/api/v1/projects")) {
       if (catalog) return catalog(url);
       return Response.json({ items: url.includes("/channels?") ?
@@ -335,6 +336,7 @@ it("原文待确认时禁止切换，重试成功后重新读取条目，丢弃�
   const raw = { kind: "memory", path: "/本机/memory.md", bot_id: bot.id };
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
     if (url === path) return Response.json(disk);
+    if (url.startsWith(path + "/candidates?")) return Response.json({ items: [], pending_count: 0 });
     if (init.method === "PUT") {
       if (++writes === 1) throw new TypeError();
       disk = { ...memory, revision: "v2", items: [{ ...item, origin: "editor", source_revision: "v2", content: "修改后的偏好" }] };

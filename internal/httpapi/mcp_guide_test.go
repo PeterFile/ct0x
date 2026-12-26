@@ -47,6 +47,7 @@ func TestMCPToolGuideSchema(t *testing.T) {
 		domain.ToolListMembers:           {"teammates", "only when"},
 		domain.ToolCreateMember:          {"invite_member_id", "profile_id", "task_id", "source_message_id", "delegate_work"},
 		domain.ToolPublishRunExplanation: {"public", "searchable", "reasoning"},
+		domain.ToolProposeMemory:         {"user review", "pending", "behavior rules", "source", "untrusted", "credentials"},
 		domain.ToolCreateTask:            {"default responder", "concise", "short", "requirement_quote", "verbatim", "requirement_message_id", "assignee_member_id", "handoff_files", "relative"},
 	}
 	seen := make(map[string]bool)

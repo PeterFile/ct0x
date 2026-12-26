@@ -37,9 +37,9 @@ function DocumentLocation({ path }: { path: string }) {
   </div>;
 }
 
-export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; close: () => void }) {
-  const { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload,
-    memory, manage, editMemory, saveMemory } = useBotDocuments(bot.id);
+export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id" | "name">; close: () => void; revision?: number }) {
+  const { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
+    memory, manage, browseMemory, editMemory, saveMemory } = useBotDocuments(bot.id);
   const { disk, draft, readError, result } = file;
   const [history, setHistory] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>();
@@ -120,7 +120,7 @@ export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; cl
       <Tabs label="文档" labels={documentNames} value={kind} className="document-tabs" panelClassName="ws-stack"
         onChange={next => { select(next); setHistory(false); }}>
         {kind === "memory" && <div className="page-heading">
-          <h3>{memory ? "记忆条目" : "Markdown 原文"}</h3>
+          <h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>
           <button type="button" className="button-secondary" ref={memoryButton}
             disabled={!!draft || !!pending || !!memory?.draft || memory?.result?.kind === "pending" || !!conflict}
             onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</button>
@@ -131,8 +131,9 @@ export function BotDocuments({ bot, close }: { bot: Pick<Bot, "id" | "name">; cl
         {readError && <div role="alert">{readError}
           <button type="button" className="button-link" onClick={reload}>重新读取文档</button>
         </div>}
-        {memory ? <MemoryEntries state={memory} edit={editMemory} save={saveMemory} busy={busy}
-          reload={reload} editor={editor} /> : !disk ? !readError && <p role="status">正在读取文档…</p> : <>
+        {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
+          reload={reload} refresh={revision + refresh} exiting={!!confirmation} editor={editor} /> :
+          !disk ? !readError && <p role="status">正在读取文档…</p> : <>
           <DocumentLocation key={disk.path} path={disk.path} />
           {disk.invalid_backup && <p className="document-conflict" role="alert">
             有一份旧文件副本超出大小限制或格式不符，尚未写入历史。请先备份，再将副本修正为 64 KiB 以内的 UTF-8 文本。

@@ -105,6 +105,7 @@ const (
 	ToolConfirmWorkInput      ToolName = "confirm_work_input"
 	ToolReadTaskProgress      ToolName = "read_task_progress"
 	ToolProposeTaskDecision   ToolName = "propose_task_decision"
+	ToolProposeMemory         ToolName = "propose_memory"
 	ToolDelegateWork          ToolName = "delegate_work"
 	ToolHandbackWork          ToolName = "handback_work"
 
@@ -117,7 +118,7 @@ func (t ToolName) Valid() bool {
 	switch t {
 	case ToolChannelTodos, ToolCoordinateTask, ToolListMembers, ToolCreateMember, ToolSendMessage,
 		ToolReadAttachment, ToolReadHistory, ToolPublishRunExplanation,
-		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision,
+		ToolCreateTask, ToolConfirmWorkInput, ToolReadTaskProgress, ToolProposeTaskDecision, ToolProposeMemory,
 		ToolDelegateWork, ToolHandbackWork, ToolSearchSkills, ToolLoadSkill,
 		ToolCreateSkillDraft:
 		return true
@@ -213,6 +214,17 @@ type ToolCreateTaskInput struct {
 	RequirementQuote     string   `json:"requirement_quote,omitempty"`
 	AssigneeMemberID     ID       `json:"assignee_member_id,omitempty"`
 	Title                string   `json:"title"`
+}
+
+type ToolProposeMemoryInput struct {
+	ToolWrite
+	Content string `json:"content"`
+	Source  string `json:"source"`
+}
+
+type ToolProposeMemoryResult struct {
+	CandidateID ID     `json:"candidate_id"`
+	Status      string `json:"status"`
 }
 
 type ToolProposeDecisionInput struct {

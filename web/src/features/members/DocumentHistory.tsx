@@ -57,14 +57,20 @@ function changes(before: string, after: string) {
   return groups;
 }
 
+export function DocumentDiff({ before, after, label, unchanged }: {
+  before: string; after: string; label: string; unchanged: string;
+}) {
+  const diff = useMemo(() => changes(before, after), [before, after]);
+  return <pre className="document-diff" aria-label={label} tabIndex={0}>
+    {diff.length ? diff.map((group, index) => <span key={index} data-line={group.kind}>{group.text}</span>) : unchanged}
+  </pre>;
+}
+
 function VersionDiff({ disk, version }: { disk: BotDocument; version: BotDocument }) {
-  const diff = useMemo(() => changes(disk.content, version.content), [disk.content, version.content]);
   return <div className="ws-stack">
     <h4>恢复后的变化</h4>
-    <pre className="document-diff" aria-label="版本差异" tabIndex={0}>
-      {diff.length ? diff.map((group, index) => <span key={index} data-line={group.kind}>{group.text}</span>) :
-        !!disk.missing === !!version.missing ? "与磁盘内容相同" : version.missing ? "删除空文件" : "创建空文件"}
-    </pre>
+    <DocumentDiff before={disk.content} after={version.content} label="版本差异"
+      unchanged={!!disk.missing === !!version.missing ? "与磁盘内容相同" : version.missing ? "删除空文件" : "创建空文件"} />
     <details>
       <summary>查看历史原文</summary>
       <pre tabIndex={0}>{version.missing ? "此版本已删除文件。" : version.content || "空文件"}</pre>
