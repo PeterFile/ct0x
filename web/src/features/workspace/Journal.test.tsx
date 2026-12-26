@@ -314,7 +314,7 @@ it("委派对象或任务错误时保留原始问题，按原标识恢复正确�
   expect(send).toHaveBeenCalledTimes(4);
 });
 
-it("合回未完成或返回其他目标分支不清除原提交，完整重放才解除待确认", async () => {
+it("合回未完成、缺少分支或返回其他目标分支不清除原提交，完整重放才解除待确认", async () => {
   const path = "/api/v1/projects/p/attempts/run/apply-worktree";
   const body = {
     mode: "new_branch", new_branch: "review/topic", revision: "approved",
@@ -322,10 +322,10 @@ it("合回未完成或返回其他目标分支不清除原提交，完整重放�
   };
   const write = { path, method: "POST" as const, key: "review-request", body };
   const receipt = { applied: true, branch: "refs/heads/review/topic" };
-  const replies = [{ ...receipt, applied: false }, { ...receipt, branch: "other" }, receipt];
+  const replies = [{ ...receipt, applied: false }, { applied: true }, { ...receipt, branch: "other" }, receipt];
   const send = vi.fn(async () => Response.json(replies.shift()));
   vi.stubGlobal("fetch", send);
-  for (let count = 0; count < 2; count++) {
+  for (let count = 0; count < 3; count++) {
     await expect(request(path, write)).rejects.toThrow("尚未收到目标分支的最终合回回执");
     expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
   }
@@ -335,7 +335,7 @@ it("合回未完成或返回其他目标分支不清除原提交，完整重放�
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到合回工作树请求的回执。");
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
-  expect(send).toHaveBeenCalledTimes(3);
+  expect(send).toHaveBeenCalledTimes(4);
 });
 
 it("经验停用按原频道、决定、关联与替代版本核对，重试不发送浏览器核对字段", async () => {

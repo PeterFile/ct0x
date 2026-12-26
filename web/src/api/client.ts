@@ -248,7 +248,7 @@ function checkApplyReceipt(write: Write, result: unknown) {
   if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/apply-worktree$/.test(write.path)) return;
   const receipt = result as WorktreeApplyResult | undefined;
   const branch = (write.body as WorktreeApplyInput | undefined)?.new_branch;
-  if (receipt?.applied !== true || (branch && receipt.branch &&
+  if (receipt?.applied !== true || typeof receipt.branch !== "string" || !receipt.branch.trim() || (branch &&
     receipt.branch.replace(/^refs\/heads\//, "") !== branch.replace(/^refs\/heads\//, ""))) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
   }

@@ -24,6 +24,7 @@ evidence=$PWD
 args=$(node -e 'process.stdout.write(JSON.stringify(process.argv.slice(1)))' "$project" "$channel" "$task" "$evidence" "$state" "$conflict_path" "$conflict_text")
 trap 'browser close >/dev/null 2>&1 || true' EXIT
 browser open "$address" --browser="${AW_WORKTREE_BROWSER:-chrome}"
+browser resize 1440 900
 browser run-code "async page => { const [project, channel, task, evidence, state, conflictPath, conflictText] = $args;"'
   for (const label of [project, channel]) {
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -31,9 +32,10 @@ browser run-code "async page => { const [project, channel, task, evidence, state
   const tools = page.getByRole("navigation", { name: "频道工具" });
   await tools.waitFor();
   await tools.getByRole("button", { name: "频道侧栏", exact: true }).click();
-  await page.getByRole("button", { name: task, exact: true }).click();
-  await page.getByRole("button", { name: "任务管理" }).click();
-  await page.getByText("执行记录与工作树", { exact: true }).click();
+  const tasks = page.getByRole("region", { name: "任务列表", exact: true });
+  await tasks.getByRole("button", { name: task, exact: true }).click();
+  await page.getByRole("button", { name: "更多任务操作", exact: true }).click();
+  await page.getByRole("menuitem", { name: "工作树", exact: true }).click();
   await page.getByRole("button", { name: "查看本轮变更", exact: true }).click();
   const review = page.getByRole("dialog", { name: "审阅工作树变更", exact: true });
   const patch = review.getByRole("link", { name: "导出 .patch", exact: true });
@@ -78,12 +80,24 @@ browser run-code "async page => { const [project, channel, task, evidence, state
     await review.getByLabel("新分支名称").waitFor();
     return "three-way preview passed";
   }
+  for (const field of [review.getByLabel("提交作者"), review.getByLabel("作者邮箱"), review.getByLabel("提交说明"), confirm]) {
+    if (!await field.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight && el.contains(hit);
+    })) throw new Error("mobile controls are covered");
+  }
   const message = "三方合并确认提交";
   await review.getByLabel("提交说明").fill(message);
-  const apply = page.waitForResponse(response =>
-    new URL(response.url()).pathname.endsWith("/apply-worktree") && response.request().method() === "POST");
+  const applying = request => new URL(request.url()).pathname.endsWith("/apply-worktree") && request.method() === "POST";
+  let posted = false;
+  page.on("request", request => { if (applying(request)) posted = true; });
+  const apply = page.waitForResponse(response => applying(response.request()));
   await confirm.click();
-  const committed = await apply;
+  const committed = await apply.catch(async error => {
+    await page.screenshot({ path: evidence + "/three-way-submit-error.png" });
+    throw new Error("three-way POST sent=" + posted + " " + error.message);
+  });
   const sent = committed.request().postDataJSON();
   if (sent.mode !== "three_way" || sent.merge_version !== plan.version || sent.revision !== reviewed || sent.message !== message) {
     throw new Error("apply is not bound to the preview and edited message");
@@ -93,6 +107,6 @@ browser run-code "async page => { const [project, channel, task, evidence, state
   await review.getByText("已合回 " + receipt.branch.replace(/^refs\/heads\//, "") + "。", { exact: true }).waitFor();
   return "three-way apply passed";
 }' > "$evidence/three-way-receipt.txt"
-rg -q 'three-way (preview|apply) passed' "$evidence/three-way-receipt.txt"
+rg -q '^"three-way (preview|apply) passed"$' "$evidence/three-way-receipt.txt"
 browser console error > "$evidence/browser-console.log"
 rg -q 'Errors: 0' "$evidence/browser-console.log"

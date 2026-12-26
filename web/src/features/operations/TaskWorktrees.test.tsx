@@ -1,0 +1,346 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import OperationsPanel from ".";
+import { stubDialogMethods } from "../../test/dialog";
+import type { ApiRequest } from "./shared";
+
+stubDialogMethods();
+
+const scope = { project_id: "p", channel_id: "c" };
+const task = { ...scope, id: "t", title: "修复导出", revision: 2, status: "completed" };
+const taskPath = "/api/v1/projects/p/channels/c/tasks/t";
+const attempts = taskPath + "/attempts?limit=100";
+const endpoint = "/api/v1/projects/p/attempts/a%2F1";
+const attempt = { ...scope, id: "a/1", task_id: "t", task_revision: 2, state: "succeeded",
+  worktree: { state: "active" }, updated_at: "2026-12-20T12:00:00Z" };
+const released = { ...attempt, worktree: { state: "released" } };
+const author = { name: "作者", email: "writer@example.invalid" };
+const preview = {
+  revision: "rev1", branch: "master", apply_allowed: true, applied: false, commit_message: task.title, commit_author: author,
+  files: [{ path: "报告.txt", key: "first", type: "modify" }],
+};
+const discard = { task_title: task.title, revision: "inventory-1", confirmation: "丢弃", file_count: 2, paths: ["本地草稿.txt"] };
+const file = endpoint + "/worktree/file?revision=rev1&key=first";
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const click = (name: string | RegExp) => fireEvent.click(button(name));
+
+async function openList(handle: (url: string, method: string) => unknown, readOnly = false) {
+  const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
+    if (url === taskPath) return task;
+    if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
+    return handle(url, options?.method ?? "GET") ?? (url === attempts ? { items: [attempt] } :
+      url === endpoint + "/worktree" ? preview : url === file ? { patch: "原始差异", partial: true } : { items: [] });
+  });
+  const panel = (focusedTask: string, revision: number) => <OperationsPanel section="tasks" scope={scope} members={[]}
+    focusedTask={focusedTask} revision={revision} request={request as ApiRequest} readOnly={readOnly} />;
+  const { rerender } = render(panel(task.id, 1));
+  const trigger = await screen.findByRole("button", { name: "更多任务操作" });
+  fireEvent.click(trigger);
+  expect(request.mock.calls.some(([url]) => url.includes("/attempts"))).toBe(false);
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作树" }));
+  await screen.findByRole("dialog", { name: "任务工作树" });
+  return {
+    trigger,
+    refresh: () => rerender(panel(task.id, 2)),
+    switchTask: () => rerender(panel("t2", 2)),
+    writes: () => request.mock.calls.filter(([, options]) => options?.method === "POST"),
+  };
+}
+
+async function openReview(handle: (url: string, method: string) => unknown, readOnly = false) {
+  const list = await openList(handle, readOnly);
+  fireEvent.click(await screen.findByRole("button", { name: "查看本轮变更" }));
+  await screen.findByRole("dialog", { name: "审阅工作树变更" });
+  return list;
+}
+
+it("按需汇总本任务各页工作树，只能释放选中且已停止的轮次", async () => {
+  const { trigger, writes } = await openList(url => {
+    if (url === attempts) return { items: [{ ...attempt, id: "no-tree", worktree: undefined }, released], next_cursor: "older" };
+    if (url === attempts + "&before=older") return { items: [
+      ...["running", "cancel_requested", "unknown"].map(state => ({ ...attempt, state, id: state })),
+      { ...attempt, id: "other" },
+    ] };
+    if (url.endsWith("/release-worktree")) return { ...released, id: "other" };
+  });
+  const row = within(await screen.findByRole("article", { name: /other/ }));
+  expect(screen.getAllByRole("article")).toHaveLength(5);
+  expect(screen.getAllByRole("button", { name: "安全释放工作树" })).toHaveLength(1);
+  expect(screen.getAllByRole("button", { name: /丢弃工作树/ })).toHaveLength(1);
+  fireEvent.click(row.getByRole("button", { name: "安全释放工作树" }));
+  expect(writes()).toEqual([]);
+  click("确认安全释放");
+  expect(await row.findByText("工作树 · 已释放")).toBeVisible();
+  expect(writes()).toEqual([["/api/v1/projects/p/attempts/other/release-worktree", { method: "POST", body: null }]]);
+  click("关闭任务工作树");
+  expect(trigger).toHaveFocus();
+});
+
+it("工作树列表读取失败、任务不匹配和成功空结果有不同反馈", async () => {
+  let step = 0;
+  const { writes } = await openList(url => {
+    if (url !== attempts) return;
+    if (!step++) throw { status: 503 };
+    if (step === 2) return { items: [{ ...attempt, task_id: "foreign" }] };
+    return { items: [{ ...attempt, worktree: undefined }] };
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作树读取失败");
+  click("重新读取工作树");
+  await screen.findByText("执行记录与当前任务不符。");
+  expect(screen.queryByText("查看本轮变更")).toBeNull();
+  click("重新读取工作树");
+  expect(await screen.findByText("本任务暂无工作树。")).toBeVisible();
+  expect(writes()).toEqual([]);
+});
+
+it("归档只读仍可审阅，关闭时返回原轮次", async () => {
+  const { writes } = await openReview(() => undefined, true);
+  await screen.findByText("原始差异");
+  expect(screen.queryByText("选择合回方式")).toBeNull();
+  click("关闭审阅");
+  expect(button("查看本轮变更")).toHaveFocus();
+  expect(screen.queryByText("安全释放工作树")).toBeNull();
+  expect(screen.queryByText(/丢弃工作树/)).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("逐页审阅绑定原版本和文件，失效翻页不再允许合回", async () => {
+  const { writes } = await openReview(url => {
+    if (url === endpoint + "/worktree") return { ...preview, next_file: 1 };
+    if (url === file) return { patch: "起始片段", partial: true, next_cursor: "20:digest" };
+    if (url === file + "&cursor=20%3Adigest") return { patch: "后续片段", partial: true };
+    if (url === endpoint + "/worktree?start=1&revision=rev1") return { ...preview, revision: "rev2" };
+  });
+  await screen.findByText("起始片段");
+  click("下一段差异");
+  await screen.findByText("后续片段");
+  click("下一页文件");
+  expect(await screen.findByRole("alert")).toHaveTextContent("版本已变化");
+  expect(screen.queryByText("选择合回方式")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("读取文件失败时禁止合回，刷新失败保留可见差异并撤销确认", async () => {
+  let failed = true;
+  let stale = false;
+  const { writes } = await openReview(url => {
+    if ((url === file && failed) || (url === endpoint + "/worktree" && stale)) throw { status: 503, problem: { message: "临时不可用" } };
+  });
+  await screen.findByText(/文件差异读取失败/);
+  expect(button("选择合回方式")).toBeDisabled();
+  failed = false;
+  click("重试读取文件差异");
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  expect(button("确认合回")).toBeEnabled();
+  stale = true;
+  click("重新读取变更");
+  await screen.findByText(/变更更新失败/);
+  expect(screen.getByText("原始差异")).toBeVisible();
+  expect(screen.queryByText("确认合回")).toBeNull();
+  expect(screen.queryByText("导出 .patch")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("三方冲突按计划版本读取，切换到新分支只提交本次确认", async () => {
+  const { writes } = await openReview(url => {
+    if (url === endpoint + "/worktree") return { ...preview, current_blocked: "源分支已前进", suggested_branch: "worktree/a" };
+    if (url === endpoint + "/worktree/three-way?revision=rev1") return {
+      state: "conflict", version: "plan1", branch: "master", paths: [{ path: "报告.txt", key: "k", type: "content" }],
+    };
+    if (url === endpoint + "/worktree/three-way/diff?revision=rev1&version=plan1&file=k") return { patch: "冲突片段", partial: true };
+    if (url === endpoint + "/apply-worktree") return { applied: true, branch: "refs/heads/review/fix" };
+  });
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  const mode = screen.getByLabelText("合入方式");
+  expect(mode).toHaveValue("new_branch");
+  fireEvent.change(mode, { target: { value: "three_way" } });
+  await screen.findByText("冲突片段");
+  expect(button("确认合回")).toBeDisabled();
+  expect(screen.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", endpoint + "/worktree/patch?revision=rev1");
+  fireEvent.change(mode, { target: { value: "new_branch" } });
+  await screen.findByText("原始差异");
+  fireEvent.change(screen.getByLabelText("新分支名称"), { target: { value: "review/fix" } });
+  fireEvent.change(screen.getByLabelText("提交说明"), { target: { value: "修复字段" } });
+  click("确认合回");
+  await screen.findByText("已合回 review/fix。");
+  expect(writes()).toEqual([[endpoint + "/apply-worktree", {
+    method: "POST", body: { revision: "rev1", mode: "new_branch", new_branch: "review/fix", message: "修复字段", author },
+  }]]);
+});
+
+it.each([
+  { branch: "different", version: "plan", state: "ready" },
+  { branch: "master", version: "", state: "ready" },
+  { branch: "master", version: "plan", state: "dirty" },
+  { branch: "master", version: "plan", state: "unchanged" },
+])("三方计划 $state 分支 $branch 版本 $version 不允许合回", async plan => {
+  const { writes } = await openReview(url => url.includes("three-way") ? plan : undefined);
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  fireEvent.change(screen.getByLabelText("合入方式"), { target: { value: "three_way" } });
+  await screen.findByText(/目标分支或合并版本不符|源工作区有未提交的改动|当前分支已包含等效变更/);
+  expect(button("确认合回")).toBeDisabled();
+  expect(writes()).toEqual([]);
+});
+
+it("三方合回只发送确认的计划，遇到并发改动必须重新确认", async () => {
+  let revision = "rev1";
+  const { writes } = await openReview(url => {
+    if (url === endpoint + "/worktree") return { ...preview, revision };
+    if (url.endsWith("/worktree/three-way?revision=rev1")) return { state: "ready", version: "plan1", branch: "master" };
+    if (url.endsWith("/apply-worktree")) {
+      revision = "rev2";
+      throw { status: 409, problem: { message: "目标已改变" } };
+    }
+    if (url.endsWith("/worktree/file?revision=rev2&key=first")) return { patch: "更新后的差异", partial: true };
+  });
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  fireEvent.change(screen.getByLabelText("合入方式"), { target: { value: "three_way" } });
+  await screen.findByText(/仍需确认/);
+  click("确认合回");
+  await screen.findByText("更新后的差异");
+  expect(within(screen.getByRole("dialog", { name: "审阅工作树变更" })).getByRole("alert")).toHaveTextContent("目标已改变");
+  expect(screen.queryByText("确认合回")).toBeNull();
+  expect(writes()).toEqual([[endpoint + "/apply-worktree", {
+    method: "POST", body: { revision: "rev1", mode: "three_way", merge_version: "plan1", message: task.title, author },
+  }]]);
+});
+
+it("未确认合回先只读刷新，用户确认后才按原版本对账", async () => {
+  const { writes } = await openReview(url => {
+    if (url === endpoint + "/worktree") return { ...preview, files: null, apply_allowed: false, reconcile_needed: true };
+    if (url.endsWith("/apply-worktree")) return { applied: true, branch: "master" };
+  });
+  await screen.findByText(/核对可能继续写入/);
+  click("重新读取变更");
+  await screen.findByRole("button", { name: "核对并完成原合回" });
+  expect(writes()).toEqual([]);
+  click("核对并完成原合回");
+  await screen.findByText("已合回 master。");
+  expect(writes()).toEqual([[endpoint + "/apply-worktree", { method: "POST", body: { revision: "rev1" } }]]);
+});
+
+it("切换任务忽略迟到的执行与差异，不复用原合回确认", async () => {
+  let resolve!: (value: unknown) => void;
+  const { writes, switchTask } = await openReview(url => {
+    if (url.endsWith("/worktree/three-way?revision=rev1")) return new Promise(done => { resolve = done; });
+  });
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  fireEvent.change(screen.getByLabelText("合入方式"), { target: { value: "three_way" } });
+  expect(button("确认合回")).toBeDisabled();
+  switchTask();
+  await act(async () => resolve({ state: "ready", version: "old", branch: "master" }));
+  await screen.findByText("另一任务");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("丢弃范围必须匹配任务，更新或冲突后重新输入完整确认文字", async () => {
+  let stage = 0;
+  const { writes, refresh } = await openList((url, method) => {
+    if (!url.endsWith("/worktree/discard")) return;
+    if (method === "GET") {
+      if (!stage++) return { ...discard, task_title: "别的任务" };
+      return { ...discard, revision: "inventory-" + stage };
+    }
+    if (stage === 3) throw { status: 409, problem: { message: "范围已变化" } };
+    return released;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /丢弃工作树/ }));
+  await screen.findByText(/任务或删除范围不完整/);
+  expect(screen.queryByLabelText("确认文字")).toBeNull();
+  click("重新读取范围");
+  await screen.findByText("本地草稿.txt");
+  expect(screen.getByText(/待删除内容/)).toHaveTextContent("共 2 项 · 仅预览 1 项");
+  const confirm = () => button("确认丢弃本轮工作树");
+  const type = (value: string) => fireEvent.change(screen.getByLabelText("确认文字"), { target: { value } });
+  type("丢弃 ");
+  expect(confirm()).toBeDisabled();
+  type("丢弃");
+  expect(confirm()).toBeEnabled();
+  refresh();
+  expect(await screen.findByLabelText("确认文字")).toHaveValue("");
+  await waitFor(() => expect(screen.queryByText(/当前无法确认本轮状态/)).toBeNull());
+  expect(confirm()).toBeDisabled();
+  type("丢弃");
+  fireEvent.click(confirm());
+  expect(await within(screen.getByRole("dialog", { name: "丢弃工作树" })).findByRole("alert")).toHaveTextContent("范围已变化");
+  expect(confirm()).toBeDisabled();
+  click("重新读取范围");
+  expect(await screen.findByLabelText("确认文字")).toHaveValue("");
+  type("丢弃");
+  fireEvent.click(confirm());
+  await screen.findByText("工作树 · 已释放");
+  expect(writes()).toEqual(["inventory-3", "inventory-4"].map(revision => [
+    endpoint + "/worktree/discard", { method: "POST", body: { revision, confirmation: "丢弃" } },
+  ]));
+});
+
+it("工作树列表刷新失败时旧范围不能触发写入", async () => {
+  let offline = false;
+  const { writes, refresh } = await openList(url => {
+    if (url === attempts && offline) throw { status: 503 };
+    if (url.endsWith("/worktree/discard")) return discard;
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /丢弃工作树/ }));
+  await screen.findByLabelText("确认文字");
+  offline = true;
+  refresh();
+  fireEvent.change(await screen.findByLabelText("确认文字"), { target: { value: "丢弃" } });
+  expect(button("确认丢弃本轮工作树")).toBeDisabled();
+  click("取消");
+  await screen.findByText(/工作树更新失败/);
+  expect(screen.queryByText("安全释放工作树")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("异轮回执不能把本轮工作树标成已释放", async () => {
+  await openList(url => url.endsWith("/release-worktree") ? { ...released, id: "different" } : undefined);
+  fireEvent.click(await screen.findByRole("button", { name: "安全释放工作树" }));
+  click("确认安全释放");
+  expect(await screen.findByRole("alert")).toHaveTextContent("尚未收到本轮工作树已释放的回执");
+  expect(screen.getByText("工作树 · 已保留")).toBeVisible();
+});
+
+it("合回收到异分支回执不会显示成功，也不发起第二次合回", async () => {
+  const { writes } = await openReview(url => url.endsWith("/apply-worktree") ? { branch: "other", applied: true } : undefined);
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  click("确认合回");
+  const review = within(screen.getByRole("dialog", { name: "审阅工作树变更" }));
+  expect(await review.findByRole("alert")).toHaveTextContent("尚未收到目标分支的最终合回回执");
+  await review.findByText(/合回结果待核对/);
+  expect(review.queryByText(/已合回/)).toBeNull();
+  expect(review.queryByText("选择合回方式")).toBeNull();
+  expect(writes()).toHaveLength(1);
+});
+
+it("原请求与丢弃范围不符时拒绝重放，禁用同一轮的释放操作", async () => {
+  const path = endpoint + "/worktree/discard";
+  const body = { revision: "other", confirmation: discard.confirmation };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([{ path, method: "POST", body, key: "unconfirmed" }]));
+  try {
+    const { writes } = await openList(url => url === path ? { ...discard, pending: true } : undefined);
+    expect(await screen.findByRole("button", { name: "安全释放工作树" })).toBeDisabled();
+    click(/丢弃工作树/);
+    await screen.findByText(/与本浏览器中的原请求不符/);
+    expect(button("确认丢弃本轮工作树")).toBeDisabled();
+    expect(screen.queryByLabelText("确认文字")).toBeNull();
+    expect(writes()).toEqual([]);
+  } finally {
+    localStorage.removeItem("aw:v1:writes");
+  }
+});
+
+it("缺少审阅版本时只能重新读取，不提供合回或补丁操作", async () => {
+  const { writes } = await openReview(url => url === endpoint + "/worktree" ? { ...preview, revision: "" } : undefined);
+  expect(await screen.findByRole("alert")).toHaveTextContent("工作树版本或文件列表不完整");
+  expect(button("重新读取变更")).toBeEnabled();
+  expect(screen.queryByText("导出 .patch")).toBeNull();
+  expect(screen.queryByText("选择合回方式")).toBeNull();
+  expect(writes()).toEqual([]);
+});

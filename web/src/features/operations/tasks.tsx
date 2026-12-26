@@ -7,6 +7,7 @@ import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
+import { deferredDialog } from "../../ui/deferredView";
 import { RecordView } from "../../ui/RecordDisplay";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
@@ -22,6 +23,8 @@ import { taskStates, taskStatusLabel, taskStatusState } from "./task-status";
 import { hasTaskContent, useTaskDrafts } from "./task-draft";
 import { CreateTaskForm } from "./CreateTaskForm";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
+
+const TaskWorktrees = deferredDialog("任务工作树", () => import("./TaskWorktrees"));
 
 export const runStates = {
   starting: "正在启动",
@@ -396,11 +399,11 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
-  const [stopOpen, setStopOpen] = useState(false);
+  const [dialog, setDialog] = useState<"stop" | "worktrees">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!canStop) setStopOpen(false);
-  }, [canStop]);
+    if (!canStop && dialog === "stop") setDialog(undefined);
+  }, [canStop, dialog]);
   const decisions = new Map<string, Decision>();
   for (const item of context.taskDecisions ?? []) {
     if (done && item.status !== "answered") continue;
@@ -422,7 +425,8 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
   const timelineCount = useMemo(() => buildTimelineEntries(activity.rows).length, [activity.rows]);
   const question = [...decisions.values()].find(item => item.status === "open");
   const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
-  const moreActions: TaskMoreActions | undefined = (context.onDiscussTask || canStop) ? {
+  const moreActions: TaskMoreActions = {
+    worktrees: { onSelect: () => setDialog("worktrees") },
     ...(context.onDiscussTask ? {
       quote: {
         label: quoteLabel(context),
@@ -431,10 +435,10 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
     } : {}),
     ...(canStop ? {
       stop: {
-        onSelect: () => setStopOpen(true),
+        onSelect: () => setDialog("stop"),
       },
     } : {}),
-  } : undefined;
+  };
   return <>
     <TaskOverview task={task} activity={activity} context={context} moreActions={moreActions} moreTriggerRef={moreTriggerRef}
       showLatest={behind && !question ? showLatest : undefined} />
@@ -453,7 +457,9 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
       {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />
     </div>
-    <StopTaskDialog open={stopOpen && canStop} task={task} path={path} write={write} refreshing={refreshing}
-      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setStopOpen(false)} />
+    {dialog === "worktrees" && <TaskWorktrees task={task} path={path} context={context} write={write} refreshing={refreshing}
+      trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
+    <StopTaskDialog open={dialog === "stop" && canStop} task={task} path={path} write={write} refreshing={refreshing}
+      feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setDialog(undefined)} />
   </>;
 }

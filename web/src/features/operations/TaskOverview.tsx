@@ -68,6 +68,7 @@ export function TaskRequirements({ task }: { task: TaskDetails }) {
 
 export type TaskMoreActions = {
   quote?: { label: string; onSelect: () => void };
+  worktrees?: { onSelect: () => void };
   stop?: { onSelect: () => void };
 };
 
@@ -87,7 +88,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   const more = moreTriggerRef ?? internalMoreRef;
   const closingMenu = useRef(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const hasMore = !!(moreActions?.quote || moreActions?.stop);
+  const hasMore = !!(moreActions?.quote || moreActions?.worktrees || moreActions?.stop);
 
   useEffect(() => {
     if (!hasMore) setMenu(null);
@@ -103,14 +104,14 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   }, [more]);
 
   const groups: ContextMenuGroup[] = [];
-  if (moreActions?.quote) {
-    groups.push([{
-      id: "quote",
-      label: moreActions.quote.label,
-      icon: "reply",
-      onSelect: moreActions.quote.onSelect,
-    }]);
-  }
+  groups.push([
+    ...(moreActions?.quote ? [{
+      id: "quote", label: moreActions.quote.label, icon: "reply" as const, onSelect: moreActions.quote.onSelect,
+    }] : []),
+    ...(moreActions?.worktrees ? [{
+      id: "worktrees", label: "工作树", icon: "changes" as const, onSelect: moreActions.worktrees.onSelect,
+    }] : []),
+  ]);
   if (moreActions?.stop) {
     groups.push([{
       id: "stop",

@@ -89,7 +89,9 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
   await act(async () => resolve());
   expect(await screen.findByText("任务状态：已停止。执行资源以各轮终态回执为准。")).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "停止任务" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "更多任务操作" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "更多任务操作" }));
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByText("停止任务")).toBeNull();
 });
 
@@ -101,7 +103,9 @@ it("归档任务保留目标展示，不展示停止任务入口", async () => {
       request={request as ApiRequest} readOnly />,
   );
   expect(await screen.findByText("保留每行")).toBeVisible();
-  expect(screen.queryByRole("button", { name: "更多任务操作" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "更多任务操作" }));
+  expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树"]);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByText("停止任务")).toBeNull();
 
   rerender(
@@ -110,7 +114,7 @@ it("归档任务保留目标展示，不展示停止任务入口", async () => {
   );
   fireEvent.click(await screen.findByRole("button", { name: "更多任务操作" }));
   const menu = screen.getByRole("menu", { name: "任务操作" });
-  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务"]);
+  expect(within(menu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["在频道引用任务", "工作树"]);
   expect(within(menu).queryByRole("menuitem", { name: "停止任务" })).toBeNull();
 });
 

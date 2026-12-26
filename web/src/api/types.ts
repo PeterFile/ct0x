@@ -1261,6 +1261,15 @@ export type REST = {
   & Record<`POST ${TaskPath}/handbacks`, Command<HandbackInput, WorkReport>>
   & Record<`POST ${ChannelPath}/attachments`, Command<Blob, Attachment> & { query: { name: string } }>
   & Record<`GET ${ChannelPath}/attachments/{attachment}/content`, Response<AttachmentContent>>
+  & Record<`GET ${AttemptPath}/worktree`, Query<{ start?: number; revision?: string }, WorktreePreview>>
+  & Record<`GET ${AttemptPath}/worktree/file`, Query<{ revision: string; key: string; cursor?: string }, WorktreeDiffPage>>
+  & Record<`GET ${AttemptPath}/worktree/patch`, Query<{ revision: string }, Blob>>
+  & Record<`GET ${AttemptPath}/worktree/three-way`, Query<{ revision: string }, WorktreeThreeWayPlan>>
+  & Record<`GET ${AttemptPath}/worktree/three-way/diff`, Query<{ revision: string; version: string; file: string; cursor?: string }, WorktreeDiffPage>>
+  & Record<`GET ${AttemptPath}/worktree/discard`, Response<WorktreeDiscardPreview>>
+  & Record<`POST ${AttemptPath}/worktree/discard`, Command<WorktreeDiscardInput, Attempt>>
+  & Record<`POST ${AttemptPath}/release-worktree`, Command<null, Attempt>>
+  & Record<`POST ${AttemptPath}/apply-worktree`, Command<WorktreeApplyInput, WorktreeApplyResult>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/reconcile`, Command<ReconcileInput, ReconcileResult>>
   & Record<`GET ${ProjectPath}/project-experiences`, Query<PageQuery & { q?: string; channel_id?: ID }, Page<ProjectExperience>>>
