@@ -86,15 +86,24 @@ func (s *Service) CreateDirectChat(ctx context.Context, in domain.DirectChatInpu
 	})
 }
 
-func (s *Service) directChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
+func (s *Service) readableDirectChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
 	c, err := r.DirectChat(id)
 	if err != nil {
 		return c, err
 	}
-	if c.NodeID != s.defaultNode || c.OwnerID != domain.LocalUser || c.WorkspaceID == "" || c.ID != id || c.Session.Generation < 1 || c.Session.ID == "" {
+	if c.NodeID != s.defaultNode || c.OwnerID != domain.LocalUser || c.WorkspaceID == "" || c.ID != id ||
+		!c.ReadOnly && (c.Session.Generation < 1 || c.Session.ID == "") {
 		return domain.DirectChat{}, domain.Forbidden
 	}
 	return c, nil
+}
+
+func (s *Service) directChat(r domain.Reader, id domain.ID) (domain.DirectChat, error) {
+	c, err := s.readableDirectChat(r, id)
+	if err == nil && c.ReadOnly {
+		return domain.DirectChat{}, domain.Problem{Code: domain.Forbidden, Message: "关联项目已永久删除，此私聊仅能查看历史消息，不能发送或访问附件"}
+	}
+	return c, err
 }
 
 func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op string, m domain.Mutation, change func(domain.Transaction, *[]domain.Event, domain.DirectChat) (T, error)) (T, error) {
@@ -110,7 +119,7 @@ func mutateDirect[T any](ctx context.Context, s *Service, id domain.ID, op strin
 
 func (s *Service) DirectHistory(ctx context.Context, id domain.ID, q domain.HistoryQuery) (domain.Page[domain.Message], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Message], error) {
-		if _, err := s.directChat(r, id); err != nil {
+		if _, err := s.readableDirectChat(r, id); err != nil {
 			return domain.Page[domain.Message]{}, err
 		}
 		if q.AfterSequence < 0 || q.MessageID != "" && (q.AfterSequence > 0 || q.Before != "") ||
@@ -125,7 +134,12 @@ func (s *Service) ReadDirectChat(ctx context.Context, id domain.ID, in domain.Di
 	if in.ThroughMessageID == "" {
 		return domain.DirectChat{}, domain.Invalid
 	}
-	return mutateDirect(ctx, s, id, "read_direct_chat", m, func(tx domain.Transaction, events *[]domain.Event, c domain.DirectChat) (domain.DirectChat, error) {
+	var c domain.DirectChat
+	return guardedMutation(ctx, s, "read_direct_chat", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		c, err = s.readableDirectChat(tx, id)
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.DirectChat, error) {
 		msg, err := tx.DirectMessage(id, in.ThroughMessageID)
 		if err != nil {
 			return domain.DirectChat{}, err
@@ -156,6 +170,8 @@ func (s *Service) UploadDirectAttachment(ctx context.Context, id domain.ID, name
 }
 
 func (s *Service) DirectAttachmentContent(ctx context.Context, id, fileID domain.ID) (domain.AttachmentContent, error) {
+	s.workspaceAdmission.RLock()
+	defer s.workspaceAdmission.RUnlock()
 	file, err := view(ctx, s, func(r domain.Reader) (domain.Attachment, error) {
 		if _, err := s.directChat(r, id); err != nil {
 			return domain.Attachment{}, err
@@ -246,7 +262,8 @@ func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain
 
 func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.DirectActivity, error) {
 	a, err := view(ctx, s, func(r domain.Reader) (domain.DirectActivity, error) {
-		if _, err := s.directChat(r, id); err != nil {
+		c, err := s.readableDirectChat(r, id)
+		if err != nil || c.ReadOnly {
 			return domain.DirectActivity{}, err
 		}
 		return r.DirectActivity(id)

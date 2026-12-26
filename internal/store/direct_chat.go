@@ -76,10 +76,29 @@ CREATE UNIQUE INDEX IF NOT EXISTS direct_busy ON direct_turns(chat_id) WHERE sta
 CREATE INDEX IF NOT EXISTS direct_pending ON direct_turns(state,input_sequence);
 CREATE INDEX IF NOT EXISTS direct_turn_order ON direct_turns(chat_id,input_sequence);
 CREATE INDEX IF NOT EXISTS direct_chat_pending ON direct_turns(chat_id,input_sequence) WHERE state='queued';
+CREATE TABLE IF NOT EXISTS retired_direct_chats (
+	chat_id TEXT PRIMARY KEY REFERENCES direct_chats(id),
+	project_id TEXT NOT NULL REFERENCES audit_projects(project_id),
+	project_name TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS retain_project_direct_chats BEFORE DELETE ON projects BEGIN
+	INSERT INTO retired_direct_chats(chat_id,project_id,project_name)
+		SELECT id,OLD.id,OLD.name FROM direct_chats WHERE project_id=OLD.id;
+	UPDATE direct_chats SET project_id=NULL,session_json='{}' WHERE project_id=OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS reject_retired_direct_messages BEFORE INSERT ON direct_messages
+WHEN EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=NEW.chat_id)
+BEGIN SELECT RAISE(ABORT,'已删除项目的私聊只保留历史消息'); END;
+CREATE TRIGGER IF NOT EXISTS reject_retired_direct_turns BEFORE INSERT ON direct_turns
+WHEN EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=NEW.chat_id)
+BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能继续执行'); END;
+CREATE TRIGGER IF NOT EXISTS reject_retired_direct_files BEFORE INSERT ON direct_attachments
+WHEN EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=NEW.chat_id)
+BEGIN SELECT RAISE(ABORT,'已删除项目的私聊不能上传附件'); END;
 `
 
 const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_id,b.name,b.defaults_json->'$.avatar',
-	COALESCE(c.project_id,''),COALESCE(p.name,''),c.title,c.session_json,c.created_at,c.updated_at,
+	COALESCE(c.project_id,''),COALESCE(h.project_name,p.name,''),h.chat_id IS NOT NULL,c.title,c.session_json,c.created_at,c.updated_at,
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND sequence=c.read_sequence),''),
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id ORDER BY sequence DESC LIMIT 1),''),
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
@@ -88,12 +107,13 @@ const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_
 	FROM direct_chats c JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
 	JOIN execution_nodes n ON n.id=c.node_id AND n.is_default=1
 	LEFT JOIN projects p ON p.id=c.project_id
+	LEFT JOIN retired_direct_chats h ON h.chat_id=c.id
 	WHERE c.workspace_id=? AND c.owner_id=? AND
 	(c.project_id IS NULL OR p.workspace_id=c.workspace_id AND p.node_id=c.node_id AND p.archived_at IS NULL)`
 
 func scanDirectChat(row scanner) (c domain.DirectChat, err error) {
 	err = row.Scan(&c.ID, &c.WorkspaceID, &c.OwnerID, &c.NodeID, &c.BotID, &c.BotName, jsonInto(&c.BotAvatar),
-		&c.ProjectID, &c.ProjectName, &c.Title, jsonInto(&c.Session), when(&c.CreatedAt), when(&c.UpdatedAt),
+		&c.ProjectID, &c.ProjectName, &c.ReadOnly, &c.Title, jsonInto(&c.Session), when(&c.CreatedAt), when(&c.UpdatedAt),
 		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread)
 	return
 }
@@ -113,7 +133,8 @@ func (r repository) InsertDirectChat(c domain.DirectChat) error {
 }
 
 func (r repository) SaveDirectSession(id domain.ID, prior, next domain.DirectSession) error {
-	return r.change(`UPDATE direct_chats SET session_json=? WHERE id=? AND session_json=?`,
+	return r.change(`UPDATE direct_chats SET session_json=? WHERE id=? AND session_json=?
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=direct_chats.id)`,
 		domain.PreconditionFailed, asJSON(next), id, asJSON(prior))
 }
 
@@ -182,6 +203,7 @@ func (r repository) DirectContext(chat domain.ID, after, before int64) ([]domain
 	items, err := readList(r, scanDirectMessage, directMessageSelect+`
 		JOIN direct_turns t ON t.chat_id=m.chat_id AND (m.sequence=t.input_sequence OR m.id=t.reply_message_id)
 		WHERE t.chat_id=? AND t.state='succeeded' AND t.input_sequence>? AND t.input_sequence<?
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=t.chat_id)
 		ORDER BY t.input_sequence DESC,m.sequence DESC LIMIT 64`, chat, after, before)
 	slices.Reverse(items)
 	return items, err
@@ -201,7 +223,8 @@ func (r repository) DirectAttachment(chat, id domain.ID) (domain.Attachment, err
 }
 
 func (r repository) DirectMessageFiles(chat, message domain.ID) ([]domain.Attachment, error) {
-	return readList(r, scanDirectFile, directFileSelect+` AND a.source_message_id=? ORDER BY a.created_at,a.id`, chat, domain.LocalUser, message)
+	return readList(r, scanDirectFile, directFileSelect+` AND a.source_message_id=?
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=a.chat_id) ORDER BY a.created_at,a.id`, chat, domain.LocalUser, message)
 }
 
 func (r repository) InsertDirectAttachment(a domain.Attachment) error {
@@ -210,7 +233,8 @@ func (r repository) InsertDirectAttachment(a domain.Attachment) error {
 }
 
 func (r repository) BindDirectAttachment(chat, id, message domain.ID) error {
-	return r.change(`UPDATE direct_attachments SET source_message_id=? WHERE chat_id=? AND id=? AND author_id=? AND source_message_id IS NULL`,
+	return r.change(`UPDATE direct_attachments SET source_message_id=? WHERE chat_id=? AND id=? AND author_id=? AND source_message_id IS NULL
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=direct_attachments.chat_id)`,
 		domain.NotFound, message, chat, id, domain.LocalUser)
 }
 
@@ -222,6 +246,7 @@ func (r repository) EnqueueDirectTurn(id domain.ID, m domain.Message) error {
 func (r repository) DirectQueue() ([]domain.ID, error) {
 	return readList(r, func(row scanner) (id domain.ID, err error) { err = row.Scan(&id); return },
 		`SELECT t.id FROM direct_turns t WHERE t.state='queued'
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=t.chat_id)
 		AND NOT EXISTS(SELECT 1 FROM direct_turns a WHERE a.chat_id=t.chat_id AND a.state IN `+activeRunStates+`)
 		AND NOT EXISTS(SELECT 1 FROM direct_turns a WHERE a.chat_id=t.chat_id AND a.state='queued' AND a.input_sequence<t.input_sequence)
 		ORDER BY t.input_sequence LIMIT 100`)

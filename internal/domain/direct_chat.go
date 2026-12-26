@@ -18,6 +18,7 @@ type DirectChat struct {
 	BotName              string          `json:"bot_name"`
 	BotAvatar            BotAvatar       `json:"bot_avatar"`
 	ProjectName          string          `json:"project_name,omitempty"`
+	ReadOnly             bool            `json:"read_only,omitempty"`
 	Unread               int             `json:"unread"`
 	ThroughMessageID     ID              `json:"through_message_id,omitempty"`
 	LastMessageID        ID              `json:"last_message_id,omitempty"`

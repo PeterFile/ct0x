@@ -36,7 +36,7 @@ const compactionUsage = usageFields + `COALESCE(a.payload_json->>'$.provider_id'
 	AND a.event_type IN ('session_compaction_result','native_compaction_failed')
 	AND a.payload_json->>'$.accounting' IS NOT NULL`
 
-const directUsage = `SELECT COALESCE(s.project_id,''),COALESCE(p.name,''),'',s.title,'','','',b.name,r.session_id,
+const directUsage = `SELECT COALESCE(s.project_id,h.project_id,''),COALESCE(p.name,h.project_name,''),'',s.title,'','','',b.name,r.session_id,
 	s.id,b.id,route.provider_id,route.account_id,COALESCE(pa.label,''),r.id,r.id,m.id,COALESCE(r.reply_message_id,''),` + runUsageEvidence + `
 	FROM direct_turns r JOIN direct_chats s ON s.id=r.chat_id
 	JOIN bots b ON b.id=s.bot_id AND b.workspace_id=s.workspace_id
@@ -44,16 +44,17 @@ const directUsage = `SELECT COALESCE(s.project_id,''),COALESCE(p.name,''),'',s.t
 	JOIN (SELECT id,route_json->>'$.provider_id' AS provider_id,COALESCE(route_json->>'$.account_id','') AS account_id,
 		COALESCE(route_json->>'$.model','') AS model FROM direct_turns) route ON route.id=r.id
 	LEFT JOIN projects p ON p.id=s.project_id
+	LEFT JOIN retired_direct_chats h ON h.chat_id=s.id
 	LEFT JOIN provider_accounts pa ON pa.id=route.account_id AND pa.provider_id=route.provider_id
 	WHERE s.workspace_id=? AND s.owner_id=? AND r.receipt_json<>'null'`
 
 func (r repository) UsageReceipts(q domain.UsageQuery, visit func(domain.UsageReceipt)) error {
 	read := func(query string, args ...any) error {
-		direct := query == directUsage
-		query, args = optionalFilter(query, "s.project_id", q.ProjectID, args)
-		if direct {
+		if query == directUsage {
+			query, args = optionalFilter(query, "COALESCE(s.project_id,h.project_id)", q.ProjectID, args)
 			query, args = optionalFilter(query, "r.session_id", q.SessionID, args)
 		} else {
+			query, args = optionalFilter(query, "s.project_id", q.ProjectID, args)
 			query, args = optionalFilter(query, "s.channel_id", q.ChannelID, args)
 			query, args = optionalFilter(query, "s.task_id", q.TaskID, args)
 			query, args = optionalFilter(query, "s.member_id", q.MemberID, args)

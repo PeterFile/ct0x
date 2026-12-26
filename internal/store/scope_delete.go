@@ -97,6 +97,7 @@ func scanBool(row scanner) (bool, error) {
 func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) error {
 	return r.exec(`WITH scoped_ids AS (
 		SELECT id FROM channels WHERE project_id=?1 AND (?2='' OR id=?2)
+		UNION ALL SELECT id FROM direct_chats WHERE project_id=?1 AND ?2=''
 
 		UNION ALL SELECT id FROM turns WHERE `+purgeScope+`
 		UNION ALL SELECT id FROM decisions WHERE `+purgeScope+`
