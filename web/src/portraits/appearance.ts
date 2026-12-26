@@ -86,8 +86,11 @@ function optionId(value: unknown, aliases: Record<string, string>) {
 }
 
 export function readAvatarDraft(id: string): Appearance {
+  return storedAppearance(id, readLocal<{ shape?: unknown; tint?: unknown } | null>(avatarKey + id, null));
+}
+
+export function storedAppearance(id: string, value?: { shape?: unknown; tint?: unknown } | null): Appearance {
   const initial = defaultAppearance(id);
-  const value = readLocal<{ shape?: unknown; tint?: unknown } | null>(avatarKey + id, null);
   if (!value) return initial;
   const shape = optionId(value.shape, legacyShapes);
   const tint = optionId(value.tint, legacyTints);

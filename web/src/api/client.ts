@@ -2,7 +2,7 @@ import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -223,6 +223,39 @@ function checkApplyReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkBotReceipt(write: Write, result: unknown) {
+  if ((write.method === "POST" && write.path === api + "/bots") ||
+      (write.method === "PUT" && /^\/api\/v1\/bots\/[^/]+$/.test(write.path))) {
+    const input = write.body as (Partial<BotInput> & { template_profile_id?: string }) | undefined;
+    const bot = result as Bot | undefined;
+    if (!bot?.id || !bot.workspace_id || !bot.name || !bot.role || !bot.provider_id || !bot.avatar?.shape || !bot.avatar.tint || !input ||
+        (write.method === "PUT" ? write.path !== api + "/bots/" + encodeURIComponent(bot.id) :
+          bot.template_profile_id !== input.template_profile_id) ||
+        (input.name && bot.name !== input.name) || (input.role && bot.role !== input.role) ||
+        (input.provider_id && bot.provider_id !== input.provider_id) ||
+        (input.model !== undefined && (bot.model ?? "") !== input.model) ||
+        (input.thinking_level !== undefined && (bot.thinking_level ?? "") !== input.thinking_level) ||
+        (input.avatar && (bot.avatar.shape !== input.avatar.shape || bot.avatar.tint !== input.avatar.tint)) ||
+        (input.skills && JSON.stringify(bot.skills ?? []) !== JSON.stringify(input.skills))) {
+      throw new ApiError(0, { code: "unavailable", message: "Bot 回执与原请求不符，请核对工作区的 Bot 资料。" });
+    }
+  }
+  if ((write.method !== "POST" && write.method !== "PATCH") ||
+      !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/members(?:\/[^/]+)?$/.test(write.path)) return;
+  const input = write.body as BotMemberInput | undefined;
+  if (!input?.bot_id) return;
+  const member = result as Member | undefined;
+  const expected = input.bot_overrides;
+  const actual = member?.bot_overrides;
+  if (!member?.id || member.status !== "active" || member.bot_id !== input.bot_id || !actual ||
+      channelPath(member) + "/members" + (write.method === "PATCH" ? "/" + encodeURIComponent(member.id) : "") !== write.path ||
+      (actual.role ?? "") !== (expected?.role ?? "") || actual.model?.provider_id !== expected?.model?.provider_id ||
+      (actual.model?.model ?? "") !== (expected?.model?.model ?? "") ||
+      (actual.model?.thinking_level ?? "") !== (expected?.model?.thinking_level ?? "")) {
+    throw new ApiError(0, { code: "unavailable", message: "频道配置回执与原请求不符，请核对频道和 Bot。" });
+  }
+}
+
 function checkDeleteReceipt(write: Write, result: unknown) {
   if (write.method === "DELETE" && /^\/api\/v1\/agent-profiles\/[^/]+$/.test(write.path)) {
     const profile = result as AgentProfile | undefined;
@@ -403,6 +436,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);
+    checkBotReceipt(write, value);
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);

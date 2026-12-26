@@ -29,6 +29,7 @@ import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnsw
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
+import { Bots } from "./features/members/Bots";
 import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -49,7 +50,7 @@ type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "profiles" | "journal" | keyof typeof globalOperations;
+type GlobalPage = "bots" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = { path: string; subareaId?: string; id: string; ticket: number; focusNotice?: boolean };
 const selectionKey = "aw:v1:selection";
@@ -259,7 +260,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
-  const providers = useQuery<ProviderStatus[]>(page === "profiles" || loadMembers ? `${api}/providers` : "", providerRevision);
+  const providers = useQuery<ProviderStatus[]>(page === "profiles" || page === "bots" || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + projectRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
@@ -711,6 +712,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
+    { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
     { id: "journal", label: "写入待确认", reminder: queued ? String(queued) : undefined },
   ];
@@ -930,7 +932,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
+    page={page === "bots" ? <Bots providers={providers.data ?? []} revision={revision("bot")} templateRevision={revision("agent_profile")}
+      onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
+      page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
@@ -1080,7 +1084,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name}
+        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name} botRevision={revision("bot")}
             members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
             onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
             catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
@@ -1124,7 +1128,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
-        {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]}
+        {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}
           onMutation={() => { invalidate("member"); invalidate("decision"); }} />}
       </MemberWork>

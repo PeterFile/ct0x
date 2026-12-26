@@ -1,0 +1,184 @@
+import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
+import { useCatalog, useQuery } from "../../api/queries";
+import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
+import { Icon } from "../../Icon";
+import { AccountField } from "./AccountField";
+import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
+import { ModelFields } from "./ModelFields";
+import { peopleInput } from "./peopleInput";
+import { ProfileSummary } from "./ProfileSummary";
+
+export function BotMemberEditor({ member, members, path, revision, providers, onClose, onMutation }: {
+  member?: Member; members: Member[]; path: string; revision: number; providers: ProviderStatus[];
+  onClose: () => void; onMutation: () => void;
+}) {
+  const modal = useRef<HTMLDialogElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const roleError = useId();
+  const [refresh, retry] = useReducer(n => n + 1, 0);
+  const [selected, setSelected] = useState<string>();
+  const [draft, setDraft] = useState<BotOverrides>(member?.bot_overrides ?? {});
+  const [role, setRole] = useState(!!member?.bot_overrides?.role);
+  const [model, setModel] = useState(!!member?.bot_overrides?.model);
+  const [invalid, setInvalid] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Write>();
+  const [failure, setFailure] = useState("");
+  const [leaving, setLeaving] = useState<"close" | "back">();
+  const list = useCatalog<Bot>(member ? "" : api + "/bots", revision + refresh);
+  const record = useQuery<Bot>(member?.bot_id ? api + "/bots/" + encodeURIComponent(member.bot_id) : "", revision + refresh);
+  const catalog = member ? record : list;
+  const loading = !("revision" in catalog) || catalog.revision !== revision + refresh;
+  const browsing = !member && !selected;
+  const bot = member ? record.data : list.data?.find(item => item.id === selected);
+  const provider = (model && draft.model?.provider_id) || bot?.provider_id;
+  const joined = new Set(members.flatMap(item => item.status === "active" && item.bot_id ? [item.bot_id] : []));
+  const duplicate = !!selected && joined.has(selected);
+  const unavailable = loading || !!catalog.error || !bot || duplicate || !!member && bot.id !== member.bot_id;
+  const title = member ? "编辑频道配置" : browsing ? "选用已有 Bot" : "将 Bot 加入频道";
+
+  useLayoutEffect(() => {
+    const dialog = modal.current!;
+    if (!dialog.open) dialog.showModal();
+    dialog.scrollTop = 0;
+    dialog.querySelector<HTMLInputElement>("input")?.focus();
+  }, [browsing, bot?.id]);
+
+  useLayoutEffect(() => {
+    if (leaving) keep.current?.focus();
+    else if (failure && !busy) submit.current?.focus();
+  }, [leaving, failure, busy]);
+
+  function close() {
+    modal.current?.close();
+    onClose();
+  }
+
+  function leave(destination: "back" | "close" = "close") {
+    if (busy) return;
+    if (leaving) {
+      setLeaving(undefined);
+      closeButton.current?.focus();
+    } else if (dirty || pending) setLeaving(destination);
+    else if (destination === "back") back();
+    else close();
+  }
+
+  function back() {
+    setSelected(undefined);
+    setLeaving(undefined);
+    setDraft({});
+    setDirty(false);
+    setRole(false);
+    setModel(false);
+    setInvalid(false);
+    setFailure("");
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || leaving || !bot || (unavailable && !pending)) return;
+    const endpoint = path + "/members" + (member ? "/" + encodeURIComponent(member.id) : "");
+    const method = member ? "PATCH" : "POST";
+    let body = pending?.body as BotMemberInput | undefined;
+    if (!body) {
+      const input = peopleInput(new FormData(event.currentTarget));
+      if (role && !input.role) {
+        setInvalid(true);
+        form.current?.querySelector("textarea")?.focus();
+        return;
+      }
+      const bot_overrides: BotOverrides = {};
+      if (role) bot_overrides.role = input.role;
+      if (model && input.provider_id) {
+        bot_overrides.model = { provider_id: input.provider_id, model: input.model, thinking_level: input.thinking_level };
+      }
+      body = { bot_id: bot.id, bot_overrides, account_policy: input.account_policy };
+    }
+    setBusy(true);
+    setFailure("");
+    try {
+      await request<Member>(endpoint, { method, body, key: pending?.key });
+      close();
+      onMutation();
+    } catch (error) {
+      setPending(pendingWrites().find(write => write.path === endpoint && write.method === method &&
+        JSON.stringify(write.body) === JSON.stringify(body)));
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function change() {
+    setDirty(true);
+    setFailure("");
+    setInvalid(false);
+  }
+
+  return <dialog className="ui-dialog bot-dialog" ref={modal} aria-label={title}
+    onCancel={event => { event.preventDefault(); leave(); }}>
+    <header>
+      <h3>{title}</h3>
+      {!busy && (pending || dirty) && <span className="people-hint">{pending ? "保存待确认" : "未保存"}</span>}
+      <button className="icon-button" ref={closeButton} type="button" aria-label="关闭" disabled={busy} onClick={() => leave()}>
+        <Icon name="close" />
+      </button>
+    </header>
+    {browsing ? <BotChoices items={list.data} joined={joined} providers={providers} loading={loading} error={list.error}
+      retry={retry} onChoose={item => setSelected(item.id)} /> : <>
+      {!pending && <CatalogStatus label=" Bot" error={catalog.error} loading={loading} retry={retry} />}
+      {!pending && !loading && !catalog.error && unavailable &&
+        <p role="alert">{duplicate ? "此 Bot 已加入频道。" : "未找到此 Bot，请重新选择。"}</p>}
+      {bot && <form ref={form} className="ws-form bot-form bot-channel" onSubmit={save} aria-busy={busy}
+        onChange={event => { if (event.currentTarget.contains(event.target)) change(); }}>
+        <div className="profile-identity">
+          <BotPortrait bot={bot} />
+          <div><strong>{bot.name}</strong><p>头像和默认配置由工作区的「Bot 管理」维护。</p></div>
+        </div>
+        <p className="people-hint">修改仅影响此频道，从下一轮生效。取消覆盖即可跟随 Bot 默认配置。</p>
+        <fieldset disabled={busy || !!pending || !!leaving}>
+          <label className="bot-override">
+            <input type="checkbox" checked={role} onChange={event => setRole(event.target.checked)} />覆盖角色
+          </label>
+          {role ? <label className="ws-field"><span>频道角色<span className="ws-required" aria-hidden="true"> *</span></span>
+            <textarea name="role" rows={3} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
+              onChange={event => setDraft({ ...draft, role: event.target.value })}
+              aria-invalid={invalid || undefined} aria-describedby={invalid ? roleError : undefined} />
+            {invalid && <span id={roleError} className="people-error" role="alert">请输入频道角色，或取消覆盖。</span>}
+          </label> : <p className="bot-default-role">{bot.role}</p>}
+          <label className="bot-override">
+            <input type="checkbox" checked={model} onChange={event => setModel(event.target.checked)} />覆盖模型
+          </label>
+          {model ? <ModelFields providers={providers} initial={draft.model ?? bot} withAccount={false}
+            onApply={next => {
+              setDraft({ ...draft, model: { provider_id: next.agent, model: next.model, thinking_level: next.level } });
+              change();
+            }} /> : <ProfileSummary profile={bot} providers={providers} />}
+          <AccountField key={provider} provider={providers.find(item => item.id === provider)} owner={member?.id}
+            changed={!!member && member.provider_id !== provider} />
+        </fieldset>
+        {failure && <p role="alert">{failure}{pending && " 原请求见「写入待确认」。"}</p>}
+        {leaving ? <div className="template-exit">
+          <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : "离开会放弃本次频道配置修改。"}</p>
+          <div className="button-row">
+            <button type="button" className="button-secondary" ref={keep} onClick={() => leave()}>{pending ? "留在此处" : "继续编辑"}</button>
+            <button type="button" className={pending ? "button-secondary" : "danger"} onClick={leaving === "back" ? back : close}>
+              {pending ? "退出编辑" : "放弃修改"}
+            </button>
+          </div>
+        </div> : <div className="button-row">
+          {!member && !pending && <button type="button" className="button-secondary" disabled={busy} onClick={() => leave("back")}>返回 Bot 列表</button>}
+          <button className="primary" type="submit" ref={submit} disabled={busy || unavailable && !pending}>
+            {busy ? "正在保存…" : pending ? "原样重试" : member ? "保存频道配置" : "加入频道"}
+          </button>
+        </div>}
+      </form>}
+    </>}
+  </dialog>;
+}
