@@ -404,3 +404,38 @@ it("同一 Bot 的两段私聊各自恢复上次阅读位置", async () => {
   await screen.findByText("记录 7");
   expect(timeline().scrollTop).toBe(325);
 });
+
+it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返回保留用量页和先前会话", async () => {
+  const { feeds, fetcher } = setup([chat(a, "访谈"), chat(b, "周报")]);
+  feeds.set(b, [message(b, "周报提问"), message(b, "周报答复", 2)]);
+  const usage = { input: 10, output: 8, cache_read: 0, cache_write: 0 };
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    if (url === base + "/me/budgets") return Response.json({ revision: 0, limits: [], rates: [], pending: [] });
+    if (!url.startsWith(base + "/me/usage?")) return fetcher(url, init);
+    return Response.json({
+      totals: { ...usage, calls: 1, aggregates: 0, unknown_costs: 1, unknown_cache_writes: 0 },
+      items: [{ ...usage, id: "r", kind: "call", time: "2026-12-26T10:00:00Z", direct_chat_id: b,
+        project_id: "", channel_name: "周报", bot_id: bot.id, member_id: "", member_name: bot.name, model: "校对模型",
+        session_id: "s", cost_basis: "unknown", message_id: "m1", reply_message_id: "m2" }],
+      rankings: {}, days: [], next_cursor: "",
+    });
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 访谈" }));
+  type("访谈草稿");
+  fireEvent.click(button("工作区设置"));
+  fireEvent.click(button("工作区用量"));
+  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  fireEvent.click(await settings.findByText("林青 校对模型"));
+  expect(location.hash).not.toContain(a);
+  fireEvent.change(settings.getByLabelText("排行维度"), { target: { value: "session" } });
+  expect(location.hash).not.toContain("direct=");
+  fireEvent.click(settings.getByRole("button", { name: "查看答复" }));
+  expect((await screen.findByText("周报答复")).closest("article")).toHaveAttribute("aria-current", "location");
+  expect(location.hash).toBe("#aw?direct=" + b);
+  await back();
+  const previous = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  expect(await previous.findByText("私聊 周报 模型调用")).toBeVisible();
+  fireEvent.click(previous.getByRole("button", { name: "关闭设置，返回聊天" }));
+  expect(input()).toHaveValue("访谈草稿");
+});

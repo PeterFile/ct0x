@@ -353,11 +353,13 @@ export interface HistoryQuery extends PageQuery {
   after_sequence?: number;
 }
 
-export type TaskStatus = "queued" | "running" | "waiting_answer" | "partial" | "awaiting_review" | "blocked" | "completed" | "stopped" | "failed";
+export type TaskStatus = "queued" | "running" | "waiting_answer" | "waiting_dependencies" | "dependency_failed"
+  | "partial" | "awaiting_review" | "blocked" | "completed" | "stopped" | "failed";
 export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
   title: string;
+  depends_on?: ID[];
   description?: string;
   requirement?: string;
   assignee_member_id?: ID;
@@ -431,7 +433,18 @@ export interface TaskEvent {
   at: Timestamp;
 }
 
+export type TaskDependencyWarning = { task_id: ID; title: string; attempt_id: ID };
+export type TaskGraphNode = Pick<Task, "id" | "title" | "status" | "assignee_member_id" | "pause_state" | "active_attempt_id" | "cancelled_at"> & {
+  depends_on: ID[];
+  editable: boolean;
+  warnings?: TaskDependencyWarning[];
+};
+export type TaskGraph = { nodes: TaskGraphNode[] };
+export type TaskDependencyInput = { expected: ID[]; depends_on: ID[] };
+export type TaskRestoreInput = { active_attempt_id: ID } | { cancelled_at: Timestamp };
+
 export interface TaskDetails extends Task {
+  warnings?: TaskDependencyWarning[];
   activity?: TaskEvent[];
   handover_pending?: boolean;
   startable: boolean;
@@ -1283,6 +1296,9 @@ export type REST = {
   & Record<`GET ${ChannelPath}/tasks`, Paged<Task>>
   & Record<`POST ${ChannelPath}/tasks`, Command<TaskInput, Task>>
   & Record<`POST ${ChannelPath}/subareas`, Command<SubareaInput, Task>>
+  & Record<`GET ${ChannelPath}/task-graph`, Response<TaskGraph>>
+  & Record<`PUT ${TaskPath}/dependencies`, Command<TaskDependencyInput, Task>>
+  & Record<`POST ${TaskPath}/restore`, Command<TaskRestoreInput, Task>>
   & Record<`GET ${TaskPath}`, Response<TaskDetails>>
   & Record<`POST ${TaskPath}/pause` | `POST ${TaskPath}/resume`, Command<Record<string, never>, Task>>
   & Record<`POST ${TaskPath}/cancel`, Command<{ reason?: string }, Task>>

@@ -98,49 +98,58 @@ func requeueRunBatch(tx domain.Transaction, events *[]domain.Event, t domain.Tur
 
 func (s *Service) StartAttempt(ctx context.Context, scope domain.Scope, id domain.ID, in domain.AttemptInput, m domain.Mutation) (domain.Attempt, error) {
 	return mutateScope(ctx, s, "start_attempt:"+string(id), domain.LocalUser, scope, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Attempt, error) {
-		var a domain.Attempt
-		t, err := tx.Task(scope, id)
-		if err != nil {
-			return a, err
-		}
-		if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
-			return a, domain.Forbidden
-		}
-		if t.ActiveAttemptID != "" {
-			previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
-			if err != nil {
-				return a, err
-			}
-			if scheduler.Active(previous.State) {
-				return a, domain.Conflict
-			}
-		}
-		if _, err := taskAuthority(tx, scope, t); err != nil {
-			return a, err
-		}
-		if err := checkAttemptRoot(tx, scope, t); err != nil {
-			return a, err
-		}
-		a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
-			AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
-		if err := tx.SaveAttempt(a); err != nil {
-			return a, err
-		}
-		t.ActiveAttemptID = a.ID
-		if err := tx.SaveTask(t.Task); err != nil {
-			return a, err
-		}
-		message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
-		if err != nil {
-			return a, err
-		}
-		if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
-			AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {
-			return a, err
-		}
-		emit(events, domain.EventTask, scope, id)
-		return a, nil
+		return startAttempt(tx, events, scope, id)
 	})
+}
+
+func startAttempt(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, id domain.ID) (domain.Attempt, error) {
+	var a domain.Attempt
+	t, err := tx.Task(scope, id)
+	if err != nil {
+		return a, err
+	}
+	if t.PauseState != "" || t.Status != domain.TaskOpen || t.Assignment == nil || t.Mandate == nil || t.Mandate.ID != t.Assignment.MandateID {
+		return a, domain.Forbidden
+	}
+	if pending, _, err := tx.TaskDependencyState(scope, id); err != nil {
+		return a, err
+	} else if pending {
+		return a, domain.Problem{Code: domain.Conflict, Message: "前置任务全部完成后将自动启动，请勿重复开始"}
+	}
+	if t.ActiveAttemptID != "" {
+		previous, err := tx.Attempt(scope.ProjectID, t.ActiveAttemptID)
+		if err != nil {
+			return a, err
+		}
+		if scheduler.Active(previous.State) {
+			return a, domain.Conflict
+		}
+	}
+	if _, err := taskAuthority(tx, scope, t); err != nil {
+		return a, err
+	}
+	if err := checkAttemptRoot(tx, scope, t); err != nil {
+		return a, err
+	}
+	a = domain.Attempt{ID: newID(), ProjectID: scope.ProjectID, ChannelID: scope.ChannelID, TaskID: id, TaskRevision: t.Revision,
+		AssignmentID: t.Assignment.ID, ActorID: domain.LocalUser, State: domain.RunStarting, CreatedAt: now(), UpdatedAt: now()}
+	if err := tx.SaveAttempt(a); err != nil {
+		return a, err
+	}
+	t.ActiveAttemptID = a.ID
+	if err := tx.SaveTask(t.Task); err != nil {
+		return a, err
+	}
+	message, err := recordTaskMessage(tx, events, scope, t.ID, domain.LocalUser, domain.SourcePolicy, "开始执行任务："+t.Title)
+	if err != nil {
+		return a, err
+	}
+	if _, err := enqueue(tx, events, message, t.Assignment.MemberID, domain.Wakeup{Reason: "start_attempt", TaskID: id,
+		AssignmentID: t.Assignment.ID, AttemptID: a.ID}); err != nil {
+		return a, err
+	}
+	emit(events, domain.EventTask, scope, id)
+	return a, nil
 }
 
 func execution(r domain.Reader, project, id domain.ID) (domain.Attempt, domain.Turn, error) {

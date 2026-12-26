@@ -18,6 +18,11 @@ func createTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	if err := tx.SaveTask(t); err != nil {
 		return t, err
 	}
+	if len(in.DependsOn) > 0 {
+		if err := replaceTaskDependencies(tx, t, in.DependsOn); err != nil {
+			return t, err
+		}
+	}
 	emit(events, domain.EventTask, scope, t.ID)
 	return t, nil
 }
@@ -83,9 +88,19 @@ func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, i
 	if err != nil {
 		return t, err
 	}
-	err = seedTask(tx, events, notice.Scope, t, a, notice)
+	return queueNewTask(tx, events, notice.Scope, t, a, notice)
+}
+
+func queueNewTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, t domain.Task, a domain.Assignment, notice domain.Message) (domain.Task, error) {
+	if err := seedTask(tx, events, scope, t, a, notice); err != nil {
+		return t, err
+	}
+	if len(t.DependsOn) > 0 {
+		view, err := tx.TaskView(scope, t.ID)
+		return view.Task, err
+	}
 	t.Status = domain.TaskQueued
-	return t, err
+	return t, nil
 }
 
 func recordMessage(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, actor domain.ID, source domain.SourceKind, content string) (domain.Message, error) {
@@ -251,7 +266,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 		return w, err
 	}
 	if t.Status == domain.TaskCompleted && source.ID == "" && in.Constraint == "" {
-		if err := reopenTask(tx, scope, t, ""); err != nil {
+		if err := reopenTask(tx, events, scope, t, ""); err != nil {
 			return w, err
 		}
 		t, err = tx.Task(scope, id)

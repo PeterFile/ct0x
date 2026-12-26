@@ -115,7 +115,7 @@ const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   tasks: ["task", "turn", "decision", "delivery", "member", "provider", "policy"],
   changes: ["turn", "task", "member"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
-  usage: ["turn", "session", "project", "channel", "member", "task"],
+  usage: ["turn", "session", "project", "channel", "direct_chat", "member", "task"],
   runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
   skills: ["skill"], reconcile: ["turn", "task"],
 };
@@ -877,7 +877,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
     request={request} closeLabel={scopedPage ? mobile ? "返回聊天" : "关闭详情" : undefined}
     onClose={page ? undefined : () => setPanel(undefined)}
-    onMessageJump={origin => navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
+    onMessageJump={origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
+      navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
 
   const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>
     <p role="alert">{answerIssue}</p>

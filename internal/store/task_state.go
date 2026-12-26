@@ -111,9 +111,9 @@ const taskPhase = `CASE
 		WHERE a.task_id=t.id AND a.status='active' AND (m.status<>'active' OR
 			m.task_revision_at_admission<>t.revision OR m.assignee_member_id IS NOT a.worker_member_id)) THEN 'blocked'
 	WHEN (` + taskPauseEvent + `)='pause_requested' THEN 'blocked'
+	` + taskDependencyPhase + `
 	WHEN ` + taskWakeupPending + ` THEN 'queued'
-	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN (
-		'not_started','failed','aborted','truncated','failed_reconciled','aborted_after_crash')) THEN 'failed'
+	WHEN EXISTS (SELECT 1 FROM attempts a WHERE a.id=t.active_attempt_id AND a.state IN ` + failedAttemptStates + `) THEN 'failed'
 	WHEN (` + taskOutcome + `) ='partial' THEN 'partial'
  WHEN t.active_attempt_id IS NOT NULL OR EXISTS (SELECT 1 FROM task_work_inputs i JOIN assignments a ON a.id=i.assignment_id
 		WHERE i.task_id=t.id AND i.task_revision=t.revision AND i.status='pending' AND a.status='active') THEN 'blocked'
@@ -127,9 +127,9 @@ func (r repository) TaskView(scope domain.Scope, id domain.ID) (domain.TaskDetai
 	task.HandoverPending = task.Status == domain.TaskHandoverPending
 	var queued bool
 	status, err := readOne(r, func(row scanner) (status domain.TaskStatus, err error) {
-		err = row.Scan(&status, &queued)
+		err = row.Scan(&status, &queued, jsonInto(&task.DependsOn), jsonInto(&task.Warnings))
 		return
-	}, `SELECT `+taskPhase+`,`+taskWakeupPending+` FROM tasks t
+	}, `SELECT `+taskPhase+`,`+taskWakeupPending+`,`+taskDependencyIDs+`,`+taskDependencyWarnings+` FROM tasks t
 		WHERE t.project_id=? AND t.channel_id=? AND t.id=?`, nowUTC(), scope.ProjectID, scope.ChannelID, id)
 	if err != nil {
 		return task, err

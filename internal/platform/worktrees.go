@@ -16,10 +16,8 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 	if m.Key == "" || len(m.PayloadSHA256) != 64 {
 		return attempt, domain.Invalid
 	}
-	unlock := s.guardFiles("worktree:" + string(attemptID))
+	unlock := s.guardWorktreeMutation(attemptID)
 	defer unlock()
-	s.workspaceAdmission.Lock()
-	defer s.workspaceAdmission.Unlock()
 	op := "release_worktree:" + string(attemptID)
 	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
 		return r.Idempotency(domain.IdempotencyRecord{Operation: op, ActorID: domain.LocalUser, ScopeID: projectID,
@@ -54,7 +52,13 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		if err != nil {
 			return err
 		}
-		source = p.RootPath
+		if attempt.Worktree.State == domain.WorktreeActive {
+			root, err := checkedProjectRoot(r, domain.ProjectRoot{NodeID: p.NodeID, ResolvedRoot: p.RootPath, ResourceKey: p.RootResourceKey})
+			if err != nil {
+				return err
+			}
+			source = root.LocalPath
+		}
 		turn := domain.Turn{ID: attempt.TurnID, Scope: domain.Scope{ProjectID: projectID, ChannelID: attempt.ChannelID}}
 		volume, err = readWorktreeVolume(r, turn, attempt.ID)
 		if err != nil {
@@ -70,6 +74,11 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 		return attempt, err
 	}
 	if attempt.Worktree.State == domain.WorktreeActive {
+		release, err := s.guardWorktreeRoots(ctx, source, attempt.Worktree.Path)
+		if err != nil {
+			return attempt, err
+		}
+		defer release()
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
 		switch {
 		case application.State == domain.WorktreeApplicationApplied:

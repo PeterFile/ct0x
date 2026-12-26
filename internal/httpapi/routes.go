@@ -287,6 +287,9 @@ func restRoutes(s domain.Service) []Route {
 		read(taskPath, "", func(q request) (domain.TaskDetails, error) {
 			return s.Task(q.ctx, q.scope, q.id("task"))
 		}),
+		read(channelPath+"/task-graph", "", func(q request) (domain.TaskGraph, error) {
+			return s.TaskGraph(q.ctx, q.scope)
+		}),
 		read(taskPath+"/attempts", pageFields, func(q request) (domain.Page[domain.Attempt], error) {
 			return s.Attempts(q.ctx, q.scope, q.id("task"), q.page)
 		}),
@@ -440,6 +443,12 @@ func restRoutes(s domain.Service) []Route {
 		}),
 		change(http.MethodPost, channelPath+"/tasks", "", http.StatusCreated, func(q request, body domain.TaskInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CreateTask(q.ctx, q.scope, body, mutation)
+		}),
+		change(http.MethodPut, taskPath+"/dependencies", "", http.StatusOK, func(q request, body domain.TaskDependencyInput, mutation domain.Mutation) (domain.Task, error) {
+			return s.SetTaskDependencies(q.ctx, q.scope, q.id("task"), body, mutation)
+		}),
+		change(http.MethodPost, taskPath+"/restore", "", http.StatusOK, func(q request, body domain.RestoreTaskInput, mutation domain.Mutation) (domain.Task, error) {
+			return s.RestoreTask(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 		change(http.MethodPost, channelPath+"/subareas", "", http.StatusCreated, func(q request, body domain.SubareaInput, mutation domain.Mutation) (domain.Task, error) {
 			return s.CreateSubarea(q.ctx, q.scope, body, mutation)
