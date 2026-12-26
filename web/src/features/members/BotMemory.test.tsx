@@ -169,7 +169,13 @@ it("外部更新使保存确认失效，核对最新原文后按最新版本和�
   expect(button("保存记忆")).toBeDisabled();
   expect(writes).toEqual([]);
   expect(screen.getByText("外部修订")).toBeVisible();
+  expect(button("保存记忆")).toHaveAccessibleDescription("文档已变更，请先核对。");
+  click("查看最新内容");
+  expect(screen.getByText(/文档已变更，草稿已保留/)).toHaveFocus();
+  expect(screen.getByLabelText("记忆内容")).toHaveValue("只写工作日");
+  expect(writes).toEqual([]);
   click("保留草稿并按最新版本编辑");
+  expect(screen.queryByText("查看最新内容")).toBeNull();
   expect(screen.getByLabelText("记忆内容")).toHaveFocus();
   click("保存记忆");
   click("确认保存");

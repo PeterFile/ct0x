@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { memoryContent, type MemoryAction, type MemoryItem } from "../../api/botMemory";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { documentSources } from "./DocumentHistory";
@@ -71,6 +71,8 @@ export function MemoryEntries({ state, edit, save, busy, reload, editor }: Props
   const [selected, setSelected] = useState<string>();
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
+  const conflictNotice = useRef<HTMLParagraphElement>(null);
+  const conflictReason = useId();
   const expiryInput = useRef<HTMLInputElement>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -179,7 +181,9 @@ export function MemoryEntries({ state, edit, save, busy, reload, editor }: Props
       <fieldset className="ws-stack" disabled={!!choice || pending}>
         {draft ? <div className="ws-form">
           {stale && !pending && <div className="ws-stack">
-            <p role="alert" className="document-conflict">文档已变更，草稿已保留。请核对最新内容后再保存。</p>
+            <p role="alert" className="document-conflict" tabIndex={-1} ref={conflictNotice}>
+              文档已变更，草稿已保留。请核对最新内容后再保存。
+            </p>
             {target ? <div className="memory-item"><h4>最新记忆</h4><MemoryInfo item={target} scopes={scopes} /></div> :
               draft.original && <p>找不到原条目。请先复制草稿，再取消编辑并核对列表。</p>}
             {(!draft.original || target) && <div className="button-row">
@@ -214,9 +218,17 @@ export function MemoryEntries({ state, edit, save, busy, reload, editor }: Props
               "此 Bot 在所有项目和私聊中都能参考。"}</p>
           {draft.invalidDate && <p role="alert">请填写有效的本地日期和时间。</p>}
           {tooLarge && <p role="alert">文档不能超过 64 KiB，请缩短内容。</p>}
+          {stale && !pending && <div className="document-conflict">
+            <span id={conflictReason}>文档已变更，请先核对。</span>
+            <button type="button" className="button-link" onClick={() => {
+              conflictNotice.current?.focus();
+              conflictNotice.current?.scrollIntoView?.({ block: "center" });
+            }}>查看最新内容</button>
+          </div>}
           <div className="button-row">
             <button type="button" className="button-secondary" onClick={stop}>取消编辑</button>
             <button type="button" className="primary" disabled={locked || stale || invalid || unavailable}
+              aria-describedby={stale && !pending ? conflictReason : undefined}
               onClick={() => draft.original ? setChoice(actionFor(draft)) : submit(actionFor(draft))}>保存记忆</button>
           </div>
         </div> : <>

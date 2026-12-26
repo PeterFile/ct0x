@@ -134,6 +134,17 @@ async page => {
     throw Error("外部修改没有保留原范围并标记单条冲突");
   }
   await capture("conflict", 390, button("取消编辑"));
+  const jump = button("查看最新内容");
+  if (!await jump.evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return rect.top >= 0 && rect.bottom <= innerHeight && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  })) throw Error("保存按钮附近无法查看冲突原因");
+  await jump.click();
+  const notice = settings.getByText("文档已变更，草稿已保留");
+  if (!await notice.evaluate(node => document.activeElement === node) || await editor.inputValue() !== draft) {
+    throw Error("查看最新内容时未聚焦冲突或遗失了草稿");
+  }
+  await capture("latest", 390, notice);
   await button("取消编辑").click();
   await button("放弃草稿").click();
   const review = button("核对记忆", row(external));
