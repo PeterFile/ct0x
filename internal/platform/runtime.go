@@ -268,8 +268,6 @@ func checkAttemptRoot(r domain.Reader, scope domain.Scope, t domain.TaskDetails)
 }
 
 func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) {
-	s.workspaceAdmission.Lock()
-	defer s.workspaceAdmission.Unlock()
 	s.executionAdmission.Lock()
 	defer s.executionAdmission.Unlock()
 	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -527,6 +525,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			if err != nil {
 				return err
 			}
+			if err := s.checkWorktreeClaims(tx, sources); err != nil {
+				return err
+			}
 		}
 		session, err := tx.MemberSession(w.Scope, w.MemberID, w.TaskID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
@@ -702,6 +703,10 @@ func rejectOverlappingExecutionRoots(tx domain.Reader, pending []domain.TurnExec
 	if err != nil {
 		return err
 	}
+	return rejectOverlappingRoots(tx, pending, heldRoots)
+}
+
+func rejectOverlappingRoots(tx domain.Reader, pending, heldRoots []domain.TurnExecutionRoot) error {
 	for _, held := range heldRoots {
 		for _, want := range pending {
 			if want.NodeID == held.NodeID {

@@ -171,10 +171,8 @@ func (s *Service) DiscardWorktree(ctx context.Context, projectID, attemptID doma
 	if _, err := hex.DecodeString(in.Revision); err != nil {
 		return out, domain.Invalid
 	}
-	unlock := s.guardFiles("worktree:" + string(attemptID))
+	unlock := s.guardWorktreeMutation(attemptID)
 	defer unlock()
-	s.workspaceAdmission.Lock()
-	defer s.workspaceAdmission.Unlock()
 	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) { return r.Idempotency(request) })
 	if err != nil {
 		return out, err
@@ -189,6 +187,11 @@ func (s *Service) DiscardWorktree(ctx context.Context, projectID, attemptID doma
 	if err != nil {
 		return out, err
 	}
+	release, err := s.guardWorktreeRoots(ctx, state.root, state.attempt.Worktree.Path)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	record, err := s.inspectDiscardWorktree(ctx, state)
 	if err != nil {
 		return out, err

@@ -385,10 +385,8 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 	if !validIdempotency(record) || !validWorktreeApplyInput(in) {
 		return out, domain.Invalid
 	}
-	unlock := s.guardFiles("worktree:" + string(attemptID))
+	unlock := s.guardWorktreeMutation(attemptID)
 	defer unlock()
-	s.workspaceAdmission.Lock()
-	defer s.workspaceAdmission.Unlock()
 	prior, err := view(ctx, s, func(r domain.Reader) (*domain.IdempotencyRecord, error) {
 		return r.Idempotency(record)
 	})
@@ -408,6 +406,13 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 	})
 	if err != nil {
 		return out, err
+	}
+	if state.application.State != domain.WorktreeApplicationApplied {
+		release, err := s.guardWorktreeRoots(ctx, state.root, state.attempt.Worktree.Path)
+		if err != nil {
+			return out, err
+		}
+		defer release()
 	}
 	if state.application.State == domain.WorktreeApplicationUnapplied {
 		if err := dropWorktreeApplication(ctx, state, state.application); err != nil {
@@ -548,8 +553,6 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	if err := checkWorktreeRoot(state.root, application.ResourceKey); err != nil {
 		return "", errors.Join(workspacefs.ErrWorktreeReconcile, err)
 	}
-	s.commit.Lock()
-	defer s.commit.Unlock()
 	a := state.attempt
 	var commit string
 	var err error
