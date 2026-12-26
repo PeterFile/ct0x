@@ -14,9 +14,10 @@ type FieldProps = {
   onSelect: (path: string) => void;
   disabled?: boolean;
   read?: ApiRequest;
+  hintText?: string;
 };
 
-export function DirectoryField({ label, path, onSelect, disabled, read = request }: FieldProps) {
+export function DirectoryField({ label, path, onSelect, disabled, hintText, read = request }: FieldProps) {
   const [trigger, setTrigger] = useState<HTMLElement>();
   const hint = useId();
   return <div className="directory-field" data-selected-path={!!path || undefined}>
@@ -33,7 +34,7 @@ export function DirectoryField({ label, path, onSelect, disabled, read = request
       <Icon name="folder" size={16} /> 浏览本机目录
     </button>
     <p id={hint} className="directory-hint">
-      {!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。
+      {hintText ?? <>{!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</>}
     </p>
     <span aria-live="polite" className="sr-only">{path && `已选择目录 ${path}`}</span>
     {trigger && createPortal(<DirectoryPicker trigger={trigger} initialPath={path || undefined} onSelect={onSelect} read={read}

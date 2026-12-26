@@ -1,0 +1,81 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { stubDialogMethods } from "../../test/dialog";
+import { ScopeSettings } from "./ScopeSettings";
+
+beforeAll(stubDialogMethods);
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.clear();
+});
+
+const path = "/api/v1/projects/p";
+const repo = { id: "r", project_id: "p", node_id: "node", name: "界面", root_path: "/tmp/site", primary: false, revision: 1,
+  setup_path: ".agent-workspace/setup.sh", has_trust: false };
+const setup = { path: repo.setup_path, commit: "a".repeat(40), sha256: "c".repeat(64), trusted: false, content: "echo 仅供预览\n", preview_id: "secret", expires_at: 2000000000 };
+
+function open() {
+  const target = { id: "p", workspace_id: "w", node_id: "node", name: "示例", created_at: "2026-01-01T00:00:00Z" };
+  render(<ScopeSettings settings={{ type: "project", target, path }} parentArchived={false} onClose={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "名称草稿" } });
+  const trigger = screen.getByRole("button", { name: "管理仓库" });
+  fireEvent.click(trigger);
+  return trigger;
+}
+
+it("预览需要显式确认，过期后必须重新核对，不保留可重放的信任请求", async () => {
+  const writes: unknown[] = [];
+  let version = 0;
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url === path + "/repositories") return Response.json([repo]);
+    if (url.endsWith("/setup")) return Response.json({ ...setup, preview_id: "preview-" + ++version });
+    writes.push([url, options.method, JSON.parse(options.body as string), localStorage.getItem("aw:v1:writes")]);
+    return Response.json({ error: { message: "确认已过期", code: "precondition_failed" } }, { status: 412 });
+  });
+  const trigger = open();
+  fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
+  expect(await screen.findByText("echo 仅供预览")).toBeVisible();
+  const approve = screen.getByRole("button", { name: "信任此脚本" });
+  expect(approve).toBeDisabled();
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(approve);
+  expect(await screen.findByText(/确认已过期/)).toBeVisible();
+  expect(writes).toEqual([[path + "/repositories/r/setup/trust", "PUT", { confirm: true, preview_id: "preview-1", expires_at: setup.expires_at }, null]]);
+  expect(screen.queryByRole("button", { name: "信任此脚本" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新预览" }));
+  expect(await screen.findByRole("button", { name: "信任此脚本" })).toBeDisabled();
+  expect(screen.queryByText(/确认已过期/)).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "返回仓库列表" }));
+  fireEvent.click(screen.getByRole("button", { name: "返回项目设置" }));
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("名称草稿");
+});
+
+it("读取失败保留重试入口，脚本不可读时仍可撤销旧信任，移除前说明保留目录", async () => {
+  let listing = 0;
+  let trusted = true;
+  let removed = false;
+  const unavailable = () => Response.json({ error: { message: "无法读取", code: "unavailable" } }, { status: 503 });
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/repositories")) return ++listing === 1 ? unavailable() : Response.json(removed ? [] : [{ ...repo, has_trust: trusted }]);
+    if (url.endsWith("/setup")) return unavailable();
+    if (options.method === "DELETE" && url.endsWith("/setup/trust")) trusted = false;
+    if (options.method === "DELETE" && url.endsWith("/r")) removed = true;
+    return Response.json({ ...repo, revision: 2, has_trust: false });
+  });
+  open();
+  expect(await screen.findByText(/无法读取/)).toBeVisible();
+  expect(screen.queryByText("尚未添加仓库")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取仓库" }));
+  fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
+  expect(await screen.findByText(/无法读取/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "撤销信任" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "撤销信任" })).toBeNull());
+  expect(trusted).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "移除仓库" }));
+  expect(screen.getByText(/保留本机目录/)).toBeVisible();
+  expect(removed).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "确认移除" }));
+  expect(await screen.findByText("尚未添加仓库")).toBeVisible();
+  expect(removed).toBe(true);
+});

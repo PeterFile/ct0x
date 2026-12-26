@@ -16,6 +16,7 @@ const resources: Record<string, string> = {
   quotas: "额度", routing: "成员自动切换", bots: "Bot",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
+  repositories: "项目仓库",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息",
   delegations: "委派", handbacks: "交回工作", pause: "暂停任务", resume: "继续任务", attempts: "执行",
@@ -135,6 +136,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (origin && write.skillChecksum) evidence = "原快照 SHA-256　" + write.skillChecksum;
     if (origin) warning = "重试会将原快照的正文保存到全局技能库。";
     if (origin && !projectId) blocked = "缺少来源项目，请返回项目技能核对。";
+  } else if (kind === "repositories") {
+    action = last === "trust" ? "撤销脚本信任" : write.method === "DELETE" ? "移除仓库" : write.method === "POST" ? "添加仓库" : "修改仓库";
+    summary = [field("name") || decode(segments[3]), field("root_path") || field("setup_path")].filter(Boolean).join(" ");
+    if (write.method === "DELETE" && last !== "trust") warning = "移除仓库会撤销脚本信任，保留本机目录。";
   } else if (last === "project-experiences" && write.method === "POST") {
     action = "保存经验";
     scope = [field("problem"), field("component"), field("applicable_version")].filter(Boolean).join(" ");

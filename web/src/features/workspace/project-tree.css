@@ -321,6 +321,7 @@
 }
 .tree-danger-row button { flex: none; }
 .tree-danger-row small { color: var(--color-secondary); }
+.tree-repositories { font-size: var(--text-compact); }
 .tree-default { display: grid; min-width: 0; gap: 6px; }
 .tree-default .ws-field { min-width: 0; }
 .tree-default small, .tree-delete-copy p, .tree-modal .ws-field-label { overflow-wrap: anywhere; }

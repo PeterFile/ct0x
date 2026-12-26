@@ -193,6 +193,9 @@ type Reader interface {
 	ProviderChoices() (map[string]ProviderChoice, error)
 	Projects(PageQuery) (Page[Project], error)
 	Project(ID) (Project, error)
+	ProjectRepositories(ID) ([]ProjectRepository, error)
+	ProjectRepository(ID, ID) (ProjectRepository, error)
+	RepositoryBindings(ExecutionNodeID) ([]ProjectRepository, error)
 	Channels(ID, PageQuery) (Page[Channel], error)
 	Channel(Scope) (Channel, error)
 	ChannelByName(ID, string) (Channel, error)
@@ -355,6 +358,8 @@ type Transaction interface {
 	DeleteProviderAccount(ID) error
 	SaveProviderChoice(string, ProviderChoice) error
 	InsertProject(Project) error
+	SaveProjectRepository(ProjectRepository) error
+	RemoveProjectRepository(ID, ID) error
 	InsertChannel(Channel) error
 	SaveProjectMetadata(Project) error
 	SaveChannelMetadata(Channel) error

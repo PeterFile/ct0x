@@ -134,6 +134,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(traceIndexes); err != nil {
 		return nil, storeError("初始化运行追踪索引失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(repositorySchema); err != nil {
+		return nil, storeError("初始化项目仓库失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(attachmentSchema); err != nil {
 		return nil, storeError("初始化聊天附件失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

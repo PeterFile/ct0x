@@ -44,6 +44,44 @@ export interface Project extends ProjectInput {
   archived_at?: Timestamp;
 }
 
+export interface ProjectRepositoryInput {
+  name: string;
+  root_path: string;
+  setup_path?: string;
+}
+
+export interface ProjectRepository extends ProjectRepositoryInput {
+  id: ID;
+  project_id: ID;
+  node_id: string;
+  primary: boolean;
+  setup_path: string;
+  revision: number;
+  has_trust: boolean;
+}
+
+export interface ProjectRepositoryUpdate {
+  revision: number;
+  name?: string;
+  setup_path?: string;
+}
+
+export interface RepositorySetupPreview {
+  path: string;
+  commit: string;
+  content?: string;
+  sha256?: string;
+  trusted: boolean;
+  preview_id?: string;
+  expires_at?: number;
+}
+
+export interface RepositorySetupConfirmation {
+  confirm: true;
+  preview_id: string;
+  expires_at: number;
+}
+
 export interface ChannelInput {
   name: string;
   description?: string;
@@ -1195,6 +1233,7 @@ type Query<Q, R> = { query?: Q; response: R };
 type Paged<R> = Query<PageQuery, Page<R>>;
 
 type ProjectPath = "/api/v1/projects/{project}";
+type RepositoryPath = `${ProjectPath}/repositories/{repository}`;
 type ChannelPath = `${ProjectPath}/channels/{channel}`;
 type TaskPath = `${ChannelPath}/tasks/{task}`;
 type AttemptPath = `${ProjectPath}/attempts/{attempt}`;
@@ -1236,6 +1275,12 @@ export type REST = {
   "GET /api/v1/me/agent-runs/{run}": Response<AgentRun>;
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
+  & Record<`GET ${ProjectPath}/repositories`, Response<ProjectRepository[]>>
+  & Record<`POST ${ProjectPath}/repositories`, Command<ProjectRepositoryInput, ProjectRepository>>
+  & Record<`PATCH ${RepositoryPath}`, Command<ProjectRepositoryUpdate, ProjectRepository>>
+  & Record<`DELETE ${RepositoryPath}` | `DELETE ${RepositoryPath}/setup/trust`, Command<null, ProjectRepository>>
+  & Record<`GET ${RepositoryPath}/setup`, Response<RepositorySetupPreview>>
+  & Record<`PUT ${RepositoryPath}/setup/trust`, Command<RepositorySetupConfirmation, ProjectRepository>>
   & Record<`PATCH ${ProjectPath}`, Command<ScopeUpdate, Project>>
   & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
   & Record<`DELETE ${ProjectPath}` | `DELETE ${ChannelPath}`, Command<ScopeDeleteInput, ScopeDeleteReceipt>>

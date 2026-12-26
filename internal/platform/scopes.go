@@ -45,6 +45,9 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 			return domain.Project{}, err
 		}
 		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, RootResourceKey: rootKey, NodeID: node.ID, CreatedAt: now()}
+		if err := checkProjectBindings(tx, project); err != nil {
+			return project, err
+		}
 		if err := tx.InsertProject(project); err != nil {
 			return project, err
 		}
@@ -510,7 +513,8 @@ func (s *Service) protectedHostPaths() ([]string, error) {
 }
 
 func (s *Service) validateProjectRoot(nodeID domain.ExecutionNodeID, rootPath string) error {
-	if containsPath(rootPath, s.cfg.DataDir) || containsPath(s.cfg.DataDir, rootPath) {
+	if containsPath(rootPath, s.cfg.DataDir) || containsPath(s.cfg.DataDir, rootPath) ||
+		nodeID == s.defaultNode && documentDirectoriesOverlap(rootPath, s.cfg.DataDir) {
 		return domain.Problem{Code: domain.Forbidden, Message: "项目目录不能与工作台私有数据重叠"}
 	}
 	if nodeID != s.defaultNode {
@@ -521,7 +525,7 @@ func (s *Service) validateProjectRoot(nodeID domain.ExecutionNodeID, rootPath st
 		return err
 	}
 	for _, path := range blocked {
-		if containsPath(rootPath, path) || containsPath(path, rootPath) {
+		if documentDirectoriesOverlap(rootPath, path) {
 			return domain.Problem{Code: domain.Forbidden, Message: "项目目录不能与宿主机凭据或配置目录重叠"}
 		}
 	}
