@@ -40,7 +40,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   const answer = input as unknown as AnswerInput;
   const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
   const same = decision?.version === answer.version ? decision : undefined;
-  const skill = (segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST";
+  const localWatch = segments[0] === "skills" && last === "local-watch" && write.method === "PUT";
+  const skill = localWatch || ((segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST");
   const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
   const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
@@ -96,6 +97,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     }
   } else if (skill && last === "skill-imports") {
     action = field("snapshot_id") ? "更新技能" : "导入技能";
+    if (input.watch_local) scope = "监听本地更新";
     const items = Array.isArray(input.items) ? input.items : [];
     summary = items.map(item => item?.name).join("、");
     evidence = [field("commit") && "Git 提交　" + field("commit"),
@@ -106,7 +108,13 @@ export function writeDetails(write: Write, context: JournalContext) {
     ].filter(Boolean).join("\n");
     if (!items.length || items.some(item => !item?.name || !item.snapshot_id || !item.content_sha256)) {
       blocked = "缺少技能名称、快照 ID 或内容摘要，请重新预览导入。";
+    } else if (!field("snapshot_id") && !field("location")) {
+      blocked = "本页未保留本地路径，请核对技能库后重新预览导入。";
     }
+  } else if (localWatch) {
+    action = input.enabled ? "开启本地更新监听" : "关闭本地更新监听";
+    summary = "目标快照 ID　" + decode(segments[1]);
+    if (!segments[1] || typeof input.enabled !== "boolean") blocked = "监听设置不完整，请返回技能详情核对。";
   } else if (skill && last === "rollback") {
     action = "回滚技能";
     danger = true;

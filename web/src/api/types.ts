@@ -1041,6 +1041,7 @@ export interface SkillSnapshot {
   content?: string;
   conflict?: boolean;
   source_missing?: boolean;
+  local_watch?: "watching" | "update" | "unavailable";
   created_at: Timestamp;
 }
 
@@ -1055,8 +1056,10 @@ export type SkillPreviewItem = { skill: SkillSnapshot } & Partial<CurrentSkillVe
 export type SkillPreview = SkillLocation & { items: SkillPreviewItem[]; commit?: string };
 export type SkillImportSelection = Pick<SkillSnapshot, "name" | "content_sha256"> &
   Partial<CurrentSkillVersion> & { snapshot_id: ID };
-export type SkillImportInput = SkillPreviewInput & { items: SkillImportSelection[]; commit?: string };
+export type SkillImportInput = SkillPreviewInput & { items: SkillImportSelection[]; commit?: string } &
+  ({ kind: "local"; watch_local: true } | { watch_local?: never });
 export type SkillImportResult = { items: SkillSnapshot[] };
+export type SkillLocalWatchInput = { project_id?: ID; enabled: boolean };
 export type SkillVersions = SkillLocation & Page<SkillSnapshot> & CurrentSkillVersion;
 export type SkillRollbackInput = { project_id?: ID } & CurrentSkillVersion;
 
@@ -1167,6 +1170,7 @@ export type REST = {
   "POST /api/v1/skills": Command<SkillInput, SkillSnapshot>;
   "POST /api/v1/skill-imports/preview": Command<SkillPreviewInput, SkillPreview>;
   "POST /api/v1/skill-imports": Command<SkillImportInput, SkillImportResult>;
+  "PUT /api/v1/skills/{skill}/local-watch": Command<SkillLocalWatchInput, SkillSnapshot>;
   "GET /api/v1/skills/{skill}/versions": Query<PageQuery & { project_id?: ID }, SkillVersions>;
   "POST /api/v1/skills/{skill}/rollback": Command<SkillRollbackInput, SkillSnapshot>;
   "GET /api/v1/agent-profiles": Paged<AgentProfile>;

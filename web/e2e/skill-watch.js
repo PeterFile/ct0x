@@ -1,0 +1,92 @@
+async page => {
+  const by = (role, name) => page.getByRole(role, { name, exact: true });
+  const button = name => by("button", name);
+  const panel = by("region", "管理导入的技能");
+  const check = () => by("checkbox", "监听本地更新");
+  const read = path => page.evaluate(async path => {
+    const response = await fetch("/api/v1/" + path);
+    if (!response.ok) throw Error("读取技能失败 " + response.status);
+    return response.json();
+  }, path);
+  async function submit(action, path, method = "POST") {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === method && r.url().endsWith("/api/v1/" + path)),
+      action.click(),
+    ]);
+    const data = await response.json();
+    if (!response.ok()) throw Error("技能操作失败 " + response.status + " " + data.error?.message);
+    return data;
+  }
+  async function capture(file, action) {
+    await action.scrollIntoViewIfNeeded();
+    await action.click({ trial: true });
+    if (!await action.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+        document.documentElement.scrollWidth <= innerWidth;
+    })) throw Error(file + " 的页面或操作超出视口");
+    await page.screenshot({ path: file + ".png" });
+  }
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("测试").click();
+  await button("群").click();
+  const [project] = (await read("projects")).items;
+  if (!project?.root_path) throw Error("缺少本地技能目录");
+  for (const [name, width, projectID] of [["team-notes", 1440], ["project-notes", 390, project.id]]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    if (projectID) {
+      await button("频道侧栏").click();
+      await button("项目技能").click();
+    } else {
+      await button("工作区设置").click();
+      await button("技能库").click();
+    }
+    await button("导入技能").click();
+    await by("textbox", "目录路径").fill(project.root_path + "/" + name);
+    await submit(button("预览导入"), "skill-imports/preview");
+    await by("checkbox", name).check();
+    if (await check().isChecked()) throw Error("首次导入不应默认开启监听");
+    await check().check();
+    await capture(name + "-watch-" + width, button("确认导入"));
+    const [original] = (await submit(button("确认导入"), "skill-imports")).items;
+    if (!original.id || original.name !== name || original.project_id !== projectID || original.local_watch !== "watching") {
+      throw Error("未在所选范围内启用本地监听");
+    }
+    const versions = "skills/" + original.id + "/versions" + (projectID ? "?project_id=" + projectID : "");
+    async function assertCurrent(id, count) {
+      const data = await read(versions);
+      if (data.current_id !== id || data.items.length !== count) throw Error(name + " 的生效版本或归档数量异常");
+    }
+    await panel.getByText("有更新", { exact: true }).waitFor();
+    await capture(name + "-notice-" + width, button("检查更新"));
+    await assertCurrent(original.id, 1);
+    const [item] = (await submit(button("检查更新"), "skill-imports/preview")).items;
+    if (item.current_id !== original.id || item.skill.id === original.id || item.skill.content !== original.content) {
+      throw Error(name + " 没有识别仅附属资源有变化的版本");
+    }
+    await capture(name + "-preview-" + width, button("取消更新"));
+    await button("取消更新").click();
+    await assertCurrent(original.id, 1);
+    await submit(button("检查更新"), "skill-imports/preview");
+    const [updated] = (await submit(button("确认更新"), "skill-imports")).items;
+    if (updated.id !== item.skill.id || updated.local_watch !== "watching") throw Error("更新后监听或快照不符");
+    await panel.getByText("监听中", { exact: true }).waitFor();
+    await button("版本历史").click();
+    await button("回滚到此版本").click();
+    const restored = await submit(button("确认回滚"), "skills/" + original.id + "/rollback");
+    if (restored.id !== original.id) throw Error("回滚后快照不符");
+    await panel.getByText("有更新", { exact: true }).waitFor();
+    await assertCurrent(original.id, 2);
+    await capture(name + "-rolled-back-" + width, check());
+    const toggle = "skills/" + original.id + "/local-watch";
+    const disabled = await submit(check(), toggle, "PUT");
+    if (disabled.local_watch || disabled.id !== original.id) throw Error("停用监听后状态不符");
+    const enabled = await submit(check(), toggle, "PUT");
+    if (!enabled.local_watch || enabled.id !== original.id) throw Error("重新监听时未保留回滚版本");
+    await panel.getByText("有更新", { exact: true }).waitFor();
+    await assertCurrent(original.id, 2);
+    await button(projectID ? "返回聊天" : "关闭设置，返回聊天").click();
+  }
+  return "skill-watch-e2e passed";
+}

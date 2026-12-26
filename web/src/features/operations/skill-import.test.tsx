@@ -49,6 +49,8 @@ it("工作区先预览正文和资源，明确选择新增及更新项，跳过�
   fireEvent.click(button("预览导入"));
   const row = within(await screen.findByRole("article", { name: "audit" }));
   expect(screen.getByRole("heading", { name: "找到 4 项技能" })).toHaveFocus();
+  expect(check("监听本地更新")).not.toBeChecked();
+  fireEvent.click(check("监听本地更新"));
   expect(row.getByText("references/审核.md")).toBeVisible();
   fireEvent.click(row.getByText("查看技能正文"));
   expect(row.getByText("逐项核对")).toBeVisible();
@@ -59,11 +61,15 @@ it("工作区先预览正文和资源，明确选择新增及更新项，跳过�
   fireEvent.submit(button("确认导入").closest("form")!);
   expect(request.mock.calls.filter(([path]) => path === imports)).toHaveLength(0);
   fireEvent.click(button("全选可导入项"));
+  expect(check("监听本地更新")).toBeDisabled();
+  expect(check("监听本地更新")).not.toBeChecked();
   expect(check("audit")).toBeChecked();
   expect(check("check")).toBeChecked();
   expect(check("conflict")).not.toBeChecked();
   fireEvent.click(check("check"));
   expect(check("check")).not.toBeChecked();
+  expect(check("监听本地更新")).toBeEnabled();
+  expect(check("监听本地更新")).not.toBeChecked();
   fireEvent.click(check("check"));
   fireEvent.click(button("确认导入"));
   expect(button("确认导入")).toBeDisabled();
@@ -103,6 +109,7 @@ it.each([409, 412])("项目 Git 导入拒绝带凭据的地址，冲突 %i 后�
   fill("Git 引用", "main");
   fireEvent.click(button("预览导入"));
   expect(await screen.findByText("resolved")).toBeVisible();
+  expect(screen.queryByRole("checkbox", { name: "监听本地更新" })).toBeNull();
   fireEvent.click(check("audit"));
   fill("子目录", "skills");
   expect(screen.queryByRole("button", { name: "确认导入" })).toBeNull();
@@ -152,6 +159,142 @@ it("项目里检查工作区技能时只提交原快照，资源变化须确认�
   ]);
 });
 
+const localProject: SkillSnapshot = { ...audit, project_id: "p", source: "project_draft" };
+
+it("项目监听只提交项目和快照，过时后刷新服务端状态，归档后只读", async () => {
+  const path = "/api/v1/skills/one/local-watch";
+  let current = localProject;
+  const request = vi.fn(async (url: string, _options?: Options) => {
+    if (url === path) {
+      current = { ...current, local_watch: "watching" };
+      throw { status: 412, problem: { message: "当前版本已变化，请重新核对。" } };
+    }
+    return url.startsWith("/api/v1/skills/") ? current : { items: [current] };
+  });
+  const panel = (readOnly: boolean) => <OperationsPanel section="skills" revision={0} scope={scope}
+    members={[]} request={request as ApiRequest} readOnly={readOnly} archivedScope={readOnly ? "project" : undefined} />;
+  const view = render(panel(false));
+  fireEvent.click(await screen.findByRole("button", { name: "audit 项目 · 本地导入" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "监听本地更新" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("当前版本已变化");
+  expect(await screen.findByText("监听中")).toBeVisible();
+  view.rerender(panel(true));
+  expect(check("监听本地更新")).toBeChecked();
+  expect(check("监听本地更新")).toBeDisabled();
+  expect(request.mock.calls.filter(([url]) => url === path)).toEqual([
+    [path, { method: "PUT", body: { project_id: "p", enabled: true }, skillChecksum: "first" }],
+  ]);
+});
+
+it("项目首次导入时可为所选技能开启监听，更新提醒保留原快照直到预览并确认", async () => {
+  const current: SkillSnapshot = { ...localProject, local_watch: "watching" };
+  const changed: SkillSnapshot = { ...current, id: "next", content_sha256: "next-sum", content: "新版正文" };
+  let saved: SkillSnapshot | undefined;
+  const request = vi.fn(async (path: string, _options?: Options) => {
+    if (path === preview) return { kind: "local", location: "资料", items: saved ?
+      [{ skill: changed, current_id: saved.id }] : [{ skill: localProject }] };
+    if (path === imports) {
+      saved = saved ? changed : current;
+      return { items: [saved] };
+    }
+    return path.startsWith("/api/v1/skills/") ? saved : { items: saved ? [saved] : [] };
+  });
+  const panel = (revision: number) => <OperationsPanel section="skills" revision={revision} scope={scope}
+    projectName="科研项目" members={[]} request={request as ApiRequest} />;
+  const view = render(panel(0));
+  fireEvent.click(button("导入技能"));
+  fill("目录路径", "/private/skills");
+  fireEvent.click(button("预览导入"));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "audit" }));
+  expect(check("监听本地更新")).not.toBeChecked();
+  fireEvent.click(check("监听本地更新"));
+  fireEvent.click(button("确认导入"));
+  expect(await screen.findByText("监听中")).toBeVisible();
+  expect(check("监听本地更新")).toBeChecked();
+  saved = { ...current, local_watch: "update" };
+  view.rerender(panel(1));
+  expect(await screen.findByRole("button", { name: "audit 项目 · 本地导入 有更新" })).toBeInTheDocument();
+  const manage = within(screen.getByRole("region", { name: "管理导入的技能" }));
+  expect(await manage.findByText("有更新")).toBeVisible();
+  expect(screen.getByText("逐项核对")).toBeVisible();
+  expect(screen.queryByText("新版正文")).toBeNull();
+  const open = button("检查更新");
+  fireEvent.click(open);
+  const previewTitle = await screen.findByRole("heading", { name: "更新预览" });
+  expect(previewTitle).toHaveFocus();
+  fireEvent.keyDown(previewTitle, { key: "Escape", isComposing: true });
+  expect(button("确认更新")).toBeEnabled();
+  fireEvent.keyDown(previewTitle, { key: "Escape" });
+  expect(open).toHaveFocus();
+  expect(screen.queryByText("新版正文")).toBeNull();
+  fireEvent.click(open);
+  fireEvent.click(await screen.findByRole("button", { name: "取消更新" }));
+  expect(open).toHaveFocus();
+  expect(request.mock.calls.filter(([path]) => path === imports)).toHaveLength(1);
+  fireEvent.click(open);
+  fireEvent.click(await screen.findByRole("button", { name: "确认更新" }));
+  expect(await screen.findByText("技能已更新。")).toBeVisible();
+  expect(await screen.findByText("新版正文")).toBeVisible();
+  expect(await screen.findByText("监听中")).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path === imports).map(([, opts]) => opts?.body)).toStrictEqual([
+    { project_id: "p", kind: "local", location: "/private/skills", watch_local: true,
+      items: [{ name: "audit", snapshot_id: "one", content_sha256: "first" }] },
+    { project_id: "p", snapshot_id: "one",
+      items: [{ name: "audit", snapshot_id: "next", content_sha256: "next-sum", current_id: "one" }] },
+  ]);
+});
+
+it("从项目管理工作区技能时监听失败可重试，来源不可用仍可停用、查阅快照和回滚", async () => {
+  let current: SkillSnapshot = audit;
+  let failed = false;
+  const watch = "/api/v1/skills/one/local-watch";
+  const prior = { ...audit, id: "prior", content: "旧版正文", content_sha256: "old" };
+  const request = vi.fn(async (path: string, _options?: Options) => {
+    if (path === watch) {
+      if (!failed) {
+        failed = true;
+        throw { status: 503, problem: { message: "暂时无法修改监听。" } };
+      }
+      current = current.local_watch ? audit : { ...audit, local_watch: "unavailable" };
+      return current;
+    }
+    if (path === preview) throw { status: 412, problem: { message: "无法访问本地目录。" } };
+    if (path.includes("/versions?")) return { kind: "local", location: "资料", current_id: audit.id, items: [audit, prior] };
+    if (path.endsWith("/rollback")) current = prior;
+    return path.startsWith("/api/v1/skills/") ? current : { items: [current] };
+  });
+  render(<OperationsPanel section="skills" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
+  fireEvent.click(await screen.findByRole("button", { name: "audit 工作区 · 本地导入" }));
+  const toggle = await screen.findByRole("checkbox", { name: "监听本地更新" });
+  fireEvent.click(toggle);
+  expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法修改监听");
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  const manage = within(screen.getByRole("region", { name: "管理导入的技能" }));
+  expect(await manage.findByText("来源不可用")).toBeVisible();
+  expect(toggle).toBeChecked();
+  expect(screen.getByText("逐项核对")).toBeVisible();
+  fireEvent.click(button("检查更新"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("无法访问本地目录");
+  fireEvent.click(button("版本历史"));
+  expect(await screen.findByText("当前版本")).toBeVisible();
+  expect(screen.getAllByRole("checkbox", { name: "监听本地更新" })).toHaveLength(1);
+  expect(button("回滚到此版本")).toBeEnabled();
+  fireEvent.click(toggle);
+  expect(await screen.findByText("已关闭本地更新监听。")).toBeVisible();
+  expect(toggle).not.toBeChecked();
+  expect(manage.queryByText("来源不可用")).toBeNull();
+  fireEvent.click(button("回滚到此版本"));
+  fireEvent.click(button("确认回滚"));
+  expect(await screen.findByText("技能已回滚，正文和资源已恢复。")).toBeVisible();
+  expect(await screen.findByText("旧版正文")).toBeVisible();
+  expect(request.mock.calls.filter(([path]) => path === watch).map(([, options]) => options)).toEqual([
+    { method: "PUT", body: { enabled: true }, skillChecksum: "first" },
+    { method: "PUT", body: { enabled: true }, skillChecksum: "first" },
+    { method: "PUT", body: { enabled: false }, skillChecksum: "first" },
+  ]);
+});
+
 it("分页核对项目历史，回滚需再次确认原版本和资源，失败后保留选择", async () => {
   const prior = { ...project, id: "prior/1", commit: "prior-commit", content_sha256: "prior", resources: ["assets/说明.txt"] };
   const versions = "/api/v1/skills/two/versions?project_id=p&limit=10";
@@ -174,6 +317,7 @@ it("分页核对项目历史，回滚需再次确认原版本和资源，失败�
   render(<OperationsPanel section="skills" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "audit 项目 · Git 导入" }));
   fireEvent.click(await screen.findByRole("button", { name: "版本历史" }));
+  expect(screen.queryByRole("checkbox", { name: "监听本地更新" })).toBeNull();
   expect(await screen.findByText("当前版本")).toBeVisible();
   expect(screen.queryByRole("button", { name: "回滚到此版本" })).toBeNull();
   fireEvent.click(button("下一页版本"));

@@ -2482,3 +2482,23 @@ it("在聊天内联变更中点击具体文件时打开右侧项目变更并展�
   expect(within(aside).getByText("最近变更 · 第 10 行起")).toBeVisible();
   expect(within(aside).getByText("return applyDiscount(sum);")).toBeVisible();
 });
+
+it("打开项目技能时接收项目和工作区的技能变更", async () => {
+  setup();
+  render(<App Operations={({ section, navigation, revision, scope }) => <>
+    {navigation}
+    {section === "skills" && <output aria-label="当前技能">{scope?.project_id}/{scope?.channel_id}/{revision}</output>}
+  </>} />);
+  await openChannel();
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  fireEvent.click(screen.getByRole("button", { name: "项目技能" }));
+  const indicator = await screen.findByLabelText("当前技能");
+  expect(indicator).toHaveTextContent("p1/c1/");
+  const initial = indicator.textContent;
+  const source = FakeSource.instances.at(-1)!;
+  act(() => source.send("skill", "project-watch", { project_id: "p1" }));
+  await waitFor(() => expect(indicator.textContent).not.toBe(initial));
+  const changed = indicator.textContent;
+  act(() => source.send("skill", "workspace-watch"));
+  await waitFor(() => expect(indicator.textContent).not.toBe(changed));
+});

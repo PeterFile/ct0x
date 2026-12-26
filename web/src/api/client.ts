@@ -2,7 +2,7 @@ import { matchesImport, matchesSkillImport } from "./skills";
 import type {
   AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
-  SkillImportInput, SkillImportResult, SkillRollbackInput,
+  SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   Bot, BotInput, BotMemberInput, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
@@ -61,11 +61,12 @@ export function query(path: string, values: object) {
 }
 
 const journalKey = "aw:v1:writes";
+const localImports = new Map<string, { summary: string; original: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
   return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview`);
 }
-export function readJournal(): Write[] | undefined {
+function storedJournal(): Write[] | undefined {
   try {
     const raw = localStorage.getItem(journalKey);
     if (raw === null) return [];
@@ -80,6 +81,13 @@ export function readJournal(): Write[] | undefined {
   }
 }
 
+export function readJournal(): Write[] | undefined {
+  return storedJournal()?.map(write => {
+    const pending = localImports.get(write.key);
+    return pending && pending.summary === JSON.stringify(write) ? JSON.parse(pending.original) : write;
+  });
+}
+
 export const pendingWrites = () => readJournal() ?? [];
 
 export function subscribeJournal(update: () => void) {
@@ -91,15 +99,28 @@ export function subscribeJournal(update: () => void) {
   };
 }
 
+function journalEntry(write: Write) {
+  if (write.method !== "POST" || write.path !== api + "/skill-imports") return write;
+  const body = write.body as SkillImportInput | undefined;
+  if (!body || !("location" in body) || (body.kind === "git" && /^https:\/\//i.test(body.location))) return write;
+  const entry = { ...write, body: {
+    kind: body.kind, project_id: body.project_id, items: body.items, commit: body.commit, watch_local: body.watch_local,
+  } };
+  localImports.set(write.key, { summary: JSON.stringify(entry), original: JSON.stringify(write) });
+  return entry;
+}
+
 function record(write: Write, remove = false) {
-  const remaining = pendingWrites().filter(item => item.key !== write.key);
-  writeLocal(journalKey, remove ? remaining : [...remaining, write]);
+  if (remove) return dismissWrite(write.key);
+  const remaining = (storedJournal() ?? []).filter(item => item.key !== write.key);
+  writeLocal(journalKey, [...remaining, journalEntry(write)]);
   window.dispatchEvent(new Event("aw:writes"));
 }
 
 export function dismissWrite(key: string) {
-  const remaining = pendingWrites().filter(item => item.key !== key);
+  const remaining = (storedJournal() ?? []).filter(item => item.key !== key);
   writeLocal(journalKey, remaining);
+  localImports.delete(key);
   window.dispatchEvent(new Event("aw:writes"));
 }
 
@@ -335,6 +356,16 @@ function checkTaskStopReceipt(write: Write, result: unknown) {
 }
 
 function checkSkillReceipt(write: Write, result: unknown) {
+  if (write.method === "PUT" && /^\/api\/v1\/skills\/[^/]+\/local-watch$/.test(write.path)) {
+    const body = write.body as SkillLocalWatchInput | undefined;
+    const skill = result as SkillSnapshot;
+    if (!body || !matchesImport(skill, body.project_id, "local") || !!skill.local_watch !== body.enabled ||
+        (write.skillChecksum && write.skillChecksum !== skill.content_sha256) ||
+        api + "/skills/" + encodeURIComponent(skill.id) + "/local-watch" !== write.path) {
+      throw new ApiError(0, { code: "unavailable", message: "监听回执与技能或设置不符，请在「写入待确认」核对。" });
+    }
+    return;
+  }
   if (write.method !== "POST") return;
   if (write.path === api + "/skill-imports") {
     if (!matchesSkillImport(write.body as SkillImportInput, result as SkillImportResult)) {
@@ -450,7 +481,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
-  if (options.skillChecksum && path === api + "/skills") write.skillChecksum = options.skillChecksum;
+  if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
   if (options.experienceChannel && path.endsWith("/retire")) write.experienceChannel = options.experienceChannel;
   const active = inFlight.get(write.key);
