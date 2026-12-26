@@ -97,7 +97,9 @@ export function writeDetails(write: Write, context: JournalContext) {
     evidence = [field("through_message_id") && "读到消息　" + field("through_message_id"),
       field("reply_to_message_id") && "回复消息　" + field("reply_to_message_id")].filter(Boolean).join("\n");
     if (!validDirectWrite(write)) blocked = "私聊请求的范围或内容无效，请核对原请求。";
-    else if (chat?.read_only === true && (last === "messages" || last === "reconcile")) {
+    else if (last === "direct-chats" && projectId && context.projects && !project) {
+      blocked = "原项目已不存在，不能重试新建私聊。";
+    } else if (chat?.read_only === true && (last === "messages" || last === "reconcile")) {
       blocked = "关联项目已永久删除，此私聊已只读。";
       warning = "";
     } else if (segments[1] && !chat || projectId && (!project || project.archived_at)) unavailable = "暂时无法核对原私聊或项目，请重新读取后重试。";

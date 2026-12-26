@@ -49,8 +49,19 @@ func (s *Service) directExitConfirmed(ctx context.Context, c domain.DirectChat, 
 		return true
 	}
 	node, err := s.executionNode(c.NodeID)
-	if err != nil || node.ID != s.defaultNode || s.nodeLaunchBootID(node) != t.Process.BootID {
+	if err != nil || node.ID != s.defaultNode {
 		return false
+	}
+	gated, ok := node.Transport.(domain.GatedLaunchProvider)
+	if !ok {
+		return false
+	}
+	boot, err := gated.LaunchBootID()
+	if err != nil || boot == "" || boot != s.nodeLaunchBootID(node) {
+		return false
+	}
+	if boot != t.Process.BootID {
+		return true
 	}
 	state, err := node.Transport.Inspect(ctx, t.Route.ProviderID, t.Process)
 	return err == nil && state == domain.ProcessAbsent

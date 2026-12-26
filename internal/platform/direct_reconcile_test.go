@@ -294,3 +294,87 @@ func TestDirectChatQueuedFailureKeepsOriginalMessage(t *testing.T) {
 		})
 	}
 }
+
+type unreliableDirectBoot struct{ *directTestDriver }
+
+func (p unreliableDirectBoot) LaunchBootID() (string, error) {
+	return "indeterminate", domain.Unavailable
+}
+
+func TestDirectChatRebootKeepsUnknownUntilExplicitReview(t *testing.T) {
+	for _, valid := range []bool{true, false} {
+		name := "known-boot"
+		if !valid {
+			name = "boot-check-failed"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newDirectFixture(t, true, nil)
+			f.serviceConfig.MaxActive = 1
+			bot := f.documentBot(t, "恢复核验")
+			chat := f.directChat(t, bot, "", "旧会话")
+			other := f.directChat(t, bot, "", "下一轮")
+			if err := f.s.Close(); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC()
+			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+				msg, err := tx.InsertDirectMessage(domain.Message{ID: "input", DirectChatID: chat.ID, SenderID: domain.LocalUser, SourceKind: domain.SourceUser, Content: "已接收的工作", CreatedAt: at})
+				if err != nil {
+					return err
+				}
+				if err := tx.EnqueueDirectTurn("old", msg); err != nil {
+					return err
+				}
+				run, err := tx.DirectTurn("old")
+				if err != nil {
+					return err
+				}
+				run.SessionID, run.Generation, run.Route.ProviderID = chat.Session.ID, chat.Session.Generation, "test"
+				run.State, run.ClaimToken, run.AcceptedAt = domain.RunRunning, "previous", &at
+				run.Process = domain.ProcessIdentity{PID: 203, PGID: 203, StartedAt: "previous", BootID: "previous-boot"}
+				return tx.UpdateDirectTurn(run, "")
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if !valid {
+				f.executor = unreliableDirectBoot{f.executor.(*directTestDriver)}
+			}
+			f = restartDirectFixture(t, f)
+			unknown := f.directState(t, chat.ID, domain.RunUnknown)
+			if err := f.db.View(f.ctx, func(r domain.Reader) error {
+				run, err := r.DirectTurn(unknown.TurnID)
+				if err != nil {
+					return err
+				}
+				active, err := r.CountActiveDirectTurns()
+				if err != nil {
+					return err
+				}
+				if (run.ProcessExitedAt != nil) != valid || (active == 0) != valid || run.ReplyMessageID != "" || run.AcceptedAt == nil {
+					t.Fatalf("启动身份和运行名额不符，已退出 %v，名额 %d", run.ProcessExitedAt != nil, active)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if valid {
+				f.directSend(t, other.ID, "新请求")
+				if req := nextRun(t, f.p); !strings.Contains(req.Prompt, "新请求") || strings.Contains(req.Prompt, "已接收的工作") {
+					t.Fatal("主机重启后重放或串用了原输入")
+				}
+				f.directState(t, other.ID, domain.RunSucceeded)
+			}
+			result, err := f.s.ReconcileDirectChat(f.ctx, chat.ID, domain.DirectReconcileInput{TurnID: "old"}, key("reconcile"))
+			if !valid {
+				if !errors.Is(err, domain.PreconditionFailed) {
+					t.Fatalf("主机启动身份不可核实时放行 %v", err)
+				}
+				return
+			}
+			if err != nil || result.State != domain.RunFailed || len(f.p.runs) != 0 {
+				t.Fatalf("退出核对结果不符 %v", err)
+			}
+			f.directNotice(t, chat.ID, "input", "已接收的工作")
+		})
+	}
+}

@@ -10,17 +10,24 @@ async page => {
   await page.getByText("表格的日期列已经核对。", { exact: true }).first().waitFor();
   await composer.fill("这段草稿不应发送");
   const original = page.url();
-  await button("管理项目 临时月报", tree).click();
-  await button("永久删除项目").click();
-  const modal = page.getByRole("dialog", { name: "永久删除项目" });
+  const settings = await page.context().newPage();
+  await settings.setViewportSize({ width: 1440, height: 900 });
+  await settings.goto(new URL(original).origin);
+  const projects = settings.locator("#project-list");
+  await button("临时月报", projects).click();
+  await button("管理项目 临时月报", projects).click();
+  await button("永久删除项目", settings).click();
+  const modal = settings.getByRole("dialog", { name: "永久删除项目" });
   if (!(await modal.innerText()).includes("只读")) throw Error("删除确认没有说明关联私聊的保留方式");
   await modal.getByRole("textbox", { name: "输入名称 临时月报 确认" }).fill("临时月报");
-  await page.screenshot({ path: "remove-1440.png", animations: "disabled" });
+  await settings.screenshot({ path: "remove-1440.png", animations: "disabled" });
   const [removed] = await Promise.all([
-    page.waitForResponse(r => r.request().method() === "DELETE" && /\/projects\/[^/]+$/.test(new URL(r.url()).pathname)),
+    settings.waitForResponse(r => r.request().method() === "DELETE" && /\/projects\/[^/]+$/.test(new URL(r.url()).pathname)),
     button("确认永久删除", modal).click(),
   ]);
   if (!removed.ok()) throw Error("删除临时项目失败 " + removed.status());
+  await settings.close();
+  await page.bringToFront();
   await readOnly.waitFor();
   await chat("月报核对").filter({ hasText: "只读" }).waitFor();
   for (const width of [1440, 390]) {

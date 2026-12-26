@@ -1013,7 +1013,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
-      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered} projects={availableProjects} channels={availableChannels} directChats={directReady ? chats : undefined}
+      page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
+        projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
+        channels={availableChannels} directChats={directReady ? chats : undefined}
         decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={<>
