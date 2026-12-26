@@ -253,6 +253,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
+  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
   const loadMembers = memberPanel || !!editMember;
@@ -340,6 +341,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   useEffect(() => {
     cancelSearch();
   }, [page, panel]);
+
+  useLayoutEffect(() => {
+    if (!documentTarget || page === "bots") return;
+    const { trigger } = documentTarget;
+    if (!page && trigger instanceof HTMLElement && trigger.isConnected && !trigger.closest("[hidden]")) {
+      trigger.focus({ preventScroll: true });
+    }
+    setDocumentTarget(undefined);
+  }, [documentTarget, page]);
 
   useEffect(() => cancelSearch, []);
 
@@ -932,7 +942,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "bots" ? <Bots providers={providers.data ?? []} revision={revision("bot")} templateRevision={revision("agent_profile")}
+    page={page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} revision={revision("bot")} templateRevision={revision("agent_profile")}
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
@@ -1106,6 +1116,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
+        onDocuments: bot => {
+          setDocumentTarget({ bot, trigger: document.activeElement });
+          setPage("bots");
+          setPanel(undefined);
+        },
         onHistory: member => {
           setFocusedMember({ path, member });
           setPanel("member");

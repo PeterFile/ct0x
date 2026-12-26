@@ -78,7 +78,7 @@ func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput,
 	if key == "" {
 		key = "workspace"
 	}
-	return mutate(ctx, s, "save_bot", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Bot, error) {
+	saved, err := mutate(ctx, s, "save_bot", domain.LocalUser, key, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Bot, error) {
 		var bot domain.Bot
 		if id == "" {
 			w, err := tx.Workspace()
@@ -136,6 +136,10 @@ func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput,
 		}
 		return bot, nil
 	})
+	if err == nil && id == "" {
+		s.ensureBotDocuments(ctx, []domain.Bot{saved}, true)
+	}
+	return saved, err
 }
 
 func applyBot(in *domain.MemberInput, bot domain.Bot) {

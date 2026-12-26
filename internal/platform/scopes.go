@@ -27,7 +27,10 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 	}
 	var rootKey string
 	if in.RootPath != "" {
-		root, err := node.ResolveRoot(in.RootPath)
+		root, err := s.resolveProjectDirectory(node, in.RootPath)
+		if err == documentOverlap {
+			return domain.Project{}, err
+		}
 		if err != nil {
 			return domain.Project{}, domain.Problem{Code: domain.Invalid, Message: "项目目录无法解析"}
 		}

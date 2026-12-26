@@ -65,6 +65,9 @@ const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
   return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview`);
 }
+function isDocumentWrite(path: string, method?: string) {
+  return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path);
+}
 export function readJournal(): Write[] | undefined {
   try {
     const raw = localStorage.getItem(journalKey);
@@ -73,7 +76,7 @@ export function readJournal(): Write[] | undefined {
     if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
       entry.path.startsWith(api + "/") && typeof entry.key === "string" && entry.key &&
       ["POST", "PUT", "PATCH", "DELETE"].includes(entry.method))) {
-      return entries.filter(entry => !isReadOnlyPost(entry.path, entry.method));
+      return entries.filter(entry => !isReadOnlyPost(entry.path, entry.method) && !isDocumentWrite(entry.path, entry.method));
     }
   } catch {
     return undefined;
@@ -441,6 +444,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (isReadOnlyPost(path, method)) {
     return fetchJSON<T>(path, path === api + "/skill-imports/preview" ? { ...options, key: key || crypto.randomUUID() } : options);
   }
+  if (isDocumentWrite(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
   const previous = key ? pendingWrites().find(item => item.key === key)
     : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||

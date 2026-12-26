@@ -321,6 +321,42 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ shape: "star", tint: "red" });
 });
 
+it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关闭设置前保护草稿", async () => {
+  const { roster } = setup();
+  const bot = { name: "资料校对", id: "writer", role: "复核", avatar: { shape: "leaf", tint: "cyan" } };
+  roster[0] = { ...author, ...bot, id: author.id, bot_id: bot.id };
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path === base + "/bots/writer/documents/user") return Response.json({
+      kind: "user", path: "/工作区/USER.md", revision: "r1", origin: "initial", content: "偏好", updated_at: now,
+    });
+    if (path.startsWith(base + "/bots?")) return page([bot]);
+    return fallback(path, init);
+  });
+  render(<App />);
+  await openChannel();
+  const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
+  fireEvent.click(speaker);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
+  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const input = await settings.findByLabelText("USER.md 内容");
+  expect(location.hash).toContain("page=bots");
+  fireEvent.change(input, { target: { value: "新的偏好" } });
+  fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
+  const keep = settings.getByRole("button", { name: "继续编辑" });
+  expect(keep).toHaveFocus();
+  fireEvent.click(keep);
+  expect(input).toHaveValue("新的偏好");
+  fireEvent.click(settings.getByRole("button", { name: "关闭设置，返回聊天" }));
+  fireEvent.click(settings.getByRole("button", { name: "放弃修改" }));
+  expect(screen.queryByRole("dialog", { name: "工作区设置" })).toBeNull();
+  expect(speaker).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bot 管理" }));
+  expect(await screen.findByRole("article", { name: "资料校对" })).toBeVisible();
+  expect(screen.queryByLabelText("USER.md 内容")).toBeNull();
+});
+
 it("打开资料卡时不读取工作，通过更多菜单进入历史侧栏并定位问题与任务", async () => {
   const { calls, writes } = memberWorkFixture();
   render(<App />);
