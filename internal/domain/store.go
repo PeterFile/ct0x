@@ -310,6 +310,7 @@ type Reader interface {
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
+	ContinuationPublications(Scope, ID) ([]WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
