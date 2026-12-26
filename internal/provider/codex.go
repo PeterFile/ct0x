@@ -172,6 +172,7 @@ type codexTurnEvents struct {
 	permissionFailure string
 	staleApproval     bool
 	commands          map[string]commandOperation
+	commandReceipts   codexCommandReceipts
 	approvalIDs       map[string][sha256.Size]byte
 	reasoningDeltas   map[string]bool
 	terminal          *codexTurn
@@ -222,6 +223,10 @@ func (t *codexTurnEvents) captureBaseline(frame codexFrame) error {
 }
 
 func (t *codexTurnEvents) consume(frame codexFrame) error {
+	if isCodexRawFunction(frame) {
+		t.observeRawCommand(frame.Params)
+		return nil
+	}
 	transient := codexActivityFrame(frame.Method)
 	switch frame.Method {
 	case "turn/started", "item/completed", "turn/completed", "thread/tokenUsage/updated", "rawResponse/completed", "model/rerouted":
@@ -265,6 +270,9 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		return nil
 	}
 	if e.Item.Type == "commandExecution" && nativeID.MatchString(e.Item.ID) {
+		if frame.Method == "item/started" || frame.Method == "item/completed" {
+			t.commandReceipts.structured(e.Item)
+		}
 		if frame.Method == "item/started" && e.Item.Status == "inProgress" {
 			if t.commands == nil {
 				t.commands = make(map[string]commandOperation)
@@ -325,10 +333,12 @@ func (t *codexTurnEvents) consume(frame codexFrame) error {
 		}
 		t.terminal = e.Turn
 		for _, item := range e.Turn.Items {
+			t.commandReceipts.structured(item)
 			if err := t.activity.codexTool(item, codexCompletedToolState(item)); err != nil {
 				return err
 			}
 		}
+		return t.publishMissingCommands()
 	case "rawResponse/completed":
 		t.meter.response(e.ResponseID, e.Usage)
 	case "thread/tokenUsage/updated":
@@ -440,7 +450,7 @@ func runCodex(c *codexProtocol, req domain.RunRequest, r *domain.ExecutionReceip
 					return protocolError
 				}
 			default:
-				if t.activity.event == nil || !codexActivityFrame(frame.Method) ||
+				if t.activity.event == nil || !(codexActivityFrame(frame.Method) || isCodexRawFunction(frame)) ||
 					activityFrames >= 256 || activityBytes+len(frame.Params) > 1<<20 {
 					return nil
 				}
