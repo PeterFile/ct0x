@@ -65,6 +65,10 @@ function join(...parts: (string | undefined)[]) {
 
 export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {
   const detail = route.detail?.trim() ?? "";
+  if (route.steer_state === "rejected") {
+    if (route.queue_state === "suppressed") return { text: "插话未送达，后续投递已停止" };
+    if (route.status === "unavailable") return { text: join("插话未送达", detail) };
+  }
   const input = route.work_input_state && { queued: "补充已排队", received: "负责人已收到", processed: "负责人已处理" }[route.work_input_state];
   const primary = input || route.steer_state && steerLabels[route.steer_state];
   if (route.status === "unavailable") {
@@ -79,6 +83,7 @@ export function routeText(route: MessageRoute, names: string | undefined, hasDec
     const note = action || hasDecision && detail === "等待用户决定" ? undefined : detail;
     return { text: join(primary || (!hasDecision ? "等待用户决定" : undefined), note) };
   }
+  if (route.queue_state === "suppressed") return { text: "有投递已停止" };
   const queued = route.queue_state === "queued";
   const review = route.queue_state === "awaiting_reconciliation" && !recovery;
   const label = primary || (queued ? join(names, "排队中") : review ? "等待对账" : undefined);

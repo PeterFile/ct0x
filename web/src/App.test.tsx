@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
-import type { Decision, Member, Message } from "./api/types";
+import type { Decision, Member, Message, RunTarget } from "./api/types";
 import { DecisionCard } from "./features/inbox/Inbox";
 import { stubDialogMethods } from "./test/dialog";
 import { traceResponse } from "./test/trace";
@@ -49,6 +49,7 @@ function setup(providers: unknown[] = []) {
   const reads: string[] = [];
   const projects = [{ id: "p1", workspace_id: "ws", node_id: "local", name: "支付", ...stamp }, { id: "p2", workspace_id: "ws", node_id: "local", name: "结算", ...stamp }];
   const roster = [author, duplicate];
+  const targets: RunTarget[] = [];
   const items = [decision("p1", "d1"), decision("p2", "d2")];
   const feed = [message];
   const channelDefaults = new Map<string, string>();
@@ -125,6 +126,7 @@ function setup(providers: unknown[] = []) {
     }
     if (path === `${base}/me/quotas`) return response({ monitoring: true, threshold: 80, items: [], alerts: [] });
     if (path === `${base}/me/inbox`) return response([]);
+    if (path === `${base}/me/run-targets`) return response({ items: targets });
     if (path === `${base}/projects`) return page(projects);
     if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&
       (!url.searchParams.get("project_id") || item.project_id === url.searchParams.get("project_id")) &&
@@ -161,7 +163,7 @@ function setup(providers: unknown[] = []) {
     throw Error(`Unexpected GET ${path}`);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { writes, reads, feed, items, projects, options, roster };
+  return { writes, reads, feed, items, projects, options, roster, targets };
 }
 
 async function openChannel(project = "支付", channel = "告警") {
@@ -2409,4 +2411,117 @@ it("在聊天内联变更中点击具体文件时打开右侧项目变更并展�
   });
   expect(within(aside).getByText("最近变更 · 第 10 行起")).toBeVisible();
   expect(within(aside).getByText("return applyDiscount(sum);")).toBeVisible();
+});
+
+describe("运行中消息", () => {
+  const target: RunTarget = { task_id: "t1", turn_id: "work-a", member_id: author.id, state: "running", delegated: true, steerable: true };
+
+  it("主频道指定唯一委派时 Enter 默认排队，重试仅重发原轮次", async () => {
+    const { targets, writes, options } = setup();
+    targets.push(target);
+    render(<App />);
+    const input = await openChannel();
+    fireEvent.change(input, { target: { value: "请保留旧版列 @" } });
+    fireEvent.click(await screen.findByRole("button", { name: "林青 前端" }));
+    expect(await screen.findByRole("combobox", { name: "消息目标" })).toHaveValue("work-a");
+    await waitFor(() => expect(screen.getByRole("button", { name: "排队发送" })).toBeEnabled());
+    options.dropNextWrite = true;
+    fireEvent.keyDown(input, { key: "Enter" });
+    const retry = await screen.findByRole("button", { name: "重试原消息" });
+    expect(screen.getByLabelText("待确认的原消息")).toHaveTextContent("排队轮次 work-a");
+    fireEvent.change(input, { target: { value: "新的说明" } });
+    fireEvent.click(retry);
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[0].body).toEqual({ content: "请保留旧版列 @林青", recipient_member_ids: [author.id], queue_turn_id: "work-a" });
+    expect(writes[1]).toEqual(writes[0]);
+    expect(input).toHaveValue("新的说明");
+  });
+
+  it("任务详情只对本任务的执行插话，保留主频道草稿", async () => {
+    const { writes, targets } = setup();
+    targets.push(target, { ...target, task_id: "other", turn_id: "elsewhere" });
+    render(<App />);
+    const main = await openChannel();
+    fireEvent.change(main, { target: { value: "频道草稿" } });
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    fireEvent.click(await screen.findByRole("button", { name: /修复旧版 CSV 导出列顺序 / }));
+    const footer = within(await screen.findByRole("group", { name: "子区讨论" }));
+    const select = await footer.findByRole("combobox", { name: "消息目标" });
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    fireEvent.change(select, { target: { value: target.turn_id } });
+    fireEvent.change(footer.getByRole("textbox"), { target: { value: "仅导出摘要" } });
+    fireEvent.click(footer.getByRole("button", { name: "立即插话" }));
+    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "仅导出摘要", subarea_id: "t1", steer_turn_id: "work-a" }));
+    expect(main).toHaveValue("频道草稿");
+  });
+
+  it("不可插话时显示原因，允许改为普通聊天", async () => {
+    const { targets, writes } = setup();
+    targets.push({ ...target, steerable: false });
+    render(<App />);
+    const input = await openChannel();
+    fireEvent.change(input, { target: { value: "另一个问题 @" } });
+    fireEvent.click(await screen.findByRole("button", { name: "林青 前端" }));
+    expect(await screen.findByText("本轮暂不支持插话")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "立即插话" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "消息目标" }), { target: { value: "" } });
+    const send = screen.getByRole("button", { name: "发送" });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(writes[0]?.body).toEqual({ content: "另一个问题 @林青", recipient_member_ids: [author.id] }));
+  });
+
+  it("部分收件人停止投递时逐项显示收件人与原因", async () => {
+    const { feed } = setup();
+    feed.push({ ...message, id: "receipts", sender_id: "user", source_kind: "local_user_chat", sequence: 2, content: "分别核对",
+      route: { status: "resolved", queue_state: "suppressed", delivery_outcomes: [
+        { recipient_member_id: author.id, status: "delivered" },
+        { recipient_member_id: duplicate.id, status: "suppressed", reason: "成员已退出任务" },
+      ] } });
+    render(<App />);
+    await openChannel();
+    const receipts = await screen.findByLabelText("逐人投递结果");
+    expect(receipts).toHaveTextContent("林青 前端 已投递");
+    expect(receipts).toHaveTextContent("林青 后端 已停止投递");
+    expect(receipts).toHaveTextContent("成员已退出任务");
+  });
+});
+
+it("运行交替时保留草稿并阻止 Enter 自动切换收件轮次", async () => {
+  const { targets, writes } = setup();
+  targets.push({ task_id: "t1", turn_id: "before", member_id: author.id, state: "running", delegated: true, steerable: true });
+  render(<App />);
+  const input = await openChannel();
+  fireEvent.change(input, { target: { value: "追加一项 @" } });
+  fireEvent.click(await screen.findByRole("button", { name: "林青 前端" }));
+  const chooser = await screen.findByRole("combobox", { name: "消息目标" });
+  expect(chooser).toHaveValue("before");
+  targets[0] = { ...targets[0], turn_id: "after" };
+  act(() => FakeSource.instances.at(-1)!.send("turn", "fresh-turn", { ...scope, entity_id: "after" }));
+  await screen.findByRole("option", { name: "原运行已结束，请重新选择" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(writes).toHaveLength(0);
+  expect(input).toHaveValue("追加一项 @林青");
+  fireEvent.change(chooser, { target: { value: "after" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0].body).toMatchObject({ queue_turn_id: "after" });
+});
+
+it("多个委派不能凭成员名代选任务，明确选择后只投递给原成员", async () => {
+  const { targets, writes } = setup();
+  targets.push({ member_id: author.id, task_id: "t1", turn_id: "one", state: "running", delegated: true, steerable: true },
+    { member_id: author.id, task_id: "t2", turn_id: "two", state: "running", delegated: true, steerable: false });
+  render(<App />);
+  const input = await openChannel();
+  fireEvent.change(input, { target: { value: "请核对进度 @" } });
+  fireEvent.click(await screen.findByRole("button", { name: "林青 前端" }));
+  await screen.findByRole("option", { name: "请选择要跟进的任务" });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(writes).toHaveLength(0);
+  fireEvent.change(screen.getByRole("combobox", { name: "消息目标" }), { target: { value: "two" } });
+  const send = screen.getByRole("button", { name: "排队发送" });
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() => expect(writes[0]?.body).toEqual({ content: "请核对进度 @林青", recipient_member_ids: [author.id], queue_turn_id: "two" }));
 });

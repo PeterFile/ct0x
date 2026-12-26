@@ -26,6 +26,8 @@ import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
 import { useReplyChanges, type ChangeScope } from "../changes/useReplyChanges";
 import { LiveActivity, RunControls, ReplyProgress, useRunStops } from "./LiveActivity";
+import { DeliveryOutcomes } from "./DeliveryOutcomes";
+import { RunDestination, runDestination, type RunTargets } from "./RunDestination";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
@@ -217,6 +219,7 @@ type Props = {
   answersByMessage?: ReadonlyMap<string, Decision>;
   onAnswerHistory?: (path: string) => void;
   onSubareaHistory?: (path: string) => void;
+  runTargets?: RunTargets;
   activity?: ReadonlyMap<string, LiveRunActivity>;
   activityFresh?: boolean;
   uploads: readonly ChatUpload[];
@@ -238,7 +241,7 @@ export function Chat({
   experienceShares, onOpenExperience,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly = false,
-  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, activity, activityFresh = false,
+  jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
   uploads, onUpload, onRetryUpload, onRemoveUpload,
   onDecision, onAnswer,
   taskReference, onTaskReferenced, onOpenTask, onOpenSubarea, onOpenChangeFile, onSent, tasksById,
@@ -576,10 +579,13 @@ export function Chat({
 
   const drafted = hasChatDraft(draft);
   const storeDraft = useCallback((next: Draft) => {
+    if (draft.recipients.length !== next.recipients.length || draft.recipients[0] !== next.recipients[0]) {
+      next = { ...next, runTarget: undefined };
+    }
     writeLocal(draftKey, next);
     setDraft(next);
     if (drafted !== hasChatDraft(next)) window.dispatchEvent(new Event(draftPresenceChanged));
-  }, [draftKey, drafted]);
+  }, [draftKey, drafted, draft.recipients]);
 
   useEffect(() => {
     setPicker(null);
@@ -1045,7 +1051,7 @@ export function Chat({
   }
 
   async function send(steer_turn_id?: string) {
-    if (readOnly || stale || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
+    if (readOnly || stale || taskReply.blocked || sending.current || composing.current !== null || uploadBlocked || (!pending && recipientBlocked) ||
       (steer_turn_id && (pending || answering))) return;
     sending.current = true;
     if (claim) editor.setSaving(true);
@@ -1079,7 +1085,7 @@ export function Chat({
         reply_to_message_id: draft.quote?.id,
         recipient_member_ids: draft.recipients.length ? draft.recipients : undefined,
         references: draft.references?.length ? draft.references : undefined,
-        steer_turn_id,
+        ...(steer_turn_id ? { steer_turn_id } : { queue_turn_id: queueTurn }),
       };
       if (!body.content) return;
       const result = await request<MessageResult>(messagesPath, { method: "POST", body, key: pending?.key });
@@ -1116,8 +1122,16 @@ export function Chat({
   }
 
   const steerMember = draft.recipients[0] ?? (draft.quote?.source_kind === "member" ? draft.quote.sender_id : undefined);
-  const canSteer = !readOnly && !answering && !pending && !draft.references?.length && draft.recipients.length <= 1;
-  const canSend = !writing && !stale && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
+  const targets = !readOnly && !answering && !pending && draft.recipients.length <= 1 ? runTargets : undefined;
+  const taskMember = draft.recipients[0];
+  const taskReply = runDestination({ targets, area: subareaId, member: taskMember, activity, turn: draft.runTarget });
+  const queueTurn = taskReply.selected?.turn_id;
+  useEffect(() => {
+    if (queueTurn && draft.runTarget === undefined) storeDraft({ ...draft, runTarget: queueTurn });
+  }, [queueTurn, draft, storeDraft]);
+  const plain = !draft.references?.length && !draft.attachments?.length && !draft.quote;
+  const canSteer = !readOnly && !answering && !pending && !taskReply.selected && !taskReply.blocked && plain && draft.recipients.length <= 1;
+  const canSend = !writing && !stale && !taskReply.blocked && !uploadBlocked && Boolean(pending || (!recipientBlocked && draftContent(draft)));
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1126,7 +1140,7 @@ export function Chat({
 
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
   const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
-    : writing ? "发送中…" : answering ? "发送答复" : "发送";
+    : writing ? "发送中…" : answering ? "发送答复" : taskReply.selected ? "排队发送" : "发送";
   const destination = subareaId ? channelName || inbox?.subarea_name || "当前子区" : channelName ? `#${channelName}` : "当前频道";
   const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? "当前子区" : "当前频道");
   const address = `发到 ${destination}`;
@@ -1356,6 +1370,9 @@ export function Chat({
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
       {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} {...control} names={memberById}
         onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
+      {targets && <RunDestination destination={taskReply} targets={targets} area={subareaId} member={taskMember}
+        tasks={tasksById} name={recipientName} onChoose={turn => storeDraft({ ...draft, runTarget: turn })}
+        disabled={!canSend} plain={plain} onSteer={turn => void send(turn)} />}
       {replies.failure && <div className="composer-notice">
         <div className="button-row">
           <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
@@ -1487,6 +1504,7 @@ export function Chat({
                 <span>原请求只读，重试不含新草稿</span>
               </header>
               <div className="original-content" tabIndex={0}>
+                {original.queue_turn_id && <p>排队轮次 {original.queue_turn_id}</p>}
                 {original.steer_turn_id && <p>原运行 {original.steer_turn_id}</p>}
                 {!!original.recipient_member_ids?.length && <p>原收件人 {original.recipient_member_ids.map(recipientName).join("、")}</p>}
                 {original.reply_to_message_id && <p className="original-reply">
@@ -1583,8 +1601,8 @@ export function Chat({
                 {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
                   {retryAnswer ? "在此核对" : "在此作答"}
                 </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
-                  aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering ? undefined : "发送"}>
-                  {pending || writing || answering ? actionLabel : <>
+                  aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering || taskReply.selected ? undefined : "发送"}>
+                  {pending || writing || answering || taskReply.selected ? actionLabel : <>
                     <span className="send-new-label" aria-hidden="true">发新消息</span>
                     <Icon name="up" size={16} />
                   </>}
@@ -1675,11 +1693,15 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" &&
     !(route.steer_state && ["pending", "sending", "unknown"].includes(route.steer_state));
-  if (!text && !recovery && !canReroute) return null;
+  const outcomes = route.delivery_outcomes;
+  const showOutcomes = outcomes && (outcomes.length > 1 || (outcomes.length > 0 && !!message.recipient_member_ids?.length) || outcomes.some(item =>
+    item.reason || !["delivered", "queued", "steered"].includes(item.status)));
+  if (!text && !showOutcomes && !recovery && !canReroute) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
-    {text && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
-      <span>{text}</span>
+    {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+      {text && <span>{text}</span>}
+      {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
       {explanation && <details key={explanation}><summary>安排详情</summary><p>{explanation}</p></details>}
     </div>}
     {recovery}

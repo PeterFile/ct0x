@@ -72,3 +72,9 @@ it.each([
   expect(routeText(route, undefined, false, false)).toEqual({ text: "等待用户决定 " + detail });
   expect(decisionAction(route, { ...question, status: "withdrawn" })).toBeUndefined();
 });
+
+it("插话未接受时只有入队回执才能显示已排队", () => {
+  expect(routeText({ status: "unavailable", steer_state: "rejected" }, undefined, false, false).text).toBe("插话未送达");
+  expect(resolved("", { queue_state: "suppressed", steer_state: "rejected" }).text).toBe("插话未送达，后续投递已停止");
+  expect(resolved("", { queue_state: "suppressed" }).text).toBe("有投递已停止");
+});

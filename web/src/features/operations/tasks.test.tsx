@@ -647,3 +647,29 @@ it("首次加载任务与待办只展示单一读取状态，数据就绪后消�
   expect(await screen.findByText("本频道暂无任务或待办")).toBeVisible();
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("任务详情展示待依赖的成员、前序和需要核对的原因", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = { ...scope, id: "game", title: "开发游戏", status: "running", revision: 1, assignee_member_id: "dev",
+    assignment: { id: "current" },
+    activity: [{ kind: "delegated", at: "2026-12-15T01:01:00Z", actor: "dev", target: "test" }] };
+  const members: Member[] = ["开发", "验收", "设计"].map((name, i) => ({ ...scope, id: ["dev", "test", "art"][i], name,
+    status: "active", join_kind: "manual", lifecycle: "permanent", created_at: "2026-12-15T01:00:00Z" }));
+  const request = vi.fn(async (endpoint: string) => {
+    if (endpoint.endsWith("/tasks")) return { items: [task] };
+    if (endpoint.endsWith("/tasks/game")) return task;
+    if (endpoint.includes("/tasks/game/delegations")) return { items: [
+      { ...scope, id: "old", task_id: "game", task_revision: 1, assignment_id: "old", delegate_member_id: "test", state: "failed" },
+      { ...scope, id: "qa", task_id: "game", task_revision: 1, assignment_id: "current", delegate_member_id: "test", state: "waiting_dependencies", depends_on: ["owner", "visual"] },
+      { ...scope, id: "visual", task_id: "game", task_revision: 1, assignment_id: "current", delegate_member_id: "art", state: "awaiting_reconciliation", attention_reason: "外部操作未核对" },
+    ] };
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} focusedTask="game" members={members} request={request as ApiRequest} />);
+  const rows = await screen.findByLabelText("委派进度");
+  expect(rows).toHaveTextContent("验收 等待依赖");
+  expect(rows).toHaveTextContent("等待开发、设计交回");
+  expect(rows).toHaveTextContent("设计 待核对");
+  expect(rows).toHaveTextContent("外部操作未核对");
+  expect(rows).not.toHaveTextContent("执行失败");
+});

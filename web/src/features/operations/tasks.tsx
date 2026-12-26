@@ -1,5 +1,6 @@
 import { StatusMark } from "./StatusMark";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Icon } from "../../Icon";
@@ -10,7 +11,7 @@ import { RecordView } from "../../ui/RecordDisplay";
 import { DecisionCard } from "../inbox/Inbox";
 import type {
   ChannelTodo, Decision, Member, Scope,
-  Task, TaskDetails,
+  Task, TaskDetails, WorkDelegation,
 } from "../../api/types";
 import {
   channelPath, id, usePage, useRead, type PanelContext, type Write,
@@ -406,7 +407,18 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
     if (item.task_id === task.id && item.task_revision === task.revision &&
         item.project_id === task.project_id && item.channel_id === task.channel_id) decisions.set(item.id, item);
   }
-  const activity = useMemo(() => taskActivity(task), [task]);
+  const hasDelegations = task.activity?.some(event => event.kind === "delegated");
+  const [retryDelegations, refreshDelegations] = useState(0);
+  const delegations = useCatalog<WorkDelegation>(hasDelegations ? path + "/delegations" : "",
+    context.revision + retryDelegations, context.request);
+  const current = useMemo(() => delegations.data?.filter(item => item.task_id === task.id &&
+    (task.assignment ? item.assignment_id === task.assignment.id : item.task_revision === task.revision)).reverse() ?? [],
+    [delegations.data, task.id, task.assignment, task.revision]);
+  const activity = useMemo(() => {
+    const result = taskActivity(task);
+    for (const item of current) result.members.set(item.delegate_member_id, delegationState(item));
+    return result;
+  }, [task, current]);
   const timelineCount = useMemo(() => buildTimelineEntries(activity.rows).length, [activity.rows]);
   const question = [...decisions.values()].find(item => item.status === "open");
   const { body, showLatest, onScroll, behind } = useActivityScroll(timelineCount, question?.id, task.id);
@@ -434,6 +446,11 @@ function TaskDetailsView({ task, path, context, write, refreshing }: TaskProps &
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
       <TaskRequirements task={task} />
+      {delegations.error && <div className="button-row" role="alert">
+        <span>委派进度读取失败</span>
+        <button type="button" className="button-link" onClick={() => refreshDelegations(value => value + 1)}>重新读取委派</button>
+      </div>}
+      {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />
     </div>
     <StopTaskDialog open={stopOpen && canStop} task={task} path={path} write={write} refreshing={refreshing}

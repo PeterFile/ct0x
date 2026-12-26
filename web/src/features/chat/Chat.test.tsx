@@ -2700,3 +2700,40 @@ it("从 @ 选择任务不误报普通 @ 提示，跨类型替换重开胶囊正�
   expect(screen.getByText("没有其他匹配的成员")).toBeVisible();
   expect(screen.queryByText("正在查找…")).toBeNull();
 });
+
+it("子区默认保留换人等任务指令，显式选定的运行随草稿恢复", async () => {
+  const writes: unknown[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, options?: RequestInit) => {
+    if (url.endsWith("/messages") && options?.method === "POST") {
+      const body = JSON.parse(String(options.body));
+      writes.push(body);
+      return Response.json({ message: { ...message, ...body, id: "sent-" + writes.length, sequence: writes.length, source_kind: "local_user_chat" } });
+    }
+    return page();
+  }));
+  const props: Parameters<typeof Chat>[0] = { ...chat([member]).props, subareaId: "area", runTargets: {
+    items: [{ task_id: "area", turn_id: "owner", member_id: "a", state: "running", delegated: false, steerable: true }],
+    retry: vi.fn(), loading: false, failed: false,
+  } };
+  const first = render(<Chat {...props} />);
+  const choose = () => screen.getByRole("combobox", { name: "消息目标" });
+  const field = () => screen.getByRole("textbox", { name: "消息" });
+  expect(choose()).toHaveValue("");
+  fireEvent.change(field(), { target: { value: "交给其他成员" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(field()).toHaveValue(""));
+  expect(writes).toEqual([{ content: "交给其他成员", subarea_id: "area" }]);
+  fireEvent.change(choose(), { target: { value: "owner" } });
+  fireEvent.change(field(), { target: { value: "补充一项" } });
+  first.unmount();
+  const view = render(<Chat {...props} />);
+  expect(choose()).toHaveValue("owner");
+  expect(field()).toHaveValue("补充一项");
+  view.rerender(<Chat {...props} runTargets={props.runTargets && { ...props.runTargets, failed: true }} />);
+  expect(screen.getByText(/暂时无法核对当前运行/)).toBeVisible();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(writes).toHaveLength(1);
+  view.rerender(<Chat {...props} />);
+  fireEvent.keyDown(field(), { key: "Enter" });
+  await waitFor(() => expect(writes[1]).toEqual({ content: "补充一项", subarea_id: "area", queue_turn_id: "owner" }));
+});

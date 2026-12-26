@@ -1590,3 +1590,32 @@
   font-size: var(--text-meta);
 }
 .discussion-composer:has(.live-steer:enabled) .send-new-label { display: inline; }
+
+.run-destination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 2px 0 6px;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+}
+.run-destination select {
+  flex: 1 1 9rem;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 2px 6px;
+  border-radius: var(--radius-control);
+  font-size: var(--text-compact);
+  text-overflow: ellipsis;
+}
+.run-destination .button-link { min-height: 32px; }
+.delivery-outcomes {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-secondary);
+}
+.message-route[data-queue="suppressed"] { color: var(--color-warning); }
