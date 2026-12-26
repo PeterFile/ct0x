@@ -138,20 +138,27 @@ func (s *Service) SaveBot(ctx context.Context, id domain.ID, in domain.BotInput,
 	})
 }
 
+func resolveBotDefaults(bot domain.Bot, overrides *domain.BotOverrides) domain.BotDefaults {
+	defaults := bot.BotDefaults
+	if overrides != nil {
+		if overrides.Role != "" {
+			defaults.Role = overrides.Role
+		}
+		if overrides.Model != nil {
+			defaults.BotModel = *overrides.Model
+		}
+	}
+	return defaults
+}
+
 func applyBot(in *domain.MemberInput, bot domain.Bot) {
-	in.BotID, in.Name = bot.ID, bot.Name
-	in.Role, in.Skills, in.Tools = bot.Role, bot.Skills, bot.Tools
 	if in.BotOverrides == nil {
 		in.BotOverrides = &domain.BotOverrides{}
 	}
-	if role := in.BotOverrides.Role; role != "" {
-		in.Role = role
-	}
-	model := bot.BotModel
-	if override := in.BotOverrides.Model; override != nil {
-		model = *override
-	}
-	in.ProviderID, in.Model, in.ThinkingLevel = model.ProviderID, model.Model, model.ThinkingLevel
+	defaults := resolveBotDefaults(bot, in.BotOverrides)
+	in.BotID, in.Name = bot.ID, bot.Name
+	in.Role, in.Skills, in.Tools = defaults.Role, defaults.Skills, defaults.Tools
+	in.ProviderID, in.Model, in.ThinkingLevel = defaults.ProviderID, defaults.Model, defaults.ThinkingLevel
 }
 
 func configureBotMember(r domain.Reader, member *domain.Member, in *domain.MemberInput) error {
