@@ -195,6 +195,8 @@ type Service interface {
 	WorktreeDiffFile(context.Context, ID, ID, string, string, int64, string) (WorktreeDiffPage, error)
 	WriteWorktreePatch(context.Context, ID, ID, string, io.Writer) error
 	ApplyWorktree(context.Context, ID, ID, WorktreeApplyInput, Mutation) (WorktreeApplyResult, error)
+	WorktreePublication(context.Context, ID, ID, PublicationAction) (PublicationView, error)
+	PublishWorktree(context.Context, ID, ID, PublicationInput, Mutation) (PublicationView, error)
 	ReleaseWorktree(context.Context, ID, ID, Mutation) (Attempt, error)
 	CancelAttempt(context.Context, ID, ID, Mutation) (Attempt, error)
 	ReconcileAttempt(context.Context, ID, ID, ReconcileInput, Mutation) (ReconcileResult, error)

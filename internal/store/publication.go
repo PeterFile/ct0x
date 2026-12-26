@@ -1,0 +1,78 @@
+package store
+
+import (
+	"encoding/json"
+
+	"agentworkspace/internal/domain"
+)
+
+const publicationSchema = `
+CREATE TABLE IF NOT EXISTS worktree_publications (
+	project_id TEXT NOT NULL,
+	channel_id TEXT NOT NULL,
+	task_id TEXT NOT NULL,
+	repository_key TEXT NOT NULL,
+	repository_id TEXT NOT NULL,
+	pull_request INTEGER NOT NULL,
+	version INTEGER NOT NULL CHECK (version>0),
+	record_json TEXT NOT NULL CHECK (json_valid(record_json)),
+	PRIMARY KEY(project_id,channel_id,task_id,repository_key),
+	FOREIGN KEY(task_id,project_id,channel_id) REFERENCES tasks(id,project_id,channel_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_worktree_pull_request
+	ON worktree_publications(repository_id,pull_request) WHERE pull_request>0;
+CREATE TABLE IF NOT EXISTS worktree_review_comments (
+	project_id TEXT NOT NULL,
+	channel_id TEXT NOT NULL,
+	task_id TEXT NOT NULL,
+	repository_key TEXT NOT NULL,
+	repository_id TEXT NOT NULL,
+	pull_request INTEGER NOT NULL,
+	thread_id TEXT NOT NULL,
+	comment_id TEXT NOT NULL,
+	message_id TEXT NOT NULL,
+	PRIMARY KEY(repository_id,pull_request,comment_id),
+	FOREIGN KEY(project_id,channel_id,task_id,repository_key)
+		REFERENCES worktree_publications(project_id,channel_id,task_id,repository_key) ON DELETE CASCADE,
+	FOREIGN KEY(message_id,project_id,channel_id) REFERENCES messages(id,project_id,channel_id)
+		ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+) STRICT, WITHOUT ROWID;`
+
+func (r repository) WorktreePublication(s domain.Scope, task domain.ID, repositoryKey string) (domain.WorktreePublication, error) {
+	return readOne(r, func(row scanner) (p domain.WorktreePublication, err error) {
+		err = row.Scan(jsonInto(&p))
+		return
+	}, `SELECT record_json FROM worktree_publications
+		WHERE project_id=? AND channel_id=? AND task_id=? AND repository_key=?`,
+		s.ProjectID, s.ChannelID, task, repositoryKey)
+}
+
+func (r repository) SaveWorktreePublication(p domain.WorktreePublication) error {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if p.Version == 1 {
+		return r.change(`INSERT INTO worktree_publications
+			(project_id,channel_id,task_id,repository_key,repository_id,pull_request,version,record_json)
+			VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, domain.Conflict,
+			p.ProjectID, p.ChannelID, p.TaskID, p.RepositoryKey, p.RepositoryID, p.PullRequest, p.Version, string(raw))
+	}
+	return r.change(`UPDATE worktree_publications SET repository_id=?,pull_request=?,version=?,record_json=?
+		WHERE project_id=? AND channel_id=? AND task_id=? AND repository_key=? AND version=?
+		AND (repository_id='' OR repository_id=?) AND (pull_request=0 OR pull_request=?)`, domain.Conflict,
+		p.RepositoryID, p.PullRequest, p.Version, string(raw), p.ProjectID, p.ChannelID, p.TaskID,
+		p.RepositoryKey, p.Version-1, p.RepositoryID, p.PullRequest)
+}
+
+func (r repository) ReserveReviewComment(p domain.WorktreePublication, thread, comment string, message domain.ID) (bool, error) {
+	result, err := r.tx.ExecContext(r.ctx, `INSERT INTO worktree_review_comments
+		(project_id,channel_id,task_id,repository_key,repository_id,pull_request,thread_id,comment_id,message_id)
+		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(repository_id,pull_request,comment_id) DO NOTHING`,
+		p.ProjectID, p.ChannelID, p.TaskID, p.RepositoryKey, p.RepositoryID, p.PullRequest, thread, comment, message)
+	if err != nil {
+		return false, dbError(err)
+	}
+	n, err := result.RowsAffected()
+	return n == 1, dbError(err)
+}
