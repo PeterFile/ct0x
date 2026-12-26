@@ -31,13 +31,15 @@ type Config struct {
 }
 
 type Service struct {
-	cfg         Config
-	db          domain.Store
-	provider    domain.Provider
-	defaultNode domain.ExecutionNodeID
-	nodes       map[domain.ExecutionNodeID]*executionNode
-	events      *coordination.Events
-	blobs       *artifactfs.Store
+	cfg           Config
+	db            domain.Store
+	provider      domain.Provider
+	defaultNode   domain.ExecutionNodeID
+	nodes         map[domain.ExecutionNodeID]*executionNode
+	events        *coordination.Events
+	blobs         *artifactfs.Store
+	dataIdentity  os.FileInfo
+	documentScans sync.Map
 
 	fileGuards         sync.Mutex
 	heldFiles          map[string]*fileGuard
@@ -95,13 +97,17 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 		return nil, err
 	}
 	defer root.Close()
+	dataIdentity, err := root.Stat(".")
+	if err != nil {
+		return nil, err
+	}
 	blobs, err := artifactfs.New(root, 40<<20)
 	if err != nil {
 		return nil, err
 	}
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
 		heldFiles: make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
-		steerWake: make(chan struct{}, 1)}, nil
+		dataIdentity: dataIdentity, steerWake: make(chan struct{}, 1)}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }

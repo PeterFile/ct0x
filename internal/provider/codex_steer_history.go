@@ -49,7 +49,7 @@ func (p *codexDriver) reconcileColdCodexSteer(ctx context.Context, req domain.St
 	}
 	scan := bufio.NewScanner(file)
 	scan.Buffer(make([]byte, 64<<10), maxWireFrame)
-	if !hasCodexSteerReceipt(ctx, scan, req) {
+	if !hasCodexSteerReceipt(ctx, scan, req, binding.version) {
 		return unknown
 	}
 	after, err := file.Stat()
@@ -60,7 +60,7 @@ func (p *codexDriver) reconcileColdCodexSteer(ctx context.Context, req domain.St
 	return domain.SteerReceipt{Outcome: domain.SteerAccepted, NativeTurnID: req.Target.NativeTurnID}
 }
 
-func hasCodexSteerReceipt(ctx context.Context, scan *bufio.Scanner, req domain.SteerRequest) bool {
+func hasCodexSteerReceipt(ctx context.Context, scan *bufio.Scanner, req domain.SteerRequest, version string) bool {
 	type entry struct {
 		Type    string
 		Payload json.RawMessage
@@ -72,7 +72,7 @@ func hasCodexSteerReceipt(ctx context.Context, scan *bufio.Scanner, req domain.S
 	}
 	if !scan.Scan() || json.Unmarshal(scan.Bytes(), &header) != nil || header.Type != "session_meta" ||
 		json.Unmarshal(header.Payload, &session) != nil || session.ID != req.Target.NativeSessionID ||
-		session.Originator != "agent_workspace" || session.CLIVersion != req.Target.Selection.Version {
+		session.Originator != codexClientName || version == "" || session.CLIVersion != version {
 		return false
 	}
 	matches := 0

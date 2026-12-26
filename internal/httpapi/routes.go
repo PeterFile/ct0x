@@ -10,6 +10,7 @@ import (
 )
 
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 
 func localAccountRoute(route Route) Route {
 	handler := route.Handler
@@ -106,6 +107,15 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(read("/api/v1/bots/{bot}", "", func(q request) (domain.Bot, error) {
 			return s.Bot(q.ctx, q.id("bot"))
+		})),
+		localAccountRoute(read(botDocumentPath, "", func(q request) (domain.BotDocument, error) {
+			return s.BotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")))
+		})),
+		localAccountRoute(read(botDocumentPath+"/versions", pageFields, func(q request) (domain.Page[domain.BotDocument], error) {
+			return s.BotDocumentVersions(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), q.page)
+		})),
+		localAccountRoute(change(http.MethodPut, botDocumentPath, "", http.StatusOK, func(q request, body domain.BotDocumentInput, m domain.Mutation) (domain.BotDocument, error) {
+			return s.SaveBotDocument(q.ctx, q.id("bot"), domain.BotDocumentKind(q.r.PathValue("kind")), body, m)
 		})),
 		localAccountRoute(read("/api/v1/agent-profiles", pageFields, func(q request) (domain.Page[domain.AgentProfile], error) {
 			return s.Profiles(q.ctx, q.page)
