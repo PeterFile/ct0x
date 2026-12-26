@@ -120,3 +120,22 @@ func (s *Service) observeProject(ctx context.Context, job *run, cwd string) erro
 	}
 	return nil
 }
+
+func (s *Service) observeManagedProject(ctx context.Context, job *run, cwd string) error {
+	if cwd == "" || job.project.RootPath != "" || job.node.ID != s.defaultNode {
+		return nil
+	}
+	root, err := localNodeRoot(cwd)
+	if err != nil || root.LocalPath != cwd {
+		return domain.Problem{Code: domain.PreconditionFailed, Message: "托管项目目录的物理位置已变化"}
+	}
+	inventory := workspacefs.NativeInventoryRoot{Path: root.LocalPath, ResourceKey: root.ResourceKey}
+	if s.validateNativeInventoryRoots([]workspacefs.NativeInventoryRoot{inventory}) != nil {
+		return nil
+	}
+	job.projectBefore, err = workspacefs.ObserveProject(ctx, inventory)
+	if err != nil {
+		slog.Warn("未能采集托管项目运行前的文件状态", "turn_id", job.turn.ID)
+	}
+	return nil
+}

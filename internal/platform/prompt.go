@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -63,6 +65,7 @@ type preparedRun struct {
 	session          domain.Session
 	delivered        deliveredContext
 	reportDeliveries []domain.ID
+	referenceRoots   []string
 }
 
 func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, err error) {
@@ -333,7 +336,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			req.CWD = root.LocalPath
+		} else {
+			workDir, err := s.ensureProjectWorkDir(job.project)
+			if err != nil {
+				return err
+			}
+			req.CWD = workDir
 		}
+		input.WorkspaceDir = req.CWD
 		reader := access{turn: job.turn, member: job.member, task: task, wakeup: job.wakeup,
 			trigger: input.Pending[0], discussion: plan.discussion, policy: p}
 		shared, err := sharedExperience(tx, job.wakeup, reader)
@@ -421,9 +431,10 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 			Account       string
 			Model         string
 			ThinkingLevel string
+			WorkspaceDir  string                      `json:"workspace_dir,omitempty"`
 			Summary       *contextpack.Summary        `json:"Summary,omitempty"`
 			Worktree      *contextpack.WorktreeTarget `json:"Worktree,omitempty"`
-		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.Summary, input.Worktree})
+		}{p.ID, p.CoordinatorMemberID, input.SubareaID, guest, reviewCopy, input.TaskID, assignment, input.TaskRevision, input.Responsibility, job.member.Tools, input.Facts, input.Experience, input.SkillIDs, job.node.ID, status.Selection(), status.Connection.AccountProvider, req.Model, req.ThinkingLevel, input.WorkspaceDir, input.Summary, input.Worktree})
 		if err != nil {
 			return err
 		}
@@ -458,6 +469,14 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				referenceRoot = job.project.RootPath
 			}
 			input.ReferenceRoots = referenceRoots(tx, scope, referenceRoot, input.Pending, input.History)
+			plan.referenceRoots = nil
+			for _, root := range input.ReferenceRoots {
+				if root != "" {
+					plan.referenceRoots = append(plan.referenceRoots, root)
+				}
+			}
+			slices.Sort(plan.referenceRoots)
+			plan.referenceRoots = slices.Compact(plan.referenceRoots)
 			instructions := turnInstructions
 			if len(input.ReferenceRoots) > 0 {
 				instructions += " Look up other copies by copy_id in reference_roots. An empty root means the source is unavailable. Do not substitute a file with the same name from the current directory."
@@ -600,6 +619,22 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if task.Status != domain.TaskOpen || d.Status == "reported" {
 			return domain.PreconditionFailed
 		}
+		project, err := r.Project(w.ProjectID)
+		if err != nil {
+			return err
+		}
+		if project.RootPath == "" {
+			workDir, err := s.ensureProjectWorkDir(project)
+			if err != nil {
+				return err
+			}
+			req.CWD = workDir
+		} else {
+			req.CWD = filepath.Join(s.cfg.DataDir, "execution", string(req.SessionID))
+			if err := os.MkdirAll(req.CWD, 0700); err != nil {
+				return err
+			}
+		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
 		if err != nil {
 			return err
@@ -614,6 +649,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			TaskID              domain.ID            `json:"task_id"`
 			TaskRevision        int64                `json:"task_revision"`
 			DelegationID        domain.ID            `json:"delegation_id,omitempty"`
+			WorkspaceDir        string               `json:"workspace_dir,omitempty"`
 			Question            string               `json:"question,omitempty"`
 			ChildReports        []childReportContext `json:"child_reports,omitempty"`
 			Title               string               `json:"title,omitempty"`
@@ -621,7 +657,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
 			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
 			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: req.CWD, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		delegate := access{member: member, task: task, wakeup: w}
 		snapshot.AvailableTools = delegate.availableTools(false)
 		facts, err := r.ContextFacts(w.Scope, task.ID)
