@@ -140,6 +140,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(attachmentSchema); err != nil {
 		return nil, storeError("初始化聊天附件失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(deadLetterSchema); err != nil {
+		return nil, storeError("初始化投递恢复记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(inboxSchema); err != nil {
 		return nil, storeError("初始化收件箱失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
