@@ -740,7 +740,7 @@ func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent do
 				return err
 			}
 			out.Deliveries = append(out.Deliveries, delivery)
-			out.DeliveryOutcomes = append(out.DeliveryOutcomes, deliveredOutcome(delivery))
+			out.DeliveryOutcomes = append(out.DeliveryOutcomes, targets[recipient].deliveryOutcome(delivery))
 		}
 	}
 	outcomes := append(out.DeliveryOutcomes, priorOutcomes...)

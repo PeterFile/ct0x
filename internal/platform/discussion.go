@@ -213,7 +213,7 @@ func sendDiscussionEvent(tx domain.Transaction, events *[]domain.Event, sent *do
 			}
 		}
 		sent.Deliveries = append(sent.Deliveries, d)
-		sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, deliveredOutcome(d))
+		sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, targets[recipient].deliveryOutcome(d))
 	}
 	sent.DeliveryOutcomes = append(sent.DeliveryOutcomes, recipientOutcomes(truncated, domain.DeliveryOutcomeBudgetExhausted, "定向唤醒次数已达上限")...)
 	sent.DeliveryNotice = summarizeDeliveryNotice(sent.DeliveryOutcomes)

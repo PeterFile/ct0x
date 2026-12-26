@@ -51,12 +51,20 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 			}
 			if mode != "peer" {
 				route := routeMessage(t, f.fixture, sent.Message.ID, domain.MessageRouteResolved).Route
+				if !slices.ContainsFunc(route.DeliveryOutcomes, func(result domain.RecipientDeliveryOutcome) bool {
+					return result.RecipientMemberID == f.child.ID && result.Status == domain.DeliveryOutcomeQueued
+				}) {
+					t.Fatalf("委派尚未结束，应返回排队回执 %+v", route)
+				}
 				if route.QueueState != "queued" || mode == "unsupported" && route.SteerState != domain.SteerStateRejected {
 					t.Fatalf("排队回执不符 %+v", route)
 				}
 			}
 			if err := f.db.View(f.ctx, func(r domain.Reader) error {
 				pending, err := r.PendingChatWakeups(f.scope, f.child.ID, 10)
+				if mode == "peer" && (len(sent.DeliveryOutcomes) != 1 || sent.DeliveryOutcomes[0].Status != domain.DeliveryOutcomeQueued) {
+					t.Fatal("成员发送消息未收到准确排队回执")
+				}
 				if len(pending) != 0 {
 					t.Errorf("委派期间出现无任务上下文的并行聊天 %+v", pending)
 				}
@@ -76,6 +84,10 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 				!follow.request.SingleUse || !strings.Contains(follow.request.Prompt, note) ||
 				!strings.Contains(follow.request.Prompt, d.Question) || !strings.Contains(follow.request.Prompt, "保留日期和金额") {
 				t.Fatalf("续答未继承原始委派和交回内容，任务 %q，成员 %q", follow.identity.TaskID, follow.identity.MemberID)
+			}
+			boundary := follow.request.Boundary
+			if boundary == nil || follow.request.CWD == child.request.CWD || !slices.Contains(boundary.ReadOnlyRoots, child.request.CWD) || slices.Contains(boundary.WritableRoots, child.request.CWD) {
+				t.Fatal("续答没有保留原工作区的只读权限")
 			}
 			tools, err := f.s.ListMemberTools(f.ctx, follow.identity)
 			if err != nil || !slices.Contains(tools, domain.ToolReadHistory) || slices.Contains(tools, domain.ToolHandbackWork) || slices.Contains(tools, domain.ToolDelegateWork) {
@@ -311,6 +323,9 @@ func TestDelegateSteerRace(t *testing.T) {
 				route = page.Items[0].Route
 				return route != nil && route.SteerState == tc.state
 			})
+			if tc.outcome == domain.SteerAccepted && (len(route.DeliveryOutcomes) != 1 || route.DeliveryOutcomes[0].Status != domain.DeliveryOutcomeSteered || route.DeliveryOutcomes[0].RecipientMemberID != child.ID) {
+				t.Fatalf("原生插话没有投影为当前成员的已接收回执 %+v", route)
+			}
 			if tc.outcome == domain.SteerRejected {
 				resumed := next()
 				if resumed.id.MemberID != child.ID || resumed.id.TaskID != task.ID || !strings.Contains(resumed.request.Prompt, input.Content) {

@@ -72,6 +72,15 @@ type activeDelegate struct {
 	wake domain.Wakeup
 }
 
+func (a activeDelegate) deliveryOutcome(d domain.Delivery) domain.RecipientDeliveryOutcome {
+	receipt := deliveredOutcome(d)
+	if a.turn.ID != "" {
+		receipt.Status = domain.DeliveryOutcomeQueued
+		receipt.Reason = "将在当前委派结束后继续答复"
+	}
+	return receipt
+}
+
 func activeDelegates(r domain.Reader, scope domain.Scope, task domain.ID, recipients []domain.ID) (map[domain.ID]activeDelegate, error) {
 	if task == "" || len(recipients) == 0 {
 		return nil, nil

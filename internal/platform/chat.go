@@ -51,6 +51,12 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 				if !handled && err == nil {
 					return sent, domain.PreconditionFailed
 				}
+				if err == nil {
+					sent.Message, err = tx.Message(scope, sent.Message.ID)
+					if err == nil && sent.Message.Route != nil {
+						sent.DeliveryOutcomes = sent.Message.Route.DeliveryOutcomes
+					}
+				}
 				return sent, err
 			}
 			intent.Input.QueueTurnID = target.ID
@@ -58,7 +64,17 @@ func (s *Service) SendMessage(ctx context.Context, scope domain.Scope, in domain
 			if err != nil {
 				return sent, err
 			}
-			err = finishMessageRoute(tx, events, intent, sent.Message, nil, domain.MessageRouteResolved, "", sent.Deliveries)
+			outcome := domain.RecipientDeliveryOutcome{RecipientMemberID: target.MemberID, Status: domain.DeliveryOutcomeQueued}
+			if len(sent.Deliveries) != 0 {
+				outcome.DeliveryID = sent.Deliveries[0].ID
+			} else {
+				intent.RouteKind = "task_continue"
+			}
+			sent.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{outcome}
+			if err := finishMessageRoute(tx, events, intent, sent.Message, nil, domain.MessageRouteResolved, "", sent.Deliveries, outcome); err != nil {
+				return sent, err
+			}
+			sent.Message, err = tx.Message(scope, sent.Message.ID)
 			return sent, err
 		}
 		return sent, saveMessageRoute(tx, sent.Message, sent.Message.RecipientMemberIDs, nil)

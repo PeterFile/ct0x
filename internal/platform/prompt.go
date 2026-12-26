@@ -639,6 +639,22 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 				return err
 			}
 		}
+		workspaceDir := req.CWD
+		if followup {
+			if project.RootPath == "" {
+				req.CWD = filepath.Join(s.cfg.DataDir, "execution", string(req.SessionID))
+				if err := os.MkdirAll(req.CWD, 0700); err != nil {
+					return err
+				}
+			} else {
+				workspaceDir = filepath.Join(s.cfg.DataDir, "execution", string(queuedDelegateTurn(w.Reason)))
+				info, err := os.Lstat(workspaceDir)
+				if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+					return domain.Problem{Code: domain.PreconditionFailed, Message: "原委派目录不可用，已停止续答"}
+				}
+			}
+			plan.referenceRoots = append(plan.referenceRoots, workspaceDir)
+		}
 		text, err := loadTaskPromptText(r, w.Scope, task)
 		if err != nil {
 			return err
@@ -663,7 +679,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 			RequirementSourceID domain.ID            `json:"requirement_source_id,omitempty"`
 			Constraints         []domain.ContextFact `json:"constraints,omitempty"`
 			AvailableTools      []domain.ToolName    `json:"available_tools,omitempty"`
-		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: req.CWD, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
+		}{TaskID: task.ID, TaskRevision: task.Revision, DelegationID: d.ID, WorkspaceDir: workspaceDir, Question: d.Question, Title: text.Title, Requirement: text.Requirement, RequirementSourceID: text.RequirementSourceID}
 		delegate := access{member: member, task: task, wakeup: w}
 		facts, err := r.ContextFacts(w.Scope, task.ID)
 		if err != nil {
@@ -696,7 +712,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 					break
 				}
 			}
-			instruction = "Answer followup using the original question and any previous_report. Do not repeat work."
+			instruction = "Answer followup using the original question and any previous_report. Read the original work in workspace_dir only as needed. Do not repeat work."
 		}
 		if strings.HasPrefix(w.Reason, delegationReportPrefix) {
 			reports, err := r.ChildDelegationReports(w.Scope, d.ID)

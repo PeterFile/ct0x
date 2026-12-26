@@ -146,11 +146,19 @@ func TestCoordinatorSplitDoesNotTripPeerPairBudget(t *testing.T) {
 				}
 				r.finish <- "已交回"
 			}
+			var designWork budgetedDiscussionRun
+			var expectedDiscussionTask domain.ID
+			expectedStatus := domain.DeliveryOutcomeDelivered
+			if phase == "active" {
+				designWork = waitRun(designer.ID, task.ID)
+				expectedDiscussionTask = task.ID
+				expectedStatus = domain.DeliveryOutcomeQueued
+			}
 			devToDesigner := mustBudgetedDiscussionPost(t, f, devWork, "dev-to-designer", "请确认按钮圆角和错误态间距", designer.ID)
 			if len(devToDesigner.Deliveries) != 1 || devToDesigner.Deliveries[0].RecipientMemberID != designer.ID {
 				t.Fatalf("owner -> designer message failed: %+v", devToDesigner)
 			}
-			if len(devToDesigner.DeliveryOutcomes) != 1 || devToDesigner.DeliveryOutcomes[0].Status != domain.DeliveryOutcomeDelivered {
+			if len(devToDesigner.DeliveryOutcomes) != 1 || devToDesigner.DeliveryOutcomes[0].Status != expectedStatus {
 				t.Fatalf("owner -> designer missing delivered outcome: %+v", devToDesigner)
 			}
 			if phase == "queued" {
@@ -163,9 +171,9 @@ func TestCoordinatorSplitDoesNotTripPeerPairBudget(t *testing.T) {
 					handback(r)
 				}
 			} else {
-				handback(waitRun(designer.ID, task.ID))
+				handback(designWork)
 			}
-			designerDiscuss := waitRun(designer.ID, "")
+			designerDiscuss := waitRun(designer.ID, expectedDiscussionTask)
 			designerToDev := mustBudgetedDiscussionPost(t, f, designerDiscuss, "designer-to-dev", "圆角统一 8px，错误态间距 12px", dev.ID)
 			if len(designerToDev.Deliveries) != 1 || designerToDev.Deliveries[0].RecipientMemberID != dev.ID {
 				t.Fatalf("designer -> owner reply hit premature budget/circuit stop: %+v", designerToDev)

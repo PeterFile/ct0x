@@ -183,6 +183,32 @@ func scanMessageFields(row scanner, fields []any) (m domain.Message, err error) 
 	err = row.Scan(append(fields, &m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
 		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID, &m.SubareaID, &m.Background, &m.SubareaEntry,
 		jsonInto(&m.RecipientMemberIDs), jsonInto(&m.References), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))...)
+	if err == nil && m.Route != nil && m.Route.SteerState != "" && len(m.Route.RecipientMemberIDs) == 1 {
+		route := m.Route
+		outcome := domain.RecipientDeliveryOutcome{RecipientMemberID: route.RecipientMemberIDs[0]}
+		switch route.SteerState {
+		case domain.SteerStateAccepted:
+			outcome.Status = domain.DeliveryOutcomeSteered
+		case domain.SteerStateRejected:
+			switch route.QueueState {
+			case "suppressed":
+				outcome.Status = domain.DeliveryOutcomeSuppressed
+				outcome.Reason = "原执行已停止或授权已变化，未能继续处理排队消息"
+			case "":
+				outcome.Status = domain.DeliveryOutcomeTaskStateDisallowed
+				if m.TaskID == "" {
+					outcome.Status = domain.DeliveryOutcomeRecipientUnavailable
+				}
+				outcome.Reason = "当前运行未接受插话，无法转入原任务队列"
+			default:
+				outcome.Status = domain.DeliveryOutcomeQueued
+				outcome.Reason = "当前运行未接受插话，已改为排队"
+			}
+		}
+		if outcome.Status != "" {
+			route.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{outcome}
+		}
+	}
 	return
 }
 
