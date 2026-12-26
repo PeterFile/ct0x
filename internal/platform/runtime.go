@@ -830,7 +830,14 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if plan.request.AccountHome != "" {
 			writable = append(writable, plan.request.AccountHome)
 		}
-		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, plan.referenceRoots, writable)
+		readOnly := plan.referenceRoots
+		if artifacts := plan.request.TaskArtifacts; artifacts != nil {
+			readOnly = append(readOnly, artifacts.ReadDir)
+			if artifacts.WriteDir != "" {
+				writable = append(writable, artifacts.WriteDir)
+			}
+		}
+		plan.request.Boundary = s.buildRunBoundary(job.project, plan.request.CWD, readOnly, writable)
 	}
 	if err == nil {
 		if plan.discussion != publicChat || job.wakeup.Reason == independentReply && job.view.mode == independentView {
@@ -1014,7 +1021,16 @@ func liveRunReason(turn domain.Turn, wakeupReason, token string) string {
 	var fallback string
 	switch turn.State {
 	case domain.RunUnknown:
-		return "请核对原运行。在确认前，执行锁会保留。"
+		const review = "请核对原运行。在确认前，执行锁会保留。"
+		if turn.CancelRequestedAt != nil {
+			return "已请求停止，执行结果未确认。" + review
+		}
+		if turn.Receipt != nil {
+			if reason := turn.Receipt.Interruption.Message(); reason != "" {
+				return reason + "。" + review
+			}
+		}
+		return review
 	case domain.RunNotStarted:
 		fallback = "提供方未能启动，请查看运行日志。"
 	case domain.RunFailed:
@@ -1492,7 +1508,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 		if !terminal {
 			t.State = domain.RunUnknown
-			if receipt.WriteEvidence != "" || scheduler.ProvenTerminal(receipt.State) || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
+			if scheduler.ProvenTerminal(receipt.State) || receipt.WriteEvidence != "" || receipt.Interruption != "" || receipt.AcceptedAt != nil || receipt.Usage != nil || receipt.FirstCallUsage != nil || len(receipt.Tools) > 0 || len(receipt.Phases) > 0 {
 				t.Receipt = &receipt
 			}
 			if t.Reason == "" {

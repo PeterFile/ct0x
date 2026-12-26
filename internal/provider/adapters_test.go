@@ -184,7 +184,13 @@ func TestGenericAdapterReceipts(t *testing.T) {
 			if got.Text != tc.text || accepted != tc.accepted || (got.AcceptedAt != nil) != tc.accepted || (got.FinishedAt != nil) != terminal {
 				t.Fatalf("text=%q accepted=%t finished=%t, want text=%q accepted=%t finished=%t", got.Text, accepted, got.FinishedAt != nil, tc.text, tc.accepted, terminal)
 			}
+			if tc.mode == "crash" && got.Interruption != domain.RunDriverDisconnected {
+				t.Fatalf("unexpected driver exit not identified: %+v", got)
+			}
 			if tc.mode == "timeout" {
+				if tc.transport == "acp" && got.Interruption != domain.RunIdleTimeout || tc.transport == "non-interactive" && got.Interruption != domain.RunReceiptTimeout {
+					t.Fatalf("incorrect stalled adapter reason: %+v", got)
+				}
 				if _, markErr := os.Stat(filepath.Join(req.CWD, "input-received")); markErr != nil || !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatal("expected the execution window to expire after sending input")
 				}

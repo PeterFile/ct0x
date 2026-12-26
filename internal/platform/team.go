@@ -74,8 +74,11 @@ func (s *Service) toolCreateMember(tx domain.Transaction, events *[]domain.Event
 		return out, domain.Forbidden
 	}
 	in.Name, in.Role = strings.TrimSpace(in.Name), strings.TrimSpace(in.Role)
-	if in.InviteMemberID != "" && in.ProfileID != "" || in.Name == "" && in.Role == "" && in.ProfileID == "" && in.InviteMemberID == "" {
-		return out, domain.Invalid
+	if in.InviteMemberID != "" && in.ProfileID != "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "参数 invite_member_id 与 profile_id 不能同时提供，请只保留其中一个"}
+	}
+	if in.Name == "" && in.Role == "" && in.ProfileID == "" && in.InviteMemberID == "" {
+		return out, domain.Problem{Code: domain.Invalid, Message: "至少需要提供 name、role、profile_id 或 invite_member_id 中的一项"}
 	}
 	req := teamRequest{TaskID: in.TaskID, InviteMemberID: in.InviteMemberID, ProfileID: in.ProfileID, Lifecycle: domain.Temporary, Role: strings.Join(strings.Fields(in.Role), " ")}
 	if req.Role == "" && in.InviteMemberID == "" && in.ProfileID == "" {
