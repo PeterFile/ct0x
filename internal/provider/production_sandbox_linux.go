@@ -49,7 +49,7 @@ func policyExecutableFormat(file *os.File) bool {
 
 func policySandboxCommand(c adapterSandbox) (*exec.Cmd, error) {
 	spec := localsandbox.Spec{
-		WorkingDir: c.work, PrivateDir: c.profile, ReadOnlyRoots: c.readOnly, WritableRoots: c.writable,
+		WorkingDir: c.work, PrivateDir: c.profile, ReadOnlyRoots: c.readOnly, WritableRoots: c.writable, ReadOnlyFiles: c.worktreeMarkers,
 	}
 	if c.terminal != nil {
 		spec.Terminal = &localsandbox.TerminalSize{Rows: c.terminal.size.Rows, Cols: c.terminal.size.Cols}

@@ -139,6 +139,7 @@ jobs:
             TestNativeModelEgressRejectsNonPublicResolution TestNativeModelEgressRejectsUnknownAuthorities \
             TestNativeModelEgressTunnelsTLSAndClosesActiveConnection TestNativeWorkerInspectionWithoutLauncher \
             TestPiNativeInstalledLinuxMachineRouteAndSummary \
+            TestWorktreeMarkersProtectTwoWritableRoots/direct TestWorktreeMarkersProtectTwoWritableRoots/scoped \
             TestProductionAdapterAccountSessions/direct=true/HOME TestProductionAdapterAccountSessions/direct=false/HOME \
             TestProductionAdapterAccountSessions/direct=true/AW_ACCOUNT_DIR TestProductionAdapterAccountSessions/direct=false/AW_ACCOUNT_DIR \
             TestProductionAdapterUnblockedRuntimeBindingAndPolicy TestProductionACPContinuesAndCompactsExistingSession \
