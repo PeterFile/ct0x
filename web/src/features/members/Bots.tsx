@@ -1,0 +1,162 @@
+import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { api } from "../../api/client";
+import { useCatalog } from "../../api/queries";
+import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
+import { Avatar, Portrait, storedAppearance } from "../../Avatar";
+import { Icon } from "../../Icon";
+import { ProfileEditor } from "./ProfileEditor";
+import { ProfileSummary } from "./ProfileSummary";
+import "./bots.css";
+
+function matching<T extends AgentProfile | Bot>(items: T[] | undefined, providers: ProviderStatus[], query: string) {
+  const term = query.trim().toLowerCase();
+  return items?.filter(item => [item.name, item.role, item.provider_id, item.model,
+    providers.find(agent => agent.id === item.provider_id)?.display_name].join(" ").toLowerCase().includes(term)) ?? [];
+}
+
+export function BotPortrait({ bot }: { bot: Bot }) {
+  return <Portrait appearance={storedAppearance(bot.id, bot.avatar)} size={32} seed={bot.id} />;
+}
+
+export function CatalogStatus({ label, error, loading, retry }: {
+  label: string; error?: string; loading: boolean; retry: () => void;
+}) {
+  if (loading) return <p role="status">正在读取{label}…</p>;
+  if (!error) return null;
+  return <div className="profiles-error" role="alert">{label}读取失败，{error}
+    <button className="button-link" type="button" onClick={retry}>重新读取{label}</button>
+  </div>;
+}
+
+export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onChoose, joined, template, loading, error, retry }: {
+  items?: T[]; providers: ProviderStatus[]; onChoose: (item: T) => void; joined?: Set<string>; template?: boolean;
+  loading: boolean; error?: string; retry: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const options = matching(items, providers, query);
+  const label = template ? "模板" : " Bot";
+  return <div className="bot-templates">
+    <input type="search" autoFocus aria-label={"搜索" + label} placeholder="搜索名称、角色、Agent 或模型" value={query}
+      onChange={event => setQuery(event.target.value)}
+      onKeyDown={event => {
+        if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+            error || loading || options.length !== 1 || joined?.has(options[0].id)) return;
+        event.preventDefault();
+        onChoose(options[0]);
+      }} />
+    <div className="template-results">
+      <CatalogStatus label={label} error={error} loading={loading} retry={retry} />
+      {!loading && !error && !options.length && <p role="status">{query.trim() ? "没有匹配的" + label :
+        template ? "暂无可用模板" : "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"}</p>}
+      <div role="group" aria-label={label + "列表"}>
+        {options.map(item => {
+          const active = joined?.has(item.id);
+          return <button key={item.id} type="button" aria-label={item.name}
+            aria-description={[active && "已加入", item.role, item.provider_id, item.model].filter(Boolean).join(" ")}
+            disabled={active || loading || !!error} onClick={() => onChoose(item)}>
+            {"avatar" in item ? <BotPortrait bot={item} /> : <Avatar id={item.id} size={32} />}
+            <span className="template-description">
+              <strong>{item.name}</strong>
+              <small>{item.role}</small>
+              <ProfileSummary profile={item} providers={providers} showId />
+            </span>
+            {active && <small className="muted">已加入</small>}
+          </button>;
+        })}
+      </div>
+    </div>
+  </div>;
+}
+
+type Editor = { kind: "blank" } | { kind: "copy"; source?: AgentProfile } | { kind: "edit"; bot: Bot };
+
+export function Bots({ providers, revision, templateRevision, onMutation }: {
+  providers: ProviderStatus[]; revision: number; templateRevision: number; onMutation: () => void;
+}) {
+  const [editor, setEditor] = useState<Editor>();
+  const [query, setQuery] = useState("");
+  const [refresh, retry] = useReducer(n => n + 1, 0);
+  const copying = editor?.kind === "copy";
+  const source = copying ? editor.source : undefined;
+  const editing = editor?.kind === "edit" ? editor.bot : undefined;
+  const bots = useCatalog<Bot>(api + "/bots", revision + refresh);
+  const profiles = useCatalog<AgentProfile>(copying ? api + "/agent-profiles" : "", templateRevision + refresh);
+  const templates = profiles.data?.filter(item => !item.archived_at);
+  const options = matching(bots.data, providers, query);
+  const loading = bots.revision !== revision + refresh;
+  const readingTemplates = profiles.revision !== templateRevision + refresh;
+  const create = useRef<HTMLButtonElement>(null);
+  const copy = useRef<HTMLButtonElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
+  const [returning, setReturning] = useState<Editor>();
+
+  useLayoutEffect(() => {
+    if (!returning) return;
+    const target = returning.kind === "edit" ? edit.current : returning.kind === "copy" ? copy.current : create.current;
+    (target ?? create.current)?.focus();
+    setReturning(undefined);
+  }, [returning]);
+
+  function close() {
+    setReturning(editor);
+    setEditor(undefined);
+  }
+
+  const current = source ?? editing;
+  const catalog = source ? profiles : bots;
+  const updating = source ? readingTemplates : loading;
+  const label = source ? "模板" : " Bot";
+  const blocked = current && (updating || catalog.error ?
+    <CatalogStatus label={label} loading={updating} error={catalog.error} retry={retry} /> :
+    !(source ? templates : bots.data)?.some(item => item.id === current.id && item.updated_at === current.updated_at) &&
+      <p role="alert">{label}已变更或不可用。请保留所需内容，返回列表后重新选择。</p>);
+
+  return <div className="workspace-page ws-stack profiles bot-library">
+    <header className="page-heading">
+      <h1><Icon name="bots" size={20} />Bot 管理</h1>
+      {!editor && <>
+        <input type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型" value={query}
+          onChange={event => setQuery(event.target.value)} />
+        <button type="button" ref={copy} onClick={() => setEditor({ kind: "copy" })}>从模板创建</button>
+        <button type="button" ref={create} className="primary" onClick={() => setEditor({ kind: "blank" })}>
+          <Icon name="plus" size={16} />新建 Bot
+        </button>
+      </>}
+    </header>
+    {copying && !source ? <div className="ws-stack" onKeyDown={event => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    }}>
+      <div className="page-heading">
+        <h2>从模板创建</h2>
+        <button type="button" className="button-secondary" onClick={close}>返回 Bot 列表</button>
+      </div>
+      <BotChoices template items={templates} providers={providers} loading={readingTemplates} error={profiles.error}
+        retry={retry} onChoose={item => setEditor({ kind: "copy", source: item })} />
+    </div> : editor ? <ProfileEditor kind="bot" record={editing} template={source} providers={providers}
+      blocked={blocked} close={close} saved={() => { close(); setQuery(""); onMutation(); }} /> : <>
+      <CatalogStatus label=" Bot" error={bots.error} loading={loading} retry={retry} />
+      {!loading && !bots.error && !options.length && <div className="people-empty">
+        <p>{query.trim() ? "没有匹配的 Bot" : "暂无 Bot"}</p>
+        {!query.trim() && <span>在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。</span>}
+      </div>}
+      {!!options.length && <div className="profile-list">
+        <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>默认 Agent、模型与推理级别</span></div>
+        {options.map(bot => <article className="profile-row" key={bot.id} aria-label={bot.name}>
+          <div className="profile-identity">
+            <BotPortrait bot={bot} />
+            <div><strong>{bot.name}</strong><p data-expanded="false"><span>{bot.role}</span></p></div>
+          </div>
+          <div className="profile-provider"><ProfileSummary profile={bot} providers={providers} /></div>
+          <div className="member-actions">
+            <button type="button" className="icon-button" aria-label="编辑 Bot" aria-description={bot.name}
+              ref={returning?.kind === "edit" && returning.bot.id === bot.id ? edit : undefined}
+              disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></button>
+          </div>
+        </article>)}
+      </div>}
+    </>}
+  </div>;
+}

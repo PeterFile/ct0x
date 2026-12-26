@@ -57,7 +57,7 @@ func (s *Service) DelegateWork(ctx context.Context, scope domain.Scope, id domai
 		if err != nil {
 			return domain.WorkDelegation{}, err
 		}
-		return s.delegateWork(tx, events, a, domain.LocalUser, in)
+		return s.delegateWork(tx, events, a, domain.LocalUser, rootBudgetDelegation, in)
 	})
 }
 
@@ -128,7 +128,7 @@ func (s *Service) delegationEligibility(r domain.Reader, member domain.Member, t
 	return nil
 }
 
-func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, in domain.DelegationInput) (domain.WorkDelegation, error) {
+func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a access, author domain.ID, kind rootBudgetChildKind, in domain.DelegationInput) (domain.WorkDelegation, error) {
 	var out domain.WorkDelegation
 	if (a.delegation == nil && a.attempt.ID == "") || a.task.Status != domain.TaskOpen || in.DelegateMemberID == a.member.ID {
 		return out, domain.Forbidden
@@ -188,12 +188,16 @@ func (s *Service) delegateWork(tx domain.Transaction, events *[]domain.Event, a 
 	if err := s.delegationEligibility(tx, target, a.task.ID); err != nil {
 		return out, err
 	}
-	activity, reason, err := prepareRootBudgetChild(tx, events, a.turn, target.ID, rootBudgetDelegation, a.policy)
+	budgetActor := a.member.ID
+	if kind == rootBudgetCoordinatorSplit && author != "" {
+		budgetActor = author
+	}
+	activity, stop, err := prepareRootBudgetActorChild(tx, events, a.turn, budgetActor, target.ID, kind, a.policy)
 	if err != nil {
 		return out, err
 	}
-	if reason != "" {
-		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, Status: "budget_exhausted", Notice: reason}, nil
+	if stop.stopped() {
+		return domain.WorkDelegation{TaskID: a.task.ID, Scope: a.turn.Scope, DelegateMemberID: target.ID, Status: "budget_exhausted", Notice: stop.reason}, nil
 	}
 	notice, err := collaborationMessage(tx, a.turn.Scope, a.task.ID, author, in.Question)
 	if err != nil {

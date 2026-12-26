@@ -148,20 +148,24 @@ func (s *Service) saveArchive(snapshot *skills.Snapshot) (domain.SkillSnapshot, 
 	return record, nil
 }
 
+func skillSnapshotID(r domain.SkillSnapshot) domain.ID {
+	return domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
+}
+
 func saveSkillRecord(tx domain.Transaction, events *[]domain.Event, r domain.SkillSnapshot) (domain.SkillSnapshot, error) {
 	scope := domain.Scope{ProjectID: r.ProjectID, ChannelID: r.ChannelID}
-	r.ID = domain.ID(hash(string(r.Source) + "\x00" + r.SourceURI + "\x00" + r.ContentSHA256))
-	latestID, latestAt, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
+	r.ID = skillSnapshotID(r)
+	latest, err := tx.SkillSourceLatest(scope, r.Source, r.SourceURI)
 	if err != nil && !errors.Is(err, domain.NotFound) {
 		return r, err
 	}
 	at := now()
-	if !latestAt.IsZero() && !at.After(latestAt) {
-		at = latestAt.Add(time.Nanosecond)
+	if !latest.ObservedAt.IsZero() && !at.After(latest.ObservedAt) {
+		at = latest.ObservedAt.Add(time.Nanosecond)
 	}
 	existing, err := tx.Skill(scope, r.ID)
 	if err == nil {
-		if latestID != existing.ID {
+		if latest.ID != existing.ID {
 			if err := tx.TouchSkill(scope, existing.ID, at); err != nil {
 				return existing, err
 			}

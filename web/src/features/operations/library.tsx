@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
+import { SkillImport } from "./SkillImport";
+import { importKind } from "../../api/skills";
 import { useSkillDraft } from "./skill-draft";
 import { SkillRecord, skillLabel, skillSource } from "./SkillRecord";
 import { ExperienceMessages } from "./ExperienceMessages";
@@ -23,6 +25,7 @@ import {
 } from "./shared";
 
 type ViewProps = { context: PanelContext; write: Write };
+const importView = "";
 
 export function Skills({ context, write }: ViewProps) {
   const path = "/api/v1/skills";
@@ -50,10 +53,15 @@ export function Skills({ context, write }: ViewProps) {
   const status = editor.draft.pending ? (write.busy ? undefined : "等待回执") :
     editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
   function showSaved(id: string) {
+    if (id === selected) detail.retry();
     setSelected(current => current === selected ? id : current);
   }
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
-    toolbar={context.scope ? <ResourceScope context={context} /> : false} showCreateLabel createDisabled={context.readOnly}
+    toolbar={<>
+      {context.scope && <ResourceScope context={context} />}
+      <button type="button" className={context.scope || selected === importView ? "button-secondary" : "primary"}
+        disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>导入技能</button>
+    </>} showCreateLabel createDisabled={context.readOnly}
     createStatus={status}
     selected={selected} onSelect={setSelected} list={<>
       <Search scope={context.scope?.channel_id ? "项目技能" : "技能库"} showScope={false} label="技能关键词" action="搜索技能"
@@ -73,8 +81,11 @@ export function Skills({ context, write }: ViewProps) {
         <p>进入频道，在频道侧栏打开「项目技能」，再选「新建技能草稿」。</p>
       </details>}
     </>}>
-      {selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
+      {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
+        selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>
         <SkillRecord skill={skill} key={skill.id} />
+        {importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
+          write={write} skill={skill} refreshing={detail.loading} onSaved={showSaved} />}
         {skill.source === "project_draft" && skill.content !== undefined &&
           <PromoteSkill key={JSON.stringify([skill.id, skill.content_sha256, context.readOnly])} skill={skill}
             refreshing={detail.loading} context={context} write={write} onSaved={showSaved} />}

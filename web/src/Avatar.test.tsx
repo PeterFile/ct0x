@@ -1,6 +1,7 @@
 import { act, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import * as AvatarModule from "./Avatar";
+import type { Member } from "./api/types";
 import { AdminMark, Avatar, defaultAppearance, MemberIdentities, MemberName, readAppearance, saveAppearance } from "./Avatar";
 
 const id = "avatar-test";
@@ -55,6 +56,32 @@ it.each([
 it("无法解析存档时沿用成员的默认头像", () => {
   localStorage.setItem(key, "{");
   expect(readAppearance(id)).toEqual(defaultAppearance(id));
+});
+
+it("同一 Bot 在两个频道沿用工作区头像，离席记录保留原头像，普通成员仍使用本地设置", () => {
+  const bot: Member = {
+    id, bot_id: "workspace-bot", avatar: { shape: "leaf", tint: "cyan" },
+    project_id: "p", channel_id: "c", status: "active", join_kind: "manual", created_at: "2026-12-01T00:00:00Z",
+  };
+  const view = (member: Member) => <MemberIdentities members={[member]}>
+    <Avatar id={member.id} size={28} />
+    <Avatar id={member.id} size={32} />
+    <MemberName id={member.id} tinted>{member.name}</MemberName>
+  </MemberIdentities>;
+  localStorage.setItem(key, JSON.stringify({ shape: "star", tint: "black" }));
+  const { container, rerender } = render(view(bot));
+  const check = (shape: string, tint: string) => {
+    expect(container.querySelectorAll(`svg.avatar-art[data-shape="${shape}"]`)).toHaveLength(2);
+    expect(container.querySelector("strong")).toHaveAttribute("data-member-tint", tint);
+  };
+  check("leaf", "cyan");
+  rerender(view({ ...bot, id: "other", channel_id: "other-channel" }));
+  check("leaf", "cyan");
+  rerender(view({ ...bot, status: "left", avatar: { shape: "pumpkin", tint: "red" } }));
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
+  check("pumpkin", "orange");
+  rerender(view({ ...bot, bot_id: undefined, avatar: undefined }));
+  check("star", "black");
 });
 
 it("同页保存、其他页面改色或清空时同步所有尺寸的头像", () => {

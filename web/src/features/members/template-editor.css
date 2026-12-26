@@ -21,7 +21,7 @@
   border: 0;
   min-width: 0;
 }
-.template-editor :is(input, textarea) { min-width: 0; width: 100%; }
+.template-editor :is(input:not([type=radio]), textarea) { min-width: 0; width: 100%; }
 :is(.template-editor, .bot-form) > fieldset:disabled :is(input, textarea, select, .model-trigger) {
   color: var(--color-secondary);
   opacity: 1;

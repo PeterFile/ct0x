@@ -32,7 +32,7 @@ func openCodeACPSpec(model, version string) ACPSpec {
 func openCodeCommand(path, cwd string, args ...string) *exec.Cmd {
 	cmd := exec.Command(path, args...)
 	cmd.Dir = cwd
-	cmd.Env = append(cmd.Environ(), "PATH="+proc.UserPath())
+	cmd.Env = cleanProcessEnv(append(cmd.Environ(), "PATH="+proc.UserPath()), cwd)
 	return cmd
 }
 
@@ -52,7 +52,7 @@ func probeOpenCodeVersionOffline(ctx context.Context, path string, binding *exec
 	}
 	defer os.RemoveAll(dir)
 	cmd := openCodeCommand(path, dir, "--version")
-	cmd.Env = []string{"PATH=" + proc.UserPath(), "HOME=" + dir, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1"}
+	cmd.Env = cleanProcessEnv([]string{"PATH=" + proc.UserPath(), "HOME=" + dir, "OPENCODE_DISABLE_AUTOUPDATE=1", "OPENCODE_DISABLE_MODELS_FETCH=1"}, dir)
 	out, err := runClaudeCapture(ctx, claudeSandboxLaunch{cmd: cmd})
 	if err != nil || binding.check() != nil {
 		return ""
@@ -113,6 +113,23 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 		return r, err
 	}
 	cmd := openCodeCommand(selection.Path, workDir, "acp")
+	var rtDir string
+	ensureRuntimeDir := func() (string, error) {
+		if rtDir != "" {
+			return rtDir, nil
+		}
+		dir, err := os.MkdirTemp(p.runtimeDir, "opencode-")
+		if err != nil {
+			return "", err
+		}
+		rtDir = dir
+		return rtDir, nil
+	}
+	defer func() {
+		if rtDir != "" {
+			_ = os.RemoveAll(rtDir)
+		}
+	}()
 	var mcp *acpMCPServer
 	if req.MCPURL != "" {
 		var err error
@@ -121,11 +138,10 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 			return r, err
 		}
 		if supported(selection.Version, [3]int{2, 5, 1}) && os.Getenv("OPENCODE_CONFIG") == "" && os.Getenv("OPENCODE_CONFIG_CONTENT") == "" {
-			dir, err := os.MkdirTemp(p.runtimeDir, "opencode-")
+			dir, err := ensureRuntimeDir()
 			if err != nil {
 				return r, err
 			}
-			defer os.RemoveAll(dir)
 			file := filepath.Join(dir, "members.json")
 			config, err := json.Marshal(map[string]any{"mcp": openCodeMCPConfig(mcp)})
 			if err != nil {
@@ -137,6 +153,52 @@ func (p *openCodeDriver) runOpenCodePlatform(ctx context.Context, selection doma
 			cmd.Env = append(cmd.Env, "OPENCODE_CONFIG="+file)
 			mcp = nil
 		}
+	}
+	if req.Boundary != nil {
+		dir, err := ensureRuntimeDir()
+		if err != nil {
+			return r, err
+		}
+		var files []executableFile
+		if binding != nil {
+			files = binding.files
+		}
+		var roRoots []string
+		if cfg := os.Getenv("OPENCODE_CONFIG"); cfg != "" {
+			roRoots = append(roRoots, cfg)
+		}
+		roRoots = append(roRoots,
+			filepath.Join(hostDir("XDG_CONFIG_HOME", ".config"), "opencode"),
+			hostDir("OPENCODE_CONFIG_DIR", ".opencode"),
+		)
+		session, err := adapterSessionDirectory(p.runtimeDir, req.ProviderID, req)
+		if err != nil {
+			return r, err
+		}
+		data := filepath.Join(dir, "opencode")
+		if err := os.Mkdir(data, 0700); err != nil {
+			return r, err
+		}
+		source := filepath.Join(hostDir("XDG_DATA_HOME", ".local", "share"), "opencode")
+		if err := linkProfileFiles(source, data, "auth.json"); err != nil {
+			return r, err
+		}
+		roRoots = append(roRoots, profileReadRoots(source, "auth.json")...)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_DATA_HOME", dir)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_STATE_HOME", session)
+		cmd.Env = setEnvValue(cmd.Env, "XDG_CACHE_HOME", session)
+		cmd.Env = setEnvValue(cmd.Env, "OPENCODE_DB", filepath.Join(session, "opencode.db"))
+		rwRoots := []string{dir, workDir, session}
+		res, wrapErr := wrapBoundaryCommand(cmd, req.Boundary, boundaryLaunch{
+			PolicyDir:       dir,
+			ExecutableFiles: files,
+			ReadOnlyRoots:   roRoots,
+			WritableRoots:   rwRoots,
+		})
+		if wrapErr != nil {
+			return r, wrapErr
+		}
+		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
 	}
 	w, execRun, err := p.startManaged(ctx, cmd, binding, req.ClaimToken, event, &r)
 	if err != nil {

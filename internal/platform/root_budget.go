@@ -16,8 +16,18 @@ type rootBudgetChildKind uint8
 const (
 	rootBudgetDiscussion rootBudgetChildKind = iota
 	rootBudgetDelegation
+	rootBudgetCoordinatorSplit
 	rootBudgetFollowup
 )
+
+type rootBudgetStop struct {
+	status domain.DeliveryOutcomeStatus
+	reason string
+}
+
+func (s rootBudgetStop) stopped() bool {
+	return s.status != ""
+}
 
 func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch []domain.Wakeup) ([]domain.Wakeup, error) {
 	if len(batch) == 0 {
@@ -27,6 +37,7 @@ func prepareRootBudgetBatch(tx domain.Transaction, events *[]domain.Event, batch
 	if err != nil {
 		return nil, err
 	}
+	p = discussionPolicy(p)
 	allowed := make([]domain.Wakeup, 0, len(batch))
 	activities := make([]domain.RootBudgetActivity, 0, len(batch))
 	for i, wake := range batch {
@@ -114,57 +125,71 @@ func rootBudgetForWake(r domain.Reader, wake domain.Wakeup) (domain.RootBudgetAc
 }
 
 func prepareRootBudgetChild(tx domain.Transaction, events *[]domain.Event, author domain.Turn, recipient domain.ID,
-	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
+	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
+	return prepareRootBudgetActorChild(tx, events, author, author.MemberID, recipient, kind, p)
+}
+
+func prepareRootBudgetActorChild(tx domain.Transaction, events *[]domain.Event, author domain.Turn, actor, recipient domain.ID,
+	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
 	parent, err := tx.RootBudgetActivity(author.Scope, author.DeliveryID)
 	if err != nil {
-		return parent, "", err
+		return parent, rootBudgetStop{}, err
 	}
-	return prepareRootBudgetEdge(tx, events, parent, author.MemberID, recipient, author.TaskID, kind, p)
+	if actor == "" {
+		actor = author.MemberID
+	}
+	return prepareRootBudgetEdge(tx, events, parent, actor, recipient, author.TaskID, kind, p)
 }
 
 func prepareRootBudgetEdge(tx domain.Transaction, events *[]domain.Event, activity domain.RootBudgetActivity, actor, recipient, task domain.ID,
-	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, string, error) {
+	kind rootBudgetChildKind, p domain.Policy) (domain.RootBudgetActivity, rootBudgetStop, error) {
 	activity.DeliveryID, activity.ActorID, activity.RecipientID = "", actor, recipient
-	activity.Directed = kind != rootBudgetFollowup
-	if activity.Directed {
+	activity.Directed = kind != rootBudgetFollowup && kind != rootBudgetCoordinatorSplit
+	if kind != rootBudgetFollowup {
 		notice, err := tx.Message(activity.Scope, rootBudgetNoticeID(activity.RootMessageID))
 		if err == nil {
-			return activity, notice.Content, nil
+			reason := notice.Content
+			if reason == "" {
+				reason = "本次请求已触发协作熔断，已停止安排新的活动"
+			}
+			return activity, rootBudgetStop{status: domain.DeliveryOutcomeCircuitOpen, reason: reason}, nil
 		}
 		if !errors.Is(err, domain.NotFound) {
-			return activity, "", err
+			return activity, rootBudgetStop{}, err
 		}
 	}
 	switch kind {
 	case rootBudgetDiscussion:
 		activity.DiscussionHops++
-	case rootBudgetDelegation:
+	case rootBudgetDelegation, rootBudgetCoordinatorSplit:
 		activity.DelegationDepth++
 	}
 	usage, err := tx.RootBudgetUsage(activity.Scope, activity.RootMessageID, actor, recipient, now())
 	if err != nil {
-		return activity, "", err
+		return activity, rootBudgetStop{}, err
 	}
 	if reason := runBudgetStopReason(usage, p); reason != "" {
-		return activity, reason, recordRootBudgetStop(tx, events, activity, task, reason, usage, false)
+		return activity, rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: reason}, recordRootBudgetStop(tx, events, activity, task, reason, usage, false)
 	}
-	var reason string
+	var stop rootBudgetStop
 	if activity.Directed {
 		switch {
 		case usage.DirectedWakeups >= p.DiscussionBudget:
-			reason = "定向唤醒次数已达上限"
+			stop = rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "定向唤醒次数已达上限"}
 		case usage.PairWakeups >= 2:
-			reason = "这两位成员的互派次数已达上限"
+			stop = rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "这两位成员的互派次数已达上限"}
 		case activity.DiscussionHops > p.MaxInviteHops:
-			reason = "讨论接力已达上限"
+			stop = rootBudgetStop{status: domain.DeliveryOutcomeHopLimit, reason: "讨论接力已达上限"}
 		case activity.DelegationDepth > maxDelegationDepth(p):
-			reason = "委派深度已达上限"
+			stop = rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "委派深度已达上限"}
 		}
+	} else if kind == rootBudgetCoordinatorSplit && activity.DelegationDepth > maxDelegationDepth(p) {
+		stop = rootBudgetStop{status: domain.DeliveryOutcomeBudgetExhausted, reason: "委派深度已达上限"}
 	}
-	if reason != "" {
-		err = recordRootBudgetStop(tx, events, activity, task, reason, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
+	if stop.stopped() {
+		err = recordRootBudgetStop(tx, events, activity, task, stop.reason, usage, kind == rootBudgetDiscussion && actor != domain.LocalUser)
 	}
-	return activity, reason, err
+	return activity, stop, err
 }
 
 func collaborationBudget(r domain.Reader, job run, task domain.TaskDetails, p domain.Policy, stage discussionStage) (*contextpack.CollaborationBudget, error) {
@@ -187,7 +212,7 @@ func collaborationBudget(r domain.Reader, job run, task domain.TaskDetails, p do
 	discussion := discussionPolicy(p)
 	budget := &contextpack.CollaborationBudget{
 		Instruction:              "Shared budget remaining at the start of this turn. New activity must fit all applicable limits. The platform rechecks them at delivery.",
-		NewTurnsLeft:             max(0, maxRootTurns(p)-usage.Turns),
+		NewTurnsLeft:             max(0, maxRootTurns(discussion)-usage.Turns),
 		SharedRuntimeSecondsLeft: int64(max(0, rootBudgetRunTime-usage.RunTime) / time.Second),
 		DirectedWakeupsLeft:      max(0, discussion.DiscussionBudget-usage.DirectedWakeups),
 	}

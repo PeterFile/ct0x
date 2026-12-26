@@ -70,6 +70,9 @@ func discussionFor(w domain.Wakeup, trigger domain.Message) discussionStage {
 	if w.TaskID != "" || trigger.TaskID != "" || trigger.SubareaID != "" {
 		return publicChat
 	}
+	if w.Reason == discussionReply && trigger.Background && trigger.QuotedSourceKind == domain.SourceMember {
+		return summarizeDiscussion
+	}
 	if isDiscussionWake(w.Reason) && trigger.SourceKind == domain.SourceMember {
 		if !trigger.Background {
 			return openDiscussion
@@ -114,6 +117,9 @@ func (s *Service) relayOpinion(tx domain.Transaction, events *[]domain.Event, tu
 	if err := s.routeDiscussionTurn(tx, events, turn, &out, recipients); err != nil {
 		return out, err
 	}
+	if err := recordPrivateInvitations(tx, events, trigger, out.DeliveryOutcomes); err != nil {
+		return out, err
+	}
 	emit(events, domain.EventTurn, turn.Scope, turn.ID)
 	payload := map[string]domain.ID{"message_id": m.ID}
 	if len(out.Deliveries) > 0 {
@@ -122,6 +128,37 @@ func (s *Service) relayOpinion(tx domain.Transaction, events *[]domain.Event, tu
 	return out, tx.InsertAudit(domain.AuditEvent{ID: newID(), Scope: turn.Scope, ActorID: turn.MemberID,
 		Type: "discussion_relayed", EntityType: "turn", EntityID: turn.ID, CreatedAt: m.CreatedAt,
 		Payload: auditPayload(payload)})
+}
+
+func recordPrivateInvitations(tx domain.Transaction, events *[]domain.Event, source domain.Message, invitations []domain.RecipientDeliveryOutcome) error {
+	if source.SourceKind != domain.SourceUser || source.Route == nil {
+		return nil
+	}
+	outcomes := slices.Clone(source.Route.DeliveryOutcomes)
+	changed := false
+	for i, pending := range outcomes {
+		if pending.Status != domain.DeliveryOutcomeCollecting {
+			continue
+		}
+		for _, invitation := range invitations {
+			if invitation.RecipientMemberID == pending.RecipientMemberID {
+				outcomes[i] = invitation
+				changed = true
+				break
+			}
+		}
+	}
+	if !changed {
+		return nil
+	}
+	route := domain.MessageRouteReceipt{
+		Status: source.Route.Status, RecipientMemberIDs: source.Route.RecipientMemberIDs, DeliveryOutcomes: outcomes,
+	}
+	if err := insertMessageRouteEvent(tx, source, messageRouteReceipt, messageRouteFacts{Route: route}); err != nil {
+		return err
+	}
+	emitMessage(events, source)
+	return nil
 }
 
 func (s *Service) finishPrivateOpinion(tx domain.Transaction, events *[]domain.Event, turn domain.Turn, stage discussionStage) error {

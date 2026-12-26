@@ -160,6 +160,11 @@ func saveFinishedWake(tx domain.Transaction, events *[]domain.Event, wake domain
 	if !isDiscussionWake(wake.Reason) {
 		return nil
 	}
+	if wake.Reason == discussionInvitation && (wake.State == domain.WakeupSettled || wake.State == domain.WakeupSuppressed) {
+		if err := unblockPrivateDiscussion(tx, events, wake); err != nil {
+			return err
+		}
+	}
 	taskID, err := tx.TaskForDiscussionWake(wake)
 	if err != nil {
 		return err

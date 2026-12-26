@@ -13,6 +13,7 @@ export type ApiRequest = <T>(path: string, options?: {
   key?: string;
   signal?: AbortSignal;
   skillChecksum?: string;
+  skillCommit?: string;
   experienceChannel?: string;
 }) => Promise<T>;
 
@@ -166,7 +167,8 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
-type Notice<T> = { target: string; action: string; receipt: Receipt<T>; skillChecksum?: string; experienceChannel?: string };
+type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
+  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel">;
 
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
@@ -188,6 +190,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
       const result = await request<T>(path, {
         method, body,
         ...(notice?.skillChecksum && { skillChecksum: notice.skillChecksum }),
+        ...(notice?.skillCommit && { skillCommit: notice.skillCommit }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
       });
       setStatus({ path, target, text: typeof receipt === "function" ? receipt(result) : receipt });

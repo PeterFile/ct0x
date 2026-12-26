@@ -1,0 +1,227 @@
+async page => {
+  page.setDefaultTimeout(10000);
+  const by = (host, role, name) => host.getByRole(role, { name, exact: true });
+  const button = (host, name) => by(host, "button", name);
+  const field = (host, name) => by(host, "textbox", name);
+  const settings = by(page, "dialog", "工作区设置");
+  const panel = page.locator("#channel-context");
+  const workspace = settings.locator("#workspace-page");
+  const manage = async () => {
+    await button(page, "频道侧栏").click();
+    await button(panel, "频道管理").click();
+  };
+  const save = async (trigger, method, path) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === method && new URL(r.url()).pathname.endsWith(path)),
+      trigger.click(),
+    ]).catch(error => { throw Error(method + " " + path + " " + error.message); });
+    if (!response.ok()) throw Error(method + " " + path + " 返回 " + response.status());
+    return response.json();
+  };
+  const read = path => page.evaluate(async path => {
+    const response = await fetch("/api/v1/" + path);
+    if (!response.ok) throw Error("读取 " + path + " 返回 " + response.status);
+    return response.json();
+  }, path);
+  const capture = async (stage, width, host) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await host.waitFor();
+    const overflow = await host.evaluate(async el => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rect = el.getBoundingClientRect();
+      return document.documentElement.scrollWidth > innerWidth || el.scrollWidth > el.clientWidth ||
+        rect.left < 0 || rect.right > innerWidth;
+    });
+    await page.screenshot({ path: stage + "-" + width + ".png", animations: "disabled" });
+    if (overflow) throw Error(stage + " 横向溢出，宽度 " + width);
+  };
+  const chooseAvatar = async (shape, tint) => {
+    await button(settings, "选择头像").click();
+    await by(settings, "radio", shape).check();
+    await by(settings, "radio", tint).check();
+    await button(settings, "收起头像选项").click();
+    await by(settings, "img", "预览 " + tint + shape).waitFor();
+  };
+  const chooseModel = async (host, model) => {
+    await host.getByRole("button", { name: /^选择 Agent/ }).click();
+    const picker = by(page, "dialog", "选择 Agent 和模型");
+    await button(picker, "test").click();
+    if (model) {
+      await button(picker, "自定义模型").click();
+      await field(picker, "模型 ID").fill(model);
+    }
+    await button(picker, "应用选择").click();
+  };
+
+  const name = "林星";
+  const role = "核对原文和页码";
+  const localRole = "复核引用日期";
+  const article = name => by(settings, "article", name);
+  const openBots = async () => {
+    await button(page, "工作区设置").click();
+    await button(settings, "Bot 管理").click();
+  };
+  const closeSettings = () => button(settings, "关闭设置，返回聊天").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(page, "测试").click();
+  await button(page, "群").click();
+  await openBots();
+  await button(settings, "从模板创建").click();
+  await by(settings, "searchbox", "搜索模板").fill("资料");
+  await button(settings, "资料校对").click();
+  if (await field(settings, "名称").inputValue() !== "资料校对" || await field(settings, "角色").inputValue() !== role ||
+      await field(settings, "技能").inputValue() !== "review") throw Error("未预填模板的名称、角色和技能");
+  await field(settings, "名称").fill(name);
+  await chooseAvatar("星星", "蓝色");
+  for (const width of [1440, 1200, 900, 390]) await capture("bot-form", width, workspace);
+  const saveBot = button(settings, "保存 Bot");
+  const bot = await save(saveBot, "POST", "/api/v1/bots");
+  if (!bot.id || !bot.workspace_id || !bot.template_profile_id || bot.name !== name || bot.role !== role ||
+      bot.provider_id !== "test" || bot.model !== "proofread" || bot.skills?.join() !== "review" ||
+      bot.avatar?.shape !== "star" || bot.avatar.tint !== "blue") throw Error("模板创建的 Bot 身份或资料不符");
+  await article(name).waitFor();
+  await button(settings, "新建 Bot").click();
+  await field(settings, "名称").fill("小叶");
+  await field(settings, "角色").fill("汇总审阅意见");
+  await chooseModel(settings);
+  const blank = await save(saveBot, "POST", "/api/v1/bots");
+  if (!blank.id || blank.id === bot.id || blank.name !== "小叶" || blank.role !== "汇总审阅意见" || blank.template_profile_id ||
+      blank.provider_id !== "test" || blank.model || blank.skills?.length) throw Error("空白 Bot 混入模板资料");
+  await article("小叶").waitFor();
+  await capture("bots", 390, workspace);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(settings, "预设模板").click();
+  await button(article("资料校对"), "编辑模板").click();
+  await field(settings, "角色").fill("只查新稿");
+  await field(settings, "技能").fill("draft");
+  const template = await save(button(settings, "保存模板"), "PUT", "/agent-profiles/" + bot.template_profile_id);
+  if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");
+  await article("资料校对").waitFor();
+  await button(settings, "Bot 管理").click();
+  await article(name).waitFor();
+  await page.reload();
+  await article(name).getByText(role, { exact: true }).waitFor();
+  const persisted = await read("bots/" + bot.id);
+  if (persisted.id !== bot.id || persisted.role !== role || persisted.skills?.join() !== "review" ||
+      persisted.avatar?.shape !== "star" || persisted.avatar.tint !== "blue") throw Error("改模板后 Bot 资料发生变化");
+  await capture("bots", 1440, workspace);
+  await closeSettings();
+
+  const dialog = page.getByRole("dialog");
+  const selectBot = async label => {
+    await button(panel, "添加成员").click();
+    await by(page, "menuitem", "选用已有 Bot").click();
+    await by(dialog, "searchbox", "搜索 Bot").fill(label);
+    await button(dialog, label).click();
+  };
+  const join = async label => {
+    const member = await save(button(dialog, "加入频道"), "POST", "/members");
+    if (!member.id || member.bot_id !== bot.id || member.name !== label || member.status !== "active" ||
+        member.provider_id !== "test" || member.skills?.join() !== "review") throw Error("频道成员未关联原 Bot");
+    await panel.getByRole("article").filter({ has: button(page, "设置 " + label + " 的 Agent") })
+      .getByText(member.role, { exact: true }).waitFor();
+    return member;
+  };
+  const channel = member => "projects/" + member.project_id + "/channels/" + member.channel_id;
+  const checkInherited = member => {
+    if (member.role !== role || member.model !== "proofread" || member.bot_overrides?.role || member.bot_overrides?.model ||
+        member.avatar?.shape !== "star" || member.avatar.tint !== "blue") throw Error("频道没有继承 Bot 默认配置");
+  };
+  await manage();
+  await selectBot(name);
+  const first = await join(name);
+  checkInherited(first);
+  await button(panel, "关闭详情").click();
+  await button(page, "复审").click();
+  await by(page, "heading", "复审").waitFor();
+  await manage();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await selectBot(name);
+  const roleOverride = by(page, "checkbox", "覆盖角色");
+  const modelOverride = by(page, "checkbox", "覆盖模型");
+  await roleOverride.check();
+  await field(page, "频道角色").fill(localRole);
+  await modelOverride.check();
+  await chooseModel(dialog, "cross-check");
+  await capture("bot-overrides", 390, dialog);
+  const second = await join(name);
+  if (second.id === first.id || second.channel_id === first.channel_id || second.role !== localRole ||
+      second.model !== "cross-check" || second.bot_overrides?.role !== localRole ||
+      second.bot_overrides.model?.model !== "cross-check") throw Error("复审频道未单独保存角色和模型");
+  const original = await read(channel(first) + "/members");
+  if (original.items.length !== 1 || original.items[0].id !== first.id) throw Error("复用 Bot 改变了原频道成员");
+  checkInherited(original.items[0]);
+  await button(panel, "返回聊天").click();
+  const input = field(page, "消息");
+  await input.fill("@");
+  await button(page, name + " " + localRole).click();
+  await page.keyboard.insertText(" 请复核引用日期。");
+  const { message } = await save(button(page, "发送"), "POST", "/messages");
+  if (message.recipient_member_ids?.join() !== second.id) throw Error("消息没有发给复审频道的 Bot");
+  const timeline = by(page, "region", "消息时间线");
+  const answer = timeline.getByRole("article").filter({ has: page.getByText("已收到", { exact: true }) });
+  const checkHistory = async () => {
+    const author = answer.getByText(name, { exact: true });
+    await author.waitFor();
+    await answer.locator('[data-shape="star"]').waitFor();
+    if (await author.getAttribute("data-member-tint") !== "blue") throw Error("历史消息未保留原 Bot 的头像颜色");
+  };
+  await checkHistory();
+  await capture("bot-reply", 390, timeline);
+  await page.reload();
+  await checkHistory();
+  await manage();
+  await button(panel, "设置 " + name + " 的 Agent").click();
+  const editing = by(page, "dialog", "编辑频道配置");
+  await editing.waitFor();
+  if (!await roleOverride.isChecked() || !await modelOverride.isChecked() ||
+      await field(editing, "频道角色").inputValue() !== localRole || !(await editing.innerText()).includes("cross-check")) {
+    throw Error("刷新后频道覆盖配置丢失");
+  }
+  await roleOverride.uncheck();
+  await modelOverride.uncheck();
+  const reset = await save(button(editing, "保存频道配置"), "PATCH", "/members/" + second.id);
+  checkInherited(reset);
+  await panel.getByText(role, { exact: true }).waitFor();
+  await button(panel, "成员操作 " + name).click();
+  await by(page, "menuitem", "将" + name + "移出频道").click();
+  const left = await save(button(panel, "确认移出" + name), "DELETE", "/members/" + second.id);
+  if (left.id !== second.id || left.status !== "left") throw Error("移出了错误的频道成员");
+  await by(panel, "article", name + " 已退出").waitFor();
+  await button(panel, "返回聊天").click();
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await openBots();
+  await button(article(name), "编辑 Bot").click();
+  const renamed = "林青";
+  await field(settings, "名称").fill(renamed);
+  await chooseAvatar("叶子", "绿色");
+  const updated = await save(saveBot, "PUT", "/bots/" + bot.id);
+  if (updated.id !== bot.id || updated.name !== renamed || updated.avatar?.shape !== "leaf" ||
+      updated.avatar.tint !== "green") throw Error("修改 Bot 身份或头像失败");
+  await article(renamed).waitFor();
+  const active = await read(channel(first) + "/members");
+  if (active.items.length !== 1 || active.items[0].id !== first.id || active.items[0].name !== renamed ||
+      active.items[0].avatar?.shape !== "leaf") throw Error("仍在原频道的 Bot 没有同步最新身份");
+  await closeSettings();
+  await manage();
+  await selectBot(renamed);
+  const rejoined = await join(renamed);
+  if (rejoined.id === second.id || rejoined.channel_id !== second.channel_id || rejoined.avatar?.shape !== "leaf") {
+    throw Error("再次加入频道时没有保留独立的成员记录");
+  }
+  await page.reload();
+  await button(panel, "设置 " + renamed + " 的 Agent").waitFor();
+  await by(panel, "article", name + " 已退出").waitFor();
+  await checkHistory();
+  const history = await read(channel(second) + "/history");
+  const replies = history.items.filter(item => item.content === "已收到");
+  const runs = await read("me/agent-runs?member_id=" + second.id);
+  if (replies.length !== 1 || replies[0].sender_id !== second.id || runs.items.length !== 1 ||
+      runs.items[0].trigger?.id !== message.id || runs.items[0].reply_message_id !== replies[0].id ||
+      runs.items[0].member_id !== second.id || runs.items[0].member_name !== name) {
+    throw Error("重新加入后原回复丢失、重复或归属错误");
+  }
+  await capture("bot-history", 1440, panel);
+  return "bot-e2e passed";
+}

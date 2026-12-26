@@ -109,16 +109,20 @@ func (r repository) SaveProfile(p domain.AgentProfile) error {
 		jsonArray(p.Skills), jsonArray(p.Tools), stamp(p.CreatedAt), stamp(p.UpdatedAt), optionalTime(p.ArchivedAt))
 }
 
-const memberSelect = `SELECT id, project_id, channel_id, name, role, provider_id, model, thinking_level, lifecycle,
+const memberRows = `SELECT id, project_id, channel_id, name, role, provider_id, model, thinking_level, lifecycle,
 	creator_id, owner_id, status, join_kind, COALESCE(preset_template_id,''), skills_json, tools_json, tool_revision,
 	COALESCE(task_id,''), COALESCE(origin_message_id,''), created_at,
- COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='member' AND owner_id=channel_members.id),'')
-	FROM channel_members WHERE project_id=? AND channel_id=?`
+ COALESCE((SELECT account_id FROM account_policies WHERE owner_kind='member' AND owner_id=channel_members.id),''),
+ COALESCE(bot_id,''),overrides_json,avatar_json
+	FROM channel_members LEFT JOIN bot_members ON bot_members.member_id=channel_members.id`
+
+const memberSelect = memberRows + ` WHERE project_id=? AND channel_id=?`
 
 func scanMember(s scanner) (m domain.Member, err error) {
 	err = s.Scan(&m.ID, &m.ProjectID, &m.ChannelID, &m.Name, &m.Role, &m.ProviderID, &m.Model, &m.ThinkingLevel,
 		&m.Lifecycle, &m.CreatorID, &m.OwnerID, &m.Status, &m.JoinKind, &m.ProfileID, jsonInto(&m.Skills),
-		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt), &m.AssignedAccount.AccountID)
+		jsonInto(&m.Tools), &m.ToolRevision, &m.TaskID, &m.OriginMessageID, when(&m.CreatedAt), &m.AssignedAccount.AccountID,
+		&m.BotID, jsonInto(&m.BotOverrides), jsonInto(&m.Avatar))
 	return
 }
 
@@ -146,7 +150,7 @@ func (r repository) MemberDirectory(s domain.Scope, q domain.PageQuery) (domain.
 		}
 		return domain.Member{
 			ID: m.ID, ProjectID: m.ProjectID, ChannelID: m.ChannelID, Status: m.Status, JoinKind: m.JoinKind, CreatedAt: m.CreatedAt,
-			MemberInput: domain.MemberInput{Name: m.Name, Role: m.Role, Lifecycle: m.Lifecycle},
+			MemberInput: domain.MemberInput{Name: m.Name, Role: m.Role, Lifecycle: m.Lifecycle, BotID: m.BotID}, Avatar: m.Avatar,
 		}, nil
 	}, q, func(m domain.Member) []string { return []string{string(m.ID)} }, memberSelect, "id", s.ProjectID, s.ChannelID)
 }
@@ -158,7 +162,7 @@ func (r repository) Member(s domain.Scope, id domain.ID) (domain.Member, error) 
 }
 
 func (r repository) SaveMember(m domain.Member) error {
-	return r.change(`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, thinking_level,
+	err := r.change(`INSERT INTO channel_members(id, project_id, channel_id, name, role, provider_id, model, thinking_level,
 		lifecycle, creator_id, owner_id, status, join_kind, preset_template_id, skills_json, tools_json,
 		task_id, origin_message_id, created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET name=excluded.name, role=excluded.role, provider_id=excluded.provider_id,
@@ -168,6 +172,10 @@ func (r repository) SaveMember(m domain.Member) error {
 		WHERE project_id=excluded.project_id AND channel_id=excluded.channel_id`, domain.NotFound,
 		m.ID, m.ProjectID, m.ChannelID, m.Name, m.Role, m.ProviderID, m.Model, m.ThinkingLevel, m.Lifecycle, m.CreatorID,
 		m.OwnerID, m.Status, m.JoinKind, nullZero(m.ProfileID), jsonArray(m.Skills), jsonArray(m.Tools), nullZero(m.TaskID), nullZero(m.OriginMessageID), stamp(m.CreatedAt))
+	if err != nil || m.BotID == "" {
+		return err
+	}
+	return r.bindBot(m)
 }
 
 const currentPolicy = `cp.is_current=1`
