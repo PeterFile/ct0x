@@ -140,10 +140,16 @@ func requireSyncPlan(plan domain.WorktreeMergePlan, version string) error {
 	if plan.BaseCommit == plan.TargetCommit {
 		return domain.Problem{Code: domain.Conflict, Message: "当前工作树已使用本地分支的最新提交，无需同步"}
 	}
-	if plan.State != domain.WorktreeMergeReady && plan.State != domain.WorktreeMergeUnchanged {
-		return domain.Problem{Code: domain.Conflict, Message: plan.Message}
+	switch plan.State {
+	case domain.WorktreeMergeReady, domain.WorktreeMergeUnchanged:
+		return nil
+	case domain.WorktreeMergeDirty:
+		return domain.Problem{Code: domain.Conflict, Message: "源工作区有本地改动或同名文件，请处理后重新核对同步版本"}
+	case domain.WorktreeMergeConflict:
+		return domain.Problem{Code: domain.Conflict, Message: "工作树与本地分支的改动有冲突，无法同步。原工作树已保留"}
+	default:
+		return syncWorktreeUnavailable
 	}
-	return nil
 }
 
 func authorizeSyncCandidate(r domain.Reader, before worktreeReviewState, candidate domain.WorktreeSyncRecord) error {

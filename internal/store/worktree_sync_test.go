@@ -16,6 +16,13 @@ func TestWorktreeSyncKeepsOneCurrentPerRepository(t *testing.T) {
 		a := domain.Attempt{ID: "run", ProjectID: "p", ChannelID: "c", TaskID: "task", TaskRevision: 1, ActorID: domain.LocalUser, State: domain.RunSucceeded,
 			Worktree: &domain.Worktree{Path: "/old", BaseCommit: "initial", State: domain.WorktreeActive}, CreatedAt: f.at, UpdatedAt: f.at}
 		requireOK(t, tx.SaveAttempt(a))
+		requireOK(t, tx.(repository).exec(`
+			INSERT INTO task_repositories(task_id,project_id,channel_id,repository_id,position,node_id,name,root_path,resource_key,git_common_path,git_common_key)
+				SELECT 'task','p','c','p',0,node_id,'primary','/source','key-a','/source/.git','git-a' FROM projects WHERE id='p'
+				UNION ALL SELECT 'task','p','c','other',1,node_id,'extra','/second','key-b','/second/.git','git-b' FROM projects WHERE id='p';
+			INSERT INTO repository_worktrees(tree_id,owner_attempt_id,task_id,project_id,channel_id,task_revision,repository_id,path,base_commit,state)
+				VALUES('run','run','task','p','c',1,'p','/old','initial','active'),
+					('extra','run','task','p','c',1,'other','/second-old','initial','active');`))
 		insert := func(repo, origin, prior, tree domain.ID, rev string) domain.WorktreeSyncRecord {
 			t.Helper()
 			x := domain.WorktreeSyncRecord{Scope: f.scope, TaskID: a.TaskID, TaskRevision: a.TaskRevision,
@@ -49,6 +56,11 @@ func TestWorktreeSyncKeepsOneCurrentPerRepository(t *testing.T) {
 		if err := tx.InsertWorktreeSync(competing); !errors.Is(err, domain.Conflict) {
 			t.Fatalf("competing sync allowed: %v", err)
 		}
+		wrongRepo := competing
+		wrongRepo.RepositoryID = "other"
+		if err := tx.InsertWorktreeSync(wrongRepo); !errors.Is(err, domain.Conflict) {
+			t.Fatalf("mixed repositories: %v", err)
+		}
 		other := insert("other", "extra", "extra", "b", "else")
 		busy, err := tx.ScopeBusy(f.scope)
 		requireOK(t, err)
@@ -79,6 +91,11 @@ func TestWorktreeSyncKeepsOneCurrentPerRepository(t *testing.T) {
 			owner.WorktreeSyncs[1].Status != domain.WorktreeSyncCurrent || owner.WorktreeSyncs[2].Status != domain.WorktreeSyncCurrent ||
 			owner.WorktreeSyncs[2].Worktree.State != domain.WorktreeReleased || owner.WorktreeSyncs[2].Revision != "rc" {
 			t.Fatalf("lost worktree history: %+v", owner)
+		}
+		for _, tree := range owner.RepositoryWorktrees {
+			part := owner
+			part.Worktree = tree.Worktree
+			requireOK(t, tx.ReleaseRepositoryWorktree(part, tree.ID))
 		}
 		a.Worktree.State = domain.WorktreeReleased
 		requireOK(t, tx.SaveAttempt(a))
