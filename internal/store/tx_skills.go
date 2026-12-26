@@ -21,7 +21,13 @@ type skillMetadata struct {
 const skillColumns = `s.id,COALESCE(s.project_id,''),COALESCE(s.channel_id,''),s.name,s.source_kind,s.source_uri,
 	s.content_sha256,s.metadata_json,s.created_at`
 
-const skillScope = `(project_id IS NULL OR project_id=?) AND (channel_id IS NULL OR channel_id=?)`
+const nativeSkillHost = `SELECT 1 FROM projects p JOIN execution_nodes n ON n.id=p.node_id WHERE n.is_default=1 AND p.id=`
+
+const skillScope = `(project_id IS NULL OR project_id=?1) AND (channel_id IS NULL OR channel_id=?2)
+	AND (source_kind<>'native' OR ?1='' OR EXISTS(` + nativeSkillHost + `?1))`
+
+const turnSkillScope = `(s.project_id IS NULL OR s.project_id=t.project_id) AND (s.channel_id IS NULL OR s.channel_id=t.channel_id)
+	AND (s.source_kind<>'native' OR EXISTS(` + nativeSkillHost + `t.project_id))`
 
 const skillSourcePresent = `COALESCE(json_extract(metadata_json,'$.source_missing'),0)=0`
 
@@ -85,7 +91,7 @@ func skillsStatement(s domain.Scope, text string, ordered bool) (string, []any) 
 	if ordered {
 		query = scopedSkillProjection + ` FROM skill_snapshots s INDEXED BY search_skill_page WHERE ` + skillScope
 	}
-	args := []any{s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID}
+	args := []any{s.ProjectID, s.ChannelID}
 	if text != "" {
 		if table, match := skillSearchMatch(text); table != "" {
 			query += ` AND s.id IN (SELECT d.skill_id FROM ` + table +
@@ -109,14 +115,13 @@ func skillSearchMatch(text string) (table, match string) {
 }
 
 func (r repository) Skill(s domain.Scope, id domain.ID) (domain.SkillSnapshot, error) {
-	return readOne(r, scanSkill, scopedSkillSelect+` AND s.id=?`, s.ProjectID, s.ChannelID, s.ProjectID, s.ChannelID, id)
+	return readOne(r, scanSkill, scopedSkillSelect+` AND s.id=?`, s.ProjectID, s.ChannelID, id)
 }
 
 func (r repository) TurnSkills(turn domain.ID) ([]domain.SkillSnapshot, error) {
 	return readList(r, scanSkill, `SELECT `+skillColumns+`,false,COALESCE(c.git_commit,'') FROM skill_snapshots s JOIN turn_skill_bindings b ON b.skill_snapshot_id=s.id
 		LEFT JOIN turn_skill_commits c ON c.turn_id=b.turn_id AND c.skill_snapshot_id=b.skill_snapshot_id
-		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND (s.project_id IS NULL OR s.project_id=t.project_id)
-		AND (s.channel_id IS NULL OR s.channel_id=t.channel_id) ORDER BY b.loaded_at,s.id`, turn)
+		JOIN turns t ON t.id=b.turn_id WHERE b.turn_id=? AND `+turnSkillScope+` ORDER BY b.loaded_at,s.id`, turn)
 }
 
 func (r repository) InsertSkill(s domain.SkillSnapshot) error {
@@ -183,7 +188,7 @@ func (r repository) ReconcileSkillSources(project domain.ID, source domain.Skill
 func (r repository) BindSkill(turn, id domain.ID, at time.Time) error {
 	err := r.change(`INSERT INTO turn_skill_bindings(turn_id,skill_snapshot_id,loaded_at)
 		SELECT t.id,s.id,? FROM turns t JOIN skill_snapshots s ON s.id=? WHERE t.id=?
-		AND (s.project_id IS NULL OR s.project_id=t.project_id) AND (s.channel_id IS NULL OR s.channel_id=t.channel_id)
+		AND `+turnSkillScope+`
 		ON CONFLICT(turn_id,skill_snapshot_id) DO NOTHING`, domain.PreconditionFailed, stamp(at), id, turn)
 	if err != nil {
 		return err
