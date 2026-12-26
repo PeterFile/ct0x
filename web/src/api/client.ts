@@ -1,7 +1,7 @@
 import { matchesImport, matchesSkillImport } from "./skills";
 import { matchesExecutorSwitch } from "./executorSwitch";
 import type {
-  AgentProfile, Attachment, Attempt, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, Attachment, Attempt, AttemptInput, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
@@ -227,6 +227,7 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   const attempt = result as Attempt | undefined;
   if (/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/attempts$/.test(write.path)) {
     if (!attempt?.id || !attempt.task_id || attempt.state !== "starting" ||
+        attempt.id === (write.body as AttemptInput | undefined)?.active_attempt_id ||
         channelPath(attempt) + "/tasks/" + encodeURIComponent(attempt.task_id) + "/attempts" !== write.path) {
       throw new ApiError(0, { code: "unavailable", message: "新一轮执行回执与任务不符，请核对原请求。" });
     }

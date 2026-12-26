@@ -423,6 +423,7 @@ export interface TaskDetails extends Task {
   activity?: TaskEvent[];
   handover_pending?: boolean;
   startable: boolean;
+  retry_executor_switch?: Omit<ExecutorSwitchReceipt, "status"> & { status: "ready" };
   mandate?: Mandate;
   assignment?: Assignment;
   impacts: ConstraintImpact[];
@@ -753,7 +754,7 @@ export interface WorktreeApplyResult {
   applied: boolean;
 }
 
-export type AttemptInput = Record<string, never>;
+export type AttemptInput = Record<string, never> | { switch_id: ID; active_attempt_id: ID };
 
 export interface Attempt {
   id: ID;

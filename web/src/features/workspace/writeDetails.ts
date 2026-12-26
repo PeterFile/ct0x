@@ -227,6 +227,10 @@ export function writeDetails(write: Write, context: JournalContext) {
     action = "请求取消本轮执行";
     warning = "仅请求取消本轮执行。最终状态请查执行记录。";
     danger = true;
+  } else if (last === "attempts" && taskId && field("switch_id")) {
+    action = "重试切换";
+    evidence = "切换请求　" + field("switch_id") + "\n原执行　" + field("active_attempt_id");
+    warning = "按原切换目标重试。请先核对任务是否已开始新的执行。";
   } else if (last === "attempts" && taskId) {
     action = "启动新一轮执行";
     warning = "重试原请求可能启动新一轮执行。请先核对任务和已有记录。";

@@ -166,3 +166,31 @@ func TestTaskExecutorSwitchBrowser(t *testing.T) {
 		t.Fatal("切换改写了 Bot 默认配置")
 	}
 }
+
+func TestExecutorRetryBrowser(t *testing.T) {
+	if os.Getenv("AW_RUN_EXECUTOR_SWITCH_E2E") != "1" {
+		t.Skip("设置 AW_RUN_EXECUTOR_SWITCH_E2E=1 验证切换失败后的显式重试")
+	}
+	reset := time.Now().UTC().Add(-time.Minute)
+	f := switchFixture(t, true, domain.ExecutionReceipt{
+		State: domain.RunNotStarted, WriteEvidence: domain.WriteInputNotSent,
+		Provider: &domain.ProviderRunEvidence{Outcome: domain.ModelQuotaExhausted, ResetsAt: &reset},
+	})
+	first := f.next(t)
+	if err := os.WriteFile(filepath.Join(first.request.CWD, "retained"), []byte("已核对日期"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	requestSwitch(t, f, first, domain.SwitchWait)
+	failedSwitch(t, f, first)
+	runChatBrowser(t, f.s, os.Getenv("AW_EXECUTOR_SWITCH_EVIDENCE"), "executor-retry")
+	resumed := f.next(t)
+	data, err := os.ReadFile(filepath.Join(resumed.request.CWD, "retained"))
+	if err != nil || string(data) != "已核对日期" || resumed.request.ProviderID != "other" || resumed.request.Model != "pro" || resumed.request.ThinkingLevel != "high" {
+		t.Fatalf("从界面重试未能恢复原文件或目标执行配置，错误 %v", err)
+	}
+	f.complete(t, resumed)
+	got, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || got.Status != domain.TaskCompleted || got.CompletedAttemptID != resumed.identity.AttemptID || len(f.p.runs) != 3 {
+		t.Fatalf("重试没有在原任务完成，状态 %s，调用数 %d，错误 %v", got.Status, len(f.p.runs), err)
+	}
+}

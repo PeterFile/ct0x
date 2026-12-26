@@ -22,11 +22,12 @@ type Props = {
 };
 
 function ownerRun({ task, targets, activity }: Props): OwnerRun | undefined {
-  if (task.status !== "running" || task.pause_state || !task.assignee_member_id) return;
+  if (task.pause_state || !task.assignee_member_id) return;
   const runs = targets.items.filter(run => run.task_id === task.id && run.member_id === task.assignee_member_id && run.delegated === false);
   const [run] = runs;
   if (runs.length !== 1 || typeof run.turn_id !== "string" || !run.turn_id || !validModel(run.current_model)) return;
   const pending = run.pending_switch;
+  if (task.status !== "running" && !(task.status === "waiting_answer" && pending)) return;
   if (pending !== undefined && (typeof pending?.id !== "string" || !pending.id || pending.turn_id !== run.turn_id || !validModel(pending.target) ||
       pending.status !== "waiting" && pending.status !== "stopping")) return;
   const live = activity.get(run.turn_id);

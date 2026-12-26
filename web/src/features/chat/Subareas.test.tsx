@@ -667,7 +667,7 @@ const waiting: NonNullable<RunTarget["pending_switch"]> = {
 async function switchFixture(run: RunTarget | RunTarget[], post: (body: ExecutorSwitchInput) => Promise<Response>) {
   localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: "p", channels: { p: "c" }, subareaId: "a" }));
   const original = fetch;
-  const state = { items: Array.isArray(run) ? run : [run], offline: false };
+  const state = { items: Array.isArray(run) ? run : [run], offline: false, taskStatus: "running" };
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === switchPath) {
       const body = JSON.parse(String(init?.body));
@@ -677,7 +677,7 @@ async function switchFixture(run: RunTarget | RunTarget[], post: (body: Executor
     if (url.startsWith("/api/v1/me/run-targets?")) {
       return state.offline ? new Response(null, { status: 503 }) : Response.json({ items: state.items });
     }
-    if (url.startsWith(path + "/tasks?")) return Response.json({ items: [{ ...task, status: "running" }] });
+    if (url.startsWith(path + "/tasks?")) return Response.json({ items: [{ ...task, status: state.taskStatus }] });
     if (url === "/api/v1/providers") return Response.json([
       { id: "codex", capabilities: { accounts: true }, account_spec: {}, models: [{ id: "mini", thinking_levels: ["low", "medium"] }] },
       { id: "gemini", models: [{ id: "pro", thinking_levels: ["high"] }] },
@@ -819,4 +819,21 @@ it("模型选择器先处理 Escape，关闭切换对话框后焦点回到子区
   fireEvent(screen.getByRole("dialog", { name: switching }), new Event("cancel", { cancelable: true }));
   expect(button(switching)).toHaveFocus();
   expect(writes).toEqual([]);
+});
+
+it("任务转为等待你时仍可撤销负责人的等待切换，运行结束后不再显示切换", async () => {
+  const state = await switchFixture({ ...owner, pending_switch: waiting }, async () => {
+    state.items = [];
+    return Response.json({ ...waiting, status: "cancelled" });
+  });
+  const header = within(screen.getByRole("region", { name: "当前子区" }));
+  expect(header.getByRole("button", { name: "等待切换" })).toBeVisible();
+  state.taskStatus = "waiting_answer";
+  act(() => source.dispatchEvent(new MessageEvent("task", { lastEventId: "asked", data: JSON.stringify({ ...scope, type: "task" }) })));
+  await header.findByRole("img", { name: "等待你" });
+  await waitFor(() => expect(header.getByRole("button", { name: "等待切换" })).toHaveAttribute("aria-disabled", "false"));
+  fireEvent.click(header.getByRole("button", { name: "等待切换" }));
+  await act(async () => { fireEvent.click(button("取消等待")); });
+  expect(writes).toEqual([{ url: switchPath, body: { turn_id: "turn-a", action: "cancel", switch_id: "switch-a" } }]);
+  expect(header.queryByRole("button", { name: /等待切换|切换 Agent 和模型/ })).toBeNull();
 });
