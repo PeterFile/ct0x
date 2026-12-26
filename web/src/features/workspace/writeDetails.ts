@@ -32,7 +32,7 @@ function decode(value?: string) {
 export function writeDetails(write: Write, context: JournalContext) {
   const segments = write.path.split("?")[0].split("/").slice(3);
   const last = segments.at(-1);
-  const kind = [...segments].reverse().find(key => Object.hasOwn(resources, key));
+  const kind = segments[0] === "skill-imports" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
   const stopTask = last === "cancel" && segments[4] === "tasks" && segments.length === 7;
   const resource = stopTask ? "停止任务" : kind ? resources[kind] : "工作台写入";
   const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
@@ -40,7 +40,7 @@ export function writeDetails(write: Write, context: JournalContext) {
   const answer = input as unknown as AnswerInput;
   const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
   const same = decision?.version === answer.version ? decision : undefined;
-  const skill = segments[0] === "skills" && write.method === "POST";
+  const skill = (segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST";
   const projectId = segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
   const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
@@ -65,7 +65,7 @@ export function writeDetails(write: Write, context: JournalContext) {
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
     task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
     session && `会话 ${session}`,
-  ].filter(Boolean).join(" ") || (["skills", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
+  ].filter(Boolean).join(" ") || (["skills", "skill-imports", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
   let action: string = actions[write.method];
   let summary = field("content") || field("name") || field("title") || field("reason");
@@ -94,6 +94,29 @@ export function writeDetails(write: Write, context: JournalContext) {
     if (!segments[1] || !write.body || (!!Object.keys(input).length && (!model || !provider))) {
       blocked = "服务商、厂商或模型 ID 缺失，请返回服务商核对。";
     }
+  } else if (skill && last === "skill-imports") {
+    action = field("snapshot_id") ? "更新技能" : "导入技能";
+    const items = Array.isArray(input.items) ? input.items : [];
+    summary = items.map(item => item?.name).join("、");
+    evidence = [field("commit") && "Git 提交　" + field("commit"),
+      ...items.map(item => [item?.name, item?.snapshot_id && "快照 ID　" + item.snapshot_id,
+        item?.content_sha256 && "SHA-256　" + item.content_sha256,
+        item?.current_id && "原快照 ID　" + item.current_id, item?.current_commit && "原提交　" + item.current_commit,
+      ].filter(Boolean).join("\n")),
+    ].filter(Boolean).join("\n");
+    if (!items.length || items.some(item => !item?.name || !item.snapshot_id || !item.content_sha256)) {
+      blocked = "缺少技能名称、快照 ID 或内容摘要，请重新预览导入。";
+    }
+  } else if (skill && last === "rollback") {
+    action = "回滚技能";
+    danger = true;
+    scope = "原快照 ID　" + field("current_id");
+    summary = "目标快照 ID　" + decode(segments[1]);
+    evidence = [field("current_commit") && "原提交　" + field("current_commit"),
+      write.skillCommit && "目标提交　" + write.skillCommit].filter(Boolean).join("\n");
+    warning = field("current_id") === decode(segments[1]) ? "重试将恢复首次归档提交，正文和资源不变。" :
+      "重试会将技能正文和资源一起恢复到目标版本。";
+    if (!field("current_id") || !segments[1]) blocked = "缺少版本信息，请返回技能详情核对。";
   } else if (skill) {
     const origin = field("promote_from");
     action = origin ? "提升为全局技能" : projectId ? "保存技能草稿" : "保存全局技能";

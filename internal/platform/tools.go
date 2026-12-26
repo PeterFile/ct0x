@@ -478,7 +478,7 @@ func (s *Service) CallMemberTool(ctx context.Context, id domain.ExecutionIdentit
 			return nil, domain.Invalid
 		}
 		return s.readTool(ctx, id, call.Name, func(r domain.Reader, a access) (any, error) {
-			page, err := r.Skills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
+			page, err := r.AvailableSkills(a.turn.Scope, in.Query, toolPage(in.ToolPage))
 			for i := range page.Items {
 				page.Items[i].Content = ""
 			}

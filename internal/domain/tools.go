@@ -30,6 +30,7 @@ type SkillSnapshot struct {
 	Description   string      `json:"description"`
 	Source        SkillSource `json:"source"`
 	SourceURI     string      `json:"source_uri"`
+	Commit        string      `json:"commit,omitempty"`
 	ContentSHA256 string      `json:"content_sha256"`
 	Compatibility string      `json:"compatibility,omitempty"`
 	Tools         []string    `json:"tools,omitempty"`
@@ -323,9 +324,11 @@ type ToolLoadSkillInput struct {
 }
 
 type ToolLoadSkillResult struct {
-	Skill    SkillSnapshot `json:"skill"`
-	Resource string        `json:"resource,omitempty"`
-	Content  string        `json:"content"`
+	Skill      SkillSnapshot `json:"skill"`
+	Resource   string        `json:"resource,omitempty"`
+	Content    string        `json:"content"`
+	Encoding   string        `json:"encoding,omitempty"`
+	NextOffset int           `json:"next_offset,omitempty"`
 }
 
 type ToolCreateSkillDraftInput struct {
