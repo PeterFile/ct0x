@@ -21,6 +21,7 @@ import (
 const boundaryRunner = "agent-workspace-provider-boundary"
 
 type linuxBoundaryPolicy struct {
+	GateFD     int      `json:"gate_fd,omitempty"`
 	LockParent string   `json:"lock_parent,omitempty"`
 	ReadOnly   []string `json:"ro,omitempty"`
 	ReadExec   []string `json:"rx,omitempty"`
@@ -49,6 +50,9 @@ func init() {
 	runtime.LockOSThread()
 	var policy linuxBoundaryPolicy
 	if json.Unmarshal([]byte(os.Args[2]), &policy) != nil || applyLinuxBoundary(policy) != nil {
+		os.Exit(125)
+	}
+	if policy.GateFD != 0 && !allowBoundaryWorker(policy.GateFD) {
 		os.Exit(125)
 	}
 	_ = syscall.Exec(os.Args[3], os.Args[3:], os.Environ())
@@ -216,6 +220,7 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 	}
 	cmd.Path = "/proc/self/exe"
 	cmd.Args = append([]string{cmd.Path, boundaryRunner, string(encoded), spec.origPath}, origArgs...)
+	result := boundaryResult{Enforcement: domain.BoundaryEnforced}
 	if policy.LockParent != "" {
 		launcher, err := os.Executable()
 		if err != nil {
@@ -235,8 +240,9 @@ func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (
 		}
 		args = append(args, "--bind", policy.LockParent, policy.LockParent, "--ro-bind", spec.lockSource, view, "--chdir", cmd.Dir, "--", launcher)
 		cmd.Args = append(args, cmd.Args[1:]...)
+		result.gate = boundaryWorkerGate(len(args)+1, policy)
 	}
-	return boundaryResult{Enforcement: domain.BoundaryEnforced}, nil
+	return result, nil
 }
 
 func applyLinuxBoundary(policy linuxBoundaryPolicy) error {

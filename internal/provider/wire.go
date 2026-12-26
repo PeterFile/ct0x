@@ -34,7 +34,16 @@ func (protocolEOF) Unwrap() []error { return []error{protocolError, io.ErrUnexpe
 
 const maxWireFrame = 16 << 20
 
+type workerGate struct {
+	attach func(*exec.Cmd) (*os.File, *os.File, error)
+	pid    func(context.Context, *os.File) (int, error)
+}
+
 func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error) (*wire, error) {
+	return startWorkerWire(ctx, cmd, bind, nil)
+}
+
+func startWorkerWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEvent) error, worker *workerGate) (*wire, error) {
 	stdin, input, err := os.Pipe()
 	if err != nil {
 		return nil, err
@@ -52,8 +61,12 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 	}
 	cmd.SysProcAttr.Setpgid = true
 	var gate, permit *os.File
-	if bind != nil {
-		gate, permit, err = prepareLaunchGate(cmd)
+	if bind != nil || worker != nil {
+		attach := prepareLaunchGate
+		if worker != nil {
+			attach = worker.attach
+		}
+		gate, permit, err = attach(cmd)
 		if err != nil {
 			input.Close()
 			output.Close()
@@ -71,19 +84,30 @@ func startWire(ctx context.Context, cmd *exec.Cmd, bind func(domain.ProviderEven
 		return nil, startErr
 	}
 	w := &wire{ctx: ctx, input: input, output: output, incoming: make(chan json.RawMessage, 16), done: make(chan struct{}), command: cmd}
-	w.identity, err = identify(cmd.Process.Pid)
-	if err != nil || w.identity.PGID != cmd.Process.Pid || w.identity.BootID == "" || w.identity.StartedAt == "" {
+	pid := cmd.Process.Pid
+	if worker != nil {
+		pid, err = worker.pid(ctx, permit)
+	}
+	if err == nil && pid > 1 {
+		w.identity, err = identify(pid)
+	}
+	if err != nil || pid <= 1 || w.identity.PID != pid || w.identity.PGID != pid || w.identity.BootID == "" || w.identity.StartedAt == "" {
+		if permit != nil {
+			permit.Close()
+		}
 		cmd.Process.Kill()
 		cmd.Wait()
 		input.Close()
 		output.Close()
-		if bind != nil {
+		if bind != nil || worker != nil {
 			return nil, protocolError
 		}
 		return w, protocolError
 	}
-	if bind != nil {
-		err = bind(domain.ProviderEvent{Process: &w.identity})
+	if permit != nil {
+		if bind != nil {
+			err = bind(domain.ProviderEvent{Process: &w.identity})
+		}
 		if err == nil {
 			err = ctx.Err()
 		}

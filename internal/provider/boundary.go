@@ -22,6 +22,7 @@ type boundaryLaunch struct {
 }
 
 type boundaryResult struct {
+	gate        *workerGate
 	Enforcement domain.BoundaryEnforcement
 	Reason      string
 }
