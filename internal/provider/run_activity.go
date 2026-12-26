@@ -21,6 +21,7 @@ type runWatch struct {
 	cancel            context.CancelFunc
 	timer             *time.Timer
 	idle              time.Duration
+	lastProgress      time.Time
 	deadline          time.Time
 	expired           domain.RunInterruption
 	started, accepted bool
@@ -32,6 +33,12 @@ type runWatch struct {
 }
 
 func (w *runWatch) refresh() {
+	w.lastProgress = time.Now()
+	w.repeats = 0
+	w.schedule()
+}
+
+func (w *runWatch) schedule() {
 	if w.questions > 0 || w.expired != "" || w.deadline.IsZero() {
 		return
 	}
@@ -39,9 +46,11 @@ func (w *runWatch) refresh() {
 	if len(w.tools) > 0 || w.receipt == domain.LiveAwaitingReceipt {
 		wait *= 2
 	}
-	w.deadline = time.Now().Add(wait)
-	w.timer.Reset(wait)
-	w.repeats = 0
+	next := w.lastProgress.Add(wait)
+	if remaining := time.Until(next); remaining > 0 {
+		w.deadline = next
+		w.timer.Reset(remaining)
+	}
 }
 
 func (w *runWatch) expire() {
@@ -117,6 +126,7 @@ func (w *runWatch) observeTool(t *domain.ProviderToolActivity) {
 	}
 	action := strings.Join([]string{string(t.State), string(t.Kind), string(t.Operation), t.Name, t.Summary, t.Detail}, "\x00")
 	digest := sha256.Sum256([]byte(action))
+	hadTools := len(w.tools) > 0
 	switch t.State {
 	case domain.LiveToolRunning:
 		previous, running := w.tools[t.Key]
@@ -131,6 +141,8 @@ func (w *runWatch) observeTool(t *domain.ProviderToolActivity) {
 	}
 	if w.progress(digest) {
 		w.refresh()
+	} else if hadTools != (len(w.tools) > 0) && w.deadline.After(time.Now()) {
+		w.schedule()
 	}
 }
 
@@ -188,7 +200,8 @@ func (d *registeredDriver) run(ctx context.Context, req domain.RunRequest, event
 func runWithActivity(parent context.Context, req domain.RunRequest, event func(domain.ProviderEvent) error, idle time.Duration, run driverRun) (domain.ExecutionReceipt, error) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
-	w := &runWatch{cancel: cancel, idle: idle, deadline: time.Now().Add(idle), tools: make(map[string][sha256.Size]byte)}
+	start := time.Now()
+	w := &runWatch{cancel: cancel, idle: idle, lastProgress: start, deadline: start.Add(idle), tools: make(map[string][sha256.Size]byte)}
 	w.timer = time.AfterFunc(idle, w.expire)
 	if req.OpenQuestion != nil {
 		req.OpenQuestion = w.observeQuestions(ctx, req.OpenQuestion)

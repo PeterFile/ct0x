@@ -247,6 +247,62 @@ func TestRunActivityProgressAcrossToolUpdates(t *testing.T) {
 	})
 }
 
+func TestRunActivityRepeatedToolUsesWindowSinceLastProgress(t *testing.T) {
+	t.Run("rebuild after edit", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			driver := &progressDriver{script: func(ctx context.Context, _ domain.RunRequest, send func(domain.ProviderEvent) error) error {
+				sink := activitySink{event: send}
+				build := domain.LiveToolDetails{Detail: "go build ./..."}
+				for _, state := range []domain.LiveToolState{domain.LiveToolRunning, domain.LiveToolSucceeded} {
+					if err := sink.tool("first", domain.LiveCommand, state, build); err != nil {
+						return err
+					}
+				}
+				if err := sink.tool("edit", domain.LiveEdit, domain.LiveToolSucceeded, domain.LiveToolDetails{Detail: "main.go"}); err != nil {
+					return err
+				}
+				time.Sleep(time.Minute)
+				if err := sink.tool("second", domain.LiveCommand, domain.LiveToolRunning, build); err != nil {
+					return err
+				}
+				time.Sleep(20 * time.Minute)
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := sink.tool("second", domain.LiveCommand, domain.LiveToolSucceeded, build); err != nil {
+					return err
+				}
+				time.Sleep(time.Minute)
+				return ctx.Err()
+			}}
+			if out, err := runProgressScript(t, t.Context(), driver, nil); err != nil || out.State != domain.RunSucceeded {
+				t.Fatalf("second build interrupted: %+v %v", out, err)
+			}
+		})
+	})
+	t.Run("failed retries with new keys", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			driver := &progressDriver{script: func(ctx context.Context, _ domain.RunRequest, send func(domain.ProviderEvent) error) error {
+				sink := activitySink{event: send}
+				for i := range 3 {
+					for _, state := range []domain.LiveToolState{domain.LiveToolRunning, domain.LiveToolFailed} {
+						if err := sink.tool(fmt.Sprint(i), domain.LiveCommand, state, domain.LiveToolDetails{Detail: "find /invalid"}); err != nil {
+							return err
+						}
+					}
+					time.Sleep(5 * time.Minute)
+				}
+				time.Sleep(time.Minute)
+				return ctx.Err()
+			}}
+			out, err := runProgressScript(t, t.Context(), driver, nil)
+			if !errors.Is(err, context.DeadlineExceeded) || out.Interruption != domain.RunRepeatedActivity {
+				t.Fatalf("retries extended the idle window: %+v %v", out, err)
+			}
+		})
+	})
+}
+
 func TestRunActivityReadyQuestionCannotHideStalledDriver(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ready := make(chan struct{})
