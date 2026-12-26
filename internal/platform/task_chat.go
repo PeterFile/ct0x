@@ -268,7 +268,9 @@ func readTaskProgress(r domain.Reader, dataDir string, a access, in domain.ToolR
 	readDir, _ := taskArtifactReadDir(dataDir, a.turn.ProjectID, taskID)
 	if readDir != "" {
 		out.ArtifactReadDir = readDir
-		out.Artifacts = scanTaskArtifacts(readDir, "")
+		if in.ReportID == "" {
+			out.Artifacts = scanTaskArtifacts(readDir, "")
+		}
 	}
 	for q := (domain.PageQuery{Limit: 100}); ; {
 		delegations, err := r.Delegations(a.turn.Scope, taskID, q)
@@ -280,7 +282,7 @@ func readTaskProgress(r domain.Reader, dataDir string, a access, in domain.ToolR
 				continue
 			}
 			if readDir != "" {
-				d.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(d.ID))
+				d.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(d.AssignmentID, d.ID))
 			}
 			if d.ExecutionState == domain.RunUnknown || d.State == "awaiting_reconciliation" {
 				out.NeedsReconciliation = true
@@ -300,6 +302,9 @@ func readTaskProgress(r domain.Reader, dataDir string, a access, in domain.ToolR
 		for _, report := range reports.Items {
 			if report.TaskRevision != t.Revision || in.ReportID != "" && report.ID != in.ReportID {
 				continue
+			}
+			if in.ReportID != "" && readDir != "" {
+				out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(report.AssignmentID, report.DelegationID))
 			}
 			out.Outcome = report.Outcome
 			out.ReportID, out.LatestReport = report.ID, report.Report

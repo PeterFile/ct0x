@@ -221,8 +221,8 @@ func TestNativeTaskArtifactSpaceIsolationAndPersistence(t *testing.T) {
 
 	ownerReadDir, ownerWriteDir, _ := extractTaskArtifactsFromPrompt(t, owner.request.Prompt)
 	wantReadDir := filepath.Join(f.serviceConfig.DataDir, "task-artifacts", string(f.scope.ProjectID), string(f.task.ID))
-	if ownerReadDir != wantReadDir || ownerWriteDir != filepath.Join(wantReadDir, "owner") {
-		t.Fatalf("owner artifact space = (read=%q, write=%q), want (%q, %q)", ownerReadDir, ownerWriteDir, wantReadDir, filepath.Join(wantReadDir, "owner"))
+	if ownerReadDir != wantReadDir || ownerWriteDir != filepath.Join(wantReadDir, "owner-"+string(owner.identity.AssignmentID)) {
+		t.Fatalf("owner artifact space = (read=%q, write=%q), want (%q, %q)", ownerReadDir, ownerWriteDir, wantReadDir, filepath.Join(wantReadDir, "owner-"+string(owner.identity.AssignmentID)))
 	}
 	if owner.request.TaskArtifacts == nil || owner.request.TaskArtifacts.ReadDir != wantReadDir || owner.request.TaskArtifacts.WriteDir != ownerWriteDir {
 		t.Fatalf("owner RunRequest.TaskArtifacts = %+v", owner.request.TaskArtifacts)
@@ -361,7 +361,7 @@ func TestNativeTaskArtifactSpaceIsolationAndPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, rel := range []string{
-		"owner/notes.md",
+		"owner-" + string(owner.identity.AssignmentID) + "/notes.md",
 		"delegation-" + string(d1.ID) + "/notes.md",
 		"delegation-" + string(d2.ID) + "/notes.md",
 	} {

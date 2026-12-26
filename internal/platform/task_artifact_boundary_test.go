@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,7 +46,7 @@ func TestNativeArtifactsReachOnlyAuthorizedRunBoundaries(t *testing.T) {
 					}
 				}
 			}
-			check(owner.request, root, filepath.Join(root, "owner"))
+			check(owner.request, root, filepath.Join(root, "owner-"+string(owner.identity.AssignmentID)))
 			main := teamChat(t, f, "请查一下进度")
 			check(main.request, "", "")
 			close(main.release)
@@ -72,5 +73,78 @@ func TestNativeArtifactsReachOnlyAuthorizedRunBoundaries(t *testing.T) {
 				t.Fatalf("workspace instructions do not match launch location: %q", peer.request.SystemPrompt)
 			}
 		})
+	}
+}
+
+func TestOwnerHandoverKeepsPriorReportArtifactsReadOnly(t *testing.T) {
+	f := collaborationSetup(t, false)
+	first := f.next(t)
+	write := func(run taskRun, content string) string {
+		t.Helper()
+		space := run.request.TaskArtifacts
+		if space == nil || space.WriteDir == "" || run.request.Boundary == nil ||
+			!slices.Contains(run.request.Boundary.ReadOnlyRoots, space.ReadDir) ||
+			!slices.Contains(run.request.Boundary.WritableRoots, space.WriteDir) {
+			t.Fatal("owner did not receive task artifact grants")
+		}
+		if err := os.WriteFile(filepath.Join(space.WriteDir, "notes.md"), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return filepath.Base(space.WriteDir) + "/notes.md"
+	}
+	prev := write(first, "first")
+	report, err := policyMCP[domain.WorkReport](t, f.server, first.request.MCPToken, domain.ToolHandbackWork, domain.ToolHandbackInput{
+		ToolWrite: domain.ToolWrite{IdempotencyKey: "before-handover"}, TaskID: f.task.ID,
+		HandbackInput: domain.HandbackInput{Report: "需要接手，详见 " + prev, Outcome: domain.TaskBlocked},
+	})
+	if err != nil || len(report.Artifacts) != 1 || report.Artifacts[0].Path != prev {
+		t.Fatalf("original handback lost the path: %+v, %v", report, err)
+	}
+	admin := f.next(t)
+	close(admin.release)
+	f.waitForSettled(t, admin.identity.TurnID)
+	f.message(t, domain.MessageInput{TaskID: f.task.ID, Content: "请接手修改", RecipientMemberIDs: []domain.ID{f.child.ID}}, key("transfer"))
+	var handover domain.Decision
+	waitFor(t, func() bool {
+		pending, err := f.s.PendingDecisions(f.ctx, f.scope, domain.PageQuery{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decision := range pending.Items {
+			if decision.Kind == domain.HandoverDecision && decision.TaskID == f.task.ID {
+				handover = decision
+				return true
+			}
+		}
+		return false
+	})
+	close(first.release)
+	f.waitForSettled(t, first.identity.TurnID)
+	accept := 0
+	if _, err := f.s.AnswerDecision(f.ctx, handover.ID, domain.AnswerInput{Version: handover.Version, OptionIndex: &accept}, key("accept")); err != nil {
+		t.Fatal(err)
+	}
+	second := f.next(t)
+	defer close(second.release)
+	if second.identity.MemberID != f.child.ID || second.identity.TaskID != first.identity.TaskID || second.identity.AssignmentID == first.identity.AssignmentID {
+		t.Fatal("owner handover did not start a fresh assignment in the same task")
+	}
+	next := write(second, "second")
+	dir := second.request.TaskArtifacts.ReadDir
+	if prev == next || dir != first.request.TaskArtifacts.ReadDir || slices.Contains(second.request.Boundary.WritableRoots, first.request.TaskArtifacts.WriteDir) || slices.Contains(second.request.Boundary.WritableRoots, dir) {
+		t.Fatal("the new owner can overwrite a predecessor's files")
+	}
+	for path, want := range map[string]string{prev: "first", next: "second"} {
+		if got, err := os.ReadFile(filepath.Join(dir, path)); err != nil || string(got) != want {
+			t.Fatalf("file %q = %q, want %q, err=%v", path, got, want, err)
+		}
+	}
+	saved, err := f.s.WorkReport(f.ctx, f.scope, f.task.ID, report.ID)
+	if err != nil || len(saved.Artifacts) != 1 || saved.Artifacts[0].Path != prev {
+		t.Fatalf("prior report pointed at a successor's file: %+v, %v", saved, err)
+	}
+	progress, err := policyMCP[domain.ToolReadTaskProgressResult](t, f.server, second.request.MCPToken, domain.ToolReadTaskProgress, domain.ToolReadTaskProgressInput{TaskID: f.task.ID, ReportID: report.ID})
+	if err != nil || len(progress.Artifacts) != 1 || progress.Artifacts[0].Path != prev {
+		t.Fatalf("original report references changed after handover: %+v, %v", progress, err)
 	}
 }

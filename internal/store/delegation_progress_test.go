@@ -20,3 +20,15 @@ func TestReportedDelegationStillShowsUnresolvedExecution(t *testing.T) {
 		t.Error("credential leaked in progress")
 	}
 }
+
+func TestReportedDelegationRetainsExecutionFailure(t *testing.T) {
+	for _, state := range []domain.RunState{domain.RunFailed, domain.RunAborted, domain.RunTruncated, domain.RunFailedReconciled, domain.RunAbortedAfterCrash} {
+		t.Run(string(state), func(t *testing.T) {
+			d := domain.WorkDelegation{Status: "reported", ReportID: "report", ExecutionState: state, ExecutionReason: "交回后执行中断"}
+			deriveDelegationState(&d, false)
+			if d.State != "failed" || !d.NeedsAttention || d.AttentionReason != d.ExecutionReason || d.ReportID != "report" || d.ExecutionState != state {
+				t.Fatalf("report hid execution failure: %+v", d)
+			}
+		})
+	}
+}

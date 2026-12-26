@@ -12,7 +12,7 @@ import (
 )
 
 func TestTaskArtifactDirectoryRejectsAliases(t *testing.T) {
-	for _, point := range []string{"task-artifacts", "task-artifacts/p", "task-artifacts/p/t", "task-artifacts/p/t/owner"} {
+	for _, point := range []string{"task-artifacts", "task-artifacts/p", "task-artifacts/p/t", "task-artifacts/p/t/owner-first"} {
 		t.Run(point, func(t *testing.T) {
 			data, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
@@ -27,7 +27,7 @@ func TestTaskArtifactDirectoryRejectsAliases(t *testing.T) {
 			if err := os.Symlink(outside, link); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := s.prepareTaskArtifactSpace("p", "t", "", true); err == nil {
+			if _, err := s.prepareTaskArtifactSpace("p", "t", taskArtifactSlot("first", "")); err == nil {
 				t.Error("aliased path was granted")
 			}
 			if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
@@ -49,7 +49,7 @@ func TestTaskArtifactListingCannotCrowdOutInstructions(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := Service{cfg: Config{DataDir: data}}
-	owner, err := s.prepareTaskArtifactSpace("p", "t", "", true)
+	owner, err := s.prepareTaskArtifactSpace("p", "t", taskArtifactSlot("first", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestTaskArtifactListingCannotCrowdOutInstructions(t *testing.T) {
 		}
 	}
 	for _, id := range []domain.ID{"a", "b"} {
-		peer, err := s.prepareTaskArtifactSpace("p", "t", id, true)
+		peer, err := s.prepareTaskArtifactSpace("p", "t", taskArtifactSlot("first", id))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -184,7 +184,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				}
 				guest = area.OwnerID != job.member.ID || isDiscussionWake(job.wakeup.Reason)
 				if area.OwnerID == job.member.ID || coordinator {
-					artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, input.SubareaID, "", false)
+					artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, input.SubareaID, "")
 					if err != nil {
 						return err
 					}
@@ -290,7 +290,7 @@ func (s *Service) prepareRun(ctx context.Context, job run) (plan preparedRun, er
 				return err
 			}
 			input.TaskID, input.TaskRevision, assignment = task.ID, task.Revision, task.Assignment.ID
-			artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, task.ID, "", true)
+			artifacts, err := s.prepareTaskArtifactSpace(job.turn.ProjectID, task.ID, taskArtifactSlot(assignment, ""))
 			if err != nil {
 				return err
 			}
@@ -669,7 +669,7 @@ func (s *Service) prepareCollaborationRun(ctx context.Context, w domain.Wakeup, 
 		if err != nil {
 			return err
 		}
-		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, d.ID, true)
+		artifacts, err := s.prepareTaskArtifactSpace(w.ProjectID, task.ID, taskArtifactSlot(d.AssignmentID, d.ID))
 		if err != nil {
 			return err
 		}

@@ -17,9 +17,9 @@ func safeArtifactSegment(name string) bool {
 		!strings.ContainsAny(name, "/\\") && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
-func taskArtifactSlot(delegationID domain.ID) string {
+func taskArtifactSlot(assignmentID, delegationID domain.ID) string {
 	if delegationID == "" {
-		return "owner"
+		return "owner-" + string(assignmentID)
 	}
 	return "delegation-" + string(delegationID)
 }
@@ -31,20 +31,19 @@ func taskArtifactReadDir(dataDir string, projectID, taskID domain.ID) (string, e
 	return filepath.Join(dataDir, "task-artifacts", string(projectID), string(taskID)), nil
 }
 
-func (s *Service) prepareTaskArtifactSpace(projectID, taskID, delegationID domain.ID, writable bool) (*domain.TaskArtifactSpace, error) {
+func (s *Service) prepareTaskArtifactSpace(projectID, taskID domain.ID, writeSlot string) (*domain.TaskArtifactSpace, error) {
 	readDir, err := taskArtifactReadDir(s.cfg.DataDir, projectID, taskID)
 	if err != nil {
 		return nil, err
 	}
 	space := &domain.TaskArtifactSpace{ReadDir: readDir}
 	parts := []string{"task-artifacts", string(projectID), string(taskID)}
-	if writable {
-		slot := taskArtifactSlot(delegationID)
-		if !safeArtifactSegment(slot) {
+	if writeSlot != "" {
+		if !safeArtifactSegment(writeSlot) {
 			return nil, domain.Invalid
 		}
-		parts = append(parts, slot)
-		space.WriteDir = filepath.Join(readDir, slot)
+		parts = append(parts, writeSlot)
+		space.WriteDir = filepath.Join(readDir, writeSlot)
 	}
 	root, err := os.OpenRoot(s.cfg.DataDir)
 	if err != nil {

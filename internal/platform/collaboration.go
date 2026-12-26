@@ -40,7 +40,7 @@ func (s *Service) Delegations(ctx context.Context, scope domain.Scope, id domain
 		}
 		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, id); err == nil {
 			for i := range page.Items {
-				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].ID))
+				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].AssignmentID, page.Items[i].ID))
 			}
 		}
 		return page, nil
@@ -54,7 +54,7 @@ func (s *Service) WorkReport(ctx context.Context, scope domain.Scope, task, repo
 			return out, err
 		}
 		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, task); err == nil {
-			out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.DelegationID))
+			out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
 		}
 		return out, nil
 	})
@@ -71,7 +71,7 @@ func (s *Service) WorkReports(ctx context.Context, scope domain.Scope, id domain
 		}
 		if readDir, err := taskArtifactReadDir(s.cfg.DataDir, scope.ProjectID, id); err == nil {
 			for i := range page.Items {
-				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].DelegationID))
+				page.Items[i].Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(page.Items[i].AssignmentID, page.Items[i].DelegationID))
 			}
 		}
 		return page, nil
@@ -346,7 +346,7 @@ func (s *Service) handbackWork(tx domain.Transaction, events *[]domain.Event, a 
 		return out, err
 	}
 	if readDir, err := taskArtifactReadDir(s.cfg.DataDir, a.turn.ProjectID, a.task.ID); err == nil {
-		out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(delegationID))
+		out.Artifacts = scanTaskArtifacts(readDir, taskArtifactSlot(out.AssignmentID, out.DelegationID))
 	}
 	emit(events, domain.EventTask, out.Scope, out.TaskID)
 	return out, nil

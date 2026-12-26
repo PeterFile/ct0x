@@ -297,18 +297,22 @@ func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
 		d.State = "awaiting_reconciliation"
 		d.NeedsAttention = true
 		d.AttentionReason = reasonOr("委派执行结果待核对，确认前请勿重复执行")
-	case d.ReportID != "" || d.Status == "reported":
-		d.State = "reported"
-	case d.Status == "suppressed" || d.WakeupState == domain.WakeupSuppressed:
-		d.State = "suppressed"
-		d.NeedsAttention = true
-		d.AttentionReason = reasonOr("委派唤醒已被抑制，未执行")
 	case d.ExecutionState == domain.RunStarting || d.ExecutionState == domain.RunRunning || d.ExecutionState == domain.RunCancelRequested:
 		d.State = "running"
 		if d.ExecutionState == domain.RunCancelRequested {
 			d.NeedsAttention = true
 			d.AttentionReason = reasonOr("委派执行正在取消中")
 		}
+	case d.ExecutionState != "" && d.ExecutionState != domain.RunSucceeded:
+		d.State = "failed"
+		d.NeedsAttention = true
+		d.AttentionReason = reasonOr(fmt.Sprintf("委派执行未成功（%s）", d.ExecutionState))
+	case d.ReportID != "" || d.Status == "reported":
+		d.State = "reported"
+	case d.Status == "suppressed" || d.WakeupState == domain.WakeupSuppressed:
+		d.State = "suppressed"
+		d.NeedsAttention = true
+		d.AttentionReason = reasonOr("委派唤醒已被抑制，未执行")
 	case d.ExecutionState == domain.RunSucceeded:
 		if hasChild {
 			d.State = "waiting_for_children"
@@ -317,10 +321,6 @@ func deriveDelegationState(d *domain.WorkDelegation, hasChild bool) {
 			d.NeedsAttention = true
 			d.AttentionReason = reasonOr("委派执行已结束但未调用 handback_work 提交正式报告")
 		}
-	case d.ExecutionState != "":
-		d.State = "failed"
-		d.NeedsAttention = true
-		d.AttentionReason = reasonOr(fmt.Sprintf("委派执行未成功（%s）", d.ExecutionState))
 	default:
 		d.State = "queued"
 	}
