@@ -343,7 +343,7 @@ func (r githubSnapshot) write(ctx context.Context, git *workspacefs.PublicationG
 		return git.Push(ctx, p)
 	case domain.PublicationCreate:
 		return githubRequest(ctx, git, githubCreateMutation, map[string]any{"input": map[string]any{
-			"repositoryId": p.RepositoryID, "headRefName": p.Branch, "baseRefName": p.Base, "title": p.Title, "draft": false,
+			"repositoryId": p.RepositoryID, "headRefName": p.Branch, "baseRefName": p.Base, "title": publicationText(p.Title), "draft": false,
 		}}, nil)
 	case domain.PublicationMerge:
 		return githubRequest(ctx, git, githubMergeMutation, map[string]any{"input": map[string]any{

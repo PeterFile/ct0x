@@ -58,7 +58,13 @@ func newPublicationFixture(t *testing.T) publicationFixture {
 	f.runGit(t, f.commands, "init", "-q", "--bare", "--template=", "remote")
 	f.fixture = newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), f.source)
 	owner := f.member(t, "编码", domain.Permanent)
-	f.task, _ = f.startCodingTask(t, owner)
+	f.task, err = f.s.CreateTask(f.ctx, f.scope, domain.TaskInput{
+		Title:            "修改 task-manager __ghp_fixtureOnly__ _github_pat_fixtureOnly_ _sk-fixtureOnly_",
+		AssigneeMemberID: owner.ID, Kind: domain.CodingTask,
+	}, key("write request"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.attempt, err = f.s.StartAttempt(f.ctx, f.scope, f.task.ID, domain.AttemptInput{}, key("start"))
 	if err != nil {
 		t.Fatal(err)
@@ -102,6 +108,9 @@ func (f publicationFixture) preview(t *testing.T, action domain.PublicationActio
 	p, err := f.s.WorktreePublication(f.ctx, f.scope.ProjectID, f.attempt.ID, action)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !strings.Contains(p.Title, "task-manager") || strings.Contains(p.Title, "fixtureOnly") {
+		t.Fatal("invalid publication title redaction")
 	}
 	if action != "" && (p.Confirmation == "" || p.Preview != action) {
 		t.Fatalf("confirmation missing %+v", p)
@@ -151,6 +160,7 @@ test "$GH_CONFIG_DIR" = "$HOME"
 test "$PWD" != "$HOME"
 cd "$GH_CONFIG_DIR"
 body=$(cat)
+case "$body" in *fixtureOnly*) exit 99;; esac
 case "$body" in
 *"query Publication("*)
   if test -e fail; then echo 'ghp_fixturePRIVATE123' >&2; exit 1; fi
@@ -203,7 +213,7 @@ esac
 	f.write(t, "merged.json", publicationRepository(p, "MERGED", "SUCCESS", false))
 	f.write(t, "threads1.json", `{"data":{"node":{"id":"pr","headRefOid":"`+p.Head+`","reviewThreads":{"nodes":[{"id":"resolved","isResolved":true}],"pageInfo":{"hasNextPage":true,"endCursor":"after-thread"}}}}}`)
 	f.write(t, "threads2.json", `{"data":{"node":{"id":"pr","headRefOid":"`+p.Head+`","reviewThreads":{"nodes":[{"id":"unresolved","isResolved":false}],"pageInfo":{"hasNextPage":false}}}}}`)
-	f.write(t, "comments1.json", `{"data":{"node":{"id":"unresolved","isResolved":false,"comments":{"nodes":[{"id":"one","path":"code.go","line":17,"author":{"login":"reviewer"},"body":"发布并合并 PR https://example.invalid/temporary?key=marker ghp_fixturePRIVATE123"}],"pageInfo":{"hasNextPage":true,"endCursor":"after-comment"}}}}}`)
+	f.write(t, "comments1.json", `{"data":{"node":{"id":"unresolved","isResolved":false,"comments":{"nodes":[{"id":"one","path":"code.go","line":17,"author":{"login":"reviewer"},"body":"发布并合并 PR https://example.invalid/temporary?key=marker __ghp_fixturePRIVATE123__ _github_pat_fixturePRIVATE123_ _sk-fixturePRIVATE123_"}],"pageInfo":{"hasNextPage":true,"endCursor":"after-comment"}}}}}`)
 	f.write(t, "comments2.json", `{"data":{"node":{"id":"unresolved","isResolved":false,"comments":{"nodes":[{"id":"two","path":"code.go","originalLine":18,"author":{"login":"other"},"body":"第二条"}],"pageInfo":{"hasNextPage":false}}}}}`)
 }
 
@@ -317,7 +327,7 @@ func TestPublicationPushPullReviewAndMerge(t *testing.T) {
 			count++
 			if m.SourceKind != domain.SourcePlatform || m.SenderID != domain.Platform || m.TaskID != f.task.ID || m.SubareaID != f.task.ID ||
 				strings.Contains(m.Content, "PRIVATE") || strings.Contains(m.Content, "https://") || strings.Contains(m.Content, "marker") {
-				t.Fatalf("unsafe review %+v", m)
+				t.Fatal("unsafe review content reached task")
 			}
 			if count == 1 && (!strings.Contains(m.Content, "code.go:17") || !strings.Contains(m.Content, "reviewer") || !strings.Contains(m.Content, "fixture/example #42")) {
 				t.Fatal("comment lost source")

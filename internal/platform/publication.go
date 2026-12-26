@@ -25,7 +25,7 @@ var (
 	publicationRequiresPR     = domain.Problem{Code: domain.PreconditionFailed, Message: "请先创建并核对本次任务的 PR"}
 	publicationRequiresChecks = domain.Problem{Code: domain.PreconditionFailed, Message: "请先刷新 PR，核对提交、持续集成、未解决的评审和 GitHub 合并限制"}
 	publicationBranch         = regexp.MustCompile(`^[^\x00-\x20~^:?*\[\]\\]{1,256}$`)
-	publicationSensitive      = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|git@|www\.)[^\s]+|\b(?:github_pat_|gh[pousr]_|sk-)[a-z0-9_-]+|(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|\S+)|\bbearer\s+\S+`)
+	publicationSensitive      = regexp.MustCompile(`(?i)(?:[a-z][a-z0-9+.-]*://|git@|www\.)[^\s]+|(?:github_pat_|gh[pousr]_|(?:\b|_+)sk-)[a-z0-9_-]+|(?:api[_-]?key|token|secret|password|authorization)\s*[:=]\s*(?:bearer\s+)?(?:"[^"]*"|'[^']*'|\S+)|\bbearer\s+\S+`)
 )
 
 type publicationPlan struct {
