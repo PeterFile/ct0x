@@ -331,6 +331,14 @@ func worktreeGitCommand(ctx context.Context, path, index string, args ...string)
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", path,
 		"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "submodule.recurse=false",
 		"-c", "filter.lfs.clean=", "-c", "filter.lfs.smudge=", "-c", "filter.lfs.process=", "-c", "filter.lfs.required=false"}, args...)...)
+	if publication, ok := ctx.Value(publicationContextKey{}).(*PublicationGit); ok {
+		cmd.Path = publication.gitPath
+		cmd.Env = publication.localEnv()
+		if index != "" {
+			cmd.Env = append(cmd.Env, "GIT_INDEX_FILE="+index)
+		}
+		return cmd
+	}
 	for _, env := range os.Environ() {
 		if !strings.HasPrefix(env, "GIT_") {
 			cmd.Env = append(cmd.Env, env)

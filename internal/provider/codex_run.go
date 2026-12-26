@@ -64,6 +64,7 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 	if err != nil {
 		return r, err
 	}
+	var gate *workerGate
 	if req.Boundary != nil {
 		source := req.AccountHome
 		if source == "" {
@@ -88,6 +89,7 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 			return r, wrapErr
 		}
 		r.BoundaryEnforcement, r.BoundaryReason = res.Enforcement, res.Reason
+		gate = res.gate
 	}
 	bind := binding.launchGate(event)
 	if bind != nil {
@@ -99,7 +101,7 @@ func (p *codexDriver) executeCLI(ctx context.Context, binary domain.ProviderSele
 			return forward(e)
 		}
 	}
-	w, err := startWire(ctx, cmd, bind)
+	w, err := startWorkerWire(ctx, cmd, bind, gate, scanWireFrames)
 	if err != nil {
 		if w != nil {
 			r.State = domain.RunUnknown
