@@ -24,7 +24,7 @@ type toolDefinition struct {
 
 type toolSchema struct {
 	validate             func(path, value string) string
-	aliases              []string
+	serviceValues        []string
 	optional             bool
 	Type                 string                 `json:"type"`
 	Description          string                 `json:"description,omitempty"`
@@ -163,6 +163,7 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 		switch name {
 		case "action":
 			field.Enum = []string{"append", "pause", "resume"}
+			field.serviceValues = []string{"cancel"}
 			field.Description = "Use append to add a requirement. Reopen a completed task only on explicit request. Use pause to request a pause and resume when the user asks to continue. In a subarea, only append is available."
 		case "source_message_id":
 			field.Description = "Both append and resume require the ID of the user's original message from this turn."
@@ -179,7 +180,7 @@ func describeToolField(parent reflect.Type, name string, field *toolSchema) {
 			field.Description = "Required for delegates returning a delegated contribution; task owners must omit delegation_id."
 		case "outcome":
 			field.Enum = []string{string(domain.TaskPartial), string(domain.TaskBlocked), string(domain.TaskCompleted)}
-			field.aliases = []string{string(domain.TaskReview)}
+			field.serviceValues = []string{string(domain.TaskReview)}
 			field.Description = "Task owners only: partial, blocked, or completed (omitted means partial). Delegates must omit outcome."
 		case "report":
 			field.Description = "Concise conclusion, evidence, and paths relative to task_artifacts.read_dir. Limited to 8192 UTF-8 bytes (not characters)."
@@ -346,7 +347,7 @@ func (s toolSchema) accepts(decoder *json.Decoder, path string) string {
 			return fmt.Sprintf("%s 必须是字符串（string），当前为 %s", label, tokenTypeLabel(token))
 		}
 		if len(s.Enum) > 0 && !(s.optional && text == "") {
-			if !slices.Contains(s.Enum, text) && !slices.Contains(s.aliases, text) {
+			if !slices.Contains(s.Enum, text) && !slices.Contains(s.serviceValues, text) {
 				return fmt.Sprintf("%s 取值 %q 无效，允许值为：%s", label, text, strings.Join(s.Enum, "、"))
 			}
 		}

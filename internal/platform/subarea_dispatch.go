@@ -235,6 +235,9 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 	if a.wakeup.TaskID != "" || a.turn.AcceptedAt == nil {
 		return domain.Task{}, domain.Forbidden
 	}
+	if in.Action == "cancel" {
+		return domain.Task{}, domain.Problem{Code: domain.Forbidden, Message: "成员无权使用 action=cancel 取消任务。仅可使用 append、pause 或 resume 协调任务。"}
+	}
 	if in.TaskID == "" {
 		return domain.Task{}, domain.Problem{Code: domain.Invalid, Message: "参数 task_id 不能为空，请指定要协调的任务 ID"}
 	}
@@ -281,8 +284,6 @@ func coordinateTask(tx domain.Transaction, events *[]domain.Event, a access, in 
 		return task.Task, domain.Forbidden
 	}
 	switch in.Action {
-	case "cancel":
-		return task.Task, domain.Forbidden
 	case "resume":
 		return setTaskPause(tx, events, scope, task, a.member.ID, false, "", signals)
 	case "append":
