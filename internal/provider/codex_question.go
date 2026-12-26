@@ -20,6 +20,7 @@ type codexQuestion struct {
 	operation          commandOperation
 	permission         *codexTurnEvents
 	reject, decision   string
+	autoDeclined       bool
 }
 
 type codexInput struct {
@@ -205,6 +206,7 @@ func (q *codexQuestion) reply(c *codexProtocol) error {
 			if err == nil && allowOnce(answer) {
 				q.decision = "accept"
 			} else if err != nil || answer.Permission != domain.DenyOnce {
+				q.autoDeclined = true
 				t.blockApproval(err)
 			}
 		}
@@ -288,7 +290,7 @@ func (q *codexQuestion) observe(c *codexProtocol, t *codexTurnEvents, frame code
 					q.close()
 					return nil
 				}
-				if q.resolved && t.permissionFailure == "" && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
+				if q.resolved && !q.autoDeclined && q.decision == q.reject && item.Type == "commandExecution" && item.Status == "declined" &&
 					item.Command == q.operation.command && item.CWD == q.operation.cwd {
 					return q.recordReceived(c)
 				}
@@ -320,6 +322,9 @@ func (q *codexQuestion) recordReceived(c *codexProtocol) error {
 
 func (q *codexQuestion) resumed(c *codexProtocol) error {
 	defer q.close()
+	if q.autoDeclined {
+		return nil
+	}
 	if err := q.recordReceived(c); err != nil {
 		return err
 	}

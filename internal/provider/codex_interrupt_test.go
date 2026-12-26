@@ -55,11 +55,16 @@ func TestCodexInterruptFixture(t *testing.T) {
 			if !frame.matchesID(14) || string(frame.Result) != `{"decision":"cancel"}` {
 				os.Exit(6)
 			}
+			emit(json.RawMessage(`{"method":"serverRequest/resolved","params":{"threadId":"session","requestId":14}}`))
 			switch mode {
 			case "approval-late":
+				emit(json.RawMessage(`{"method":"item/completed","params":{"threadId":"session","turnId":"turn","item":{"type":"commandExecution","id":"call","status":"declined","cwd":"/project","command":"cp source.txt result.txt"}}}`))
 				emit(cancelNow)
 			case "approval-stale":
+				emit(json.RawMessage(`{"method":"item/completed","params":{"threadId":"session","turnId":"turn","item":{"type":"agentMessage","id":"reply","text":"finished"}}}`))
 				emit(interrupted)
+			case "approval-forbidden-completed":
+				emit(json.RawMessage(codexCompleted))
 			default:
 				os.Exit(7)
 			}
@@ -120,6 +125,7 @@ func TestCodexInterrupt(t *testing.T) {
 		{"approval-allow", domain.RunAborted},
 		{"approval-stale", domain.RunFailed},
 		{"approval-forbidden", domain.RunFailed},
+		{"approval-forbidden-completed", domain.RunFailed},
 		{"steer", domain.RunAborted},
 		{"shutdown", domain.RunAborted},
 		{"completed", domain.RunSucceeded},
@@ -159,6 +165,7 @@ func TestCodexInterrupt(t *testing.T) {
 				}
 			}
 			closed := 0
+			withoutInterrupt := tc.mode == "approval-stale" || tc.mode == "approval-forbidden-completed"
 			if tc.mode == "question" || tc.mode == "answer" || strings.HasPrefix(tc.mode, "approval") {
 				req.OpenQuestion = func(_ context.Context, q domain.NativeQuestion) (domain.NativePrompt, error) {
 					if q.Permission != strings.HasPrefix(tc.mode, "approval") {
@@ -175,18 +182,21 @@ func TestCodexInterrupt(t *testing.T) {
 						close(ready)
 					}
 					return domain.NativePrompt{Ready: ready, Close: func() {
-						if _, err := os.Stat(filepath.Join(req.CWD, "interrupt")); err != nil && tc.mode != "approval-stale" {
+						if _, err := os.Stat(filepath.Join(req.CWD, "interrupt")); err != nil && !withoutInterrupt {
 							t.Error("prompt closed before the server received turn/interrupt")
 						}
 						closed++
+					}, Record: func(_ context.Context, state domain.NativeReplyState) error {
+						t.Errorf("recorded %s for an undelivered reply", state)
+						return domain.PreconditionFailed
 					}, Claim: func(context.Context) (domain.NativeAnswer, error) {
-						if tc.mode != "approval-late" && tc.mode != "approval-stale" {
+						if tc.mode != "approval-late" && !withoutInterrupt {
 							cancelTurn()
 						}
 						switch tc.mode {
 						case "approval-allow":
 							return domain.NativeAnswer{Permission: domain.AllowOnce}, nil
-						case "approval-forbidden":
+						case "approval-forbidden", "approval-forbidden-completed":
 							return domain.NativeAnswer{}, domain.Forbidden
 						}
 						if q.Permission {
@@ -239,9 +249,9 @@ func TestCodexInterrupt(t *testing.T) {
 			}
 			var params map[string]string
 			raw, readErr := os.ReadFile(filepath.Join(req.CWD, "interrupt"))
-			if tc.mode == "approval-stale" {
+			if withoutInterrupt {
 				if !os.IsNotExist(readErr) {
-					t.Fatal("an expired approval requested a turn interrupt")
+					t.Fatal("an automatic decline requested a turn interrupt")
 				}
 			} else if readErr != nil || json.Unmarshal(raw, &params) != nil || len(params) != 2 || params["threadId"] != "session" || params["turnId"] != "turn" {
 				t.Fatalf("turn/interrupt params=%s err=%v", raw, readErr)
