@@ -744,7 +744,7 @@ func completeRoutedChat(tx domain.Transaction, events *[]domain.Event, intent do
 		status = domain.MessageRouteUnavailable
 	}
 	if detail == "" {
-		detail = summarizeDeliveryNotice(outcomes)
+		detail = out.DeliveryNotice
 	} else if out.DeliveryNotice != "" {
 		detail += "；" + out.DeliveryNotice
 	}

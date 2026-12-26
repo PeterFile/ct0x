@@ -811,3 +811,81 @@ func TestMemberDeliveryRejectsWholeGroupAndIdentifiesUnavailableTargets(t *testi
 	}
 	run.finish <- ""
 }
+
+func TestPrivateInvitationTerminalReceiptsSurviveRestart(t *testing.T) {
+	const privateText = "这里是仅限受邀人阅读的意见"
+	receipt := func(t *testing.T, f fixture, source domain.ID) *domain.MessageRouteReceipt {
+		t.Helper()
+		page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: source})
+		if err != nil || len(page.Items) != 1 || page.Items[0].Route == nil {
+			t.Fatalf("missing private invitation receipt: %v %v", page, err)
+		}
+		route := page.Items[0].Route
+		if strings.Contains(route.Detail, privateText) || strings.Contains(route.Detail, "等待发起人") {
+			t.Errorf("stale or private route detail: %q", route.Detail)
+		}
+		for _, o := range route.DeliveryOutcomes {
+			if strings.Contains(o.Reason, privateText) {
+				t.Fatalf("private content leaked to recipient %s", o.RecipientMemberID)
+			}
+		}
+		return route
+	}
+	t.Run("delivered_and_budget_denied", func(t *testing.T) {
+		f := newFixture(t)
+		lead := f.member(t, "发起人", domain.Permanent)
+		first := f.member(t, "评审甲", domain.Permanent)
+		second := f.member(t, "评审乙", domain.Permanent)
+		budgetedDiscussionChannel(t, f, 1)
+		ready := budgetedDiscussionProvider(f)
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		source := f.message(t, domain.MessageInput{
+			Content:            "请在后台讨论一下存储预算，只告诉我最终结论",
+			RecipientMemberIDs: []domain.ID{lead.ID, first.ID, second.ID},
+		}, key("partial-invitation")).Message
+		inviter := takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID]
+		invite := mustBudgetedDiscussionPost(t, f, inviter, "private-invite", privateText, second.ID, first.ID)
+		if len(invite.Deliveries) != 1 || invite.Deliveries[0].RecipientMemberID != second.ID {
+			t.Fatalf("unexpected partial invitation: %+v", invite.Deliveries)
+		}
+		inviter.finish <- ""
+		takeBudgetedDiscussionRuns(t, ready, f.scope, second)[second.ID].finish <- "同意"
+		takeBudgetedDiscussionRuns(t, ready, f.scope, lead)[lead.ID].finish <- "维持当前预算"
+		awaitDiscussionLedger(t, f, invite.Message, 1)
+		reopenFixture(t, &f)
+		out := receipt(t, f, source.ID).DeliveryOutcomes
+		if len(out) != 3 || out[0].RecipientMemberID != lead.ID || out[0].Status != domain.DeliveryOutcomeDelivered ||
+			out[1].RecipientMemberID != first.ID || out[1].Status != domain.DeliveryOutcomeBudgetExhausted || out[1].Reason == "" ||
+			out[2].RecipientMemberID != second.ID || out[2].Status != domain.DeliveryOutcomeDelivered || out[2].DeliveryID != invite.Deliveries[0].ID {
+			t.Fatalf("original user message lost the forwarding results: %+v", out)
+		}
+	})
+	t.Run("inviter_failed_before_forwarding", func(t *testing.T) {
+		f := newFixture(t)
+		lead := f.member(t, "发起人", domain.Permanent)
+		peer := f.member(t, "评审", domain.Permanent)
+		f.p.run = func(_ context.Context, _ domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+			at := time.Now().UTC()
+			if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at}); err != nil {
+				return domain.ExecutionReceipt{}, err
+			}
+			return domain.ExecutionReceipt{Process: process, AcceptedAt: &at, State: domain.RunFailed, Reason: privateText, FinishedAt: &at}, nil
+		}
+		if err := f.s.Start(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		source := f.message(t, domain.MessageInput{
+			Content:            "请私下讨论一下登录设计，只告诉我最终结论",
+			RecipientMemberIDs: []domain.ID{lead.ID, peer.ID},
+		}, key("unforwarded")).Message
+		waitFor(t, func() bool { return receipt(t, f, source.ID).QueueState == "settled" })
+		reopenFixture(t, &f)
+		out := receipt(t, f, source.ID).DeliveryOutcomes
+		if len(out) != 2 || out[1].RecipientMemberID != peer.ID || out[1].Status != domain.DeliveryOutcomeFailed ||
+			out[1].DeliveryID != "" || !strings.Contains(out[1].Reason, "未转交") {
+			t.Fatalf("unforwarded invitation left pending: %+v", out)
+		}
+	})
+}

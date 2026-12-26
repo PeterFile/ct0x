@@ -118,6 +118,11 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 
 const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
 	WHEN w.state='suppressed' THEN json_set(o.value,'$.status','suppressed','$.reason','投递已停止，成员未继续处理此消息')
+	WHEN o.value->>'status'='collecting' AND EXISTS (
+		SELECT 1 FROM wakeups inviter WHERE inviter.delivery_id=i.delivery_id
+			AND inviter.project_id=m.project_id AND inviter.channel_id=m.channel_id
+			AND inviter.state IN ('settled','suppressed')
+	) THEN json_set(o.value,'$.status','failed','$.reason','发起人的执行已结束，未转交私下讨论邀请')
 	ELSE o.value END))
 	FROM json_each((SELECT a.payload_json FROM audit_events a
 		WHERE i.state<>'pending' AND a.entity_type='message_route' AND a.entity_id=m.id
