@@ -13,6 +13,24 @@ import (
 	"agentworkspace/internal/platform"
 )
 
+func checkTaskDelivery(t *testing.T, f fixture, message, member domain.ID, steer domain.SteerState) domain.ID {
+	t.Helper()
+	route := routeMessage(t, f, message, domain.MessageRouteResolved).Route
+	if route.SteerState != steer {
+		t.Fatalf("重新读取后插话状态改变 %+v", route)
+	}
+	for _, item := range route.DeliveryOutcomes {
+		if item.RecipientMemberID == member {
+			if item.Status != domain.DeliveryOutcomeDelivered || item.DeliveryID == "" || item.Reason != "" {
+				t.Fatalf("成员已接收，投递回执仍不匹配 %+v", item)
+			}
+			return item.DeliveryID
+		}
+	}
+	t.Fatalf("缺少成员 %s 的投递回执 %+v", member, route)
+	return ""
+}
+
 func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 	for _, mode := range []string{"queue", "subarea", "peer", "unsupported", "mixed"} {
 		t.Run(mode, func(t *testing.T) {
@@ -93,8 +111,25 @@ func TestDelegateFollowupWaitsForHandback(t *testing.T) {
 			if err != nil || !slices.Contains(tools, domain.ToolReadHistory) || slices.Contains(tools, domain.ToolHandbackWork) || slices.Contains(tools, domain.ToolDelegateWork) {
 				t.Fatalf("续答权限不符 %v, %v", tools, err)
 			}
+			var steer domain.SteerState
+			if mode == "unsupported" {
+				steer = domain.SteerStateRejected
+			}
+			var accepted domain.ID
+			if mode != "peer" {
+				accepted = checkTaskDelivery(t, f.fixture, sent.Message.ID, f.child.ID, steer)
+				if mode == "mixed" {
+					other := checkTaskDelivery(t, f.fixture, sent.Message.ID, f.coordinator.ID, "")
+					if accepted == other {
+						t.Fatal("两名收件人共用了同一投递")
+					}
+				}
+			}
 			close(follow.release)
 			f.waitForSettled(t, follow.identity.TurnID)
+			if mode != "peer" && checkTaskDelivery(t, f.fixture, sent.Message.ID, f.child.ID, steer) != accepted {
+				t.Fatal("执行结束后投递身份改变")
+			}
 			runs, err := f.s.AgentRuns(f.ctx, f.scope, f.child.ID, domain.PageQuery{})
 			if err != nil || len(runs.Items) != 2 {
 				t.Fatalf("消息未恰好消费一次 %d %v", len(runs.Items), err)
@@ -154,6 +189,7 @@ func TestDelegateFollowupOwnerInput(t *testing.T) {
 	if next.identity.TaskID != f.task.ID || next.identity.MemberID != owner.identity.MemberID || !strings.Contains(next.request.Prompt, input.Content) {
 		t.Fatal("负责人续答不在原任务中")
 	}
+	checkTaskDelivery(t, f.fixture, sent.Message.ID, owner.identity.MemberID, "")
 	close(next.release)
 }
 
@@ -209,6 +245,9 @@ func TestDelegateQueueRestartsWithoutReplay(t *testing.T) {
 		}
 	}
 	f.waitForSettled(t, follow)
+	if len(one.Deliveries) != 1 || checkTaskDelivery(t, f.fixture, one.Message.ID, f.child.ID, "") != one.Deliveries[0].ID {
+		t.Fatal("重启后的投递回执未关联最初的消息")
+	}
 	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
 	if err != nil {
 		t.Fatal(err)
@@ -367,7 +406,18 @@ func TestDelegateQueueUncertainAndFailedRuns(t *testing.T) {
 			child.outcome <- tc.state
 			waitFor(t, func() bool {
 				page, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{MessageID: sent.Message.ID})
-				return err == nil && len(page.Items) == 1 && page.Items[0].Route != nil && page.Items[0].Route.QueueState == tc.queue
+				if err != nil || len(page.Items) != 1 || page.Items[0].Route == nil || page.Items[0].Route.QueueState != tc.queue {
+					return false
+				}
+				want := domain.DeliveryOutcomeQueued
+				if tc.state == domain.RunFailed {
+					want = domain.DeliveryOutcomeSuppressed
+				}
+				outcomes := page.Items[0].Route.DeliveryOutcomes
+				if len(outcomes) != 1 || outcomes[0].RecipientMemberID != f.child.ID || outcomes[0].Status != want {
+					t.Fatalf("异常后的收件结果不符 %+v", outcomes)
+				}
+				return true
 			})
 			if _, err := f.s.SendMessage(f.ctx, f.scope, in, key("after")); !errors.Is(err, domain.Conflict) {
 				t.Fatalf("未拒绝已中断目标，实际 %v", err)
@@ -379,4 +429,87 @@ func TestDelegateQueueUncertainAndFailedRuns(t *testing.T) {
 			close(owner.release)
 		})
 	}
+}
+
+func TestOwnerSteerFallbackByteLimit(t *testing.T) {
+	f := collaborationSetup(t, false)
+	owner := f.next(t)
+	const boundary = 8192
+	text := strings.Repeat("a", boundary-len("中文🏄")) + "中文🏄"
+	tooLong := text + "x"
+	body := fmt.Sprintf(`{"content":%q,"steer_turn_id":%q}`, tooLong, owner.identity.TurnID)
+	problem := response[struct {
+		Error domain.Problem `json:"error"`
+	}](t, f.request("POST", channelAPI(f.scope)+"/messages", body, "too-long", ""), 400).Error
+	if problem.Code != domain.Invalid || !strings.Contains(problem.Message, "content") || !strings.Contains(problem.Message, "8193") || !strings.Contains(problem.Message, "8192") || !strings.Contains(problem.Message, "UTF-8") {
+		t.Fatalf("未指出负责人插话的实际长度与上限 %+v", problem)
+	}
+	history, err := f.s.History(f.ctx, f.scope, domain.HistoryQuery{})
+	if err != nil || slices.ContainsFunc(history.Items, func(m domain.Message) bool { return m.Content == tooLong }) {
+		t.Fatalf("超限插话不应进入消息记录 %v", err)
+	}
+	sent := f.message(t, domain.MessageInput{Content: text, SteerTurnID: owner.identity.TurnID}, key("at-limit"))
+	route := routeMessage(t, f.fixture, sent.Message.ID, domain.MessageRouteResolved).Route
+	if route.SteerState != domain.SteerStateRejected || route.QueueState != "queued" || len(route.DeliveryOutcomes) != 1 || route.DeliveryOutcomes[0].Status != domain.DeliveryOutcomeQueued {
+		t.Fatalf("不支持插话时未将边界长度的输入转入队列 %+v", route)
+	}
+	close(owner.release)
+	follow := f.next(t)
+	if follow.identity.MemberID != owner.identity.MemberID || follow.identity.TaskID != f.task.ID || !strings.Contains(follow.request.Prompt, text) {
+		t.Fatal("负责人没有收到完整的边界输入")
+	}
+	checkTaskDelivery(t, f.fixture, sent.Message.ID, owner.identity.MemberID, domain.SteerStateRejected)
+	close(follow.release)
+}
+
+func TestOwnerSteerRejectedDuringCompletion(t *testing.T) {
+	f := newFixture(t)
+	driver := &delayedTaskSteer{steerFixtureProvider: &steerFixtureProvider{testProvider: f.p, inbox: make(chan domain.SteerRequest, 2)}, reply: make(chan domain.SteerReceipt, 1)}
+	s, err := platform.New(f.serviceConfig, f.db, driver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	f.s = s
+	owner := f.member(t, "导出负责人", domain.Permanent)
+	ready := budgetedDiscussionProvider(f)
+	if err := s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.CreateTask(f.ctx, f.scope, domain.TaskInput{Title: "导出验收", AssigneeMemberID: owner.ID}, key("task"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := func() budgetedDiscussionRun {
+		t.Helper()
+		select {
+		case r := <-ready:
+			return r
+		case <-time.After(4 * time.Second):
+			t.Fatal("负责人未收到输入")
+			return budgetedDiscussionRun{}
+		}
+	}
+	current := next()
+	driver.active.Store(&current.request)
+	input := domain.MessageInput{SteerTurnID: current.id.TurnID, Content: strings.Repeat("🏄", 2048)}
+	sent := f.message(t, input, key("late"))
+	select {
+	case request := <-driver.inbox:
+		if request.MessageID != sent.Message.ID || request.Text != input.Content {
+			t.Fatal("插话内容与原始输入不符")
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("未将边界输入送给原运行")
+	}
+	driver.active.Store(nil)
+	current.finish <- "已经导出"
+	awaitWorkspaceMCPWriteState(t, f, current.id.TurnID, domain.RunSucceeded)
+	driver.reply <- domain.SteerReceipt{Outcome: domain.SteerRejected}
+	follow := next()
+	if follow.id.TaskID != task.ID || follow.id.MemberID != owner.ID || !strings.Contains(follow.request.Prompt, input.Content) {
+		t.Fatal("原运行结束后未按原任务续答")
+	}
+	checkTaskDelivery(t, f, sent.Message.ID, owner.ID, domain.SteerStateRejected)
+	follow.finish <- "已处理新增要求"
 }

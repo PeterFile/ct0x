@@ -116,7 +116,18 @@ const messageQueueState = `COALESCE((SELECT CASE MAX(CASE
 		AND t.task_id IS w.task_id AND t.state IN ('starting','running','cancel_requested','unknown')
 	WHERE d.message_id=m.id),'')`
 
+const queuedDeliveryOutcome = `json_object('recipient_member_id',d.recipient_member_id,'delivery_id',d.id,
+	'status',CASE WHEN w.state='suppressed' THEN 'suppressed'
+		WHEN d.state='accepted' THEN 'delivered'
+		WHEN d.state='failed' OR w.state='settled' THEN 'failed'
+		ELSE 'queued' END,
+	'reason',CASE WHEN w.state='suppressed' THEN '投递已停止，成员未继续处理此消息'
+		WHEN d.state='accepted' THEN ''
+		WHEN d.state='failed' OR w.state='settled' THEN '原执行已结束，成员未确认接收此消息'
+		ELSE '已排队，等待成员接收' END)`
+
 const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
+	WHEN o.value->>'status'='queued' AND d.id IS NOT NULL THEN ` + queuedDeliveryOutcome + `
 	WHEN w.state='suppressed' THEN json_set(o.value,'$.status','suppressed','$.reason','投递已停止，成员未继续处理此消息')
 	WHEN o.value->>'status'='collecting' AND EXISTS (
 		SELECT 1 FROM wakeups inviter WHERE inviter.delivery_id=i.delivery_id
@@ -128,8 +139,26 @@ const messageDeliveryOutcomes = `json((SELECT json_group_array(json(CASE
 		WHERE i.state<>'pending' AND a.entity_type='message_route' AND a.entity_id=m.id
 			AND a.project_id=m.project_id AND a.channel_id=m.channel_id AND a.event_type='chat_route_receipt'
 		ORDER BY a.seq DESC LIMIT 1),'$.route.delivery_outcomes') o
-	LEFT JOIN wakeups w ON w.delivery_id=o.value->>'delivery_id' AND w.member_id=o.value->>'recipient_member_id'
-		AND w.project_id=m.project_id AND w.channel_id=m.channel_id))`
+	LEFT JOIN deliveries d ON d.id=COALESCE(o.value->>'delivery_id',
+		(SELECT task_input.id FROM deliveries task_input WHERE task_input.message_id=m.id
+			AND task_input.recipient_member_id=o.value->>'recipient_member_id' AND task_input.task_input=1
+			AND o.value->>'status'='queued'))
+		AND d.recipient_member_id=o.value->>'recipient_member_id' AND d.project_id=m.project_id AND d.channel_id=m.channel_id
+	LEFT JOIN wakeups w ON w.delivery_id=d.id AND w.member_id=d.recipient_member_id
+		AND w.project_id=d.project_id AND w.channel_id=d.channel_id))`
+
+const steerDeliveryOutcomes = `json(CASE
+	WHEN s.state='accepted' THEN json_array(json_object('recipient_member_id',s.member_id,'status','steered',
+		'delivery_id',(SELECT id FROM deliveries WHERE message_id=m.id AND recipient_member_id=s.member_id AND task_input=0)))
+	WHEN s.state='rejected' THEN COALESCE(
+		(SELECT json_array(` + queuedDeliveryOutcome + `) FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id
+			AND w.member_id=d.recipient_member_id AND w.project_id=d.project_id AND w.channel_id=d.channel_id
+			WHERE d.message_id=m.id AND d.recipient_member_id=s.member_id
+			AND d.project_id=m.project_id AND d.channel_id=m.channel_id ORDER BY d.task_input LIMIT 1),
+		json_array(json_object('recipient_member_id',s.member_id,
+			'status',CASE WHEN m.task_id IS NULL THEN 'recipient_unavailable' ELSE 'task_state_disallowed' END,
+			'reason','当前运行未接受插话，未能转入队列')))
+	END)`
 
 const workInputState = `(SELECT CASE WHEN i.status='consumed' THEN 'processed'
 	WHEN EXISTS(SELECT 1 FROM turns t JOIN attempts a ON a.turn_id=t.id
@@ -151,7 +180,7 @@ const messageContextColumns = `COALESCE(m.task_id,''),COALESCE(m.subarea_id,''),
 			WHEN s.state='rejected' AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.message_id=m.id) THEN 'unavailable'
 			ELSE 'resolved' END,
 		'recipient_member_ids',json_array(s.member_id),'steer_state',s.state,
-		'queue_state',` + messageQueueState + `)
+		'delivery_outcomes',` + steerDeliveryOutcomes + `,'queue_state',` + messageQueueState + `)
 		FROM message_steers s WHERE s.message_id=m.id),
 	(SELECT json_object(
 		'status',CASE i.state WHEN 'routed' THEN 'resolved' ELSE i.state END,
@@ -183,32 +212,6 @@ func scanMessageFields(row scanner, fields []any) (m domain.Message, err error) 
 	err = row.Scan(append(fields, &m.ID, &m.Sequence, &m.ProjectID, &m.ChannelID, &m.SenderID, &m.SourceKind, &m.Content,
 		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.TaskID, &m.SubareaID, &m.Background, &m.SubareaEntry,
 		jsonInto(&m.RecipientMemberIDs), jsonInto(&m.References), when(&m.CreatedAt), &m.WorkHold, jsonInto(&m.Route))...)
-	if err == nil && m.Route != nil && m.Route.SteerState != "" && len(m.Route.RecipientMemberIDs) == 1 {
-		route := m.Route
-		outcome := domain.RecipientDeliveryOutcome{RecipientMemberID: route.RecipientMemberIDs[0]}
-		switch route.SteerState {
-		case domain.SteerStateAccepted:
-			outcome.Status = domain.DeliveryOutcomeSteered
-		case domain.SteerStateRejected:
-			switch route.QueueState {
-			case "suppressed":
-				outcome.Status = domain.DeliveryOutcomeSuppressed
-				outcome.Reason = "原执行已停止或授权已变化，未能继续处理排队消息"
-			case "":
-				outcome.Status = domain.DeliveryOutcomeTaskStateDisallowed
-				if m.TaskID == "" {
-					outcome.Status = domain.DeliveryOutcomeRecipientUnavailable
-				}
-				outcome.Reason = "当前运行未接受插话，无法转入原任务队列"
-			default:
-				outcome.Status = domain.DeliveryOutcomeQueued
-				outcome.Reason = "当前运行未接受插话，已改为排队"
-			}
-		}
-		if outcome.Status != "" {
-			route.DeliveryOutcomes = []domain.RecipientDeliveryOutcome{outcome}
-		}
-	}
 	return
 }
 

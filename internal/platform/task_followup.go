@@ -161,8 +161,14 @@ func messageTaskTarget(r domain.Reader, scope domain.Scope, in *domain.MessageIn
 		return t, domain.Forbidden
 	}
 	if in.SteerTurnID != "" {
-		if _, err := taskTargetWake(r, t); err != nil {
+		w, err := taskTargetWake(r, t)
+		if err != nil {
 			return t, err
+		}
+		if !usesTaskLocalContext(w.Reason) {
+			if err := validateTaskInputSize(in.Content); err != nil {
+				return t, err
+			}
 		}
 	}
 	in.TaskID = t.TaskID
