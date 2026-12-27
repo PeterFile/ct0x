@@ -39,6 +39,9 @@ async page => {
     const expected = "task-" + index;
     const wrong = "task-" + (1 - index);
     await panel.getByText(expected, { exact: true }).waitFor();
+    if (mode === "history" && width === 390 && !await row.evaluate(node => node === document.activeElement)) {
+      throw Error("从本次变更打开项目变更后，焦点未移到网页仓文件");
+    }
     if (await rows.count() !== 2 || !(await row.innerText()).includes(name) ||
         await row.getAttribute("aria-expanded") !== "true" || await rows.nth(1 - index).getAttribute("aria-expanded") !== "false") {
       throw Error(tag + " 未选中 " + name + " shared.txt");
@@ -109,7 +112,24 @@ async page => {
   await timeline.getByRole("button", { name: /同步接口和网页/ }).click();
   const changes = page.getByRole("region", { name: "变更文件，共 4 个" });
   await changes.getByRole("button", { name: /变更文件/ }).click();
-  await changes.getByRole("button", { name: /shared\.txt/ }).nth(1).click();
+  await changes.getByRole("button", { name: /网页仓.*shared\.txt/ }).click();
+  const review = page.getByRole("dialog", { name: "本次变更", exact: true });
+  const diff = review.getByRole("region", { name: "文件差异" });
+  await diff.getByText("task-1", { exact: true }).waitFor();
+  await review.getByRole("button", { name: /接口仓.*shared\.txt/ }).click();
+  await diff.getByText("task-0", { exact: true }).waitFor();
+  const web = review.getByRole("button", { name: /网页仓.*shared\.txt/ });
+  await web.click();
+  await diff.getByText("task-1", { exact: true }).waitFor();
+  if (await web.getAttribute("aria-pressed") !== "true" || !(await diff.innerText()).includes("工作树未合入")) {
+    throw Error("逐仓审阅未保留网页仓选中状态或合入信息");
+  }
+  await review.getByText("查看来源标识", { exact: true }).click();
+  await review.getByText("起始提交", { exact: true }).waitFor();
+  await review.getByText("查看来源标识", { exact: true }).click();
+  await page.screenshot({ animations: "disabled", path: "390-review.png" });
+  await button("打开项目变更", review).press("Enter");
+  await review.waitFor({ state: "detached" });
   await button("返回当前变更").waitFor();
   const previous = await check(390, "history", 1);
   if (previous === current) throw Error("历史选择打开了当前轮次");

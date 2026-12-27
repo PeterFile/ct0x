@@ -277,6 +277,7 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     })} />);
     const rows = await screen.findAllByRole("button", { name: /shared\.txt/ });
     await waitFor(() => expect(rows[1]).toHaveAttribute("aria-expanded", "true"));
+    await waitFor(() => expect(rows[1]).toHaveFocus());
     expect(rows[0]).toHaveAttribute("aria-expanded", "false");
     expect(rows[0]).toHaveTextContent("接口仓");
     expect(rows[1]).toHaveTextContent("网页仓");
