@@ -76,9 +76,14 @@ function rejectedSteer(route: MessageRoute) {
 }
 
 export function routeDelivery(route: MessageRoute) {
+  const { queue_state: queue, delivery_outcomes: outcomes, recipient_member_ids: recipients } = route;
   const received = route.work_input_state === "processed" || route.work_input_state === "received";
-  const canceledWakeup = received && route.status === "resolved" && route.steer_state !== "rejected" && route.queue_state === "suppressed";
-  return { received, queue: canceledWakeup ? undefined : route.queue_state };
+  if (!received || queue !== "suppressed" || route.status !== "resolved" || route.steer_state === "rejected") {
+    return { queue, outcomes };
+  }
+  const ownerOnly = recipients?.length === 1 && outcomes?.length === 1 &&
+    outcomes[0].status === "suppressed" && outcomes[0].recipient_member_id === recipients[0];
+  return { queue: undefined, outcomes: ownerOnly ? undefined : outcomes };
 }
 
 export function routeText(route: MessageRoute, names: string | undefined, hasDecision: boolean, recovery: boolean, action?: string) {

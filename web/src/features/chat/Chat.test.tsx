@@ -661,6 +661,27 @@ it("已处理的补充不显示停止警告，未接收的投递停止仍有警�
   expect(stopped).toHaveAttribute("data-queue", "suppressed");
 });
 
+it("单独提及负责人时只显示有效回执，其他收件人的停止和失败仍可见", async () => {
+  const stopped = { recipient_member_id: "a", status: "suppressed" as const, reason: "投递已停止，成员未继续处理此消息" };
+  const route: Message["route"] = { status: "resolved", work_input_state: "processed", queue_state: "suppressed" };
+  const input: Message = {
+    ...message, source_kind: "local_user_chat", content: "@林青 核对金额", recipient_member_ids: ["a"],
+    route: { ...route, recipient_member_ids: ["a"], delivery_outcomes: [stopped] },
+  };
+  const another: Message = {
+    ...input, id: "m2", sequence: 2, recipient_member_ids: ["a", "b"],
+    route: { ...route, recipient_member_ids: ["a", "b"], delivery_outcomes: [
+      { ...stopped, recipient_member_id: "b" }, { recipient_member_id: "a", status: "failed" },
+    ] },
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(input, another)));
+  openChat();
+  const [single, multiple] = await screen.findAllByLabelText("消息路由状态");
+  expect(single).toHaveTextContent(/^负责人已处理$/);
+  expect(multiple).toHaveTextContent("李彤 已停止投递");
+  expect(multiple).toHaveTextContent("林青 投递失败");
+});
+
 it("普通路由不产生状态行，保留异常、补充和排队的独立事实，系统事件打断归组", async () => {
   const routes: Message["route"][] = [
     { status: "resolved", queue_state: "processing" },

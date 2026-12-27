@@ -1778,11 +1778,9 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
-  const outcomes = route.delivery_outcomes;
-  const { received, queue } = routeDelivery(route);
+  const { outcomes, queue } = routeDelivery(route);
   const failed = route.status === "unavailable" || route.steer_state === "unknown" || queue === "suppressed" ||
-    outcomes?.some(item => !["delivered", "queued", "steered", "collecting", "awaiting_decision"].includes(item.status) &&
-      !(item.status === "suppressed" && received));
+    outcomes?.some(item => !["delivered", "queued", "steered", "collecting", "awaiting_decision"].includes(item.status));
   const showOutcomes = outcomes && (outcomes.length > 1 || (outcomes.length > 0 && !!message.recipient_member_ids?.length) || outcomes.some(item =>
     item.reason || !["delivered", "queued", "steered"].includes(item.status)));
   if (!text && !showOutcomes && !recovery && !canReroute && !failed) return null;
