@@ -307,7 +307,7 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   expect(within(profile).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
   fireEvent.click(within(profile).getByRole("menuitem", { name: "Agent 设置" }));
   const editor = within(screen.getByRole("dialog", { name: "编辑频道配置" }));
-  expect(await editor.findByRole("checkbox", { name: "覆盖角色" })).not.toBeChecked();
+  expect(await editor.findByRole("switch", { name: "覆盖角色" })).not.toBeChecked();
   expect(editor.queryByRole("button", { name: "选择头像" })).toBeNull();
   fireEvent.click(editor.getByRole("button", { name: "关闭" }));
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));

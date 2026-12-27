@@ -9,6 +9,7 @@ import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
+import { CursorPagination } from "../../ui/Pagination";
 import { MemberWork } from "../members/MemberWork";
 import { useWrite } from "../operations/shared";
 import { recipientNames, type RecipientNames } from "./mentions";
@@ -249,11 +250,9 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       })}
       {!error && !loading && !items.length && <p>{filter.state === "open" && !filter.q && !filter.stage && !filter.recipient_member_id && !cursors.length ?
         "暂无待处理的死信" : "没有匹配的死信"}</p>}
-      {(!!cursors.length || !!next) && <div className="button-row">
-        <button type="button" disabled={!cursors.length || write.busy} onClick={() => change(filter, cursors.slice(0, -1))}>上一页</button>
-        <button type="button" disabled={loading || !!error || !next || write.busy}
-          onClick={() => next && change(filter, [...cursors, next])}>下一页</button>
-      </div>}
+      {(!!cursors.length || !!next) && <CursorPagination aria-label="死信分页" disabled={write.busy}
+        previous={{ disabled: !cursors.length, onClick: () => change(filter, cursors.slice(0, -1)) }}
+        next={{ disabled: loading || !!error || !next, onClick: () => next && change(filter, [...cursors, next]) }} />}
     </div>
     <footer className="ui-dialog-footer">
       {issue ? <p role="alert">{issue}</p> : write.feedback}

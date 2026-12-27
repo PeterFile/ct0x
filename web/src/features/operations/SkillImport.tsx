@@ -4,6 +4,7 @@ import type {
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillLocation, SkillPreview, SkillPreviewInput, SkillPreviewItem, SkillSnapshot,
 } from "../../api/types";
 import { Form, Select, Submit, value } from "../../ui/FormControls";
+import { Switch } from "../../ui/Switch";
 import { SkillContents, SkillOrigin, watchLabels } from "./SkillRecord";
 import { SkillHistory } from "./SkillHistory";
 import { failure, id, type PanelContext, type Write } from "./shared";
@@ -46,11 +47,8 @@ function LocalWatch({ disabled, skill, onChange }: { disabled: boolean } & (
   const state = skill && localWatch(skill);
   return <div>
     <div className="skill-destination">
-      <label className="ops-check">
-        <input type="checkbox" name="watch_local" aria-describedby={hint} disabled={disabled}
-          checked={skill ? !!state : undefined} onChange={onChange && (event => onChange(event.currentTarget.checked))} />
-        监听本地更新
-      </label>
+      <Switch className="skill-watch" label="监听本地更新" name="watch_local" aria-describedby={hint}
+        disabled={disabled} checked={skill ? !!state : undefined} onCheckedChange={onChange} />
       {skill && <span role="status" className={state && state !== "watching" ? "skill-notice" : undefined}>{state && watchLabels[state]}</span>}
     </div>
     <p className="skill-target" id={hint}>{!skill && disabled ? "所选项包含已有技能。请单独选择新增技能以开启监听。" :

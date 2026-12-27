@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -224,7 +225,7 @@ func (t *liveWorkspaceChanges) sample(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		overlay, overlayPatches := fileChangesToWorkspace(fc, t.turnID)
+		overlay, overlayPatches := fileChangesToWorkspace(domain.RunChanges{RunID: t.turnID, Files: fc})
 		partial = p
 		if t.isGit {
 			files, patches = mergeBaselineAndOverlay(t.baseline, overlay, overlayPatches)
@@ -245,7 +246,7 @@ func (t *liveWorkspaceChanges) sample(ctx context.Context) {
 		if err != nil {
 			return
 		}
-		files, patches = fileChangesToWorkspace(fc, t.turnID)
+		files, patches = fileChangesToWorkspace(domain.RunChanges{RunID: t.turnID, Files: fc})
 		partial = p
 	}
 	t.setPatches(patches)
@@ -285,7 +286,7 @@ func (s *Service) finishLiveWorkspaceChanges(ctx context.Context, job run, final
 			return
 		}
 	}
-	files, _ := fileChangesToWorkspace(changes.Files, job.turn.ID)
+	files, _ := fileChangesToWorkspace(changes)
 	s.events.FinishWorkspaceChanges(job.project.ID, job.turn.ID, false, "", files, changes.Partial)
 }
 
@@ -395,22 +396,9 @@ func (s *Service) WorkspaceChanges(ctx context.Context, projectID domain.ID) (do
 	files := make([]domain.WorkspaceFileChange, 0, len(runChanges.Files))
 	for _, f := range runChanges.Files {
 		page := patches[f.Key]
-		var preview *domain.DiffPreview
-		if !f.Binary && page.Patch != "" {
-			preview = workspacefs.ExtractDiffPreview(page.Patch, liveWorkspacePreviewLines)
-		}
-		files = append(files, domain.WorkspaceFileChange{
-			Key:       f.Key,
-			Path:      f.Path,
-			OldPath:   f.OldPath,
-			Action:    fileChangeAction(f.Type),
-			Additions: f.Additions,
-			Deletions: f.Deletions,
-			Binary:    f.Binary,
-			Partial:   f.Partial || page.Partial,
-			RunID:     runChanges.RunID,
-			Preview:   preview,
-		})
+		f.Patch = page.Patch
+		f.Partial = f.Partial || page.Partial
+		files = append(files, workspaceFileChange(f, runChanges))
 	}
 	return domain.WorkspaceChanges{
 		ProjectID:  projectID,
@@ -422,6 +410,102 @@ func (s *Service) WorkspaceChanges(ctx context.Context, projectID domain.ID) (do
 		Files:      files,
 		Partial:    runChanges.Partial,
 	}, nil
+}
+
+func (s *Service) ChangeFileContent(ctx context.Context, projectID, runID domain.ID, key string) (domain.ChangeFilePage, error) {
+	if runID == "" || key == "" {
+		return domain.ChangeFilePage{}, domain.Invalid
+	}
+	run, err := s.workspaceRun(ctx, projectID, runID)
+	if err != nil {
+		return domain.ChangeFilePage{}, err
+	}
+	if run.Source == "worktree" {
+		for _, file := range run.Files {
+			if file.Key == key {
+				return s.worktreeChangeContent(ctx, run, file)
+			}
+		}
+	}
+	return domain.ChangeFilePage{}, domain.NotFound
+}
+
+func (s *Service) workspaceRun(ctx context.Context, projectID, runID domain.ID) (domain.RunChanges, error) {
+	page, err := s.Changes(ctx, domain.Scope{ProjectID: projectID}, domain.ChangesQuery{
+		PageQuery: domain.PageQuery{Limit: 1}, RunID: runID,
+	})
+	if err != nil {
+		return domain.RunChanges{}, err
+	}
+	if len(page.Items) == 0 {
+		return domain.RunChanges{}, domain.NotFound
+	}
+	return page.Items[0], nil
+}
+
+func (s *Service) worktreeChangeContent(ctx context.Context, run domain.RunChanges, file domain.FileChange) (domain.ChangeFilePage, error) {
+	row := workspaceFileChange(file, run)
+	if row.TreeID == "" || (file.TreeID == "") != (file.RepositoryID == "") {
+		return domain.ChangeFilePage{}, domain.PreconditionFailed
+	}
+	page := domain.ChangeFilePage{File: &row}
+	if !file.Binary && file.Type != "delete" {
+		revision := file.Revision
+		if file.TreeID == "" {
+			revision = run.Revision
+		}
+		if err := s.readSealedChange(ctx, run, revision, &page); err != nil {
+			return domain.ChangeFilePage{}, err
+		}
+	}
+	patch, err := s.ChangeFile(ctx, run.ProjectID, run.RunID, file.Key)
+	if err != nil {
+		return domain.ChangeFilePage{}, err
+	}
+	page.WorktreeDiffPage = patch
+	page.Partial = page.Partial || file.Partial
+	return page, nil
+}
+
+func (s *Service) readSealedChange(ctx context.Context, run domain.RunChanges, revision string, page *domain.ChangeFilePage) error {
+	row := page.File
+	unlock := s.guardFiles("worktree:" + string(row.TreeID))
+	defer unlock()
+	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+		return readWorktreeReview(r, run.ProjectID, row.TreeID)
+	})
+	if err != nil {
+		return ctx.Err()
+	}
+	var repositoryID domain.ID
+	if state.repository != nil {
+		repositoryID = state.repository.ID
+	}
+	if state.turn.ID != run.RunID || state.attempt.ID != run.AttemptID || repositoryID != row.RepositoryID {
+		return domain.PreconditionFailed
+	}
+	if state.attempt.Worktree.State != domain.WorktreeActive || revision == "" || state.seal.Revision != revision {
+		return nil
+	}
+	var content string
+	var binary, truncated bool
+	_, err = s.visitAttemptWorktree(ctx, state, false, func(preview workspacefs.WorktreePreview, diff workspacefs.WorktreeDiff) error {
+		if worktreeSealFromPreview(row.TreeID, preview, state.volume) != state.seal {
+			return workspacefs.ErrWorktreeReviewChanged
+		}
+		var err error
+		content, binary, truncated, err = diff.FileContent(row.Path)
+		return err
+	})
+	if err != nil {
+		return ctx.Err()
+	}
+	page.Truncated = truncated
+	row.Binary = binary
+	if !binary {
+		page.Content = &content
+	}
+	return nil
 }
 
 func (s *Service) WorkspaceFile(ctx context.Context, projectID domain.ID, relPath string, runID domain.ID) (domain.WorkspaceFileContent, error) {
@@ -436,6 +520,9 @@ func (s *Service) WorkspaceFile(ctx context.Context, projectID domain.ID, relPat
 	}
 	if project.ArchivedAt != nil {
 		return domain.WorkspaceFileContent{}, domain.NotFound
+	}
+	if !workspacefs.ValidWorkspaceFilePath(relPath) {
+		return domain.WorkspaceFileContent{}, workspaceChangeError(workspacefs.ErrPath)
 	}
 	var root NodeRoot
 	if project.RootPath != "" {
@@ -454,104 +541,84 @@ func (s *Service) WorkspaceFile(ctx context.Context, projectID domain.ID, relPat
 			return domain.WorkspaceFileContent{}, domain.NotFound
 		}
 	}
-	content, binary, deleted, truncated, err := workspacefs.ReadWorkspaceFile(ctx, root.LocalPath, root.ResourceKey, relPath)
+
+	isGit := usesProjectGit(project, root.LocalPath)
+	snap, hasSnap := s.events.WorkspaceChangesSnapshot(projectID)
+	target := runID
+	if target == "" && !isGit {
+		if hasSnap && snap.Live {
+			target = snap.TurnID
+		} else {
+			turn, err := view(ctx, s, func(r domain.Reader) (domain.Turn, error) {
+				return r.LatestProjectTurn(projectID)
+			})
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return domain.WorkspaceFileContent{}, err
+			}
+			target = turn.ID
+		}
+	}
+	result := domain.WorkspaceFileContent{Path: relPath}
+	found := false
+	if target != "" {
+		run, err := s.workspaceRun(ctx, projectID, target)
+		if err != nil && !errors.Is(err, domain.NotFound) {
+			return domain.WorkspaceFileContent{}, err
+		}
+		var match *domain.FileChange
+		for i := range run.Files {
+			if run.Files[i].Path != relPath {
+				continue
+			}
+			if match != nil {
+				return domain.WorkspaceFileContent{}, domain.Problem{Code: domain.Conflict, Message: "多个仓库包含同名文件，请从对应的变更记录打开"}
+			}
+			match = &run.Files[i]
+		}
+		if match != nil && run.Source == "worktree" {
+			page, err := s.worktreeChangeContent(ctx, run, *match)
+			if err != nil {
+				return domain.WorkspaceFileContent{}, err
+			}
+			result.Patch, result.Partial, result.Truncated = page.Patch, page.Partial, page.Truncated
+			result.Binary, result.Deleted = page.File.Binary, page.File.Action == domain.LiveChangeDeleted
+			if page.Content != nil {
+				result.Content = *page.Content
+			}
+			return result, nil
+		}
+		if match != nil {
+			page, err := s.ChangeFile(ctx, projectID, target, match.Key)
+			if err != nil {
+				return domain.WorkspaceFileContent{}, err
+			}
+			result.Patch, result.Partial, found = page.Patch, match.Partial || page.Partial, true
+		} else if hasSnap && snap.TurnID == target && slices.ContainsFunc(snap.Files, func(f domain.WorkspaceFileChange) bool {
+			return f.Path == relPath && f.Source != "worktree" && f.TreeID == "" && f.RepositoryID == ""
+		}) {
+			if raw, ok := s.liveChangeSamplers.Load(target); ok {
+				result.Patch, found = raw.(*liveWorkspaceChanges).patch(relPath)
+			}
+		} else if runID != "" {
+			return domain.WorkspaceFileContent{}, domain.NotFound
+		}
+	}
+	result.Content, result.Binary, result.Deleted, result.Truncated, err = workspacefs.ReadWorkspaceFile(ctx, root.LocalPath, root.ResourceKey, relPath)
 	if err != nil {
 		return domain.WorkspaceFileContent{}, workspaceChangeError(err)
 	}
-
-	var patch string
-	var patchPartial bool
-	foundPatch := false
-
-	loadStoredPatch := func(targetRun domain.ID) error {
-		return s.read(ctx, func(r domain.Reader) error {
-			page, err := r.Changes(domain.Scope{ProjectID: projectID}, domain.ChangesQuery{
-				PageQuery: domain.PageQuery{Limit: 1},
-				RunID:     targetRun,
-			})
-			if err != nil || len(page.Items) == 0 {
-				return err
-			}
-			patches, err := r.RunChangePatches(projectID, targetRun)
-			if err != nil {
-				return err
-			}
-			for _, f := range page.Items[0].Files {
+	if !found && isGit {
+		if _, files, patches, _, diffErr := workspacefs.GitBranchChanges(ctx, root.LocalPath); diffErr == nil {
+			result.Patch = patches[relPath]
+			for _, f := range files {
 				if f.Path == relPath {
-					p := patches[f.Key]
-					patch = p.Patch
-					patchPartial = f.Partial || p.Partial
-					foundPatch = true
-					return nil
-				}
-			}
-			return nil
-		})
-	}
-
-	if runID != "" {
-		if err := loadStoredPatch(runID); err != nil {
-			return domain.WorkspaceFileContent{}, err
-		}
-		if !foundPatch {
-			if raw, ok := s.liveChangeSamplers.Load(runID); ok {
-				if p, has := raw.(*liveWorkspaceChanges).patch(relPath); has {
-					patch = p
-					foundPatch = true
+					result.Partial = f.Partial
+					break
 				}
 			}
 		}
 	}
-
-	if !foundPatch {
-		if usesProjectGit(project, root.LocalPath) {
-			if _, files, patches, _, diffErr := workspacefs.GitBranchChanges(ctx, root.LocalPath); diffErr == nil {
-				if p, ok := patches[relPath]; ok {
-					patch = p
-					foundPatch = true
-				}
-				for _, f := range files {
-					if f.Path == relPath {
-						patchPartial = f.Partial
-						break
-					}
-				}
-			}
-		} else {
-			if snap, ok := s.events.WorkspaceChangesSnapshot(projectID); ok && snap.Live && snap.TurnID != "" {
-				if raw, loaded := s.liveChangeSamplers.Load(snap.TurnID); loaded {
-					if p, has := raw.(*liveWorkspaceChanges).patch(relPath); has {
-						patch = p
-						foundPatch = true
-					}
-				}
-			}
-			if !foundPatch && runID == "" {
-				var latestID domain.ID
-				_ = s.read(ctx, func(r domain.Reader) error {
-					if turn, err := r.LatestProjectTurn(projectID); err == nil {
-						latestID = turn.ID
-					}
-					return nil
-				})
-				if latestID != "" {
-					if err := loadStoredPatch(latestID); err != nil {
-						return domain.WorkspaceFileContent{}, err
-					}
-				}
-			}
-		}
-	}
-
-	return domain.WorkspaceFileContent{
-		Path:      relPath,
-		Content:   content,
-		Patch:     patch,
-		Binary:    binary,
-		Deleted:   deleted,
-		Truncated: truncated,
-		Partial:   patchPartial,
-	}, nil
+	return result, nil
 }
 
 func fileChangeAction(changeType string) domain.LiveChangeAction {
@@ -565,29 +632,42 @@ func fileChangeAction(changeType string) domain.LiveChangeAction {
 	}
 }
 
-func fileChangesToWorkspace(files []domain.FileChange, runID domain.ID) ([]domain.WorkspaceFileChange, map[string]string) {
-	out := make([]domain.WorkspaceFileChange, 0, len(files))
-	patches := make(map[string]string, len(files))
-	for _, f := range files {
-		var preview *domain.DiffPreview
-		if f.Patch != "" {
+func workspaceFileChange(f domain.FileChange, run domain.RunChanges) domain.WorkspaceFileChange {
+	tree := f.TreeID
+	if run.Source == "worktree" && tree == "" && f.RepositoryID == "" {
+		tree = run.AttemptID
+	}
+	var preview *domain.DiffPreview
+	if !f.Binary && f.Patch != "" {
+		preview = workspacefs.ExtractDiffPreview(f.Patch, liveWorkspacePreviewLines)
+	}
+	return domain.WorkspaceFileChange{
+		Source:         run.Source,
+		Key:            f.Key,
+		TreeID:         tree,
+		RepositoryID:   f.RepositoryID,
+		RepositoryName: f.RepositoryName,
+		Path:           f.Path,
+		OldPath:        f.OldPath,
+		Action:         fileChangeAction(f.Type),
+		Additions:      f.Additions,
+		Deletions:      f.Deletions,
+		Binary:         f.Binary,
+		Partial:        f.Partial,
+		RunID:          run.RunID,
+		Preview:        preview,
+	}
+}
+
+func fileChangesToWorkspace(run domain.RunChanges) ([]domain.WorkspaceFileChange, map[string]string) {
+	out := make([]domain.WorkspaceFileChange, 0, len(run.Files))
+	patches := make(map[string]string, len(run.Files))
+	for _, f := range run.Files {
+		row := workspaceFileChange(f, run)
+		if row.TreeID == "" && f.Patch != "" {
 			patches[f.Path] = f.Patch
-			if !f.Binary {
-				preview = workspacefs.ExtractDiffPreview(f.Patch, liveWorkspacePreviewLines)
-			}
 		}
-		out = append(out, domain.WorkspaceFileChange{
-			Key:       f.Key,
-			Path:      f.Path,
-			OldPath:   f.OldPath,
-			Action:    fileChangeAction(f.Type),
-			Additions: f.Additions,
-			Deletions: f.Deletions,
-			Binary:    f.Binary,
-			Partial:   f.Partial,
-			RunID:     runID,
-			Preview:   preview,
-		})
+		out = append(out, row)
 	}
 	return out, patches
 }
@@ -624,9 +704,6 @@ func mergeGitWithReverted(gitFiles, prior []domain.WorkspaceFileChange) []domain
 	merged := make([]domain.WorkspaceFileChange, 0, len(gitFiles)+len(prior))
 	for _, prev := range prior {
 		if curr, ok := liveByPath[prev.Path]; ok {
-			if curr.RunID == "" && prev.RunID != "" {
-				curr.RunID = prev.RunID
-			}
 			merged = append(merged, curr)
 			added[prev.Path] = true
 		} else if prev.Action == domain.LiveChangeReverted {
