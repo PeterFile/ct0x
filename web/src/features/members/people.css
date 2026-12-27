@@ -334,7 +334,7 @@
   border-top: var(--border-rule);
   margin-top: 6px;
 }
-.bot-templates button {
+.bot-templates button:not(:where(.ui-kit[role=alert] *)) {
   display: flex;
   align-items: center;
   justify-content: start;
@@ -344,7 +344,7 @@
   padding: 8px;
   text-align: start;
 }
-.bot-templates button:is(:hover, :focus-visible) { background: var(--color-hover-strong); }
+.bot-templates button:not(:where(.ui-kit[role=alert] *)):is(:hover, :focus-visible) { background: var(--color-hover-strong); }
 .bot-templates [role=group] > button { align-items: flex-start; min-width: 0; }
 .bot-templates .template-description {
   display: grid;
@@ -372,7 +372,7 @@
 .template-description .profile-summary { gap: 5px; }
 .template-description .profile-summary .ops-provider-icon { flex: none; }
 .template-description .profile-summary :is(.ops-provider-icon, img) { width: 15px; height: 15px; }
-.template-results > :is(p, div[role=alert]) { padding: 12px 6px; overflow-wrap: anywhere; }
+.template-results > :is(p, div[role=alert]):not(.ui-kit) { padding: 12px 6px; overflow-wrap: anywhere; }
 .template-warning, .template-results > p { font-size: var(--text-meta); color: var(--color-secondary); }
 .bot-templates > button { color: var(--color-secondary); }
 @media (pointer: coarse) {

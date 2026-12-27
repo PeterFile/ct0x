@@ -4,7 +4,7 @@ import { pendingWrites, request } from "../../api/client";
 import type { AgentProfile, Bot } from "../../api/types";
 import { accountDriver } from "../../test/accountDriver";
 import { stubDialogMethods } from "../../test/dialog";
-import { Bots } from "./Bots";
+import { BotChoices, Bots } from "./Bots";
 
 stubDialogMethods();
 
@@ -26,6 +26,50 @@ function open() {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("Bot 名录只在首次使用时提供创建引导，筛选无匹配时保留搜索焦点", async () => {
+  vi.stubGlobal("fetch", async () => page([]));
+  open();
+  const hint = "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。";
+  expect(await screen.findByText(hint)).toBeVisible();
+  const search = screen.getByRole("searchbox", { name: "搜索 Bot" });
+  search.focus();
+  fireEvent.change(search, { target: { value: "资料" } });
+  expect(screen.getByText("没有匹配的 Bot")).toBeVisible();
+  expect(screen.queryByText(hint)).toBeNull();
+  expect(search).toHaveFocus();
+  fireEvent.change(search, { target: { value: " " } });
+  expect(screen.getByText(hint)).toBeVisible();
+});
+
+it.each([
+  [false, " Bot", "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"],
+  [true, "模板", "暂无可用模板"],
+] as const)("选择器区分加载、重试和无匹配，重试不会提交所在表单，模板=%s", (template, label, empty) => {
+  const submit = vi.fn();
+  const retry = vi.fn();
+  const view = (loading: boolean, error?: string) => <form onSubmit={submit}>
+    <BotChoices template={template} items={[]} providers={providers} loading={loading} error={error}
+      retry={retry} onChoose={vi.fn()} />
+  </form>;
+  const { rerender } = render(view(true, "服务忙"));
+  expect(screen.getByRole("status")).toHaveTextContent("正在读取" + label + "…");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(empty)).toBeNull();
+  rerender(view(false, "服务忙"));
+  const button = within(screen.getByRole("alert")).getByRole("button", { name: "重新读取" + label });
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(button).toHaveAccessibleDescription(label.trim() + "读取失败，服务忙");
+  fireEvent.click(button);
+  expect(retry).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  rerender(view(false));
+  expect(screen.getByRole("status")).toHaveTextContent(empty);
+  const search = screen.getByRole("searchbox", { name: "搜索" + label });
+  fireEvent.change(search, { target: { value: "无匹配" } });
+  expect(screen.getByRole("status")).toHaveTextContent("没有匹配的" + label);
+  expect(screen.queryByText(empty)).toBeNull();
 });
 
 it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保存，重试沿用原请求", async () => {
