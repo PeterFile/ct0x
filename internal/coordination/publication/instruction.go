@@ -3,6 +3,7 @@ package publication
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"agentworkspace/internal/domain"
 )
@@ -35,6 +36,7 @@ type Instruction struct {
 	Reason              string
 }
 
+const publicationNegation = `(?:不要|别|勿|不许|不再|暂不|不准|取消|撤回|撤销|停止|暂停|禁止|无需|不用|不必|先不|不允许|不需要|我会自己|我自己|\b(?:do\s+not|don't|never|stop|cancel|hold\s+off)\b)`
 const publicationRequestPrefix = `(?:(?:请|麻烦|帮我|给我|现在|直接|立即|仅|只|先|再|然后|完成后|完成之后|做好后|做好之后|最后|分别|都|并且?|并|顺便|提交并|一下|please\b|then\b|and\b|now\b)\s*)*`
 const publicationChanges = `(?:(?:本次|这次|当前|这些|刚才|此任务|这个任务)(?:的)?)?(?:改动|修改|变更|代码|提交|成果|分支)`
 const publicationPullRequest = `(?:pr|pull\s+request)`
@@ -46,25 +48,26 @@ var (
 	publicationWords             = regexp.MustCompile(`(?i)推送|推到|(?:只|仅)推\s+|发到远[端程]|强推|\bpush\b|\bpr\b|pull\s+request`)
 	publicationConditions        = regexp.MustCompile(`(?i)如果|若|假如|仅当|只有|仅在|等(?:待|我|你|到|测试|评审)|确认|同意|许可|批准|审核|审查|通过[之以]?后|通过再|测试通过|检查通过|全绿|暂缓|稍后|稍等|以后再|\b(?:if|unless|until|after|before|once|when|wait|pending|later|approval|approved|permission|consent)\b`)
 	publicationUnsafe            = regexp.MustCompile(`(?i)[?？：:>“”‘’『』"\[\]]|强推|强制|默认分支|示例|样例|样本|举例|引用|转述|写着|写上|写为|提及|输出以下|下面|原文|翻译|校对|照抄|复述|写道|转发|建议|也许|可能|本地(?:处理|保存|验证)?(?:即可|就好|就行)|(?:留在|限于|仅在|只在|只保留在|只做|只要|仅限)本地|提到|建议|说过|告诉|解释|讨论|如何|怎么|能否|是否|不能|推送通知|脚本|文案|提示词|关键词|命令|教程|例子|\b(?:force|explain|discuss|examples?|samples?|scripts?|buttons?|tutorial|notifications?|without|how|could|would|can|should|translate|proofread|quote|quoted|copy|say|says|said|locally|local only|nothing remotely|maybe|perhaps|possibly)\b`)
-	publicationRefusal           = regexp.MustCompile(`(?i)(?:不要|禁止|不用|勿|不允许|不许|别|不必|不得|不再|不需要|不准|无需|不上传|不发布|暂不|先不|取消|撤回|撤销|暂停|不可|仅本地|只在本地)|\b(?:don't|do not|no|never|not|stop|cancel)\b`)
-	publicationCancel            = regexp.MustCompile(`(?i)(?:不要|(?:^|[^分])别|勿|不许|不再|暂不|不要再|不准|取消|撤回|撤销|停止|暂停|禁止|无需|不用|不必|先不|不允许|不需要|我会自己|我自己|do\s+not\b|don't\b|never\b|stop\b|cancel\b|hold\s+off\b).{0,30}(?:推送|推到|推\s+[a-zA-Z0-9_.-]+|推\s*「|强推|发布|建\s*pr|提\s*pr|开\s*pr|pull\s+request|\bpush\b|\bpr\b)`)
-	publicationRevokeStart       = regexp.MustCompile(`(?i)^(?:(?:请|先|现在|暂时|千万|务必|也|帮我|还是|但|please\b|and\b|but\b)\s*)*(?:不要|别|勿|不许|不再|暂不|不准|取消|撤回|撤销|停止|暂停|禁止|无需|不用|不必|先不|不允许|不需要|我会自己|我自己|do\s+not\b|don't\b|never\b|stop\b|cancel\b|hold\s+off\b)`)
+	publicationRefusal           = regexp.MustCompile(`(?i)` + publicationNegation + `|不得|不上传|不发布|不可|仅本地|只在本地|\b(?:no|not)\b`)
+	publicationRevokeStart       = regexp.MustCompile(`(?i)^(?:(?:请|先|现在|暂时|千万|务必|也|帮我|还是|但|please\b|and\b|but\b)\s*)*` + publicationNegation)
+	publicationRevokeWords       = regexp.MustCompile(`(?i)推\s+[a-z0-9_.-]+|推\s*「|发布`)
+	publicationRevokeSuffix      = regexp.MustCompile(`」的(?:自动)?(?:发布|推送)$`)
 	publicationChangeOfMind      = regexp.MustCompile(`(?i)^(?:我(?:改|改变)主意了|i changed my mind|on second thought)$`)
 	publicationNoMerge           = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)(?:自动)?(?:合并|合入|merge)(?:\s*(?:the\s+)?pr)?$`)
 	publicationNoPR              = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)` + publicationCreateText + `$`)
 	publicationTaskStart         = regexp.MustCompile(`(?i)^(?:(?:请|帮我|麻烦|先|继续|现在|please\b)\s*)*(?:修复|修改|修正|修一下|更新|实现|调整|处理|补充|增加|新增|添加|优化|完善|改进|改正|改用|完成|解决|重构|清理|删除|移除|write\s+(?:a\s+)?tests?\b|fix\b|repair\b|implement\b|update\b|add\b|change\b|improve\b|refactor\b|remove\b)`)
-	publicationReplacement       = regexp.MustCompile(`(?i)(?:为|改成|换成|改作|替换成|叫作?|名为|写成|变成|如下|下列|以下|下一行|下一句|文字是|内容是|标题是|\b(?:to|to read|with|as|saying|named|called|following|below))$`)
+	publicationReplacement       = regexp.MustCompile(`(?i)(?:为|改成|换成|改作|(?:修改|调整|替换).*成|叫作?|名为|写成|变成|文字是|内容是|标题是|\b(?:to|to read|with|as|saying|named|called))$|如下|下列|以下|(?:这|下|[几一二两三四五六七八九十0-9]+)\s*[句行段]话?$|(?:原话|文字|文本|内容)$|\b(?:following|below)\b|\b(?:a|this|these|the|one|next)\s+(?:lines?|sentences?|paragraphs?|text)(?:\s+(?:to|in|into)\b.*)?$`)
 	publicationWorkEnd           = regexp.MustCompile(`(?i)(?:之?后|然后|并且?|完再|完|(?:\s+and|\s+then)\s+)(?:再)?`)
 	publicationPrefix            = regexp.MustCompile(`(?i)^` + publicationRequestPrefix)
 	publicationPushOnly          = regexp.MustCompile(`(?i)^` + publicationPushText + `(?:吧|一下| now)?$`)
 	publicationPR                = regexp.MustCompile(`(?i)^(?:` + publicationPushText + `\s*(?:然后|再|并且?|和|and)\s*` + publicationRequestPrefix + `)?` + publicationCreateText + `(?:吧| now)?$`)
-	publicationNamed             = regexp.MustCompile(`^(?:把|将|给|为)?\s*(?:「([^「」\n]{1,100})」(?:\s*仓库?)?|([\p{Han}a-zA-Z0-9_./-]{1,100}?)(?:(\s*仓库?)|\s*的(?:修改|改动|变更|代码)))\s*(?:的(?:修改|改动|变更|代码))?(?:都)?\s*(.*)$`)
+	publicationNamed             = regexp.MustCompile(`^(?:把|将|给|为)?\s*(?:「([^「」\n]{1,256})」(?:\s*仓库?)?|([\p{Han}a-zA-Z0-9_./-]{1,256}?)(?:(\s*仓库?)|\s*的(?:修改|改动|变更|代码)))\s*(?:的(?:修改|改动|变更|代码))?(?:都)?\s*(.*)$`)
 	publicationRepositoryWord    = regexp.MustCompile(`(?i)仓|「|」|只|仅|\b(?:only|just|repos?|repositories|repository)\b`)
 	publicationOnlyRepository    = regexp.MustCompile(`(?i)^(?:(?:only|just)\s+(?:the\s+)?([a-z0-9][a-z0-9_.-]*)(?:\s+(?:changes?|repo(?:sitory)?))?|(?:the\s+)?([a-z0-9][a-z0-9_.-]*)\s+(?:only|just))$`)
 	publicationShortPush         = regexp.MustCompile(`^推(?:送)?\s+([a-zA-Z0-9][a-zA-Z0-9_.-]*)$`)
 	publicationShortCreate       = regexp.MustCompile(`(?i)^(?:给|为)\s+([a-z0-9][a-z0-9_.-]*)\s+(` + publicationCreateText + `)$`)
 	publicationEnglishRepository = regexp.MustCompile(`(?i)^(?:the\s+)?(?:repo(?:sitory)?\s+([a-z0-9._-]+)|([a-z0-9._-]+)\s+repo(?:sitory)?)$`)
-	publicationQuotedList        = regexp.MustCompile(`「[^「」\n]{1,100}」(?:\s*(?:和|及|、|或)\s*「[^「」\n]{1,100}」)+`)
+	publicationQuotedList        = regexp.MustCompile(`「[^「」\n]{1,256}」(?:\s*(?:和|及|、|或)\s*「[^「」\n]{1,256}」)+`)
 	publicationMany              = regexp.MustCompile(`^(?:给|为|把|在)?(?:两个?|这两个|全部|所有|每个|各个|所选|选中的)(?:仓库)(?:都|分别)?`)
 )
 
@@ -87,7 +90,7 @@ func chatPublicationText(scope domain.Scope, in domain.MessageInput) string {
 func requestedPublication(fields ...string) Instruction {
 	text := strings.TrimSpace(strings.Join(fields, "\n"))
 	var out Instruction
-	if !publicationWords.MatchString(text) && !publicationCancel.MatchString(text) {
+	if !publicationWords.MatchString(text) && !publicationRevokeWords.MatchString(text) {
 		return out
 	}
 	text = strings.ReplaceAll(text, ". ", "。")
@@ -104,6 +107,9 @@ func requestedPublication(fields ...string) Instruction {
 	}
 	out = publicationCommand(text, clauses)
 	if out.Action != "" {
+		if utf8.RuneCountInString(out.Repository) > 100 {
+			return Instruction{}
+		}
 		return out
 	}
 	var work bool
@@ -111,59 +117,64 @@ func requestedPublication(fields ...string) Instruction {
 		if clause == "" || publicationChangeOfMind.MatchString(clause) || publicationNoMerge.MatchString(clause) {
 			continue
 		}
-		if strings.Contains(clause, "`") || strings.ContainsAny(clause, "「」") && !publicationRevokeStart.MatchString(clause) || publicationUnsafe.MatchString(clause) || publicationConditions.MatchString(clause) || publicationReplacement.MatchString(clause) {
+		if strings.Contains(clause, "`") || publicationUnsafe.MatchString(clause) || publicationConditions.MatchString(clause) {
 			break
 		}
 		if publicationTaskStart.MatchString(clause) {
+			parts := publicationWorkEnd.Split(clause, 2)
+			if strings.ContainsAny(parts[0], "「」") || publicationReplacement.MatchString(parts[0]) {
+				break
+			}
 			work = true
-			at := publicationWorkEnd.FindStringIndex(clause)
-			if at == nil {
+			if len(parts) == 1 {
 				continue
 			}
-			clause = strings.TrimSpace(clause[at[1]:])
+			clause = strings.TrimSpace(parts[1])
 		}
 		if !publicationRevokeStart.MatchString(clause) {
-			if publicationWords.MatchString(clause) {
+			if !strings.ContainsAny(clause, "「」") && publicationWords.MatchString(clause) {
 				continue
 			}
 			break
 		}
-		if !publicationCancel.MatchString(clause) && i+1 < len(clauses) {
+		withdrawal := publicationWithdrawal(clause)
+		if !withdrawal.Revoke && i+1 < len(clauses) {
 			next := publicationPrefix.ReplaceAllString(clauses[i+1], "")
 			if publicationPushOnly.MatchString(next) || publicationPR.MatchString(next) {
-				clause += " " + next
+				withdrawal = publicationWithdrawal(clause + " " + next)
 				i++
 			}
 		}
-		if publicationCancel.MatchString(clause) {
-			withdrawal := publicationWithdrawal(clause)
-			if !withdrawal.Revoke {
-				break
-			}
-			for _, remaining := range clauses[i+1:] {
-				if remaining == "" || publicationNoMerge.MatchString(remaining) {
-					continue
-				}
-				if publicationCancel.MatchString(remaining) {
-					if withdrawal.Repository != "" {
-						withdrawal.AmbiguousRepository = true
-					}
-				} else {
-					work = true
-				}
-			}
-			withdrawal.Work = work
-			return withdrawal
+		if !withdrawal.Revoke {
+			break
 		}
+		for _, remaining := range clauses[i+1:] {
+			if remaining == "" || publicationNoMerge.MatchString(remaining) {
+				continue
+			}
+			if publicationRevokeStart.MatchString(remaining) && publicationWithdrawal(remaining).Revoke {
+				if withdrawal.Repository != "" {
+					withdrawal.AmbiguousRepository = true
+				}
+			} else {
+				work = true
+			}
+		}
+		withdrawal.Work = work
+		return withdrawal
 	}
 	return out
 }
 
 func publicationWithdrawal(clause string) Instruction {
+	clause = strings.TrimSpace(strings.TrimSuffix(clause, "了"))
+	if publicationNoMerge.MatchString(clause) {
+		return Instruction{}
+	}
 	body := strings.TrimSpace(publicationRevokeStart.ReplaceAllString(clause, ""))
 	body = strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(body, "的请求"), "的授权"))
 	body = strings.TrimPrefix(body, "对")
-	body = strings.ReplaceAll(body, "」的推送", "」推送")
+	body = publicationRevokeSuffix.ReplaceAllString(body, "」推送")
 	if tail, ok := strings.CutPrefix(body, "推"); ok && strings.HasPrefix(strings.TrimSpace(tail), "「") {
 		body = "推送" + strings.TrimSpace(tail)
 	}
@@ -181,7 +192,7 @@ func publicationWithdrawal(clause string) Instruction {
 		}
 		return Instruction{Revoke: true, Repository: target.Repository, RepositoryAlias: target.RepositoryAlias}
 	}
-	if strings.ContainsAny(clause, "「」") {
+	if strings.ContainsAny(clause, "「」") || !publicationWords.MatchString(body) && !publicationRevokeWords.MatchString(body) {
 		return Instruction{}
 	}
 	return Instruction{Revoke: true}
@@ -205,6 +216,9 @@ func (p *Instruction) namedRepository(match []string) bool {
 }
 
 func (p *Instruction) workScope(clause string) bool {
+	if publicationReplacement.MatchString(clause) {
+		return false
+	}
 	p.Work = true
 	body := strings.TrimSpace(publicationTaskStart.ReplaceAllString(clause, ""))
 	if many := publicationMany.FindString(body); many != "" {
@@ -247,11 +261,11 @@ func publicationCommand(text string, clauses []string) Instruction {
 			noPR = true
 			continue
 		}
-		if publicationCancel.MatchString(clause) || publicationRefusal.MatchString(strings.ReplaceAll(clause, "分别", "")) {
+		if publicationRefusal.MatchString(strings.ReplaceAll(clause, "分别", "")) {
 			return Instruction{}
 		}
 		if !publicationWords.MatchString(clause) {
-			if out.Action != "" || !publicationTaskStart.MatchString(clause) || publicationReplacement.MatchString(clause) {
+			if out.Action != "" || !publicationTaskStart.MatchString(clause) {
 				return Instruction{}
 			}
 			if !out.workScope(clause) {
