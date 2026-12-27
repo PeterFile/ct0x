@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 import { useState } from "react";
 import { expect, it } from "vitest";
 import { Chart, type ChartForecast } from "./Chart";
@@ -43,4 +46,26 @@ it("开关控制预测日期和说明，置信区间不改变历史最大值与�
   await waitFor(() => expect(screen.queryByText("1 月 2 日")).toBeNull());
   expect(screen.queryByText("预计 1 月 2 日用量")).toBeNull();
   expect(screen.getByText("1 月 1 日")).toBeVisible();
+});
+
+it("预测曲线画完后再显示极值，减少动画时两者均不等待", () => {
+  const styles = readFileSync(resolve(import.meta.dirname, "chart.css"), "utf8");
+  const view = (reduce: boolean) => <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+    <style>{styles}</style>
+    <Forecast points={[{ value: 120, lower: 80, upper: 180 }]} />
+  </MotionConfig>;
+  const { container, rerender } = render(view(false));
+  const times = (selector: string) => {
+    const animation = getComputedStyle(container.querySelector(selector)!).animation;
+    return Array.from(animation.matchAll(/([\d.]+)(ms|s)\b/g), ([, amount, unit]) => Number(amount) * (unit === "s" ? 1000 : 1));
+  };
+  fireEvent.click(screen.getByRole("button", { name: "预测" }));
+  const [draw] = times(".ui-chart-drawing");
+  const [fade, delay] = times(".ui-chart-extrema");
+  expect(draw).toBeGreaterThan(0);
+  expect(fade).toBeGreaterThan(0);
+  expect(delay).toBeGreaterThanOrEqual(draw);
+  rerender(view(true));
+  expect(times(".ui-chart-drawing")).toEqual([]);
+  expect(times(".ui-chart-extrema")).toEqual([]);
 });
