@@ -42,8 +42,10 @@ const publicationChanges = `(?:(?:本次|这次|当前|这些|刚才|此任务|�
 const publicationAddText = `(?:新增|增加|添加|补充|追加|插入)`
 const publicationTextCount = `(?:这|下|[几一二两三四五六七八九十0-9]+)\s*`
 const publicationLiteralText = `(?:原话|` + publicationTextCount + `[句行段](?:话|文字|文本|内容|正文)?|(?:` + publicationAddText + `.*|更新|修改|调整|这些?|此)\s*(?:文字|文本|内容|正文))`
-const publicationCommentText = `(?:` + publicationAddText + `|这些?|此|` + publicationTextCount + `[条句行段个])\s*(?:pr\s*)?(?:代码)?(?:(?:评审|审阅)(?:意见|评论|备注)?|评论|意见|注释|批注|备注|笔记)(?:正文)?`
-const publicationEnglishComment = `\b(?:add\s+(?:(?:an?|the|one)\s+)?|(?:this|these|next)\s+)(?:(?:pr|code)\s+)?(?:review\s+)?(?:comments?|notes?|annotations?|reviews?)(?:\s+(?:text|body))?(?:\s+(?:to|in|into|on)\b.*)?`
+const publicationTaskPrefix = `^(?:(?:请|帮我|麻烦|先|继续|现在|please\b)\s*)*`
+const publicationCommentVerb = `(?:(?:` + publicationTaskPrefix + `|[^\p{Han}]|然后|并且?)` + publicationAddText + `|` + publicationAddText + `\s*(?:此|` + publicationTextCount + `))`
+const publicationCommentText = publicationCommentVerb + `.*(?:评审|审阅|评论|意见|注释|批注|备注|笔记)(?:正文)?`
+const publicationEnglishComment = `(?:` + publicationTaskPrefix + `|\b(?:and|then)\s+)add\s+.*\b(?:comments?|notes?|annotations?|reviews?)(?:\s+(?:text|body))?(?:\s+(?:to|in|into|on)\b.*)?`
 const publicationPullRequest = `(?:pr|pull\s+request)`
 const publicationPushText = `(?:(?:提交(?:` + publicationChanges + `)?并)?(?:把|将)?(?:` + publicationChanges + `)?(?:推送(?:一下)?|(?:推|发)到远端|(?:推|发)到远程)(?:` + publicationChanges + `)?(?:到|至)?\s*(?:远端|远程|origin|github)?(?:仓库)?|push(?:\s+(?:(?:the|these|my|our|this)\s+)?(?:changes|commits?|branch))?(?:\s+to\s+origin)?)`
 const publicationCreateText = `(?:(?:针对` + publicationChanges + `)?(?:建|创建|开|发起|提|提交|新建)(?:一个|个)?\s*` + publicationPullRequest + `|(?:open|create|submit|raise|send)\s+(?:a\s+)?` + publicationPullRequest + `(?:\s+for\s+(?:this\s+task|these\s+changes))?)`
@@ -60,7 +62,7 @@ var (
 	publicationChangeOfMind      = regexp.MustCompile(`(?i)^(?:我(?:改|改变)主意了|i changed my mind|on second thought)$`)
 	publicationNoMerge           = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)(?:自动)?(?:合并|合入|merge)(?:\s*(?:the\s+)?pr)?$`)
 	publicationNoPR              = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)` + publicationCreateText + `$`)
-	publicationTaskStart         = regexp.MustCompile(`(?i)^(?:(?:请|帮我|麻烦|先|继续|现在|please\b)\s*)*(?:修复|修改|修正|修一下|更新|实现|调整|处理|补充|增加|新增|添加|优化|完善|改进|改正|改用|完成|解决|重构|清理|删除|移除|write\s+(?:a\s+)?tests?\b|fix\b|repair\b|implement\b|update\b|add\b|change\b|improve\b|refactor\b|remove\b)`)
+	publicationTaskStart         = regexp.MustCompile(`(?i)` + publicationTaskPrefix + `(?:修复|修改|修正|修一下|更新|实现|调整|处理|补充|增加|新增|添加|优化|完善|改进|改正|改用|完成|解决|重构|清理|删除|移除|write\s+(?:a\s+)?tests?\b|fix\b|repair\b|implement\b|update\b|add\b|change\b|improve\b|refactor\b|remove\b)`)
 	publicationReplacement       = regexp.MustCompile(`(?i)(?:为|改成|换成|改作|叫作?|名为|写成|变成|(?:文字|文本|内容|正文|标题|名称|按钮|标签)(?:是|成)|` + publicationLiteralText + `|` + publicationCommentText + `|` + publicationEnglishComment + `|\b(?:to|to read|with|as|saying|named|called))\s*$|如下|下列|以下|\b(?:following|below)\b|\b(?:a|this|these|the|one|next)\s+(?:lines?|sentences?|paragraphs?|text)(?:\s+(?:to|in|into)\b.*)?$`)
 	publicationWorkEnd           = regexp.MustCompile(`(?i)(?:之?后|然后|并且?|完再|完|(?:\s+and|\s+then)\s+)(?:再)?`)
 	publicationPrefix            = regexp.MustCompile(`(?i)^` + publicationRequestPrefix)
@@ -127,7 +129,8 @@ func requestedPublication(fields ...string) Instruction {
 		}
 		if publicationTaskStart.MatchString(clause) {
 			parts := publicationWorkEnd.Split(clause, 2)
-			if strings.ContainsAny(parts[0], "「」") || publicationReplacement.MatchString(parts[0]) {
+			if strings.ContainsAny(parts[0], "「」") || publicationReplacement.MatchString(parts[0]) ||
+				len(parts) > 1 && publicationReplacement.MatchString(clause) {
 				break
 			}
 			work = true
@@ -252,7 +255,8 @@ func publicationCommand(text string, clauses []string) Instruction {
 	}
 	if publicationConditions.MatchString(text) {
 		for _, clause := range clauses {
-			if publicationTaskStart.MatchString(clause) && publicationReplacement.MatchString(publicationWorkEnd.Split(clause, 2)[0]) {
+			if publicationTaskStart.MatchString(clause) && (publicationReplacement.MatchString(clause) ||
+				publicationReplacement.MatchString(publicationWorkEnd.Split(clause, 2)[0])) {
 				return out
 			}
 		}
