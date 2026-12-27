@@ -177,9 +177,7 @@
 }
 
 .profiles { container-type: inline-size; }
-.profiles > .page-heading {
-  justify-content: flex-end;
-}
+.profile-list-heading > button:first-of-type { margin-inline-start: auto; }
 .profiles-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; }
 .profiles .people-empty { margin: 4px 0; max-width: none; text-align: start; }
 .profiles .people-empty p { margin-top: 0; }
@@ -245,7 +243,6 @@
 .profile-summary .ops-provider-icon, .profile-summary img { width: 18px; height: 18px; }
 .profile-summary .ops-provider-icon { border: 0; background: transparent; flex: none; }
 .profile-count {
-  margin-inline-end: auto;
   font-size: var(--text-compact);
   color: var(--color-secondary);
   font-variant-numeric: tabular-nums;

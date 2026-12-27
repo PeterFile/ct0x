@@ -167,11 +167,16 @@ export function NumberInput({
     if (round(clamp(number)) !== number) bump();
   };
 
-  const stepBy = (count: number) => set((number ?? 0) + count * step);
+  const stepBy = (count: number) => {
+    if (native) return set((number ?? 0) + count * step);
+    if (composing.current) return false;
+    if (input.current) commit(input.current);
+    return set((latest.current ?? 0) + count * step);
+  };
 
   const how = useRef<"mouse" | "tap" | "held">("mouse");
   const press = (d: 1 | -1, shift: boolean) => {
-    if (disabled) return;
+    if (disabled || (!native && composing.current)) return;
     const count = d * (shift ? 10 : 1);
     if (how.current === "mouse") stepBy(count);
     stopHold();
@@ -212,9 +217,11 @@ export function NumberInput({
 
   const invalid = Boolean(error || validation);
   const message = error || validation || hint;
-  const atMin = number !== undefined && number <= min;
-  const atMax = number !== undefined && number >= max;
+  const spinValue = native ? number : current;
+  const atMin = spinValue !== undefined && spinValue <= min;
+  const atMax = spinValue !== undefined && spinValue >= max;
   const shown = draft ?? text;
+  const valueText = native ? shown : text;
   const tap = reduce || disabled ? undefined : { scale: 0.9 };
   const what = typeof label === "string" ? label : ariaLabel;
   const btn = `grid ${s.btn} shrink-0 touch-manipulation place-items-center rounded-full bg-surface text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-opacity disabled:cursor-not-allowed disabled:opacity-40 ${ring}`;
@@ -268,10 +275,10 @@ export function NumberInput({
           autoComplete="off"
           spellCheck={false}
           role="spinbutton"
-          aria-valuenow={number}
+          aria-valuenow={spinValue}
           aria-valuemin={Number.isFinite(min) ? min : undefined}
           aria-valuemax={Number.isFinite(max) ? max : undefined}
-          aria-valuetext={shown && typeof unit === "string" ? `${shown} ${unit}` : shown || undefined}
+          aria-valuetext={valueText && typeof unit === "string" ? `${valueText} ${unit}` : valueText || undefined}
           aria-label={label ? undefined : ariaLabel}
           aria-invalid={invalid || undefined}
           aria-describedby={message ? msgId : undefined}

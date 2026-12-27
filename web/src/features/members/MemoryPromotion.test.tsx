@@ -93,6 +93,8 @@ it("仅可用条目显示入口，预览只包含修改后的字段，取消、�
   await dialog().findByRole("option", { name: "撰写" });
   expect(dialog().queryByRole("option", { name: /异项目|归档频道|旧项目/ })).toBeNull();
   change("目标频道", "c");
+  fireEvent.keyDown(dialog().getByRole("option", { name: "校对" }), { key: "Escape" });
+  expect(dialog().getByLabelText("目标频道")).toHaveValue("c");
   change("目标项目", "q");
   expect(dialog().getByLabelText("目标频道")).toHaveValue("");
   change("问题", "保留的草稿");

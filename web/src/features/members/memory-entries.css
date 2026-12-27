@@ -43,17 +43,13 @@
 @container (max-width: 30rem) {
   .memory-scopes { grid-template-columns: minmax(0, 1fr); }
 }
-.memory-views { gap: var(--space-1); }
-.memory-views button {
-  font-size: var(--text-compact);
-  padding-inline: var(--space-2);
-  border-color: transparent;
+.memory-views { flex-wrap: wrap; }
+.ui-segments.memory-views > button { min-width: max-content; }
+@container (max-width: 18rem) {
+  .ui-segments.memory-views { border-radius: var(--radius-overlay); }
+  .ui-segments.memory-views > button { flex-basis: 6rem; }
 }
-.memory-views button[aria-pressed=false]:not(:hover, :focus-visible) {
-  color: var(--color-secondary);
-  background: transparent;
-}
-.memory-views button span {
+.memory-count {
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
   padding: 0 var(--space-1);

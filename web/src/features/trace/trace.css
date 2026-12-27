@@ -81,26 +81,12 @@
 .trace-status[data-tone="running"] { color: var(--color-trace-running-text); }
 .trace-status[data-tone="done"] { color: var(--color-trace-done-text); }
 .trace-status[data-tone="failed"] { color: var(--color-trace-failed-text); }
-.trace-find {
+.trace-header .trace-find {
   width: min(52vw, 15rem);
   min-width: 8rem;
-  display: flex;
-  align-items: center;
-  position: relative;
-  color: var(--color-muted);
 }
-.trace-find > svg { position: absolute; left: 9px; pointer-events: none; }
-.trace-find input {
-  height: var(--control-height-sm);
-  min-height: var(--control-height-sm);
-  padding: 0 30px;
-  font-size: var(--text-compact);
-  color: var(--color-text);
-  background: var(--color-trace-surface);
-  border-color: var(--color-trace-card-border);
-}
+.trace-find > div:has(.icon-button) { padding-inline-end: 2px; }
 .trace-find input::-webkit-search-cancel-button { display: none; }
-.trace-find button.icon-button { position: absolute; right: 1px; }
 .trace-header > .icon-button, .trace-switch .avatar-art { flex: none; }
 .trace-usage {
   padding: 12px var(--trace-gap) 10px;
@@ -187,13 +173,8 @@
   overflow: hidden;
   height: var(--control-height-sm);
   min-height: var(--control-height-sm);
-  padding: 0 8px;
-  font-size: var(--text-compact);
-  background: var(--color-trace-surface);
-  border-color: var(--color-trace-card-border);
 }
-.trace-switch select button { all: unset; min-width: 0; }
-.trace-switch selectedcontent { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.trace-dialog :is(.trace-switch, .trace-replay-controls) > select.ui-select { padding: 0 8px; }
 .trace-targets {
   display: flex;
   align-items: center;
@@ -234,7 +215,7 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.trace-replay-controls button, .trace-replay-controls select {
+.trace-replay-controls > :is(button, select) {
   height: var(--control-height-sm);
   min-height: var(--control-height-sm);
   padding: 0 10px;
@@ -243,7 +224,7 @@
   flex: none;
   width: auto;
 }
-.trace-replay-controls button {
+.trace-replay-controls > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -683,7 +664,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 }
 @media (pointer: coarse) {
   .trace-dialog .trace-playback { padding-block: 4px; }
-  .trace-dialog .trace-playback :is(button, select, input) { min-height: 44px; min-width: 44px; }
+  .trace-dialog .trace-replay-controls > :is(button, select, input) { min-height: 44px; min-width: 44px; }
 }
 .trace-dialog .run-message-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 0 var(--trace-gap) 8px; }
 .trace-dialog .run-message-links button {
@@ -699,7 +680,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   .trace-layout { max-height: 100dvh; }
   .trace-header { padding-block: 8px; flex-wrap: wrap; row-gap: 8px; }
   .trace-header > .icon-button { order: 1; }
-  .trace-find { order: 2; width: 100%; flex: 1 1 100%; }
+  .trace-header .trace-find { order: 2; width: 100%; flex: 1 1 100%; }
   .trace-usage { padding: 8px var(--trace-gap); }
   .trace-metrics {
     display: grid;
@@ -729,7 +710,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
   .trace-legend { justify-content: flex-start; gap: 4px 10px; width: 100%; }
   .trace-playback { gap: 6px; padding-block: 8px; }
   .trace-replay-controls { flex: 1 1 100%; }
-  .trace-replay-controls button, .trace-replay-controls select { padding-inline: 8px; height: var(--control-height); min-height: var(--control-height); }
+  .trace-replay-controls > :is(button, select) { padding-inline: 8px; height: var(--control-height); min-height: var(--control-height); }
 }
 @media (max-width: 480px) {
   .trace-axis div span:nth-child(even) { display: none; }
@@ -740,7 +721,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 }
 @media (pointer: coarse) {
   .trace-header button.icon-button { width: 44px; }
-  .trace-find input { padding-right: 46px; font-size: var(--text-small); }
+  .trace-find > div { min-height: 44px; }
   .trace-dialog :is(.trace-switch > button, .trace-switch select, .trace-targets button, .run-message-links button),
-  .trace-header :is(button.icon-button, input) { height: auto; min-height: 44px; }
+  .trace-header button.icon-button { height: auto; min-height: 44px; }
 }

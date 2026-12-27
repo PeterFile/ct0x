@@ -4,6 +4,7 @@ import { routingPath, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Form } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
 import { useRead, useWrite, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { money } from "./costs";
@@ -33,17 +34,17 @@ export function ModelSelector(props: Props) {
     </div>
     <Data {...routing} label="成员">
       <fieldset className="budget-editor">
-        <label>选择成员<select value={memberId} onChange={e => { setMember(e.target.value); setProvider(""); }}>
+        <label>选择成员<Select value={memberId} onChange={e => { setMember(e.target.value); setProvider(""); }}>
           <option value="">{routing.data?.items.length ? "请选择成员" : "没有可设置的成员"}</option>
           {routing.data?.items.map(m => <option key={m.member_id} value={m.member_id}>
             {[m.name, m.project, m.channel, m.member_id.slice(0, 8)].join(" ")}
             {report.selections?.some(p => p.member_id === m.member_id) ? " 已设置" : ""}
           </option>)}
-        </select></label>
-        {member && <label>执行服务商<select value={provider} onChange={e => setProvider(e.target.value)}>
+        </Select></label>
+        {member && <label>执行服务商<Select value={provider} onChange={e => setProvider(e.target.value)}>
           <option value={member.provider_id}>{member.provider_id} 主用</option>
           {[...new Set(backups.map(row => row.provider_id))].map(id => <option value={id} key={id}>{id} 备用</option>)}
-        </select></label>}
+        </Select></label>}
       </fieldset>
     </Data>
     {provider && member && <Data {...providers} label="服务商模型">
@@ -79,11 +80,11 @@ function Choices({ member, provider, source, configured, report, context, onClos
   }
   return <Form onSubmit={save}>
     <fieldset disabled={write.busy} className="budget-editor">
-      <label className="budget-wide">选模策略<select value={strategy} onChange={e => setStrategy(e.target.value as typeof strategy)}>
+      <label className="budget-wide">选模策略<Select value={strategy} onChange={e => setStrategy(e.target.value as typeof strategy)}>
         <option value="fixed">固定模型 {configured || "默认模型"}</option>
         <option value="quality">质量优先 按候选顺序</option>
         <option value="cost">预算优先 按预计费用</option>
-      </select></label>
+      </Select></label>
       {strategy !== "fixed" && <>
         <p className="budget-wide muted">仅选择符合推理等级和剩余预算的模型。{strategy === "quality" ? "按你设置的顺序尝试。" : "费用相同时优先使用排在前面的模型。"}没有合适的模型时暂停执行。</p>
         {options.map((row, index) => {
@@ -109,11 +110,11 @@ function Choices({ member, provider, source, configured, report, context, onClos
             </div>
           </div>;
         })}
-        <label className="budget-wide">添加候选模型<select value="" disabled={options.length >= 16}
+        <label className="budget-wide">添加候选模型<Select value="" disabled={options.length >= 16}
           onChange={e => { if (e.target.value) setOptions([...options, { model: e.target.value }]); }}>
           <option value="">{models.length ? "从可用模型中选择" : "请先在服务商页面检测模型"}</option>
           {models.filter(model => !options.some(o => o.model === model)).map(model => <option key={model} value={model}>{model}</option>)}
-        </select></label>
+        </Select></label>
         {allowsSubscription && <p className="budget-wide muted">仅标记套餐覆盖的模型。检测到可用额度时优先选择，不预留金额。额度不明时跳过该模型。服务商仍可能按账号设置额外收费。</p>}
       </>}
       <div className="budget-wide button-row">

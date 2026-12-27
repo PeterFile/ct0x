@@ -90,7 +90,6 @@
   gap: 6px;
   font-size: var(--text-compact);
 }
-.budget-editor > label select { width: 100%; min-height: 32px; height: 32px; }
 .budget-editor .button-row { justify-content: flex-end; }
 .budget-editor + p { margin-top: 12px; }
 .budget-wide { grid-column: 1 / -1; }
