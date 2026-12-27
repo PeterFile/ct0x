@@ -3,6 +3,8 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
@@ -264,13 +266,12 @@ export function Tasks({ context, write }: ViewProps) {
         <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
         <Data {...page} label="任务">{null}</Data>
       </>}
-      {loaded && q && !filteredItems.length && <div className="task-empty-filter">
-        <p role="status" className="muted">本页任务与待办无匹配</p>
-        {rows.length > 0 && <button type="button" className="button-link" onClick={() => {
+      {loaded && q && !filteredItems.length && <EmptyState compact variant="no-results" announce={false}
+        title={<span role="status">本页任务与待办无匹配</span>}
+        secondaryAction={rows.length ? { label: "查看全部", onClick: () => {
           setKeyword("");
           search.current?.focus();
-        }}>查看全部</button>}
-      </div>}
+        }} : undefined} />}
       {Array.from(groups, ([label, items]) => {
         const questions = label === "待你处理" ? context.decisionGroup : null;
         if (!items.length && !questions) return null;
@@ -293,14 +294,14 @@ export function Tasks({ context, write }: ViewProps) {
           </details>
         </section>;
       })}
-      {empty && !q && <p className="ops-empty">本频道暂无任务或待办</p>}
+      {empty && !q && <EmptyState compact align="center" announce={false} title="本频道暂无任务或待办" />}
       {page.controls}
       {context.receiptGroup}
     </>}>
-    {taskPath ? mismatch ? <div role="alert">
-      任务详情与当前选择不符，请重新读取。
-      <button type="button" className="button-link" disabled={detail.loading} onClick={detail.retry}>重新读取任务详情</button>
-    </div> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
+    {taskPath ? mismatch ? <AlertBanner variant="danger" size="sm"
+      title="任务详情与当前选择不符，请重新读取。"
+      action={{ label: "重新读取任务详情", disabled: detail.loading, onClick: detail.retry }}
+    /> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
         refreshing={detail.loading || !!detail.error} reload={detail.retry} />}
     </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
@@ -405,12 +406,11 @@ function RetrySwitch({ task, path, write, refreshing, reload }: Omit<TaskProps, 
   if (task.status !== "failed" || task.startable !== true || task.pause_state || !task.active_attempt_id ||
       retry?.status !== "ready" || !retry.id || !retry.turn_id || !validModel(retry.target)) return null;
   const body: AttemptInput = { switch_id: retry.id, active_attempt_id: task.active_attempt_id };
-  return <section className="ui-callout" data-tone="warning" aria-label="切换未启动">
-    <div id={description}>
-      <strong>切换未启动</strong>
+  return <section aria-label="切换未启动">
+    <AlertBanner id={description} variant="warning" size="sm" announce={false} title="切换未启动">
       <p>目标 Agent 未接收本轮工作。解决启动问题后，可按原选择重试。</p>
       <ProfileSummary profile={retry.target} providers={[]} />
-    </div>
+    </AlertBanner>
     {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原重试请求。</p>}
     <div className="button-row">
       <button type="button" className="button-secondary" aria-describedby={description}

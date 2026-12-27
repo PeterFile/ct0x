@@ -66,13 +66,6 @@
   min-width: 0;
   max-width: 100%;
 }
-.member-identity .member-status {
-  min-height: 18px;
-  padding: 0 6px;
-  font-size: var(--text-micro);
-  line-height: 18px;
-  flex: none;
-}
 .member-identity :is(.roster-name, .roster-role) {
   min-width: 0;
   max-width: 100%;
@@ -163,26 +156,12 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.people-empty {
-  margin: 40px auto;
-  max-width: 24rem;
-  text-align: center;
-  color: var(--color-muted);
-  font-size: var(--text-small);
-}
-.people-empty p {
-  color: var(--color-heading);
-  margin: 12px 0 4px;
-  font-weight: var(--weight-semibold);
-}
+.people-empty { margin: 40px auto; }
 
 .profiles { container-type: inline-size; }
 .profiles > .page-heading {
   justify-content: flex-end;
 }
-.profiles-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; }
-.profiles .people-empty { margin: 4px 0; max-width: none; text-align: start; }
-.profiles .people-empty p { margin-top: 0; }
 .profiles h1 { display: inline-flex; align-items: center; gap: 10px; }
 .profiles h1 svg { color: var(--color-muted); }
 .profile-list {

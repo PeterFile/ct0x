@@ -136,7 +136,8 @@ it.each([
   const row = await screen.findByRole("article", { name: account.label });
   const notice = await within(row).findByText(text);
   expect(notice).toHaveAttribute("role", "status");
-  expect(document.querySelector('.ui-callout[data-tone="success"]')).toBeNull();
+  expect(document.querySelector('.toast-card[data-variant="success"]')).toBeNull();
+  expect(screen.queryByText("已检测到凭据，登录配置已更新。")).toBeNull();
   expect(screen.getByText(account.login_command)).toBeVisible();
   await click("已登录，检查凭据");
   expect(await screen.findByText("已检测到凭据，登录配置已更新。")).toBeVisible();

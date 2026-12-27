@@ -5,6 +5,7 @@ import { sameModel, validModel } from "../../api/executorSwitch";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
 import type { BotModel, ExecutorSwitchInput, ExecutorSwitchReceipt, ProviderStatus, RunTarget, Task } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
 import { Icon } from "../../Icon";
 import { openDialogStep } from "../../ui/dialogStep";
 import { AgentDirectory, ModelFields } from "../members/ModelFields";
@@ -120,8 +121,8 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
             <button type="button" className="button-link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</button>
           </div>}
         </fieldset>}
-      <p id={warning} className="ui-callout" data-tone="warning">{stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}
-        确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。</p>
+      <AlertBanner id={warning} variant="warning" size="sm" announce={false}
+        title={`${stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。`} />
       {write.feedback}
       {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
       {targets.failed ? <div className="button-row">

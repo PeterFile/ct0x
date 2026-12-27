@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
 import { Badge } from "../../ui/Badge";
@@ -96,7 +97,7 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   return <li>
     <div className="session-line">
       <strong>{trigger || "触发方式未知"}{mode ? " " + mode : trigger && "压缩"}</strong>
-      <Badge className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
+      <Badge data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
     </div>
     <div className="compaction-times">
       <span>请求 <TimeHint at={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>
@@ -359,7 +360,8 @@ export function Sessions({ context, write }: { context: PanelContext; write: Wri
     <Data {...sessions} label="会话列表">
       {items.length ? <SessionPage key={sessions.before} context={context}
         write={{ ...write, busy: write.busy || sessions.loading }} path={path} items={items} /> :
-        <p className="ops-empty">{sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"}</p>}
+        <EmptyState compact align="center" announce={false}
+          title={sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"} />}
     </Data>
     {sessions.controls}
   </div>;

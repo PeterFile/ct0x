@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
 import { useRead, type PanelContext } from "../operations/shared";
 import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLink";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -298,10 +300,9 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const changingPage = !data && !!lastPage && countAll > 0;
   const feedback = loading ? <p role="status" className="muted">
     {data ? "正在刷新用量…" : changingPage ? "正在读取用量明细…" : "正在读取用量…"}
-  </p> : error && <div className="usage-error" role="alert">
-    <span>{dateLabel(period)} {data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
-    <button type="button" onClick={retry}>重试</button>
-  </div>;
+  </p> : error && <AlertBanner className="usage-error" variant="danger" size="sm"
+    title={`${dateLabel(period)} ${data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：${error}`}
+    action={{ label: "重试", onClick: retry }} />;
   return <div className="usage">
     <Budgets context={context} />
     <div className="usage-query" ref={controls}>
@@ -343,9 +344,10 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
           <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
           {changingPage && feedback}
           {data && <UsageRecords rows={data.items} onMessageJump={context.onMessageJump} />}
-          {data && !data.items.length && <p>此页已无记录。</p>}
+          {data && !data.items.length && <EmptyState compact announce={false} variant="no-results" title="此页已无记录。" />}
         </section>
-      </> : <p className="ops-empty">{before ? "此页已无记录。" : "当前范围没有用量记录。"}</p>)}
+      </> : <EmptyState compact align="center" variant="no-results" announce={false}
+        title={before ? "此页已无记录。" : "当前范围没有用量记录。"} />)}
       {(before || next) && <div className="button-row">
         {before && <button type="button" onClick={() => page(history.slice(0, -1))}>上一页</button>}
         {next && <button type="button" onClick={() => page([...history, next])}>下一页</button>}

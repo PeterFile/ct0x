@@ -138,7 +138,6 @@
   font-size: var(--text-meta);
 }
 .worktree-review-notice { grid-column: 1 / -1; }
-.ops:has(.worktree-review-task[open]) .ops-header > .ui-callout { display: none; }
 .worktree-review-task[data-receipt=true] {
   width: min(32rem, calc(100vw - 28px));
   block-size: fit-content;

@@ -123,6 +123,9 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   fireEvent.change(within(dialog).getByRole("textbox", { name: "绝对路径" }), { target: { value: "/protected" } });
   fireEvent.click(within(dialog).getByRole("button", { name: "前往" }));
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("此目录不可浏览");
+  const blocked = within(dialog).getByRole("button", { name: "选择当前目录" });
+  expect(blocked).toBeDisabled();
+  expect(blocked).toHaveAccessibleDescription(/此目录不可浏览/);
   fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   await waitFor(() => expect(dialog).not.toBeVisible());
   expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue("");

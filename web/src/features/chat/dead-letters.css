@@ -71,12 +71,6 @@
   max-height: 40dvh;
   overflow: auto;
 }
-.dead-letters .ui-callout { white-space: pre-line; max-height: 16dvh; overflow: auto; }
-.dead-letters .ui-callout[data-tone="success"] {
-  background: var(--color-hover);
-  color: var(--color-text);
-  border: var(--border-rule);
-}
 @media (width < 44rem) {
   .dead-letters :is(.ui-dialog-header, .ui-dialog-body, .ui-dialog-footer) { padding: var(--space-3); }
   .dead-letter-actions button { padding-inline: var(--space-2); }

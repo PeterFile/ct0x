@@ -34,12 +34,6 @@
 .ops-title h2 { flex: none; }
 .ops-title > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ops-title > button { margin-inline-start: auto; }
-.ops-header > .ui-callout {
-  margin: 0 16px 12px;
-  max-height: 25dvh;
-  overflow: auto;
-}
-.im-context .ops-header > .ui-callout { margin: 0 12px 10px; }
 .ops-write-target {
   display: block;
   color: var(--color-text);
@@ -174,19 +168,6 @@
 }
 .ops-return:hover:not(:disabled) { color: var(--color-heading); background: var(--color-hover-strong); }
 .ops .ops-collapse { display: none; justify-self: start; font-size: var(--text-compact); }
-.ops-empty {
-  display: grid;
-  justify-items: center;
-  gap: var(--space-3);
-  color: var(--color-muted);
-  text-align: center;
-  padding-block: var(--space-6);
-}
-.ops-empty + .ops-empty-hint {
-  text-align: center;
-  margin-top: calc(var(--space-5) * -1);
-  font-size: var(--text-meta);
-}
 .ops-pick {
   display: grid;
   gap: 2px;
@@ -219,7 +200,7 @@
 .ops-pick button:hover:not(:disabled) { background: var(--color-hover); border-color: transparent; color: var(--color-heading); }
 .ops-pick button[aria-pressed=true] { background: var(--color-selected); color: var(--color-heading); }
 .ops-pick button[aria-pressed=true] > svg { color: var(--color-accent); }
-.ops-pick small:not(.ui-badge) { font-size: var(--text-compact); }
+.ops-pick small { font-size: var(--text-compact); }
 .ops[data-section=tasks] .ops-pick :is(button, .todo-row) > span {
   display: flex;
   align-items: center;
@@ -390,7 +371,6 @@
   overflow-wrap: anywhere;
 }
 .ops-reconcile + .ops-reconcile, .reconcile-receipt + :is(.ops-reconcile, .reconcile-receipt) { border-top: var(--border-rule); }
-.ops-empty.reconcile-empty { color: var(--color-secondary); padding-block: var(--space-3); justify-items: start; text-align: start; }
 .reconcile-receipt .technical-facts summary { color: var(--color-secondary); }
 .ops .reconcile-receipt .technical-facts .ops-facts {
   background: transparent;
@@ -462,7 +442,6 @@
 }
 .ops-provider form > .muted { font-size: var(--text-compact); }
 .ops .ops-provider-index { gap: var(--space-4); }
-.ops :is(.ops-provider-index, .ops-provider-detail) > .ui-callout { max-height: 25dvh; overflow: auto; }
 .ops .ops-provider-index:focus-visible, .ops .ops-provider-detail:focus-visible { outline-offset: 4px; }
 .ops .ops-provider-row { scroll-margin-block: var(--space-1); }
 .ops .ops-provider-detail > .ops-return { display: inline-flex; align-items: center; gap: 6px; }
@@ -650,7 +629,6 @@
   max-width: var(--settings-width-wide);
 }
 .ws-global .ops-header { position: static; background: transparent; border: 0; }
-.ws-global .ops-header > .ui-callout { margin: 0 0 12px; }
 .ws-global .ops-body { padding: 0 0 24px; }
 .ws-global .ops .ops-pick button { min-height: 36px; padding: 6px 8px; border-radius: var(--radius-sm); }
 .ops-split[data-selected="false"] > .ops-index { max-width: 40rem; }
@@ -727,18 +705,6 @@
 .ops .ops-index .channel-todos-toggle:hover:not(:disabled) {
   background: var(--color-hover);
   color: var(--color-heading);
-}
-.task-empty-filter {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1) var(--space-2);
-  padding-inline: var(--space-2);
-  font-size: var(--text-compact);
-}
-.task-empty-filter .button-link {
-  font-size: inherit;
-  padding-inline: 0;
 }
 .ops .channel-todos-count {
   color: var(--color-secondary);
@@ -962,41 +928,6 @@
   color: var(--color-muted);
 }
 .task-byline time { color: var(--color-muted); }
-.task-byline .ui-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  padding: 2px 9px 2px 7px;
-  min-height: 22px;
-  border-radius: var(--radius-pill);
-  border: var(--border-rule);
-  background: var(--color-surface);
-  color: var(--color-secondary);
-  font-size: var(--text-meta);
-  font-weight: var(--weight-semibold);
-  line-height: 1.35;
-}
-.task-byline .ui-badge[data-tone="danger"] {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-  color: var(--color-danger);
-}
-.task-byline .ui-badge[data-tone="warning"] {
-  background: var(--color-warning-soft);
-  border-color: var(--color-warning-border);
-  color: var(--color-warning);
-}
-.task-byline .ui-badge[data-tone="success"] {
-  background: var(--color-success-soft);
-  border-color: var(--color-success-border);
-  color: var(--color-success);
-}
-.task-byline .ui-badge[data-tone="brand"] {
-  background: var(--color-brand-soft);
-  border-color: var(--color-rule-strong);
-  color: var(--color-mention);
-}
 .task-byline .ui-badge .status-mark {
   vertical-align: 0;
   color: currentColor;

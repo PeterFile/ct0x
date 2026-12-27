@@ -754,7 +754,7 @@ function CardRow({ entry, roster, names }: {
       <div className="task-timeline-card-head">
         <div className="task-timeline-card-identity" id={description}>
           {cardIdentity()}
-          <Badge className="ui-badge" data-tone={entry.tone === "neutral" ? undefined : entry.tone}
+          <Badge data-tone={entry.tone === "neutral" ? undefined : entry.tone}
             icon={entry.tone === "danger" && <StatusMark state={entry.sourceKind === "stopped" ? "stopped" : "failed"} />}>
             {entry.badge}
           </Badge>

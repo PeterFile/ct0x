@@ -4,6 +4,8 @@ import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types
 import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
 import { ProviderIcon } from "../operations/ProviderIcon";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
@@ -91,7 +93,7 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
     {withAccount && <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
       changed={!!initial?.provider_id && initial.provider_id !== value.agent} />}
-    {!open && localHTTP(providers, value, selected) && <p className="ui-callout" data-tone="warning">{warning}</p>}
+    {!open && localHTTP(providers, value, selected) && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
     {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
       onClose={next => {
         if (next) {
@@ -302,9 +304,9 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
                 (stored && saved?.thinking_level === next.level ? "已保存" : "表单值") + " 当前型号未列出"}</small></span>
             </button>}
         </div>
-      </div> : <p role="status">{term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"}</p>}
-      {showWarning &&
-        <p className="ui-callout" data-tone="warning">{warning}</p>}
+      </div> : <EmptyState compact align="center" variant={term ? "no-results" : "first-use"}
+        title={term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"} />}
+      {showWarning && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
       <footer>
         <small aria-live="polite">{chosen && <span>{describe(next, chosen)}</span>}
           {required && <span>{required}</span>}

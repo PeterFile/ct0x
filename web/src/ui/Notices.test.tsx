@@ -30,6 +30,15 @@ it("空态支持不同标题级别和次要操作，加载中不重复提交", (
   expect(save).toHaveBeenCalledOnce();
 });
 
+it("状态切换的退场文字不会重复出现在按钮的可访问名称中", () => {
+  const row = (label: string) => <button type="button">文件 <Badge>{label}</Badge></button>;
+  const { rerender } = render(row("编辑中"));
+  expect(screen.getByRole("button")).toHaveAccessibleName("文件 编辑中");
+  rerender(row("已编辑"));
+  expect(screen.getByRole("button")).toHaveAccessibleName("文件 已编辑");
+  expect(screen.queryByRole("status")).toBeNull();
+});
+
 it("徽章只在启用播报时暴露实时状态，更新标签只播报最新值", () => {
   const { rerender } = render(<Badge tone="warning" dot>排队中</Badge>);
   expect(screen.queryByRole("status")).toBeNull();

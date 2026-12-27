@@ -50,10 +50,7 @@
 @container operations (width <= 740px) {
   .usage-report :is(button, select, summary, [tabindex]) { scroll-margin-block-start: 60px; }
 }
-.usage .usage-error { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); color: var(--color-danger); }
-.usage-error span { flex: 1 1 16rem; }
-.usage-error button { min-height: var(--control-height-sm); }
-.usage-report p[role=status], .usage-error { font-size: var(--text-compact); }
+.usage-report p[role=status] { font-size: var(--text-compact); }
 .usage :is(.usage-dates, .usage-filters, .usage-overview, .usage-ranking > div, .usage-axis, .usage-trend p) {
   display: flex;
   align-items: center;

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../Icon";
+import { EmptyState } from "./EmptyState";
 import { Accordion } from "./Accordion";
 import { formatDateTime, formatShortDateTime } from "./format";
 
@@ -145,5 +146,6 @@ export function PickList<T extends { id: string }>({ items, selected, menuOpenId
       <span>{render(item)}</span>
       <Icon name="back" size={16} />
     </button></li>)}
-  </ul> : <p className="ops-empty">{icon && <Icon name={icon} size={30} />}{empty}</p>;
+  </ul> : <EmptyState compact announce={false} variant="no-results" title={empty}
+    align={icon ? "center" : "start"} icon={icon && <Icon name={icon} size={30} />} />;
 }
