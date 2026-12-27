@@ -129,7 +129,7 @@ export function Chart(props: ChartProps) {
             <path fill={`url(#${gradient})`} d={area} />
             {!selection && <path fill="none" d={line} stroke={ink} vectorEffect="non-scaling-stroke" />}
             <AnimatePresence initial={false}>
-              {visible && <motion.g initial={false} exit={exit} transition={{ duration: reduce ? 0 : 0.32 }}>
+              {visible && <motion.g initial={false} exit={exit} transition={reduce ? { duration: 0 } : { delay: 0.03, duration: 0.32 }}>
                 <path fill={ink} fillOpacity={0.16}
                   d={`M${end}L${future("upper").join("L")}L${future("lower").reverse().join("L")}Z`} />
                 <path fill="none" stroke={ink} strokeOpacity={0.8} vectorEffect="non-scaling-stroke"

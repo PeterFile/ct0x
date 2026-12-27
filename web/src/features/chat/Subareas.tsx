@@ -6,6 +6,7 @@ import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
+import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
 import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
@@ -120,13 +121,13 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       <Textarea autoGrow={false} id={field + "-goal"} rows={3} value={draft.description ?? ""} disabled={write.busy} placeholder="补充目标、背景或约束"
         onChange={event => change({ description: event.target.value })} />
     </div>
-    <label>负责人<select value={draft.assignee_member_id ?? ""} disabled={write.busy} aria-invalid={!!missing}
+    <label>负责人<Select value={draft.assignee_member_id ?? ""} disabled={write.busy} aria-invalid={!!missing}
       aria-describedby={missing ? field + "-missing" : undefined}
       onChange={event => change({ assignee_member_id: event.target.value || undefined })}>
       <option value="">频道默认接话人</option>
       {missing && <option disabled value={draft.assignee_member_id}>原负责人不可用</option>}
       {members.map(item => <option key={item.id} value={item.id}>{names.get(item.id)?.recipient}</option>)}
-    </select></label>
+    </Select></label>
     {missing && <p role="alert" id={field + "-missing"}>请改选频道默认接话人或其他可用成员。</p>}
     <TaskRepositoryField choices={repositories} disabled={write.busy} onChange={repository_ids => change({ repository_ids })} />
     <TaskDependencyField path={context.path} request={request} selected={draft.depends_on ?? []}
