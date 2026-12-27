@@ -259,8 +259,13 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(screen.queryByRole("button", { name: /app\.ts/ })).toBeNull();
   });
 
-  it.each(["current", "history"])("opens the selected repository in %s even with duplicate paths", async mode => {
+  it.each(["current", "history", "history with new worktrees"])("opens the selected repository in %s even with duplicate paths", async mode => {
     vi.stubGlobal("EventSource", MockEventSource);
+    const replaced = mode === "history with new worktrees";
+    if (replaced) vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(performance.now());
+      return 1;
+    });
     const files = ["接口仓", "网页仓"].map((name, i) => ({
       key: "key-" + i, path: "shared.txt", type: "modify" as const, additions: 1, deletions: 1,
       tree_id: "tree-" + i, repository_id: "repo-" + i, repository_name: name,
@@ -273,7 +278,11 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     const current = mode === "current" ? run.run_id : "another-turn";
     const workspace = {
       project_id: "p", is_git: false, live: false, turn_id: current, sequence: 1,
-      files: files.map(file => ({ ...file, action: "edited", run_id: current })),
+      files: files.map(file => ({
+        ...file, action: "edited", run_id: current,
+        key: replaced ? "current-" + file.key : file.key,
+        tree_id: replaced ? "current-" + file.tree_id : file.tree_id,
+      })),
     };
     const patch = "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-base\n+task-1\n";
     const picked = { ...files[1], action: "edited", run_id: run.run_id };
@@ -286,13 +295,14 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     render(<ProjectChanges context={panel(request as ApiRequest, {
       focusedChange: { run, file: files[1], ticket: 1 },
     })} />);
+    if (mode !== "current") await screen.findByText("正在查看聊天历史轮次的变更");
     const rows = await screen.findAllByRole("button", { name: /shared\.txt/ });
     await waitFor(() => expect(rows[1]).toHaveAttribute("aria-expanded", "true"));
     await waitFor(() => expect(rows[1]).toHaveFocus());
     expect(rows[0]).toHaveAttribute("aria-expanded", "false");
     expect(rows[0]).toHaveTextContent("接口仓");
     expect(rows[1]).toHaveTextContent("网页仓");
-    expect(Boolean(screen.queryByText("正在查看聊天历史轮次的变更"))).toBe(mode === "history");
+    expect(Boolean(screen.queryByText("正在查看聊天历史轮次的变更"))).toBe(mode !== "current");
     expect(await screen.findByText("task-1")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
     const dialog = within(await screen.findByRole("dialog", { name: /网页仓.*shared\.txt/ }));
@@ -406,9 +416,16 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
       onClearFocusedChange: onClear,
     })} />);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /total\.ts.*已编辑/ })).toHaveAttribute("aria-expanded", "true");
-    });
+    const total = await screen.findByRole("button", { name: /total\.ts.*已编辑/ });
+    await waitFor(() => expect(total).toHaveFocus());
+    expect(total).toHaveAttribute("aria-expanded", "true");
+    const discounts = screen.getByRole("button", { name: /discounts\.ts/ });
+    discounts.focus();
+    fireEvent.click(discounts);
+    act(() => MockEventSource.instances[0].emit("workspace_changes", { ...settledWorkspace, sequence: 6 }));
+    expect(discounts).toHaveFocus();
+    expect(discounts).toHaveAttribute("aria-expanded", "true");
+    expect(total).toHaveAttribute("aria-expanded", "false");
 
     view.rerender(<ProjectChanges context={panel(request as ApiRequest, {
       focusedChange: {
@@ -421,6 +438,7 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
 
     expect(await screen.findByText("正在查看聊天历史轮次的变更")).toBeVisible();
     expect(await screen.findByText("Saved in turn 1")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: /old-note\.md/ })).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "返回当前变更" }));
     expect(onClear).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("feat/checkout")).toBeVisible();
