@@ -24,7 +24,7 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
       const day = date.format(created);
       const quote = message.reply_to_message_id;
       const platform = message.source_kind === "platform";
-      const decision = decisions?.find(item => item.status === "open" && item.source_message_id === message.id && channelPath(item) === path &&
+      const decision = decisions?.find(item => item.relay !== "direct_chat" && item.status === "open" && item.source_message_id === message.id && channelPath(item) === path &&
         item.subarea_id === scope.subarea_id);
       return <Fragment key={message.id}>
         {items.length > 1 && (!index || day !== date.format(new Date(items[index - 1].created_at))) && <div className="inbox-day"><span>{day}</span></div>}

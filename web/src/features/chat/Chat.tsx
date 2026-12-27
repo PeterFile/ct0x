@@ -4,6 +4,7 @@ import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
+import { confirmedAnswer } from "../../api/answers";
 import type { DirectChat } from "../../api/types";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -14,7 +15,7 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
-import { inlineDecisionKind, questionPreview, questionSummary } from "../inbox/inboxData";
+import { inlineDecisionKind, matchesQuestionMessage, questionPreview, questionSummary } from "../inbox/inboxData";
 import { MemberAvatar } from "../members/MemberAvatar";
 import { ExperienceSelection } from "./CollectExperience";
 import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceShare } from "./ExperienceNotice";
@@ -34,7 +35,7 @@ import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
-import { answerDraftKey, answerQuote, canReply, clearSentAnswer, confirmedAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
+import { answerDraftKey, answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
 import { ComposerFileTray } from "./ComposerFileTray";
 import { FileTypeIcon, fileBaseName } from "./FileTypeIcon";
 import { ComposerPopover, type ComposerPopoverGroup, type ComposerPopoverItem } from "./ComposerPopover";
@@ -92,6 +93,7 @@ function avatarKind(source: Message["source_kind"]) {
 
 type RowMetaContext = {
   readOnly: boolean;
+  retiredChatId?: string;
   subareaId?: string;
   hasExperience: boolean;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
@@ -109,9 +111,11 @@ function resolveRowMeta(message: Message, ctx: RowMetaContext) {
     : undefined;
   const files = ctx.changesByMessage.get(message.id);
   const answered = ctx.answersByMessage?.get(message.id);
-  const decision = answered ?? ctx.decisionsByMessage?.get(message.id);
+  const candidate = answered ?? ctx.decisionsByMessage?.get(message.id);
+  const decision = candidate && matchesQuestionMessage(message, candidate, ctx.retiredChatId) ? candidate : undefined;
   const cardKind = answered ? "question" : decision && inlineDecisionKind(decision);
-  const hasQuestionCard = Boolean(!ctx.readOnly && decision && cardKind && ctx.hasAnswer);
+  const hasQuestionCard = Boolean(decision && cardKind && ctx.hasAnswer &&
+    (!ctx.readOnly || decision.relay === "direct_chat" && decision.status !== "open"));
   const linkedTask = message.task_id ? ctx.tasksById?.get(message.task_id) : undefined;
   const notice = !decision ? messageNotice(message, linkedTask) : undefined;
   const constraint = !decision ? ctx.constraints.get(message.id) : undefined;
@@ -196,6 +200,9 @@ type Props = {
   channelName?: string;
   direct?: DirectChat;
   directCheck?: "checking" | "unavailable";
+  questionChecking?: boolean;
+  questionError?: string;
+  onRefreshQuestions?: () => void;
   onDirectChange?: () => void;
   experienceShares?: ReadonlyMap<string, ExperienceShare>;
   onOpenExperience?: (page: ExperiencePage) => void;
@@ -244,7 +251,7 @@ type Props = {
 
 export function Chat({
   channelName, direct, onDirectChange, administratorId, path, subareaId, onLocate, onDeadLetters, renderSubarea, members, messageRevision,
-  experienceShares, onOpenExperience, directCheck,
+  experienceShares, onOpenExperience, directCheck, questionChecking, questionError, onRefreshQuestions,
   changes,
   receiptRevision = 0, policyRevision = 0, visible, composerOnly, composerHost, positions, layoutSignal, inbox, onRead, readOnly: archived,
   jump, mention, decisionsByMessage, answersByMessage, onAnswerHistory, onSubareaHistory, runTargets, activity, activityFresh = false,
@@ -327,16 +334,17 @@ export function Chat({
     return latest;
   }, [feed.items]);
   const { add } = feed;
-  const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly ? undefined : decisionsByMessage,
+  const replies = useReplies(path, activity, feed.items, add, activityFresh, readOnly || direct ? undefined : decisionsByMessage,
     subareaId ? tasksById?.get(subareaId) : undefined);
   const control = useRunStops(path, replies.controls);
   const hasExperience = Boolean(onOpenExperience);
   const hasAnswer = Boolean(onAnswer);
+  const retiredChatId = direct?.read_only ? direct.id : undefined;
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
-    readOnly, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
+    readOnly, retiredChatId, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
     hasAnswer, constraints, tasksById, changesByMessage: changed.byMessage,
   }), [
-    replies.items, timeline.unread, readOnly, subareaId, hasExperience, experienceShares,
+    replies.items, timeline.unread, readOnly, retiredChatId, subareaId, hasExperience, experienceShares,
     answersByMessage, decisionsByMessage, hasAnswer, constraints, tasksById, changed.byMessage,
   ]);
   const seen = timeline.reading && inbox && rows.some(row => row.message.id === inbox.through_message_id);
@@ -1192,6 +1200,10 @@ export function Chat({
     <details><summary>错误详情</summary>{feed.failure}</details>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+    {direct && questionError && <div className="history-state button-row" role="alert">
+      <span>私聊问题读取失败，暂时无法核对答复。{questionError}</span>
+      <button type="button" className="button-link" onClick={onRefreshQuestions}>重新读取问题</button>
+    </div>}
     {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <div className="message-stream" ref={timeline.stream}>
@@ -1225,6 +1237,8 @@ export function Chat({
             const waitingHere = !!decision && decision.status === "open" && waiting?.single?.id === decision.id &&
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
             const questionCard = hasQuestionCard && decision && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
+              direct={direct} unavailable={questionChecking || !!questionError}
+              focused={!!direct && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
               <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
@@ -1384,7 +1398,8 @@ export function Chat({
         </LiveActivity>
         {direct && onDirectChange && <>
           <DirectRead chat={direct} timeline={timeline} messages={feed.items} refresh={onDirectChange} />
-          {!readOnly && <DirectActivity chat={direct} messages={feed.items} revision={messageRevision + Number(activityFresh)}
+          {!readOnly && <DirectActivity chat={direct} messages={feed.items} questions={questionError ? undefined : decisionsByMessage}
+            revision={messageRevision + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
         {changed.error && <div className="button-row history-state" role="alert">

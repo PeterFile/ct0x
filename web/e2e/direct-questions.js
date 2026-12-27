@@ -38,10 +38,10 @@ async page => {
     await page.screenshot({ path: name + "-" + width + ".png", animations: "disabled" });
     if (issue) throw Error(name + " " + issue);
   };
-  const submit = async (root, value) => {
+  const submit = async (root, value, action = "确认答复") => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === "POST" && /\/me\/decisions\/[^/]+\/answer$/.test(new URL(r.url()).pathname)),
-      button(root, "确认答复").click(),
+      button(root, action).click(),
     ]);
     if (!response.ok()) throw Error("答复失败 " + response.status());
     const sent = response.request().postDataJSON();
@@ -73,7 +73,34 @@ async page => {
   const aInbox = await expand(inbox, first);
   if (await answer(aInbox).inputValue() !== month) throw Error("跨入口没有复用第一段私聊的答题草稿");
   await capture("pending", 1200, button(aInbox, "确认答复"));
-  const aReply = await submit(aInbox, month);
+  const pending = await page.evaluate(async () => (await fetch("/api/v1/me/pending-decisions")).json());
+  const original = pending.items.find(item => item.question.text === first);
+  const other = pending.items.find(item => item.question.text === second);
+  if (!original?.direct_chat_id || !other?.direct_chat_id || original.direct_chat_id === other.direct_chat_id) throw Error("无法核对两段私聊的原题");
+  const target = "**/me/decisions/" + original.id + "/answer";
+  const attempts = [];
+  let retrying = false;
+  await page.route(target, async route => {
+    attempts.push(route.request());
+    if (retrying) return route.continue();
+    await route.fulfill({ json: {
+      ...original, direct_chat_id: other.direct_chat_id, status: "answered", answer_progress: "saved", answer_text: month,
+      answer_id: "wrong-receipt", answer_message_id: "wrong-message", answered_at: new Date().toISOString(),
+    } });
+  });
+  await button(aInbox, "确认答复").click();
+  const retry = button(aInbox, "重试原答复");
+  await retry.waitFor();
+  const draft = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), "aw:v1:answer:" + original.id + ":" + original.version);
+  if (attempts.length !== 1 || draft?.question?.text !== month || !await aInbox.getByText(month, { exact: true }).isVisible() ||
+      await inbox.getByText(/答复已保存|答复已接收|工作已恢复/).count()) throw Error("异聊回执清掉了原答复或提前确认了作答");
+  await capture("mismatch", 1200, retry);
+  retrying = true;
+  const aReply = await submit(aInbox, month, "重试原答复");
+  await page.unroute(target);
+  const key = attempts[0].headers()["idempotency-key"];
+  if (attempts.length !== 2 || !key || attempts[1].headers()["idempotency-key"] !== key ||
+      JSON.stringify(attempts[0].postDataJSON()) !== JSON.stringify(attempts[1].postDataJSON())) throw Error("重试没有使用原请求标识和原答复");
   await tab("已答回执");
   await card(inbox, first).filter({ hasText: "答复已保存" }).waitFor();
   await capture("saved", 900, button(inbox, "关闭收件箱"));
