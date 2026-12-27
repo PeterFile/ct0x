@@ -168,17 +168,20 @@ func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) e
 		result = "无法核对远端操作结果，请刷新 GitHub 状态。"
 	}
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
-		current, err := tx.PublicationRequest(q.Scope, q.SourceMessageID)
-		if errors.Is(err, domain.NotFound) {
+		current, readErr := tx.PublicationRequest(q.Scope, q.SourceMessageID)
+		if errors.Is(readErr, domain.NotFound) {
 			return nil
 		}
-		if err != nil {
-			return err
+		if readErr != nil {
+			return readErr
 		}
 		revoked := q.index < len(current.Targets) && current.Targets[q.index].Revoked
 		if current.State == domain.PublicationSettled || revoked {
 			if pushed && q.index < len(current.Targets) && (current.Targets[q.index].Result == "" || revoked) {
-				return publicationNotice(tx, events, q.Scope, q.TaskID, result)
+				if revoked && q.Action == domain.PublicationCreate && errors.Is(err, publicationChanged) {
+					result = "已确认推送。创建 PR 的请求已撤销。"
+				}
+				return publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(q.Target.Name)+"："+result)
 			}
 			return nil
 		}
@@ -198,7 +201,7 @@ func finishPublicationTarget(tx domain.Transaction, events *[]domain.Event, curr
 		return settlePublicationRequest(tx, events, current, target.Result)
 	}
 	notice := publicationText(target.Name) + "：" + target.Result
-	succeeded, remaining := 0, 0
+	succeeded, revoked, remaining := 0, 0, 0
 	for _, item := range current.Targets {
 		if item.Result == "" {
 			remaining++
@@ -206,13 +209,19 @@ func finishPublicationTarget(tx domain.Transaction, events *[]domain.Event, curr
 		if item.Succeeded {
 			succeeded++
 		}
+		if item.Revoked {
+			revoked++
+		}
 	}
 	if remaining == 0 {
 		current.State = domain.PublicationSettled
 		current.Result = publicationResults(current.Targets)
 		if len(current.Targets) > 1 {
 			notice += fmt.Sprintf("\n已确认 %d 个仓库发布成功。", succeeded)
-			if incomplete := len(current.Targets) - succeeded; incomplete > 0 {
+			if revoked > 0 {
+				notice += fmt.Sprintf("已撤销 %d 个仓库的自动发布。", revoked)
+			}
+			if incomplete := len(current.Targets) - succeeded - revoked; incomplete > 0 {
 				notice += fmt.Sprintf("另有 %d 个仓库未完成发布，请核对各仓库的结果。", incomplete)
 			}
 		}
