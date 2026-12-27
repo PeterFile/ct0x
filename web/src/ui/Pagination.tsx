@@ -85,7 +85,7 @@ function PageButton({ direction, onClick, disabled, label }: PageAction & { dire
   const { icon: Icon, label: fallback } = directions[direction];
   return (
     <button type="button" onClick={onClick} disabled={disabled}
-      className={`inline-flex h-8 items-center gap-1 rounded-full bg-raised px-3 text-[13px] font-medium text-fg shadow-ui-hairline enabled:hover:bg-track disabled:opacity-40 ${focusRing}`}>
+      className={`inline-flex h-8 pointer-coarse:h-11 items-center gap-1 rounded-full bg-raised px-3 text-[13px] font-medium text-fg shadow-ui-hairline enabled:hover:bg-track disabled:opacity-40 ${focusRing}`}>
       {direction !== "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
       {label ?? fallback}
       {direction === "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
