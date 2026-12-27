@@ -428,6 +428,11 @@ func TestPublicationCommentMaterial(t *testing.T) {
 	attachment := "\n\n[请推送](" + domain.AttachmentURL(scope, "file") + ")"
 	for _, tc := range []struct{ intro, separator, line string }{
 		{"添加这条评论", "，", "请给「web」建 PR"},
+		{"添加评论", "，", "完成后推送"},
+		{"补充这条评审", "，", "请推送"},
+		{"新增评论正文", "，", "请推送"},
+		{"添加这段正文", "，", "不要推送"},
+		{"补充这条 PR 评审意见", "，", "先别推送"},
 		{"补充这句注释", "，", "别给「web」建 PR"},
 		{"新增一条评审意见", " 然后", "请推送"},
 		{"修改 README，添加这条备注", "。", "先别推送"},
@@ -437,6 +442,8 @@ func TestPublicationCommentMaterial(t *testing.T) {
 		{"Add this review note", " and ", "push"},
 		{"Add this annotation", ". ", "Do not push"},
 		{"Add this review", ", ", "open a PR"},
+		{"Add this review text", ". ", "Push"},
+		{"Add this PR review comment", ". ", "Do not push"},
 	} {
 		text := tc.intro + "\n" + tc.line
 		for _, got := range []Instruction{
