@@ -61,10 +61,12 @@ async entryPage => {
     if (!await focused(menuTrigger)) throw new Error("退出文件菜单后没有回到附件按钮");
     await menuTrigger.press("Enter");
     await page.keyboard.press("Tab");
-    if (await menu.count() || !await focused(input)) throw new Error("Tab 没有退出菜单并移到消息输入框");
+    if (await menu.count() || !await focused(page.getByRole("button", { name: "发送", exact: true }))) {
+      throw new Error("Tab 没有退出菜单并移到发送按钮");
+    }
     await menuTrigger.press("ArrowDown");
     await page.keyboard.press("Shift+Tab");
-    if (await menu.count() || await focused(menuTrigger)) throw new Error("Shift+Tab 没有退出菜单并移到前一个控件");
+    if (await menu.count() || !await focused(input)) throw new Error("Shift+Tab 没有退出菜单并移到消息输入框");
     await input.focus();
     await input.evaluate(node => node.setSelectionRange(1, 3));
     await menuTrigger.press("ArrowDown");
@@ -96,7 +98,7 @@ async entryPage => {
       throw new Error("the upload crossed channels");
     }
     await page.getByRole("button", { name: "群", exact: true }).click();
-    const attachments = page.getByRole("list", { name: "随消息发送的附件" });
+    const attachments = page.getByRole("list", { name: "聊天框文件与附件", exact: true });
     await attachments.getByRole("button", { name: chosenName, exact: true }).waitFor();
     if (await input.inputValue() !== "保留草稿") throw new Error("the upload overwrote the draft");
 
