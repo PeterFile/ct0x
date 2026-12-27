@@ -80,7 +80,8 @@
 .document-editors textarea {
   font: var(--text-small)/var(--leading-chat) var(--font-mono);
   color: var(--color-text);
-  padding: var(--space-3);
+  min-height: var(--control-height);
+  resize: vertical;
 }
 .document-editors textarea[readonly] { color: var(--color-secondary); }
 .document-actions { justify-content: flex-end; }
