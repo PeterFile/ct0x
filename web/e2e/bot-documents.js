@@ -65,9 +65,30 @@ async page => {
   await button("Bot 管理").click();
   await by(by(settings, "article", "林星"), "button", "Bot 文档").press("Enter");
   await editor("USER").waitFor();
+  await page.setViewportSize({ width: 390, height: 820 });
   await tab("USER").press("End");
   if (!await tab("MEMORY").evaluate(node => node === document.activeElement)) throw Error("End 未聚焦 MEMORY.md");
   await page.keyboard.press("Enter");
+  await memory.waitFor();
+  await page.setViewportSize({ width: 320, height: 820 });
+  const visible = await tab("MEMORY").evaluate(async node => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const row = node.closest('[role="tablist"]').parentElement;
+    const tab = node.getBoundingClientRect();
+    const view = row.getBoundingClientRect();
+    return node === document.activeElement && node.getAttribute("aria-selected") === "true" &&
+      tab.left >= view.left + 3.5 && tab.right <= view.right - 3.5 && row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
+  });
+  await page.screenshot({ path: "tabs-320.png" });
+  if (!visible) throw Error("缩窄窗口后 MEMORY.md 和焦点环未完整显示");
+  const manual = await tab("MEMORY").evaluate(async node => {
+    const row = node.closest('[role="tablist"]').parentElement;
+    row.scrollLeft = 0;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return row.scrollLeft;
+  });
+  if (manual !== 0) throw Error("手动滚动标签栏后被拉回");
+  await page.setViewportSize({ width: 1440, height: 900 });
   await memory.fill(original);
   const initial = await submit("MEMORY", original);
   await capture("editor", 1440, memory);

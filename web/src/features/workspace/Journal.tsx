@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
+import { PageHeader } from "../../ui/PageHeader";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
 import type { AnswerInput, Decision } from "../../api/types";
 import { useCatalog } from "../../api/queries";
@@ -84,9 +85,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
   }
 
   return <div className="workspace-page ws-stack write-journal">
-    <header className="page-heading">
-      <h1><Icon name="journal" size={22} />写入待确认</h1>
-    </header>
+    <PageHeader className="page-heading" title={<h1><Icon name="journal" size={22} />写入待确认</h1>} />
     {failure && <p role="alert" className="write-feedback" data-tone="danger">{target} {failure}</p>}
     {receipt && <p role="status" className="write-feedback">{target} <span>{receipt}</span></p>}
     {!writes ? <div className="write-empty">
