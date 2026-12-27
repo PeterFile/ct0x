@@ -22,7 +22,7 @@ const second: DeadLetter = { ...first, id: "failure-2", stage: "delivery", recip
   message: { ...first.message, id: "m2", sequence: 6, content: "核对到账日期", subarea_id: "task" } };
 
 function mount(get: (params: URLSearchParams) => Response | Promise<Response>,
-  post?: (body: DeadLetterInput) => Response | Promise<Response>) {
+  post?: (body: DeadLetterInput) => Response | Promise<Response>, messageId?: string) {
   const writes: { body: DeadLetterInput; key: string | null }[] = [];
   const change = vi.fn();
   const locate = vi.fn();
@@ -40,7 +40,7 @@ function mount(get: (params: URLSearchParams) => Response | Promise<Response>,
   });
   const view = (revision = 0, readOnly = false) => <MemberWork value={{ revision, readOnly, onRun,
     onQuestion: vi.fn(), onRuns: vi.fn(), onMention: vi.fn(), onTask: vi.fn(), onHistory: vi.fn() }}>
-    <DeadLetters path={path} members={members} revision={revision}
+    <DeadLetters messageId={messageId} path={path} members={members} revision={revision}
       trigger={trigger} onClose={vi.fn()} onLocate={locate} onChange={change} readOnly={readOnly} />
   </MemberWork>;
   return { ...render(view()), view, writes, locate, change, onRun };
@@ -49,6 +49,13 @@ function mount(get: (params: URLSearchParams) => Response | Promise<Response>,
 const page = (items: DeadLetter[], next_cursor?: string) => Response.json({ items, next_cursor });
 const button = (name: string) => screen.getByRole("button", { name });
 const checkbox = (name: RegExp) => screen.getByRole("checkbox", { name });
+
+function chooseFilter(name: string, option: string) {
+  if (name === "收件人") fireEvent.click(button("添加筛选"));
+  fireEvent.click(button(name));
+  fireEvent.click(screen.getByRole("radio", { name: option }));
+  fireEvent.click(button("应用"));
+}
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
@@ -68,9 +75,9 @@ it("分页与筛选只作用于当前页，原文、失败目标、历史和子�
   expect(button("批量重放")).toBeDisabled();
   fireEvent.click(button("定位原消息"));
   expect(locate).toHaveBeenCalledWith(second.message);
-  fireEvent.change(screen.getByLabelText("状态"), { target: { value: "archived" } });
-  fireEvent.change(screen.getByLabelText("阶段"), { target: { value: "route" } });
-  fireEvent.change(screen.getByLabelText("收件人"), { target: { value: "c" } });
+  chooseFilter("状态", "已归档");
+  chooseFilter("阶段", "未能安排");
+  chooseFilter("收件人", "已离开");
   fireEvent.change(screen.getByLabelText("搜索死信"), { target: { value: "流水" } });
   await screen.findByText(first.message.content);
   expect(screen.queryByRole("button", { name: "重放" })).toBeNull();
@@ -89,6 +96,8 @@ it("同一失败改派只提交一次，多人路由沿用失败标识，不把�
   fireEvent.click(checkbox(/^林青 后端$/));
   const send = button("改派并重放");
   fireEvent.click(send);
+  expect(screen.getByLabelText("搜索死信")).toBeDisabled();
+  for (const name of ["状态", "阶段", "添加筛选", "移除状态筛选", "全部重置"]) expect(button(name)).toBeDisabled();
   fireEvent.click(send);
   expect(writes).toEqual([{ key: expect.any(String), body: { action: "replay", items: [{ id: first.id, recipient_member_ids: ["a", "b"] }] } }]);
   await act(async () => finish(Response.json({ items: [{ id: first.id, status: "replayed", detail: "已请求重放，等待接收" }] })));
@@ -150,7 +159,7 @@ it("迟到的待处理页不能覆盖已归档筛选，改派用 Escape 取消�
   expect(button("重放")).toBeEnabled();
   fireEvent.change(screen.getByLabelText("搜索死信"), { target: { value: "流水" } });
   fireEvent.change(screen.getByLabelText("搜索死信"), { target: { value: "" } });
-  fireEvent.change(screen.getByLabelText("状态"), { target: { value: "archived" } });
+  chooseFilter("状态", "已归档");
   await screen.findByText(second.message.content);
   await act(async () => finish(page([first])));
   expect(screen.queryByText(first.message.content)).toBeNull();
@@ -199,4 +208,64 @@ it("错误回执保留待确认请求并禁止冲突归档，写入待确认按�
   await screen.findByText("已收到死信请求的回执。");
   expect(writes).toEqual([writes[0], writes[0]]);
   expect(pendingWrites()).toEqual([]);
+});
+
+it("筛选暂存不改变分页和勾选，应用回到第一页，清空状态显式查询全部状态", async () => {
+  const queries: URLSearchParams[] = [];
+  mount(params => {
+    queries.push(params);
+    return params.has("before") || params.get("stage") === "delivery" ? page([second]) : page([first], "next");
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByText(second.message.content);
+  fireEvent.click(checkbox(/选择消息 #6/));
+  fireEvent.click(button("阶段"));
+  const modal = screen.getByRole("dialog", { name: "死信中心" });
+  const choices = within(modal).getByRole("dialog", { name: "阶段" });
+  fireEvent.click(within(choices).getByRole("radio", { name: "未能安排" }));
+  fireEvent.click(within(choices).getByRole("radio", { name: "未能投递" }));
+  expect(within(choices).getByRole("radio", { name: "未能安排" })).not.toBeChecked();
+  expect(checkbox(/选择消息 #6/)).toBeChecked();
+  expect(queries).toHaveLength(2);
+  expect(queries[1].get("before")).toBe("next");
+  fireEvent.click(button("应用"));
+  await screen.findByText(second.message.content);
+  expect(checkbox(/选择消息 #6/)).not.toBeChecked();
+  expect(queries[2].getAll("stage")).toEqual(["delivery"]);
+  expect(queries[2].has("before")).toBe(false);
+  expect(button("批量重放")).toBeDisabled();
+  fireEvent.click(button("移除状态筛选"));
+  await waitFor(() => expect(queries.at(-1)?.get("state")).toBe("all"));
+  expect(queries.at(-1)?.get("stage")).toBe("delivery");
+  fireEvent.click(button("全部重置"));
+  await waitFor(() => expect(queries.at(-1)?.has("stage")).toBe(false));
+  expect(queries.at(-1)?.get("state")).toBe("all");
+});
+
+it("收件人搜索和全部重置保留原消息范围，仅查看全频道退出该范围", async () => {
+  const queries: URLSearchParams[] = [];
+  mount(params => { queries.push(params); return page([first]); }, undefined, "m1");
+  await screen.findByText(first.message.content);
+  expect(screen.getByLabelText("搜索死信")).toHaveFocus();
+  fireEvent.click(button("添加筛选"));
+  expect(button("收件人")).toHaveFocus();
+  fireEvent.click(button("收件人"));
+  const search = screen.getByRole("searchbox", { name: "搜索收件人" });
+  expect(search).toHaveFocus();
+  fireEvent.change(search, { target: { value: "林青" } });
+  expect(screen.queryByRole("radio", { name: "已离开" })).toBeNull();
+  fireEvent.click(screen.getByRole("radio", { name: "林青 前端" }));
+  fireEvent.click(screen.getByRole("radio", { name: "林青 后端" }));
+  expect(queries).toHaveLength(1);
+  fireEvent.click(button("应用"));
+  await waitFor(() => expect(queries.at(-1)?.getAll("recipient_member_id")).toEqual(["b"]));
+  expect(button("收件人")).toHaveTextContent("林青 后端");
+  fireEvent.change(screen.getByLabelText("搜索死信"), { target: { value: "核对" } });
+  fireEvent.click(button("全部重置"));
+  await waitFor(() => expect(queries.at(-1)?.has("recipient_member_id")).toBe(false));
+  expect(queries.at(-1)?.has("q")).toBe(false);
+  expect(queries.every(params => params.get("message_id") === "m1" && params.get("state") === "all")).toBe(true);
+  fireEvent.click(button("查看全频道"));
+  await waitFor(() => expect(queries.at(-1)?.has("message_id")).toBe(false));
+  expect(queries.at(-1)?.get("state")).toBe("open");
 });
