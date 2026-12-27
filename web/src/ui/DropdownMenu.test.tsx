@@ -584,3 +584,70 @@ it("支持受控模式与非受控 defaultOpen 模式", () => {
   expect(onOpenChange).toHaveBeenLastCalledWith(true);
   expect(screen.getByRole("menu")).toBeVisible();
 });
+
+it("无底部可聚焦控件时按 Tab 或 Shift+Tab 关闭菜单，有底部可聚焦按钮时按 Tab 不提前关闭", () => {
+  const groups: DropdownMenuGroup[] = [
+    {
+      items: [
+        { id: "first", label: "第一项" },
+        { id: "second", label: "第二项" },
+      ],
+    },
+  ];
+
+  const { rerender } = render(
+    <DropdownMenu
+      portal
+      trigger={<button type="button">无底栏菜单</button>}
+      groups={groups}
+    />,
+  );
+
+  const portalTrigger = screen.getByRole("button", { name: "无底栏菜单" });
+  fireEvent.click(portalTrigger);
+  const portalMenu = screen.getByRole("menu");
+  fireEvent.keyDown(portalMenu, { key: "Tab" });
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  rerender(
+    <DropdownMenu
+      portal={false}
+      trigger={<button type="button">行内无底栏</button>}
+      groups={groups}
+    />,
+  );
+
+  const inlineTrigger = screen.getByRole("button", { name: "行内无底栏" });
+  fireEvent.click(inlineTrigger);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab", shiftKey: true });
+  expect(screen.queryByRole("menu")).toBeNull();
+
+  rerender(
+    <DropdownMenu
+      searchable
+      footer={api => (
+        <div>
+          <button type="button">清空</button>
+          <button type="button" onClick={() => api.close()}>应用</button>
+        </div>
+      )}
+      trigger={<button type="button">有底栏菜单</button>}
+      groups={groups}
+    />,
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "有底栏菜单" }));
+  const search = screen.getByRole("searchbox");
+  expect(search).toHaveFocus();
+  fireEvent.keyDown(search, { key: "Tab" });
+  expect(screen.getByRole("menu")).toBeVisible();
+
+  const clearButton = screen.getByRole("button", { name: "清空" });
+  clearButton.focus();
+  expect(clearButton).toHaveFocus();
+  expect(screen.getByRole("menu")).toBeVisible();
+
+  search.focus();
+  fireEvent.keyDown(search, { key: "Tab", shiftKey: true });
+  expect(screen.queryByRole("menu")).toBeNull();
+});

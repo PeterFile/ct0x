@@ -342,9 +342,11 @@ function DropdownMenuPanel({
     if (event.key === "Tab") {
       const panel = panelRef.current;
       const extraFocusables = panel
-        ? [...panel.querySelectorAll<HTMLElement>(focusableSelector)].filter(el => el !== searchInputRef.current)
+        ? [...panel.querySelectorAll<HTMLElement>(focusableSelector)].filter(el => el !== searchInputRef.current && el.tabIndex >= 0)
         : [];
-      if (extraFocusables.length === 0) onCloseRef.current(false);
+      const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+      const hasTabTarget = !!target && extraFocusables.some(el => !!(target.compareDocumentPosition(el) & direction));
+      if (!hasTabTarget) onCloseRef.current(false);
       return;
     }
 
