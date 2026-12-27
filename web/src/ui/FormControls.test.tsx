@@ -71,3 +71,19 @@ it("Select 仅渲染原生下拉框并支持占位项与受控变更", () => {
   fireEvent.change(select, { target: { value: "coding" } });
   expect(onChange).toHaveBeenCalledExactlyOnceWith("coding");
 });
+
+it("Submit 禁用时保留操作名称，恢复后按原生表单值提交", () => {
+  const submit = vi.fn();
+  const form = (busy: boolean) => <Form onSubmit={data => submit(data.get("name"))}>
+    <Field name="name" label="项目名" initial="计划" />
+    <Submit label="确认停用" tone="danger-solid" busy={busy} />
+  </Form>;
+  const { rerender } = render(form(true));
+  const button = screen.getByRole("button", { name: "确认停用" });
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(submit).not.toHaveBeenCalled();
+  rerender(form(false));
+  fireEvent.click(button);
+  expect(submit).toHaveBeenCalledExactlyOnceWith("计划");
+});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../Icon";
+import { Button } from "./Button";
 
 export type SelectOption = readonly [id: string, title: string];
 
@@ -9,8 +10,8 @@ export const optional = (data: FormData, name: string) => value(data, name) || u
 export function Submit({ label, busy, tone, primary, className }: {
   label: string; busy: boolean; tone?: "danger" | "danger-solid"; primary?: boolean; className?: string;
 }) {
-  const classes = [tone, primary && "primary", className].filter(Boolean).join(" ") || undefined;
-  return <button type="submit" className={classes} disabled={busy}>{label}</button>;
+  const variant = tone ? "destructive" : primary ? "primary" : "secondary";
+  return <Button type="submit" variant={variant} className={className} disabled={busy}>{label}</Button>;
 }
 
 export function Form({ onSubmit, children, readOnly }: { onSubmit: (data: FormData) => unknown; children: ReactNode; readOnly?: boolean }) {
