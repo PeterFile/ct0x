@@ -1,4 +1,6 @@
-import { memo, useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { memo, useEffect, useId, type ComponentProps, type ReactNode } from "react";
+import { motion, useSpring, useTransform } from "motion/react";
+import { spring, useReduce } from "./useReduce";
 import "./progress.css";
 
 export type ProgressType = "bar" | "segments" | "circle";
@@ -20,80 +22,27 @@ export interface ProgressProps extends Omit<ComponentProps<"div">, "children"> {
   segments?: number;
 }
 
-const STIFFNESS = 420;
-const DAMPING = 34;
+const reveal = (share: number) => `inset(0 ${100 - share * 100}% 0 0 round 9999px)`;
 
-const RING: Record<ProgressSize, { px: number; stroke: number }> = {
-  sm: { px: 48, stroke: 5 },
-  md: { px: 64, stroke: 6 },
-  lg: { px: 80, stroke: 7 },
+const TONES: Record<ProgressTone, string> = {
+  default: "var(--series-1, var(--select))",
+  accent: "var(--select)",
+  success: "var(--success)",
+  warning: "var(--warning)",
+  danger: "var(--danger)",
 };
 
-function reveal(share: number) {
-  const clamped = Math.min(1, Math.max(0, share));
-  return `inset(0 ${((1 - clamped) * 100).toFixed(3)}% 0 0 round 9999px)`;
-}
+const LINE: Record<ProgressSize, { track: string; gap: string; label: string; value: string }> = {
+  sm: { track: "h-1", gap: "gap-1.5", label: "text-[12px] leading-4", value: "text-[12px]" },
+  md: { track: "h-1.5", gap: "gap-2", label: "text-[13px] leading-5", value: "text-[12px]" },
+  lg: { track: "h-2", gap: "gap-2.5", label: "text-[14px] leading-5", value: "text-[13px]" },
+};
 
-function subscribeReducedMotion(onChange: () => void) {
-  const query = typeof window !== "undefined" ? window.matchMedia?.("(prefers-reduced-motion: reduce)") : undefined;
-  query?.addEventListener?.("change", onChange);
-  return () => query?.removeEventListener?.("change", onChange);
-}
-
-function getReducedMotion() {
-  if (typeof window === "undefined") return false;
-  return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
-}
-
-export function useReducedMotionPref() {
-  return useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => false);
-}
-
-function runSpring(
-  state: { current: { pos: number; vel: number; frame: number; timer: number; last: number } },
-  target: number,
-  epsilon: number,
-  delayMs: number,
-  onUpdate: (value: number) => void,
-) {
-  window.clearTimeout(state.current.timer);
-  window.cancelAnimationFrame(state.current.frame);
-
-  const step = (now: number) => {
-    const rawDt = state.current.last ? Math.min(Math.max((now - state.current.last) / 1000, 0), 0.1) : 1 / 60;
-    state.current.last = now;
-    const subSteps = Math.max(1, Math.ceil(rawDt / (1 / 120)));
-    const dt = rawDt / subSteps;
-    for (let i = 0; i < subSteps; i++) {
-      const force = (target - state.current.pos) * STIFFNESS;
-      const drag = -state.current.vel * DAMPING;
-      state.current.vel += (force + drag) * dt;
-      state.current.pos += state.current.vel * dt;
-    }
-
-    if (Math.abs(target - state.current.pos) < epsilon && Math.abs(state.current.vel) < epsilon * 2) {
-      state.current.pos = target;
-      state.current.vel = 0;
-      state.current.frame = 0;
-      onUpdate(target);
-      return;
-    }
-
-    onUpdate(state.current.pos);
-    state.current.frame = window.requestAnimationFrame(step);
-  };
-
-  const launch = () => {
-    state.current.last = 0;
-    state.current.frame = window.requestAnimationFrame(step);
-  };
-
-  if (delayMs > 0) {
-    state.current.timer = window.setTimeout(launch, delayMs);
-  } else {
-    launch();
-  }
-}
+const RING: Record<ProgressSize, { px: number; stroke: number; value: string; label: string }> = {
+  sm: { px: 48, stroke: 5, value: "text-[14px]", label: "text-[12px]" },
+  md: { px: 64, stroke: 6, value: "text-[14px]", label: "text-[13px]" },
+  lg: { px: 80, stroke: 7, value: "text-[16px]", label: "text-[14px]" },
+};
 
 export function formatProgressPercent(value: number) {
   const clamped = Math.min(100, Math.max(0, value));
@@ -103,153 +52,58 @@ export function formatProgressPercent(value: number) {
 }
 
 export const ProgressPercent = memo(function ProgressPercent({
-  value,
-  reduce,
-  animateOnMount = false,
-  className = "",
+  value, reduce, animateOnMount = false, className,
 }: {
   value: number;
   reduce?: boolean;
   animateOnMount?: boolean;
   className?: string;
 }) {
-  const pref = useReducedMotionPref();
-  const skip = reduce ?? pref;
-  const clamped = Math.min(100, Math.max(0, value));
-  const spanRef = useRef<HTMLSpanElement>(null);
-  const mounted = useRef(false);
-  const spring = useRef({ pos: animateOnMount && !skip ? 0 : clamped, vel: 0, frame: 0, timer: 0, last: 0 });
-
+  const preference = useReduce();
+  const skip = reduce ?? preference;
+  const target = Math.min(100, Math.max(0, value));
+  const mv = useSpring(animateOnMount && !skip ? 0 : target, spring);
   useEffect(() => {
-    const node = spanRef.current;
-    if (!node) return;
-    if (skip || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-      spring.current.pos = clamped;
-      spring.current.vel = 0;
-      node.textContent = formatProgressPercent(clamped);
-      mounted.current = true;
-      return;
-    }
-    if (!mounted.current && !animateOnMount) {
-      mounted.current = true;
-      spring.current.pos = clamped;
-      node.textContent = formatProgressPercent(clamped);
-      return;
-    }
-    mounted.current = true;
-    runSpring(spring, clamped, 0.05, 0, next => {
-      if (!spanRef.current) return;
-      const bounded = Math.min(100, Math.max(0, next));
-      spanRef.current.textContent = Math.abs(next - clamped) < 0.06
-        ? formatProgressPercent(clamped)
-        : `${Math.round(bounded)}%`;
-    });
-    return () => {
-      window.clearTimeout(spring.current.timer);
-      window.cancelAnimationFrame(spring.current.frame);
-    };
-  }, [clamped, skip, animateOnMount]);
-
-  return <span ref={spanRef} className={className}>{formatProgressPercent(clamped)}</span>;
+    if (skip) mv.jump(target);
+    else mv.set(target);
+  }, [mv, target, skip]);
+  const text = useTransform(mv, formatProgressPercent);
+  if (skip) return <span className={className}>{formatProgressPercent(target)}</span>;
+  return <motion.span className={className}>{text}</motion.span>;
 });
 
-const SpringFill = memo(function SpringFill({
-  share,
-  delayMs = 0,
-  reduce,
-}: {
-  share: number;
-  delayMs?: number;
-  reduce: boolean;
+export function ProgressTrack({ percent, tone, size, indeterminate }: {
+  percent: number;
+  tone: ProgressTone;
+  size: ProgressSize;
+  indeterminate?: boolean;
 }) {
-  const target = Math.min(1, Math.max(0, share));
-  const ref = useRef<HTMLDivElement>(null);
-  const spring = useRef({ pos: reduce ? target : 0, vel: 0, frame: 0, timer: 0, last: 0 });
-
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    if (reduce || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-      spring.current.pos = target;
-      spring.current.vel = 0;
-      node.style.clipPath = reveal(target);
-      return;
-    }
-    const increasing = target > spring.current.pos;
-    runSpring(spring, target, 0.0015, increasing ? delayMs : 0, next => {
-      if (ref.current) ref.current.style.clipPath = reveal(next);
-    });
-    return () => {
-      window.clearTimeout(spring.current.timer);
-      window.cancelAnimationFrame(spring.current.frame);
-    };
-  }, [target, delayMs, reduce]);
-
+  const reduce = useReduce();
   return (
-    <div
-      ref={ref}
-      className="ui-progress-fill"
-      style={{ clipPath: reveal(reduce ? target : spring.current.pos) }}
-    />
+    <span aria-hidden className={`ui-kit ui-progress-track relative block w-full overflow-hidden rounded-full bg-track ${LINE[size].track}`}>
+      {indeterminate ? (
+        <motion.span
+          key={reduce ? "still" : "sweep"}
+          className={`ui-progress-indeterminate absolute inset-y-0 w-2/5 rounded-full ${reduce ? "left-[30%]" : "left-0"}`}
+          style={{ background: TONES[tone] }}
+          animate={reduce ? { opacity: 0.75 } : { x: ["-100%", "250%"] }}
+          transition={reduce ? { duration: 0 } : { duration: 1.3, repeat: Infinity, ease: "easeInOut" }}
+        />
+      ) : (
+        <motion.span
+          className="absolute inset-0"
+          style={{ background: TONES[tone] }}
+          initial={reduce ? false : { clipPath: reveal(0) }}
+          animate={{ clipPath: reveal(percent / 100) }}
+          transition={reduce ? { duration: 0 } : spring}
+        />
+      )}
+    </span>
   );
-});
-
-const SpringCircle = memo(function SpringCircle({
-  pct,
-  c,
-  radius,
-  stroke,
-  reduce,
-}: {
-  pct: number;
-  c: number;
-  radius: number;
-  stroke: number;
-  reduce: boolean;
-}) {
-  const circumference = 2 * Math.PI * radius;
-  const target = Math.min(1, Math.max(0, pct / 100));
-  const ref = useRef<SVGCircleElement>(null);
-  const spring = useRef({ pos: reduce ? target : 0, vel: 0, frame: 0, timer: 0, last: 0 });
-
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    if (reduce || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
-      spring.current.pos = target;
-      spring.current.vel = 0;
-      node.style.strokeDashoffset = `${circumference * (1 - target)}`;
-      return;
-    }
-    runSpring(spring, target, 0.0015, 0, next => {
-      if (ref.current) {
-        const clamped = Math.min(1, Math.max(0, next));
-        ref.current.style.strokeDashoffset = `${circumference * (1 - clamped)}`;
-      }
-    });
-    return () => {
-      window.clearTimeout(spring.current.timer);
-      window.cancelAnimationFrame(spring.current.frame);
-    };
-  }, [target, circumference, reduce]);
-
-  return (
-    <circle
-      ref={ref}
-      cx={c}
-      cy={c}
-      r={radius}
-      className="ui-progress-ring-stroke"
-      strokeWidth={stroke}
-      strokeLinecap="round"
-      strokeDasharray={circumference}
-      strokeDashoffset={circumference * (1 - (reduce ? target : spring.current.pos))}
-    />
-  );
-});
+}
 
 export function Progress({
-  value = 0,
+  value,
   max = 100,
   type = "bar",
   tone = "default",
@@ -263,16 +117,25 @@ export function Progress({
   className = "",
   ...rest
 }: ProgressProps) {
-  const reduce = useReducedMotionPref();
+  const reduce = useReduce();
   const labelId = useId();
-  const pct = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0;
-  const valueNode = showValue && !indeterminate ? (valueText ?? <ProgressPercent value={pct} reduce={reduce} animateOnMount />) : null;
+  indeterminate ||= !Number.isFinite(value) || !Number.isFinite(max) || max <= 0;
+  const now = indeterminate ? undefined : Math.min(max, Math.max(0, value ?? 0));
+  const pct = now === undefined ? 0 : (now / max) * 100;
+  const fillTone = recovery === "restored" ? "success" : tone;
+  const color = TONES[fillTone];
+  const valueNode = showValue && !indeterminate ? valueText ?? <ProgressPercent value={pct} animateOnMount /> : null;
+  const enter = reduce ? false : undefined;
 
   const aria = {
     role: "progressbar",
+    "data-type": type,
+    "data-size": size,
+    "data-tone": tone,
+    "data-recovery": recovery,
     "aria-valuemin": 0,
-    "aria-valuemax": max,
-    "aria-valuenow": indeterminate ? undefined : Math.min(max, Math.max(0, value)),
+    "aria-valuemax": Number.isFinite(max) && max > 0 ? max : undefined,
+    "aria-valuenow": now,
     "aria-valuetext": indeterminate ? undefined : valueText,
     "aria-labelledby": label ? labelId : undefined,
     "aria-label": label ? undefined : "进度",
@@ -284,78 +147,97 @@ export function Progress({
     const radius = (r.px - r.stroke) / 2;
     const c = r.px / 2;
     return (
-      <div
-        {...aria}
-        {...rest}
-        data-type="circle"
-        data-size={size}
-        data-tone={tone}
-        data-recovery={recovery}
-        className={`ui-progress ui-progress-circle ${className}`.trim()}
-      >
-        <div className="ui-progress-ring" style={{ width: r.px, height: r.px }}>
-          <svg width={r.px} height={r.px} viewBox={`0 0 ${r.px} ${r.px}`} fill="none" aria-hidden="true" className="ui-progress-svg ui-progress-svg-base">
-            <circle cx={c} cy={c} r={radius} className="ui-progress-ring-track" strokeWidth={r.stroke} />
+      <div {...aria} {...rest} className={`ui-kit ui-progress inline-flex items-center gap-3 ${className}`}>
+        <div className="relative shrink-0" style={{ width: r.px, height: r.px }}>
+          <svg width={r.px} height={r.px} viewBox={`0 0 ${r.px} ${r.px}`} fill="none" aria-hidden className="absolute inset-0 -rotate-90">
+            <circle cx={c} cy={c} r={radius} stroke="var(--track)" strokeWidth={r.stroke} />
             {!indeterminate && pct > 0 && (
-              <SpringCircle pct={pct} c={c} radius={radius} stroke={r.stroke} reduce={reduce} />
+              <motion.circle
+                cx={c}
+                cy={c}
+                r={radius}
+                stroke={color}
+                strokeWidth={r.stroke}
+                strokeLinecap="round"
+                initial={enter ?? { pathLength: 0 }}
+                animate={{ pathLength: pct / 100 }}
+                transition={reduce ? { duration: 0 } : spring}
+              />
             )}
           </svg>
           {indeterminate && (
-            <svg width={r.px} height={r.px} viewBox={`0 0 ${r.px} ${r.px}`} fill="none" aria-hidden="true" className="ui-progress-svg ui-progress-spin">
-              <circle cx={c} cy={c} r={radius} className="ui-progress-ring-stroke" strokeWidth={r.stroke} strokeLinecap="round" pathLength={100} strokeDasharray="25 100" />
-            </svg>
+            <motion.svg
+              key={reduce ? "still" : "spin"}
+              width={r.px}
+              height={r.px}
+              viewBox={`0 0 ${r.px} ${r.px}`}
+              fill="none"
+              aria-hidden
+              className="absolute inset-0"
+              animate={reduce ? undefined : { rotate: 360 }}
+              transition={{ duration: 1, repeat: Infinity, ease: "linear" }}
+            >
+              <circle cx={c} cy={c} r={radius} stroke={color} strokeWidth={r.stroke} strokeLinecap="round" pathLength={100} strokeDasharray="25 100" />
+            </motion.svg>
           )}
-          {valueNode && size !== "sm" && <span className="ui-progress-ring-value">{valueNode}</span>}
+          {valueNode && size !== "sm" && (
+            <span className={`absolute inset-0 grid place-items-center font-medium tabular-nums text-fg ${r.value}`}>{valueNode}</span>
+          )}
         </div>
-        {valueNode && size === "sm" && <span className="ui-progress-value">{valueNode}</span>}
-        {label && <span id={labelId} className="ui-progress-label">{label}</span>}
+        {valueNode && size === "sm" && <span className={`font-medium leading-5 tabular-nums text-fg ${r.value}`}>{valueNode}</span>}
+        {label && (
+          <span id={labelId} className={`font-medium leading-5 tracking-[-0.003em] text-fg ${r.label}`}>
+            {label}
+          </span>
+        )}
       </div>
     );
   }
 
+  const l = LINE[size];
   return (
-    <div
-      {...aria}
-      {...rest}
-      data-type={type}
-      data-size={size}
-      data-tone={tone}
-      data-recovery={recovery}
-      className={`ui-progress ui-progress-line ${className}`.trim()}
-    >
+    <div {...aria} {...rest} className={`ui-kit ui-progress flex min-w-0 w-full flex-col ${l.gap} ${className}`}>
       {(label || valueNode) && (
-        <div className="ui-progress-head">
-          {label && <span id={labelId} className="ui-progress-label">{label}</span>}
-          {valueNode && <span className="ui-progress-value">{valueNode}</span>}
+        <div className="flex items-baseline justify-between gap-3">
+          {label && (
+            <span id={labelId} className={`min-w-0 truncate font-medium tracking-[-0.003em] text-fg ${l.label}`}>
+              {label}
+            </span>
+          )}
+          {valueNode && <span className={`ml-auto shrink-0 tabular-nums text-fg-muted ${l.value}`}>{valueNode}</span>}
         </div>
       )}
 
       {type === "segments" ? (
-        <div className="ui-progress-segments">
+        <div className={`flex w-full gap-1 ${l.track}`}>
           {Array.from({ length: segments }, (_, i) => {
             const fill = Math.min(1, Math.max(0, (pct / 100) * segments - i));
             return (
-              <div key={i} className="ui-progress-segment">
+              <div key={i} className="ui-progress-segment relative h-full min-w-0 flex-1 overflow-hidden rounded-full bg-track">
                 {indeterminate ? (
-                  <div
-                    className="ui-progress-segment-pulse"
-                    style={{ animationDelay: `${i * 140}ms` }}
+                  <motion.div
+                    key={reduce ? "still" : "pulse"}
+                    className="ui-progress-segment-pulse absolute inset-0 rounded-full"
+                    style={{ background: color }}
+                    initial={reduce ? false : { opacity: 0 }}
+                    animate={reduce ? { opacity: 0.55 } : { opacity: [0, 1, 0] }}
+                    transition={reduce ? { duration: 0 } : { duration: 1.4, repeat: Infinity, ease: "easeInOut", delay: i * 0.14 }}
                   />
                 ) : (
-                  <SpringFill share={fill} delayMs={i * 40} reduce={reduce} />
+                  <motion.div
+                    className="absolute inset-0"
+                    style={{ background: color }}
+                    initial={enter ?? { clipPath: reveal(0) }}
+                    animate={{ clipPath: reveal(fill) }}
+                    transition={reduce ? { duration: 0 } : { ...spring, delay: i * 0.04 }}
+                  />
                 )}
               </div>
             );
           })}
         </div>
       ) : (
-        <div className="ui-progress-track">
-          {indeterminate ? (
-            <div className="ui-progress-indeterminate" />
-          ) : (
-            <SpringFill share={pct / 100} reduce={reduce} />
-          )}
-        </div>
+        <ProgressTrack percent={pct} tone={fillTone} size={size} indeterminate={indeterminate} />
       )}
     </div>
   );

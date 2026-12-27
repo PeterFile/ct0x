@@ -128,7 +128,7 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   await click("刷新额度助手 本机配置额度", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
   await click("关闭Codex 工作账号 5 小时提醒", quotasPath + "/dismiss", "POST", { id: "first" });
   fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "75" } });
-  fireEvent.click(screen.getByRole("checkbox", { name: "自动监控额度" }));
+  fireEvent.click(screen.getByRole("switch", { name: "自动监控额度" }));
   await click("保存设置", quotasPath, "PUT", { monitoring: false, threshold: 75 });
 });
 
@@ -214,6 +214,8 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新 Codex 额度" }));
   await waitFor(() => expect(fiveHourBar).toHaveAttribute("aria-busy", "true"));
+  expect(fiveHourBar).not.toHaveAttribute("aria-valuenow");
+  expect(fiveHourBar).not.toHaveAttribute("aria-valuetext");
   expect(pendingWrites()).toEqual([]);
   expect(within(popover).getByText("正在确认恢复…")).toBeVisible();
 
@@ -573,4 +575,60 @@ it("左下角模型余额入口居中留白、比例与设置刷新图标统一�
   expect(monitorTsx).toMatch(/<Icon\s+name="alertTriangle"\s+size=\{14\}\s+className="quota-chip-alert"\s*\/>/);
   expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:hover:not\(:disabled\),\s*\.ws-utility\s+\.quota-shortcut:enabled:active,\s*\.ws-utility\s+\.quota-shortcut\[aria-expanded="true"\]\s*\{[^}]*background:\s*transparent/);
   expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:focus-visible\s*\{[^}]*background:\s*var\(--color-selected-strong\)/);
+});
+
+it("已用提醒线只提交 1 至 94 的整数，无效草稿失焦和回车后不会退回已保存的值", async () => {
+  const request = vi.fn().mockResolvedValue(report);
+  const reload = vi.fn();
+  function View() {
+    const write = useWrite(request, vi.fn());
+    return <Quotas.Provider value={{ data: report, providers, reload }}>
+      <QuotaSettings providers={providers} write={write} />
+    </Quotas.Provider>;
+  }
+  render(<View />);
+  const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: /已用达到/ });
+  const save = screen.getByRole("button", { name: "保存设置" });
+  for (const value of ["", "0", "94.5", "50.5", "95"]) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.blur(field);
+    fireEvent.click(save);
+    expect(field).toBeInvalid();
+    expect(field.value).toBe(value);
+    expect(request).not.toHaveBeenCalled();
+  }
+  for (const threshold of [1, 94]) {
+    fireEvent.change(field, { target: { value: String(threshold) } });
+    fireEvent.click(save);
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(request).toHaveBeenLastCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold } });
+  }
+});
+
+it("没有可读百分比时不显示额度，过期快照增加时不宣告恢复", () => {
+  const request = vi.fn();
+  function View({ item }: { item: AccountQuota }) {
+    const write = useWrite(request, vi.fn());
+    const data = { ...report, items: [item], alerts: [] };
+    return <Quotas.Provider value={{ data, providers, reload: vi.fn() }}>
+      <QuotaShortcut />
+      <AccountUsage provider={providers[0]} account={account} write={write} />
+    </Quotas.Provider>;
+  }
+  const windows = [{ key: "five_hour", minutes: 300, used_percent: NaN }];
+  const { rerender } = render(<View item={{ ...current, status: "unknown", windows }} />);
+  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
+  expect(shortcut).not.toHaveTextContent("%");
+  fireEvent.click(shortcut);
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByRole("meter")).toBeNull();
+  rerender(<View item={current} />);
+  expect(screen.getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
+  const refreshed = { ...current, windows: [{ ...windows[0], used_percent: 0 }] };
+  rerender(<View item={{ ...refreshed, stale: true }} />);
+  expect(screen.queryByText(/已恢复/)).toBeNull();
+  rerender(<View item={refreshed} />);
+  expect(screen.getByText("+85% 已恢复")).toBeVisible();
+  expect(request).not.toHaveBeenCalled();
 });

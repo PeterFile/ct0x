@@ -4,7 +4,7 @@ import { providerName } from "../../api/accounts";
 import type { AccountQuota, QuotaAlert, QuotaReport, QuotaWindow } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
-import { Progress, ProgressPercent, type ProgressTone } from "../../ui/Progress";
+import { formatProgressPercent as formatRemainingPercent, Progress, ProgressPercent, ProgressTrack, type ProgressTone } from "../../ui/Progress";
 import { ProviderIcon } from "../operations/ProviderIcon";
 
 export type QuotaRoute = "usage" | "providers" | "accounts";
@@ -60,6 +60,10 @@ export function quotaWindowKey(item: Pick<AccountQuota, "provider_id" | "account
   return `${item.provider_id}:${item.account_id}:${item.auth_revision}:${key}`;
 }
 
+export function reportedWindows(item: AccountQuota) {
+  return (item.windows ?? []).filter(({ used_percent }) => Number.isFinite(used_percent) && used_percent >= 0 && used_percent <= 100);
+}
+
 export function isFiveHourWindow(window: QuotaWindow) {
   return window.key === "five_hour" || window.key.endsWith("/five_hour") || window.minutes === 300;
 }
@@ -110,12 +114,7 @@ export function formatResetCountdown(resetsAt: string, now: number): ResetCountd
   return { text: parts.slice(0, 2).join(" "), expired: false };
 }
 
-export function formatRemainingPercent(value: number) {
-  const clamped = Math.min(100, Math.max(0, value));
-  if (clamped > 0 && clamped < 0.1) return "<0.1%";
-  if (clamped > 99.9 && clamped < 100) return ">99.9%";
-  return `${Number(clamped.toFixed(1))}%`;
-}
+export { formatRemainingPercent };
 
 function formatDelta(value: number) {
   const rounded = Number(value.toFixed(1));
@@ -204,7 +203,7 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
       ?? items[0];
     if (!primary) continue;
 
-    const sortedWindows = [...(primary.windows ?? [])].sort((a, b) => windowSortRank(a) - windowSortRank(b));
+    const sortedWindows = reportedWindows(primary).sort((a, b) => windowSortRank(a) - windowSortRank(b));
     const tightest = pickTightestWindow(sortedWindows);
     const lowestRemaining = tightest ? Math.max(0, Math.min(100, 100 - tightest.used_percent)) : undefined;
     const externalWindow = pickExternalWindow(sortedWindows);
@@ -500,7 +499,7 @@ export function QuotaPopover({
 
               const summaryWindow = entry.externalWindow ?? entry.tightest;
               const summaryCountdown = summaryWindow?.resets_at ? formatResetCountdown(summaryWindow.resets_at, now) : undefined;
-              const summaryRem = entry.externalRemaining ?? entry.lowestRemaining ?? 0;
+              const summaryRem = entry.externalRemaining ?? entry.lowestRemaining;
 
               return (
                 <section key={entry.providerId} className="quota-provider-row" data-expanded={isExpanded || undefined} aria-label={`${entry.name}额度`}>
@@ -520,10 +519,13 @@ export function QuotaPopover({
                       {!isExpanded ? (
                         <span className="quota-provider-summary" data-tone={entry.externalTone}>
                           {summaryCountdown && <span className="quota-summary-time">{summaryCountdown.text}</span>}
-                          <span className="quota-mini-track" aria-hidden="true">
-                            <span className="quota-mini-fill" style={{ width: `${summaryRem}%` }} />
-                          </span>
-                          <span className="quota-summary-pct">{formatRemainingPercent(summaryRem)}</span>
+                          {summaryRem !== undefined && <>
+                            <span className="quota-mini-track">
+                              <ProgressTrack percent={summaryRem} size="sm"
+                                tone={entry.externalTone === "normal" ? "default" : entry.externalTone} />
+                            </span>
+                            <span className="quota-summary-pct">{formatRemainingPercent(summaryRem)}</span>
+                          </>}
                           <Icon name="chevronRight" size={13} className="quota-chevron" />
                         </span>
                       ) : (
@@ -559,7 +561,7 @@ export function QuotaPopover({
                         const tone = windowTone(window, threshold, short);
                         const countdown = window.resets_at ? formatResetCountdown(window.resets_at, now) : undefined;
                         const awaitingRecovery = Boolean(countdown?.expired && window.used_percent > 0);
-                        const delta = recovered.get(quotaWindowKey(entry.item, window.key));
+                        const delta = entry.isHealthy ? recovered.get(quotaWindowKey(entry.item, window.key)) : undefined;
                         const indeterminate = isRefreshing && awaitingRecovery;
                         const recovery = delta ? "restored" : awaitingRecovery ? "pending" : undefined;
                         const labelText = quotaWindowLabel(window.key);
@@ -601,7 +603,7 @@ export function QuotaPopover({
                               indeterminate={indeterminate}
                               recovery={recovery}
                               aria-label={accessibleName}
-                              aria-valuetext={`剩余 ${formatRemainingPercent(rem)}${countdown ? (countdown.expired ? "，待确认恢复" : `，距重置 ${countdown.text}`) : ""}`}
+                              valueText={`剩余 ${formatRemainingPercent(rem)}${countdown ? (countdown.expired ? "，待确认恢复" : `，距重置 ${countdown.text}`) : ""}`}
                             />
                           </div>
                         );

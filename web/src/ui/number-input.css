@@ -1,0 +1,19 @@
+.ui-kit.ui-number-input input[type="number"] {
+  appearance: textfield;
+  min-height: 0;
+  height: 100%;
+  background: transparent;
+  color: transparent;
+  font: inherit;
+}
+.ui-number-input input::-webkit-inner-spin-button,
+.ui-number-input input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.ui-kit.ui-number-input input[type="number"]:focus {
+  color: var(--fg);
+}
+.ui-number-input [aria-hidden]:has(+ input[type="number"]:focus) {
+  visibility: hidden;
+}
