@@ -3,32 +3,22 @@ import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } f
 import { useRead, type PanelContext } from "../operations/shared";
 import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLink";
 import { Icon } from "../../Icon";
+import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 import { Budgets } from "./Budgets";
 import { UsageTrend } from "./UsageTrend";
 
-type Period = { from: string; to: string };
 type RankedShare = Pick<UsageShare, "id" | "name" | "project_id" | "project_name" | "channel_name" | "member_name"> & { shortID?: string };
 type Selection = Partial<Record<UsageDimension, RankedShare>>;
 const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" };
 const dimensions = Object.keys(labels) as UsageDimension[];
 
 function recent(length: number): Period {
-  function day(offset: number) {
-    const now = new Date();
-    now.setDate(now.getDate() - offset);
-    return [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, "0")).join("-");
-  }
-  return length ? { from: day(length - 1), to: day(0) } : { from: "", to: "" };
+  return length ? { from: localDay(1 - length), to: localDay() } : { from: "", to: "" };
 }
 
 const linkedDimensions = ["project", "channel", "task", "member"] as const;
-
-function validDay(value: string | null): value is string {
-  if (!value || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value) || value.startsWith("0000")) return false;
-  const day = new Date(value);
-  return Number.isFinite(day.getTime()) && day.toISOString().slice(0, 10) === value;
-}
 
 function readFilters() {
   const params = readView().page === "usage" ? viewParams() : new URLSearchParams();
@@ -66,6 +56,13 @@ function dateLabel({ from, to }: Period) {
   return !from ? "全部日期" : from === to ? from : from + " 至 " + to;
 }
 
+const periods = [
+  { value: 1, label: "今天" },
+  { value: 7, label: "近 7 天" },
+  { value: 30, label: "近 30 天" },
+  { value: 0, label: "全部日期" },
+];
+
 function Dates({ period, onChange }: { period: Period; onChange: (period: Period) => void }) {
   const [invalid, setInvalid] = useState(false);
   const [draft, setDraft] = useState(period);
@@ -79,14 +76,16 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
     setDraft(next);
     if (!next.from || !next.to || next.from <= next.to) setInvalid(false);
   }
+  const selected = periods.find(item => {
+    const value = recent(item.value);
+    return value.from === period.from && value.to === period.to;
+  });
   return <div className="usage-dates">
-    <div className="usage-presets" role="group" aria-label="日期范围">
-      {[1, 7, 30, 0].map(n => {
-        const value = recent(n);
-        return <button type="button" key={n} aria-pressed={value.from === period.from && value.to === period.to}
-          onClick={() => { setDraft(value); setInvalid(false); onChange(value); }}>{n === 1 ? "今天" : n ? `近 ${n} 天` : "全部日期"}</button>;
-      })}
-    </div>
+    <SegmentedControl label="日期范围" className="usage-presets" items={periods} value={selected?.value} onChange={days => {
+      const value = recent(days);
+      edit(value);
+      onChange(value);
+    }} />
     <form aria-label="自选日期" onSubmit={event => {
       event.preventDefault();
       if (required && (!draft.from || !draft.to)) return;
@@ -94,6 +93,7 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
       setInvalid(false);
       onChange(draft);
     }}>
+      <DateRangePicker mode="range" label="日历选取" value={draft} onChange={edit} />
       <input type="date" name="from" aria-label="开始日期" aria-invalid={invalid || undefined} value={draft.from} required={required}
         onChange={event => edit({ ...draft, from: event.target.value })} />
       <span>至</span>
