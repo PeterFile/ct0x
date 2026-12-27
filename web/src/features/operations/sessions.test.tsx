@@ -169,6 +169,9 @@ it("日志与本代、成员和频道分别核实，错误轮次不展示消息�
   fireEvent.click(area.getByRole("button", { name: "更早的轮次" }));
   expect(await area.findByRole("alert")).toHaveTextContent("轮次与当前会话不符");
   expect(area.queryByRole("button", { name: "查看答复" })).toBeNull();
+  const controls = within(area.getByRole("navigation", { name: "会话轮次分页" }));
+  expect(controls.getAllByRole("button")).toHaveLength(1);
+  expect(controls.getByRole("button", { name: "回到第一页" })).toBeEnabled();
   fireEvent.click(area.getByRole("button", { name: "回到第一页" }));
   expect(await area.findByRole("button", { name: "查看答复" })).toBeVisible();
   expect(request.mock.calls.filter(([url]) => url === rounds)).toHaveLength(3);

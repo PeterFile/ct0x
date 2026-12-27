@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, Message, Page, Task } from "../../api/types";
+import { Input } from "../../ui/Input";
 import { CursorPagination } from "../../ui/Pagination";
 import { questionPreview } from "../inbox/inboxData";
 import { plainMessageExcerpt } from "./MessageContent";
@@ -306,7 +307,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       if (term === search && !before) retry();
       show({ search: term, cursors: [] });
     }}>
-      <input ref={inputRef} name="q" type="search" aria-label="搜索历史" placeholder="搜索频道消息" autoFocus
+      <Input ref={inputRef} name="q" type="search" aria-label="搜索历史" placeholder="搜索频道消息" autoFocus
         value={input}
         onCompositionStart={() => {
           composing.current = true;
@@ -325,13 +326,12 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           remember({ input: next });
           cancelDebounce();
           if (!composing.current) scheduleSearch(next);
-        }} />
-      {input ?
-        <button key="clear" type="button" className="icon-button" aria-label="清除搜索" onClick={event => {
+        }}
+        trailing={input && <button key="clear" type="button" className="icon-button" aria-label="清除搜索" onClick={event => {
           event.currentTarget.form?.querySelector("input")?.focus();
           clearInput();
-        }}><Icon name="close" size={16} /></button> :
-        <button key="submit" type="submit" className="button-ghost history-recent"><Icon name="search" size={14} />最近消息</button>}
+        }}><Icon name="close" size={16} /></button>} />
+      {!input && <button key="submit" type="submit" className="button-ghost history-recent"><Icon name="search" size={14} />最近消息</button>}
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>

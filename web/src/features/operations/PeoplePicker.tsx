@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Input } from "../../ui/Input";
 import type { Member } from "../../api/types";
 
 export type Person = Pick<Member, "id" | "name" | "role" | "provider_id" | "model">;
@@ -158,10 +159,9 @@ export function PeoplePicker(props: Props) {
       }}><Icon name="search" size={15} /></button>
     {open && <div className="picker-panel" ref={panel}>
       <div className="picker-current">{label} {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
-      <input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
+      <Input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
-        value={query} onChange={event => {
-          const text = event.currentTarget.value;
+        value={query} onValueChange={text => {
           setHighlight(results(text)[0]?.id ?? "");
           setQuery(text);
         }}

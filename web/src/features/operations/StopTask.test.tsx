@@ -10,7 +10,7 @@ const scope = { project_id: "项目", channel_id: "c" };
 const initial = { ...scope, id: "t/2", title: "核对附录", description: "保留每行", revision: 1, status: "running" };
 const path = "/api/v1/projects/" + encodeURIComponent(scope.project_id) + "/channels/c/tasks/t%2F2";
 
-it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，保留原因并在停止后隐藏入口 %s", async reason => {
+it.each(["  ", " 校对来源 ", " 第一条\n第二条 "])("从更多菜单弹窗确认停止全任务，保留原因并在停止后隐藏入口 %s", async reason => {
   let resolve!: () => void;
   let stopped = false;
   const request = vi.fn(async (url: string, _options?: Parameters<ApiRequest>[1]) => {
@@ -78,6 +78,7 @@ it.each(["  ", " 校对来源 "])("从更多菜单弹窗确认停止全任务，
   const submit = area.getByRole("button", { name: "确认停止任务" });
   fireEvent.click(submit);
   expect(submit).toBeDisabled();
+  expect(input).toHaveAttribute("readonly");
   expect(area.getByRole("button", { name: "取消" })).toBeDisabled();
   expect(area.getByRole("button", { name: "关闭停止任务" })).toBeDisabled();
   fireEvent.keyDown(modal, { key: "Escape" });

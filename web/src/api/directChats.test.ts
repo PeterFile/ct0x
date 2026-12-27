@@ -140,3 +140,53 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
 });
+
+const pin = { repository_id: "repo", base_commit: "a".repeat(40), source_revision: "1".repeat(64) };
+const target = path + "/branches";
+const source = { direct_chat_id: "original", message_id: "m" };
+
+it("只允许用已关联项目的仓库标识、完整提交和来源校验值请求独立工作树", async () => {
+  const body = { source, bot_id: "bot", worktree: pin };
+  for (const worktree of [null, {}, { ...pin, repository_id: "../repo" }, { ...pin, base_commit: "HEAD" },
+    { ...pin, base_commit: "a".repeat(41) }, { ...pin, base_commit: "A".repeat(40) }, { ...pin, source_revision: "1".repeat(40) },
+    { ...pin, source_revision: "G".repeat(64) }, { ...pin, root_path: "/private" }, { ...pin, repository_name: "代码" }]) {
+    await expect(request(target, { ...post, branchProject: "p", body: { ...body, worktree } })).rejects.toThrow(/私聊/);
+  }
+  for (const branchProject of [undefined, "", "../project"]) {
+    await expect(request(target, { ...post, branchProject, body })).rejects.toThrow(/私聊/);
+  }
+  expect(fetch).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+});
+
+it.each([40, 64])("独立工作树回执与原项目、仓库、%i 位提交或来源不符时只按原标识重试", async length => {
+  const worktree = { ...pin, base_commit: "b".repeat(length) };
+  const body = { source, bot_id: "bot", title: "试校", worktree };
+  const original = { ...post, branchProject: "p", body };
+  const branch = { source, source_title: "原文", message_count: 1, anchor_message_id: "copy" };
+  const receipt = { id: "new", project_id: "p", bot_id: "bot", title: body.title, unread: 0, through_message_id: "copy", last_message_id: "copy" };
+  const base = { ...worktree, repository_name: "排版" };
+  const changes = [{ repository_id: "another" }, { base_commit: "c".repeat(length) }, { source_revision: "2".repeat(64) }];
+  for (const invalid of [undefined, null, worktree, { ...base, repository_name: " " }, { ...base, path: "/private" },
+    ...changes.map(change => ({ ...base, ...change }))]) {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...receipt, branch: { ...branch, worktree: invalid } }));
+    await expect(request(target, original)).rejects.toThrow(/回执/);
+    expect(pendingWrites()).toEqual([{ ...original, path: target, key: expect.any(String) }]);
+  }
+  const [saved] = pendingWrites();
+  for (const change of changes) {
+    await expect(request(target, { ...saved, body: { ...body, worktree: { ...worktree, ...change } } })).rejects.toThrow(/原写入/);
+  }
+  await expect(request(target, { ...saved, branchProject: "other" })).rejects.toThrow(/原写入/);
+  const result = { ...receipt, branch: { ...branch, worktree: base } };
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...result, project_id: "other" })).mockResolvedValueOnce(Response.json(result));
+  await expect(request(target, saved)).rejects.toThrow(/回执/);
+  await expect(request(target, saved)).resolves.toEqual(result);
+  expect(pendingWrites()).toEqual([]);
+  for (const [, init] of vi.mocked(fetch).mock.calls) {
+    expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(saved.key);
+    expect(JSON.parse(String(init?.body))).toEqual(body);
+  }
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(result));
+  await expect(request(target, { ...original, body: { source, bot_id: body.bot_id, title: body.title } })).rejects.toThrow(/回执/);
+});

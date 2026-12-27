@@ -163,11 +163,22 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BranchWorktreeInput {
+  repository_id: ID;
+  base_commit: string;
+  source_revision: string;
+}
+
+export interface BranchWorktree extends BranchWorktreeInput {
+  repository_name: string;
+}
+
 export interface BranchInput {
   source: BranchSource;
   bot_id: ID;
   title?: string;
   model?: BotModel;
+  worktree?: BranchWorktreeInput;
 }
 
 export interface ChatBranch {
@@ -176,6 +187,7 @@ export interface ChatBranch {
   message_count: number;
   anchor_message_id: ID;
   model?: BotModel;
+  worktree?: BranchWorktree;
 }
 
 export interface DirectChat extends DirectChatInput {
@@ -884,6 +896,10 @@ export interface DiffPreview {
 }
 
 export interface WorkspaceFileChange {
+  source?: RunChanges["source"];
+  tree_id?: ID;
+  repository_id?: ID;
+  repository_name?: string;
   key: string;
   path: string;
   old_path?: string;
@@ -907,6 +923,12 @@ export interface WorkspaceChanges {
   sequence: number;
   files: WorkspaceFileChange[];
   partial?: boolean;
+}
+
+export interface ChangeFilePage extends WorktreeDiffPage {
+  file?: WorkspaceFileChange;
+  content?: string;
+  truncated?: boolean;
 }
 
 export interface WorkspaceFileContent {
@@ -1088,6 +1110,7 @@ export interface DriverSpec {
 }
 
 export interface ProviderStatus extends DriverSpec {
+  boundary_enforcement?: "os_sandbox" | "unavailable";
   models?: ProviderModel[];
   path?: string;
   version?: string;
@@ -1424,6 +1447,7 @@ export type REST = {
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`GET ${ProjectPath}/repositories`, Response<ProjectRepository[]>>
+  & Record<`GET ${RepositoryPath}/branch-base`, Response<BranchWorktree>>
   & Record<`POST ${ProjectPath}/repositories`, Command<ProjectRepositoryInput, ProjectRepository>>
   & Record<`PATCH ${RepositoryPath}`, Command<ProjectRepositoryUpdate, ProjectRepository>>
   & Record<`DELETE ${RepositoryPath}` | `DELETE ${RepositoryPath}/setup/trust`, Command<null, ProjectRepository>>
@@ -1433,7 +1457,7 @@ export type REST = {
   & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
   & Record<`DELETE ${ProjectPath}` | `DELETE ${ChannelPath}`, Command<ScopeDeleteInput, ScopeDeleteReceipt>>
   & Record<`GET ${ProjectPath}/changes`, Query<PageQuery & { channel_id?: ID; task_id?: ID; run_id?: ID; message_ids?: string }, Page<RunChanges>>>
-  & Record<`GET ${ProjectPath}/changes/{run}/file`, Query<{ key: string }, WorktreeDiffPage>>
+  & Record<`GET ${ProjectPath}/changes/{run}/file`, Query<{ key: string; content?: "1" }, ChangeFilePage>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>

@@ -104,6 +104,6 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
       </div>
     </section>
     {dialogFile && <ChangesDialog trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
-      onClose={() => setDialogFile(undefined)} />}
+      onSelectFile={onSelectFile} onClose={() => setDialogFile(undefined)} />}
   </>;
 }

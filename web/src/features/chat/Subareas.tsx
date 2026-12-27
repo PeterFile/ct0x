@@ -4,7 +4,9 @@ import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../a
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
+import { Textarea } from "../../ui/Textarea";
 import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
 import { TaskDependencyField } from "../operations/TaskDependencyField";
@@ -110,12 +112,12 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     </p>
     <div className="ws-field">
       <div><label htmlFor={field}>子区名称</label> <small>必填</small></div>
-      <input id={field} required autoFocus value={draft.title} disabled={write.busy} placeholder="要完成什么？"
+      <Input id={field} required autoFocus value={draft.title} disabled={write.busy} placeholder="要完成什么？"
         onChange={event => change({ title: event.target.value })} />
     </div>
     <div className="ws-field">
       <div><label htmlFor={field + "-goal"}>需求</label> <small>选填</small></div>
-      <textarea id={field + "-goal"} rows={3} value={draft.description ?? ""} disabled={write.busy} placeholder="补充目标、背景或约束"
+      <Textarea autoGrow={false} id={field + "-goal"} rows={3} value={draft.description ?? ""} disabled={write.busy} placeholder="补充目标、背景或约束"
         onChange={event => change({ description: event.target.value })} />
     </div>
     <label>负责人<Select value={draft.assignee_member_id ?? ""} disabled={write.busy} aria-invalid={!!missing}
@@ -211,10 +213,8 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
       onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
       <header className="ui-dialog-header">
         <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>
-        {!creating && <label className="subarea-search">
-          <Icon name="search" size={16} />
-          <input type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名" value={query} onChange={event => setQuery(event.target.value)} />
-        </label>}
+        {!creating && <Input className="subarea-search" size="sm" type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名"
+          leadingIcon={<Icon name="search" size={16} />} value={query} onValueChange={setQuery} />}
         {!creating && context.onViewChange && <button type="button" className="icon-button subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}

@@ -85,6 +85,32 @@ it("分页与筛选只作用于当前页，原文、失败目标、历史和子�
   expect(writes).toHaveLength(0);
 });
 
+it("死信翻页时允许返回，写入中禁用两个方向，完成后按原过滤条件返回", async () => {
+  let finishPage!: (response: Response) => void;
+  let finishWrite!: (response: Response) => void;
+  const queries: URLSearchParams[] = [];
+  mount(params => {
+    queries.push(params);
+    return params.has("before") ? new Promise<Response>(resolve => { finishPage = resolve; }) : page([first], "next");
+  }, () => new Promise<Response>(resolve => { finishWrite = resolve; }));
+  await screen.findByText(first.message.content);
+  const controls = within(screen.getByRole("navigation", { name: "死信分页" }));
+  expect(controls.getByRole("button", { name: "上一页" })).toBeDisabled();
+  fireEvent.click(button("下一页"));
+  expect(button("上一页")).toBeEnabled();
+  expect(button("下一页")).toBeDisabled();
+  await act(async () => finishPage(page([second], "last")));
+  expect(button("下一页")).toBeEnabled();
+  fireEvent.click(button("归档"));
+  expect(button("上一页")).toBeDisabled();
+  expect(button("下一页")).toBeDisabled();
+  await act(async () => finishWrite(Response.json({ items: [{ id: second.id, status: "archived", detail: "已归档" }] })));
+  fireEvent.click(button("上一页"));
+  expect(await screen.findByText(first.message.content)).toBeVisible();
+  expect(queries.map(params => params.get("before"))).toEqual([null, "next", null]);
+  expect(queries[2].toString()).toBe(queries[0].toString());
+});
+
 it("同一失败改派只提交一次，多人路由沿用失败标识，不把请求当作已送达", async () => {
   let finish!: (value: Response) => void;
   const { writes, change } = mount(() => page([first]), () => new Promise<Response>(resolve => { finish = resolve; }));

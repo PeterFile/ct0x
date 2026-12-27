@@ -99,6 +99,26 @@ it("保留自定的多题总标题和当前问题原文", () => {
   expect(screen.getByText("第 1 题，共 3 题")).toBeVisible();
 });
 
+it("补充标签出现或收起时保留编辑焦点和选区，整题回复独立保留换行", () => {
+  const send = vi.fn();
+  render(<DecisionCard decision={item} onAnswer={vi.fn()} request={send} />);
+  const note = screen.getByRole("textbox", { name: "自定义或补充" }) as HTMLTextAreaElement;
+  act(() => { note.focus(); });
+  fireEvent.change(note, { target: { value: "保留图注", selectionStart: 1, selectionEnd: 3 } });
+  expect(screen.getByLabelText("其他答案或补充")).toHaveFocus();
+  expect([note.selectionStart, note.selectionEnd]).toEqual([1, 3]);
+  change("自定义或补充", "");
+  expect(screen.queryByText("其他答案或补充")).toBeNull();
+  expect(note).toHaveFocus();
+  click("改为整题回复");
+  change("回复全部问题", "编辑\n第二行");
+  click("逐题作答");
+  expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("");
+  click("改为整题回复");
+  expect(screen.getByRole("textbox", { name: "回复全部问题" })).toHaveValue("编辑\n第二行");
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("按题保留选项和补充，重开、切换作答方式和回看不丢草稿", async () => {
   const send = vi.fn().mockResolvedValue({
     ...receipt, answer_text: "周末 否\n格式 改用表格\n列 名称、日期，日期用本地时间",

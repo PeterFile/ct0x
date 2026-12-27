@@ -57,3 +57,15 @@ it("只读和禁用时隐藏清除操作，原生表单仅包含只读值", () =
   expect(screen.queryByRole("button")).toBeNull();
   expect([...new FormData(field.closest("form")!)]).toEqual([["fixed", "甲"]]);
 });
+
+it("外部标记和组件错误均可标明无效，移除后恢复有效", () => {
+  const view = (invalid: boolean, error?: string) => <Input label="备注" aria-invalid={invalid} error={error} />;
+  const { rerender } = render(view(true));
+  const field = screen.getByRole("textbox", { name: "备注" });
+  expect(field).toBeInvalid();
+  rerender(view(false, "请修改备注"));
+  expect(field).toBeInvalid();
+  expect(field).toHaveAccessibleDescription("请修改备注");
+  rerender(view(false));
+  expect(field).toBeValid();
+});
