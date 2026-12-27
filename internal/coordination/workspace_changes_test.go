@@ -118,7 +118,8 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 	}, "", false)
 	snap, _ = bus.WorkspaceChangesSnapshot("p1")
 	if len(snap.Files) != 2 || snap.Files[0].Path != "dirty.go" || snap.Files[0].Action != domain.LiveChangeEditing ||
-		snap.Files[1].Path != "new.go" || snap.Files[1].Action != domain.LiveChangeCreating {
+		snap.Files[1].Path != "new.go" || snap.Files[1].Action != domain.LiveChangeCreating ||
+		snap.Files[0].RunID != "" || snap.Files[1].RunID != "" {
 		t.Fatalf("untouched baseline should drop while touched baseline edits: %+v", snap.Files)
 	}
 
@@ -143,12 +144,31 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 		{Key: "n1", Path: "new.go", Action: domain.LiveChangeCreated, Additions: 3},
 	}, false)
 	snap, _ = bus.WorkspaceChangesSnapshot("p1")
-	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Action != domain.LiveChangeReverted || snap.Files[1].Action != domain.LiveChangeCreated {
+	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Action != domain.LiveChangeReverted || snap.Files[1].Action != domain.LiveChangeCreated ||
+		snap.Files[0].RunID != "" || snap.Files[1].RunID != "" {
 		t.Fatalf("bad git finish: %+v", snap)
 	}
 
 	bus.ClearWorkspaceChanges("p1")
 	if _, ok := bus.WorkspaceChangesSnapshot("p1"); ok {
 		t.Fatal("expected snapshot cleared")
+	}
+}
+
+func TestWorkspaceChangesSeparateRepositoryFiles(t *testing.T) {
+	bus := NewEvents()
+	bus.StartWorkspaceChanges("project", "run", "member", "小林", false, "", nil)
+	files := []domain.WorkspaceFileChange{
+		{Key: "one", TreeID: "attempt", RepositoryID: "api", RepositoryName: "接口仓", Path: "shared.txt", Action: domain.LiveChangeEdited, Additions: 1},
+		{Key: "two", TreeID: "second", RepositoryID: "web", RepositoryName: "网页仓", Path: "shared.txt", Action: domain.LiveChangeEdited, Additions: 2},
+	}
+	bus.UpdateWorkspaceChanges("project", "run", files, "", false)
+	if snap, _ := bus.WorkspaceChangesSnapshot("project"); len(snap.Files) != 2 || snap.Files[0].Key != "one" || snap.Files[1].Key != "two" {
+		t.Errorf("live workspace collapsed repositories: %+v", snap)
+	}
+	bus.FinishWorkspaceChanges("project", "run", false, "", files, false)
+	snap, _ := bus.WorkspaceChangesSnapshot("project")
+	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Key != "one" || snap.Files[1].Key != "two" || snap.Files[1].RunID != "run" {
+		t.Errorf("settled workspace collapsed repositories: %+v", snap)
 	}
 }
