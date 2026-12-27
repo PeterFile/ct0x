@@ -14,6 +14,12 @@ async page => {
   await button("管理仓库").click();
   await page.getByText("尚未添加仓库", { exact: true }).waitFor();
   await button("添加仓库").click();
+  const transparent = await input("仓库名称").evaluate(node => {
+    const drawer = node.closest("dialog");
+    return Number(getComputedStyle(drawer).opacity) < 1 ||
+      drawer.getAnimations().some(animation => !animation.effect.pseudoElement && animation.transitionProperty === "opacity");
+  });
+  if (transparent) throw Error("仓库抽屉滑入时应遮挡后方内容");
   await input("仓库名称").fill("用户端");
   await button("浏览本机目录").click();
   await input("绝对路径").fill(root);
