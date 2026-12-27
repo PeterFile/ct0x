@@ -20,6 +20,8 @@ type Spec struct {
 	ToolchainRoots       []string
 	AuxiliaryExecutables []string
 	IsolateCompanion     bool
+	RestrictExecutables  bool
+	WorktreeMarkerMask   string
 	ExpectedRootKeys     map[string]string
 	Terminal             *TerminalSize
 	PolicyTerminal       bool

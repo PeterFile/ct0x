@@ -200,6 +200,11 @@ func TestSelectedTaskSwitchPreservesUnverifiedTrees(t *testing.T) {
 
 func TestSelectedTaskSwitchRestartsBeforeTargetAccepts(t *testing.T) {
 	f, _ := simulatedRepositoryTask(t, domain.BoundaryEnforced)
+	checkSelectedSwitchRestart(t, f)
+}
+
+func checkSelectedSwitchRestart(t *testing.T, f *answerWorkspace) {
+	t.Helper()
 	first := f.next(t)
 	original := selectedTrees(t, f, first)
 	for _, tree := range original {
