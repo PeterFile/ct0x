@@ -48,3 +48,12 @@ it("刷新和失败时保留旧数据，提供可禁用的重试按钮", () => {
   expect(screen.getByRole("alert")).toHaveTextContent("任务更新失败，显示上次结果：连接失败");
   expect(screen.getByRole("button", { name: "正在读取…" })).toBeDisabled();
 });
+
+it("空态保留调用方操作，错误为重试按钮提供可访问描述", () => {
+  const clear = vi.fn();
+  const { rerender } = render(<Data data={{ items: [] }} empty={<button onClick={clear}>清空筛选</button>} />);
+  fireEvent.click(screen.getByRole("button", { name: "清空筛选" }));
+  expect(clear).toHaveBeenCalledOnce();
+  rerender(<Data data={undefined} label="列表" error="读取超时" retry={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "重新读取列表" })).toHaveAccessibleDescription("列表读取失败：读取超时");
+});

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
+import { Badge } from "../../ui/Badge";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Icon } from "../../Icon";
@@ -150,7 +151,9 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         </button>}
       </div>
       <div className="task-byline">
-        <span className="ui-badge" data-state={state} data-tone={statusTone(state)}><TaskMark task={task} />{taskStatusLabel(task)}</span>
+        <Badge className="ui-badge" data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
+          {taskStatusLabel(task)}
+        </Badge>
         {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
           <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
         </button>}
