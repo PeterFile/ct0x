@@ -5,7 +5,7 @@ import type {
 } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
-import { Form, Select, Submit, value } from "../../ui/FormControls";
+import { Form, SelectField, Submit, value } from "../../ui/FormControls";
 import { Switch } from "../../ui/Switch";
 import { SkillContents, SkillOrigin, watchLabels } from "./SkillRecord";
 import { SkillHistory } from "./SkillHistory";
@@ -234,7 +234,7 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
     </div> : <div onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onChange={() => { setStage(undefined); write.dismiss(); }}>
       <Form readOnly={locked} onSubmit={readSource}>
-        <Select label="来源类型" name="kind" selected={kind} options={[["local", "本地目录"], ["git", "Git 仓库"]]}
+        <SelectField label="来源类型" name="kind" selected={kind} options={[["local", "本地目录"], ["git", "Git 仓库"]]}
           onChange={next => setKind(next === "git" ? "git" : "local")} />
         <Input label={kind === "git" ? "仓库地址" : "目录路径"}
           name="location" required spellCheck={false} autoComplete="off" autoCapitalize="none"
