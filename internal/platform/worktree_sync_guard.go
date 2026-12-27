@@ -248,18 +248,22 @@ func reserveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record *
 	return requireNoPendingWorktreeDiscard(tx, record.ProjectID, record.TreeID)
 }
 
-func saveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal, idem domain.IdempotencyRecord) error {
+func saveWorktreeSync(tx domain.Transaction, events *[]domain.Event, record domain.WorktreeSyncRecord, seal domain.WorktreeSeal, changed bool, idem domain.IdempotencyRecord) error {
 	if !validSyncSeal(record.TreeID, seal) || record.Merge.Parent != seal.BaseCommit || record.Merge.Tree != seal.Tree || idem.RecordID != record.TreeID {
 		return syncWorktreeUnavailable
 	}
 	if err := tx.ActivateWorktreeSync(record, seal.Revision); err != nil {
 		return err
 	}
+	sealAudit := struct {
+		domain.WorktreeSeal
+		Changed bool `json:"changed"`
+	}{seal, changed}
 	result := record.WorktreeSyncResult
 	result.Revision = seal.Revision
 	for _, event := range []domain.AuditEvent{
 		{ID: newID(), Scope: record.Scope, ActorID: domain.LocalUser, Type: "worktree_seal", EntityType: "worktree",
-			EntityID: record.TreeID, Payload: auditPayload(seal), CreatedAt: now()},
+			EntityID: record.TreeID, Payload: auditPayload(sealAudit), CreatedAt: now()},
 		{ID: newID(), Scope: record.Scope, ActorID: domain.LocalUser, Type: "worktree_synchronized", EntityType: "worktree",
 			EntityID: record.PreviousTreeID, Payload: auditPayload(result), CreatedAt: now()},
 	} {

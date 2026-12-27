@@ -231,7 +231,7 @@ func (s *Service) materializeWorktreeSync(ctx context.Context, state worktreeRev
 			if err := verifyInputs(); err != nil {
 				return err
 			}
-			return saveWorktreeSync(tx, events, candidate, seal, idem)
+			return saveWorktreeSync(tx, events, candidate, seal, check.Changed, idem)
 		})
 	})
 	if err != nil {

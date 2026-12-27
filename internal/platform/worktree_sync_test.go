@@ -2,10 +2,12 @@ package platform_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -69,6 +71,22 @@ func syncDiscard(t *testing.T, f *answerWorkspace, id domain.ID) {
 	}
 }
 
+func checkSyncSealChanges(t *testing.T, f *answerWorkspace, result domain.WorktreeSyncResult, want bool) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+f.databasePath+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var changed string
+	err = db.QueryRowContext(f.ctx, `SELECT json_type(payload_json,'$.changed') FROM audit_events
+		WHERE project_id=? AND entity_type='worktree' AND entity_id=? AND event_type='worktree_seal'
+		AND payload_json->>'revision'=?`, f.scope.ProjectID, result.TreeID, result.Revision).Scan(&changed)
+	if err != nil || changed != strconv.FormatBool(want) {
+		t.Fatalf("synchronized seal changed=%q, want %t: %v", changed, want, err)
+	}
+}
+
 func TestWorktreeSyncReopenAndApply(t *testing.T) {
 	f := newAnswerWorkspace(t, false)
 	first := f.next(t)
@@ -116,6 +134,7 @@ func TestWorktreeSyncReopenAndApply(t *testing.T) {
 		return libraryResponse[domain.WorktreeSyncResult](t, libraryRequest(t, api, "POST", url, "sync-one", "", input), http.StatusOK)
 	}
 	one := request()
+	checkSyncSealChanges(t, f, one, true)
 	if one.AttemptID != id || one.RepositoryID != project || one.PreviousTreeID != id || one.TreeID == id || one.Revision == input.Revision || one.TargetCommit != f.git(t, "rev-parse", "HEAD") {
 		t.Fatalf("wrong receipt %+v", one)
 	}
@@ -545,6 +564,7 @@ func TestWorktreeSyncManagesOriginalPullRequest(t *testing.T) {
 	if err != nil || result.TargetCommit != p.Head {
 		t.Fatalf("could not sync published head: %v", err)
 	}
+	checkSyncSealChanges(t, w, result, false)
 	treeID := result.TreeID
 	if _, err := w.s.WorktreePublication(w.ctx, project, id, domain.PublicationCreate); err == nil {
 		t.Fatal("superseded worktree still allowed to create PR")
