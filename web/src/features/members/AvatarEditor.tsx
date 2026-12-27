@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Icon } from "../../Icon";
+import { Input } from "../../ui/Input";
 import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "../../Avatar";
 
 export function IdentityFields({ name, draft, automatic, onChange, onReset, busy, invalid, workspace }: {
@@ -29,11 +30,9 @@ export function IdentityFields({ name, draft, automatic, onChange, onReset, busy
       <Icon name="edit" size={12} />
     </button>
     <div className="bot-name">
-      <label className="ws-field"><span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
-        <input name="name" aria-label="名称" aria-required="true" readOnly={busy} defaultValue={name} autoFocus={workspace}
-          aria-invalid={invalid || undefined} aria-describedby={invalid ? description + "-name" : undefined} />
-        {invalid && <span id={description + "-name"} className="people-error" role="alert">请输入{workspace ? " Bot " : "成员"}名称。</span>}
-      </label>
+      <Input name="name" label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label="名称" aria-required="true" readOnly={busy} defaultValue={name} autoFocus={workspace}
+        error={invalid && (workspace ? "请输入 Bot 名称。" : "请输入成员名称。")} />
       <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
         label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + (workspace ? "头像保存在工作区" : "头像仅存此浏览器")}</small>
     </div>

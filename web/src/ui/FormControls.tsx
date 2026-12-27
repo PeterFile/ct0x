@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../Icon";
 import { Button } from "./Button";
+import { Input } from "./Input";
+import { Textarea } from "./Textarea";
 
 export type SelectOption = readonly [id: string, title: string];
 
@@ -43,33 +45,31 @@ export function Search({ scope, label, action, keyword, onSearch, showScope = tr
     if (!composing.current) submit(draft.trim());
   }}>
     {showScope && <span>{scope}</span>}
-    <div>
-      <input type="search" ref={field} aria-label={label} placeholder={label} name="q" value={draft}
-        onChange={event => setDraft(event.currentTarget.value)}
-        onCompositionStart={() => { composing.current = true; }}
-        onCompositionEnd={() => { composing.current = false; }}
-        onKeyDown={event => {
-          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.key === "Escape" && (draft || keyword)) {
-            event.preventDefault();
-            event.stopPropagation();
-            submit("");
-          }
-        }} />
-      {(draft || keyword) && <button type="button" className="icon-button" aria-label={`清除${scope}搜索`}
-        onClick={() => submit("")}><Icon name="close" size={14} /></button>}
-      <button type="submit" className="icon-button" aria-label={action}><Icon name="search" size={16} /></button>
-    </div>
+    <Input type="search" ref={field} aria-label={label} placeholder={label} name="q" value={draft}
+      onValueChange={setDraft}
+      onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }}
+      onKeyDown={event => {
+        if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Escape" && (draft || keyword)) {
+          event.preventDefault();
+          event.stopPropagation();
+          submit("");
+        }
+      }}
+      trailing={<>
+        {(draft || keyword) && <Button variant="ghost" size="xs" className="size-7 px-0" aria-label={`清除${scope}搜索`}
+          onClick={() => submit("")}><Icon name="close" size={14} /></Button>}
+        <Button type="submit" variant="ghost" size="xs" className="size-7 px-0" aria-label={action}><Icon name="search" size={16} /></Button>
+      </>} />
   </form>;
 }
 
 export function Field({ label, name, initial, required, multiline, disabled }: {
   label: string; name: string; initial?: string; required?: boolean; multiline?: boolean; disabled?: boolean;
 }) {
-  return <label>{label}{multiline ?
-    <textarea name={name} defaultValue={initial} required={required} disabled={disabled} /> :
-    <input name={name} defaultValue={initial} required={required} disabled={disabled} />
-  }</label>;
+  const props = { label, name, defaultValue: initial, required, disabled };
+  return multiline ? <Textarea {...props} /> : <Input {...props} />;
 }
 
 export function Select({ label, name, options, initial, placeholder, required, selected, onChange }: {

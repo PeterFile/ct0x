@@ -314,7 +314,7 @@
 .ops :where(details:not(.decision-receipt, .channel-receipts) > summary:not(.danger)):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *):hover svg { color: var(--color-heading); }
 .ops :where(details:not(.decision-receipt, .channel-receipts) > summary.danger):hover { background: var(--color-danger-soft); }
 .ops :where(form):not(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard):not(:is(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) { gap: 16px; }
-.ops :where(label:not(.ops-check, .decision-option)):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
+.ops :where(label:not(.ops-check, .decision-option)):not(:is(.ui-field, .decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
@@ -323,7 +323,7 @@
   color: var(--color-secondary);
   letter-spacing: var(--tracking-meta);
 }
-.ops :where(input:not([type=checkbox], [type=radio], [type=range]), select, textarea:not(.xterm-helper-textarea)):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
+.ops :where(input:not([type=checkbox], [type=radio], [type=range]), select, textarea:not(.xterm-helper-textarea)):not(:is(.ui-field, .decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
   max-width: 100%;
   width: 100%;
   min-width: 0;
@@ -335,11 +335,11 @@
   background: var(--color-field-bg);
   border-radius: var(--radius-control);
 }
-.ops :where(textarea:not(.xterm-helper-textarea)):not(:is(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
+.ops :where(textarea:not(.xterm-helper-textarea)):not(:is(.ui-field, .decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) {
   min-height: 5rem;
   resize: vertical;
 }
-.ops :where(textarea[name=content]):not(:is(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) { min-height: 10rem; }
+.ops :where(textarea[name=content]):not(:is(.ui-field, .decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) { min-height: 10rem; }
 .ops .ops-check {
   display: flex;
   align-items: center;
@@ -640,41 +640,11 @@
   font-size: var(--text-compact);
   color: var(--color-muted);
 }
-.ops-search > div { position: relative; flex: 1 1 190px; min-width: 0; }
-.ops .ops-search input { padding-inline-end: 34px; }
-.ops .ops-search input:has(+ button[type=button]) { padding-inline-end: 62px; }
+.ops-search > .ui-field { flex: 1 1 190px; min-width: 0; }
 .ops-search input::-webkit-search-cancel-button { display: none; }
-.ops .ops-search .icon-button {
-  position: absolute;
-  inset-inline-end: 3px;
-  top: 50%;
-  transform: translateY(-50%);
-  border: 0;
-  background: transparent;
-  color: var(--color-muted);
-}
-.ops .ops-search button[type=button] { inset-inline-end: 31px; }
-.ops .ops-search .icon-button:is(:hover, :focus-visible):not(:disabled) {
-  background: var(--color-hover-strong);
-  border-color: transparent;
-  color: var(--color-heading);
-}
 @media (pointer: coarse) {
-  .ops:is([data-section=skills], [data-section=experiences]) .ops-index .ops-search input {
-    height: 44px;
-    padding-inline-end: 48px;
-  }
-  .ops:is([data-section=skills], [data-section=experiences]) .ops-search input:has(+ button[type=button]) {
-    padding-inline-end: 92px;
-  }
-  .ops:is([data-section=skills], [data-section=experiences]) .ops-search .icon-button {
-    width: 44px;
-    height: 44px;
-    inset-inline-end: 0;
-  }
-  .ops:is([data-section=skills], [data-section=experiences]) .ops-search button[type=button] {
-    inset-inline-end: 44px;
-  }
+  .ops .ops-search .ui-field > div { min-height: 44px; }
+  .ops .ops-search button { width: 44px; height: 44px; }
 }
 .ws-global .ops:is([data-section=runs], [data-section=skills], [data-section=usage]) {
   max-width: var(--settings-width-wide);
@@ -683,7 +653,6 @@
 .ws-global .ops-header > .ui-callout { margin: 0 0 12px; }
 .ws-global .ops-body { padding: 0 0 24px; }
 .ws-global .ops .ops-pick button { min-height: 36px; padding: 6px 8px; border-radius: var(--radius-sm); }
-.ws-global .ops .ops-search input { min-height: 32px; height: 32px; border-radius: var(--radius-sm); background: var(--color-inset); }
 .ops-split[data-selected="false"] > .ops-index { max-width: 40rem; }
 @container operations (width < 44rem) {
   .ops-split[data-selected="true"] > .ops-index { display: none; }

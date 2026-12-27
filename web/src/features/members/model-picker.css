@@ -43,9 +43,7 @@
   max-height: calc(100dvh - 20px);
 }
 .picker-layout > :not(.picker-columns, [role=status]) { flex: none; }
-.model-picker .picker-search { position: relative; margin-bottom: 9px; }
-.model-picker .picker-search svg { position: absolute; left: 11px; top: 11px; color: var(--color-muted); }
-.model-picker .picker-search input { height: 38px; padding-left: 34px; background: var(--color-canvas); }
+.model-picker .picker-search { margin-bottom: 9px; }
 .picker-columns {
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr) minmax(120px, 30%);

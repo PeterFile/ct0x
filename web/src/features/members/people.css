@@ -321,7 +321,6 @@
 }
 .bot-name { min-width: 0; display: grid; gap: 4px; }
 .bot-name small { display: block; color: var(--color-muted); font-size: var(--text-compact); }
-.bot-form .bot-name input { width: 100%; font-size: var(--text-small); }
 .bot-identity .avatar-editor {
   padding: 8px 0;
   gap: 8px;
@@ -331,7 +330,7 @@
 }
 .bot-identity .avatar-editor fieldset > div { gap: 2px; margin-top: 2px; }
 .bot-identity .avatar-editor .button-row { margin-top: 0; }
-.bot-form textarea { width: 100%; min-width: 0; min-height: 60px; resize: vertical; }
+.bot-form textarea:not(.ui-field textarea) { width: 100%; min-width: 0; min-height: 60px; resize: vertical; }
 .bot-form .button-row { margin-top: 4px; }
 .bot-form .primary { min-width: 80px; }
 .bot-templates, .bot-templates [role=group] {
@@ -340,7 +339,6 @@
   gap: 2px;
 }
 .bot-templates { gap: 8px; }
-.bot-templates input { width: 100%; min-width: 0; }
 .bot-templates [role=group] > small {
   padding: 8px 6px 2px;
   font-size: var(--text-compact);
@@ -399,7 +397,7 @@
 .template-warning, .template-results > p { font-size: var(--text-meta); color: var(--color-secondary); }
 .bot-templates > button { color: var(--color-secondary); }
 @media (pointer: coarse) {
-  .bot-templates button, .bot-templates input { min-height: 44px; }
+  .bot-templates button, .bot-templates .ui-field > div { min-height: 44px; }
 }
 @media (width < 32rem) {
   .ui-dialog.bot-dialog { padding: 12px 14px 16px; }

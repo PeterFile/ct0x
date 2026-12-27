@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { openDialogStep } from "../../ui/dialogStep";
+import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import "./model-picker.css";
@@ -243,11 +244,8 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="picker-layout">
-      <div className="picker-search">
-        <Icon name="search" size={16} />
-        <input ref={search} type="search" placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型"
-          value={query} onChange={event => setQuery(event.currentTarget.value)} />
-      </div>
+      <Input className="picker-search" ref={search} type="search" leadingIcon={<Icon name="search" size={16} />}
+        placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型" value={query} onValueChange={setQuery} />
       {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
         <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
         <button type="button" className="button-link" onClick={directory.retry}>重试</button>
@@ -284,8 +282,8 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
               <span>{model}<small>{stored ? "已保存" : "表单值"} 不在当前目录</small></span>
             </button>}
             <button type="button" aria-pressed={selected && customID !== undefined} onClick={() => pickModel(custom)}>自定义模型<Icon name="edit" size={14} /></button>
-            {selected && customID !== undefined && <input autoFocus aria-label="模型 ID" placeholder="输入模型 ID" value={customID}
-              onChange={event => setCustom(event.target.value)} />}
+            {selected && customID !== undefined && <Input autoFocus aria-label="模型 ID" placeholder="输入模型 ID"
+              value={customID} onValueChange={setCustom} />}
           </>}
         </div>
         <div className="picker-column picker-levels" role="group" aria-label="推理级别">
