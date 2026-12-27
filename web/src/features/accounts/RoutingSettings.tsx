@@ -6,6 +6,7 @@ import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
+import { Switch } from "../../ui/Switch";
 import { useRead, type PanelContext, type Write } from "../operations/shared";
 import "./routing.css";
 
@@ -91,16 +92,12 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
           <strong>首选　{providerName(providers, member.provider_id)} {primary} {member.model || "默认模型"}</strong>
           {member.last_switch && <p className="routing-history">最近切换　{member.last_switch} {formatDateTime(member.switched_at, "")}</p>}
         </div>
-        {(accountSpec(source) || policy.auto_account) && <label className="ops-check">
-          <input type="checkbox" checked={policy.auto_account} disabled={busy}
-            onChange={e => edit({ auto_account: e.target.checked })} />自动切换备用账号
-        </label>}
+        {(accountSpec(source) || policy.auto_account) && <Switch label="自动切换备用账号" checked={policy.auto_account}
+          disabled={busy} onCheckedChange={auto_account => edit({ auto_account })} />}
         {policy.auto_account && <Order label="备用账号" selected={policy.accounts} available={same}
           busy={busy} onChange={ids => edit({ accounts: ids })} />}
-        <label className="ops-check">
-          <input type="checkbox" checked={policy.auto_provider} disabled={busy}
-            onChange={e => edit({ auto_provider: e.target.checked })} />自动切换备用服务商
-        </label>
+        <Switch label="自动切换备用服务商" checked={policy.auto_provider}
+          disabled={busy} onCheckedChange={auto_provider => edit({ auto_provider })} />
         {policy.auto_provider && <>
           <small>切换后会把任务上下文发送给所选服务商，可能产生费用。请只添加信任的账号。</small>
           <Order label="备用服务商" selected={policy.providers.map(p => p.account_id)} available={other} providers={providers} busy={busy}

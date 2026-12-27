@@ -1,13 +1,17 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { Progress, ProgressPercent } from "./Progress";
 
-afterEach(() => {
-  vi.unstubAllGlobals();
+const preference = vi.hoisted(() => {
+  const query = Object.assign(new EventTarget(), { matches: false, addListener: vi.fn() });
+  vi.stubGlobal("matchMedia", () => query);
+  return query;
 });
 
+afterAll(() => { vi.unstubAllGlobals(); });
+
 describe("Progress", () => {
-  it("renders bar, 5-segment, and circle variants with accessible progressbar semantics", () => {
+  it("renders bar, 5-segment, and circle variants with accessible progressbar semantics", async () => {
     const { container } = render(
       <>
         <Progress type="bar" tone="default" value={49} label="周剩余" />
@@ -23,7 +27,7 @@ describe("Progress", () => {
     expect(bars[0]).toHaveAttribute("data-tone", "default");
     expect(bars[0]).toHaveAttribute("aria-valuenow", "49");
     expect(bars[0]).toHaveTextContent("周剩余");
-    expect(bars[0]).toHaveTextContent("49%");
+    await waitFor(() => expect(bars[0]).toHaveTextContent("49%"));
 
     expect(bars[1]).toHaveAttribute("data-type", "segments");
     expect(bars[1]).toHaveAttribute("data-tone", "success");
@@ -55,20 +59,30 @@ describe("Progress", () => {
     expect(screen.getByRole("progressbar", { name: "待确认5h额度" })).toHaveAttribute("data-recovery", "pending");
   });
 
-  it("respects reduced motion preference and clamps ProgressPercent cleanly", () => {
-    vi.stubGlobal("matchMedia", vi.fn(() => ({
-      matches: true,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    })));
+  it("未报告进度时不假定为零，警告状态保留业务名称", () => {
+    render(<Progress tone="warning" label="剩余额度" />);
+    const bar = screen.getByRole("progressbar", { name: "剩余额度" });
+    expect(bar).toHaveAttribute("aria-busy", "true");
+    expect(bar).not.toHaveAttribute("aria-valuenow");
+    expect(bar).toHaveAttribute("data-tone", "warning");
+    expect(bar).not.toHaveTextContent("%");
+  });
 
+  it("动态减弱动画后立刻显示实际值并保留两端的小数精度", () => {
     const { rerender } = render(<ProgressPercent value={120} />);
     expect(screen.getByText("100%")).toBeVisible();
+    act(() => {
+      preference.matches = true;
+      preference.dispatchEvent(new Event("change"));
+    });
 
     rerender(<ProgressPercent value={-5} />);
     expect(screen.getByText("0%")).toBeVisible();
 
     rerender(<ProgressPercent value={0.05} />);
     expect(screen.getByText("<0.1%")).toBeVisible();
+
+    rerender(<ProgressPercent value={99.95} />);
+    expect(screen.getByText(">99.9%")).toBeVisible();
   });
 });

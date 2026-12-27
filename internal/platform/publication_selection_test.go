@@ -50,17 +50,7 @@ func namedPublicationPair(t *testing.T, primary, secondary string) publicationPa
 		dir := filepath.Join(commands, name)
 		repo.git(t, "clone", "-q", "--bare", "--no-hardlinks", root, dir)
 		repo.git(t, "remote", "add", "origin", "https://github.com/fixture/"+name+".git")
-		preview := domain.PublicationView{}
-		preview.Parent, preview.Head, preview.Branch = repo.git(t, "rev-parse", "HEAD"), "HEAD_OID", "SOURCE_BRANCH"
-		for _, phase := range []string{"initial", "pushed", "open"} {
-			state := ""
-			if phase == "open" {
-				state = "OPEN"
-			}
-			raw := publicationRepository(preview, state, "SUCCESS", phase != "initial")
-			raw = strings.NewReplacer("fixture/example", "fixture/"+name, `"repo"`, `"`+name+`"`, `"pr"`, `"pr_`+name+`"`).Replace(raw)
-			publicationFile(t, filepath.Join(dir, phase+".json"), raw)
-		}
+		writePublicationPairResponses(t, dir, name, repo.git(t, "rev-parse", "HEAD"))
 		sources = append(sources, repo)
 	}
 	publicationFile(t, filepath.Join(commands, "git"), `#!/bin/sh
@@ -138,6 +128,21 @@ esac
 	w.wait = 20 * time.Second
 	startAnswerWorkspace(t, w)
 	return publicationPair{w, commands, second.ID}
+}
+
+func writePublicationPairResponses(t *testing.T, dir, name, base string) {
+	t.Helper()
+	preview := domain.PublicationView{}
+	preview.Parent, preview.Head, preview.Branch = base, "HEAD_OID", "SOURCE_BRANCH"
+	for _, phase := range []string{"initial", "pushed", "open"} {
+		state := ""
+		if phase == "open" {
+			state = "OPEN"
+		}
+		raw := publicationRepository(preview, state, "SUCCESS", phase != "initial")
+		raw = strings.NewReplacer("fixture/example", "fixture/"+name, `"repo"`, `"`+name+`"`, `"pr"`, `"pr_`+name+`"`).Replace(raw)
+		publicationFile(t, filepath.Join(dir, phase+".json"), raw)
+	}
 }
 
 func (w publicationPair) remote(t *testing.T, name string) publicationFixture {

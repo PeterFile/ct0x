@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
 import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
-import { directChatsPath, inDirectChat } from "../../api/directChats";
+import { directChatsPath, directPath, inDirectChat } from "../../api/directChats";
 import { subscribeMessageUpdates } from "../../api/events";
-import type { HistoryQuery, Message, Page } from "../../api/types";
+import type { BranchSource, HistoryQuery, Message, Page } from "../../api/types";
 
 const limit = 50;
 
@@ -12,7 +12,25 @@ export function messageLookup(path: string) {
 }
 
 export function inChat(message: Message, path: string) {
-  return path.startsWith(directChatsPath) ? inDirectChat(message, path) : channelPath(message) === path;
+  return path.startsWith(directChatsPath) ? inDirectChat(message, path) : !message.direct_chat_id && channelPath(message) === path;
+}
+
+export type MessageJump = { id: string; ticket: number; focusNotice?: boolean; source?: BranchSource; verified?: Message };
+
+export function sourcePath(source: BranchSource) {
+  return source.direct_chat_id === undefined ? channelPath(source) : directPath(source.direct_chat_id);
+}
+
+export async function readSourceMessage(source: BranchSource, project: string | undefined, signal: AbortSignal) {
+  const path = sourcePath(source);
+  const page = await history(messageLookup(path), { message_id: source.message_id, subarea_id: source.subarea_id }, signal);
+  const message = page.items?.[0];
+  if (page.items?.length !== 1 || page.next_cursor || !message || message.id !== source.message_id ||
+      !inChat(message, path) || message.subarea_id !== source.subarea_id || message.project_id !== (project ?? "") ||
+      !Number.isSafeInteger(message.sequence) || message.sequence <= 0) {
+    throw new ApiError(404, { code: "not_found", message: "原消息已不可用。" });
+  }
+  return message;
 }
 
 export async function history(path: string, values: HistoryQuery, signal?: AbortSignal) {
@@ -39,7 +57,7 @@ function newerGap(gap: Gap, page: Page<Message>): Gap[] {
   return after_sequence && page.next_cursor ? [{ ...gap, after_sequence }] : [];
 }
 
-export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string) {
+export function useFeed(path: string, messageRevision: number, live: boolean, subarea_id?: string, sourceProject?: string) {
   const [feed, setFeed] = useState<{ items: Message[]; ready: boolean }>({ items: [], ready: false });
   const [gaps, setGaps] = useState<Gap[]>([]);
   const [failure, setFailure] = useState("");
@@ -57,7 +75,8 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
   const alive = useRef(false);
   const add = useCallback((items: Message[]) => {
     if (!alive.current) return;
-    items = items.filter(item => item.subarea_id === subarea_id);
+    items = items.filter(item => item.subarea_id === subarea_id &&
+      (sourceProject === undefined || item.project_id === sourceProject && inChat(item, path)));
     if (!items.length) return;
     for (const item of items) {
       if (item.route) routed.current.add(item.id);
@@ -67,7 +86,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
       else unsettled.current.delete(item.id);
     }
     setFeed(previous => ({ ...previous, items: merge(previous.items, items) }));
-  }, [subarea_id]);
+  }, [subarea_id, sourceProject, path]);
 
   useEffect(() => {
     alive.current = true;
@@ -171,7 +190,7 @@ export function useFeed(path: string, messageRevision: number, live: boolean, su
   }
 
   return {
-    ...feed, failure, retrying, retry: () => { setRetrying(true); setReload(n => n + 1); }, paging, gapFailures,
+    ...feed, sourceProject, failure, retrying, retry: () => { setRetrying(true); setReload(n => n + 1); }, paging, gapFailures,
     gaps: new Map(gaps.map(gap => [gap.end, gap])), add, loadPage, loadAround,
   };
 }
@@ -208,9 +227,9 @@ function foreground() {
   return !document.hidden && document.hasFocus() && !document.querySelector("dialog[open], dialog[data-suspended]");
 }
 
-export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: { id: string; ticket: number },
+export function useTimeline(path: string, visible: boolean, feed: ReturnType<typeof useFeed>, jump?: MessageJump,
   subareaId?: string, onLocate?: (message: Message) => void, layoutSignal?: string, firstUnread?: string) {
-  const { ready, items, loadAround } = feed;
+  const { ready, items, loadAround, sourceProject } = feed;
   const location = streamKey(path, subareaId);
   const key = `aw:v1:position:${location}`;
   const [saved] = useState(() => readLocal<MessageAnchor | "latest">(key, "latest"));
@@ -241,7 +260,8 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const [target, setTarget] = useState<MessageAnchor | null>(saved !== "latest" ? saved : firstUnread ? { message: firstUnread, offset: 0 } : null);
   const [handled, setHandled] = useState(0);
   const active = useSyncExternalStore(subscribeAttention, foreground);
-  const attentive = visible && active && ready && !target && (!jump || jump.ticket === handled);
+  const showingSource = jump?.source && (jump.id === located || jump.id === failure?.id);
+  const attentive = visible && active && ready && !target && !showingSource && (!jump || jump.ticket === handled);
   const reading = attentive && following;
   useEffect(() => {
     if (reading && last > readThrough) {
@@ -253,8 +273,8 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   const remember = useCallback((anchor: Position) => {
     position.current = anchor;
     setFollowing(anchor === "latest");
-    writeLocal(key, anchor !== "latest" && "turn" in anchor ? "latest" : anchor);
-  }, [key]);
+    if (!showingSource) writeLocal(key, anchor !== "latest" && "turn" in anchor ? "latest" : anchor);
+  }, [key, showingSource]);
 
   function capturePosition(node: HTMLDivElement) {
     if (node.scrollHeight - node.scrollTop - node.clientHeight <= 1) {
@@ -325,13 +345,18 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
   }, [jump, handled]);
 
   const missing = ready && target && !items.some(item => item.id === target.message) ? target.message : "";
+  const origin = missing && jump?.id === missing && jump.source ? jump : undefined;
   useEffect(() => {
     if (!missing) return;
     const controller = new AbortController();
-    void history(messageLookup(path), { message_id: missing }, controller.signal).then(page => {
+    const lookup = origin?.source
+      ? origin.verified && origin.verified.project_id === sourceProject
+        ? Promise.resolve(origin.verified) : readSourceMessage(origin.source, sourceProject, controller.signal)
+      : history(messageLookup(path), { message_id: missing }, controller.signal)
+        .then(page => page.items?.find(item => item.id === missing && inChat(item, path)));
+    void lookup.then(source => {
       if (controller.signal.aborted) return;
-      const source = page.items?.find(item => item.id === missing && inChat(item, path));
-      if (source && source.subarea_id !== subareaId && onLocate) {
+      if (source && source.subarea_id !== subareaId && onLocate && !origin) {
         setLocated("");
         setTarget(null);
         onLocate(source);
@@ -350,7 +375,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       setTarget(null);
     });
     return () => controller.abort();
-  }, [path, missing, loadAround, subareaId, onLocate]);
+  }, [path, missing, loadAround, subareaId, onLocate, origin, sourceProject]);
 
   function restore() {
     const node = list.current;
@@ -381,8 +406,13 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     if (target && !missing) remember(target);
     restore();
     if (!target || missing) return;
+    if (jump?.source && target.message === jump.id && list.current &&
+        !document.activeElement?.matches("textarea, input, [contenteditable=true]")) {
+      const row = Array.from(rows(list.current)).find(item => item.dataset.message === jump.id);
+      row?.focus({ preventScroll: true });
+    }
     setTarget(null);
-  }, [visible, ready, items, target, missing, remember, layoutSignal]);
+  }, [visible, ready, items, target, missing, remember, layoutSignal, jump]);
 
   useLayoutEffect(() => {
     if (!visible || !ready || !list.current || !stream.current || typeof ResizeObserver === "undefined") return;

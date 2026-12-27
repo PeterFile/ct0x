@@ -24,6 +24,9 @@ func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain
 	if a.bot.WorkspaceID != c.WorkspaceID || a.node.ID != c.NodeID {
 		return a, domain.Forbidden
 	}
+	if c.Branch != nil && c.Branch.Model != nil {
+		a.bot.BotModel = *c.Branch.Model
+	}
 	status := s.providerStatus(a.bot.ProviderID)
 	caps := status.Capabilities
 	gated, ok := a.node.Transport.(domain.GatedLaunchProvider)

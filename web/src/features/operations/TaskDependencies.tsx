@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { sameDependencies } from "../../api/client";
 import type { Task, TaskDependencyInput, TaskDependencyWarning, TaskDetails, TaskGraph, TaskGraphNode, TaskRestoreInput } from "../../api/types";
 import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
 import { channelPath, id, useRead, type PanelContext, type Write } from "./shared";
 import { DependencyChoices } from "./TaskDependencyField";
 import { downstream, indexTasks, TaskDependencyMap } from "./TaskDependencyMap";
@@ -128,9 +129,9 @@ function DependencyDialog({ context, task, write, graph, read, onClose }: Props 
         {current ? <div className="dependency-layout">
           <div className="dependency-branch">
             <label>查看任务
-              <select aria-label="查看任务" value={selected} onChange={event => choose(event.target.value)} disabled={write.busy || !!draft}>
+              <Select aria-label="查看任务" value={selected} onChange={event => choose(event.target.value)} disabled={write.busy || !!draft}>
                 {read.data?.nodes.map(node => <option key={node.id} value={node.id}>{node.title}</option>)}
-              </select>
+              </Select>
             </label>
             <p>箭头从前置任务指向下游任务</p>
             <TaskDependencyMap graph={graph} selected={selected} disabled={write.busy || !!draft} onSelect={choose} />

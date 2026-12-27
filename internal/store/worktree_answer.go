@@ -46,6 +46,18 @@ func (r repository) WorktreeContinuationMatches(w domain.Wakeup, previous domain
 				AND COALESCE(d.question_json->>'action','')='' AND d.assignment_id=a.id AND d.task_revision=?7
 				AND d.owner_member_id=w.member_id AND d.author_member_id=d.owner_member_id
 				AND d.mandate_id=g.id AND d.authority_generation=g.authority_generation))
+			OR (w.reason='start_attempt' AND m.sender_id='user' AND m.source_kind='local_user_policy' AND m.task_id=w.task_id AND EXISTS(
+				SELECT 1 FROM audit_events e INDEXED BY idx_audit_events_entity
+				JOIN attempts f ON f.id=e.payload_json->>'retry_of' AND f.state='not_started' AND f.assignment_id=a.id
+					AND f.task_id=w.task_id AND f.task_revision=?7 AND f.project_id=w.project_id AND f.channel_id=w.channel_id
+				JOIN audit_events prior INDEXED BY idx_audit_events_entity ON prior.entity_type='worktree' AND prior.entity_id=f.id
+					AND prior.event_type='worktree_answer_source' AND prior.actor_id=w.member_id AND prior.payload_json->>'continued_from'=?1
+					AND prior.project_id=w.project_id AND prior.channel_id=w.channel_id
+				WHERE e.entity_type='worktree' AND e.entity_id=w.attempt_id AND e.event_type='worktree_sync_retry' AND e.actor_id='user'
+					AND e.project_id=w.project_id AND e.channel_id=w.channel_id AND e.payload_json->>'continued_from'=?1
+					AND e.payload_json->>'notice_id'=m.id AND e.payload_json->>'mandate_id'=g.id
+					AND e.payload_json->>'authority_generation'=g.authority_generation
+					AND EXISTS(SELECT 1 FROM worktree_syncs s WHERE s.attempt_id=?1 AND s.status='current')))
 			OR (w.reason='execution_switch' AND m.sender_id='platform' AND m.source_kind='platform' AND m.task_id=w.task_id AND EXISTS(
 				SELECT 1 FROM task_executor_switches x WHERE x.assignment_id=w.assignment_id AND x.attempt_id=?1 AND x.wakeup_id=w.id
 				AND x.delivery_id=w.delivery_id AND x.mandate_id=g.id AND x.authority_generation=g.authority_generation AND x.status IN ('ready','applied')))
@@ -71,6 +83,6 @@ func (r repository) InterruptedWorktreeSource(a domain.Attempt) (domain.ID, erro
 		err = row.Scan(&id)
 		return
 	}, `SELECT COALESCE((SELECT payload_json->>'continued_from' FROM audit_events INDEXED BY idx_audit_events_entity
-		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND channel_id=? AND event_type='worktree_answer_source'
+		WHERE entity_type='worktree' AND entity_id=? AND project_id=? AND channel_id=? AND (event_type='worktree_answer_source' OR (event_type='worktree_sync_retry' AND actor_id='user'))
 		ORDER BY seq DESC LIMIT 1),'')`, a.ID, a.ProjectID, a.ChannelID)
 }

@@ -13,6 +13,7 @@ import (
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const worktreeSyncPath = attemptPath + "/worktree/sync"
 const directChatsPath = "/api/v1/direct-chats"
 const directChatPath = directChatsPath + "/{chat}"
 const worktreePublicationPath = attemptPath + "/worktree/publication"
@@ -567,6 +568,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, directChatsPath, "", http.StatusCreated, func(q request, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.CreateDirectChat(q.ctx, in, m)
 		})),
+		localAccountRoute(change(http.MethodPost, directChatsPath+"/branches", "", http.StatusCreated, func(q request, in domain.BranchInput, m domain.Mutation) (domain.DirectChat, error) {
+			return s.CreateBranch(q.ctx, in, m)
+		})),
 		localAccountRoute(read(directChatPath+"/decisions", pageFields, func(q request) (domain.Page[domain.Decision], error) {
 			return s.DirectDecisions(q.ctx, q.id("chat"), q.page)
 		})),
@@ -598,6 +602,9 @@ func restRoutes(s domain.Service) []Route {
 				return domain.PublicationView{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面操作工作树发布"}
 			}
 			return s.PublishWorktree(q.ctx, q.id("project"), q.id("attempt"), body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, worktreeSyncPath, "", http.StatusOK, func(q request, body domain.WorktreeSyncInput, mutation domain.Mutation) (domain.WorktreeSyncResult, error) {
+			return s.SyncWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		})),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)

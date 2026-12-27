@@ -16,6 +16,24 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 	if job.previousWorktree == "" {
 		return s.createWorktree(ctx, *job, useVolume)
 	}
+	treeID, err := view(ctx, s, func(r domain.Reader) (domain.ID, error) {
+		owner, err := r.WorktreeOwner(job.turn.ProjectID, job.previousWorktree)
+		if err != nil {
+			return "", err
+		}
+		sync := syncForRepository(owner, job.worktreeSourceRoot().ID)
+		if sync.pending {
+			return "", syncWorktreePending
+		}
+		if sync.current != nil {
+			return sync.current.TreeID, nil
+		}
+		return job.previousWorktree, nil
+	})
+	if err != nil {
+		return nil, worktreeContinuationBlocked
+	}
+	job.previousWorktree = treeID
 	unlock := s.guardFiles("worktree:" + string(job.previousWorktree))
 	defer unlock()
 	state, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
@@ -118,6 +136,9 @@ func readContinuationWorktree(r domain.Reader, job run) (worktreeReviewState, er
 		return state, err
 	}
 	a, t := state.attempt, state.turn
+	if !state.current() {
+		return state, worktreeContinuationBlocked
+	}
 	pausedSetup := job.pausedWorktree == a.ID && state.treeID == a.ID && a.State == domain.RunNotStarted &&
 		a.Worktree.State == domain.WorktreeActive && state.application.State == ""
 	if job.repository.ID != "" && (state.repository == nil || state.repository.ID != job.repository.ID ||
@@ -207,6 +228,16 @@ func verifyContinuationRoots(r domain.Reader, state worktreeReviewState, source 
 	}
 	if !bound(source.ResolvedRoot, source.ResourceKey) {
 		return domain.Forbidden
+	}
+	if x := state.synced; x != nil {
+		if x.RepositoryID != source.ID || state.volume != nil || t.Receipt == nil || t.Receipt.NativeWorker != nil || t.Receipt.WorktreeVolumeLease != nil ||
+			state.original == nil || !bound(state.original.Path, x.OriginalKey) || checkWorktreeRoot(state.root, x.SourceKey) != nil {
+			return domain.Forbidden
+		}
+		if a.Worktree.State != domain.WorktreeReleased {
+			return checkWorktreeRoot(a.Worktree.Path, x.RootKey)
+		}
+		return nil
 	}
 	if a.Worktree.State == domain.WorktreeReleased {
 		return nil

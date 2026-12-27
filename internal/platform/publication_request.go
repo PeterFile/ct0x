@@ -266,24 +266,29 @@ func publicationSelectionMatches(task domain.Task, q domain.PublicationRequest) 
 }
 
 func bindPublicationTree(r domain.Reader, owner domain.Attempt, target *domain.PublicationTarget, selected bool) string {
-	target.TreeID = owner.ID
+	originalID, originalTree := owner.ID, owner.Worktree
 	if selected {
 		tree := owner.RepositoryWorktrees[target.Position]
-		if tree.RepositoryID != target.RepositoryID || tree.Name != target.Name || tree.Worktree == nil || tree.Worktree.State != domain.WorktreeActive {
+		if tree.RepositoryID != target.RepositoryID || tree.Name != target.Name {
 			return publicationStale
 		}
-		target.TreeID = tree.ID
+		originalID, originalTree = tree.ID, tree.Worktree
 	}
-	seal, err := r.WorktreeSeal(owner.ProjectID, target.TreeID)
+	versions := syncForRepository(owner, target.RepositoryID)
+	treeID, tree := versions.tree(originalID, originalTree)
+	if tree == nil || tree.State != domain.WorktreeActive {
+		return publicationStale
+	}
+	seal, err := r.WorktreeSeal(owner.ProjectID, treeID)
 	if err != nil || seal.Revision == "" {
 		return publicationNoTree
 	}
-	if seal.Branch != target.Branch {
+	if seal.Branch != target.Branch || seal.BaseCommit != tree.BaseCommit || versions.current != nil && seal.Revision != versions.current.Revision {
 		return publicationStale
 	}
-	target.Seal = seal
-	if selected {
-		changed, err := r.PublicationTreeChanged(owner.ProjectID, target.TreeID, seal.Revision)
+	target.TreeID, target.Seal = treeID, seal
+	if selected || versions.current != nil {
+		changed, err := r.PublicationTreeChanged(owner.ProjectID, treeID, seal.Revision)
 		if err != nil {
 			return publicationNoTree
 		}

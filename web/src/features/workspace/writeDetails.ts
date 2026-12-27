@@ -1,8 +1,8 @@
 import { getAnswerPath, type Write } from "../../api/client";
 import { confirmedAnswer, inQuestionChat, sameAnswerSource, sameDirectOrigin, validDirectAnswer } from "../../api/answers";
-import { directPath, validDirectWrite } from "../../api/directChats";
+import { branchesPath, directPath, validDirectWrite } from "../../api/directChats";
 import { isPublicationAction, publicationActions } from "../../api/publication";
-import type { AnswerInput, Channel, Decision, DirectChat, InboxChannel, Member, Project, Task } from "../../api/types";
+import type { AnswerInput, BranchInput, Channel, Decision, DirectChat, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
 
@@ -56,17 +56,19 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const localWatch = segments[0] === "skills" && last === "local-watch" && write.method === "PUT";
   const skill = localWatch || ((segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST");
   const direct = segments[0] === "direct-chats";
-  const chatId = direct ? segments[1] : source?.direct_chat_id;
+  const branch = write.path === branchesPath && validDirectWrite(write) ? write.body as BranchInput : undefined;
+  const chatId = branch ? branch.source.direct_chat_id : direct ? segments[1] : source?.direct_chat_id;
   const chat = chatId ? context.directChats?.find(item => item.id === chatId) : undefined;
-  const projectId = direct || source ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
+  const projectId = branch ? branch.source.project_id || write.branchProject :
+    direct || source ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
-  const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
+  const channelId = branch ? branch.source.channel_id : segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
     kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
     decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
   const inbox = context.inbox?.find(item => item.project_id === projectId && item.channel_id === channelId);
-  const taskId = field("subarea_id") || (segments[4] === "tasks" ? decode(segments[5]) : decision?.subarea_id || field("task_id"));
+  const taskId = branch?.source.subarea_id || field("subarea_id") || (segments[4] === "tasks" ? decode(segments[5]) : decision?.subarea_id || field("task_id"));
   const task = context.tasks?.find(item => item.project_id === projectId && item.channel_id === channelId && item.id === taskId);
   const memberName = (id: string) => context.members?.find(item =>
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
@@ -97,7 +99,18 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (direct) {
+  if (branch) {
+    action = "创建分支";
+    scope = "包含原消息　" + branch.source.message_id;
+    evidence = ["所选 Bot　" + branch.bot_id, branch.model && [branch.model.provider_id, branch.model.model, branch.model.thinking_level]
+      .filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+    if (chat?.read_only || projectId && context.projects && !project) {
+      blocked = "原项目已永久删除，不能再创建分支。";
+    } else if (chatId && (!chat || chat.project_id !== (write.branchProject || undefined)) ||
+        projectId && (!project || project.archived_at) || channel?.archived_at) {
+      unavailable = "暂时无法核对分支来源，请重新读取后重试。";
+    }
+  } else if (direct) {
     action = last === "direct-chats" ? "新建私聊" : last === "read" ? "更新已读位置" : "发送私聊消息";
     if (last === "reconcile") {
       action = "核对私聊执行";

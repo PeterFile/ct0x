@@ -195,11 +195,17 @@ func (r repository) worktreeDestinations(ids []domain.ID) ([]changeApplication, 
 	return readList(r, func(row scanner) (v changeApplication, err error) {
 		err = row.Scan(&v.run, &v.attempt, jsonInto(&v.application))
 		return
-	}, `WITH RECURSIVE lineage(source,attempt,revision) AS (
-		SELECT x.turn_id,x.attempt_id,x.revision FROM json_each(?) ids
+	}, `WITH RECURSIVE lineage(source,attempt,revision,owner,base) AS (
+		SELECT x.turn_id,x.attempt_id,x.revision,x.attempt_id,a.worktree_base_commit FROM json_each(?) ids
 		CROSS JOIN run_changes x ON x.turn_id=ids.value
+		JOIN attempts a ON a.id=x.attempt_id
 		UNION
-		SELECT l.source,a.id,e.payload_json->>'revision' FROM lineage l
+		SELECT l.source,s.tree_id,s.revision,l.owner,s.target_commit FROM lineage l
+		CROSS JOIN worktree_syncs s ON s.previous_tree_id=l.attempt AND s.previous_revision=l.revision
+			AND s.attempt_id=l.owner AND s.original_tree_id=l.owner AND s.repository_id=s.project_id AND s.status<>'pending'
+		`+verifiedSyncEvents+`
+		UNION
+		SELECT l.source,a.id,e.payload_json->>'revision',a.id,a.worktree_base_commit FROM lineage l
 		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity
 			ON e.entity_type='worktree' AND e.entity_id=l.attempt AND e.event_type='worktree_continued'
 			AND e.payload_json->>'source_revision'=l.revision
@@ -209,13 +215,13 @@ func (r repository) worktreeDestinations(ids []domain.ID) ([]changeApplication, 
 		JOIN attempts a ON a.id=e.payload_json->>'attempt_id' AND a.state='succeeded'
 			AND a.project_id=x.project_id AND a.channel_id=x.channel_id
 			AND a.task_id=first.task_id AND a.task_revision=first.task_revision
-			AND a.worktree_base_commit=first.worktree_base_commit
+			AND a.worktree_base_commit=l.base
 		JOIN turns t ON t.id=a.turn_id AND t.task_id=a.task_id AND t.member_id=e.actor_id AND t.state='succeeded'
 			AND t.project_id=x.project_id AND t.channel_id=x.channel_id
 		JOIN audit_events origin INDEXED BY idx_audit_events_entity ON origin.entity_type='worktree'
 			AND origin.entity_id=a.id AND origin.event_type='worktree_answer_source' AND origin.seq<e.seq
 			AND origin.actor_id=t.member_id AND origin.project_id=t.project_id AND origin.channel_id=t.channel_id
-			AND origin.payload_json->>'continued_from'=l.attempt
+			AND origin.payload_json->>'continued_from'=l.owner
 		JOIN turn_execution_roots root ON root.turn_id=a.turn_id AND root.attempt_id=a.id AND root.member_id=t.member_id
 			AND root.project_id=x.project_id AND root.channel_id=x.channel_id AND root.delegation_id IS NULL
 		JOIN turn_execution_roots prior ON prior.turn_id=x.turn_id AND prior.attempt_id=x.attempt_id

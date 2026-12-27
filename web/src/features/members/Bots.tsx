@@ -4,6 +4,7 @@ import { useCatalog } from "../../api/queries";
 import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
 import { Avatar, Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Input } from "../../ui/Input";
 import { BotDocuments } from "./BotDocuments";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
@@ -37,8 +38,8 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
   const options = matching(items, providers, query);
   const label = template ? "模板" : " Bot";
   return <div className="bot-templates">
-    <input type="search" autoFocus aria-label={"搜索" + label} placeholder="搜索名称、角色、Agent 或模型" value={query}
-      onChange={event => setQuery(event.target.value)}
+    <Input type="search" autoFocus aria-label={"搜索" + label} placeholder="搜索名称、角色、Agent 或模型" value={query}
+      onValueChange={setQuery}
       onKeyDown={event => {
         if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
             error || loading || options.length !== 1 || joined?.has(options[0].id)) return;
@@ -119,8 +120,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
     <header className="page-heading">
       <h1><Icon name="bots" size={20} />Bot 管理</h1>
       {!editor && <>
-        <input type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型" value={query}
-          onChange={event => setQuery(event.target.value)} />
+        <Input type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型" value={query} onValueChange={setQuery} />
         <button type="button" ref={copy} onClick={() => setEditor({ kind: "copy" })}>从模板创建</button>
         <button type="button" ref={create} className="primary" onClick={() => setEditor({ kind: "blank" })}>
           <Icon name="plus" size={16} />新建 Bot

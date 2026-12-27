@@ -443,6 +443,12 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 					}
 					return err
 				}
+				if w.Reason == "start_attempt" && attempt.ActorID == domain.LocalUser {
+					previousWorktree, err = tx.InterruptedWorktreeSource(attempt)
+					if err != nil {
+						return err
+					}
+				}
 			}
 			if task.ActiveAttemptID != "" && task.ActiveAttemptID != w.AttemptID && task.Assignment.MemberID == member.ID {
 				attempt, err := tx.Attempt(w.ProjectID, task.ActiveAttemptID)

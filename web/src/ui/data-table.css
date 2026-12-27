@@ -1,0 +1,140 @@
+.ui-data-table {
+  --table-row-height: 49px;
+  min-width: 0;
+  border-radius: 20px;
+  overflow: hidden;
+  color: var(--fg);
+  background: var(--surface);
+  font-size: var(--text-compact);
+  line-height: 18px;
+}
+.ui-table-toolbar, .ui-table-footer, .ui-table-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ui-table-toolbar, .ui-table-footer {
+  min-height: 56px;
+  padding: 12px 16px;
+}
+.ui-table-toolbar > [role=status] { font-weight: var(--weight-semibold); }
+.ui-table-actions { margin-inline-start: auto; }
+.ui-table-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(240px, 100%);
+  padding-inline: 12px;
+  color: var(--fg-subtle);
+  background: var(--surface);
+  border-radius: var(--radius-pill);
+}
+.ui-table-search:focus-within { box-shadow: 0 0 0 2px var(--select); }
+.ui-table-search input[type=search] {
+  min-height: 32px;
+  font-size: inherit;
+  padding: 0;
+  border: 0;
+  color: var(--fg);
+  background: transparent;
+}
+.ui-table-search input::placeholder { color: var(--fg-subtle); }
+.ui-table-scroll {
+  position: relative;
+  overflow: auto;
+  overscroll-behavior-inline: contain;
+}
+.ui-data-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.ui-table-check-column { width: 48px; }
+.ui-table-action-column { width: 60px; }
+.ui-data-table :is(th, td) {
+  padding: 6px 16px;
+  text-align: inherit;
+  font-weight: var(--weight-normal);
+  user-select: text;
+}
+.ui-data-table thead th {
+  height: 40px;
+  font-size: var(--text-meta);
+  font-weight: var(--weight-medium);
+  background: var(--subtle);
+  color: var(--fg-muted);
+}
+.ui-data-table thead [aria-sort] { color: var(--fg); }
+.ui-data-table tbody :is(th, td) { height: var(--table-row-height); }
+.ui-data-table tbody tr:hover { background: var(--color-hover); }
+.ui-data-table tbody tr[aria-selected=true] { background: var(--raised); }
+.ui-data-table .ui-table-row-actions { padding-inline: 8px; text-align: center; }
+.ui-table-clear, .ui-table-sort {
+  min-height: 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  gap: 4px;
+}
+.ui-table-clear { color: var(--fg-muted); padding-inline: 8px; }
+.ui-table-sort:hover, .ui-table-clear:hover { color: var(--fg); }
+.ui-table-selector {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  margin-inline: -6px;
+  place-items: center;
+  cursor: pointer;
+}
+.ui-table-selector input, .ui-table-selector svg { grid-area: 1 / 1; }
+.ui-table-selector input {
+  appearance: none;
+  border-radius: 5px;
+  border: 1px solid var(--fg-subtle);
+  opacity: 0.75;
+  background: transparent;
+}
+.ui-table-selector input[type=radio] { border-radius: 50%; }
+.ui-table-selector input:is(:checked, :indeterminate) {
+  border-color: var(--select);
+  background: var(--select);
+  opacity: 1;
+}
+.ui-table-selector:has(:disabled) { opacity: var(--opacity-disabled); cursor: not-allowed; }
+.ui-table-selector input:disabled { cursor: not-allowed; }
+.ui-table-selector svg { pointer-events: none; color: var(--fg); position: relative; }
+.ui-table-selector input:focus-visible, .ui-table-sort:focus-visible, .ui-table-clear:focus-visible {
+  outline: 2px solid var(--select);
+  outline-offset: 2px;
+}
+.ui-table-footer { color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+.ui-table-footer .ui-table-pager { flex: 0 1 312px; min-width: 0; margin-inline-start: auto; }
+.ui-table-footer .ui-table-pager nav { justify-content: end; }
+.ui-table-footer ul { gap: 4px; }
+.ui-table-pager [aria-current=page] > [aria-hidden] { background: transparent; box-shadow: none; }
+
+@keyframes table-row-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes table-row-initial {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.ui-data-table:not([data-reduced]) tbody tr { animation: table-row-enter 140ms ease-out; }
+.ui-data-table:not([data-reduced]) tbody tr.ui-table-initial { animation: table-row-initial 220ms ease-out backwards; }
+.ui-data-table:not([data-reduced]) tr[aria-selected] { transition: background-color var(--motion-fast); }
+.ui-data-table:not([data-reduced]) .ui-table-selector input { transition: background-color var(--motion-fast), border-color var(--motion-fast); }
+@media (forced-colors: active) {
+  .ui-table-selector input { appearance: auto; }
+  .ui-table-selector svg { display: none; }
+}
+@media (pointer: coarse) {
+  .ui-table-clear, .ui-table-sort, .ui-table-search input[type=search] { min-height: 44px; }
+  .ui-table-selector { width: 44px; height: 44px; margin: -6px -14px; }
+}

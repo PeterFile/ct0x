@@ -10,6 +10,7 @@ import {
   QuotaPopover,
   quotaTargetKey,
   quotaWindowKey,
+  reportedWindows,
   selectQuotaEntries,
   type QuotaEntry,
   type QuotaRoute,
@@ -77,8 +78,8 @@ export function QuotaShortcut({
     const newlyRecovered: Array<{ windowKey: string; providerId: string; delta: number }> = [];
 
     for (const item of items) {
-      if (item.status !== "ok") continue;
-      for (const window of item.windows ?? []) {
+      if (item.status !== "ok" || item.stale || item.paused || item.ordinary_usage_allowed === false) continue;
+      for (const window of reportedWindows(item)) {
         const key = quotaWindowKey(item, window.key);
         const rem = Math.max(0, Math.min(100, 100 - window.used_percent));
         const prev = prevMap.get(key);
@@ -209,7 +210,7 @@ export function QuotaShortcut({
         {showChips ? (
           <span className="quota-tray-chips">
             {visibleEntries.map(entry => {
-              const isRecovered = recoveredProviders.has(entry.providerId);
+              const isRecovered = entry.isHealthy && recoveredProviders.has(entry.providerId);
               return (
                 <span
                   key={entry.providerId}

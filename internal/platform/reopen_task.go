@@ -36,6 +36,9 @@ func reopenTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scop
 	if err != nil {
 		return err
 	}
+	if err := requireNoPendingSync(previous); err != nil {
+		return err
+	}
 	turn, err := tx.Turn(previous.TurnID)
 	if err != nil {
 		return err

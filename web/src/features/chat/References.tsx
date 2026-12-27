@@ -209,12 +209,12 @@ export function ReferenceDialog(props: Omit<PickerProps, "label"> & { trigger?: 
     props.onClose();
   }
   return <PickerDialog title="引用文件或任务" close={props.onClose} trigger={props.trigger}>
-    <Tabs label="引用来源" labels={{ file: "项目文件", task: "历史任务" }} value={kind} onChange={setKind}
-      className="button-row reference-tabs" panelClassName="reference-panel">
-      {kind === "file" ? <FileChoices {...props} onSelect={choose} /> :
-        <TaskChoices path={props.path} selected={props.selected} choose={task =>
-          choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} />}
-    </Tabs>
+    <Tabs label="引用来源" value={kind} onValueChange={setKind} activationMode="manual" focusPanel={false}
+      className="reference-tabs" panelClassName="reference-panel" items={[
+        { value: "file", label: "项目文件", content: <FileChoices {...props} onSelect={choose} /> },
+        { value: "task", label: "历史任务", content: <TaskChoices path={props.path} selected={props.selected} choose={task =>
+          choose({ kind: "task", task_id: task.id, title: task.title, revision: task.revision })} /> },
+      ]} />
   </PickerDialog>;
 }
 

@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { WorktreeApplyInput, WorktreeThreeWayPlan } from "../../api/types";
+import { Select } from "../../ui/Select";
 
 export type Confirmation = {
   source: string;
@@ -38,14 +39,14 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
   const threeWay = value.mode === "three_way";
   return <div className="worktree-confirmation">
     <label>合入方式
-      <select value={value.mode} aria-describedby={modeHint} disabled={busy} onChange={event => {
+      <Select value={value.mode} aria-describedby={modeHint} disabled={busy} onChange={event => {
         const mode = event.currentTarget.value;
         if (mode === "current" || mode === "new_branch" || mode === "three_way") update({ ...value, mode });
       }}>
         <option value="current" disabled={!!blocked}>合入当前分支{blocked ? "（受限）" : ""}</option>
         <option value="new_branch">合入新分支{blocked ? "（推荐）" : ""}</option>
         <option value="three_way">尝试三方合并</option>
-      </select>
+      </Select>
     </label>
     {value.mode === "new_branch" && <label><span>新分支名称</span>
       <input required disabled={busy} value={value.branch} aria-describedby={nameHint}

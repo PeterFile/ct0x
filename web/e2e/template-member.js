@@ -1,6 +1,17 @@
 async page => {
   page.setDefaultTimeout(10000);
   const button = (host, name) => host.getByRole("button", { name, exact: true });
+  const skillField = host => host.getByRole("textbox", { name: "技能", exact: true });
+  const skillsFilled = async host => {
+    const labels = await host.getByRole("button", { name: /^移除 / }).evaluateAll(items => items.map(item => item.getAttribute("aria-label")));
+    return labels.join() === "移除 csv,移除 check,移除 review" && await skillField(host).inputValue() === "";
+  };
+  const retypeReview = async host => {
+    const remove = button(host, "移除 review");
+    await remove.click();
+    await remove.waitFor({ state: "hidden" });
+    await skillField(host).fill("review");
+  };
   const writes = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
@@ -21,7 +32,14 @@ async page => {
   const roleField = form.getByRole("textbox", { name: "角色", exact: true });
   await form.getByRole("textbox", { name: "名称", exact: true }).fill(name);
   await roleField.fill("核实数据。");
-  await form.locator("textarea[name=skills]").fill(" csv，check,\n review ");
+  await skillField(form).fill(" csv，check,\n review ");
+  const draft = await skillField(form).inputValue();
+  const pending = await skillField(form).evaluate(el => new FormData(el.form).get("skills"));
+  if (draft.trim() !== "review" || pending !== "csv\ncheck\n" + draft) {
+    throw Error("技能标签或未失焦的草稿未进入表单 " + JSON.stringify({ draft, pending }));
+  }
+  await skillField(form).press("Enter");
+  if (!await skillsFilled(form) || writes.length) throw Error("回车未确认技能或提前提交了模板");
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   await picker.waitFor();
@@ -46,13 +64,23 @@ async page => {
   }
   const row = settings.getByRole("article", { name, exact: true });
   await button(row, "编辑模板").click();
-  if (await form.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview") throw Error("技能没有逐行预填");
+  if (!await skillsFilled(form)) throw Error("技能标签没有按顺序预填");
   await roleField.fill(role);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await retypeReview(form);
+  await page.screenshot({ path: "edit-template-390.png" });
+  const saveBox = await save.boundingBox();
+  if (!saveBox || !await skillField(form).evaluate(el => el === document.activeElement &&
+      new FormData(el.form).get("skills") === "csv\ncheck\nreview")) throw Error("保存前技能草稿或焦点错误");
   const update = page.waitForResponse(response =>
     response.request().method() === "PUT" && response.url().endsWith("/agent-profiles/" + profile.id));
-  await save.click();
+  await page.mouse.click(saveBox.x + saveBox.width / 2, saveBox.y + saveBox.height / 2);
   const edited = await (await update).json();
   if (edited.id !== profile.id || edited.role !== role) throw Error("更新了错误的模板或角色");
+  if (writes.length !== 2 || writes[1].body.skills?.join() !== "csv,check,review" || edited.skills?.join() !== "csv,check,review") {
+    throw Error("窄屏单击保存没有按原顺序提交全部技能");
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
   await row.waitFor();
   await button(settings, "关闭设置，返回聊天").click();
   await button(page, "频道侧栏").click();
@@ -67,7 +95,7 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "添加成员", exact: true });
   const member = dialog.getByRole("textbox", { name: "名称", exact: true });
   if (await member.inputValue() !== name || await dialog.locator("textarea[name=role]").inputValue() !== role ||
-      await dialog.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview" || writes.length !== 2) {
+      !await skillsFilled(dialog) || writes.length !== 2) {
     throw Error("模板预填、成员角色或预填时的写入次数错误");
   }
   await member.fill("林晨");
@@ -75,12 +103,19 @@ async page => {
   await button(dialog, "继续编辑").click();
   if (await member.inputValue() !== "林晨" || writes.length !== 2) throw Error("继续编辑丢失成员资料或提前提交");
   await page.screenshot({ path: "apply-template.png" });
+  await retypeReview(dialog);
+  await dialog.getByText("csv", { exact: true }).click();
+  if (await skillField(dialog).inputValue() !== "review" ||
+      await skillField(dialog).evaluate(el => new FormData(el.form).get("skills")) !== "csv\ncheck\nreview") {
+    throw Error("点击前面的技能标签丢失末尾草稿");
+  }
   const add = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/members"));
   await button(dialog, "保存成员").click();
   const joined = await (await add).json();
   await panel.getByText("林晨", { exact: true }).first().waitFor();
   if (!joined.id || joined.profile_id !== profile.id || joined.name !== "林晨" || joined.role !== role ||
       joined.status !== "active" || joined.join_kind !== "preset" || writes.length !== 3 ||
+      joined.skills?.join() !== "csv,check,review" || writes[2].body.skills?.join() !== "csv,check,review" ||
       writes[2].body.profile_id !== profile.id || !writes[2].body.use_runner_model || !writes[2].body.use_runner_thinking_level ||
       writes[2].path !== "/api/v1/projects/" + joined.project_id + "/channels/" + joined.channel_id + "/members") {
     throw Error("预设模板、成员加入范围或继承标记不符");

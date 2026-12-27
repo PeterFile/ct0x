@@ -70,7 +70,9 @@ async page => {
   await by(settings, "searchbox", "搜索模板").fill("资料");
   await button(settings, "资料校对").click();
   if (await field(settings, "名称").inputValue() !== "资料校对" || await field(settings, "角色").inputValue() !== role ||
-      await field(settings, "技能").inputValue() !== "review") throw Error("未预填模板的名称、角色和技能");
+      !await button(settings, "移除 review").isVisible() || await field(settings, "技能").inputValue() !== "") {
+    throw Error("未预填模板的名称、角色和技能");
+  }
   await field(settings, "名称").fill(name);
   await chooseAvatar("星星", "蓝色");
   for (const width of [1440, 1200, 900, 390]) await capture("bot-form", width, workspace);
@@ -93,6 +95,7 @@ async page => {
   await button(settings, "预设模板").click();
   await button(article("资料校对"), "编辑模板").click();
   await field(settings, "角色").fill("只查新稿");
+  await button(settings, "移除 review").click();
   await field(settings, "技能").fill("draft");
   const template = await save(button(settings, "保存模板"), "PUT", "/agent-profiles/" + bot.template_profile_id);
   if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");

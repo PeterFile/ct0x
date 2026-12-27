@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { documentNames, type BotDocument } from "../../api/botDocuments";
+import { documentNames, type BotDocument, type DocumentKind } from "../../api/botDocuments";
 import type { Bot } from "../../api/types";
 import { Icon } from "../../Icon";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { PageHeader } from "../../ui/PageHeader";
 import { Tabs } from "../../ui/Tabs";
 import { MemoryEntries } from "./MemoryEntries";
 import { DocumentHistory, DocumentVersion } from "./DocumentHistory";
@@ -13,6 +14,7 @@ type Confirmation = { kind: "exit"; leave: () => void } |
   { kind: "merge" | "disk"; revision: string } | { kind: "restore"; revision: string; target: BotDocument };
 
 const actions = { exit: "放弃修改", merge: "确认合并", disk: "确认使用磁盘内容", restore: "确认恢复" };
+const documents = (Object.keys(documentNames) as DocumentKind[]).map(value => ({ value, label: documentNames[value] }));
 
 const purposes = {
   user: "用户偏好由工作区内所有 Bot 共享。",
@@ -117,18 +119,14 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
       </div>
     </div>}
     <fieldset className="ws-stack" disabled={busy || !!confirmation} aria-busy={busy}>
-      <div className="page-heading">
-        <h2>{bot.name}的文档</h2>
-        <button type="button" className="button-secondary" autoFocus onClick={() => leave(close)}>返回 Bot 列表</button>
-      </div>
-      <Tabs label="文档" labels={documentNames} value={kind} className="document-tabs" panelClassName="ws-stack"
-        onChange={next => { select(next); setHistory(false); }}>
-        {kind === "memory" && <div className="page-heading">
-          <h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>
-          <button type="button" className="button-secondary" ref={memoryButton}
+      <PageHeader rowClassName="page-heading" title={<h2>{bot.name}的文档</h2>}
+        actions={<button type="button" className="button-secondary" autoFocus onClick={() => leave(close)}>返回 Bot 列表</button>} />
+      <Tabs label="文档" items={documents} value={kind} className="document-tabs" panelClassName="ws-stack"
+        activationMode="manual" focusPanel={false} onValueChange={next => { select(next); setHistory(false); }}>
+        {kind === "memory" && <PageHeader rowClassName="page-heading" title={<h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>}
+          actions={<button type="button" className="button-secondary" ref={memoryButton}
             disabled={!!draft || !!pending || !!memory?.draft || !!memory?.preview || memory?.result?.kind === "pending" || !!conflict}
-            onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</button>
-        </div>}
+            onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</button>} />}
         {!memory && <p className="document-purpose">{purposes[kind]}可直接修改磁盘文件，界面会自动同步。适用内容会发送到 Bot 所在的执行主机和所选模型，请勿填写密钥。
           {kind === "memory" && (draft || pending || conflict) && "请先完成原文编辑，再管理记忆。"}
         </p>}

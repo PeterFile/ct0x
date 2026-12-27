@@ -309,6 +309,7 @@ type Reader interface {
 	LatestProjectTurn(ID) (Turn, error)
 	RunChangePatches(ID, ID) (map[string]WorktreeDiffPage, error)
 	WorktreeSeal(ID, ID) (WorktreeSeal, error)
+	WorktreeSync(ID, ID) (WorktreeSyncRecord, error)
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
@@ -423,6 +424,10 @@ type Transaction interface {
 	InsertRunChanges(RunChanges) error
 	SavePublicationRequest(PublicationRequest) error
 	SaveWorktreePublication(WorktreePublication) error
+	InsertWorktreeSync(WorktreeSyncRecord) error
+	BindWorktreeSync(ID, ID, string) error
+	ActivateWorktreeSync(WorktreeSyncRecord, string) error
+	ReleaseWorktreeSync(ID, ID) error
 	ReserveReviewComment(WorktreePublication, string, string, ID) (bool, error)
 	InsertTurnWakeup(ID, ID) error
 	UpdateTurn(Turn, string) error

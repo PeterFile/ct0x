@@ -153,7 +153,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				timeout = worktreePatchTimeout
 			case messagesPath:
 				timeout = messageRequestTimeout
-			case worktreeDiscardPath, worktreePublicationPath:
+			case worktreeDiscardPath, worktreeSyncPath, worktreePublicationPath:
 				timeout = worktreePatchTimeout
 			}
 		}

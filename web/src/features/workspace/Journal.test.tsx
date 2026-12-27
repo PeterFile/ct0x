@@ -627,3 +627,47 @@ it("核对新建私聊的原项目，读取失败和归档时保留，确认不�
   expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
   expect(retry).not.toHaveBeenCalled();
 });
+
+it("丢失分支回执后，须先核对来源和关联项目，删除后只能清除失效记录", async () => {
+  const source = { direct_chat_id: chat.id, message_id: "m" };
+  const write = { path: "/api/v1/direct-chats/branches", method: "POST", key: "original", branchProject: "p",
+    body: { source, title: "复核", bot_id: "bot" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const send = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 403 }));
+  vi.stubGlobal("fetch", send);
+  const project = { id: "p", name: "周报", node_id: "local", workspace_id: "w", created_at: chat.created_at };
+  const retry = vi.fn();
+  const view = render(<Journal onRetry={retry} projects={[project]} />);
+  expect(screen.getByText(/创建分支/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  view.rerender(<Journal onRetry={retry} projects={[project]} directChats={[chat]} />);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  view.rerender(<Journal onRetry={retry} projects={[project]} directChats={[{ ...chat, project_id: "p" }]} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByRole("alert");
+  expect(retry).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  view.rerender(<Journal onRetry={retry} projects={[]} directChats={[{ ...chat, read_only: true }]} />);
+  expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "清除失效记录" }));
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});
+
+it("另一窗口改动分支来源项目后，旧页面不能重放创建请求", () => {
+  const project = { id: "p", name: "周报", node_id: "local", workspace_id: "w", created_at: chat.created_at };
+  const write = { path: "/api/v1/direct-chats/branches", method: "POST", key: "branch", branchProject: "p",
+    body: { source: { direct_chat_id: chat.id, message_id: "m" }, title: "复核", bot_id: "bot" } };
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  render(<Journal onRetry={vi.fn()} projects={[project]} directChats={[{ ...chat, project_id: "p" }]} />);
+  const retry = screen.getByRole("button", { name: "重试原请求" });
+  expect(retry).toBeEnabled();
+  const changed = { ...write, branchProject: "other" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+  fireEvent.click(retry);
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
+});
