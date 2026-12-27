@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
+import { Button } from "../../ui/Button";
 import "./composer-popover.css";
 
 export interface ComposerPopoverItem {
@@ -318,14 +319,14 @@ export function ComposerPopover({
                     {snapshot.emptyText}
                   </span>
                   {open && onClose && closeLabel && (
-                    <button
+                    <Button
                       type="button"
-                      className="button-link composer-popover-close"
+                      variant="link" className="composer-popover-close"
                       aria-description={closeDescription}
                       onClick={onClose}
                     >
                       {closeLabel}
-                    </button>
+                    </Button>
                   )}
                 </Fragment>
               ) : null}
@@ -336,14 +337,14 @@ export function ComposerPopover({
       <div className="composer-popover-footer">
         <span className="composer-popover-footer-hint" title={snapshot.footerHint}>{snapshot.footerHint}</span>
         {open && snapshot.errorText && onClose && closeLabel && (
-          <button
+          <Button
             type="button"
-            className="button-link composer-popover-close"
+            variant="link" className="composer-popover-close"
             aria-label={closeDescription || closeLabel}
             onClick={onClose}
           >
             {closeLabel}
-          </button>
+          </Button>
         )}
       </div>
     </div>

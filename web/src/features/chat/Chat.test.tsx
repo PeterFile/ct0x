@@ -240,6 +240,7 @@ it("方向键切换提及对象，输入法确认和选择成员不触发发送�
   expect(screen.queryByRole("button", { name: "提及成员" })).toBeNull();
   const composerButtons = Array.from(input.closest(".composer-line")!.querySelectorAll("button"));
   expect(composerButtons.map(button => button.getAttribute("aria-label"))).toEqual(["添加附件或引用文件、任务", "发送"]);
+  expect(composerButtons.map(button => button.type)).toEqual(["button", "submit"]);
   fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1][0]).toBe("/api/v1/projects/p1/channels/c1/policy");
@@ -717,6 +718,7 @@ it.each([undefined, "route:latest"])("重新安排沿用失败记录 %s，未知
   fireEvent.click(await screen.findByRole("button", { name: "重新安排" }));
   expect(screen.getByLabelText("重新安排给")).toHaveDisplayValue("沿用上次安排");
   expect(screen.getByLabelText("重新安排给")).toHaveFocus();
+  expect(screen.getByRole("button", { name: "确认安排" })).toHaveProperty("type", "submit");
   fireEvent.click(screen.getByRole("button", { name: "确认安排" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("改派请求被拒绝");
   expect(posts[0].body).toEqual(failure);

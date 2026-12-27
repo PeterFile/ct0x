@@ -548,9 +548,9 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
         <span className="inbox-count" data-waiting={!!row.waiting || undefined}>{count}
           {row.count > 0 && row.waiting > 0 && ` 可答 ${row.waiting} 待确认`}</span>
       </button>
-      {onMark && <button type="button" className="inbox-mark" disabled={busy} aria-label={`标为已读 ${label}`} onClick={onMark}>
+      {onMark && <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={busy} aria-label={`标为已读 ${label}`} onClick={onMark}>
         <Icon name="check" size={14} />标为已读
-      </button>}
+      </Button>}
     </div>
     {open && <div className="inbox-detail">{children}</div>}
   </div>;
@@ -635,8 +635,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     <div className="inbox-panel">
       <header>
         <h1>收件箱</h1>
-        {tab === "unread" && summary.unread > 0 && !failure && !directError && <button type="button" className="inbox-all" disabled={write.busy}
-          onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</button>}
+        {tab === "unread" && summary.unread > 0 && !failure && !directError && <Button type="button" variant="ghost" size="xs" className="inbox-all" disabled={write.busy}
+          onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</Button>}
         <Button type="button" variant="icon" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></Button>
       </header>
       <Tabs label="收件箱分类" items={categories} value={tab} feedback={feedback} size="sm" layout="stretch" activationMode="manual"
@@ -659,8 +659,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
               <strong>{chat.title}</strong>
               <span className="inbox-count">{chat.unread}</span>
             </button>
-            <button type="button" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
-              onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</button>
+            <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
+              onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</Button>
           </div>)}
         </section>}
         {!messages && directError && <p role="alert">私聊读取失败，暂时无法核对私聊问题。{" "}

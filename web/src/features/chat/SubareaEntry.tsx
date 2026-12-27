@@ -3,6 +3,7 @@ import { streamKey } from "../../api/client";
 import type { Decision, Task } from "../../api/types";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { DecisionCard, hasDecisionDraft } from "../inbox/Inbox";
 import { TaskMark } from "../operations/StatusMark";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
@@ -145,10 +146,10 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
     </Activity> : <div className="subarea-row">
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)}>{title}</button>
-      {context.onDetails && <button type="button" className="subarea-details"
+      {context.onDetails && <Button type="button" variant="icon" className="subarea-details"
         aria-label="查看任务详情" aria-description={task.title} onClick={() => context.onDetails?.(task.id)}>
         <Icon name="panelRight" size={16} />
-      </button>}
+      </Button>}
       {toggle}
     </div>}
     {expanded && count > 1 && waiting > 0 && <p className="subarea-waiting">其中 {waiting} 项答复待确认</p>}

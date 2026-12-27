@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { channelPath, errorText, query, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { ConstraintImpact, Message, Page, TaskDetails, TaskWorkInput } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import "./constraint-notice.css";
 
@@ -83,7 +84,7 @@ function ConstraintDetails({ match: { impact, title }, message, close }: {
     onClose={close} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
       <h2>任务约束变更</h2>
-      <button className="icon-button" aria-label="关闭" type="button" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+      <Button variant="icon" aria-label="关闭" type="button" onClick={() => dialog.current?.close()}><Icon name="close" /></Button>
     </header>
     <div className="ui-dialog-body">
       <p>{title} <span className="muted">任务版本 {impact.task_revision}</span></p>
@@ -102,11 +103,11 @@ function ConstraintDetails({ match: { impact, title }, message, close }: {
       </> : <div>
         <p>{message.content}</p>
         <p role="alert">{result.error ? "读取工作输入失败，" + result.error : "没有找到可核实的工作输入。"}</p>
-        <button className="button-link" type="button" onClick={() => {
+        <Button variant="link" type="button" onClick={() => {
           dialog.current?.querySelector("button")?.focus();
           setResult(undefined);
           setAttempt(previous => previous + 1);
-        }}>重新查找</button>
+        }}>重新查找</Button>
       </div>}
       <TechnicalFacts rows={[
         ["任务 ID", impact.task_id], ["影响 ID", impact.id], ["输入 ID", impact.input_id],
@@ -122,7 +123,7 @@ export function ConstraintNotice({ match, message }: { match: Match; message: Me
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="constraint-notice">
     <span>任务约束已更新</span>
-    <button ref={trigger} type="button" className="button-link" aria-haspopup="dialog" onClick={() => setOpen(true)}>查看变更</button>
+    <Button ref={trigger} type="button" variant="link" aria-haspopup="dialog" onClick={() => setOpen(true)}>查看变更</Button>
     {open && <ConstraintDetails key={match.impact.id} match={match} message={message} close={() => {
       setOpen(false);
       trigger.current?.focus({ preventScroll: true });

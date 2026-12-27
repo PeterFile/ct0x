@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { ChevronRight, Ellipsis } from "lucide-react";
@@ -64,6 +64,18 @@ function FoldMenu({
 
     const position = (event?: Event) => {
       if (event?.target instanceof Node && popup.contains(event.target)) return;
+      if (!dialog) {
+        const anchor = popup.offsetParent;
+        if (!(anchor instanceof HTMLElement) || !anchor.offsetWidth) return;
+        const { left, width } = anchor.getBoundingClientRect();
+        const scale = width / anchor.offsetWidth || 1;
+        const popupWidth = popup.offsetWidth * scale;
+        const row = trigger.closest("nav")?.getBoundingClientRect();
+        const viewport = document.documentElement.clientWidth - 8;
+        const right = (row && row.width >= popupWidth ? Math.min(row.right, viewport) : viewport) - popupWidth;
+        popup.style.left = `${(Math.max(8, Math.min(left, right)) - left) / scale}px`;
+        return;
+      }
       const rect = trigger.getBoundingClientRect();
       const below = rect.bottom + 6;
       const above = rect.top - popup.offsetHeight - 6;
@@ -75,11 +87,9 @@ function FoldMenu({
       const target = event.target as Node;
       if (!wrap.current?.contains(target) && !popup.contains(target)) setOpen(false);
     };
-    if (dialog) {
-      position();
-      window.addEventListener("resize", position);
-      window.addEventListener("scroll", position, true);
-    }
+    position();
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
     menu.focus({ preventScroll: true });
     document.addEventListener("pointerdown", onDown);
     return () => {
@@ -266,20 +276,24 @@ export function Breadcrumbs({
 
   useLayoutEffect(() => {
     const el = list.current;
-    if (el && limit > 2 && el.scrollWidth > el.clientWidth + 1) setFit({ key: sig, limit: limit - 1 });
-  }, [limit, sig]);
-  useEffect(() => {
-    const el = list.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
+    if (!el) return;
     let width = el.clientWidth;
+    const measure = () => {
+      if (width && limit > 2 && el.scrollWidth > width + 1) setFit({ key: sig, limit: limit - 1 });
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (Math.abs(el.clientWidth - width) < 1) return;
-      width = el.clientWidth;
-      setFit({ key: "", limit: maxItems });
+      const next = el.clientWidth;
+      if (!next || next === width) return;
+      const wider = next > width;
+      width = next;
+      if (wider && limit < maxItems) setFit({ key: "", limit: maxItems });
+      else measure();
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [maxItems]);
+  }, [limit, maxItems, sig]);
 
   const hidden = fold ? items.slice(1, items.length - tail) : [];
   const shown = fold ? [items[0], ...items.slice(items.length - tail)] : items;

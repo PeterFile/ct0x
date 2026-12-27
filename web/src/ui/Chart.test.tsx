@@ -21,6 +21,25 @@ function Forecast({ points }: Pick<ChartForecast, "points">) {
     }} />;
 }
 
+it("预测收起期间开启减弱动画，立即移除旧日期和说明并保留开关焦点", () => {
+  const view = (reduce: boolean) => <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+    <Forecast points={[{ value: 120, lower: 80, upper: 180 }]} />
+  </MotionConfig>;
+  const { rerender } = render(view(false));
+  const toggle = screen.getByRole("button", { name: "预测" });
+  toggle.focus();
+  fireEvent.click(toggle);
+  expect(screen.getByText("1 月 2 日")).toBeVisible();
+  fireEvent.click(toggle);
+  rerender(view(true));
+  expect(screen.queryByText("1 月 2 日")).toBeNull();
+  expect(screen.queryByText("预计 1 月 2 日用量")).toBeNull();
+  expect(screen.getByText("1 月 1 日")).toBeVisible();
+  expect(toggle).toHaveFocus();
+  fireEvent.click(toggle);
+  expect(screen.getByText("预计 1 月 2 日用量")).toBeVisible();
+});
+
 it("没有记录不画图，有历史记录但没有预测时只显示历史日期和极值", () => {
   const { container, rerender } = render(<Chart {...labels} data={[]} />);
   expect(container).toBeEmptyDOMElement();
