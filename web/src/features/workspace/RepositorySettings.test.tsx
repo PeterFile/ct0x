@@ -79,3 +79,53 @@ it("读取失败保留重试入口，脚本不可读时仍可撤销旧信任，�
   expect(await screen.findByText("尚未添加仓库")).toBeVisible();
   expect(removed).toBe(true);
 });
+
+it("编辑仓库时取消放弃会保留字段，确认放弃后回到原行，切换仓库不串用草稿", async () => {
+  const other = { ...repo, id: "other", name: "服务", root_path: "/tmp/server" };
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/setup") ? setup : [repo, other]));
+  open();
+  const row = await screen.findByRole("button", { name: "管理仓库 界面" });
+  fireEvent.click(row);
+  const drawer = screen.getByRole("dialog");
+  const name = screen.getByRole("textbox", { name: "仓库名称" });
+  fireEvent.change(name, { target: { value: "编辑中的名称" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "初始化脚本相对路径" }), { target: { value: "dev.sh" } });
+  fireEvent.click(screen.getByRole("button", { name: "关闭仓库编辑" }));
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  fireEvent(drawer, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("textbox", { name: "仓库名称" })).toHaveValue("编辑中的名称");
+  expect(screen.getByRole("textbox", { name: "初始化脚本相对路径" })).toHaveValue("dev.sh");
+  fireEvent.click(drawer);
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  await waitFor(() => expect(row).toHaveFocus());
+  fireEvent.click(screen.getByRole("button", { name: "管理仓库 服务" }));
+  expect(screen.getByRole("textbox", { name: "仓库名称" })).toHaveValue("服务");
+  expect(screen.getByRole("textbox", { name: "初始化脚本相对路径" })).toHaveValue(repo.setup_path);
+  expect(await screen.findByText("echo 仅供预览")).toBeVisible();
+});
+
+it("保存期间不能重复提交或退出，拒绝回执后允许继续修改", async () => {
+  let finish!: (response: Response) => void;
+  const write = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (options.method === "PATCH") return write();
+    return Response.json(url.endsWith("/setup") ? setup : [repo]);
+  });
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
+  const field = screen.getByRole("textbox", { name: "仓库名称" });
+  fireEvent.change(field, { target: { value: "编辑中的名称" } });
+  const save = screen.getByRole("button", { name: "保存仓库设置" });
+  fireEvent.click(save);
+  expect(save).toBeDisabled();
+  expect(field).toBeDisabled();
+  fireEvent.click(save);
+  const drawer = screen.getByRole("dialog", { busy: true });
+  fireEvent(drawer, new Event("cancel", { cancelable: true }));
+  expect(drawer).toBeVisible();
+  expect(write).toHaveBeenCalledOnce();
+  finish(Response.json({ error: { code: "conflict", message: "版本已变化" } }, { status: 409 }));
+  expect(await screen.findByText(/版本已变化/)).toBeVisible();
+  expect(field).toBeEnabled();
+  expect(field).toHaveValue("编辑中的名称");
+});

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { pendingWrites } from "../../api/client";
 import type { Task, TaskInput } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
@@ -21,7 +22,6 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const goal = useRef<HTMLInputElement>(null);
   const composing = useRef(false);
   const target = useId();
-  const discardSummaryId = useId();
   const assignee = draft.assignee_member_id;
   const people = context.members.filter(member => !member.task_id && member.status === "active");
   const members = memberOptions(people);
@@ -130,34 +130,18 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       {!draft.title.trim() && <small>请填写任务目标</small>}
       <Submit busy={write.busy || !canSubmit} label={(same && !write.busy ? "重试" : "") + (waiting ? "创建并等待前置" : "创建并开始")} primary />
     </div>
-    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃任务草稿" aria-describedby={discardSummaryId}
-      onCancel={event => {
-        if (composing.current) event.preventDefault();
-      }}
+    <Dialog ref={discard} tone="danger" title="丢弃任务草稿？" aria-label="丢弃任务草稿" closeLabel="关闭丢弃草稿"
+      description={<>只清除{context.taskChannelName ? `「${context.taskChannelName}」频道` : "本频道"}的任务草稿。丢弃后无法恢复。聊天草稿将保留。</>} busy={write.busy}
+      onCancel={event => { if (composing.current) event.preventDefault(); }}
+      onKeyDown={event => { if (event.key === "Escape" && composing.current) event.preventDefault(); }}
       onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}
-      onKeyDown={event => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) event.preventDefault();
-      }}
-      onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
-      <header className="ui-dialog-header">
-        <h3>丢弃任务草稿？</h3>
-        <button type="button" className="icon-button" aria-label="关闭丢弃草稿" onClick={() => discard.current?.close()}>
-          <Icon name="close" size={16} />
-        </button>
-      </header>
-      <div className="ui-dialog-body">
-        <p id={discardSummaryId}>只清除{context.taskChannelName ? `「${context.taskChannelName}」频道` : "本频道"}的任务草稿。丢弃后无法恢复。聊天草稿将保留。</p>
-      </div>
-      <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" ref={keep} onClick={() => discard.current?.close()}>继续编辑</button>
-        <button type="button" className="danger-solid" onClick={() => {
+      footer={<>
+        <Button variant="secondary" ref={keep} disabled={write.busy} onClick={() => discard.current?.close()}>继续编辑</Button>
+        <Button variant="destructive" disabled={write.busy} onClick={() => {
           discard.current?.close();
           drafts.clear(path);
           onSelect();
-        }}>确认丢弃</button>
-      </footer>
-    </dialog>
+        }}>确认丢弃</Button>
+      </>} />
   </form>;
 }
