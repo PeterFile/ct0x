@@ -4,6 +4,7 @@ import { accountSpec, providerName, type ProviderAccount } from "../../api/accou
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { Switch } from "../../ui/Switch";
@@ -74,8 +75,8 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
         <h3>成员自动切换</h3>
         <small>额度耗尽时，先试同一服务商的备用账号，再试备用服务商。</small>
       </div>
-      <button type="button" id="routing-toggle" aria-expanded={!!view} disabled={dirty || write.busy}
-        onClick={() => view ? change() : select("")}>{view ? "收起" : "选择成员"}</button>
+      <Button type="button" variant="secondary" id="routing-toggle" aria-expanded={!!view} disabled={dirty || write.busy}
+        onClick={() => view ? change() : select("")}>{view ? "收起" : "选择成员"}</Button>
     </div>
     {view && <Data {...result} label="切换设置">
       {members.length > 0 ? <label>成员
@@ -112,8 +113,8 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
         {dirty && ((!policy.auto_account && member.accounts.length > 0) || (!policy.auto_provider && member.providers.length > 0)) &&
           <small>保存后会清空已关闭选项的备用顺序。</small>}
         <div className="button-row">
-          <button type="button" className="primary" onClick={save} disabled={busy || !dirty || stale || invalid}>保存切换设置</button>
-          {dirty && <button type="button" disabled={write.busy} onClick={() => select(member.member_id)}>取消</button>}
+          <Button type="button" variant="primary" onClick={save} disabled={busy || !dirty || stale || invalid}>保存切换设置</Button>
+          {dirty && <Button type="button" variant="secondary" disabled={write.busy} onClick={() => select(member.member_id)}>取消</Button>}
         </div>
       </div>}
     </Data>}
@@ -142,11 +143,11 @@ function Order({ label, selected, available, providers, busy, onChange, children
           <span>{i + 1}. {title}</span>
           <div className="button-row">
             {(["上移", "下移", "移除"] as const).map((action, n) =>
-              <button type="button" className="icon-button" aria-label={action + title} data-tip={action} key={action}
+              <Button type="button" variant="icon" aria-label={action + title} data-tip={action} key={action}
                 disabled={busy || n === 0 && i === 0 || n === 1 && i + 1 === selected.length}
                 onClick={() => n === 2 ? onChange(selected.filter(a => a !== id)) : move(i, n === 0 ? -1 : 1)}>
                 <Icon name={n === 2 ? "close" : n === 0 ? "up" : "down"} size={14} />
-              </button>)}
+              </Button>)}
           </div>
         </div>
         {account && children?.(i)}

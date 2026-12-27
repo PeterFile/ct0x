@@ -8,6 +8,7 @@ import { useMemberActivity } from "./MemberActivity";
 import { LiveStep, runTarget } from "../chat/LiveActivity";
 import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
+import { Button } from "../../ui/Button";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
@@ -26,9 +27,9 @@ function MemberSkills({ skills, onChange }: { skills?: string[]; onChange: () =>
   const [open, setOpen] = useState(!!skills?.length);
   return open ? <SkillInput skills={skills} onChange={onChange} autoFocus={!skills?.length} /> : <>
     <input type="hidden" name="skills" value="" />
-    <button type="button" className="button-link member-skills" onClick={() => setOpen(true)}>
+    <Button type="button" variant="link" className="member-skills" onClick={() => setOpen(true)}>
       <Icon name="plus" size={14} />添加技能（选填）
-    </button>
+    </Button>
   </>;
 }
 
@@ -205,8 +206,8 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
     <header><h3>{title}</h3>
       {!browsing && editor !== "avatar-error" && !busy && (pending || dirty) &&
         <span className="people-hint">{pending ? "保存待确认" : "未保存"}</span>}
-      <button type="button" ref={closeButton} className={replacing ? "button-link" : "icon-button"} aria-label={replacing ? "返回成员表单" : "关闭"}
-        disabled={busy} onClick={leave}>{replacing ? "返回成员表单" : <Icon name="close" />}</button>
+      <Button type="button" ref={closeButton} variant={replacing ? "link" : "icon"} aria-label={replacing ? "返回成员表单" : "关闭"}
+        disabled={busy} onClick={leave}>{replacing ? "返回成员表单" : <Icon name="close" />}</Button>
     </header>
     {editor === "avatar-error" && <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再到成员资料重选头像。</p>}
     {browsing && <div className="bot-templates">
@@ -231,10 +232,10 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
         </div>)}
         {catalog?.loading ? <p role="status">正在读取模板…</p> :
           catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
-            <button className="button-link" type="button" onClick={catalog.retry}>重新读取模板</button>
+            <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
           </div> : !options.length && <p role="status">{term ? "没有匹配的模板" : "暂无可用模板"}</p>}
       </div>
-      <button type="button" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</button>
+      <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</Button>
     </div>}
     {editor !== "avatar-error" && (!browsing || replacing) && <form hidden={browsing} key={generation} ref={form}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -261,7 +262,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
     }}>
       {selected && unavailable && (catalog?.loading ? <p role="status">正在核对模板…</p> :
         catalog?.error ? <div role="alert">模板核对失败，{catalog.error}
-          <button type="button" className="button-link" onClick={catalog.retry}>重新读取模板</button>
+          <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
         </div> : <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
       <fieldset disabled={busy || !!pending || leaving} aria-label="成员资料">
         <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
@@ -276,12 +277,12 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
       {leaving ? <div className="template-exit">
         <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" + (avatar ? "头像草稿会丢失。" : "") : "退出会放弃本次成员修改。"}</p>
         <div className="button-row">
-          <button type="button" className="button-secondary" ref={keep} onClick={leave}>{pending ? "留在此处" : "继续编辑"}</button>
-          <button type="button" className={pending ? "button-secondary" : "danger"} onClick={close}>{pending ? "退出编辑" : "放弃修改"}</button>
+          <Button type="button" variant="secondary" ref={keep} onClick={leave}>{pending ? "留在此处" : "继续编辑"}</Button>
+          <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={close}>{pending ? "退出编辑" : "放弃修改"}</Button>
         </div>
       </div> : <div className="button-row">
-        {selected && !pending && <button type="button" className="button-secondary" ref={back} disabled={busy} onClick={() => setEditor("browse")}>更换模板</button>}
-        <button className="primary" ref={submit} disabled={busy || unavailable}>{busy ? "正在保存…" : pending ? "原样重试" : "保存成员"}</button>
+        {selected && !pending && <Button type="button" variant="secondary" ref={back} disabled={busy} onClick={() => setEditor("browse")}>更换模板</Button>}
+        <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable}>{busy ? "正在保存…" : pending ? "原样重试" : "保存成员"}</Button>
       </div>}
     </form>}
   </dialog>;
@@ -409,12 +410,13 @@ export function Members({ actions: actionHost, path, channelName, members, profi
 
   const anchor = adding?.getBoundingClientRect();
   const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
-  const add = <button type="button" className={empty ? "button-link member-add" : "icon-button"} data-tip={empty ? undefined : "添加"}
+  const add = <Button type="button" variant={empty ? "link" : "icon"} className={empty ? "member-add" : undefined}
+    data-tip={empty ? undefined : "添加"}
     aria-label="添加成员" aria-description={blocked}
     aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
     onClick={event => { actionTrigger.current = event.currentTarget; setAdding(adding ? undefined : event.currentTarget); }}>
     <Icon name="invite" size={17} />{empty && "添加成员"}
-  </button>;
+  </Button>;
   return <div className="member-directory">
     {actionHost ? createPortal(add, actionHost) : add}
     {anchor && <ContextMenu anchor={adding} label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
@@ -428,7 +430,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     {loading && <p role="status">正在读取频道成员…</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
     {error && <p role="alert">{members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：{error}
-      {onRetry && <button type="button" className="button-link" onClick={onRetry}>重新读取成员</button>}
+      {onRetry && <Button type="button" variant="link" onClick={onRetry}>重新读取成员</Button>}
     </p>}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
@@ -479,12 +481,12 @@ export function Members({ actions: actionHost, path, channelName, members, profi
           {member.role && <RosterText text={member.role} />}
         </div>
         {member.status === "active" && !readOnly && <div className="roster-actions">
-          <button type="button" className="icon-button" aria-haspopup="dialog" aria-label={`设置 ${member.name || "成员"} 的 Agent`}
+          <Button type="button" variant="icon" aria-haspopup="dialog" aria-label={`设置 ${member.name || "成员"} 的 Agent`}
             data-tip="设置" disabled={busy}
             onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
             <Icon name="settings" size={15} />
-          </button>
-          <button type="button" className="icon-button" aria-haspopup="menu" aria-expanded={menu?.id === member.id}
+          </Button>
+          <Button type="button" variant="icon" aria-haspopup="menu" aria-expanded={menu?.id === member.id}
             aria-label={`成员操作 ${labels.get(member.id)?.recipient}`} data-tip="更多" disabled={busy}
             aria-disabled={!!action} onClick={event => {
               if (action) return;
@@ -492,7 +494,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
               actionTrigger.current = event.currentTarget;
               const rect = event.currentTarget.getBoundingClientRect();
               setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
-            }}><Icon name="more" size={16} /></button>
+            }}><Icon name="more" size={16} /></Button>
         </div>}
         {action?.id === member.id && !member.bot_id && member.status === "active" && action.kind === "avatar" &&
           <AvatarEditor id={member.id} onClose={closeAction} />}
@@ -505,10 +507,10 @@ export function Members({ actions: actionHost, path, channelName, members, profi
           <p>{member.lifecycle === "temporary" && "此成员为临时成员。"}{member.name || "该成员"}负责的未完任务可能进入待交接，待执行的委派可能停止。</p>
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
-            <button type="button" className="button-secondary" autoFocus disabled={busy} onClick={closeAction}>取消</button>
-            <button type="button" className="danger-solid" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
+            <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={closeAction}>取消</Button>
+            <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
               确认移出{member.name || "成员"}
-            </button>
+            </Button>
           </div>
         </div>}
       </article>
@@ -536,8 +538,8 @@ function TemplateRole({ role, name }: { role: string; name: string }) {
     return () => observer.disconnect();
   }, [first, role, expanded]);
   return <p data-expanded={expanded}><span ref={content}>{expanded ? role : first}</span>
-    {(clipped || first !== role) && <button type="button" className="button-link" aria-expanded={expanded} aria-description={name}
-      onClick={() => setExpanded(current => !current)}>{expanded ? "收起角色" : "展开角色"}</button>}
+    {(clipped || first !== role) && <Button type="button" variant="link" aria-expanded={expanded} aria-description={name}
+      onClick={() => setExpanded(current => !current)}>{expanded ? "收起角色" : "展开角色"}</Button>}
   </p>;
 }
 
@@ -607,12 +609,12 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
     <header className="page-heading">
       <h1><Icon name="profiles" size={20} />预设模板</h1>
       {!editor && !!shown?.length && <span className="profile-count">{shown.length} 个模板</span>}
-      {!editor && <button ref={create} className="primary" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={16} /> 新建模板</button>}
+      {!editor && <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={16} /> 新建模板</Button>}
     </header>
     {error && <div role="alert" className="profiles-error">
       <span>模板读取失败：{error}{profiles && " 当前列表可能未更新。"}</span>
-      <button type="button" className="button-link" disabled={updating || busy}
-        onClick={onMutation}>{updating ? "正在读取…" : "重新读取模板"}</button>
+      <Button type="button" variant="link" disabled={updating || busy}
+        onClick={onMutation}>{updating ? "正在读取…" : "重新读取模板"}</Button>
     </div>}
     {editor && <ProfileEditor kind="template" record={editing} providers={providers}
       close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
@@ -630,15 +632,15 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           <ProfileSummary profile={profile} providers={providers} />
         </div>
         {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
-          <button className="icon-button" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
-            data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></button>
-          <button className="icon-button" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
+          <Button variant="icon" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
+            data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></Button>
+          <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
             data-tip="归档" disabled={busy} onClick={event => {
               if (archiving === profile.id) return dismissArchive();
               source.current = event.currentTarget;
               setFailure("");
               setArchiving(profile.id);
-            }}><Icon name="archive" size={17} /></button>
+            }}><Icon name="archive" size={17} /></Button>
         </div>}
         {archiving === profile.id && !profile.archived_at && <div className="people-confirm" role="group"
           ref={confirmation} tabIndex={-1} aria-busy={busy}
@@ -651,8 +653,8 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           {failure ? <p role="alert">归档「{profile.name}」时出错：{failure}</p> : <p>归档「{profile.name}」？</p>}
           <p>归档后，添加成员时将无法再选择此模板。</p>
           <div className="button-row">
-            <button type="button" className="button-secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</button>
-            <button type="button" className="danger-solid" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</button>
+            <Button type="button" variant="secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</Button>
+            <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</Button>
           </div>
         </div>}
       </article>)}

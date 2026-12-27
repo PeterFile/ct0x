@@ -1,4 +1,5 @@
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
+import { Button } from "../../ui/Button";
 import { StatCard } from "../../ui/StatCard";
 import { formatDateTime } from "../../ui/format";
 import type { PanelContext } from "../operations/shared";
@@ -74,8 +75,8 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
       const place = row.direct_chat_id ? `私聊 ${row.channel_name || row.direct_chat_id}` :
         row.channel_id && `#${row.channel_name || row.channel_id}`;
       const source = [row.project_name || row.project_id, place].filter(Boolean).join(" / ");
-      const jump = (id: string, label: string) => origin && onMessageJump && <button type="button" className="usage-link"
-        onClick={() => onMessageJump({ ...origin, message_id: id })}>{label}</button>;
+      const jump = (id: string, label: string) => origin && onMessageJump && <Button type="button" variant="link" className="usage-link"
+        onClick={() => onMessageJump({ ...origin, message_id: id })}>{label}</Button>;
       return <div key={row.id} className="usage-record">
         <details>
           <summary>
@@ -92,9 +93,9 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
           <div className="usage-detail">
             <TokenBreakdown value={row} unknownWrites={row.cache_write_unknown ? 1 : 0} />
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
-            <p><button type="button" className="usage-time button-link" data-tip={row.time} data-tip-on-click aria-description={row.time}>
+            <p><Button type="button" variant="link" className="usage-time" data-tip={row.time} data-tip-on-click aria-description={row.time}>
               <time dateTime={row.time}>{formatDateTime(row.time)}</time>
-            </button> {row.provider_id}</p>
+            </Button> {row.provider_id}</p>
             {row.account_name && <p>账号 {row.account_name}</p>}
             {row.task_id && <p>任务 {row.task_title || row.task_id}</p>}
             <p>会话 <code>{row.session_id}</code></p>

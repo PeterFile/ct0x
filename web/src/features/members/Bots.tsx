@@ -4,6 +4,7 @@ import { useCatalog } from "../../api/queries";
 import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
 import { Avatar, Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { BotDocuments } from "./BotDocuments";
 import { ProfileEditor } from "./ProfileEditor";
@@ -26,7 +27,7 @@ export function CatalogStatus({ label, error, loading, retry }: {
   if (loading) return <p role="status">正在读取{label}…</p>;
   if (!error) return null;
   return <div className="profiles-error" role="alert">{label}读取失败，{error}
-    <button className="button-link" type="button" onClick={retry}>重新读取{label}</button>
+    <Button type="button" variant="link" onClick={retry}>重新读取{label}</Button>
   </div>;
 }
 
@@ -121,10 +122,10 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
       <h1><Icon name="bots" size={20} />Bot 管理</h1>
       {!editor && <>
         <Input type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型" value={query} onValueChange={setQuery} />
-        <button type="button" ref={copy} onClick={() => setEditor({ kind: "copy" })}>从模板创建</button>
-        <button type="button" ref={create} className="primary" onClick={() => setEditor({ kind: "blank" })}>
+        <Button type="button" variant="secondary" ref={copy} onClick={() => setEditor({ kind: "copy" })}>从模板创建</Button>
+        <Button type="button" ref={create} variant="primary" onClick={() => setEditor({ kind: "blank" })}>
           <Icon name="plus" size={16} />新建 Bot
-        </button>
+        </Button>
       </>}
     </header>
     {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} revision={revision} close={close} /> :
@@ -136,7 +137,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
     }}>
       <div className="page-heading">
         <h2>从模板创建</h2>
-        <button type="button" className="button-secondary" onClick={close}>返回 Bot 列表</button>
+        <Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>
       </div>
       <BotChoices template items={templates} providers={providers} loading={readingTemplates} error={profiles.error}
         retry={retry} onChoose={item => setEditor({ kind: "copy", source: item })} />
@@ -156,12 +157,12 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
           </div>
           <div className="profile-provider"><ProfileSummary profile={bot} providers={providers} /></div>
           <div className="member-actions">
-            <button type="button" className="icon-button" aria-label="Bot 文档" aria-description={bot.name}
+            <Button type="button" variant="icon" aria-label="Bot 文档" aria-description={bot.name}
               ref={returning?.kind === "documents" && returning.bot.id === bot.id ? edit : undefined}
-              disabled={!!bots.error} onClick={() => setEditor({ kind: "documents", bot })}><Icon name="file" size={17} /></button>
-            <button type="button" className="icon-button" aria-label="编辑 Bot" aria-description={bot.name}
+              disabled={!!bots.error} onClick={() => setEditor({ kind: "documents", bot })}><Icon name="file" size={17} /></Button>
+            <Button type="button" variant="icon" aria-label="编辑 Bot" aria-description={bot.name}
               ref={returning?.kind === "edit" && returning.bot.id === bot.id ? edit : undefined}
-              disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></button>
+              disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></Button>
           </div>
         </article>)}
       </div>}

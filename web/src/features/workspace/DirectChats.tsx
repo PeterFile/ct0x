@@ -6,6 +6,7 @@ import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
 import { readSourceMessage } from "../chat/history";
@@ -112,21 +113,21 @@ export function NewDirectChat({ list, projects, branch, close }: {
     onClick={event => { if (event.target === event.currentTarget && !busy) close(); }}>
     <header className="ui-dialog-header">
       <h2>新建{name}</h2>
-      <button type="button" className="icon-button" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></button>
+      <Button type="button" variant="icon" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></Button>
     </header>
     {!bot ? <div className="ui-dialog-body">
       {description}
       <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
         retry={refresh} onChoose={item => { setBotId(item.id); setModel(undefined); setFailure(""); }} />
-      {!loading && !bots.error && !bots.data?.length && <button type="button" className="button-secondary"
-        onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</button>}
+      {!loading && !bots.error && !bots.data?.length && <Button type="button" variant="secondary"
+        onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</Button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
       <div className="ui-dialog-body ws-form">
         {description}
         <div className="direct-choice">
           <BotPortrait bot={bot} />
           <strong>{bot.name}</strong>
-          <button type="button" className="button-link" onClick={() => setBotId("")} disabled={busy}>更换 Bot</button>
+          <Button type="button" variant="link" onClick={() => setBotId("")} disabled={busy}>更换 Bot</Button>
         </div>
         <label><span className="ws-field-label">{name}名称</span>
           <input autoFocus value={title} disabled={busy} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
@@ -146,11 +147,11 @@ export function NewDirectChat({ list, projects, branch, close }: {
           </select>
         </label>}
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
-        {bots.error && <p role="alert">Bot 读取失败，{bots.error} <button type="button" className="button-link" onClick={refresh}>重新读取</button></p>}
+        {bots.error && <p role="alert">Bot 读取失败，{bots.error} <Button type="button" variant="link" onClick={refresh}>重新读取</Button></p>}
         {failure && <p role="alert">{failure}</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <button type="submit" className="primary" disabled={busy || loading || !!bots.error}>{busy ? "正在创建…" : branch ? "创建分支" : "开始私聊"}</button>
+        <Button type="submit" variant="primary" disabled={busy || loading || !!bots.error}>{busy ? "正在创建…" : branch ? "创建分支" : "开始私聊"}</Button>
       </footer>
     </form>}
   </dialog>, document.body);
@@ -161,9 +162,9 @@ export function DirectChats({ list, projects, drafts }: { list: DirectList; proj
   return <section className="direct-list" aria-label="私聊">
     <div className="tree-section-label">
       <span>私聊</span>
-      <button type="button" className="icon-button" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></button>
+      <Button type="button" variant="icon" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></Button>
     </div>
-    {list.error && <p role="alert">私聊读取失败，{list.error} <button type="button" className="button-link" onClick={list.refresh}>重新读取私聊</button></p>}
+    {list.error && <p role="alert">私聊读取失败，{list.error} <Button type="button" variant="link" onClick={list.refresh}>重新读取私聊</Button></p>}
     {!list.chats && !list.error && <p role="status">正在读取私聊…</p>}
     {list.chats?.map(chat => {
       const draft = drafts.has(directPath(chat.id));
@@ -242,9 +243,9 @@ export function BranchOrigin({ chat, chats, blocked, onReturn }: {
     <span>来自「{branch.source_title}」 · 继承 {branch.message_count} 条
       {model && " · " + [model.provider_id, model.model, model.thinking_level && (levels.get(model.thinking_level) ?? model.thinking_level)].filter(Boolean).join(" · ")}
     </span>
-    {!readOnly && <button type="button" className="button-link" disabled={busy} onClick={locate}>
+    {!readOnly && <Button type="button" variant="link" disabled={busy} onClick={locate}>
       {busy ? "正在定位…" : failure ? "重新定位" : "返回原消息"}
-    </button>}
+    </Button>}
     {failure && !readOnly && <span role="alert">{failure}</span>}
   </section>;
 }

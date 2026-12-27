@@ -2,6 +2,7 @@ import { useState } from "react";
 import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import { errorText, request } from "../../api/client";
 import type { DriverSpec } from "../../api/types";
+import { Button } from "../../ui/Button";
 
 export function AccountField({ provider, owner, changed }: { provider?: DriverSpec; owner?: string; changed: boolean }) {
   const [choices, setChoices] = useState<ProviderAccount[]>();
@@ -26,9 +27,9 @@ export function AccountField({ provider, owner, changed }: { provider?: DriverSp
 
   if (!choices) return <div className="member-account">
     {reset}
-    <button type="button" className="button-link" onClick={load} disabled={busy}>
+    <Button type="button" variant="link" onClick={load} disabled={busy}>
       {busy ? "正在读取账号…" : !changed && owner ? "查看或切换账号" : "选择账号"}
-    </button>
+    </Button>
     {error && <small role="alert">{error}</small>}
     {changed && <small>已更换 Agent，使用新 Agent 的默认账号。</small>}
   </div>;

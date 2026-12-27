@@ -3,6 +3,7 @@ import { api, errorText, pendingWrites, request, type Write } from "../../api/cl
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { AccountField } from "./AccountField";
 import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
 import { ModelFields } from "./ModelFields";
@@ -126,9 +127,9 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
     <header>
       <h3>{title}</h3>
       {!busy && (pending || dirty) && <span className="people-hint">{pending ? "保存待确认" : "未保存"}</span>}
-      <button className="icon-button" ref={closeButton} type="button" aria-label="关闭" disabled={busy} onClick={() => leave()}>
+      <Button variant="icon" ref={closeButton} type="button" aria-label="关闭" disabled={busy} onClick={() => leave()}>
         <Icon name="close" />
-      </button>
+      </Button>
     </header>
     {browsing ? <BotChoices items={list.data} joined={joined} providers={providers} loading={loading} error={list.error}
       retry={retry} onChoose={item => setSelected(item.id)} /> : <>
@@ -167,16 +168,16 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
         {leaving ? <div className="template-exit">
           <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : "离开会放弃本次频道配置修改。"}</p>
           <div className="button-row">
-            <button type="button" className="button-secondary" ref={keep} onClick={() => leave()}>{pending ? "留在此处" : "继续编辑"}</button>
-            <button type="button" className={pending ? "button-secondary" : "danger"} onClick={leaving === "back" ? back : close}>
+            <Button type="button" variant="secondary" ref={keep} onClick={() => leave()}>{pending ? "留在此处" : "继续编辑"}</Button>
+            <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={leaving === "back" ? back : close}>
               {pending ? "退出编辑" : "放弃修改"}
-            </button>
+            </Button>
           </div>
         </div> : <div className="button-row">
-          {!member && !pending && <button type="button" className="button-secondary" disabled={busy} onClick={() => leave("back")}>返回 Bot 列表</button>}
-          <button className="primary" type="submit" ref={submit} disabled={busy || unavailable && !pending}>
+          {!member && !pending && <Button type="button" variant="secondary" disabled={busy} onClick={() => leave("back")}>返回 Bot 列表</Button>}
+          <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable && !pending}>
             {busy ? "正在保存…" : pending ? "原样重试" : member ? "保存频道配置" : "加入频道"}
-          </button>
+          </Button>
         </div>}
       </form>}
     </>}

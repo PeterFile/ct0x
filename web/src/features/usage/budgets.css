@@ -38,7 +38,7 @@
   flex-wrap: wrap;
   gap: 8px 16px;
 }
-.budgets .budget-heading button, .budget-row button {
+.budgets .budget-heading button, .budget-row button:where(:not(.icon-button)) {
   min-height: 28px;
   padding: 4px 8px;
   font-size: var(--text-compact);

@@ -3,6 +3,7 @@ import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } f
 import { useRead, type PanelContext } from "../operations/shared";
 import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLink";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
@@ -99,7 +100,7 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
       <span>至</span>
       <input type="date" name="to" aria-label="结束日期" aria-invalid={invalid || undefined} value={draft.to} required={required}
         onChange={event => edit({ ...draft, to: event.target.value })} />
-      <button type="submit" className="primary">查询</button>
+      <Button type="submit" variant="primary">查询</Button>
     </form>
     {invalid ? <p role="alert">开始日期不能晚于结束日期。报告仍为{dateLabel(period)}。</p> :
       changed && <p role="status">尚未应用 当前报告 {dateLabel(period)}</p>}
@@ -300,7 +301,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     {data ? "正在刷新用量…" : changingPage ? "正在读取用量明细…" : "正在读取用量…"}
   </p> : error && <div className="usage-error" role="alert">
     <span>{dateLabel(period)} {data ? "更新失败，显示上次结果" : changingPage ? "用量明细读取失败" : "用量读取失败"}：{error}</span>
-    <button type="button" onClick={retry}>重试</button>
+    <Button type="button" variant="secondary" onClick={retry}>重试</Button>
   </div>;
   return <div className="usage">
     <Budgets context={context} />
@@ -312,7 +313,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
           changeSelection({ ...selection, [key]: undefined }, active[index + 1] ?? active[index - 1] ?? "ranking")}>
           <span><span className="sr-only">移除</span>{filters[index]}</span><Icon name="close" size={13} />
         </button>)}
-        {active.length > 1 && <button type="button" className="button-link" onClick={() => changeSelection({}, "ranking")}>清除维度筛选</button>}
+        {active.length > 1 && <Button type="button" variant="link" onClick={() => changeSelection({}, "ranking")}>清除维度筛选</Button>}
       </div>}
     </div>
     <div className="usage-report" ref={report}>
