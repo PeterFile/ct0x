@@ -5,6 +5,8 @@ import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
 import { MessageContent, type PreviewReference } from "./MessageContent";
@@ -51,22 +53,19 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
       dialog.current?.showModal();
       cancel.current?.focus();
     }}>核对私聊执行</button>
-    {createPortal(<dialog className="ui-dialog" ref={dialog} aria-label="核对私聊执行" onCancel={event => {
-      event.preventDefault();
-      if (!busy) close();
-    }}>
-      <header className="ui-dialog-header"><h2>核对私聊执行</h2></header>
-      <div className="ui-dialog-body ws-stack">
-        <strong className="scope-confirm-name">{chat.title} · {chat.bot_name}</strong>
-        <p>{directReconcileWarning}</p>
-        <small className="scope-confirm-name">原轮次　{turn}</small>
-        {failure && <p role="alert">{failure}</p>}
-      </div>
-      <footer className="ui-dialog-footer">
-        <button ref={cancel} type="button" className="button-secondary" disabled={busy} onClick={close}>取消</button>
-        <button type="button" className="danger" disabled={busy || !fresh} onClick={confirm}>{busy ? "正在核对…" : "确认标记为失败"}</button>
-      </footer>
-    </dialog>, document.body)}
+    {createPortal(<Dialog ref={dialog} title="核对私聊执行" closeLabel={false} bodyClassName="ws-stack"
+      busy={busy} dismissOnBackdrop={false} onCancel={event => { event.preventDefault(); close(); }}
+      footer={<>
+        <Button ref={cancel} variant="secondary" disabled={busy} onClick={close}>取消</Button>
+        <Button variant="destructive" disabled={busy || !fresh} loading={busy} onClick={confirm}>
+          {busy ? "正在核对…" : "确认标记为失败"}
+        </Button>
+      </>}>
+      <strong className="scope-confirm-name">{chat.title} · {chat.bot_name}</strong>
+      <p>{directReconcileWarning}</p>
+      <small className="scope-confirm-name">原轮次　{turn}</small>
+      {failure && <p role="alert">{failure}</p>}
+    </Dialog>, document.body)}
   </div>;
 }
 

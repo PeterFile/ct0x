@@ -437,8 +437,7 @@
   color: var(--color-warning);
   font-size: var(--text-compact);
 }
-.executor-switch .ui-dialog-body { overflow-wrap: anywhere; }
-.executor-switch .ui-dialog-footer { justify-content: space-between; }
+.executor-switch .ui-layer-footer { justify-content: space-between; }
 .subarea-bar > p { width: 100%; }
 @container main (max-width: 520px) {
   .subarea-bar { gap: 6px; }

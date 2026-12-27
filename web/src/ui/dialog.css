@@ -1,12 +1,19 @@
-.ui-dialog.ui-layer {
+.ui-layer {
   --layer-in: 160ms;
   --layer-out: 140ms;
   --layer-from: translateY(8px) scale(0.96);
+  opacity: 0;
+  transform: var(--layer-from);
+  transition: transform var(--layer-out) ease-in, opacity var(--layer-out) ease-in,
+    display var(--layer-out) allow-discrete, overlay var(--layer-out) allow-discrete;
+}
+
+.ui-dialog.ui-layer-panel {
   --layer-gap: 24px;
   flex-direction: column;
-  width: min(480px, calc(100vw - 32px));
+  width: var(--dialog-width, min(480px, calc(100vw - 32px)));
   max-width: none;
-  max-height: calc(100dvh - 16px);
+  max-height: var(--dialog-height, calc(100dvh - 16px));
   background: var(--surface);
   color: var(--fg);
   border: 0;
@@ -15,13 +22,9 @@
   font-size: var(--text-small);
   line-height: 20px;
   overflow-wrap: anywhere;
-  opacity: 0;
-  transform: var(--layer-from);
-  transition: transform var(--layer-out) ease-in, opacity var(--layer-out) ease-in,
-    display var(--layer-out) allow-discrete, overlay var(--layer-out) allow-discrete;
 }
 
-.ui-layer[data-tone="danger"] { width: min(400px, calc(100vw - 32px)); }
+.ui-layer-panel[data-tone="danger"] { width: min(400px, calc(100vw - 32px)); }
 
 .ui-layer.ui-drawer {
   --layer-in: 360ms;
@@ -35,27 +38,27 @@
   border-radius: 20px;
 }
 
-.ui-dialog.ui-layer[open] {
+.ui-layer[open] {
   opacity: 1;
   transform: none;
   transition-duration: var(--layer-in);
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 .ui-layer:not([open]), .ui-layer:not([open])::backdrop { pointer-events: none; }
-.ui-dialog.ui-layer::backdrop {
+.ui-layer::backdrop {
   background: var(--backdrop-scrim);
   backdrop-filter: none;
   opacity: 0;
   transition: opacity 160ms ease, display 160ms allow-discrete, overlay 160ms allow-discrete;
 }
-.ui-dialog.ui-layer[open]::backdrop { opacity: 0.66; }
-.ui-dialog.ui-drawer[open]::backdrop { opacity: 0.9; }
+.ui-layer[open]::backdrop { opacity: 0.66; }
+.ui-drawer[open]::backdrop { opacity: 0.9; }
 @starting-style {
-  .ui-dialog.ui-layer[open] { opacity: 0; transform: var(--layer-from); }
-  .ui-dialog.ui-layer[open]::backdrop { opacity: 0; }
+  .ui-layer[open] { opacity: 0; transform: var(--layer-from); }
+  .ui-layer[open]::backdrop { opacity: 0; }
 }
-.ui-dialog.ui-layer:is([data-reduce], [data-suspended]),
-.ui-dialog.ui-layer:is([data-reduce], [data-suspended])::backdrop { transition: none; }
+.ui-layer:is([data-reduce], [data-suspended]),
+.ui-layer:is([data-reduce], [data-suspended])::backdrop { transition: none; }
 
 .ui-layer-header {
   position: relative;
@@ -84,7 +87,7 @@
   border-radius: 14px;
   background: var(--raised);
 }
-.ui-layer[data-tone="danger"] .ui-layer-icon { color: var(--danger); background: var(--danger-soft); }
+.ui-layer-panel[data-tone="danger"] .ui-layer-icon { color: var(--danger); background: var(--danger-soft); }
 
 button.ui-layer-close {
   position: absolute;
@@ -101,7 +104,7 @@ button.ui-layer-close {
 button.ui-layer-close:is(:hover, :focus-visible):enabled { background: var(--raised); color: var(--fg); }
 button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
 
-.ui-dialog.ui-layer > .ui-dialog-body {
+.ui-dialog.ui-layer-panel > .ui-dialog-body {
   flex: 0 1 auto;
   margin: 12px calc(var(--layer-gap) - 4px) 0;
   padding: 4px;
@@ -121,6 +124,7 @@ button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
   max-height: 40dvh;
 }
 
+.ui-layer-panel > .ui-dialog-body:last-child { margin-bottom: calc(var(--layer-gap) - 4px); }
 .ui-dialog-body + .ui-layer-footer { padding-top: calc(var(--layer-footer-gap) - 4px); }
 
 .ui-drawer .ui-layer-header h2 { line-height: 24px; }
@@ -130,12 +134,12 @@ button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
 .ui-drawer > .ui-layer-footer { --layer-footer-gap: 12px; }
 
 @media (max-width: 380px), (max-height: 340px) {
-  .ui-dialog.ui-layer { --layer-gap: 16px; }
+  .ui-dialog.ui-layer-panel { --layer-gap: 16px; }
   .ui-dialog.ui-drawer > .ui-dialog-body { margin-top: 12px; }
 }
 
 .ui-layer-footer > [role="alert"] { flex-basis: 100%; }
-.ui-layer .ui-dialog-body input.ui-field {
+.ui-layer-panel > .ui-dialog-body input.ui-field {
   min-height: 36px;
   padding: 8px 12px;
   border: none;
@@ -145,4 +149,4 @@ button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
   line-height: 20px;
   font-size: var(--text-small);
 }
-.ui-layer .ui-dialog-body input.ui-field:focus { background: var(--raised); }
+.ui-layer-panel > .ui-dialog-body input.ui-field:focus { background: var(--raised); }

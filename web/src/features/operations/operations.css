@@ -1140,9 +1140,6 @@
 }
 .task-create-actions .button-ghost { margin-inline-end: auto; color: var(--color-secondary); }
 .ws-global .task-create-actions { background: var(--color-panel); }
-.task-discard-dialog { width: min(24rem, calc(100vw - 32px)); }
-.task-discard-dialog .ui-dialog-header h3 { font-size: var(--text-title); }
-.task-discard-dialog .ui-dialog-body p { font-size: var(--text-small); color: var(--color-secondary); overflow-wrap: anywhere; }
 .ops .task-create > details.task-create-options > summary {
   margin: 0;
   padding-inline: 0;

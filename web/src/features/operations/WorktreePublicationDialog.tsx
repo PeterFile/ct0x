@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Icon } from "../../Icon";
 import { ApiError, dismissWrite, pendingWrites, query } from "../../api/client";
 import {
   matchesPreview, matchesPublicationReceipt, publicationActions, remoteAction, validPublication,
@@ -8,7 +7,8 @@ import {
 } from "../../api/publication";
 import type { Attempt, Task } from "../../api/types";
 import { Data } from "../../ui/ReadState";
-import { openDialogStep } from "../../ui/dialogStep";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { formatDateTime } from "../../ui/format";
 import { useRead, type PanelContext, type Write } from "./shared";
 import "./worktree-publication.css";
@@ -63,13 +63,12 @@ function PublicationDetails({ value: p, action }: { value: Publication; action?:
 }
 
 export default function WorktreePublicationDialog({ endpoint, treeID, repositories, attempt, task, identifier, context, write, stale, pending, trigger, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const cancel = useRef<HTMLButtonElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
   const returning = useRef(false);
   const [selected, setSelected] = useState<{ action: RemoteAction; snapshot: Publication; revision: number }>();
   const [submitted, setSubmitted] = useState<PublicationAction>();
-  useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
   const read = useRead<Publication>(context, endpoint, "retain");
   const snapshot = validPublication(read.data, attempt) && (read.data.attempt_id === treeID ? read.data.task_revision === attempt.task_revision :
     repositories.get(read.data.attempt_id) === repositories.get(treeID))
@@ -105,7 +104,7 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
     if (action) {
       returning.current = true;
       setSelected(undefined);
-    } else onClose();
+    } else dialog.onDismiss();
   }
 
   async function send(operation: PublicationAction) {
@@ -132,55 +131,46 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
     if (result && operation === "refresh") previous.forEach(item => dismissWrite(item.key));
   }
 
-  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-publication" aria-label="GitHub 发布"
-    onClick={event => { if (event.target === event.currentTarget) back(); }}
-    onKeyDown={event => { if (event.key === "Escape") event.stopPropagation(); }}
-    onCancel={event => { event.stopPropagation(); event.preventDefault(); back(); }}>
-    <header className="ui-dialog-header">
-      <h2>{action ? headings[action] : "GitHub 发布"}</h2>
-      <button type="button" className="icon-button" disabled={write.busy} aria-label={action ? "返回发布记录" : "关闭 GitHub 发布"} onClick={back}>
-        <Icon name="close" size={16} />
-      </button>
-    </header>
-    <div className="ui-dialog-body">
-      <p className="publication-title"><strong>{confirmation?.title ?? (!previousTree && snapshot ? snapshot.title : task.title)}</strong>
-        <span>{identifier} · 任务版本 {attempt.task_revision}</span></p>
-      {action ? <Data data={confirmation} error={previewError} loading={preview.loading} label="操作预览">
-        {confirmation && <><p>{consequences[action]}</p><PublicationDetails value={confirmation} action={action} /></>}
-      </Data> : <Data data={snapshot} error={readError} loading={read.loading} label="发布记录" retry={read.retry}>
-        {snapshot && <>
-          {previousTree && <p role="status">以下是同一仓库其他工作树的发布记录，对应任务版本 {snapshot.task_revision}。</p>}
-          <p role="status" className="publication-state">{snapshot.action && publicationActions[snapshot.action] + " · "}{stateLabels[snapshot.status]}</p>
-          {snapshot.message && !feedback && <p role="alert">{snapshot.message}</p>}
-          <PublicationDetails value={snapshot} />
-          {snapshot.pull_request && <p>导回的外部评论会作为资料保存在任务中，不会触发执行。</p>}
-          {!current && <p>仅当前已完成的执行可以发布变更。</p>}
-          {outstanding && <p role="alert">{canRefresh ? "有操作尚未确认，请刷新 GitHub 状态核对。" :
-            "请重新读取发布记录。若仍未发布，请先核对远端，再到「写入待确认」清除记录。"}</p>}
-          {snapshot.pr_state === "OPEN" && current && !next && !uncertain && <p>暂不能合并。请核对提交、CI、评审与仓库限制，再刷新 GitHub 状态。</p>}
-          {read.loading && <p role="status">正在更新发布记录…</p>}
-        </>}
-      </Data>}
-    </div>
-    <footer className="ui-dialog-footer">
+  return createPortal(<Dialog {...dialog} className="worktree-publication" aria-label="GitHub 发布"
+    trigger={trigger} busy={write.busy} onDismiss={back} title={action ? headings[action] : "GitHub 发布"}
+    closeLabel={action ? "返回发布记录" : "关闭 GitHub 发布"}
+    footer={(feedback || action || snapshot) && <>
       {feedback}
-      {action ? <div className="button-row">
-        <button type="button" ref={cancel} className="button-secondary" onClick={back}>取消</button>
-        {confirmation && <button className={action === "merge" ? "danger-solid" : "primary"} type="button" onClick={() => void send(action)}>
+      {action ? <div key="preview" className="button-row">
+        <Button size="sm" ref={cancel} variant="secondary" onClick={back}>取消</Button>
+        {confirmation && <Button size="sm" variant={action === "merge" ? "destructive" : "primary"} onClick={() => void send(action)}>
           确认{publicationActions[action]}
-        </button>}
+        </Button>}
       </div> : snapshot && <div className="button-row">
-        <button type="button" className="button-link" disabled={read.loading || write.busy}
-          onClick={() => { setSubmitted(undefined); read.retry(); }}>重新读取记录</button>
-        {canRefresh && <button type="button" className="button-secondary" disabled={blocked}
-          onClick={() => void send("refresh")}>{publicationActions.refresh}</button>}
-        {snapshot.pull_request && <button type="button" className="button-secondary" disabled={blocked || uncertain}
-          onClick={() => void send("import")}>{publicationActions.import}</button>}
-        {next && <button type="button" ref={primary} className="primary" disabled={blocked}
+        <Button size="sm" variant="ghost" className="publication-reload" disabled={read.loading || write.busy}
+          onClick={() => { setSubmitted(undefined); read.retry(); }}>重新读取记录</Button>
+        {canRefresh && <Button size="sm" variant="secondary" disabled={blocked}
+          onClick={() => void send("refresh")}>{publicationActions.refresh}</Button>}
+        {snapshot.pull_request && <Button size="sm" variant="secondary" disabled={blocked || uncertain}
+          onClick={() => void send("import")}>{publicationActions.import}</Button>}
+        {next && <Button size="sm" ref={primary} disabled={blocked}
           onClick={() => { write.dismiss(); setSelected({ action: next, snapshot, revision: context.revision }); }}>
           {publicationActions[next]}
-        </button>}
+        </Button>}
       </div>}
-    </footer>
-  </dialog>, document.body);
+    </>}>
+    <p className="publication-title"><strong>{confirmation?.title ?? (!previousTree && snapshot ? snapshot.title : task.title)}</strong>
+      <span>{identifier} · 任务版本 {attempt.task_revision}</span></p>
+    {action ? <Data data={confirmation} error={previewError} loading={preview.loading} label="操作预览">
+      {confirmation && <><p>{consequences[action]}</p><PublicationDetails value={confirmation} action={action} /></>}
+    </Data> : <Data data={snapshot} error={readError} loading={read.loading} label="发布记录" retry={read.retry}>
+      {snapshot && <>
+        {previousTree && <p role="status">以下是同一仓库其他工作树的发布记录，对应任务版本 {snapshot.task_revision}。</p>}
+        <p role="status" className="publication-state">{snapshot.action && publicationActions[snapshot.action] + " · "}{stateLabels[snapshot.status]}</p>
+        {snapshot.message && !feedback && <p role="alert">{snapshot.message}</p>}
+        <PublicationDetails value={snapshot} />
+        {snapshot.pull_request && <p>导回的外部评论会作为资料保存在任务中，不会触发执行。</p>}
+        {!current && <p>仅当前已完成的执行可以发布变更。</p>}
+        {outstanding && <p role="alert">{canRefresh ? "有操作尚未确认，请刷新 GitHub 状态核对。" :
+          "请重新读取发布记录。若仍未发布，请先核对远端，再到「写入待确认」清除记录。"}</p>}
+        {snapshot.pr_state === "OPEN" && current && !next && !uncertain && <p>暂不能合并。请核对提交、CI、评审与仓库限制，再刷新 GitHub 状态。</p>}
+        {read.loading && <p role="status">正在更新发布记录…</p>}
+      </>}
+    </Data>}
+  </Dialog>, document.body);
 }

@@ -6,10 +6,12 @@ export function openDialogStep(dialog: HTMLDialogElement, trigger?: HTMLElement 
   }
   if (!dialog.open) dialog.showModal();
   return () => {
+    delete dialog.dataset.suspended;
     if (dialog.open && dialog.isConnected) dialog.close();
-    if (parent?.isConnected) {
-      delete parent.dataset.suspended;
+    if (parent) {
+      if (!parent.isConnected || !parent.dataset.suspended) return;
       if (!parent.open) parent.showModal();
+      delete parent.dataset.suspended;
     }
     trigger?.focus({ preventScroll: true });
   };

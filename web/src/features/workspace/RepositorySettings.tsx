@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { errorText, request, type RequestOptions } from "../../api/client";
 import { useQuery } from "../../api/queries";
@@ -6,7 +6,7 @@ import type { Project, ProjectRepository, ProjectRepositoryInput, ProjectReposit
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Drawer } from "../../ui/Drawer";
-import { openDialogStep } from "../../ui/dialogStep";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { DirectoryField } from "../directories/DirectoryField";
 import "./repositories.css";
 
@@ -77,9 +77,8 @@ function SetupPreview({ path, repo, busy, onWrite, onRefresh }: {
 }
 
 export default function RepositorySettings({ project, path, trigger, onClose, onMutation }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const heading = useRef<HTMLHeadingElement>(null);
-  const title = useId();
   const drawer = useRef<HTMLDialogElement>(null);
   const previous = useRef<HTMLButtonElement>(null);
   const [editorTrigger, setEditorTrigger] = useState<HTMLButtonElement>();
@@ -95,11 +94,6 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
   const dirty = draft && (draft.name !== (repo?.name ?? "") || draft.root !== (repo?.root_path ?? "") || draft.setup !== (repo?.setup_path ?? defaultSetup));
   const endpoint = repo ? path + "/" + encodeURIComponent(repo.id) : path;
 
-  useLayoutEffect(() => {
-    const restore = openDialogStep(dialog.current!, trigger);
-    heading.current?.focus();
-    return restore;
-  }, [trigger]);
   useLayoutEffect(() => {
     if (!editorTrigger) return;
     previous.current = editorTrigger;
@@ -130,7 +124,7 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
 
   function back() {
     if (busy) return;
-    if (!editorTrigger) onClose();
+    if (!editorTrigger) dialog.onDismiss();
     else if (confirm) setConfirm(undefined);
     else if (dirty) setConfirm("discard");
     else show();
@@ -173,30 +167,23 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
   }
 
   return createPortal(<>
-    <dialog ref={dialog} className="ui-dialog repository-dialog" aria-labelledby={title}
-      onCancel={event => { event.preventDefault(); event.stopPropagation(); back(); }}
-      onClick={event => { if (event.target === event.currentTarget) back(); }}>
-      <header className="ui-dialog-header">
-        <h2 id={title} ref={heading} tabIndex={-1}>项目仓库<span>{project.name}</span></h2>
-      </header>
-      <div className="ui-dialog-body ws-form">
-        {notice && !editorTrigger && <p role="status">{notice}</p>}
-        {repos.error && <p role="alert">{repos.error} <button type="button" className="button-link" onClick={() => setRevision(n => n + 1)}>重新读取仓库</button></p>}
-        {loading && <p role="status">正在读取仓库…</p>}
-        {!loading && repos.data?.length === 0 && !repos.error && <p>尚未添加仓库</p>}
-        {repos.data?.map(item => <button type="button" key={item.id} className="repository-row" aria-label={"管理仓库 " + item.name}
-          disabled={loading || !!repos.error} onClick={event => show(edit(item), event.currentTarget)}>
-          <Icon name="folder" size={16} />
-          <span><strong>{item.name}</strong>{item.primary && <small>主仓库</small>}<code>{item.root_path}</code></span>
-          <Icon name="settings" size={15} />
-        </button>)}
-      </div>
-      <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" onClick={back}>返回项目设置</button>
-        <button type="button" className="primary" disabled={loading || !repos.data || !!repos.error}
-          onClick={event => show(edit(), event.currentTarget)}>添加仓库</button>
-      </footer>
-    </dialog>
+    <Dialog {...dialog} trigger={trigger} headingRef={heading} initialFocus={heading} className="repository-dialog"
+      title={<>项目仓库<span>{project.name}</span></>} closeLabel={false} bodyClassName="ws-form" busy={busy}
+      onDismiss={back} footer={<>
+        <Button variant="secondary" onClick={back}>返回项目设置</Button>
+        <Button disabled={loading || !repos.data || !!repos.error} onClick={event => show(edit(), event.currentTarget)}>添加仓库</Button>
+      </>}>
+      {notice && !editorTrigger && <p role="status">{notice}</p>}
+      {repos.error && <p role="alert">{repos.error} <button type="button" className="button-link" onClick={() => setRevision(n => n + 1)}>重新读取仓库</button></p>}
+      {loading && <p role="status">正在读取仓库…</p>}
+      {!loading && repos.data?.length === 0 && !repos.error && <p>尚未添加仓库</p>}
+      {repos.data?.map(item => <button type="button" key={item.id} className="repository-row" aria-label={"管理仓库 " + item.name}
+        disabled={loading || !!repos.error} onClick={event => show(edit(item), event.currentTarget)}>
+        <Icon name="folder" size={16} />
+        <span><strong>{item.name}</strong>{item.primary && <small>主仓库</small>}<code>{item.root_path}</code></span>
+        <Icon name="settings" size={15} />
+      </button>)}
+    </Dialog>
     <Drawer ref={drawer} open={!!editorTrigger} trigger={editorTrigger} onDismiss={back} busy={busy}
       onExitComplete={() => { setDraft(undefined); setConfirm(undefined); }}
       className="repository-dialog" bodyClassName="ws-form" closeLabel="关闭仓库编辑"

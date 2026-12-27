@@ -2,6 +2,7 @@ import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useDialogEntry } from "../../ui/Dialog";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { confirmedAnswer } from "../../api/answers";
@@ -269,13 +270,13 @@ export function Chat({
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
-  const [referenceOpen, setReferenceOpen] = useState(false);
-  const [sync, setSync] = useState<{ path: string; message: Message }>();
-  const [preview, setPreview] = useState<PreviewReference>();
+  const [referenceOpen, setReferenceOpen, referenceKey] = useDialogEntry<true>();
+  const [sync, setSync, syncKey] = useDialogEntry<{ path: string; message: Message }>();
+  const [preview, setPreview, previewKey] = useDialogEntry<PreviewReference>();
   const [messageMenu, setMessageMenu] = useState<{
     id: string; x: number; y: number; anchor: HTMLButtonElement; avoid: HTMLElement; groups: ContextMenuGroup[];
   } | null>(null);
-  const [collectMessage, setCollectMessage] = useState<Message>();
+  const [collectMessage, setCollectMessage, collectKey] = useDialogEntry<Message>();
   const [branch, setBranch] = useState<BranchSource>();
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; text: string }>();
   const [sentMessage, setSentMessage] = useState<Message>();
@@ -370,12 +371,6 @@ export function Chat({
       }
     }
   }, [direct, directCheck, readOnly, visible, timeline.list]);
-  const returnFromReference = useRef(false);
-  useLayoutEffect(() => {
-    if (referenceOpen || !returnFromReference.current) return;
-    returnFromReference.current = false;
-    textarea.current?.focus({ preventScroll: true });
-  }, [referenceOpen]);
   useLayoutEffect(() => {
     const input = textarea.current;
     if (!positions || !input || readOnly) return;
@@ -629,7 +624,7 @@ export function Chat({
     setTokens([]);
     setCompletion(null);
     setFileMenuOpen(false);
-    setReferenceOpen(false);
+    setReferenceOpen(undefined);
   }, [path, subareaId]);
 
   useLayoutEffect(() => {
@@ -1697,17 +1692,15 @@ export function Chat({
           </div>
         </form>}
     </div>)}
-    {referenceOpen && <ReferenceDialog path={path} subareaId={subareaId} selected={draft.references}
-      onClose={() => { returnFromReference.current = true; setReferenceOpen(false); }}
+    {referenceOpen && <ReferenceDialog key={referenceKey} path={path} subareaId={subareaId} selected={draft.references}
+      trigger={textarea.current} onClose={() => setReferenceOpen(undefined)}
       onSelect={item => {
         storeDraft({ ...draft, references: [...(draft.references ?? []), item],
           quote: draft.quote?.answer?.automatic ? undefined : draft.quote });
       }} />}
-    {sync?.path === path && !readOnly && !subareaId && <SyncMessage names={names} path={path} message={sync.message} close={() => {
-      setSync(undefined);
-      focusMessageAction(sync.message.id);
-    }} />}
-    {!filesUnavailable && preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {sync?.path === path && !readOnly && !subareaId && <SyncMessage key={syncKey} names={names} path={path} message={sync.message}
+      returnFocus={() => focusMessageAction(sync.message.id)} close={() => setSync(undefined)} />}
+    {!filesUnavailable && preview && <FilePreview key={previewKey} reference={preview} onClose={() => setPreview(undefined)} />}
     {branch && branchList && !readOnly && <NewDirectChat list={branchList}
       branch={{ source: branch, title: direct?.title || channelName || destination, chat: direct }}
       close={() => { setBranch(undefined); focusMessageAction(branch.message_id); }} />}
@@ -1716,10 +1709,8 @@ export function Chat({
         setMessageMenu(null);
         if (reason !== "dismiss") focusMessageAction(messageMenu.id);
       }} />}
-    {collectMessage && !readOnly && createPortal(<ExperienceSelection message={collectMessage} items={feed.items} label={label} close={() => {
-      setCollectMessage(undefined);
-      focusMessageAction(collectMessage.id);
-    }} />, document.body)}
+    {collectMessage && !readOnly && createPortal(<ExperienceSelection key={collectKey} message={collectMessage} items={feed.items} label={label}
+      returnFocus={() => focusMessageAction(collectMessage.id)} close={() => setCollectMessage(undefined)} />, document.body)}
   </div>;
 }
 

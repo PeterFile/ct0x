@@ -1,12 +1,5 @@
-.task-worktrees {
-  width: min(38rem, calc(100vw - 28px));
-  background: var(--color-panel);
-  overflow-wrap: anywhere;
-}
-.task-worktrees .ui-dialog-header > div { min-width: 0; }
-.task-worktrees .ui-dialog-header p { margin: 4px 0 0; max-height: 14dvh; overflow: auto; color: var(--color-secondary); }
-.task-worktrees .ui-dialog-header button { flex: none; }
-.task-worktrees .ui-dialog-body { padding-block: 0; overscroll-behavior: contain; }
+.task-worktrees { --dialog-width: min(38rem, calc(100vw - 28px)); }
+.task-worktrees .ui-layer-description { max-height: 14dvh; overflow: auto; }
 .task-worktrees .ui-dialog-body > :not(article):not(:empty) { margin-block: var(--space-3); }
 .task-worktrees article {
   display: grid;
@@ -35,6 +28,5 @@
 .task-worktrees .button-row .danger { margin-inline-start: auto; }
 .task-worktrees [role=alert] { color: var(--color-danger); }
 @media (max-width: 31rem) {
-  .task-worktrees :is(.ui-dialog-header, .ui-dialog-body) { padding-inline: 12px; }
   .task-worktrees .button-row .danger { margin-inline-start: 0; }
 }

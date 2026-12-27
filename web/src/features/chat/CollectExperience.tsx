@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
 import type { ExperienceInput, Message } from "../../api/types";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { formatDateTime } from "../../ui/format";
 import "./collect-experience.css";
 
@@ -11,8 +13,10 @@ function excerpt(item: Message) {
   return item.content.trim().replace(/\s+/g, " ").slice(0, 24);
 }
 
-export function ExperienceSelection({ message, items, label, close }: Props & { close: () => void }) {
+export function ExperienceSelection({ message, items, label, close, returnFocus }: Props & { close: () => void; returnFocus?: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const layer = useDialogExit(close);
+  const primary = useRef<HTMLButtonElement>(null);
   const active = useRef(false);
   const keys = useRef(new Map<string, string>());
   const [nearby] = useState(() => {
@@ -27,7 +31,6 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
   const done = saved.length > 0 && pending.length === 0 && !failures.length && !busy;
   const restore = useRef(false);
   useLayoutEffect(() => {
-    if (!dialog.current?.open) dialog.current?.showModal();
     dialog.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
   }, []);
 
@@ -36,7 +39,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
     restore.current = false;
     const current = dialog.current;
     const target = current?.querySelector<HTMLInputElement>("[data-failed=true] input:enabled")
-      ?? current?.querySelector<HTMLButtonElement>("footer .primary:enabled");
+      ?? primary.current;
     target?.focus();
     target?.closest("label")?.scrollIntoView?.({ block: "nearest" });
   }, [busy, failures, saved]);
@@ -83,43 +86,37 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
     }
   }
 
-  return <dialog ref={dialog} className="ui-dialog collect-experience" aria-label="收录项目经验" onClose={close}
-    onCancel={event => { if (active.current) event.preventDefault(); }}
-    onClick={event => { if (!active.current && event.target === event.currentTarget) dialog.current?.close(); }}>
-    <header className="ui-dialog-header">
-      <h2>收录项目经验</h2>
-    </header>
-    <div className="ui-dialog-body">
-      <p className="collect-hint">每条勾选的消息按原话保存，本频道成员可检索。<span>请勿收录凭据。</span></p>
-      <div className="collect-sources">
-        {nearby.map(item => {
-          const complete = saved.includes(item.id);
-          const similar = nearby.some(other => other !== item && excerpt(other) === excerpt(item));
-          return <label key={item.id} data-failed={failures.some(entry => entry.item === item)} data-saved={complete}>
-            <input type="checkbox" disabled={busy || complete} checked={selected.includes(item.id)}
-              onChange={event => {
-                if (!event.target.checked) setFailures(current => current.filter(entry => entry.item !== item || entry.unknown));
-                setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
-              }} />
-            <span>
-              {similar && <small>{label?.(item) ?? item.sender_id} <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> #{item.sequence}</small>}
-              {item.content}
-              {complete && <small>已收录</small>}
-            </span>
-          </label>;
-        })}
-      </div>
-      {!!failures.length && <div role="alert">{failures.map(({ item, unknown, reason }) =>
-        <p key={item.id}>第 {nearby.indexOf(item) + 1} 条{unknown ? "收录结果未确认" : "收录失败"}：{reason}</p>)}</div>}
-    </div>
-    <footer className="ui-dialog-footer">
+  return <Dialog {...layer} ref={dialog} className="collect-experience" title="收录项目经验" closeLabel={false}
+    busy={busy} onClose={returnFocus} onDismiss={() => { if (!active.current) layer.onDismiss(); }}
+    footer={<>
       {saved.length > 0 && <span role="status">已收录 {saved.length} 条项目经验</span>}
-      <button type="button" className={done ? "primary" : undefined} disabled={busy} onClick={() => dialog.current?.close()}>
-        {done ? "完成" : saved.length ? "关闭，保留已收录项" : "取消"}
-      </button>
-      {!done && <button type="button" className="primary" disabled={busy || !pending.length} onClick={() => void save()}>
-        {busy ? "正在收录…" : `确认收录 ${pending.length} 条`}
-      </button>}
-    </footer>
-  </dialog>;
+      {!done && <Button variant="secondary" disabled={busy} onClick={layer.onDismiss}>
+        {saved.length ? "关闭，保留已收录项" : "取消"}
+      </Button>}
+      <Button ref={primary} disabled={busy || !done && !pending.length} loading={busy} onClick={done ? layer.onDismiss : () => void save()}>
+        {done ? "完成" : busy ? "正在收录…" : `确认收录 ${pending.length} 条`}
+      </Button>
+    </>}>
+    <p className="collect-hint">每条勾选的消息按原话保存，本频道成员可检索。<span>请勿收录凭据。</span></p>
+    <div className="collect-sources">
+      {nearby.map(item => {
+        const complete = saved.includes(item.id);
+        const similar = nearby.some(other => other !== item && excerpt(other) === excerpt(item));
+        return <label key={item.id} data-failed={failures.some(entry => entry.item === item)} data-saved={complete}>
+          <input type="checkbox" disabled={busy || complete} checked={selected.includes(item.id)}
+            onChange={event => {
+              if (!event.target.checked) setFailures(current => current.filter(entry => entry.item !== item || entry.unknown));
+              setSelected(event.target.checked ? [...selected, item.id] : selected.filter(id => id !== item.id));
+            }} />
+          <span>
+            {similar && <small>{label?.(item) ?? item.sender_id} <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> #{item.sequence}</small>}
+            {item.content}
+            {complete && <small>已收录</small>}
+          </span>
+        </label>;
+      })}
+    </div>
+    {!!failures.length && <div role="alert">{failures.map(({ item, unknown, reason }) =>
+      <p key={item.id}>第 {nearby.indexOf(item) + 1} 条{unknown ? "收录结果未确认" : "收录失败"}：{reason}</p>)}</div>}
+  </Dialog>;
 }

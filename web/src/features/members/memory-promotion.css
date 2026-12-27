@@ -1,18 +1,11 @@
-.memory-promotion.ui-dialog {
-  width: min(36rem, calc(100vw - var(--space-5)));
-  max-height: calc(var(--viewport-height, 100dvh) - var(--space-5));
-  font-size: var(--text-small);
-  overflow-wrap: anywhere;
+.memory-promotion {
+  --dialog-width: min(36rem, calc(100vw - var(--space-5)));
+  --dialog-height: calc(var(--viewport-height, 100dvh) - var(--space-5));
 }
-.memory-promotion .ui-dialog-body {
-  grid-template-columns: minmax(0, 1fr);
-  overscroll-behavior: contain;
-  padding: var(--space-4);
-}
-.memory-promotion .ui-dialog-footer {
+.memory-promotion .ui-dialog-body,
+.memory-promotion .ui-layer-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  padding: var(--space-3) var(--space-4);
 }
 .memory-promotion .button-row { justify-content: flex-end; }
 .memory-promotion code { white-space: normal; }
