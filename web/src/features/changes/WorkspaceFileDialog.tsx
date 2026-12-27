@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { WorkspaceFileContent } from "../../api/types";
 import { Icon } from "../../Icon";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { openDialogStep } from "../../ui/dialogStep";
 import { id, query, type ApiRequest } from "../operations/shared";
 import { splitFilePath } from "./DiffStat";
@@ -85,14 +86,11 @@ export function WorkspaceFileDialog({
               <span>{name}</span>
             </h2>
           </div>
-          {hasContent && hasDiff && <div className="workspace-file-tabs" role="group" aria-label="视图切换">
-            <button type="button" className="button-ghost" aria-pressed={tab === "content"} onClick={() => setTab("content")}>
-              文件内容
-            </button>
-            <button type="button" className="button-ghost" aria-pressed={tab === "diff"} onClick={() => setTab("diff")}>
-              完整差异
-            </button>
-          </div>}
+          {hasContent && hasDiff && <SegmentedControl compact label="视图切换" className="workspace-file-tabs"
+            value={tab} onChange={setTab} items={[
+              { value: "content", label: "文件内容" },
+              { value: "diff", label: "完整差异" },
+            ]} />}
           <button type="button" className="icon-button" aria-label="关闭文件" onClick={() => dialog.current?.close()}>
             <Icon name="close" size={16} />
           </button>

@@ -53,6 +53,49 @@ it("Search 按 Escape 清除非空查询并阻止冒泡，输入法组合期间�
   expect(parentKeyDown).not.toHaveBeenCalled();
 });
 
+it("Search 保留未提交草稿，显式提交才修剪关键词，删除草稿后仍可清除已生效搜索", () => {
+  const search = vi.fn();
+  const view = (keyword: string) =>
+    <Search scope="技能库" label="关键词" action="搜索技能" keyword={keyword} onSearch={search} showScope={false} />;
+  const { rerender } = render(view("本地"));
+  const input = screen.getByRole("searchbox", { name: "关键词" });
+  fireEvent.change(input, { target: { value: "  评审  " } });
+  fireEvent.compositionStart(input);
+  fireEvent.submit(screen.getByRole("search"));
+  expect(search).not.toHaveBeenCalled();
+  expect(input).toHaveValue("  评审  ");
+  fireEvent.compositionEnd(input);
+  fireEvent.click(screen.getByRole("button", { name: "搜索技能" }));
+  expect(search).toHaveBeenCalledExactlyOnceWith("评审");
+  expect(input).toHaveValue("评审");
+  expect(input).toHaveFocus();
+  rerender(view("评审"));
+  fireEvent.change(input, { target: { value: "" } });
+  fireEvent.click(screen.getByRole("button", { name: "清除技能库搜索" }));
+  expect(search.mock.calls).toEqual([["评审"], [""]]);
+  expect(input).toHaveFocus();
+  rerender(view("测试"));
+  expect(input).toHaveValue("测试");
+});
+
+it("Field 由原生校验阻止缺失项，保留字段修改并省略禁用值", () => {
+  const save = vi.fn();
+  const view = (initial?: string) => <Form onSubmit={data => save([...data])}>
+    <Field label="任务名" name="name" required initial={initial} />
+    <Field label="说明" name="description" multiline initial={" 一\n二 "} />
+    <Field label="只读" name="ignored" disabled initial="禁用值" />
+    <Submit label="保存" busy={false} />
+  </Form>;
+  const { rerender } = render(view());
+  const submit = screen.getByRole("button", { name: "保存" });
+  fireEvent.click(submit);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("任务名"), { target: { value: "草稿" } });
+  rerender(view("新默认值"));
+  fireEvent.click(submit);
+  expect(save).toHaveBeenCalledExactlyOnceWith([["name", "草稿"], ["description", " 一\n二 "]]);
+});
+
 it("Select 仅渲染原生下拉框并支持占位项与受控变更", () => {
   const onChange = vi.fn();
   render(

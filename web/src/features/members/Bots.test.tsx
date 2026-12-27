@@ -89,9 +89,12 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
   click("从模板创建");
   fireEvent.click(await screen.findByRole("button", { name: "预设复核" }));
   expect(screen.getByLabelText("名称")).toHaveValue("预设复核");
-  expect(screen.getByLabelText("技能")).toHaveValue("sql");
+  expect(screen.getByRole("button", { name: "移除 sql" })).toBeVisible();
+  expect(screen.getByLabelText("技能")).toHaveValue("");
   expect(screen.queryByRole("button", { name: /账号/ })).toBeNull();
-  type("技能", "");
+  click("移除 sql");
+  expect(screen.getByLabelText("技能")).toHaveFocus();
+  expect(screen.getByText("未保存")).toBeVisible();
   click(/^选择 Agent/);
   click(/^沿用 Agent 默认模型/);
   click("应用选择");

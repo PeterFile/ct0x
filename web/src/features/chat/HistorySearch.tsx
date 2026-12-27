@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, Message, Page, Task } from "../../api/types";
+import { CursorPagination } from "../../ui/Pagination";
 import { questionPreview } from "../inbox/inboxData";
 import { plainMessageExcerpt } from "./MessageContent";
 import "./history-search.css";
@@ -367,10 +368,9 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
             </button>;
           })}
         </> : !embedded && <p className="history-empty" role="status">{empty}</p>}
-        {page && (before || data.next_cursor) && <div className="button-row">
-          {before && <button onClick={() => show({ ...page, cursors: page.cursors.slice(0, -1) })}>上一页</button>}
-          {data.next_cursor && <button onClick={() => show({ ...page, cursors: [...page.cursors, data.next_cursor] })}>下一页</button>}
-        </div>}
+        {page && <CursorPagination aria-label="搜索结果分页"
+          previous={before ? { onClick: () => show({ ...page, cursors: page.cursors.slice(0, -1) }) } : undefined}
+          next={data.next_cursor ? { onClick: () => show({ ...page, cursors: [...page.cursors, data.next_cursor] }) } : undefined} />}
       </>}
     </div>
   </div>;

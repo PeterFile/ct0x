@@ -80,7 +80,9 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
   const { onNavigate, onChat, onList } = open();
-  expect(field("技能")).toHaveValue("csv\nreview");
+  expect(button("移除 csv")).toBeVisible();
+  expect(button("移除 review")).toBeVisible();
+  expect(field("技能")).toHaveValue("");
   type("角色", "改过");
   expect(screen.getByText("未保存")).toBeVisible();
   type("角色", profile.role);
@@ -109,6 +111,39 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
   click("放弃修改");
   expect(onNavigate).toHaveBeenCalledWith("usage");
   expect(send).not.toHaveBeenCalled();
+});
+
+it("技能保留标识符和重复项，粘贴与删除均记录修改，直接提交也会保存草稿", async () => {
+  const send = vi.fn(async (_url: string, init: RequestInit) => Response.json({ ...profile, ...JSON.parse(String(init.body)) }));
+  vi.stubGlobal("fetch", send);
+  const { onMutation } = open();
+  const skills = field("技能");
+  fireEvent.compositionStart(skills);
+  fireEvent.submit(skills.closest("form")!);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(skills);
+  fireEvent.paste(skills, { clipboardData: { getData: () => "，草稿" } });
+  fireEvent.blur(skills, { relatedTarget: button("保存模板") });
+  expect(skills).toHaveValue("草稿");
+  expect(screen.getByText("未保存")).toBeVisible();
+  type("技能", "");
+  expect(screen.queryByText("未保存")).toBeNull();
+  click("移除 review");
+  expect(skills).toHaveFocus();
+  expect(screen.getByText("未保存")).toBeVisible();
+  type("技能", "review");
+  fireEvent.keyDown(skills, { key: "Enter" });
+  expect(screen.queryByText("未保存")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.paste(skills, { clipboardData: { getData: () => "Go，go,  \nGo\r\n 写作;校对 " } });
+  expect(screen.getAllByRole("button", { name: "移除 Go" })).toHaveLength(2);
+  expect(button("移除 go")).toBeVisible();
+  expect(skills).toHaveValue(" 写作;校对 ");
+  expect(skills).not.toHaveAttribute("aria-invalid");
+  expect(screen.getByText("未保存")).toBeVisible();
+  fireEvent.submit(skills.closest("form")!);
+  await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
+  expect(JSON.parse(String(send.mock.calls[0][1].body)).skills).toEqual(["csv", "review", "Go", "go", "Go", "写作;校对"]);
 });
 
 it("提交期间不切走，拒绝保留内容，错对象只允许原键原样重试", async () => {

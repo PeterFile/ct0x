@@ -463,3 +463,54 @@ it("恢复链接只读取已应用的日期和可分享的对象，不发送敏�
     history.replaceState(null, "", "/");
   }
 });
+
+it("日历只填写草稿，查询后才写链接，返回时丢弃未选完的范围", async () => {
+  history.replaceState(null, "", "/#aw?page=usage&from=2026-11-23&to=2026-11-30");
+  const reads: URLSearchParams[] = [];
+  try {
+    openUsage(async query => { reads.push(query); return report; });
+    await screen.findByText("共 10 条");
+    const initial = location.hash;
+    press("日历选取");
+    press("2026-11-16");
+    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-23");
+    press("下个月");
+    press("2026-12-23");
+    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-16");
+    expect(screen.getByLabelText("结束日期")).toHaveValue("2026-12-23");
+    expect(screen.getByText(/尚未应用/)).toHaveTextContent("2026-11-23 至 2026-11-30");
+    expect(reads).toHaveLength(1);
+    expect(location.hash).toBe(initial);
+    press("查询");
+    await screen.findByText("共 10 条");
+    expect(reads).toHaveLength(2);
+    expect(Object.fromEntries(reads[1])).toMatchObject({ from: "2026-11-16", to: "2026-12-23" });
+    expect(location.hash).toContain("from=2026-11-16&to=2026-12-23");
+    press("日历选取");
+    press("2026-11-10");
+    act(() => {
+      history.replaceState(null, "", "/" + initial);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByText("共 10 条");
+    expect(screen.queryByRole("dialog", { name: "日历选取" })).toBeNull();
+    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-23");
+    expect(screen.getByLabelText("结束日期")).toHaveValue("2026-11-30");
+    expect(reads).toHaveLength(3);
+    expect(Object.fromEntries(reads[2])).toEqual(Object.fromEntries(reads[0]));
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+it("点击已选预设重试失败的请求，并丢弃日期草稿", async () => {
+  const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(report);
+  openUsage(load);
+  await screen.findByText("重试");
+  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2020-02-28" } });
+  press("近 7 天");
+  await screen.findByText("共 10 条");
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/尚未应用/)).toBeNull();
+  expect(screen.getByLabelText("开始日期")).toHaveValue(load.mock.calls[0][0].get("from"));
+});

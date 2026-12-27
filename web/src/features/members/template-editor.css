@@ -21,14 +21,13 @@
   border: 0;
   min-width: 0;
 }
-.template-editor :is(input:not([type=radio]), textarea) { min-width: 0; width: 100%; }
 :is(.template-editor, .bot-form) > fieldset:disabled :is(input, textarea, select, .model-trigger) {
   color: var(--color-secondary);
   opacity: 1;
   background: transparent;
 }
 .template-editor .template-failure { font-size: var(--text-small); }
-:is(.template-editor, .bot-form) :is(.model-trigger, input, textarea)[aria-invalid=true] { border-color: var(--color-danger); }
+:is(.template-editor, .bot-form) .model-trigger[aria-invalid=true] { border-color: var(--color-danger); }
 .template-editor :is([role=alert], .template-exit) { overflow-wrap: anywhere; }
 .template-exit { display: grid; gap: 10px; }
 .template-editor .button-row { gap: 6px; }
