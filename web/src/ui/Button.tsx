@@ -75,7 +75,7 @@ export function Button({
   const hasLabel = children !== undefined && children !== null && children !== false && children !== "";
   const compact = variant === "link" || variant === "icon";
   const plain = compact && !loading && !leadingIcon && !trailingIcon && !shortcut?.length;
-  const layout = compact ? "" : `isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round}`;
+  const layout = compact ? "" : `isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round}`;
   const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5 };
   const shown = { opacity: 1, scale: 1 };
 
@@ -92,7 +92,7 @@ export function Button({
       }}
       whileTap={reduce ? undefined : { scale: disabled || loading ? 1 : 0.97 }}
       transition={spring}
-      className={`ui-kit relative ${layout} ${VARIANTS[variant]} ${className}`}
+      className={`ui-kit relative focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] ${layout} ${VARIANTS[variant]} ${className}`}
     >
       {leadingIcon && (
         <span className={`grid shrink-0 place-items-center [&>*]:[grid-area:1/1] ${s.icon}`}>
