@@ -171,7 +171,7 @@ export function DirectChats({ list, projects, drafts }: { list: DirectList; proj
       const description = [chat.bot_name, chat.project_name, chat.read_only && "只读", chat.unread && `${chat.unread} 条未读`, draft && "聊天草稿"].filter(Boolean).join("，");
       return <div key={chat.id} className="tree-scope-row" data-selected={selected} data-unread={chat.unread > 0 || undefined}>
         <button className="tree-channel" type="button" aria-label={`${chat.branch ? "分支" : "私聊"} ${chat.title}`} aria-description={description}
-          aria-current={selected ? "page" : undefined} onClick={() => list.open(chat.id)}>
+          data-branch={!!chat.branch || undefined} aria-current={selected ? "page" : undefined} onClick={() => list.open(chat.id)}>
           <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
           <span>{chat.title}</span>
           {chat.branch && <small>分支</small>}

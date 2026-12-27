@@ -21,6 +21,8 @@
 }
 .direct-list .tree-channel { padding-inline: var(--space-2); }
 .direct-list .tree-channel > :first-child { flex: none; }
+.direct-list .tree-scope-row button.tree-channel[data-branch] { flex-wrap: nowrap; }
+.direct-list .tree-scope-row button.tree-channel[data-branch] > span { flex-basis: 0; min-width: 0; }
 .direct-choice strong { flex: 1; overflow-wrap: anywhere; }
 .direct-choice button { flex: none; }
 .direct-modal .ws-form small { font-size: var(--text-meta); color: var(--color-secondary); }
