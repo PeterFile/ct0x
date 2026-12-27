@@ -2,6 +2,7 @@ import type { AnswerInput, Decision, Member } from "../../api/types";
 import { matchesDirectAnswer } from "../../api/answers";
 import { answerSummary } from "./answerSummary";
 import { validHandover } from "./Handover";
+import { Button } from "../../ui/Button";
 import { choiceLabel, validOwnerChoice } from "./OwnerChoices";
 
 export function canRetryAnswer(decision: Decision, input: AnswerInput, members?: Member[]) {
@@ -69,6 +70,6 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
     </details> : null}
     <p role="status">{!allowed ? "原答复已无法核实，请查看最新事项和已答回执。" :
       chat ? `原答复尚未确认，请回到${input.chat_source?.subarea_id ? "子区" : "频道"}输入框重试。` : "上次答复尚未确认，重试会原样发送。"}</p>
-    {allowed && !chat && <button type="button" className="primary" onClick={onRetry}>重试原答复</button>}
+    {allowed && !chat && <Button type="button" variant="primary" onClick={onRetry}>重试原答复</Button>}
   </div>;
 }

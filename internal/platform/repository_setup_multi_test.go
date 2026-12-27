@@ -261,7 +261,7 @@ func TestSelectedSetupPauseResume(t *testing.T) {
 					t.Fatal("未到达第二仓初始化前的检查")
 				}
 			}
-			id := setupResumeAttempt(t, f.fixture, domain.Attempt{TaskID: f.task.ID})
+			id := setupAttemptWithTrees(t, f.fixture, domain.Attempt{TaskID: f.task.ID}, index)
 			if mode != "between" {
 				waitFor(t, func() bool {
 					a := readSetupAttempt(t, f.fixture, id)
