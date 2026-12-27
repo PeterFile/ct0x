@@ -8,6 +8,7 @@ import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
 import { formatDateTime } from "../../ui/format";
+import { Select } from "../../ui/Select";
 import { Field, Form, optional, Search, Submit, value } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { PickList, RecordView } from "../../ui/RecordDisplay";
@@ -168,11 +169,11 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
   name: string; label: string; items: T[]; selected?: T; onPick: (item?: T) => void; describe: (item: T) => string; required?: boolean;
 }) {
   const options = selected && !items.some(item => item.id === selected.id) ? [selected, ...items] : items;
-  return <label>{label}<select name={name} value={selected?.id ?? ""} required={required}
+  return <label>{label}<Select name={name} value={selected?.id ?? ""} required={required}
     onChange={event => onPick(options.find(item => item.id === event.currentTarget.value))}>
     <option value="">请选择</option>
     {options.map(item => <option key={item.id} value={item.id}>{describe(item)}</option>)}
-  </select></label>;
+  </Select></label>;
 }
 
 function ProvenanceFields({ scope, context, selection, onChange }: {

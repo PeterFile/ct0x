@@ -54,6 +54,21 @@ async function openGraph() {
   return { view, trigger, dialog };
 }
 
+it("在选择框内取消不关闭依赖图，切换任务后再按 Escape 返回入口", async () => {
+  const { writes } = setup([root, second, report]);
+  const { view, trigger, dialog } = await openGraph();
+  const select = view.getByRole("combobox", { name: "查看任务" });
+  const option = within(select).getByRole("option", { name: "整理退货" });
+  fireEvent.keyDown(option, { key: "Escape" });
+  expect(dialog).toBeVisible();
+  expect(select).toHaveValue(report.id);
+  fireEvent.change(select, { target: { value: second.id } });
+  expect(view.getByRole("heading", { name: "整理退货" })).toBeVisible();
+  fireEvent.keyDown(select, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+  expect(writes).toEqual([]);
+});
+
 it("按前置状态分组并在图内保存汇合关系，禁用多级下游并保留实际前置方向", async () => {
   const publish = { ...report, id: "e", title: "发布周报", depends_on: ["d"] };
   const { writes } = setup([root, second, report, review, publish]);
