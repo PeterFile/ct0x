@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
+import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
 import { query, useRead, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
@@ -27,8 +28,8 @@ export function rateName(rate: Pick<BudgetRate, "provider_id" | "model">) {
   return rate.provider_id + " " + (rate.model || "默认模型");
 }
 
-export const amount = { type: "number", min: 0, max: 1000000, step: 0.000001, required: true };
-const tokens = { type: "number", min: 1, max: 10000000, step: 1, required: true };
+export const amount = { min: 0, max: 1000000, step: 0.000001, required: true };
+const tokens = { min: 1, max: 10000000, step: 1, required: true };
 
 function Targets({ context, scope }: { context: PanelContext; scope: Exclude<BudgetScope, "workspace"> }) {
   const [search, setSearch] = useState("");
@@ -65,7 +66,7 @@ export function LimitFields({ context, initial }: { context: PanelContext; initi
       </select></label>
       {scope !== "workspace" && <Targets key={scope} context={context} scope={scope} />}
     </>}
-    <label>预算上限（美元）<input {...amount} min={amount.step} name="limit_usd" defaultValue={initial?.limit_usd} /></label>
+    <NumberInput label="预算上限（美元）" {...amount} min={amount.step} name="limit_usd" defaultValue={initial?.limit_usd} />
   </>;
 }
 
@@ -86,9 +87,9 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
       <label>模型 ID<input key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" /></label>
       <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
     </>}
-    <label>输入单价（美元 / 百万 Token）<input {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} /></label>
-    <label>输出单价（美元 / 百万 Token）<input {...amount} name="output_usd_per_million" defaultValue={initial?.output_usd_per_million} /></label>
-    <label>每轮预计输入 Token<input {...tokens} name="input_tokens" defaultValue={initial?.input_tokens} /></label>
-    <label>每轮预计输出 Token<input {...tokens} name="output_tokens" defaultValue={initial?.output_tokens} /></label>
+    <NumberInput label="输入单价（美元 / 百万 Token）" {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} />
+    <NumberInput label="输出单价（美元 / 百万 Token）" {...amount} name="output_usd_per_million" defaultValue={initial?.output_usd_per_million} />
+    <NumberInput label="每轮预计输入 Token" {...tokens} name="input_tokens" defaultValue={initial?.input_tokens} />
+    <NumberInput label="每轮预计输出 Token" {...tokens} name="output_tokens" defaultValue={initial?.output_tokens} />
   </>;
 }

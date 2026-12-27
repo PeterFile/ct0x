@@ -3,9 +3,13 @@ import { providerName, type ProviderAccount } from "../../api/accounts";
 import { quotasPath, type QuotaAlert, type QuotaReport, type AccountQuota } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
 import { Form } from "../../ui/FormControls";
+import { NumberInput } from "../../ui/NumberInput";
+import { Progress } from "../../ui/Progress";
 import { Data } from "../../ui/ReadState";
+import { Switch } from "../../ui/Switch";
 import type { Write } from "../operations/shared";
 import { percent, Quotas, remaining } from "./QuotaMonitor";
+import { reportedWindows } from "./QuotaPopover";
 
 const names: Record<string, string> = {
   five_hour: "5 小时", seven_day: "周", primary: "主额度", secondary: "次额度",
@@ -68,8 +72,13 @@ export function QuotaSettings({ providers, write }: { providers: DriverSpec[]; w
         const settings = { monitoring: form.has("monitoring"), threshold: Number(form.get("threshold")) };
         if (await write.send(quotasPath, "PUT", settings, "已保存额度设置。")) reload();
       }}>
-        <label><input type="checkbox" name="monitoring" defaultChecked={data.monitoring} />自动监控额度</label>
-        <label>已用达到<input name="threshold" type="number" required min="1" max="94" defaultValue={data.threshold} />% 时提醒</label>
+        <Switch name="monitoring" defaultChecked={data.monitoring} disabled={write.busy} label="自动监控额度" />
+        <div className="quota-threshold">
+          <span>已用达到</span>
+          <NumberInput name="threshold" aria-label="已用达到 % 时提醒" unit="%" size="sm" disabled={write.busy}
+            required min={1} max={94} defaultValue={data.threshold} />
+          <span>时提醒</span>
+        </div>
         <button type="submit" disabled={write.busy}>保存设置</button>
       </Form>
       <small>{data.monitoring ? "同一周期达到提醒线、95% 和 100% 时各提醒一次。" : "监控已关闭，暂停自动刷新和提醒，仍可手动刷新。"}</small>
@@ -115,14 +124,13 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
         disabled={write.busy} aria-label={"刷新" + label + "额度"}>刷新额度</button>}
     </div>
     {item.ordinary_usage_allowed === false && <span className="quota-unavailable">普通额度不可用</span>}
-    {item.windows?.map(w => {
+    {reportedWindows(item).map(w => {
       const title = windowName(w.key);
       return <div className="quota-window" key={w.key} data-low={w.used_percent >= threshold} data-spent={w.used_percent >= 100}>
         <span>{title}</span>
-        <span role="meter" aria-label={title + "剩余额度"} aria-valuemin={0} aria-valuemax={100}
-          aria-valuenow={Math.max(0, 100 - w.used_percent)} aria-valuetext={"已用 " + percent(w.used_percent) + "，剩余 " + remaining(w)}>
-          <span style={{ width: Math.max(0, 100 - w.used_percent) + "%" }} />
-        </span>
+        <Progress role="meter" aria-label={title + "剩余额度"} showValue={false} size="sm"
+          tone={w.used_percent >= 100 ? "danger" : w.used_percent >= threshold ? "warning" : "accent"}
+          value={100 - w.used_percent} aria-valuetext={"已用 " + percent(w.used_percent) + "，剩余 " + remaining(w)} />
         <span>剩余 {remaining(w)}</span>
         {w.resets_at ? <time dateTime={w.resets_at}>
           {resetLabel(w.resets_at, now)}

@@ -57,7 +57,7 @@
   overflow-wrap: anywhere;
   user-select: all;
 }
-.account-editor label {
+.account-editor label:where(:not(.ui-kit *)) {
   display: grid;
   gap: var(--space-1);
   font-size: var(--text-compact);
@@ -84,7 +84,7 @@
 .account-assignments summary { cursor: pointer; }
 .account-assignments div { padding: 4px 0 0 14px; }
 @media (pointer: coarse) {
-  .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])) {
+  .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])):where(:not(.ui-kit *)) {
     min-height: 44px;
     min-width: 44px;
   }
