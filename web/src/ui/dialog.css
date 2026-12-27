@@ -1,0 +1,148 @@
+.ui-dialog.ui-layer {
+  --layer-in: 160ms;
+  --layer-out: 140ms;
+  --layer-from: translateY(8px) scale(0.96);
+  --layer-gap: 24px;
+  flex-direction: column;
+  width: min(480px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 16px);
+  background: var(--surface);
+  color: var(--fg);
+  border: 0;
+  border-radius: 24px;
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-small);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  transform: var(--layer-from);
+  transition: transform var(--layer-out) ease-in, opacity var(--layer-out) ease-in,
+    display var(--layer-out) allow-discrete, overlay var(--layer-out) allow-discrete;
+}
+
+.ui-layer[data-tone="danger"] { width: min(400px, calc(100vw - 32px)); }
+
+.ui-layer.ui-drawer {
+  --layer-in: 360ms;
+  --layer-out: 200ms;
+  --layer-from: translateX(calc(100% + 8px));
+  --layer-gap: 20px;
+  inset: 8px;
+  margin: 0 0 0 auto;
+  width: min(360px, calc(100vw - 16px));
+  height: calc(100dvh - 16px);
+  border-radius: 20px;
+}
+
+.ui-dialog.ui-layer[open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--layer-in);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ui-layer:not([open]), .ui-layer:not([open])::backdrop { pointer-events: none; }
+.ui-dialog.ui-layer::backdrop {
+  background: var(--backdrop-scrim);
+  backdrop-filter: none;
+  opacity: 0;
+  transition: opacity 160ms ease, display 160ms allow-discrete, overlay 160ms allow-discrete;
+}
+.ui-dialog.ui-layer[open]::backdrop { opacity: 0.66; }
+.ui-dialog.ui-drawer[open]::backdrop { opacity: 0.9; }
+@starting-style {
+  .ui-dialog.ui-layer[open] { opacity: 0; transform: var(--layer-from); }
+  .ui-dialog.ui-layer[open]::backdrop { opacity: 0; }
+}
+.ui-dialog.ui-layer:is([data-reduce], [data-suspended]),
+.ui-dialog.ui-layer:is([data-reduce], [data-suspended])::backdrop { transition: none; }
+
+.ui-layer-header {
+  position: relative;
+  display: flex;
+  align-items: start;
+  gap: 12px;
+  padding: var(--layer-gap) var(--layer-gap) 0;
+  flex: none;
+  max-height: 48dvh;
+  overflow: auto;
+}
+.ui-layer-header > div { min-width: 0; padding-inline-end: 16px; }
+.ui-layer-header h2 {
+  font-size: var(--text-title);
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  color: inherit;
+}
+.ui-layer-description { color: var(--fg-muted); font-weight: var(--weight-medium); margin-top: 2px; }
+.ui-layer-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border-radius: 14px;
+  background: var(--raised);
+}
+.ui-layer[data-tone="danger"] .ui-layer-icon { color: var(--danger); background: var(--danger-soft); }
+
+button.ui-layer-close {
+  position: absolute;
+  top: calc(var(--layer-gap) - 8px);
+  right: calc(var(--layer-gap) - 8px);
+  padding: 0;
+  width: 36px;
+  height: 36px;
+  color: var(--fg-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-pill);
+}
+button.ui-layer-close:is(:hover, :focus-visible):enabled { background: var(--raised); color: var(--fg); }
+button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
+
+.ui-dialog.ui-layer > .ui-dialog-body {
+  flex: 0 1 auto;
+  margin: 12px calc(var(--layer-gap) - 4px) 0;
+  padding: 4px;
+  scroll-padding: 4px;
+  overscroll-behavior: contain;
+}
+.ui-layer-footer {
+  --layer-footer-gap: var(--layer-gap);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: var(--layer-footer-gap) var(--layer-gap);
+  flex: none;
+  overflow: auto;
+  max-height: 40dvh;
+}
+
+.ui-dialog-body + .ui-layer-footer { padding-top: calc(var(--layer-footer-gap) - 4px); }
+
+.ui-drawer .ui-layer-header h2 { line-height: 24px; }
+.ui-drawer .ui-layer-description { margin-top: 3px; font-size: var(--text-compact); }
+.ui-drawer .ui-layer-close { top: 14px; right: 14px; }
+.ui-dialog.ui-drawer > .ui-dialog-body { flex: 1 1 auto; margin-top: 28px; }
+.ui-drawer > .ui-layer-footer { --layer-footer-gap: 12px; }
+
+@media (max-width: 380px), (max-height: 340px) {
+  .ui-dialog.ui-layer { --layer-gap: 16px; }
+  .ui-dialog.ui-drawer > .ui-dialog-body { margin-top: 12px; }
+}
+
+.ui-layer-footer > [role="alert"] { flex-basis: 100%; }
+.ui-layer .ui-dialog-body input.ui-field {
+  min-height: 36px;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--fg);
+  line-height: 20px;
+  font-size: var(--text-small);
+}
+.ui-layer .ui-dialog-body input.ui-field:focus { background: var(--raised); }

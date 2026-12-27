@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../Icon";
+import { Accordion } from "./Accordion";
 import { formatDateTime, formatShortDateTime } from "./format";
 
 export type FactRows = ReadonlyArray<readonly [string, ReactNode]>;
@@ -27,9 +28,7 @@ export function Facts({ rows }: { rows: FactRows }) {
 
 export function TechnicalFacts({ rows, label = "查看技术标识", description }: { rows: FactRows; label?: string; description?: string }) {
   const list = factList(rows, true);
-  return list && <details className="technical-facts"><summary aria-description={description}>{label}</summary>
-    {list}
-  </details>;
+  return list && <Accordion className="technical-facts" items={[{ id: "facts", label, description, content: list }]} />;
 }
 
 export function TimeHint({
