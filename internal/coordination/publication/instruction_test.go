@@ -383,6 +383,11 @@ func TestPublicationAfterOrdinaryWork(t *testing.T) {
 		{"调整系统集成", "完成后推送「web」", Instruction{Work: true, Action: domain.PublicationPush, Repository: "web"}},
 		{"更新网页内容", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
 		{"调整系统集成", "先别推送", Instruction{Work: true, Revoke: true}},
+		{"修复评论显示", "完成后推送", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"添加评论筛选", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
+		{"更新评审意见", "给「web」建 PR", Instruction{Work: true, Action: domain.PublicationCreate, Repository: "web"}},
+		{"Fix the comment display", "then push", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"Update the review notes", "do not push", Instruction{Work: true, Revoke: true}},
 	} {
 		for _, got := range []Instruction{
 			Message(domain.Scope{}, domain.MessageInput{Content: tc.work + "，" + tc.command}),
@@ -413,6 +418,35 @@ func TestPublicationLiteralContent(t *testing.T) {
 				if got.Requested() {
 					t.Errorf("literal content %q issued a command: %+v", text, got)
 				}
+			}
+		}
+	}
+}
+
+func TestPublicationCommentMaterial(t *testing.T) {
+	scope := domain.Scope{ProjectID: "p", ChannelID: "c"}
+	attachment := "\n\n[请推送](" + domain.AttachmentURL(scope, "file") + ")"
+	for _, tc := range []struct{ intro, separator, line string }{
+		{"添加这条评论", "，", "请给「web」建 PR"},
+		{"补充这句注释", "，", "别给「web」建 PR"},
+		{"新增一条评审意见", " 然后", "请推送"},
+		{"修改 README，添加这条备注", "。", "先别推送"},
+		{"补充这条批注", "，", "如果测试通过再推送"},
+		{"Add this comment", ". ", "Create a PR"},
+		{"Add a note to README", ", ", "Do not push"},
+		{"Add this review note", " and ", "push"},
+		{"Add this annotation", ". ", "Do not push"},
+		{"Add this review", ", ", "open a PR"},
+	} {
+		text := tc.intro + "\n" + tc.line
+		for _, got := range []Instruction{
+			Message(scope, domain.MessageInput{Content: tc.intro + tc.separator + tc.line}),
+			Message(scope, domain.MessageInput{Content: text + attachment, AttachmentIDs: []domain.ID{"file"}}),
+			Task(domain.TaskInput{Title: "修改 README", Description: tc.intro, Requirement: tc.line}),
+			Input(domain.WorkInput{Content: tc.intro, Constraint: tc.line}),
+		} {
+			if got.Requested() {
+				t.Errorf("comment %q issued a command: %+v", text, got)
 			}
 		}
 	}
