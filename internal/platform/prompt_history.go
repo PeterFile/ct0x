@@ -95,15 +95,20 @@ func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack
 	if attempt.TaskID != area.ID || attempt.ChannelID != scope.ChannelID {
 		return card, domain.PreconditionFailed
 	}
-	if tree := attempt.Worktree; tree != nil && tree.State == domain.WorktreeActive {
-		app, err := r.WorktreeApplication(scope.ProjectID, id)
+	repository := scope.ProjectID
+	if len(attempt.RepositoryWorktrees) > 0 {
+		repository = attempt.RepositoryWorktrees[0].RepositoryID
+	}
+	treeID, tree := syncForRepository(attempt, repository).tree(id, attempt.Worktree)
+	if tree != nil && tree.State == domain.WorktreeActive {
+		app, err := r.WorktreeApplication(scope.ProjectID, treeID)
 		if err != nil && !errors.Is(err, domain.NotFound) {
 			return card, err
 		}
 		if app.State != domain.WorktreeApplicationApplied {
 			card.ReviewCopy = &contextpack.ReviewCopy{AttemptID: id, State: attempt.State}
 			if app.State != domain.WorktreeApplicationConfirmed {
-				if source, err := fileCopy(r, scope, id); err == nil {
+				if source, err := fileCopy(r, scope, treeID); err == nil {
 					card.ReviewCopy.Path = source.root
 					card.ReviewCopy.BaseCommit = tree.BaseCommit
 				}

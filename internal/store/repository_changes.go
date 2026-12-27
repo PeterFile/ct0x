@@ -6,6 +6,15 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const verifiedSyncEvents = `JOIN audit_events seal INDEXED BY idx_audit_events_entity ON seal.entity_type='worktree'
+			AND seal.entity_id=s.tree_id AND seal.project_id=s.project_id AND seal.channel_id=s.channel_id
+			AND seal.event_type='worktree_seal' AND seal.actor_id='user' AND seal.payload_json->>'revision'=s.revision
+			AND seal.payload_json->>'base_commit'=s.target_commit AND seal.payload_json->>'tree'=s.result_tree
+		JOIN audit_events sync INDEXED BY idx_audit_events_entity ON sync.entity_type='worktree' AND sync.entity_id=s.previous_tree_id
+			AND sync.project_id=s.project_id AND sync.channel_id=s.channel_id AND sync.actor_id='user' AND sync.event_type='worktree_synchronized'
+			AND sync.payload_json->>'tree_id'=s.tree_id AND sync.payload_json->>'repository_id'=s.repository_id
+			AND sync.payload_json->>'revision'=s.revision AND sync.payload_json->>'attempt_id'=s.attempt_id`
+
 type treeDestination struct {
 	run, initial, tree, owner domain.ID
 	state                     domain.WorktreeState
@@ -18,15 +27,21 @@ func (r repository) selectedDestinations(ids []domain.ID, byRun map[domain.ID]*d
 	rows, err := readList(r, func(row scanner) (v treeDestination, err error) {
 		err = row.Scan(&v.run, &v.initial, &v.tree, &v.owner, &v.state, &v.changed, jsonInto(&v.application))
 		return
-	}, `WITH RECURSIVE lineage(run,initial,tree,owner,revision,changed) AS (
-		SELECT x.turn_id,w.tree_id,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',COALESCE(e.payload_json->>'changed',1) FROM json_each(?) ids
+	}, `WITH RECURSIVE lineage(run,initial,tree,owner,revision,changed,origin) AS (
+		SELECT x.turn_id,w.tree_id,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',COALESCE(e.payload_json->>'changed',1),w.tree_id FROM json_each(?) ids
 		CROSS JOIN run_changes x ON x.turn_id=ids.value AND x.source='worktree'
 		JOIN repository_worktrees w ON w.owner_attempt_id=x.attempt_id
 		LEFT JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree'
 			AND e.entity_id=w.tree_id AND e.project_id=x.project_id AND e.channel_id=x.channel_id AND e.event_type='worktree_seal'
 		UNION
-		SELECT l.run,l.initial,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',l.changed FROM lineage l
-		JOIN repository_worktrees prior ON prior.tree_id=l.tree
+		SELECT l.run,l.initial,s.tree_id,l.owner,s.revision,l.changed,l.origin FROM lineage l
+		JOIN repository_worktrees prior ON prior.tree_id=l.origin AND prior.owner_attempt_id=l.owner
+		CROSS JOIN worktree_syncs s ON s.previous_tree_id=l.tree AND s.previous_revision=l.revision
+			AND s.attempt_id=l.owner AND s.original_tree_id=l.origin AND s.repository_id=prior.repository_id AND s.status<>'pending'
+		`+verifiedSyncEvents+`
+		UNION
+		SELECT l.run,l.initial,w.tree_id,w.owner_attempt_id,e.payload_json->>'revision',l.changed,w.tree_id FROM lineage l
+		JOIN repository_worktrees prior ON prior.tree_id=l.origin AND prior.owner_attempt_id=l.owner
 		CROSS JOIN audit_events e INDEXED BY idx_audit_events_entity ON e.entity_type='worktree'
 			AND e.entity_id=l.tree AND e.event_type='worktree_continued' AND e.project_id=prior.project_id
 			AND e.channel_id=prior.channel_id AND e.payload_json->>'source_revision'=l.revision
@@ -57,7 +72,7 @@ func (r repository) selectedDestinations(ids []domain.ID, byRun map[domain.ID]*d
 				AND x.status IN ('ready','applied'))))
 	)
 	SELECT l.run,l.initial,l.tree,l.owner,w.state,l.changed,app.payload_json FROM lineage l
-	JOIN repository_worktrees w ON w.tree_id=l.tree
+	JOIN repository_worktrees w ON w.tree_id=l.origin
 	LEFT JOIN audit_events app ON app.seq=(
 		SELECT seq FROM audit_events INDEXED BY idx_audit_events_entity
 		WHERE entity_type='worktree' AND entity_id=l.tree AND event_type='worktree_application'

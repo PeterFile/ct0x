@@ -72,6 +72,7 @@ func (r repository) RemoveProjectRepository(project, id domain.ID) error {
 	inUse, err := readOne(r, scanBool, `SELECT EXISTS(
 		SELECT 1 FROM task_repositories s JOIN tasks t ON t.id=s.task_id
 		WHERE s.project_id=? AND s.repository_id=? AND (t.status IN ('open','handover_pending')
+			OR EXISTS(SELECT 1 FROM worktree_syncs w WHERE w.task_id=s.task_id AND w.repository_id=s.repository_id AND w.worktree_state='active')
 			OR EXISTS(SELECT 1 FROM repository_worktrees w WHERE w.task_id=s.task_id
 				AND w.repository_id=s.repository_id AND w.state='active')))`, project, id)
 	if err != nil {

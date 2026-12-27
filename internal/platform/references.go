@@ -39,7 +39,7 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 	if id != project.ID {
 		state, err := readWorktreeReview(r, scope.ProjectID, id)
 		a := state.attempt
-		if err != nil || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
+		if err != nil || !state.current() || a.ChannelID != scope.ChannelID || a.Worktree == nil || a.Worktree.State != domain.WorktreeActive {
 			return referenceCopy{}, staleReference
 		}
 		task, err := r.Task(scope, a.TaskID)
@@ -56,14 +56,24 @@ func fileCopy(r domain.Reader, scope domain.Scope, id domain.ID) (referenceCopy,
 		if err != nil {
 			return referenceCopy{}, err
 		}
+		original := a.Worktree.Path
+		if state.original != nil {
+			original = state.original.Path
+		}
 		index := slices.IndexFunc(roots, func(root domain.TurnExecutionRoot) bool {
 			return root.Scope == scope && root.NodeID == project.NodeID && root.AttemptID == a.ID && root.SourceRootID == sourceID &&
-				root.ResolvedRoot == a.Worktree.Path && root.DelegationID == ""
+				root.ResolvedRoot == original && root.DelegationID == ""
 		})
 		if index < 0 {
 			return referenceCopy{}, staleReference
 		}
 		source.ResolvedRoot, source.ResourceKey = a.Worktree.Path, roots[index].ResourceKey
+		if record := state.synced; record != nil {
+			if record.OriginalKey != source.ResourceKey {
+				return referenceCopy{}, staleReference
+			}
+			source.ResourceKey = record.RootKey
+		}
 	}
 	node, err := checkedProjectRoot(r, source)
 	if err != nil {
@@ -116,9 +126,10 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 				}
 				trees := a.RepositoryWorktrees
 				if len(trees) == 0 && len(task.RepositoryIDs) == 0 {
-					trees = []domain.RepositoryWorktree{{ID: id, Worktree: a.Worktree}}
+					trees = []domain.RepositoryWorktree{{ID: id, RepositoryID: scope.ProjectID, Worktree: a.Worktree}}
 				}
 				for _, row := range trees {
+					row.ID, row.Worktree = syncForRepository(a, row.RepositoryID).tree(row.ID, row.Worktree)
 					if row.Worktree == nil || row.Worktree.State != domain.WorktreeActive {
 						continue
 					}

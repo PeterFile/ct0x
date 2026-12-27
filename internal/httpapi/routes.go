@@ -12,6 +12,7 @@ import (
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
+const worktreeSyncPath = attemptPath + "/worktree/sync"
 const directChatsPath = "/api/v1/direct-chats"
 const directChatPath = directChatsPath + "/{chat}"
 const worktreePublicationPath = attemptPath + "/worktree/publication"
@@ -581,6 +582,9 @@ func restRoutes(s domain.Service) []Route {
 				return domain.PublicationView{}, domain.Problem{Code: domain.Forbidden, Message: "请在本机工作区界面操作工作树发布"}
 			}
 			return s.PublishWorktree(q.ctx, q.id("project"), q.id("attempt"), body, m)
+		})),
+		localAccountRoute(change(http.MethodPost, worktreeSyncPath, "", http.StatusOK, func(q request, body domain.WorktreeSyncInput, mutation domain.Mutation) (domain.WorktreeSyncResult, error) {
+			return s.SyncWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)
 		})),
 		change(http.MethodPost, worktreeDiscardPath, "", http.StatusOK, func(q request, body domain.WorktreeDiscardInput, mutation domain.Mutation) (domain.Attempt, error) {
 			return s.DiscardWorktree(q.ctx, q.id("project"), q.id("attempt"), body, mutation)

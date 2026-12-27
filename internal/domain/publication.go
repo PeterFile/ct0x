@@ -57,9 +57,10 @@ type WorktreePublication struct {
 
 type PublicationView struct {
 	WorktreePublication
-	Preview      PublicationAction `json:"preview,omitempty"`
-	Confirmation string            `json:"confirmation,omitempty"`
-	Imported     int               `json:"imported"`
+	PublishedHeadTreeID ID                `json:"published_head_tree_id,omitempty"`
+	Preview             PublicationAction `json:"preview,omitempty"`
+	Confirmation        string            `json:"confirmation,omitempty"`
+	Imported            int               `json:"imported"`
 }
 
 type PublicationInput struct {

@@ -54,6 +54,9 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 			return attempt, err
 		}
 		defer release()
+		if err := state.checkSyncRoot(ctx, true); err != nil {
+			return attempt, err
+		}
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
 		switch {
 		case application.State == domain.WorktreeApplicationApplied:
@@ -116,6 +119,12 @@ func (s *Service) ReleaseWorktree(ctx context.Context, projectID, attemptID doma
 
 func markTreeReleased(tx domain.Transaction, state worktreeReviewState) (domain.Attempt, error) {
 	a := state.attempt
+	if state.synced != nil {
+		if err := tx.ReleaseWorktreeSync(a.ProjectID, state.treeID); err != nil {
+			return domain.Attempt{}, err
+		}
+		return tx.Attempt(a.ProjectID, a.ID)
+	}
 	if state.repository != nil {
 		if err := tx.ReleaseRepositoryWorktree(a, state.treeID); err != nil {
 			return domain.Attempt{}, err
