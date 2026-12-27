@@ -1,7 +1,7 @@
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, errorText, request } from "../../api/client";
-import { branchesPath, directChatsPath, directPath, validBranchSource } from "../../api/directChats";
+import { api, ApiError, errorText, pendingWrites, request } from "../../api/client";
+import { branchesPath, branchPin, directChatsPath, directPath, validBranchSource, validBranchWorktree, validId } from "../../api/directChats";
 import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
@@ -9,6 +9,7 @@ import { Icon } from "../../Icon";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
 import { readSourceMessage } from "../chat/history";
+import { BranchBase, BranchWorktreeField, useBranchWorktree, worktreeUnavailable } from "./BranchWorktree";
 import "./direct-chats.css";
 
 export type DirectList = {
@@ -16,6 +17,10 @@ export type DirectList = {
   current?: string;
   error?: string;
   botRevision: number;
+  projects?: Project[];
+  projectRevision: number;
+  providerRevision: number;
+  refreshProjects: () => void;
   refresh: () => void;
   open: (id: string) => void;
   manageBots: () => void;
@@ -57,7 +62,9 @@ export function NewDirectChat({ list, projects, branch, close }: {
   const [retry, refresh] = useReducer(value => value + 1, 0);
   const revision = list.botRevision + retry;
   const bots = useCatalog<Bot>(api + "/bots", revision);
-  const providers = useQuery<ProviderStatus[]>(api + "/providers", retry);
+  const providerRevision = list.providerRevision + retry;
+  const providers = useQuery<ProviderStatus[]>(api + "/providers", providerRevision);
+  const providerLoading = !("revision" in providers) || providers.revision !== providerRevision;
   const [botId, setBotId] = useState(branch?.chat?.bot_id ?? "");
   const [model, setModel] = useState<BotModel>();
   const bot = bots.data?.find(item => item.id === botId);
@@ -65,9 +72,23 @@ export function NewDirectChat({ list, projects, branch, close }: {
   const [projectId, setProjectId] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
+  const [pendingKey, setPendingKey] = useState<string>();
+  const pending = pendingKey !== undefined;
+  const locked = busy || pending;
   const choices = projects?.filter(project => !project.archived_at);
   const suggestion = branch ? Array.from(branch.title).slice(0, 117).join("") + "的分支" : bot ? defaultTitle(bot, list.chats ?? []) : "";
   const loading = bots.revision !== revision;
+  const sourceProject = branch?.source.project_id ?? branch?.chat?.project_id;
+  const project = list.projects?.find(item => item.id === sourceProject);
+  const agent = providers.data?.find(item => item.id === (model ?? bot)?.provider_id);
+  const unavailable = !sourceProject ? "原会话未关联项目，无法创建代码工作树。" :
+    !list.projects ? "暂时无法核对原项目。" :
+    !project || !validId(project.id) || !project.node_id || project.archived_at || branch?.chat?.read_only ?
+      "原项目已不可用，无法创建代码工作树。" :
+    loading || providerLoading ? "正在核对 Agent 能力…" :
+    providers.error ? "Agent 能力读取失败。" : worktreeUnavailable(agent);
+  const worktree = useBranchWorktree(project, unavailable, list.projectRevision + providerRevision + revision);
+  const blocked = busy || loading || !!bots.error || !!branch?.chat?.read_only || worktree.enabled && !worktree.base;
   const name = branch ? "分支" : "私聊";
   const description = branch && <p className="branch-description">
     复制「{branch.title}」中截至此处的历史，包含这条消息。创建时不会重发，附件只保留名称。
@@ -82,18 +103,26 @@ export function NewDirectChat({ list, projects, branch, close }: {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!bot || busy || loading || bots.error) return;
+    if (!bot || blocked) return;
     if (projectId && !choices?.some(project => project.id === projectId)) return setFailure("关联的项目已不可用，请重新选择。");
     if (Array.from(title.trim()).length > 120) return setFailure(name + "名称最多 120 个字。");
     const common = { bot_id: bot.id, title: title.trim() || suggestion };
     const body: DirectChatInput | BranchInput = branch
-      ? { ...common, source: branch.source, model: model && !sameModel(model, bot) ? model : undefined }
+      ? { ...common, source: branch.source, model: model && !sameModel(model, bot) ? model : undefined,
+        worktree: worktree.base && branchPin(worktree.base) }
       : { ...common, project_id: projectId || undefined };
+    const branchProject = branch?.chat ? branch.chat.project_id ?? "" : undefined;
+    const original = worktree.enabled ? pendingWrites().find(write => write.path === branchesPath && write.method === "POST" &&
+      JSON.stringify(write.body) === JSON.stringify(body)) : undefined;
+    if ((pending && original?.key !== pendingKey) || (original && original.branchProject !== branchProject)) {
+      return setFailure("原请求已变化或已处理，请到「写入待确认」核对。");
+    }
+    const key = worktree.enabled ? original?.key ?? crypto.randomUUID() : undefined;
     setFailure("");
     setBusy(true);
     try {
       const created = await request<DirectChat>(branch ? branchesPath : directChatsPath, {
-        method: "POST", body, branchProject: branch?.chat ? branch.chat.project_id ?? "" : undefined,
+        method: "POST", body, branchProject, key,
       });
       list.refresh();
       if (!dialog.current?.open) return;
@@ -101,6 +130,10 @@ export function NewDirectChat({ list, projects, branch, close }: {
       list.open(created.id);
     } catch (error) {
       if (branch && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) list.refresh();
+      if (key && !pending) {
+        if (original || error instanceof ApiError && (!error.status || error.status >= 500)) setPendingKey(key);
+        else worktree.expire();
+      }
       setTitle(common.title);
       setFailure(errorText(error));
       setBusy(false);
@@ -117,7 +150,7 @@ export function NewDirectChat({ list, projects, branch, close }: {
     {!bot ? <div className="ui-dialog-body">
       {description}
       <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
-        retry={refresh} onChoose={item => { setBotId(item.id); setModel(undefined); setFailure(""); }} />
+        retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />
       {!loading && !bots.error && !bots.data?.length && <button type="button" className="button-secondary"
         onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
@@ -126,16 +159,22 @@ export function NewDirectChat({ list, projects, branch, close }: {
         <div className="direct-choice">
           <BotPortrait bot={bot} />
           <strong>{bot.name}</strong>
-          <button type="button" className="button-link" onClick={() => setBotId("")} disabled={busy}>更换 Bot</button>
+          <button type="button" className="button-link" onClick={() => setBotId("")} disabled={locked}>更换 Bot</button>
         </div>
         <label><span className="ws-field-label">{name}名称</span>
-          <input autoFocus value={title} disabled={busy} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
+          <input autoFocus value={title} disabled={locked} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
         </label>
-        {branch ? <fieldset className="ws-field branch-model" disabled={busy}>
+        {branch && <BranchWorktreeField state={worktree} disabled={locked} onChange={() => setFailure("")}
+          reload={sourceProject && !list.projects ? list.refreshProjects : providers.error ? refresh : undefined} />}
+        {branch ? <fieldset className="ws-field branch-model" disabled={locked}>
           <legend>Agent、模型和推理级别</legend>
-          <AgentDirectory value={{ loading: !("revision" in providers) || providers.revision !== retry, error: providers.error, retry: refresh }}>
+          <AgentDirectory value={{ loading: providerLoading, error: providers.error, retry: refresh }}>
             <ModelFields key={bot.updated_at} providers={providers.data ?? []} initial={model ?? bot} withAccount={false}
-              onApply={({ agent, model, level }) => setModel({ provider_id: agent, model: model || undefined, thinking_level: level || undefined })} />
+              onApply={({ agent, model, level }) => {
+                worktree.expire();
+                setFailure("");
+                setModel({ provider_id: agent, model: model || undefined, thinking_level: level || undefined });
+              }} />
           </AgentDirectory>
           <small>更改只对本分支生效，不会修改 Bot 的默认设置。</small>
         </fieldset> : <label><span className="ws-field-label">关联项目</span>
@@ -150,7 +189,9 @@ export function NewDirectChat({ list, projects, branch, close }: {
         {failure && <p role="alert">{failure}</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <button type="submit" className="primary" disabled={busy || loading || !!bots.error}>{busy ? "正在创建…" : branch ? "创建分支" : "开始私聊"}</button>
+        <button type="submit" className="primary" disabled={blocked}>
+          {busy ? "正在创建…" : pending ? "重试原请求" : branch ? "创建分支" : "开始私聊"}
+        </button>
       </footer>
     </form>}
   </dialog>, document.body);
@@ -202,13 +243,16 @@ export function BranchOrigin({ chat, chats, blocked, onReturn }: {
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const branch = chat.branch;
+  const base = validBranchWorktree(branch?.worktree) ? branch.worktree : undefined;
   const source = branch?.source;
   const model = branch?.model;
   const readOnly = blocked || chat.read_only;
   useLayoutEffect(() => {
     setBusy(false);
     setFailure("");
+    setExpanded(false);
     return () => { request.current?.abort(); request.current = null; };
   }, [chat.id, chat.project_id, readOnly, source?.message_id, source?.direct_chat_id, source?.channel_id, source?.subarea_id]);
 
@@ -242,9 +286,14 @@ export function BranchOrigin({ chat, chats, blocked, onReturn }: {
     <span>来自「{branch.source_title}」 · 继承 {branch.message_count} 条
       {model && " · " + [model.provider_id, model.model, model.thinking_level && (levels.get(model.thinking_level) ?? model.thinking_level)].filter(Boolean).join(" · ")}
     </span>
-    {!readOnly && <button type="button" className="button-link" disabled={busy} onClick={locate}>
-      {busy ? "正在定位…" : failure ? "重新定位" : "返回原消息"}
-    </button>}
+    {!readOnly && <div className="branch-actions">
+      {base && <button type="button" className="button-link" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>代码基准</button>}
+      <button type="button" className="button-link" disabled={busy} onClick={locate}>
+        {busy ? "正在定位…" : failure ? "重新定位" : "返回原消息"}
+      </button>
+    </div>}
+    {base && (expanded || chat.read_only) && <BranchBase base={base} />}
     {failure && !readOnly && <span role="alert">{failure}</span>}
   </section>;
 }

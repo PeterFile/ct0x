@@ -163,11 +163,22 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BranchWorktreeInput {
+  repository_id: ID;
+  base_commit: string;
+  source_revision: string;
+}
+
+export interface BranchWorktree extends BranchWorktreeInput {
+  repository_name: string;
+}
+
 export interface BranchInput {
   source: BranchSource;
   bot_id: ID;
   title?: string;
   model?: BotModel;
+  worktree?: BranchWorktreeInput;
 }
 
 export interface ChatBranch {
@@ -176,6 +187,7 @@ export interface ChatBranch {
   message_count: number;
   anchor_message_id: ID;
   model?: BotModel;
+  worktree?: BranchWorktree;
 }
 
 export interface DirectChat extends DirectChatInput {
@@ -1088,6 +1100,7 @@ export interface DriverSpec {
 }
 
 export interface ProviderStatus extends DriverSpec {
+  boundary_enforcement?: "os_sandbox" | "unavailable";
   models?: ProviderModel[];
   path?: string;
   version?: string;
@@ -1424,6 +1437,7 @@ export type REST = {
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`GET ${ProjectPath}/repositories`, Response<ProjectRepository[]>>
+  & Record<`GET ${RepositoryPath}/branch-base`, Response<BranchWorktree>>
   & Record<`POST ${ProjectPath}/repositories`, Command<ProjectRepositoryInput, ProjectRepository>>
   & Record<`PATCH ${RepositoryPath}`, Command<ProjectRepositoryUpdate, ProjectRepository>>
   & Record<`DELETE ${RepositoryPath}` | `DELETE ${RepositoryPath}/setup/trust`, Command<null, ProjectRepository>>
