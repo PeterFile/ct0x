@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ApiRequest, RequestOptions } from "../../api/client";
 import { routingPath, type MemberRouting, type RoutingPolicy } from "../../api/routing";
+import type { ProviderStatus } from "../../api/types";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
@@ -17,7 +18,9 @@ const member: MemberRouting = {
   revision: 4, accounts: [], providers: [], auto_account: false, auto_provider: false, last_switch: "主账号周额度用尽",
 };
 
-function show(initial = member) {
+function show(initial = member, fallback: ProviderStatus = {
+  ...accountDriver("orbit", "轨道"), models: [{ id: "a", thinking_levels: ["high"] }, { id: "b" }, { id: "hidden", is_hidden: true }],
+}) {
   const account = { ...primary, default: false, assignments: [] };
   let current = initial;
   const request = vi.fn(async (path: string, options?: RequestOptions) => {
@@ -26,9 +29,7 @@ function show(initial = member) {
       { ...account, id: "other", label: "旧服务", provider_id: "pi" }, { ...account, id: "four", label: "订阅", provider_id: "orbit" },
       { ...account, id: "retired", label: "旧账号", provider_id: "local" }];
     if (path === "/api/v1/providers") return [accountDriver("codex", "Codex"), { ...accountDriver("pi", "Pi"), install: "missing" },
-      { ...providerStatus, install: "installed" }, {
-      ...accountDriver("orbit", "轨道"), models: [{ id: "a", thinking_levels: ["high"] }, { id: "b" }, { id: "hidden", is_hidden: true }],
-    }];
+      { ...providerStatus, install: "installed" }, fallback];
     if (path !== routingPath) throw new Error(path);
     if (options?.method === "PUT") current = { ...current, ...options.body as RoutingPolicy, revision: current.revision + 1 };
     return { items: [{ ...member, member_id: "second", name: "小海", channel: "开发", last_switch: "" }, current] };
@@ -78,6 +79,28 @@ it("从账号成员名单设置备用顺序，排除主账号及无效账号，�
     member_id: "m", revision: 4, auto_account: true, auto_provider: true, accounts: ["three", "two"],
     providers: [{ provider_id: "orbit", account_id: "four", model: "b", thinking_level: "" }],
   } });
+});
+
+it("备用模型支持连接候选和手填值，修改时清空原推理等级", async () => {
+  const driver = accountDriver("orbit", "轨道");
+  const target = { provider_id: driver.id, account_id: "four", model: "old", thinking_level: "high" };
+  const request = show({ ...member, auto_provider: true, providers: [target] }, {
+    ...driver, capabilities: { ...driver.capabilities, connection_config: true },
+    connection: { candidates: [{ provider: "vendor", model: "family/large" }] },
+  });
+  await click("选择成员");
+  await change("成员", "m");
+  const model = screen.getByLabelText<HTMLInputElement>("备用模型");
+  expect(model.list?.options[0].value).toBe("vendor/family/large");
+  expect(model.maxLength).toBe(513);
+  expect(model).toHaveValue("old");
+  fireEvent.change(model, { target: { value: "vendor/custom" } });
+  expect(screen.queryByLabelText("推理等级")).toBeNull();
+  await click("保存切换设置");
+  await screen.findByText(/已保存自动切换设置/);
+  expect(request).toHaveBeenCalledWith(routingPath, { method: "PUT", body: expect.objectContaining({
+    providers: [{ ...target, model: "vendor/custom", thinking_level: "" }],
+  }) });
 });
 
 it("取消不影响已保存顺序，关闭时清空对应备用账号", async () => {
