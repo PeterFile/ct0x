@@ -123,6 +123,7 @@ it("技能保留标识符和重复项，粘贴与删除均记录修改，直接�
   expect(send).not.toHaveBeenCalled();
   fireEvent.compositionEnd(skills);
   fireEvent.paste(skills, { clipboardData: { getData: () => "，草稿" } });
+  fireEvent.blur(skills, { relatedTarget: button("保存模板") });
   expect(skills).toHaveValue("草稿");
   expect(screen.getByText("未保存")).toBeVisible();
   type("技能", "");

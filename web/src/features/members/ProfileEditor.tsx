@@ -14,7 +14,8 @@ import "./template-editor.css";
 export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
   return <ChipInput name="skills" label={<>技能<span className="muted">（选填）</span></>} aria-label="技能"
     hint="用逗号或换行分隔" placeholder="例如：go, sqlite, review" autoFocus={autoFocus}
-    validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates defaultValue={skills} onValueChange={onChange} />;
+    validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
+    defaultValue={skills} onValueChange={onChange} />;
 }
 
 function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProfile) {

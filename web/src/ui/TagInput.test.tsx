@@ -28,6 +28,25 @@ it("输入法选词期间保留原文，分隔后保留尾部草稿，原生重�
   expect(screen.getByRole("button", { name: "移除 go" })).toBeEnabled();
 });
 
+it("关闭失焦确认后，移除前面的标签不丢失末尾草稿", () => {
+  const change = vi.fn();
+  render(<form>
+    <ChipInput name="skills" defaultValue={["csv", "check"]} label="技能" validate={null}
+      commitOnBlur={false} onValueChange={change} />
+  </form>);
+  const input = screen.getByLabelText("技能");
+  const form = input.closest("form")!;
+  fireEvent.change(input, { target: { value: "review" } });
+  fireEvent.blur(input);
+  expect(change).not.toHaveBeenCalled();
+  expect(new FormData(form).get("skills")).toBe("csv\ncheck\nreview");
+  fireEvent.click(screen.getByRole("button", { name: "移除 csv" }));
+  expect(change).toHaveBeenCalledExactlyOnceWith(["check"]);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("review");
+  expect(new FormData(form).get("skills")).toBe("check\nreview");
+});
+
 it("退格先选中，方向键切换标签，删除后焦点回到输入框", async () => {
   const change = vi.fn();
   render(<ChipInput label="技能" defaultValue={["Go", "go", "交付"]} validate={null} onValueChange={change} />);

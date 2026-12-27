@@ -48,6 +48,7 @@ export interface ChipInputSuggestion {
 export interface ChipInputProps {
   name?: string;
   autoFocus?: boolean;
+  commitOnBlur?: boolean;
   separators?: RegExp;
   allowDuplicates?: boolean;
   value?: string[];
@@ -86,6 +87,7 @@ function RemoveChip({ name, bad, remove }: { name: string; bad: boolean; remove:
 export function ChipInput({
   name,
   autoFocus,
+  commitOnBlur = true,
   separators,
   allowDuplicates = false,
   value,
@@ -353,7 +355,7 @@ export function ChipInput({
             onBlur={() => {
               setMenu(false);
               setSelected(null);
-              if (text.trim() && !composing.current) add([text]);
+              if (commitOnBlur && text.trim() && !composing.current) add([text]);
             }}
             className="h-7 w-full min-w-[min(120px,100%)] flex-1 bg-transparent px-1.5 text-[14px] leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed"
           />

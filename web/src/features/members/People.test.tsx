@@ -220,6 +220,8 @@ it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色�
   expect(screen.queryByText("未保存")).toBeNull();
   fireEvent.change(screen.getByLabelText("技能"), { target: { value: " 设计，校对,\n写作 " } });
   expect(screen.getByLabelText("技能")).toHaveValue("写作 ");
+  fireEvent.keyDown(screen.getByLabelText("技能"), { key: "Enter" });
+  expect(save).not.toHaveBeenCalled();
   fireEvent.change(name, { target: { value: "   " } });
   pick("保存成员");
   expect(name).toHaveFocus();
