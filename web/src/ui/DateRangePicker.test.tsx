@@ -40,7 +40,7 @@ it("第一次点击只暂选，跨月预览不提交，第二次点击才回传�
 it.each(["月份按钮", "键盘"])("%s翻月时按可用日期预览，遇到日期边界后仍可取消", input => {
   const change = vi.fn();
   render(<DateRangePicker mode="range" label="档期" value={period} onChange={change}
-    min="2026-10-20" max="2026-12-20" isDateDisabled={day => day === "2026-11-20"} />);
+    min="2026-10-20" max="2026-12-21" isDateDisabled={day => day === "2026-11-20"} />);
   click("档期");
   click("2026-11-16");
   if (input === "键盘") fireEvent.keyDown(button("2026-11-16"), { key: "PageUp" });
@@ -48,12 +48,16 @@ it.each(["月份按钮", "键盘"])("%s翻月时按可用日期预览，遇到�
   expect(button("上个月")).toBeDisabled();
   expect(button("2026-10-19")).not.toHaveAttribute("data-span");
   expect(button("2026-10-20")).toHaveAttribute("data-span", "preview");
-  if (input === "键盘") fireEvent.keyDown(button("2026-10-20"), { key: "PageDown" });
-  else click("下个月");
+  const nextMonth = (date: string) => input === "键盘"
+    ? fireEvent.keyDown(button(date), { key: "PageDown" }) : click("下个月");
+  nextMonth("2026-10-20");
   expect(button("2026-11-20")).toBeDisabled();
   expect(button("2026-11-21")).toHaveAttribute("tabindex", "0");
   expect(button("2026-11-21")).toHaveAttribute("data-span", "preview");
-  fireEvent.keyDown(button("2026-11-21"), { key: "Escape" });
+  nextMonth("2026-11-21");
+  expect(button("2026-12-21")).toHaveAttribute("data-span", "preview");
+  expect(button("下个月")).toBeDisabled();
+  fireEvent.keyDown(button("2026-12-21"), { key: "Escape" });
   expect(button("档期")).toHaveFocus();
   expect(button("档期")).toHaveAccessibleDescription("11月23日 – 11月30日");
   expect(change).not.toHaveBeenCalled();
