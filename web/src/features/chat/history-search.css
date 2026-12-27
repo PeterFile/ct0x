@@ -40,12 +40,11 @@
   padding: 8px 6px 16px;
   margin: 0;
 }
-.history-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; position: relative; margin: 12px 12px 4px; flex: none; }
-.history-search input[type=search] { flex: 1 1 128px; min-width: 0; height: 36px; }
-.history-search form:has(.icon-button) input { padding-inline-end: 38px; }
+.history-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 12px 4px; flex: none; }
+.history-search form > .ui-field { flex: 1 1 128px; }
+.history-search form .ui-field > div:has(.icon-button) { padding-inline-end: 4px; }
 .history-search .history-recent { height: 36px; flex: none; font-size: var(--text-compact); }
 .history-search input[type=search]::-webkit-search-cancel-button { display: none; }
-.history-search form .icon-button { position: absolute; right: 4px; top: 50%; translate: 0 -50%; }
 .history-empty {
   margin: 0 8px;
   color: var(--color-muted);

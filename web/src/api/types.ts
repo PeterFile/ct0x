@@ -163,11 +163,22 @@ export type BranchSource = { message_id: ID } & (
   | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
 );
 
+export interface BranchWorktreeInput {
+  repository_id: ID;
+  base_commit: string;
+  source_revision: string;
+}
+
+export interface BranchWorktree extends BranchWorktreeInput {
+  repository_name: string;
+}
+
 export interface BranchInput {
   source: BranchSource;
   bot_id: ID;
   title?: string;
   model?: BotModel;
+  worktree?: BranchWorktreeInput;
 }
 
 export interface ChatBranch {
@@ -176,6 +187,7 @@ export interface ChatBranch {
   message_count: number;
   anchor_message_id: ID;
   model?: BotModel;
+  worktree?: BranchWorktree;
 }
 
 export interface DirectChat extends DirectChatInput {
@@ -744,6 +756,7 @@ export interface SessionContext extends Page<CompactionRecord> {
 
 export interface Worktree {
   state: "active" | "released";
+  base_commit?: string;
 }
 
 export interface RepositoryWorktree {
@@ -753,7 +766,24 @@ export interface RepositoryWorktree {
   worktree: Worktree | null;
 }
 
+export type WorktreeSyncInput = { revision: string; merge_version: string };
+
+export interface WorktreeSyncResult {
+  attempt_id: ID;
+  repository_id: ID;
+  previous_tree_id: ID;
+  tree_id: ID;
+  target_commit: string;
+  revision: string;
+}
+
+export interface WorktreeSync extends WorktreeSyncResult {
+  worktree: Worktree;
+  status: "current" | "superseded" | "pending";
+}
+
 export interface WorktreePreview {
+  sync_preview?: boolean;
   branch: string;
   revision: string;
   files: WorktreeDiffFile[] | null;
@@ -775,6 +805,8 @@ export interface WorktreeThreeWayPath {
 }
 
 export interface WorktreeThreeWayPlan {
+  sync_allowed?: boolean;
+  sync_reason?: string;
   version: string;
   base_commit: string;
   target_commit: string;
@@ -948,6 +980,7 @@ export interface Attempt {
   state: RunState;
   worktree?: Worktree;
   repository_worktrees?: RepositoryWorktree[];
+  worktree_syncs?: WorktreeSync[];
   cancel_requested_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -1098,6 +1131,7 @@ export interface DriverSpec {
 }
 
 export interface ProviderStatus extends DriverSpec {
+  boundary_enforcement?: "os_sandbox" | "unavailable";
   models?: ProviderModel[];
   path?: string;
   version?: string;
@@ -1434,6 +1468,7 @@ export type REST = {
   "GET /api/v1/me/agent-runs/{run}/activity": Query<PageQuery, RunActivity>;
 } & Record<`GET ${ProjectPath}`, Response<Project>>
   & Record<`GET ${ProjectPath}/repositories`, Response<ProjectRepository[]>>
+  & Record<`GET ${RepositoryPath}/branch-base`, Response<BranchWorktree>>
   & Record<`POST ${ProjectPath}/repositories`, Command<ProjectRepositoryInput, ProjectRepository>>
   & Record<`PATCH ${RepositoryPath}`, Command<ProjectRepositoryUpdate, ProjectRepository>>
   & Record<`DELETE ${RepositoryPath}` | `DELETE ${RepositoryPath}/setup/trust`, Command<null, ProjectRepository>>
@@ -1490,6 +1525,7 @@ export type REST = {
   & Record<`GET ${AttemptPath}/worktree/three-way/diff`, Query<{ revision: string; version: string; file: string; cursor?: string }, WorktreeDiffPage>>
   & Record<`GET ${AttemptPath}/worktree/discard`, Response<WorktreeDiscardPreview>>
   & Record<`POST ${AttemptPath}/worktree/discard`, Command<WorktreeDiscardInput, Attempt>>
+  & Record<`POST ${AttemptPath}/worktree/sync`, Command<WorktreeSyncInput, WorktreeSyncResult>>
   & Record<`POST ${AttemptPath}/release-worktree`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/apply-worktree`, Command<WorktreeApplyInput, WorktreeApplyResult>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>

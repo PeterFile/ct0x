@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { Task } from "../../api/types";
+import { Textarea } from "../../ui/Textarea";
 import type { PanelContext, Write } from "./shared";
 import { taskStates } from "./task-status";
 
@@ -118,12 +119,11 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
       <div className="ui-dialog-body task-stop">
         <strong>停止整个“{task.title}”任务</strong>
         <p id={summaryId}>将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。</p>
-        <label>停止原因（选填）
-          <textarea name="reason" rows={2} value={reason} readOnly={write.busy || unknown}
-            onCompositionStart={() => { composing.current = true; }}
-            onCompositionEnd={() => { composing.current = false; }}
-            onChange={event => setReason(event.target.value)} />
-        </label>
+        <Textarea label="停止原因（选填）" autoGrow={false}
+          name="reason" rows={2} value={reason} readOnly={write.busy || unknown}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={() => { composing.current = false; }}
+          onChange={event => setReason(event.target.value)} />
         {showFeedback && <div ref={slotRef} className="task-stop-feedback">{!feedbackSlot && write.feedback}</div>}
         {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
       </div>

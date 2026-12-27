@@ -11,6 +11,7 @@ import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
 import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
+import { Input } from "../../ui/Input";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
 
@@ -200,13 +201,12 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
             })}
           </select>
         </div>}
-        <div className="trace-find"><Icon name="search" size={15} />
-          <input ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
-            placeholder="搜索步骤" value={query} disabled={!trace}
-            onChange={event => { setQuery(event.target.value); setOpened(undefined); }} />
-          {query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
-            onClick={clearSearch}><Icon name="close" size={14} /></Button>}
-        </div>
+        <Input className="trace-find" size="sm" leadingIcon={<Icon name="search" size={15} />}
+          ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
+          placeholder="搜索步骤" value={query} disabled={!trace}
+          onValueChange={value => { setQuery(value); setOpened(undefined); }}
+          trailing={query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
+            onClick={clearSearch}><Icon name="close" size={14} /></Button>} />
         <Button type="button" variant="icon" aria-label="关闭追踪"
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></Button>
       </header>

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
+import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { SettingsExit } from "./settingsExit";
@@ -112,7 +113,7 @@ export function AppShell({
     if (prior.destination === destination) return;
     if (!pageId && prior.listOnly && projectsVisible && document.activeElement?.closest("#project-list")) return;
     if (!pageId && chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
-    if (!pageId && headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input")) return;
+    if (!pageId && headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input input")) return;
     if (returnRoute.current) {
       const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
         ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
@@ -210,22 +211,19 @@ export function AppShell({
           <strong>工作区设置</strong>
         </div>
         <label htmlFor="settings-query">查找设置项</label>
-        <div className="settings-search">
-          <Icon name="search" size={14} />
-          <input type="search" ref={search} id="settings-query" value={filter}
-            aria-describedby={entries.length ? undefined : "settings-no-match"}
-            onChange={event => setFilter(event.currentTarget.value)}
-            onKeyDown={event => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === "Escape" && filter) {
-                event.preventDefault();
-                setFilter("");
-              } else if (event.key === "Enter" && filter.trim() && workspace.length + recovery.length === 1) {
-                event.preventDefault();
-                choosePage((workspace[0] ?? recovery[0]).id);
-              }
-            }} />
-        </div>
+        <Input type="search" size="sm" ref={search} id="settings-query" value={filter} className="settings-search"
+          leadingIcon={<Icon name="search" size={14} />} aria-describedby={entries.length ? undefined : "settings-no-match"}
+          onValueChange={setFilter}
+          onKeyDown={event => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+            if (event.key === "Escape" && filter) {
+              event.preventDefault();
+              setFilter("");
+            } else if (event.key === "Enter" && filter.trim() && workspace.length + recovery.length === 1) {
+              event.preventDefault();
+              choosePage((workspace[0] ?? recovery[0]).id);
+            }
+          }} />
         {workspace.length > 0 && <h2>工作区</h2>}
         {workspace.map(item => navButton(item))}
         {recovery.length > 0 && <h2>运行与恢复</h2>}

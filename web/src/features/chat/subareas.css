@@ -71,7 +71,7 @@
 .subarea-destination { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-secondary); }
 .subarea-destination span { color: var(--color-warning); }
 .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
-.subarea-dialog h2, .subarea-search, .subarea-name {
+.subarea-dialog h2, .subarea-name {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -88,22 +88,6 @@
   margin-inline: 10px 4px;
   padding-left: 14px;
   border-left: var(--border-rule);
-  min-width: 0;
-  position: relative;
-}
-.subarea-search svg {
-  position: absolute;
-  left: 23px;
-  color: var(--color-muted);
-  pointer-events: none;
-}
-.subarea-search input {
-  width: 100%;
-  min-height: 32px;
-  height: 32px;
-  padding-left: 30px;
-  font-size: var(--text-small);
-  background: var(--color-field-bg);
 }
 .subarea-dialog .ui-dialog-header .icon-button,
 .subarea-view-switch,
@@ -456,7 +440,6 @@
   .subarea-dialog .ui-dialog-header { padding-inline: 10px; }
   .subarea-dialog h2 svg { display: none; }
   .subarea-search { padding-left: 0; margin-inline: 2px auto; border: 0; }
-  .subarea-search svg { left: 9px; }
   .subarea-dialog .subarea-row .subarea-open { padding: 10px 12px; }
   .subarea-dialog .subarea-questions { margin-inline-end: 6px; padding-inline: 4px; }
 }

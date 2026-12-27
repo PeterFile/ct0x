@@ -66,7 +66,12 @@ it("频道分开保留未提交名称与原文，切回后核对回执和新快�
   const save = () => screen.getByRole("button", { name: "保存频道技能草稿" });
   const writes = () => request.mock.calls.filter(([, options]) => options?.method === "POST");
   edit();
+  expect(field("技能名称")).toHaveAccessibleDescription("列表名称限小写字母、数字和连字符，最多 64 字符。");
+  expect(field("SKILL.md 正文")).toHaveAccessibleDescription("YAML 头部需有同名的 name 和用途说明 description。");
+  fireEvent.change(field("技能名称"), { target: { value: "  " } });
+  expect(field("技能名称")).toBeInvalid();
   fireEvent.change(field("技能名称"), { target: { value: "  audit " } });
+  expect(field("技能名称")).toBeValid();
   fireEvent.change(field("SKILL.md 正文"), { target: { value: content } });
   expect(screen.getByRole("heading", { name: /新建技能草稿.*尚未保存/ })).toBeVisible();
   view.rerender(panel("another"));

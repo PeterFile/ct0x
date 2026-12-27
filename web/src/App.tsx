@@ -13,6 +13,7 @@ import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
 import { Button } from "./ui/Button";
+import { Input } from "./ui/Input";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
@@ -967,6 +968,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
+    projects: !projects.error && projects.revision === projectRevision ? availableProjects : undefined,
+    projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
     open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); },
   };
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
@@ -1128,7 +1131,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             if (searchComposing.current) return;
             submitSearch(searchInput);
           }}>
-            <input ref={historyInput} name="q" type="search" className="channel-search-input" aria-label="搜索历史"
+            <Input ref={historyInput} name="q" type="search" size="sm" className="channel-search-input" aria-label="搜索历史"
               placeholder="搜索" value={searchInput} aria-description="搜索本频道和子区，空词按 Enter 查看最近消息"
               onFocus={() => setSearchFocused(true)}
               onClick={() => setSearchFocused(true)}
@@ -1149,10 +1152,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
                 historySessions.set(path, { ...historySessions.get(path), input: next });
                 cancelSearch();
                 if (!searchComposing.current) scheduleSearch(path, next);
-              }} />
-            {searchInput || panel === "history" ?
-              <Button key="clear" type="button" variant="icon" className="channel-search-action" aria-label="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></Button> :
-              <Button key="submit" type="submit" variant="icon" className="channel-search-action" aria-label="查看最近消息"><Icon name="search" size={14} /></Button>}
+              }}
+              trailing={searchInput || panel === "history" ?
+                <Button key="clear" type="button" variant="icon" className="channel-search-action" aria-label="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></Button> :
+                <Button key="submit" type="submit" variant="icon" className="channel-search-action" aria-label="查看最近消息"><Icon name="search" size={14} /></Button>} />
           </form>
           {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
             {trimmedSearch ? <button type="button" aria-label={`立即搜索 ${trimmedSearch}`} aria-description="本频道，含子区"
