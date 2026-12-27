@@ -10,6 +10,11 @@ async page => {
     await page.getByRole("menuitem", { name: "引用文件或任务", exact: true }).click();
   };
   await openReference();
+  const shaded = await page.getByRole("dialog", { name: "引用文件或任务" }).evaluate(dialog => {
+    const { backgroundColor, backdropFilter } = getComputedStyle(dialog, "::backdrop");
+    return dialog.matches(":modal") && backdropFilter === "none" && backgroundColor !== "transparent" && !backgroundColor.endsWith(", 0)");
+  });
+  if (!shaded) throw Error("引用弹窗应显示无模糊的遮罩");
   if (!await page.getByRole("searchbox", { name: "搜索项目文件" }).evaluate(node => node === document.activeElement)) throw Error("文件搜索未获焦点");
   await page.getByRole("searchbox", { name: "搜索项目文件" }).fill("导出");
   await button("项目原目录 docs/导出.md").click();

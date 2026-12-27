@@ -320,6 +320,7 @@ type Reader interface {
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
 	ContinuationPublications(Scope, ID) ([]WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
+	RepositorySetupEvents(Scope, ID) ([]AuditEvent, error)
 	WorktreeVolumeRecord(ID, ID) (WorktreeVolumeRecord, error)
 	NativeWorkerRecord(Scope, ID) (NativeWorkerRecord, error)
 	TurnAttempt(ID) (Attempt, error)

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"agentworkspace/internal/domain"
 )
@@ -70,8 +69,6 @@ func simulatedRepositoryTask(t *testing.T, receipt domain.BoundaryEnforcement) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.running = make(chan taskRun, 1)
-	f.wait = 20 * time.Second
 	startAnswerWorkspace(t, f)
 	return f, extra
 }

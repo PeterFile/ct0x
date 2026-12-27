@@ -45,6 +45,14 @@ func CreateWorktree(ctx context.Context, source, privateParent string, attemptID
 }
 
 func CreateWorktreeFrom(ctx context.Context, source, privateParent string, attemptID domain.ID, baseCommit string, prior *WorktreeContinuation) (domain.Worktree, error) {
+	return createWorktreeFrom(ctx, source, privateParent, attemptID, baseCommit, prior, false)
+}
+
+func CreateSetupWorktree(ctx context.Context, source, privateParent string, id domain.ID, base string, prior *WorktreeContinuation) (domain.Worktree, error) {
+	return createWorktreeFrom(ctx, source, privateParent, id, base, prior, true)
+}
+
+func createWorktreeFrom(ctx context.Context, source, privateParent string, attemptID domain.ID, baseCommit string, prior *WorktreeContinuation, setup bool) (domain.Worktree, error) {
 	source, err := exactWorktreeRoot(ctx, source)
 	if err != nil {
 		return domain.Worktree{}, err
@@ -80,7 +88,7 @@ func CreateWorktreeFrom(ctx context.Context, source, privateParent string, attem
 		}
 	} else if err != nil {
 		return domain.Worktree{}, err
-	} else if prior != nil {
+	} else if prior != nil || setup {
 		return domain.Worktree{}, ErrWorktreeDirty
 	}
 	if err := checkWorktree(ctx, source, path, base); err != nil {
@@ -89,7 +97,7 @@ func CreateWorktreeFrom(ctx context.Context, source, privateParent string, attem
 	if err := checkoutWorktree(ctx, path, base); err != nil {
 		return domain.Worktree{}, err
 	}
-	if prior != nil {
+	if prior != nil && !setup {
 		stage, err := newWorktreeObjectStage(ctx, path)
 		if err != nil {
 			return domain.Worktree{}, err

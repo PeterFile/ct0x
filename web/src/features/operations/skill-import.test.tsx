@@ -404,8 +404,13 @@ it("从项目管理工作区技能时监听失败可重试，来源不可用仍�
   expect(button("回滚到此版本")).toBeEnabled();
   fireEvent.click(toggle);
   expect(await screen.findByText("已关闭本地更新监听。")).toBeVisible();
-  expect(toggle).not.toBeChecked();
-  expect(manage.queryByText("来源不可用")).toBeNull();
+  await waitFor(() => {
+    const refreshed = within(screen.getByRole("region", { name: "管理导入的技能" }));
+    const watchToggle = refreshed.getByRole("checkbox", { name: "监听本地更新" });
+    expect(watchToggle).toBeEnabled();
+    expect(watchToggle).not.toBeChecked();
+    expect(refreshed.queryByText("来源不可用")).toBeNull();
+  });
   fireEvent.click(button("回滚到此版本"));
   fireEvent.click(button("确认回滚"));
   expect(await screen.findByText("技能已回滚，正文和资源已恢复。")).toBeVisible();
