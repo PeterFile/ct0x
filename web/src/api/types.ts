@@ -457,6 +457,7 @@ export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
   title: string;
+  repository_ids?: ID[];
   depends_on?: ID[];
   description?: string;
   requirement?: string;
@@ -723,6 +724,13 @@ export interface Worktree {
   state: "active" | "released";
 }
 
+export interface RepositoryWorktree {
+  id: ID;
+  repository_id: ID;
+  name: string;
+  worktree: Worktree | null;
+}
+
 export interface WorktreePreview {
   branch: string;
   revision: string;
@@ -786,7 +794,19 @@ export interface WorktreeDiffFile {
 
 export type ChangeAttribution = "observed" | "isolated" | "conflict";
 
-export interface FileChange extends WorktreeDiffFile {
+export interface WorktreeChange {
+  base_commit?: string;
+  revision?: string;
+  worktree_state?: Worktree["state"];
+  application?: "confirmed" | "applied" | "unapplied";
+  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
+  branch?: string;
+}
+
+export interface FileChange extends WorktreeDiffFile, WorktreeChange {
+  tree_id?: ID;
+  repository_id?: ID;
+  repository_name?: string;
   attribution?: ChangeAttribution;
   additions: number;
   deletions: number;
@@ -795,7 +815,7 @@ export interface FileChange extends WorktreeDiffFile {
   partial?: boolean;
 }
 
-export interface RunChanges extends Scope {
+export interface RunChanges extends Scope, WorktreeChange {
   run_id: ID;
   channel_name?: string;
   task_title?: string;
@@ -809,12 +829,6 @@ export interface RunChanges extends Scope {
   created_at: Timestamp;
   source: "worktree" | "native";
   attribution?: ChangeAttribution;
-  base_commit?: string;
-  revision?: string;
-  worktree_state?: "active" | "released";
-  application?: "confirmed" | "applied" | "unapplied";
-  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
-  branch?: string;
   files: FileChange[];
   partial?: boolean;
 }
@@ -901,6 +915,7 @@ export interface Attempt {
   turn_id?: ID;
   state: RunState;
   worktree?: Worktree;
+  repository_worktrees?: RepositoryWorktree[];
   cancel_requested_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;

@@ -231,7 +231,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
     setApplyError(undefined);
     const result = await write.send<WorktreeApplyResult>(applyPath, "POST", body, {
-      target: taskTitle, action: "合回工作树", worktreeBranch: body.new_branch ? undefined : target,
+      target: taskTitle + " · " + identifier, action: "合回工作树", worktreeBranch: body.new_branch ? undefined : target,
       receipt: receipt => {
         const expected = branchName(body.new_branch || target);
         if (receipt?.applied !== true || !receipt.branch?.trim() || branchName(receipt.branch) !== expected) {
