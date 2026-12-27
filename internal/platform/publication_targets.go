@@ -19,6 +19,10 @@ type publicationPrompt struct {
 	constraint string
 }
 
+func (p publicationPrompt) matchesRepository(name string) bool {
+	return strings.EqualFold(p.Repository, name) || p.RepositoryAlias != "" && strings.EqualFold(p.RepositoryAlias, name)
+}
+
 func (s *Service) messagePublicationPrompt(ctx context.Context, scope domain.Scope, in domain.MessageInput) publicationPrompt {
 	instruction := publication.Message(scope, in)
 	if instruction.Action != "" && (in.QueueTurnID != "" || in.SteerTurnID != "") {
@@ -85,7 +89,7 @@ func (s *Service) publicationPrompt(ctx context.Context, scope domain.Scope, ins
 		return p
 	}
 	for position, repo := range repos {
-		if p.Repository != "" && !strings.EqualFold(p.Repository, repo.Name) && !strings.EqualFold(p.RepositoryAlias, repo.Name) {
+		if p.Repository != "" && !p.matchesRepository(repo.Name) {
 			continue
 		}
 		p.targets = append(p.targets, domain.PublicationTarget{Position: position, RepositoryID: repo.ID, Name: repo.Name, RootKey: repo.ResourceKey, NodeID: repo.NodeID})

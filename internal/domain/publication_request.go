@@ -25,6 +25,7 @@ type PublicationTarget struct {
 	Head          string
 	Result        string
 	Succeeded     bool
+	Revoked       bool
 }
 
 type PublicationSource string

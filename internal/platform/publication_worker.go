@@ -175,8 +175,9 @@ func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) e
 		if err != nil {
 			return err
 		}
-		if current.State == domain.PublicationSettled {
-			if pushed && q.index < len(current.Targets) && current.Targets[q.index].Result == "" {
+		revoked := q.index < len(current.Targets) && current.Targets[q.index].Revoked
+		if current.State == domain.PublicationSettled || revoked {
+			if pushed && q.index < len(current.Targets) && (current.Targets[q.index].Result == "" || revoked) {
 				return publicationNotice(tx, events, q.Scope, q.TaskID, result)
 			}
 			return nil
@@ -187,30 +188,37 @@ func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) e
 		target := &current.Targets[q.index]
 		target.Result = result
 		target.Succeeded = pushed && (q.Action == domain.PublicationPush || created)
-		if len(current.Targets) == 1 {
-			return settlePublicationRequest(tx, events, current, result)
+		return finishPublicationTarget(tx, events, current, q.index)
+	})
+}
+
+func finishPublicationTarget(tx domain.Transaction, events *[]domain.Event, current domain.PublicationRequest, index int) error {
+	target := current.Targets[index]
+	if len(current.Targets) == 1 && !target.Revoked {
+		return settlePublicationRequest(tx, events, current, target.Result)
+	}
+	notice := publicationText(target.Name) + "：" + target.Result
+	succeeded, remaining := 0, 0
+	for _, item := range current.Targets {
+		if item.Result == "" {
+			remaining++
 		}
-		notice := publicationText(target.Name) + "：" + result
-		succeeded, remaining := 0, 0
-		for _, item := range current.Targets {
-			if item.Result == "" {
-				remaining++
-			}
-			if item.Succeeded {
-				succeeded++
-			}
+		if item.Succeeded {
+			succeeded++
 		}
-		if remaining == 0 {
-			current.State = domain.PublicationSettled
-			current.Result = publicationResults(current.Targets)
+	}
+	if remaining == 0 {
+		current.State = domain.PublicationSettled
+		current.Result = publicationResults(current.Targets)
+		if len(current.Targets) > 1 {
 			notice += fmt.Sprintf("\n已确认 %d 个仓库发布成功。", succeeded)
 			if incomplete := len(current.Targets) - succeeded; incomplete > 0 {
 				notice += fmt.Sprintf("另有 %d 个仓库未完成发布，请核对各仓库的结果。", incomplete)
 			}
 		}
-		if err := savePublicationRequest(tx, &current); err != nil {
-			return err
-		}
-		return publicationNotice(tx, events, q.Scope, q.TaskID, notice)
-	})
+	}
+	if err := savePublicationRequest(tx, &current); err != nil {
+		return err
+	}
+	return publicationNotice(tx, events, current.Scope, current.TaskID, notice)
 }

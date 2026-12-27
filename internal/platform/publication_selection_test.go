@@ -100,6 +100,14 @@ case "$body" in
         branch=$(printf '%s\n' "$body" | sed -n 's/.*"branch":"\([^"]*\)".*/\1/p')
         test -n "$branch"
         head=$("`+git+`" rev-parse --verify --quiet "refs/heads/$branch" || :)
+        if test -n "$head" && test -e hold-create; then
+            if test -e observed; then
+                touch waiting-create
+                while test -e hold-create; do sleep .05; done
+            else
+                touch observed
+            fi
+        fi
         phase=initial
         if test -n "$head"; then phase=pushed; fi
         if test -f opened && test "$(cat opened)" = "$branch"; then phase=open; fi
@@ -510,4 +518,116 @@ func TestPublicationPromptRepositorySuffix(t *testing.T) {
 	w.result(t, only.ID, "PR #42")
 	api.expectWrites(t, "")
 	web.expectWrites(t, "push push create")
+}
+
+func TestPublicationPromptNamedWithdrawal(t *testing.T) {
+	for _, mode := range []string{"pinned", "pushed", "restart", "ambiguous"} {
+		t.Run(mode, func(t *testing.T) {
+			primary, secondary := "api", "web"
+			if mode == "ambiguous" {
+				primary, secondary = "网页", "网页仓"
+			}
+			w := namedPublicationPair(t, primary, secondary)
+			api, web := w.remote(t, "api"), w.remote(t, "web")
+			hold, waiting := "hold", "waiting"
+			if mode == "pushed" {
+				hold, waiting = "hold-create", "waiting-create"
+			}
+			api.write(t, hold, "")
+			web.write(t, "hold", "")
+			a, b := filepath.Join(api.commands, hold), filepath.Join(web.commands, "hold")
+			defer os.Remove(a)
+			defer os.Remove(b)
+			task, err := w.s.CreateTask(w.ctx, w.scope, domain.TaskInput{Title: "修改接口", AssigneeMemberID: w.owner.ID, RepositoryIDs: []domain.ID{w.scope.ProjectID, w.second}}, key("task"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			trees := w.finish(t, w.next(t), primary, secondary)
+			request := w.message(t, domain.MessageInput{TaskID: task.ID, Content: "请给两个仓库都建 PR。"}, key("request"))
+			waitFor(t, func() bool { _, err := os.Stat(filepath.Join(web.commands, "waiting")); return err == nil })
+			pushed := ""
+			if mode == "pushed" {
+				w.verifyPush(t, request.Message.ID, trees[0])
+				pushed = "push"
+			}
+			waitFor(t, func() bool { _, err := os.Stat(filepath.Join(api.commands, waiting)); return err == nil })
+			read := func() domain.PublicationRequest {
+				t.Helper()
+				var q domain.PublicationRequest
+				if err := w.db.View(w.ctx, func(r domain.Reader) error {
+					var err error
+					q, err = r.PublicationRequest(w.scope, request.Message.ID)
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if len(q.Targets) != 2 || q.Targets[0].Head == "" || q.Targets[1].Head == "" {
+					t.Fatal("both heads must be pinned")
+				}
+				return q
+			}
+			before := read()
+			switch mode {
+			case "pinned":
+				w.message(t, domain.MessageInput{SubareaID: task.ID, Content: "请先不要推送「api」仓库的修改。"}, key("cancel"))
+			case "restart":
+				w.message(t, domain.MessageInput{ReplyToMessageID: request.Message.ID, Content: "别给「api」建 PR。"}, key("cancel"))
+			case "pushed":
+				if _, err := w.s.AddWorkInput(w.ctx, w.scope, task.ID, domain.WorkInput{Content: "请撤销给「api」创建 PR 的请求。"}, key("cancel")); err != nil {
+					t.Fatal(err)
+				}
+			case "ambiguous":
+				w.message(t, domain.MessageInput{TaskID: task.ID, Content: "别给网页仓建 PR。"}, key("cancel"))
+			}
+			after := read()
+			if mode == "ambiguous" {
+				w.result(t, task.ID, "无法唯一确定仓库")
+				if after.State != domain.PublicationSettled {
+					t.Fatal("ambiguous withdrawal left a live request")
+				}
+			} else {
+				w.result(t, task.ID, "api：已撤销")
+				if after.State != domain.PublicationReady || !after.Targets[0].Revoked || after.Targets[1] != before.Targets[1] || after.ExpiresAt != before.ExpiresAt {
+					t.Fatal("named withdrawal changed the wrong target")
+				}
+			}
+			if mode == "restart" {
+				reopenFixture(t, &w.fixture)
+				if q := read(); !q.Targets[0].Revoked || q.State != domain.PublicationReady {
+					t.Fatal("withdrawal did not survive restart")
+				}
+			}
+			if err := os.Remove(a); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(b); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "restart" {
+				if err := w.s.Start(w.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := w.s.WorktreePublication(w.ctx, w.scope.ProjectID, trees[0].ID, ""); err != nil {
+				t.Fatal(err)
+			}
+			if mode == "ambiguous" {
+				if _, err := w.s.WorktreePublication(w.ctx, w.scope.ProjectID, trees[1].ID, ""); err != nil {
+					t.Fatal(err)
+				}
+				web.expectWrites(t, "")
+			} else {
+				w.verifyPush(t, request.Message.ID, trees[1])
+				w.result(t, task.ID, "已确认 1 个仓库")
+				if q := read(); q.State != domain.PublicationSettled || !q.Targets[0].Revoked || !q.Targets[1].Succeeded {
+					t.Fatal("unaffected repository was not published")
+				}
+				web.expectWrites(t, "push create")
+			}
+			api.expectWrites(t, pushed)
+			if len(w.running) != 0 {
+				t.Fatal("withdrawal launched a task")
+			}
+		})
+	}
 }

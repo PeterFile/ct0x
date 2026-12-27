@@ -41,6 +41,10 @@ func settlePublicationRequest(tx domain.Transaction, events *[]domain.Event, q d
 }
 
 func revokePublication(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.ID) error {
+	return (publicationPrompt{}).revokeTask(tx, events, scope, task)
+}
+
+func (p publicationPrompt) revokeTask(tx domain.Transaction, events *[]domain.Event, scope domain.Scope, task domain.ID) error {
 	q, err := tx.ActivePublicationRequest(scope, task)
 	if errors.Is(err, domain.NotFound) {
 		return nil
@@ -48,7 +52,34 @@ func revokePublication(tx domain.Transaction, events *[]domain.Event, scope doma
 	if err != nil {
 		return err
 	}
-	return settlePublicationRequest(tx, events, q, publicationRevoked)
+	return p.revokeRequest(tx, events, q)
+}
+
+func (p publicationPrompt) revokeRequest(tx domain.Transaction, events *[]domain.Event, q domain.PublicationRequest) error {
+	if !p.Revoke || p.Repository == "" && !p.AmbiguousRepository {
+		return settlePublicationRequest(tx, events, q, publicationRevoked)
+	}
+	match := -1
+	for i, target := range q.Targets {
+		if !p.matchesRepository(target.Name) {
+			continue
+		}
+		if match != -1 {
+			match = -1
+			break
+		}
+		match = i
+	}
+	if p.AmbiguousRepository || match < 0 {
+		return settlePublicationRequest(tx, events, q, "无法唯一确定仓库，已撤销本次请求中尚未执行的全部发布操作。已写入远端的内容不会回退。")
+	}
+	target := &q.Targets[match]
+	if target.Result != "" {
+		return publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(target.Name)+"：没有待处理的自动发布。已写入远端的内容不会回退。")
+	}
+	target.Revoked = true
+	target.Result = publicationRevoked
+	return finishPublicationTarget(tx, events, q, match)
 }
 
 func (p publicationPrompt) record(tx domain.Transaction, events *[]domain.Event, source domain.Message, taskID domain.ID, kind domain.PublicationSource) error {
@@ -56,7 +87,7 @@ func (p publicationPrompt) record(tx domain.Transaction, events *[]domain.Event,
 		return nil
 	}
 	if taskID != "" {
-		if err := revokePublication(tx, events, source.Scope, taskID); err != nil {
+		if err := p.revokeTask(tx, events, source.Scope, taskID); err != nil {
 			return err
 		}
 	}
@@ -196,13 +227,16 @@ func readyPublicationRequest(tx domain.Transaction, events *[]domain.Event, q do
 			pending = true
 		}
 	}
-	if !pending {
-		return settlePublicationRequest(tx, events, q, publicationResults(q.Targets))
-	}
-	if skipped := publicationResults(q.Targets); skipped != "" {
-		if err := publicationNotice(tx, events, q.Scope, q.TaskID, skipped); err != nil {
-			return err
+	for _, target := range q.Targets {
+		if target.Result != "" && !target.Revoked {
+			if err := publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(target.Name)+"："+target.Result); err != nil {
+				return err
+			}
 		}
+	}
+	if !pending {
+		q.State, q.Result = domain.PublicationSettled, publicationResults(q.Targets)
+		return savePublicationRequest(tx, &q)
 	}
 	q.State = domain.PublicationReady
 	q.ExpiresAt = now().Add(10 * time.Minute)

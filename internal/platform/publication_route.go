@@ -44,21 +44,21 @@ func (p publicationPrompt) route(tx domain.Transaction, events *[]domain.Event, 
 				return true, err
 			}
 			if err == nil && request.State != domain.PublicationSettled {
-				if err := settlePublicationRequest(tx, events, request, publicationRevoked); err != nil {
+				if err := p.revokeRequest(tx, events, request); err != nil {
 					return true, err
 				}
 				revokedReply = true
 			}
 		}
 		if taskID != "" {
-			if err := revokePublication(tx, events, source.Scope, taskID); err != nil {
+			if err := p.revokeTask(tx, events, source.Scope, taskID); err != nil {
 				return true, err
 			}
 		}
 		if p.Reason != "" && !p.Work {
 			return decline(p.Reason)
 		}
-		if p.Revoke && !p.Work && !asksForChange(source.Content) && in.SteerTurnID == "" && in.QueueTurnID == "" && (taskID != "" || revokedReply) {
+		if p.Revoke && !p.Work && (p.Repository != "" || p.AmbiguousRepository || !asksForChange(source.Content)) && in.SteerTurnID == "" && in.QueueTurnID == "" && (taskID != "" || revokedReply) {
 			return finish(domain.MessageRouteResolved, "工作台不会根据这条消息自动发布。")
 		}
 		if p.Action == "" {

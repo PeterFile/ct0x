@@ -298,3 +298,33 @@ func TestPublicationRepositorySuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicationNamedWithdrawal(t *testing.T) {
+	for _, tc := range []struct{ text, name string }{
+		{"不要推送「web」的修改。", "web"},
+		{"别推「网页仓」。", "网页仓"},
+		{"请先不要推送「web」仓库的修改。", "web"},
+		{"请撤销给「web」创建 PR 的请求。", "web"},
+		{"取消对「api」的推送。", "api"},
+		{"别给「网页仓」建 PR。", "网页仓"},
+		{"先别推 web 仓的修改。", "web"},
+		{"不要推送「web」，先告诉我结果。", "web"},
+	} {
+		for _, got := range []Instruction{Message(domain.Scope{}, domain.MessageInput{Content: tc.text}), Input(domain.WorkInput{Content: tc.text})} {
+			if !got.Revoke || got.Action != "" || got.Repository != tc.name || got.RepositoryAlias != "" || got.AmbiguousRepository {
+				t.Errorf("%s: %+v", tc.text, got)
+			}
+		}
+	}
+	for _, text := range []string{"先别给「网页仓」和「接口」建 PR。", "不要推送「api」，也不要推送「web」"} {
+		got := Message(domain.Scope{}, domain.MessageInput{Content: text})
+		if !got.Revoke || !got.AmbiguousRepository || got.Action != "" {
+			t.Errorf("%s: %+v", text, got)
+		}
+	}
+	for _, text := range []string{"「不要推送」", "他说「不要推送」", "例子：不要推送「web」。", "请把「不要推送」翻译成英文", "引用：别给「网页仓」建 PR。", "不要合并 PR。", "不要重复「请推送」"} {
+		if got := Message(domain.Scope{}, domain.MessageInput{Content: text}); got.Requested() {
+			t.Errorf("%s: %+v", text, got)
+		}
+	}
+}
