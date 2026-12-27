@@ -134,7 +134,7 @@
   animation: ui-chart-draw 760ms cubic-bezier(.25, .78, .47, 1) both;
 }
 .ui-chart[data-forecast=true]:not([data-reduce]) .ui-chart-extrema {
-  animation: ui-chart-labels 180ms ease-out 580ms both;
+  animation: ui-chart-labels 300ms ease-out 950ms both;
 }
 @keyframes ui-chart-draw {
   from { clip-path: inset(-24px 100% -24px -2px); }

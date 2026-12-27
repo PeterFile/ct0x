@@ -97,7 +97,7 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     transform: none;
     pointer-events: auto;
     transition-duration: var(--motion-duration);
-    transition-timing-function: var(--motion-ease);
+    transition-timing-function: ease-out, var(--motion-ease);
     @starting-style {
       opacity: 0;
       transform: scale(0.97);

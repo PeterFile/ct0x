@@ -580,12 +580,13 @@ it("长记忆按原文编号翻页，编辑后回到原条目，跨页整理保�
   const duplicates = copies.map(({ id }) => ({ id, reason: "duplicate" as const, keep_id: item.id }));
   const expired = { id: "old", reason: "expired" as const };
   const disk = { ...memory, items: [item, ...copies, batch.items[0]], organization: [...duplicates, expired] };
+  const saved: BotMemory = { ...memory, revision: "v2", can_undo: true,
+    items: [item, copies[1]], organization: [duplicates[1]] };
   const writes: MemoryAction[] = [];
   await open(init => {
-    if (init.method === "GET") return Response.json(disk);
+    if (init.method === "GET") return Response.json(writes.length ? saved : disk);
     writes.push(JSON.parse(String(init.body)));
-    return Response.json({ ...memory, revision: "v2", can_undo: true,
-      items: [item, copies[1]], organization: [duplicates[1]] });
+    return Response.json(saved);
   });
   const next = await screen.findByText("下一页");
   expect(screen.getAllByRole("article")).toHaveLength(50);
