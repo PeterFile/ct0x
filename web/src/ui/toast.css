@@ -1,5 +1,6 @@
 .toast-stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   position: relative;
   isolation: isolate;
   justify-items: center;
@@ -73,6 +74,7 @@
   margin-top: 12px;
   max-width: 100%;
   white-space: normal;
+  border-radius: 14px;
   color: var(--fg);
   background: var(--track);
   box-shadow: inset 0 0 0 1px var(--border-soft);
