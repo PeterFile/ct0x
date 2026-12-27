@@ -126,6 +126,8 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     white-space: normal;
     overflow-wrap: anywhere;
     cursor: pointer;
+  }
+  select.ui-select:not([multiple], [size]) option:enabled:not(:checked, :focus-visible) {
     transition: background-color var(--motion-fast) var(--motion-ease);
   }
   .ui-select option + option { margin-block-start: 2px; }

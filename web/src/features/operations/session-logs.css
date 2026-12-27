@@ -141,7 +141,7 @@
 .log-links { display: flex; gap: var(--space-3); }
 .ops .log-links button { padding: 0; font-size: var(--text-meta); min-height: 28px; }
 @media (pointer: coarse) {
-  .ops[data-section=runs] .ops-index :is(select, button),
+  .ops[data-section=runs] .ops-index :is(select, button):where(:not(.ui-select *)),
   .ops[data-section=runs] .ops-detail > :is(.ops-return, .ops-collapse) { min-height: 44px; }
   .ops .log-links button, .ops .log-time.button-link, .ops .log-overview summary,
   .ops .session-logs .log-entry > summary, .ops button.log-round { min-height: 44px; }

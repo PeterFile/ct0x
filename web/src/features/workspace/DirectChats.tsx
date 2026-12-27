@@ -6,6 +6,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, DirectChat, DirectChatInput, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { BotChoices, BotPortrait } from "../members/Bots";
+import { Select } from "../../ui/Select";
 import "./direct-chats.css";
 
 export type DirectList = {
@@ -114,11 +115,11 @@ function NewDirectChat({ list, projects, close }: { list: DirectList; projects?:
           <input autoFocus value={title} disabled={busy} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
         </label>
         <label><span className="ws-field-label">关联项目</span>
-          <select value={projectId} disabled={busy} onChange={event => setProjectId(event.target.value)}>
+          <Select value={projectId} disabled={busy} onChange={event => setProjectId(event.target.value)}>
             <option value="">不关联项目</option>
             {projectId && !choices?.some(project => project.id === projectId) && <option value={projectId} disabled>项目已不可用</option>}
             {choices?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
+          </Select>
         </label>
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
         {bots.error && <p role="alert">Bot 读取失败，{bots.error} <button type="button" className="button-link" onClick={refresh}>重新读取</button></p>}

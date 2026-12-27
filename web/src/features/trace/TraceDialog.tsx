@@ -1,9 +1,10 @@
-import { createElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
+import { Select } from "../../ui/Select";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
@@ -190,14 +191,13 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
         {overview && <div className="trace-switch">
           {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
           {current && <Avatar id={current.member_id} size={22} />}
-          <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
-            {"HTMLSelectedContentElement" in window && <button type="button">{createElement("selectedcontent")}</button>}
+          <Select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
             <option value="">协作全程 已认领 {overview.choices.length} 轮</option>
             {overview.choices.map((item, index) => {
               const name = graph?.runs[index].member_name;
               return <option value={item.id} key={item.id}>{name && name.length > 8 ? `第 ${index + 1} 轮 ${name}` : item.label}</option>;
             })}
-          </select>
+          </Select>
         </div>}
         <div className="trace-find"><Icon name="search" size={15} />
           <input ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
@@ -558,9 +558,9 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         {replaying && <button type="button" className="button-ghost" aria-label="结束重放" onClick={stopReplay}>
           <Icon name="stop" size={13} />
         </button>}
-        <select aria-label="回放速度" value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
+        <Select aria-label="回放速度" value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
           {replaySpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
-        </select>
+        </Select>
         <input type="range" aria-label="回放位置" min={0} max={replaySpan} value={cursor} disabled={!replaySpan}
           aria-valuetext={reading} onPointerDown={() => setPlaying(false)}
           onChange={event => seekReplay(event.target.valueAsNumber)} />

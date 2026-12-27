@@ -2,6 +2,7 @@ import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../../ui/Select";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { confirmedAnswer } from "../../api/answers";
@@ -1840,11 +1841,11 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
       <strong>安排结果待确认</strong>
       <p>{original?.length ? "原请求收件人 " + original.map(name).join("、") : "原请求沿用上次安排"}</p>
     </div> : <p role="alert">无法识别原请求，请到「写入待确认」核对。</p> : <>
-      <label>重新安排给<select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
+      <label>重新安排给<Select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
         <option value="">沿用上次安排</option>
         {missing && <option value={recipient} disabled>{name(recipient)}（不可用）</option>}
         {members.map(member => <option key={member.id} value={member.id}>{name(member.id)}</option>)}
-      </select></label>
+      </Select></label>
       <p className="muted">{missing ? "所选成员已不可用，请重新选择。" : recipient ?
         `将这条消息改派给${name(recipient)}。` : "使用最近一次失败的安排重试这条消息。"}</p>
     </>}

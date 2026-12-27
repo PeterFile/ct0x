@@ -4,6 +4,7 @@ import { accountSpec, providerName, type ProviderAccount } from "../../api/accou
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Select } from "../../ui/Select";
 import { formatDateTime } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { Switch } from "../../ui/Switch";
@@ -79,12 +80,12 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
     </div>
     {view && <Data {...result} label="切换设置">
       {members.length > 0 ? <label>成员
-        <select value={member?.member_id ?? ""} disabled={busy || dirty} onChange={e => select(e.target.value)}>
+        <Select value={member?.member_id ?? ""} disabled={busy || dirty} onChange={e => select(e.target.value)}>
           {!member && <option value="" disabled>请选择其他成员</option>}
           {members.map(m => <option key={m.member_id} value={m.member_id}>
             {m.name} {m.project} / {m.channel}{m.auto_account || m.auto_provider ? " 已开启" : ""}
           </option>)}
-        </select>
+        </Select>
       </label> : <p>暂无可设置的本机成员。</p>}
       {!member && view.owner && <p role="alert">成员已不可用，请重新选择。</p>}
       {member && policy && <div className="account-editor">
@@ -152,11 +153,11 @@ function Order({ label, selected, available, providers, busy, onChange, children
         {account && children?.(i)}
       </div>;
     })}
-    {choices.length > 0 && selected.length < 16 ? <select value="" aria-label={"添加" + label} disabled={busy}
+    {choices.length > 0 && selected.length < 16 ? <Select value="" aria-label={"添加" + label} disabled={busy}
       onChange={e => { if (choices.some(a => a.id === e.target.value)) onChange([...selected, e.target.value]); }}>
       <option value="" disabled>添加{label}…</option>
       {choices.map(a => <option value={a.id} key={a.id}>{name(a)}</option>)}
-    </select> : selected.length === 0 && <small>暂无可用{label}。请先添加账号并检查凭据。</small>}
+    </Select> : selected.length === 0 && <small>暂无可用{label}。请先添加账号并检查凭据。</small>}
   </div>;
 }
 
@@ -171,21 +172,21 @@ function ModelFields({ target, status, busy, onChange }: {
     onChange({ ...target, model: e.target.value, thinking_level: "" }) };
   return <div className="routing-models">
     <label>备用模型
-      {status?.models?.length ? <select {...model}>
+      {status?.models?.length ? <Select {...model}>
         <option value="">默认模型</option>
         {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} 不可用</option>}
         {models.map(m => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-      </select> : <input {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
+      </Select> : <input {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
       {!!candidates.length && <datalist id={list}>{candidates.map(m => <option key={connectionModelRef(m)} value={connectionModelRef(m)} />)}</datalist>}
     </label>
     {!modelAvailable(target, status) && <small>模型或推理等级已不可用，请重新选择。</small>}
     {(levels.length > 0 || target.thinking_level) && <label>推理等级
-      <select disabled={busy} value={target.thinking_level} onChange={e => onChange({ ...target, thinking_level: e.target.value })}>
+      <Select disabled={busy} value={target.thinking_level} onChange={e => onChange({ ...target, thinking_level: e.target.value })}>
         <option value="">默认等级</option>
         {target.thinking_level && !levels.includes(target.thinking_level) &&
           <option value={target.thinking_level} disabled>{target.thinking_level} 不可用</option>}
         {levels.map(level => <option key={level} value={level}>{level}</option>)}
-      </select>
+      </Select>
     </label>}
   </div>;
 }
