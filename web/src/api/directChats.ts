@@ -1,6 +1,9 @@
 import type { Write } from "./client";
 import { sameModel, validModel } from "./executorSwitch";
-import type { BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, DirectReconciliation, Message, MessageInput, MessageResult } from "./types";
+import type {
+  BotModel, BranchInput, BranchSource, BranchWorktree, BranchWorktreeInput, DirectChat, DirectChatInput,
+  DirectReconciliation, Message, MessageInput, MessageResult,
+} from "./types";
 
 export const directChatsPath = "/api/v1/direct-chats";
 export const branchesPath = directChatsPath + "/branches";
@@ -22,6 +25,24 @@ function branchModel(model: BotModel) {
   return validModel(model) && Object.keys(model).every(field => ["provider_id", "model", "thinking_level"].includes(field));
 }
 
+function validPin(value: unknown): value is BranchWorktreeInput {
+  return !!value && typeof value === "object" && "repository_id" in value && validId(value.repository_id) &&
+    "base_commit" in value && typeof value.base_commit === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value.base_commit) &&
+    "source_revision" in value && typeof value.source_revision === "string" && /^[a-f0-9]{64}$/.test(value.source_revision);
+}
+
+export function validRepositoryName(value: unknown): value is string {
+  return typeof value === "string" && !!value.trim() && !/[/\\\p{Cc}]/u.test(value);
+}
+
+export function validBranchWorktree(value: unknown): value is BranchWorktree {
+  return validPin(value) && "repository_name" in value && validRepositoryName(value.repository_name) && Object.keys(value).length === 4;
+}
+
+export function branchPin({ repository_id, base_commit, source_revision }: BranchWorktree): BranchWorktreeInput {
+  return { repository_id, base_commit, source_revision };
+}
+
 export function validDirectWrite({ method, path, body, branchProject }: Pick<Write, "method" | "path" | "body" | "branchProject">) {
   if (method !== "POST" || !body || typeof body !== "object") return false;
   const only = (...fields: string[]) => Object.keys(body).every(key => fields.includes(key));
@@ -31,9 +52,10 @@ export function validDirectWrite({ method, path, body, branchProject }: Pick<Wri
       (project_id === undefined || validId(project_id));
   }
   if (path === branchesPath) {
-    const { bot_id, title, source, model } = body as BranchInput;
-    return only("bot_id", "title", "source", "model") && validId(bot_id) && validBranchSource(source) &&
+    const { bot_id, title, source, model, worktree } = body as BranchInput;
+    return only("bot_id", "title", "source", "model", "worktree") && validId(bot_id) && validBranchSource(source) &&
       (branchProject === undefined || !!source.direct_chat_id && (branchProject === "" || validId(branchProject))) &&
+      (worktree === undefined || !!(source.project_id || branchProject) && validPin(worktree) && Object.keys(worktree).length === 3) &&
       (title === undefined || typeof title === "string") && (model === undefined || branchModel(model));
   }
   const match = path.match(/^\/api\/v1\/direct-chats\/([a-zA-Z0-9_-]+)\/(messages|read|reconcile)$/);
@@ -63,6 +85,9 @@ function confirmedBranch(chat: DirectChat, input: BranchInput, project?: string)
     typeof branch.source_title === "string" && !!branch.source_title.trim() && Number.isSafeInteger(branch.message_count) && branch.message_count > 0 &&
     validId(branch.anchor_message_id) && branch.anchor_message_id !== source.message_id && branch.anchor_message_id === chat.last_message_id &&
     branch.anchor_message_id === chat.through_message_id && chat.unread === 0 && !chat.first_unread_message_id && !chat.read_only &&
+    (input.worktree ? validBranchWorktree(branch.worktree) && branch.worktree.repository_id === input.worktree.repository_id &&
+      branch.worktree.base_commit === input.worktree.base_commit && branch.worktree.source_revision === input.worktree.source_revision
+      : branch.worktree === undefined) &&
     (input.model ? !!branch.model && branchModel(branch.model) && sameModel(input.model, branch.model) : branch.model === undefined);
 }
 

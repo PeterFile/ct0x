@@ -103,7 +103,10 @@ it("清空输入立即清掉结果，空词提交查看最近消息且不带 fuz
   fireEvent.change(input, { target: { value: "消息" } });
   fireEvent.submit(input.closest("form")!);
   expect(await screen.findByText("消息")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "清除搜索" }));
+  const clear = screen.getByRole("button", { name: "清除搜索" });
+  clear.focus();
+  fireEvent.click(clear);
+  expect(input).toHaveFocus();
   expect(input).toHaveValue("");
   expect(screen.queryByRole("button", { name: /跳转/ })).toBeNull();
 });

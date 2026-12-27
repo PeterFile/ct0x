@@ -307,7 +307,7 @@ it("Bot 的发言、资料、名册和搜索结果显示工作区头像，资料
   expect(within(profile).queryByRole("menuitem", { name: "更换头像" })).toBeNull();
   fireEvent.click(within(profile).getByRole("menuitem", { name: "Agent 设置" }));
   const editor = within(screen.getByRole("dialog", { name: "编辑频道配置" }));
-  expect(await editor.findByRole("checkbox", { name: "覆盖角色" })).not.toBeChecked();
+  expect(await editor.findByRole("switch", { name: "覆盖角色" })).not.toBeChecked();
   expect(editor.queryByRole("button", { name: "选择头像" })).toBeNull();
   fireEvent.click(editor.getByRole("button", { name: "关闭" }));
   fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
@@ -1544,6 +1544,29 @@ describe("原生工作台", () => {
     await screen.findByText("第一组搜索结果");
     const searches = reads.filter(read => read.includes("/history?")).map(read => new URL(read, "http://localhost"));
     expect(searches.map(url => [url.pathname, url.searchParams.get("q"), url.searchParams.get("fuzzy")])).toEqual(Array(3).fill([`${c("p1")}/history`, "订单", "1"]));
+  });
+
+  it("顶栏搜索组字时保留焦点，确认后只提交一次并保留选区", async () => {
+    const { reads, options } = setup();
+    options.historyPaged = true;
+    render(<App />);
+    await openChannel();
+    const input = screen.getByRole("searchbox", { name: "搜索历史" }) as HTMLInputElement;
+    act(() => { input.focus(); });
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ding" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.submit(input.form!);
+    expect(input).toHaveFocus();
+    expect(reads.some(path => path.includes("/history?"))).toBe(false);
+    fireEvent.compositionEnd(input, { target: { value: "订单" } });
+    input.setSelectionRange(1, 2);
+    fireEvent.submit(input.form!);
+    await screen.findByText("第一组搜索结果");
+    expect(reads.filter(path => path.includes("/history?"))).toHaveLength(1);
+    expect(new FormData(input.form!).get("q")).toBe("订单");
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 2]);
   });
 
   it("未切换频道时，输入满 200 毫秒才按最新词搜索一次", async () => {

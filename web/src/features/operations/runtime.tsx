@@ -10,6 +10,7 @@ import { Disclosure } from "../../ui/Accordion";
 import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
 import type {
@@ -282,15 +283,13 @@ export function Providers({ context, write }: ViewProps) {
 
   return <section className="ops-provider-index" aria-label="服务商列表" tabIndex={-1} ref={indexRef}>
     <div className="ops-provider-toolbar">
-      <div className="ops-provider-search">
-        <Icon name="search" size={16} />
-        <input type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
-          onChange={event => setKeyword(event.currentTarget.value)} onKeyDown={event => {
-            if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            setKeyword("");
-          }} />
-      </div>
+      <Input className="ops-provider-search" leadingIcon={<Icon name="search" size={16} />}
+        type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
+        onValueChange={setKeyword} onKeyDown={event => {
+          if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          event.preventDefault();
+          setKeyword("");
+        }} />
       <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
         void write.send("/api/v1/providers/reprobe", "POST", null, {
           target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
@@ -452,7 +451,7 @@ export function Runs({ context, write }: ViewProps) {
           onPick={item => setSelected({ id: item.id, log: item })} /> :
           <p className="log-empty" role="status">{runs.loading ? "正在读取运行列表…" : empty}</p>)}
       </Data>
-      {wrongPage ? runs.before && <button type="button" onClick={runs.first}>回到第一页</button> : runs.controls}
+      {wrongPage ? runs.firstControl : runs.controls}
     </>}>
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}

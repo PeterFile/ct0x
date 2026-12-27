@@ -2,6 +2,7 @@ import { getAnswerPath, type Write } from "../../api/client";
 import { confirmedAnswer, inQuestionChat, sameAnswerSource, sameDirectOrigin, validDirectAnswer } from "../../api/answers";
 import { branchesPath, directPath, validDirectWrite } from "../../api/directChats";
 import { isPublicationAction, publicationActions } from "../../api/publication";
+import { validSyncRequest } from "../../api/worktrees";
 import type { AnswerInput, BranchInput, Channel, Decision, DirectChat, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
@@ -45,7 +46,8 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const last = segments.at(-1);
   const kind = segments[0] === "skill-imports" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
   const stopTask = last === "cancel" && segments[4] === "tasks" && segments.length === 7;
-  const resource = stopTask ? "停止任务" : kind ? resources[kind] : "工作台写入";
+  const sync = last === "sync" && segments[4] === "worktree";
+  const resource = stopTask ? "停止任务" : sync ? "同步工作树" : kind ? resources[kind] : "工作台写入";
   const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
   const field = (name: string) => typeof input[name] === "string" ? input[name] : "";
   const answer = input as unknown as AnswerInput;
@@ -102,6 +104,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   if (branch) {
     action = "创建分支";
     scope = "包含原消息　" + branch.source.message_id;
+    if (branch.worktree) {
+      scope += "\n独立代码工作树　仓库 " + branch.worktree.repository_id + "\n基准提交　" + branch.worktree.base_commit;
+    }
     evidence = ["所选 Bot　" + branch.bot_id, branch.model && [branch.model.provider_id, branch.model.model, branch.model.thinking_level]
       .filter(Boolean).join(" · ")].filter(Boolean).join("\n");
     if (chat?.read_only || projectId && context.projects && !project) {
@@ -334,6 +339,14 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   } else if (last === "attempts" && taskId) {
     action = "启动新一轮执行";
     warning = "重试原请求可能启动新一轮执行。请先核对任务和已有记录。";
+  } else if (sync) {
+    action = "核对同步副本";
+    warning = "重试会核对原同步结果，必要时继续创建副本。不会更改源分支、运行模型或发布。";
+    const name = typeof write.syncRepositoryName === "string" && write.syncRepositoryName.trim();
+    const commit = write.worktreeOwner?.sync?.target_commit;
+    scope = [name && "仓库 " + name, typeof commit === "string" && "目标提交 " + commit.slice(0, 10)].filter(Boolean).join(" · ");
+    if (!validSyncRequest(write.worktreeOwner, write.body, write.path)) blocked = "缺少原工作树、封存或计划版本，请返回任务核对。";
+    evidence = "目标提交　" + (commit ?? "") + "\n同步计划　" + field("merge_version");
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :

@@ -64,12 +64,11 @@
 }
 .ops[data-section="skills"] .skill-body:focus-visible { outline-offset: -2px; }
 .ops .skill-editor form { gap: var(--space-4); }
-.skill-editor .skill-field-hint, .skill-destination {
+.skill-destination {
   color: var(--color-muted);
   font-size: var(--text-compact);
   line-height: var(--leading-body);
 }
-.skill-field-hint { margin-block: var(--space-1) 0; text-wrap: balance; }
 .ops .skill-editor textarea {
   min-height: 10rem;
   height: clamp(12rem, 35dvh, 24rem);
@@ -101,7 +100,8 @@
 }
 .skill-promotion button[type=submit] { justify-self: end; }
 @media (pointer: coarse) {
-  .ops :is(.skill-promotion, .skill-editor) :is(input[type=text], .ops-check, button, input[name=name]) { min-height: 44px; }
+  .ops :is(.skill-promotion, .skill-editor) :is(.ops-check, button),
+  .ops :is(.skill-editor, .skill-import) .ui-field > div:has(> input) { min-height: 44px; }
   .ops[data-section="skills"] .ops-index :is(button, summary),
   .ws-global .ops[data-section="skills"] .ops-pick button,
   .ops[data-section="skills"] .ops-detail :is(.ops-return, .ops-collapse, summary) { min-height: 44px; }

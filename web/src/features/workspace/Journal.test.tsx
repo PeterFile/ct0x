@@ -671,3 +671,35 @@ it("另一窗口改动分支来源项目后，旧页面不能重放创建请求"
   expect(send).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
 });
+
+it("待确认的代码分支展示仓库和完整提交，其他窗口改变基准后不重放旧请求", async () => {
+  const source = { direct_chat_id: chat.id, message_id: "m" };
+  const worktree = { repository_id: "repo", base_commit: "a".repeat(40), source_revision: "b".repeat(64) };
+  const write = { path: "/api/v1/direct-chats/branches", method: "POST", key: "code", branchProject: "p",
+    body: { source, title: "复核", bot_id: "bot", worktree } };
+  const project = { id: "p", name: "周报", node_id: "local", workspace_id: "w", created_at: chat.created_at };
+  const receipt = { ...chat, project_id: "p", title: "复核", id: "new", through_message_id: "copy", last_message_id: "copy",
+    branch: { source, source_title: chat.title, anchor_message_id: "copy", message_count: 1, worktree: { ...worktree, repository_name: "周报" } } };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(receipt));
+  const retry = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const props = { onRetry: retry, projects: [project], directChats: [{ ...chat, project_id: "p" }] };
+  const { rerender } = render(<Journal {...props} />);
+  expect(screen.getByRole("article")).toHaveTextContent("repo");
+  expect(screen.getByText(new RegExp(worktree.base_commit))).toBeVisible();
+  expect(screen.queryByText(new RegExp(worktree.source_revision))).toBeNull();
+  const changed = { ...write, body: { ...write.body, worktree: { ...worktree, source_revision: "c".repeat(64) } } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  rerender(<Journal {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText(/已收到私聊请求的回执/);
+  expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(send.mock.calls[0][1].body)).toEqual(write.body);
+  expect(new Headers(send.mock.calls[0][1].headers).get("Idempotency-Key")).toBe(write.key);
+});

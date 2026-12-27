@@ -2,7 +2,7 @@ async page => {
   const by = (role, name) => page.getByRole(role, { name, exact: true });
   const button = name => by("button", name);
   const panel = by("region", "管理导入的技能");
-  const check = () => by("checkbox", "监听本地更新");
+  const watch = by("switch", "监听本地更新");
   const read = path => page.evaluate(async path => {
     const response = await fetch("/api/v1/" + path);
     if (!response.ok) throw Error("读取技能失败 " + response.status);
@@ -46,8 +46,10 @@ async page => {
     await by("textbox", "目录路径").fill(project.root_path + "/" + name);
     await submit(button("预览导入"), "skill-imports/preview");
     await by("checkbox", name).check();
-    if (await check().isChecked()) throw Error("首次导入不应默认开启监听");
-    await check().check();
+    if (await watch.getAttribute("aria-checked") !== "false") throw Error("首次导入不应默认开启监听");
+    if (projectID) await page.emulateMedia({ reducedMotion: "reduce" });
+    await watch.press("Space");
+    if (await watch.getAttribute("aria-checked") !== "true") throw Error("空格键未开启本地监听");
     await capture(name + "-watch-" + width, button("确认导入"));
     const [original] = (await submit(button("确认导入"), "skill-imports")).items;
     if (!original.id || original.name !== name || original.project_id !== projectID || original.local_watch !== "watching") {
@@ -78,16 +80,17 @@ async page => {
     if (restored.id !== original.id) throw Error("回滚后快照不符");
     await panel.getByText("有更新", { exact: true }).waitFor();
     await assertCurrent(original.id, 2);
-    await capture(name + "-rolled-back-" + width, check());
+    await capture(name + "-rolled-back-" + width, watch);
     const toggle = "skills/" + original.id + "/local-watch";
-    const disabled = await submit(check(), toggle, "PUT");
+    const disabled = await submit(watch, toggle, "PUT");
     if (disabled.local_watch || disabled.id !== original.id) throw Error("停用监听后状态不符");
-    const enabled = await submit(check(), toggle, "PUT");
+    const enabled = await submit(watch, toggle, "PUT");
     if (!enabled.local_watch || enabled.id !== original.id) throw Error("重新监听时未保留回滚版本");
     await panel.getByText("有更新", { exact: true }).waitFor();
     await assertCurrent(original.id, 2);
     await button(projectID ? "返回聊天" : "关闭设置，返回聊天").click();
   }
+  await page.emulateMedia({ reducedMotion: null });
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("工作区设置").click();
   await button("技能库").click();
@@ -106,7 +109,7 @@ async page => {
   const [rebound] = (await submit(button("确认导入"), "skill-imports")).items;
   if (rebound.id !== copy.current_id || rebound.local_watch) throw Error("重新授权改变了快照或监听");
   await panel.waitFor();
-  const enabled = await submit(check(), "skills/" + rebound.id + "/local-watch", "PUT");
+  const enabled = await submit(watch, "skills/" + rebound.id + "/local-watch", "PUT");
   if (enabled.local_watch !== "watching" || (await read("skills/" + rebound.id + "/versions")).items.length !== 1) {
     throw Error("同内容授权后没有恢复监听或产生了额外版本");
   }

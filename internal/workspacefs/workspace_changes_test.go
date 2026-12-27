@@ -279,3 +279,36 @@ func TestReadWorkspaceFile(t *testing.T) {
 		t.Fatalf("expected ErrRootChanged for mismatched key, got %v", err)
 	}
 }
+
+func TestWorktreeFileContentUsesReviewedSnapshot(t *testing.T) {
+	ctx := t.Context()
+	source, private := reviewRepository(t)
+	base, err := ResolveWorktreeBase(ctx, source)
+	must(t, err)
+	tree, err := CreateWorktree(ctx, source, private, "attempt", base)
+	must(t, err)
+	writeWorktreeFile(t, tree.Path, "[new].txt", "snapshot")
+	writeWorktreeFile(t, tree.Path, "empty.txt", "")
+	writeWorktreeFile(t, tree.Path, "binary.txt", "ab\x00c")
+	writeWorktreeFile(t, tree.Path, "large.txt", strings.Repeat("a", maxWorkspaceFileBytes-1)+"中文")
+	writeWorktreeFile(t, tree.Path, ".env", "private")
+	must(t, os.Symlink("[new].txt", filepath.Join(tree.Path, "link")))
+	_, err = VisitWorktreeDiff(ctx, source, private, "attempt", tree, func(_ WorktreePreview, diff WorktreeDiff) error {
+		writeWorktreeFile(t, tree.Path, "[new].txt", "later")
+		for _, name := range []string{"link", "../escape", ".env", "missing.txt"} {
+			if _, _, _, err := diff.FileContent(name); err == nil {
+				t.Errorf("unexpected worktree content for %q", name)
+			}
+		}
+		for name, expected := range map[string]string{
+			"[new].txt": "snapshot", "empty.txt": "", "binary.txt": "", "large.txt": strings.Repeat("a", maxWorkspaceFileBytes-1),
+		} {
+			content, binary, truncated, err := diff.FileContent(name)
+			if err != nil || content != expected || binary != (name == "binary.txt") || truncated != (name == "large.txt") {
+				t.Errorf("worktree %s = %d bytes, binary=%t, truncated=%t, err=%v", name, len(content), binary, truncated, err)
+			}
+		}
+		return nil
+	})
+	must(t, err)
+}

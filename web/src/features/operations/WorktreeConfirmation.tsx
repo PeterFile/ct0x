@@ -1,7 +1,9 @@
 import { useId } from "react";
 import { Disclosure } from "../../ui/Accordion";
 import type { WorktreeApplyInput, WorktreeThreeWayPlan } from "../../api/types";
+import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
+import { Textarea } from "../../ui/Textarea";
 
 export type Confirmation = {
   source: string;
@@ -49,10 +51,8 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
         <option value="three_way">尝试三方合并</option>
       </Select>
     </label>
-    {value.mode === "new_branch" && <label><span>新分支名称</span>
-      <input required disabled={busy} value={value.branch} aria-describedby={nameHint}
-        onChange={event => update({ ...value, branch: event.currentTarget.value })} />
-    </label>}
+    {value.mode === "new_branch" && <Input label="新分支名称" required disabled={busy} value={value.branch}
+      aria-describedby={nameHint} onChange={event => update({ ...value, branch: event.currentTarget.value })} />}
     <div id={modeHint} className={value.mode === "new_branch" ? "worktree-commit-message" : undefined}>
       {blocked && !threeWay && <p className="worktree-blocked">{blocked}</p>}
       {value.mode === "current" && !blocked && <p>将审阅版本合回 <code>{target}</code>。</p>}
@@ -68,16 +68,12 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
       </Disclosure>}
     </div>
     {(!threeWay || ready) && <>
-      <label><span>提交作者</span>
-        <input required disabled={busy} value={value.name} onChange={event => update({ ...value, name: event.currentTarget.value })} />
-      </label>
-      <label><span>作者邮箱</span>
-        <input type="email" required disabled={busy} value={value.email} onChange={event => update({ ...value, email: event.currentTarget.value })} />
-      </label>
-      <label className="worktree-commit-message"><span>提交说明</span>
-        <textarea required disabled={busy} rows={2} value={value.message}
-          onChange={event => update({ ...value, message: event.currentTarget.value })} />
-      </label>
+      <Input label="提交作者" required disabled={busy} value={value.name}
+        onChange={event => update({ ...value, name: event.currentTarget.value })} />
+      <Input label="作者邮箱" type="email" required disabled={busy} value={value.email}
+        onChange={event => update({ ...value, email: event.currentTarget.value })} />
+      <Textarea className="worktree-commit-message" label="提交说明" required disabled={busy} rows={2} autoGrow={false}
+        value={value.message} onChange={event => update({ ...value, message: event.currentTarget.value })} />
     </>}
   </div>;
 }
