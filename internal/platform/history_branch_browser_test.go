@@ -39,10 +39,10 @@ func historyBranchStreams(t *testing.T, f fixture) ([]domain.Message, []domain.M
 		{Content: "子区先看开票日", SubareaID: area, TaskID: area},
 		{Content: "子区选中付款日", SubareaID: area, TaskID: area, SenderID: owner.ID, SourceKind: domain.SourceMember},
 	}
-	for i := 1; i <= 105; i++ {
+	for i := 1; i <= 104; i++ {
 		main = append(main, domain.Message{Content: fmt.Sprintf("第%03d笔对账记录", i)})
 	}
-	main = append(main, domain.Message{Content: "频道选中季度汇总"})
+	main = append(main, domain.Message{Content: "第105笔对账记录 `handlers[0](42)`\n\n```js\nconst line = rows[1](record)\n```"}, domain.Message{Content: "频道选中季度汇总"})
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		var err error
 		insert := func(m domain.Message) domain.Message {

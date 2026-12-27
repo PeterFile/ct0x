@@ -292,3 +292,39 @@ func TestChatBranchRejectsForeignSourceAndRevokedLaunch(t *testing.T) {
 		t.Fatal("允许分支降低沙箱保护", err)
 	}
 }
+
+func TestChatBranchKeepsCodeInMessagesQuotesAndPrompt(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	bot := f.documentBot(t, "代码核对")
+	parent := f.directChat(t, bot, "", "代码讨论")
+	const code = "行内 `handlers[0](42)`\n```js\nhandlers[i](value)\narr[0](/re/.test(value))\nconst example = '[示例](https://example.org/docs)'\n```\n普通调用 handlers[index](arg)\n[公开说明](https://example.org/guide)"
+	first := f.directSend(t, parent.ID, code)
+	nextRun(t, f.p)
+	f.directState(t, parent.ID, domain.RunSucceeded)
+	quoted, err := f.s.SendDirectMessage(f.ctx, parent.ID, domain.DirectMessageInput{ReplyToMessageID: first.ID,
+		Content: "[本地报告](/private/project/report(1).md) [旧文件](file:///private/source.md) [任务](/api/v1/old-task)"}, key("quote"))
+	if err != nil || quoted.Message.QuoteExcerpt != code {
+		t.Fatal("原消息引用未保留代码", err)
+	}
+	nextRun(t, f.p)
+	f.directState(t, parent.ID, domain.RunSucceeded)
+	src := domain.BranchSource{DirectChatID: parent.ID, MessageID: quoted.Message.ID}
+	for _, title := range []string{"代码分支", "再次分支"} {
+		chat := createChatBranch(t, f, bot, src, title)
+		items := inheritedMessages(t, f, chat)
+		if len(items) != 3 || items[0].ReplyToMessageID != items[2].ID || items[0].Content != "本地报告 旧文件 任务" {
+			t.Fatal("历史引用或本机敏感链接未正确处理")
+		}
+		if items[2].Content != code || items[0].QuoteExcerpt != code {
+			t.Errorf("%s的代码原文或引用失真，实际正文 %q", title, items[2].Content)
+		}
+		req, body := branchRun(t, f, chat, "核对调用参数")
+		if len(body.Inherited) != 3 || body.Inherited[0].Content != code || body.Inherited[2].QuoteExcerpt != code {
+			t.Errorf("%s交给模型的代码或引用失真", title)
+		}
+		if strings.Contains(req.Prompt, "/private/") || strings.Contains(req.Prompt, "/api/v1/") || strings.Contains(req.Prompt, "file://") {
+			t.Fatal("模型收到旧文件或内部地址")
+		}
+		src = domain.BranchSource{DirectChatID: chat.ID, MessageID: items[0].ID}
+	}
+}

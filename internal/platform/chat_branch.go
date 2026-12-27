@@ -111,18 +111,49 @@ func (s *Service) CreateBranch(ctx context.Context, in domain.BranchInput, m dom
 }
 
 var branchInternalLink = regexp.MustCompile(`(?i)(?:https?://[^/\s]+)?/api/v1/[^\s)\]>"']+|file://[^\s)\]>"']+`)
-var branchAttachmentLabel = regexp.MustCompile(`!?\[([^\]\n]*)\]\(附件未带入\)`)
+var branchLocalLink = regexp.MustCompile(`(?i)!?\[[^\]\r\n]*\]\([ \t]*<?(?:/|file://|https?://[^/\s]+/api/v1/)`)
+
+func branchLinkLabels(content string) string {
+	var out strings.Builder
+	from := 0
+	for _, match := range branchLocalLink.FindAllStringIndex(content, -1) {
+		start := match[0]
+		if start < from {
+			continue
+		}
+		if content[start] == '!' {
+			start++
+		}
+		label, end, ok := parseMarkdownLink(content, start)
+		if !ok {
+			continue
+		}
+		target := content[start+len(label)+3 : end-1]
+		if start > 0 && isASCIIWordByte(content[start-1]) && !branchInternalLink.MatchString(target) {
+			continue
+		}
+		out.WriteString(content[from:match[0]])
+		out.WriteString(label)
+		if strings.Contains(target, "/attachments/") {
+			out.WriteString("（附件未带入）")
+		}
+		from = end
+	}
+	if from == 0 {
+		return content
+	}
+	out.WriteString(content[from:])
+	return out.String()
+}
 
 func branchText(item domain.BranchMessage) string {
 	displayOwnerAnnouncement(&item.Message)
-	content := branchInternalLink.ReplaceAllStringFunc(item.Content, func(target string) string {
+	content := branchInternalLink.ReplaceAllStringFunc(branchLinkLabels(item.Content), func(target string) string {
 		if strings.Contains(target, "/attachments/") {
 			return "附件未带入"
 		}
 		return "原链接未带入"
 	})
-	content = branchAttachmentLabel.ReplaceAllString(content, "$1（附件未带入）")
-	content = flattenMarkdownLinks(content, false)
 	for _, name := range item.AttachmentNames {
 		if !strings.Contains(content, name) {
 			content += "\n" + name + "（附件未带入）"

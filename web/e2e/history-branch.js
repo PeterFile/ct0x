@@ -138,7 +138,12 @@ async entry => {
     await create.waitFor({ state: "hidden" });
     if (!await trigger.evaluate(node => document.activeElement === node)) throw Error("取消创建后未恢复消息操作的焦点");
     const channel = await branch(main, "频道复核", 109, { bot: "林星" });
-    await checkContent(["第105笔对账记录", "频道选中季度汇总"], ["频道改用月报"]);
+    await checkContent(["第105笔对账记录", "频道选中季度汇总", "handlers[0](42)", "rows[1](record)"], ["频道改用月报"]);
+    const inline = inherited.locator("p code").filter({ hasText: "handlers[0](42)" });
+    const snippet = inherited.locator("pre code").filter({ hasText: "rows[1](record)" });
+    await inline.waitFor();
+    await snippet.scrollIntoViewIfNeeded();
+    await capture("code", snippet);
     await older();
     if (await inherited.count() !== 109) throw Error("长分支翻页后出现重复或缺失");
     await checkContent(["频道初版先看总额", "复核春季账单的日期和金额"], ["后台预算更新", "子区先看开票日", "子区后补汇率"]);
