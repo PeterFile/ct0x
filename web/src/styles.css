@@ -341,7 +341,6 @@ strong[data-member-tint="gray"] { color: var(--color-member-name-gray); }
 }
 :where(dialog)::backdrop {
   background: var(--backdrop-scrim);
-  backdrop-filter: var(--backdrop-blur);
 }
 .ui-dialog {
   width: min(480px, calc(100vw - 32px));
@@ -360,7 +359,6 @@ strong[data-member-tint="gray"] { color: var(--color-member-name-gray); }
 }
 .ui-dialog::backdrop {
   background: var(--backdrop-scrim);
-  backdrop-filter: var(--backdrop-blur);
 }
 @keyframes trace-dialog-in {
   from {
