@@ -81,9 +81,9 @@
 }
 
 .account-assignments { font-size: var(--text-meta); overflow-wrap: anywhere; }
-.account-assignments summary { cursor: pointer; }
-.account-assignments div { padding: 4px 0 0 14px; }
+.account-assignment { padding: 4px 0 0 14px; }
 @media (pointer: coarse) {
+  .account-assignments .button-link,
   .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])):where(:not(.ui-kit *)) {
     min-height: 44px;
     min-width: 44px;

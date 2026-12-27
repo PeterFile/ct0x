@@ -7,6 +7,7 @@ import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
@@ -647,10 +648,10 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
   </summary><section>
     <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。有原生执行变更时需再确认。{!inline && "原消息不会重发。"}</p>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
-    <details><summary>进程诊断</summary><Facts rows={[
+    <Disclosure label="进程诊断"><Facts rows={[
       ["进程号 PID", attempt.process.pid], ["进程组号 PGID", attempt.process.pgid],
       ["进程启动时间", <ProcessStart value={attempt.process.started_at} />], ["启动标识 Boot ID", <code>{attempt.process.boot_id}</code>],
-    ]} /></details>
+    ]} /></Disclosure>
     {current ? <Form key={current.version} onSubmit={data => {
       if (!data.has("native-review")) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", native_revision: current.review.revision });

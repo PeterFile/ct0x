@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ProviderStatus } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { Form } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
@@ -203,9 +204,8 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                 <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={() => select({ kind: "manage", account: account.id })}>取消</Button>
               </div>
             </div>}
-            {!!account.assignments?.length && <details className="account-assignments">
-              <summary>{assignmentsLabel(account.assignments)}</summary>
-              {account.assignments.map(item => <div key={item.kind + item.owner_id}>
+            {!!account.assignments?.length && <Disclosure className="account-assignments" label={assignmentsLabel(account.assignments)}>
+              {account.assignments.map(item => <div className="account-assignment" key={item.kind + item.owner_id}>
                 {item.kind === "profile" ? "模板" : item.channel} {item.name} {item.fixed ? "固定使用" : "跟随默认"}
                 {spec && item.kind === "member" && <Button type="button" variant="link" disabled={busy || !!routing?.draft}
                   aria-label={`设置${item.name}的自动切换`} onClick={() => {
@@ -213,7 +213,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                     document.getElementById("routing-toggle")?.focus();
                   }}>自动切换</Button>}
               </div>)}
-            </details>}
+            </Disclosure>}
           </article>;
         })}
       </section>;

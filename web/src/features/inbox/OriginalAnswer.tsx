@@ -1,5 +1,6 @@
 import type { AnswerInput, Decision, Member } from "../../api/types";
 import { matchesDirectAnswer } from "../../api/answers";
+import { Disclosure } from "../../ui/Accordion";
 import { answerSummary } from "./answerSummary";
 import { validHandover } from "./Handover";
 import { Button } from "../../ui/Button";
@@ -58,8 +59,7 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
       {question.action === "choose_owner" && selected?.effect === "assign" && <p>原选择会分派任务。</p>}
       {selected?.effect === "cancel" && <p>原选择会取消任务。</p>}
     </div>
-    {(question.options?.length || question.items?.length) ? <details>
-      <summary>查看原选项</summary>
+    {(question.options?.length || question.items?.length) ? <Disclosure label="查看原选项">
       {question.options?.map((option, index) => <p key={index}>{choiceLabel(question, index)}
         {option.effect && !(question.action === "choose_owner" && option.effect === "assign") &&
           !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " " + option.effect}
@@ -67,7 +67,7 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
       {question.items?.map(item => <div key={item.id}><strong>{item.text}</strong>
         {item.options.map(option => <p key={option.id}>{[option.label, option.impact, option.recommended_reason].filter(Boolean).join(" ")}</p>)}
       </div>)}
-    </details> : null}
+    </Disclosure> : null}
     <p role="status">{!allowed ? "原答复已无法核实，请查看最新事项和已答回执。" :
       chat ? `原答复尚未确认，请回到${input.chat_source?.subarea_id ? "子区" : "频道"}输入框重试。` : "上次答复尚未确认，重试会原样发送。"}</p>
     {allowed && !chat && <Button type="button" variant="primary" onClick={onRetry}>重试原答复</Button>}

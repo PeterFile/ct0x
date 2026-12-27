@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { DataTable, type DataTableColumn } from "../../ui/DataTable";
 import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
@@ -60,7 +61,7 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
       {(total || comparison) && <DataTable id={table} aria-labelledby={title} rows={metrics}
         columns={columns} rowKey={([label]) => label} />}
     </div>
-    <details className="run-skills"><summary>本轮技能快照</summary>
+    <Disclosure className="run-skills" label="本轮技能快照">
       {run.skills?.length ? run.skills.map(skill => <article key={skill.id}>
         <h4>{skill.name}</h4>
         {skill.description && <RecordText text={skill.description} />}
@@ -69,6 +70,6 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
           ["来源", skill.source_uri && <code>{skill.source_uri}</code>],
         ]} />
       </article>) : <p className="muted">没有已记录的技能快照。</p>}
-    </details>
+    </Disclosure>
   </>;
 }

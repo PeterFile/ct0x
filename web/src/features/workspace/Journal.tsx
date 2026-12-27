@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { PageHeader } from "../../ui/PageHeader";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
 import { branchesPath } from "../../api/directChats";
@@ -117,12 +118,11 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
                   onRefreshQuestions?.();
                 }}>重新读取问题</Button>}
               </p>}
-              <details>
-                <summary>请求详情</summary>
+              <Disclosure label="请求详情">
                 <code>{write.method} {write.path}</code>
                 <code>请求标识　{write.key}</code>
                 {detail.evidence && <code>{detail.evidence}</code>}
-              </details>
+              </Disclosure>
             </div>
             {detail.blocked ? <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
               dismissWrite(write.key);

@@ -1,6 +1,7 @@
 import type { DiscoveredAgent, ProviderInstallations } from "../../api/types";
 import { Icon } from "../../Icon";
 import { ProviderIcon } from "./ProviderIcon";
+import { Disclosure } from "../../ui/Accordion";
 import { Facts } from "../../ui/RecordDisplay";
 import "./provider-discovery.css";
 
@@ -36,21 +37,19 @@ export function FoundAgent({ agent, website, ambiguous }: { agent: DiscoveredAge
       ["可执行路径", agent.path && <code>{agent.path}</code>],
       ["官方网站", website && <ProviderWebsite href={website} />],
     ]} />
-    {(purpose || !showId) && <details className="discovery-record">
-      <summary>{details}</summary>
+    {(purpose || !showId) && <Disclosure className="discovery-record" label={details}>
       <Facts rows={[
         ["发现说明", purpose ? agent.description : undefined],
         ["程序标识", !showId ? <code>{agent.id}</code> : undefined],
       ]} />
-    </details>}
+    </Disclosure>}
   </article>;
 }
 
 export function DiscoveredInstallations({ installation, fallback }: { installation: ProviderInstallations; fallback?: string }) {
   const items: { path: string; version?: string }[] = installation.candidates.length ? installation.candidates :
     fallback ? [{ path: fallback }] : [];
-  return <details className="discovery-record">
-    <summary>查看版本与路径</summary>
+  return <Disclosure className="discovery-record" label="查看版本与路径">
     {items.length ? <ol aria-label="本机安装记录">
       {items.map((item, index) => <li key={JSON.stringify([item.path, item.version, index])}>
         <Facts rows={[
@@ -59,5 +58,5 @@ export function DiscoveredInstallations({ installation, fallback }: { installati
         ]} />
       </li>)}
     </ol> : <p>未记录可执行路径。</p>}
-  </details>;
+  </Disclosure>;
 }

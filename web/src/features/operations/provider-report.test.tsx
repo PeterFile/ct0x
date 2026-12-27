@@ -15,6 +15,26 @@ const status: ProviderStatus = {
   connectivity_evidence: { outcome: "model_rate_limited", observed_at: "2026-12-02T18:02:12.123+08:00" },
 };
 
+it("本机发现说明和检测回执可同时展开，检测更新后可分别收起", () => {
+  const view = (path: string) => <>
+    <ProviderSummary status={status} description="本机发现的命令行工具。" />
+    <ProviderReport status={{ ...status, path }} />
+  </>;
+  const { rerender } = render(view("/first"));
+  const description = screen.getByText("本机发现说明");
+  const report = screen.getByText("检测详情与回执");
+  fireEvent.click(description);
+  fireEvent.click(report);
+  rerender(view("/second"));
+  expect(screen.getByText("本机发现的命令行工具。")).toBeVisible();
+  expect(screen.getByText("/second")).toBeVisible();
+  fireEvent.click(description);
+  expect(screen.getByText("本机发现的命令行工具。")).not.toBeVisible();
+  expect(screen.getByText("/second")).toBeVisible();
+  fireEvent.click(report);
+  expect(screen.getByText("/second")).not.toBeVisible();
+});
+
 it("安装和账户独立于连通性，阻断依据、终端限制及最近限流在收起时仍可见", () => {
   render(<><ProviderSummary status={status} description="需要额外配置。"/><ProviderReport status={status} /></>);
   for (const label of ["已安装", "未登录", "受限", "需要额外配置。", "模型请求被限流", "此终端仅供人工控制，不能用于成员执行。"]) {
