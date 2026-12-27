@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type Ref } from "react";
-import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion, MotionConfig, useIsPresent } from "motion/react";
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
 import { useReduce } from "./useReduce";
 import "./toast.css";
@@ -42,11 +42,12 @@ function ToastIcon({ variant }: { variant: ToastVariant }) {
   return <Icon aria-hidden="true" size={20} strokeWidth={1.5} className="toast-icon" />;
 }
 
-function ToastCard({ item, compact, paused, depth, onDismiss, ref }: {
+function ToastCard({ item, compact, paused, depth, layer, onDismiss, ref }: {
   item: ToastItem;
   compact: boolean;
   paused: boolean;
   depth: number;
+  layer: number;
   onDismiss: ToastProps["onDismiss"];
   ref?: Ref<HTMLDivElement>;
 }) {
@@ -87,7 +88,7 @@ function ToastCard({ item, compact, paused, depth, onDismiss, ref }: {
     animate={{ opacity: depth < 3 ? 1 : 0, y: Math.min(depth, 2) * 12, scale: 1, scaleX: 1 - Math.min(depth, 2) * 0.05 }}
     exit={{ opacity: 0, scale: reduce ? 1 : 0.96, transition: { duration: reduce ? 0 : 0.15 } }}
     transition={{ duration: reduce ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
-    style={{ zIndex: 3 - Math.min(depth, 3) }}
+    style={{ zIndex: present ? layer : 0 }}
     onKeyDown={event => {
       if (!dismissible || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       event.stopPropagation();
@@ -96,7 +97,15 @@ function ToastCard({ item, compact, paused, depth, onDismiss, ref }: {
     }}
   >
     <div className="toast-row">
-      <ToastIcon variant={variant} />
+      {reduce ? <ToastIcon variant={variant} /> : <AnimatePresence initial={false} mode="wait">
+        {variant !== "default" && <motion.span key={variant} className="toast-symbol"
+          initial={{ opacity: 0.4, scale: 0.62 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0.5, scale: 0.75, transition: { duration: 0.02 } }}
+          transition={{ duration: 0.2, ease: "easeOut" }}>
+          <ToastIcon variant={variant} />
+        </motion.span>}
+      </AnimatePresence>}
       <div className="toast-copy">
         <div id={heading} className="toast-title">{title}</div>
         {!compact && description && <div className="toast-description">{description}</div>}
@@ -148,14 +157,23 @@ export function Toast({ items, onDismiss, compact = false, className = "" }: Toa
     onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     }}>
-    <AnimatePresence mode="popLayout" onExitComplete={() => {
-      if (!items.length) {
-        setFocused(false);
-        setHovered(false);
-      }
+    <MotionConfig transformPagePoint={point => {
+      const box = stack.current;
+      if (!box) return point;
+      const { width, height } = box.getBoundingClientRect();
+      if (!width || !height) return point;
+      const style = getComputedStyle(box);
+      return { x: point.x * parseFloat(style.width) / width, y: point.y * parseFloat(style.height) / height };
     }}>
-      {items.map((item, index) => <ToastCard key={item.id} item={item} compact={compact}
-        paused={expanded} depth={expanded ? 0 : index} onDismiss={dismiss} />)}
-    </AnimatePresence>
+      <AnimatePresence mode={items.length ? "popLayout" : "sync"} onExitComplete={() => {
+        if (!items.length) {
+          setFocused(false);
+          setHovered(false);
+        }
+      }}>
+        {items.map((item, index) => <ToastCard key={item.id} item={item} compact={compact}
+          paused={expanded} depth={expanded ? 0 : index} layer={items.length - index} onDismiss={dismiss} />)}
+      </AnimatePresence>
+    </MotionConfig>
   </div>;
 }

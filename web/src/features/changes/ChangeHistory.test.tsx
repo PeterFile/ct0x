@@ -1,9 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunChanges, WorkspaceChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest, PanelContext } from "../operations/shared";
 import { ProjectChanges } from "./ChangeHistory";
+import { ChatChanges } from "./ChatChanges";
 import { extractDiffPreview } from "./diffPreview";
 
 stubDialogMethods();
@@ -84,6 +86,17 @@ const settledWorkspace: WorkspaceChanges = {
     },
   ],
 };
+
+const sharedRun: RunChanges = {
+  ...scope, run_id: "turn", run_state: "succeeded", attempt_id: "tree-0", task_id: "task",
+  member_id: "m", member_name: "小林", trigger_message_id: "t", reply_message_id: "r",
+  created_at: "2026-12-25T09:00:00Z", source: "worktree",
+  files: ["接口仓", "网页仓"].map((name, i) => ({
+    key: "key-" + i, path: "shared.txt", type: "modify" as const, additions: 1, deletions: 1,
+    tree_id: "tree-" + i, repository_id: "repo-" + i, repository_name: name,
+  })),
+};
+const sharedPatch = "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-base\n+task-1\n";
 
 function panel(request: ApiRequest, extra: Partial<PanelContext> = {}): PanelContext {
   return { scope, request, revision: 0, members: [], onMessageJump: vi.fn(), ...extra };
@@ -259,23 +272,25 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(screen.queryByRole("button", { name: /app\.ts/ })).toBeNull();
   });
 
-  it.each(["current", "history"])("opens the selected repository in %s even with duplicate paths", async mode => {
+  it.each(["current", "history", "history with new worktrees"])("opens the selected repository in %s even with duplicate paths", async mode => {
     vi.stubGlobal("EventSource", MockEventSource);
-    const files = ["接口仓", "网页仓"].map((name, i) => ({
-      key: "key-" + i, path: "shared.txt", type: "modify" as const, additions: 1, deletions: 1,
-      tree_id: "tree-" + i, repository_id: "repo-" + i, repository_name: name,
-    }));
-    const run: RunChanges = {
-      ...scope, run_id: "turn", run_state: "succeeded", attempt_id: "tree-0", task_id: "task",
-      member_id: "m", member_name: "小林", trigger_message_id: "t", reply_message_id: "r",
-      created_at: "2026-12-25T09:00:00Z", source: "worktree", files,
-    };
+    const replaced = mode === "history with new worktrees";
+    if (replaced) vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      callback(performance.now());
+      return 1;
+    });
+    const run = sharedRun;
+    const { files } = run;
     const current = mode === "current" ? run.run_id : "another-turn";
     const workspace = {
       project_id: "p", is_git: false, live: false, turn_id: current, sequence: 1,
-      files: files.map(file => ({ ...file, action: "edited", run_id: current })),
+      files: files.map(file => ({
+        ...file, action: "edited", run_id: current,
+        key: replaced ? "current-" + file.key : file.key,
+        tree_id: replaced ? "current-" + file.tree_id : file.tree_id,
+      })),
     };
-    const patch = "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-base\n+task-1\n";
+    const patch = sharedPatch;
     const picked = { ...files[1], action: "edited", run_id: run.run_id };
     const request = vi.fn(async (url: string) => {
       if (url === "/api/v1/projects/p/workspace-changes") return workspace;
@@ -286,13 +301,14 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     render(<ProjectChanges context={panel(request as ApiRequest, {
       focusedChange: { run, file: files[1], ticket: 1 },
     })} />);
+    if (mode !== "current") await screen.findByText("正在查看聊天历史轮次的变更");
     const rows = await screen.findAllByRole("button", { name: /shared\.txt/ });
     await waitFor(() => expect(rows[1]).toHaveAttribute("aria-expanded", "true"));
     await waitFor(() => expect(rows[1]).toHaveFocus());
     expect(rows[0]).toHaveAttribute("aria-expanded", "false");
     expect(rows[0]).toHaveTextContent("接口仓");
     expect(rows[1]).toHaveTextContent("网页仓");
-    expect(Boolean(screen.queryByText("正在查看聊天历史轮次的变更"))).toBe(mode === "history");
+    expect(Boolean(screen.queryByText("正在查看聊天历史轮次的变更"))).toBe(mode !== "current");
     expect(await screen.findByText("task-1")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
     const dialog = within(await screen.findByRole("dialog", { name: /网页仓.*shared\.txt/ }));
@@ -301,6 +317,49 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(dialog.getByText("base")).toBeVisible();
     expect(dialog.getByText("task-1")).toBeVisible();
     expect(request.mock.calls.some(([url]) => url.includes("/workspace-changes/file"))).toBe(false);
+  });
+
+  it("keeps focus on the same historical file when reopened from chat and restores the trigger on ordinary close", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    vi.stubGlobal("fetch", async () => Response.json({ patch: sharedPatch }));
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return settledWorkspace;
+      if (url === "/api/v1/projects/p/changes/turn/file?key=key-1") return { patch: sharedPatch };
+      throw new Error("unexpected " + url);
+    });
+    function Workspace() {
+      const [focusedChange, setFocusedChange] = useState<PanelContext["focusedChange"]>();
+      return <>
+        <ChatChanges run={sharedRun} onSelectFile={(run, file) =>
+          setFocusedChange(previous => ({ run, file, ticket: (previous?.ticket ?? 0) + 1 }))} />
+        <ProjectChanges context={panel(request as ApiRequest, { focusedChange })} />
+      </>;
+    }
+    render(<Workspace />);
+    await screen.findByText("feat/checkout");
+    const changes = within(screen.getByRole("region", { name: "实时变更列表" }));
+    fireEvent.click(screen.getByRole("button", { name: /变更文件/ }));
+    const trigger = screen.getByRole("button", { name: /网页仓.*shared\.txt/ });
+    async function review(action: string) {
+      trigger.focus();
+      fireEvent.click(trigger);
+      const dialog = await screen.findByRole("dialog", { name: "本次变更" });
+      await within(dialog).findByText("task-1");
+      const button = within(dialog).getByRole("button", { name: action });
+      button.focus();
+      fireEvent.click(button);
+      expect(dialog).not.toBeInTheDocument();
+    }
+    await review("打开项目变更");
+    await changes.findByText("task-1");
+    const target = changes.getByRole("button", { name: /网页仓.*shared\.txt/ });
+    expect(target).toHaveFocus();
+    await review("关闭变更");
+    expect(trigger).toHaveFocus();
+    await review("打开项目变更");
+    expect(changes.getByText("正在查看聊天历史轮次的变更")).toBeVisible();
+    expect(target).toHaveAttribute("aria-expanded", "true");
+    expect(target).toHaveFocus();
   });
 
   it("rejects mismatched worktree replies and retries with the saved patch if the copy is unavailable", async () => {
@@ -406,9 +465,16 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
       onClearFocusedChange: onClear,
     })} />);
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /total\.ts.*已编辑/ })).toHaveAttribute("aria-expanded", "true");
-    });
+    const total = await screen.findByRole("button", { name: /total\.ts.*已编辑/ });
+    await waitFor(() => expect(total).toHaveFocus());
+    expect(total).toHaveAttribute("aria-expanded", "true");
+    const discounts = screen.getByRole("button", { name: /discounts\.ts/ });
+    discounts.focus();
+    fireEvent.click(discounts);
+    act(() => MockEventSource.instances[0].emit("workspace_changes", { ...settledWorkspace, sequence: 6 }));
+    expect(discounts).toHaveFocus();
+    expect(discounts).toHaveAttribute("aria-expanded", "true");
+    expect(total).toHaveAttribute("aria-expanded", "false");
 
     view.rerender(<ProjectChanges context={panel(request as ApiRequest, {
       focusedChange: {
@@ -421,6 +487,7 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
 
     expect(await screen.findByText("正在查看聊天历史轮次的变更")).toBeVisible();
     expect(await screen.findByText("Saved in turn 1")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("button", { name: /old-note\.md/ })).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "返回当前变更" }));
     expect(onClear).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("feat/checkout")).toBeVisible();

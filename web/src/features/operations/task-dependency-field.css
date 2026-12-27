@@ -40,6 +40,12 @@
 .dependency-options label:has(:disabled) { cursor: default; color: var(--color-secondary); }
 .dependency-options small { color: var(--color-secondary); }
 .dependency-options span { overflow-wrap: anywhere; }
+.dependency-choices > .button-link, .task-repository-field > .button-link {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
 .task-repository-field {
   min-width: 0;
   overflow-wrap: anywhere;

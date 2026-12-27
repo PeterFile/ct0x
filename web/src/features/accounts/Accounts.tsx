@@ -5,6 +5,7 @@ import type { ProviderStatus } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
 import { Form } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import { id, useRead, type PanelContext, type Write } from "../operations/shared";
 import { AccountUsage, QuotaSettings } from "./QuotaSettings";
@@ -163,9 +164,9 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
               <Form onSubmit={data => update(account, { label: String(data.get("label")).trim(), priority: Number(data.get("priority")) }, "已保存账号设置。")}>
                 <div className="account-fields">
                   <label>账号别名<input name="label" defaultValue={account.label} required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" /></label>
-                  <label>备用顺序<select name="priority" defaultValue={account.priority}>
+                  <label>备用顺序<Select name="priority" defaultValue={account.priority}>
                     {group.map(({ priority }) => <option key={priority} value={priority}>第 {priority} 位</option>)}
-                  </select></label>
+                  </Select></label>
                   <button type="submit" className="primary" disabled={busy}>保存</button>
                 </div>
               </Form>

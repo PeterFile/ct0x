@@ -92,6 +92,5 @@
 .experience-share > .button-link { margin-top: var(--space-2); padding-inline: 0; font-size: var(--text-compact); }
 @media (pointer: coarse) {
   .ops[data-section="experiences"] .ops-detail :is(summary, .ops-return, .button-link) { min-height: 44px; }
-  .ops .experience-share :is(select, button, input, [role=option]) { min-height: 44px; }
-  .ops .experience-share .picker-search { min-width: 44px; }
+  .ops .experience-share button[type=submit] { min-height: 44px; }
 }

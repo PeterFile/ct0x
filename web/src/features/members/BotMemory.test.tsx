@@ -78,6 +78,7 @@ it("手写记忆按项目和频道限制，保存前显示变更，保留来源�
   change("记忆内容", "  保留缩进  \n和空格  ");
   click("保存记忆");
   expect(writes).toEqual([]);
+  expect(screen.getByLabelText("到期时间")).toBeDisabled();
   expect(screen.getByRole("alert")).toHaveTextContent(/此 Bot 跨频道.*项目 产品.*频道 写作/);
   click("确认保存");
   const saved = await screen.findByRole("article", { name: "记忆 1" });
@@ -89,6 +90,27 @@ it("手写记忆按项目和频道限制，保存前显示变更，保留来源�
   expect(await screen.findByLabelText("MEMORY.md 内容")).toHaveValue("  保留缩进  \n和空格  ");
   change("MEMORY.md 内容", "原文草稿");
   expect(button("管理记忆")).toBeDisabled();
+});
+
+it("到期时间未通过原生校验时禁止保存，清除期限后回焦并恢复长期有效", async () => {
+  await open(() => Response.json(memory));
+  await screen.findByRole("article", { name: "记忆 1" });
+  click("编辑记忆");
+  const expiry = screen.getByLabelText("到期时间") as HTMLInputElement;
+  expect(expiry).toHaveAttribute("type", "datetime-local");
+  await waitFor(() => expect(button("保存记忆")).toBeEnabled());
+  expiry.setCustomValidity("时间无效");
+  change("到期时间", "2030-05-06T08:30");
+  expect(expiry).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("alert")).toHaveTextContent("请填写有效的本地日期和时间");
+  expect(button("保存记忆")).toBeDisabled();
+  expiry.setCustomValidity("");
+  click("清除期限");
+  expect(expiry).toHaveFocus();
+  expect(expiry).toHaveValue("");
+  expect(expiry).toBeValid();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(button("保存记忆")).toBeEnabled();
 });
 
 it("记忆草稿和未确认请求跨标签保留，设置退出与刷新有保护，原样重试且不写浏览器日志", async () => {

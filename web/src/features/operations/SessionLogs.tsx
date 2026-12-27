@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
+import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
@@ -106,7 +107,7 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
   if (items?.some(item => !item.id || item.project_id !== log.project_id || item.channel_id !== log.channel_id ||
       item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
     return <div role="alert">轮次与当前会话不符。
-      {grouped && <button type="button" className="button-link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</button>}
+      {grouped && <Button type="button" variant="link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</Button>}
       {rounds.firstControl}
     </div>;
   }
@@ -119,7 +120,7 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
       {items?.map(item => {
         const { project_id, channel_id } = item;
         const jump = (message_id: string | undefined, text: string) => message_id && channel_id && context.onMessageJump &&
-          <button type="button" className="button-link" onClick={() => context.onMessageJump?.({ project_id, channel_id, message_id })}>{text}</button>;
+          <Button type="button" variant="link" onClick={() => context.onMessageJump?.({ project_id, channel_id, message_id })}>{text}</Button>;
         const row = <>
           <span className="log-copy">
             <strong>{item.preview || subject(item)}</strong>

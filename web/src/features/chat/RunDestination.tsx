@@ -3,6 +3,7 @@ import { api, query } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
 import type { Page, RunTarget, Scope, Task } from "../../api/types";
+import { Select } from "../../ui/Select";
 
 export function useRunTargets(scope: Scope | undefined, revision: number, offline: boolean) {
   const [attempt, retry] = useState(0);
@@ -66,14 +67,14 @@ export function RunDestination({ destination, targets, area, member, tasks, name
   if (targets.loading && !options.length) return <div className="composer-arranging" role="status">正在核对当前运行…</div>;
   if (!options.length && !ended) return null;
   return <div className="run-destination" role="group" aria-label="运行中消息">
-    <select aria-label="消息目标" value={ended || ambiguous ? "choose" : selected?.turn_id ?? ""}
+    <Select aria-label="消息目标" value={ended || ambiguous ? "choose" : selected?.turn_id ?? ""}
       onChange={event => onChoose(event.currentTarget.value)}>
       {(ended || ambiguous) && <option value="choose" disabled>{ended ? "原运行已结束，请重新选择" : "请选择要跟进的任务"}</option>}
       {options.map(item => <option key={item.turn_id} value={item.turn_id}>
         {name(item.member_id)} · {area ? item.delegated ? "当前委派" : "负责人当前运行" : tasks?.get(item.task_id)?.title ?? "任务 " + item.task_id}
       </option>)}
       <option value="">{area ? "子区消息" : "普通聊天"}</option>
-    </select>
+    </Select>
     {selected && (steerable && plain ?
       <button className="button-link" type="button" aria-description="将这条消息发给当前运行，不等本轮结束"
         disabled={disabled} onClick={() => onSteer(selected.turn_id)}>立即插话</button> :
