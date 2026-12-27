@@ -60,3 +60,31 @@ it("行内操作和关闭按钮保留焦点、忙碌状态与原生表单行为"
   fireEvent.click(screen.getByRole("button", { name: "继续" }));
   expect(submit).toHaveBeenCalledOnce();
 });
+
+it("已显示的操作可以接收新的焦点引用，替换或撤回时清理旧引用", () => {
+  const ref = createRef<HTMLButtonElement>();
+  const release = vi.fn();
+  const mount = vi.fn(() => release);
+  const { rerender } = render(<Button variant="link">查看子区</Button>);
+  const action = screen.getByRole("button", { name: "查看子区" });
+
+  rerender(<Button variant="link" ref={ref}>查看子区</Button>);
+  ref.current?.focus();
+  expect(action).toHaveFocus();
+
+  rerender(<Button variant="link" ref={mount}>查看子区</Button>);
+  expect(ref.current).toBeNull();
+  expect(mount).toHaveBeenCalledWith(action);
+  rerender(<Button variant="link">查看子区</Button>);
+  expect(release).toHaveBeenCalledOnce();
+  expect(action).toHaveFocus();
+});
+
+it("切换到危险操作时更新按钮外观并保持键盘焦点", () => {
+  const { rerender } = render(<Button variant="secondary">重试原请求</Button>);
+  const retry = screen.getByRole("button", { name: "重试原请求" });
+  retry.focus();
+  rerender(<Button variant="destructive">重试原请求</Button>);
+  expect(retry).toHaveAttribute("data-variant", "destructive");
+  expect(retry).toHaveFocus();
+});

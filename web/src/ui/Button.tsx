@@ -1,4 +1,4 @@
-import type { ComponentProps, ReactNode } from "react";
+import { useImperativeHandle, useRef, type ComponentProps, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { spring, useReduce } from "./useReduce";
 
@@ -56,6 +56,7 @@ function Spinner() {
 }
 
 export function Button({
+  ref,
   variant = "primary",
   size = "md",
   shape = "pill",
@@ -70,6 +71,8 @@ export function Button({
   className = "",
   ...rest
 }: ButtonProps) {
+  const control = useRef<HTMLButtonElement>(null);
+  useImperativeHandle(ref, () => control.current!, []);
   const reduce = useReduce();
   const s = SIZES[size];
   const hasLabel = children !== undefined && children !== null && children !== false && children !== "";
@@ -82,9 +85,11 @@ export function Button({
   return (
     <motion.button
       {...rest}
+      ref={control}
       type={type}
       disabled={disabled}
       aria-busy={loading || rest["aria-busy"]}
+      data-variant={variant}
       data-loading={loading || undefined}
       onClick={(e) => {
         if (loading) return e.preventDefault();
