@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { totalTokens, type UsageReport } from "../../api/usage";
+import { Chart } from "../../ui/Chart";
 import { count } from "./UsageFacts";
 
 type Period = { from: string; to: string };
@@ -51,7 +52,6 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   const sameYear = first.slice(0, 4) === last.slice(0, 4);
   const amount = (period: Interval) => count(period.tokens) + " Token";
   const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join("，");
-  const percent = (period: Interval) => peak.tokens ? period.tokens / peak.tokens * 100 : 0;
   if (periods.length === 1) return <section aria-label="用量趋势" className="usage-trend">
     <h3>Token 趋势</h3>
     <button className="usage-day" type="button" aria-label={label(active)} onClick={() => onChange({ from: first, to: last })}>
@@ -59,36 +59,24 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
       <strong>{amount(active)}</strong>
     </button>
   </section>;
-  return <section aria-label="用量趋势" className="usage-trend" onMouseLeave={() => setPreview(undefined)}>
-    <h3>Token 趋势</h3>
-    <p>
+  return <Chart aria-label="用量趋势" className="usage-trend" label={<h3>Token 趋势</h3>}
+    value={amount(active)} description={<>
       <span>{active === peak ? "峰值区间" : "预览区间"} <span>{intervalLabel(active)}</span></span>
-      <strong>{amount(active)}</strong>
       {coverage(active) && <small>{coverage(active)}</small>}
-    </p>
-    <div className="usage-chart-wrap">
-      <span className="usage-peak" aria-hidden="true">{count(peak.tokens)}</span>
-      <div className="usage-chart">
-        {periods.map((period, index) => {
-          const next = periods[index + 1];
-          const connected = next && ordinal(next.from) === ordinal(period.to) + 1 && !incomplete(period) && !incomplete(next);
-          const y = (100 - percent(period)) + "%";
-          return <button type="button" key={period.from} aria-label={label(period)}
-            onMouseEnter={() => setPreview(period.from)} onFocus={() => setPreview(period.from)} onBlur={() => setPreview(undefined)}
-            data-highlight={period === active} onClick={() => onChange({ from: period.from, to: period.to })}>
-            <svg aria-hidden="true">
-              {connected && <line x1="50%" y1={y} x2="150%" y2={(100 - percent(next)) + "%"} />}
-              <rect x="50%" y={y} width="8" height="8" transform="translate(-4 -4)" />
-            </svg>
-            <span className="usage-period">
-              {shortLabel(period, sameYear)}
-              <strong>{count(period.tokens)}</strong>
-              <i style={{ width: percent(period) + "%" }} />
-            </span>
-          </button>;
-        })}
-      </div>
-    </div>
-    <div className="usage-axis"><span>{first}</span><span>{last}</span></div>
-  </section>;
+    </>}
+    startLabel={first} endLabel={last}
+    format={value => value === peak.tokens ? <span className="usage-peak">{count(value)}</span> : count(value)}
+    data={periods.map((period, index) => {
+      const previous = periods[index - 1];
+      return {
+        label: label(period), caption: shortLabel(period, sameYear), value: period.tokens,
+        breakBefore: previous && (ordinal(period.from) !== ordinal(previous.to) + 1 || incomplete(previous) || incomplete(period)),
+      };
+    })}
+    selection={{
+      active: periods.indexOf(active),
+      preview: index => setPreview(index === undefined ? undefined : periods[index].from),
+      select: index => onChange({ from: periods[index].from, to: periods[index].to }),
+    }}
+  />;
 }
