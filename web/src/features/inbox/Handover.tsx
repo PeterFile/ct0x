@@ -1,4 +1,5 @@
 import type { AnswerInput, Decision, DecisionOption, Member, Task } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { recipientNames } from "../chat/mentions";
 
 export type HandoverDraft = { option: string; member: string; permanent: boolean };
@@ -90,7 +91,7 @@ export function HandoverChoices({ decision, members, info, loading, error, load,
     {loading && <p role="status">正在读取原频道成员…</p>}
     {error && <p role="alert">原频道成员读取失败　{error}</p>}
     {!members && decision.channel_id && !loading && (decision.author_member_id === "platform" || error) &&
-      <button type="button" className="button-secondary" onClick={load}>{error ? "重新读取频道成员" : "从原频道选择成员"}</button>}
+      <Button type="button" variant="secondary" onClick={load}>{error ? "重新读取频道成员" : "从原频道选择成员"}</Button>}
     {decision.author_member_id === "platform" && available && <label>改派给<select value={draft.member} onChange={event =>
       update({ member: event.target.value, option: "", permanent: false })}>
       <option value="">选择成员</option>

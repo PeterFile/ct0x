@@ -5,6 +5,19 @@ async page => {
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   const channel = (project, name = "日常") => button(inbox, project + " / " + name);
+  async function checkKeyboardFocus(target, key) {
+    const appearance = node => {
+      const style = getComputedStyle(node);
+      return [style.backgroundColor, style.boxShadow, style.outline].join("|");
+    };
+    const resting = await target.evaluate(appearance);
+    await page.keyboard.press(key);
+    const focused = await target.evaluate(async node => {
+      await Promise.allSettled(node.getAnimations().map(animation => animation.finished));
+      return node === document.activeElement && node.matches(":focus-visible");
+    });
+    if (!focused || await target.evaluate(appearance) === resting) throw Error("键盘焦点不可见");
+  }
   async function previewVisible() {
     await page.waitForFunction(() => {
       const article = document.querySelector(".inbox-message")?.getBoundingClientRect();
@@ -57,6 +70,9 @@ async page => {
     if (new URL(request.url()).searchParams.get("status") === "answered") receiptReads.push(request.method());
   };
   page.on("request", watchReceipts);
+  await page.mouse.move(1000, 400);
+  await pending.focus();
+  await checkKeyboardFocus(button(inbox, "关闭收件箱"), "Shift+Tab");
   await pending.press("End");
   if (!await receipts.evaluate(node => node === document.activeElement)) throw Error("End 未聚焦已答回执");
   await pending.waitFor();
@@ -92,6 +108,9 @@ async page => {
   await inbox.screenshot({ path: "actual.png" });
   page.off("request", checkReads);
   if (historyReads.length) throw Error("收件箱额外拉取了频道历史");
+  await page.mouse.move(1000, 400);
+  await button(inbox, "在收件箱查看问题").focus();
+  await checkKeyboardFocus(button(inbox, "到频道看原消息"), "Tab");
   await button(inbox, "到频道看原消息").click();
   const located = timeline.locator('[data-located="true"]');
   await text(located, question).waitFor();
