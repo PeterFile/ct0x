@@ -5,6 +5,7 @@ import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { Task } from "../../api/types";
 import { Textarea } from "../../ui/Textarea";
 import type { PanelContext, Write } from "./shared";
+import { Button } from "../../ui/Button";
 import { taskStates } from "./task-status";
 
 type Props = {
@@ -112,9 +113,9 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     >
       <header className="ui-dialog-header">
         <h3>停止任务</h3>
-        <button type="button" className="icon-button" aria-label="关闭停止任务" disabled={write.busy} onClick={() => close()}>
+        <Button type="button" variant="icon" aria-label="关闭停止任务" disabled={write.busy} onClick={() => close()}>
           <Icon name="close" size={16} />
-        </button>
+        </Button>
       </header>
       <div className="ui-dialog-body task-stop">
         <strong>停止整个“{task.title}”任务</strong>
@@ -128,10 +129,10 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
         {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <button ref={cancelButton} type="button" className="button-secondary" disabled={write.busy} onClick={() => close()}>取消</button>
-        <button type="button" className="danger-solid" disabled={write.busy || refreshing || unknown} onClick={() => void confirm()}>
+        <Button ref={cancelButton} type="button" variant="secondary" disabled={write.busy} onClick={() => close()}>取消</Button>
+        <Button type="button" variant="destructive" disabled={write.busy || refreshing || unknown} onClick={() => void confirm()}>
           确认停止任务
-        </button>
+        </Button>
       </footer>
     </dialog>,
     document.body,

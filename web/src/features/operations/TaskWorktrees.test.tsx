@@ -345,7 +345,13 @@ it("一轮两仓的审阅、补丁和三方策略只使用所选工作树，不�
   fireEvent.click(row.getByRole("button", { name: "查看本轮变更" }));
   await screen.findByText("网页变更");
   click("补丁");
-  expect(screen.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", secondEndpoint + "/worktree/patch?revision=rev1");
+  const download = screen.getByRole("link", { name: "导出 .patch" });
+  expect(download).toHaveAttribute("href", secondEndpoint + "/worktree/patch?revision=rev1");
+  expect(download).toHaveFocus();
+  fireEvent.keyDown(download, { key: "Escape" });
+  expect(button("补丁")).toHaveAttribute("aria-expanded", "false");
+  expect(button("补丁")).toHaveFocus();
+  expect(writes()).toEqual([]);
   click("选择合回方式");
   fireEvent.change(screen.getByLabelText("合入方式"), { target: { value: "three_way" } });
   await waitFor(() => expect(button("确认合回")).toBeEnabled());

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import { Select } from "../../ui/Select";
 import { Data } from "../../ui/ReadState";
@@ -104,7 +105,7 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
     </Select></label>
     {tasks.error && <div className="button-row" role="alert">
       <span>子区选项可能不全，{tasks.error}</span>
-      <button className="button-link" type="button" onClick={tasks.retry}>重新读取消息位置</button>
+      <Button variant="link" type="button" onClick={tasks.retry}>重新读取消息位置</Button>
     </div>}
     {retiring ? <>
       <MessageChoice name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
@@ -116,12 +117,12 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
       {adding ? <MessageChoice name="confirmation_message_id" label="确认消息" items={confirmations} selected={confirmed}
         location={subarea} error={issue(confirmed) || (early ? "确认消息不能早于原始消息。" : undefined)}
         onPick={confirmed => change({ confirmed })} focus={!confirmed} /> :
-        <button type="button" className="button-link" onClick={() => setAdding(true)}>添加确认消息（选填）</button>}
+        <Button type="button" variant="link" onClick={() => setAdding(true)}>添加确认消息（选填）</Button>}
     </>}
     {receipts.loading && <p role="status">正在核验本人答复…</p>}
     {receipts.error && <div className="button-row" role="alert">
       <span>无法核验本人答复，{receipts.error}</span>
-      <button type="button" className="button-link" onClick={receipts.retry}>重新核验本人答复</button>
+      <Button type="button" variant="link" onClick={receipts.retry}>重新核验本人答复</Button>
     </div>}
     <Data {...history} label="来源消息">
       {ready && !(retiring ? confirmations : originals).length &&

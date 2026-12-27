@@ -63,6 +63,43 @@ const profiles: AgentProfile[] = [
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("成员下拉框自动聚焦并保留分组、必填校验和表单中的唯一成员 ID", () => {
+  const change = vi.fn();
+  render(<form>
+    <PeoplePicker label="接收成员" name="recipient" autoFocus required groupModels placeholder="选择成员"
+      people={profiles} options={[["north", "小满"], ["south", "立秋"], ["former", "原成员不可用"]]} onChange={change} />
+  </form>);
+  const field = screen.getByLabelText<HTMLSelectElement>("接收成员");
+  expect(field).toHaveFocus();
+  expect(field).toHaveDisplayValue("选择成员");
+  expect(field.validity.valueMissing).toBe(true);
+  expect(within(field).getByRole("option", { name: "原成员不可用" })).toBeDisabled();
+  const west = within(field).getByRole("group", { name: "pi west" });
+  expect(within(west).getByRole("option", { name: "立秋 west/group/model-b" })).toBeVisible();
+  fireEvent.change(field, { target: { value: "south" } });
+  expect(change).toHaveBeenCalledExactlyOnceWith("south");
+  expect(field.form!.checkValidity()).toBe(true);
+  expect(new FormData(field.form!).getAll("recipient")).toEqual(["south"]);
+});
+
+it("接收成员为空时保留频道提示，搜索和回车不会提交表单", () => {
+  const submit = vi.fn();
+  render(<form onSubmit={submit}>
+    <PeoplePicker label="接收成员" name="recipient" people={[]} options={[]} emptyLabel="请回到来源频道选择成员。" />
+  </form>);
+  const trigger = screen.getByRole("button", { name: "搜索接收成员" });
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  const input = screen.getByRole("combobox", { name: "搜索接收成员" });
+  expect(screen.getByRole("status")).toHaveTextContent("请回到来源频道选择成员。");
+  expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(trigger).toHaveFocus();
+  expect(submit).not.toHaveBeenCalled();
+});
+
 it("成员搜索排除已退出成员，输入法确认不选人，按上下键按身份选择并归还焦点", () => {
   const people = [editor, reviewer, { ...editor, id: "former", name: "周逸", status: "left" as const }];
   const onChange = vi.fn();

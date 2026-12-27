@@ -25,8 +25,8 @@
 .task-worktrees article code { font-family: var(--font-mono); overflow-wrap: anywhere; }
 .task-worktrees article > .button-row { margin-block-start: var(--space-2); }
 .task-worktrees article > .button-row button { font-size: var(--text-compact); padding-inline: 8px; }
-.task-worktrees .button-row .danger { margin-inline-start: auto; }
+.task-worktrees .button-row .task-worktree-discard { margin-inline-start: auto; }
 .task-worktrees [role=alert] { color: var(--color-danger); }
 @media (max-width: 31rem) {
-  .task-worktrees .button-row .danger { margin-inline-start: 0; }
+  .task-worktrees .button-row .task-worktree-discard { margin-inline-start: 0; }
 }

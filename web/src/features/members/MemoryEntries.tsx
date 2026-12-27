@@ -4,6 +4,7 @@ import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandi
 import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
 import { useDialogEntry } from "../../ui/Dialog";
 import { formatDateTime, timestamp } from "../../ui/format";
+import { Input } from "../../ui/Input";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
 import { MemoryOrganization, useMemoryPage } from "./MemoryOrganization";
@@ -308,10 +309,9 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           {scopes.missingSource ? <p role="alert">来源项目或频道不可用，无法批准。可取消编辑后拒绝这条建议。</p> :
             invalidScope && <p role="alert">原项目或频道不可用，请重新选择范围。</p>}
           <div className="memory-expiry">
-            <label className="ws-field">到期时间
-              <input type="datetime-local" ref={expiryInput} value={localTime(draft.expires_at)} aria-invalid={draft.invalidDate || undefined}
-                onChange={event => changeExpiry(event.currentTarget.value, event.currentTarget.validity.valid)} />
-            </label>
+            <Input type="datetime-local" label="到期时间" ref={expiryInput} value={localTime(draft.expires_at)}
+              validation={draft.invalidDate ? "error" : "none"}
+              onChange={event => changeExpiry(event.currentTarget.value, event.currentTarget.validity.valid)} />
             {(draft.expires_at || draft.invalidDate) && <button type="button" className="button-link"
               onClick={() => { changeExpiry("", true); expiryInput.current?.focus(); }}>清除期限</button>}
           </div>

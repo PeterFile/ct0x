@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { importKind, matchesImport } from "../../api/skills";
 import type { SkillRollbackInput, SkillSnapshot, SkillVersions } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { SkillContents, SkillOrigin } from "./SkillRecord";
@@ -47,7 +48,7 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
       <SkillOrigin source={data} />
       {stale && <div className="button-row">
         <p role="alert">当前版本已更改，请重新核对后再回滚。</p>
-        <button type="button" onClick={() => onSaved(data.current_id)}>查看当前版本</button>
+        <Button variant="secondary" type="button" onClick={() => onSaved(data.current_id)}>查看当前版本</Button>
       </div>}
       {data.items.map(item => {
         const time = formatDateTime(item.created_at);
@@ -64,15 +65,15 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
           {item.description && <p>{item.description}</p>}
           <SkillContents skill={item} preview />
           {!active && <>
-            <button type="button" aria-expanded={open} disabled={disabled}
+            <Button variant="secondary" type="button" aria-expanded={open} disabled={disabled}
               onClick={() => setConfirming(open ? undefined : item.id)}>
               {open ? "取消回滚" : sameContent ? "恢复首次提交" : "回滚到此版本"}
-            </button>
+            </Button>
             {open && !stale && <>
               <p>{sameContent ? "将「" + skill.name + "」恢复到首次归档提交，正文和资源保持不变。" :
                 "将「" + skill.name + "」的正文和资源恢复到 " + time + " 的版本。当前内容会保留在历史中。"}</p>
-              <button ref={confirm} type="button" className="danger" disabled={disabled}
-                onClick={() => void rollback(item)}>确认回滚</button>
+              <Button ref={confirm} type="button" variant="destructive" disabled={disabled}
+                onClick={() => void rollback(item)}>确认回滚</Button>
             </>}
           </>}
         </article>;

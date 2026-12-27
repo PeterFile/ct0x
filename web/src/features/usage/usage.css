@@ -86,19 +86,12 @@
 .usage-presets { flex: 1 1 18rem; }
 .usage-dates form {
   display: grid;
-  grid-template-columns: minmax(19rem, 1.4fr) minmax(8rem, 1fr) auto minmax(8rem, 1fr) auto;
-  flex: 1 1 43rem;
+  grid-template-columns: minmax(19rem, 1.4fr) minmax(10.5rem, 1fr) auto minmax(10.5rem, 1fr) auto;
+  flex: 1 1 48rem;
   gap: 8px;
   align-items: center;
 }
 .usage-dates form > span { font-size: var(--text-meta); color: var(--color-muted); }
-.usage-dates input {
-  height: var(--control-height);
-  min-height: var(--control-height);
-  padding: 0 10px;
-  font-size: var(--text-compact);
-  background: var(--color-field-bg);
-}
 .usage-dates form button[type=submit] {
   height: var(--control-height);
   min-height: var(--control-height);
@@ -363,13 +356,12 @@ details[open] > summary .usage-limits { display: none; }
   .usage-analysis { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .usage-trend + .usage-ranking { border-top: var(--border-rule); padding-top: 12px; }
 }
-@container operations (max-width: 688px) {
+@container operations (max-width: 48rem) {
   .usage-dates form { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; gap: 4px; }
   .usage-dates .ui-date-trigger { grid-column: 1 / -1; }
 }
 @container operations (max-width: 520px) {
   .usage-dates .usage-presets button { padding-inline: 0; font-size: var(--text-meta); }
-  .usage-dates input { padding-inline: 6px; font-size: var(--text-meta); }
   .usage-dates form button[type=submit] { padding-inline: 8px; }
   .usage-record { grid-template-columns: minmax(0, 1fr); }
   .usage-record details > summary { align-items: start; }
@@ -377,17 +369,17 @@ details[open] > summary .usage-limits { display: none; }
   .usage-record > .usage-link { margin-top: 0; justify-self: start; }
   .usage-record > .usage-link { min-height: var(--control-height); }
 }
-@container operations (width < 19.75rem) {
+@container operations (width < 26rem) {
   .usage-dates form {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 6px var(--space-2);
   }
-  .usage-dates input { grid-column: 2; font-size: var(--text-compact); }
+  .usage-dates form > div.ui-field { grid-column: 2; }
   .usage-dates form > span { grid-area: 3 / 1; }
   .usage-dates form > button[type=submit] { grid-area: 2 / 3 / 4 / 4; }
 }
 @media (pointer: coarse) {
-  .usage-dates input, .usage-dates form button[type=submit],
+  .usage-dates div.ui-field > div, .usage-dates form button[type=submit],
   .usage-filters button, .usage-error button, .usage-report .button-row button { min-height: 44px; }
   .ops .usage-record .usage-link, .ops .usage-record .usage-time, .ops .usage-record details > summary,
   .ops .session-detail .session-usage > details > summary { min-height: 44px; }

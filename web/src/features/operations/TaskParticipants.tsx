@@ -9,6 +9,7 @@ import type { PanelContext } from "./shared";
 import { StatusMark, type MarkState } from "./StatusMark";
 import { taskStatusMood } from "./task-status";
 import type { taskActivity } from "./TaskTimeline";
+import { Button } from "../../ui/Button";
 import "./task-participants.css";
 
 const MAX_VISIBLE = 4;
@@ -207,14 +208,14 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
             <h4 id={headingId}>参与成员</h4>
             <span className="participant-popover-count">{entries.length}</span>
           </div>
-          <button
+          <Button
             type="button"
-            className="icon-button participant-popover-close"
+            variant="icon" className="participant-popover-close"
             aria-label="关闭参与成员列表"
             onClick={closeAndFocusTrigger}
           >
             <Icon name="close" size={14} />
-          </button>
+          </Button>
         </div>
         <ul className="participant-popover-list">
           {entries.map(entry => {
