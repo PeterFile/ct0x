@@ -8,9 +8,28 @@ async page => {
   page.on("request", request => {
     if (new URL(request.url()).pathname.endsWith("/workspace-changes/file")) rootReads++;
   });
-  const checkWidth = async region => {
-    if (await region.evaluate(el => el.scrollWidth > el.clientWidth || document.documentElement.scrollWidth > window.innerWidth)) {
-      throw Error("页面横向溢出");
+  const widths = {};
+  const checkWidth = async (region, tag) => {
+    const bounds = await region.evaluate(el => {
+      const root = document.documentElement;
+      const rect = node => {
+        const { left, right } = node.getBoundingClientRect();
+        return { left, right, scrollWidth: node.scrollWidth, clientWidth: node.clientWidth };
+      };
+      const parent = el.getBoundingClientRect();
+      const over = [...el.querySelectorAll("*")].filter(node => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && (box.left < parent.left - 0.5 || box.right > parent.right + 0.5);
+      });
+      return {
+        viewport: window.innerWidth, page: [root.scrollWidth, root.clientWidth],
+        target: rect(el), overflow: over.slice(0, 8).map(node => ({ name: node.className || node.tagName, ...rect(node) })),
+      };
+    });
+    widths[tag] = bounds;
+    if (bounds.target.scrollWidth > bounds.target.clientWidth || bounds.page[0] > bounds.viewport || bounds.overflow.length) {
+      await page.screenshot({ animations: "disabled", path: tag + "-overflow.png" });
+      throw Error(tag + " 页面横向溢出 " + JSON.stringify(bounds));
     }
   };
   const check = async (width, mode, index, fallback = false) => {
@@ -24,8 +43,11 @@ async page => {
         await row.getAttribute("aria-expanded") !== "true" || await rows.nth(1 - index).getAttribute("aria-expanded") !== "false") {
       throw Error(tag + " 未选中 " + name + " shared.txt");
     }
-    await checkWidth(panel);
     await page.screenshot({ animations: "disabled", path: tag + "-preview.png" });
+    await checkWidth(panel, tag + "-preview");
+    if (!await row.getByText(name, { exact: true }).evaluate(node => node.scrollWidth <= node.clientWidth)) {
+      throw Error(tag + " 仓库名显示不全");
+    }
     const read = page.waitForResponse(response => {
       const url = new URL(response.url());
       return url.pathname.includes("/changes/") && url.searchParams.has("key") && url.searchParams.get("content") === "1";
@@ -44,7 +66,7 @@ async page => {
     if (!content.includes(name) || content.includes("root-only") || content.includes(wrong) || content.includes("changed-after-seal")) {
       throw Error(tag + " 文件内容串仓 " + content);
     }
-    await checkWidth(dialog);
+    await checkWidth(dialog, tag + "-content");
     if (fallback) {
       if (await button("文件内容", dialog).count() || !content.includes("仅显示已保存的差异")) {
         throw Error(tag + " 工作副本变化后仍展示文件内容");
@@ -61,7 +83,13 @@ async page => {
     if (!diff.includes(expected) || diff.includes(wrong) || diff.includes("root-only") || diff.includes("changed-after-seal")) {
       throw Error(tag + " 完整差异串仓 " + diff);
     }
-    await checkWidth(dialog);
+    await checkWidth(dialog, tag + "-diff");
+    const colors = await dialog.evaluate(el => [...el.querySelectorAll(".diff-code")].map(node => {
+      const style = getComputedStyle(node);
+      return [style.color, style.backgroundColor];
+    }));
+    if (colors.length !== 2 || colors[0][1] === colors[1][1]) throw Error(tag + " 未区分新增行和删除行");
+    widths[tag + "-diff"].colors = colors;
     await page.screenshot({ animations: "disabled", path: tag + "-diff.png" });
     await button("关闭文件", dialog).click();
     await dialog.waitFor({ state: "detached" });
@@ -94,5 +122,5 @@ async page => {
   await button("返回当前变更").click();
   await button("返回当前变更").waitFor({ state: "hidden" });
   if (rootReads !== 0) throw Error("打开工作树文件时读取了项目根目录");
-  return "workspace-repositories-e2e passed 1440/390 current, history, changed worktree, zero project root reads";
+  return "workspace-repositories-e2e passed 1440/390 current, history, changed worktree, zero project root reads " + JSON.stringify(widths);
 }

@@ -328,7 +328,10 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     };
     const patch = "diff --git a/empty.txt b/empty.txt\n--- a/empty.txt\n+++ b/empty.txt\n@@ -1 +0,0 @@\n-before\n";
     const request = vi.fn(async (url: string) => {
-      if (url === "/api/v1/projects/p/workspace-changes") return settledWorkspace;
+      if (url === "/api/v1/projects/p/workspace-changes") {
+        return { ...settledWorkspace, turn_id: run.run_id, files: [{ ...run.files[0], action: "edited" }] };
+      }
+      if (url === "/api/v1/projects/p/workspace-changes/file?path=empty.txt") return { path: "empty.txt", content: "branch-only" };
       if (url === "/api/v1/projects/p/changes/turn/file?key=empty") return { patch };
       if (url === "/api/v1/projects/p/changes/turn/file?key=empty&content=1") {
         return { file: { ...run.files[0], tree_id: run.attempt_id, run_id: run.run_id, action: "edited" }, content: "", patch };
@@ -344,6 +347,14 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(dialog.queryByText(/无法核对工作副本/)).toBeNull();
     fireEvent.click(dialog.getByRole("button", { name: "完整差异" }));
     expect(dialog.getByText("before")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "关闭文件" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "返回当前变更" }));
+    request.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /empty\.txt/ }));
+    fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+    expect(await screen.findByText("branch-only")).toBeVisible();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/v1/projects/p/workspace-changes/file?path=empty.txt"]);
   });
 
   it("links from chat clicks to current live rows or falls back cleanly to historical run view", async () => {

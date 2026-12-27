@@ -2,7 +2,6 @@ package coordination
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -119,7 +118,8 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 	}, "", false)
 	snap, _ = bus.WorkspaceChangesSnapshot("p1")
 	if len(snap.Files) != 2 || snap.Files[0].Path != "dirty.go" || snap.Files[0].Action != domain.LiveChangeEditing ||
-		snap.Files[1].Path != "new.go" || snap.Files[1].Action != domain.LiveChangeCreating {
+		snap.Files[1].Path != "new.go" || snap.Files[1].Action != domain.LiveChangeCreating ||
+		snap.Files[0].RunID != "" || snap.Files[1].RunID != "" {
 		t.Fatalf("untouched baseline should drop while touched baseline edits: %+v", snap.Files)
 	}
 
@@ -144,7 +144,8 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 		{Key: "n1", Path: "new.go", Action: domain.LiveChangeCreated, Additions: 3},
 	}, false)
 	snap, _ = bus.WorkspaceChangesSnapshot("p1")
-	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Action != domain.LiveChangeReverted || snap.Files[1].Action != domain.LiveChangeCreated {
+	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Action != domain.LiveChangeReverted || snap.Files[1].Action != domain.LiveChangeCreated ||
+		snap.Files[0].RunID != "" || snap.Files[1].RunID != "" {
 		t.Fatalf("bad git finish: %+v", snap)
 	}
 
@@ -157,12 +158,9 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 func TestWorkspaceChangesSeparateRepositoryFiles(t *testing.T) {
 	bus := NewEvents()
 	bus.StartWorkspaceChanges("project", "run", "member", "小林", false, "", nil)
-	var files []domain.WorkspaceFileChange
-	if err := json.Unmarshal([]byte(`[
-		{"key":"one","tree_id":"attempt","repository_id":"api","repository_name":"接口仓","path":"shared.txt","action":"edited","additions":1},
-		{"key":"two","tree_id":"second","repository_id":"web","repository_name":"网页仓","path":"shared.txt","action":"edited","additions":2}
-	]`), &files); err != nil {
-		t.Fatal(err)
+	files := []domain.WorkspaceFileChange{
+		{Key: "one", TreeID: "attempt", RepositoryID: "api", RepositoryName: "接口仓", Path: "shared.txt", Action: domain.LiveChangeEdited, Additions: 1},
+		{Key: "two", TreeID: "second", RepositoryID: "web", RepositoryName: "网页仓", Path: "shared.txt", Action: domain.LiveChangeEdited, Additions: 2},
 	}
 	bus.UpdateWorkspaceChanges("project", "run", files, "", false)
 	if snap, _ := bus.WorkspaceChangesSnapshot("project"); len(snap.Files) != 2 || snap.Files[0].Key != "one" || snap.Files[1].Key != "two" {

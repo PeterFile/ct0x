@@ -227,12 +227,16 @@ func restRoutes(s domain.Service) []Route {
 			}
 			return s.Changes(q.ctx, q.scope, query)
 		}),
-		read(projectPath+"/changes/{run}/file", "key", func(q request) (domain.WorktreeDiffPage, error) {
+		read(projectPath+"/changes/{run}/file", "key content", func(q request) (domain.ChangeFilePage, error) {
 			key := q.query.Get("key")
-			if !worktreeDigest(key) {
-				return domain.WorktreeDiffPage{}, domain.Invalid
+			if !worktreeDigest(key) || q.query.Has("content") && q.query.Get("content") != "1" {
+				return domain.ChangeFilePage{}, domain.Invalid
 			}
-			return s.ChangeFile(q.ctx, q.scope.ProjectID, q.id("run"), key)
+			if q.query.Has("content") {
+				return s.ChangeFileContent(q.ctx, q.scope.ProjectID, q.id("run"), key)
+			}
+			page, err := s.ChangeFile(q.ctx, q.scope.ProjectID, q.id("run"), key)
+			return domain.ChangeFilePage{WorktreeDiffPage: page}, err
 		}),
 		read(workspaceChangesPath, "", func(q request) (domain.WorkspaceChanges, error) {
 			return s.WorkspaceChanges(q.ctx, q.id("project"))

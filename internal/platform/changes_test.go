@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
@@ -111,6 +112,7 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if len(list("")) != 0 {
 		t.Fatal("终态前记录不应可见")
 	}
+	write(repo, "added.txt", "root-only\n")
 	close(resume)
 	waitFor(t, func() bool {
 		p, err := f.s.Attempts(f.ctx, f.scope, task.ID, domain.PageQuery{})
@@ -121,6 +123,25 @@ func TestWorktreeChangesHistory(t *testing.T) {
 		t.Fatalf("变更记录数量 %d", len(rows))
 	}
 	item := rows[0]
+	var branch domain.WorkspaceChanges
+	waitFor(t, func() bool {
+		branch, err = f.s.WorkspaceChanges(f.ctx, f.scope.ProjectID)
+		return err == nil && branch.IsGit && !branch.Live && branch.TurnID == item.RunID
+	})
+	found := false
+	for _, file := range branch.Files {
+		if file.Path != "added.txt" {
+			continue
+		}
+		found = true
+		got, err := f.s.WorkspaceFile(f.ctx, f.scope.ProjectID, file.Path, file.RunID)
+		if err != nil || file.RunID != "" || got.Content != "root-only\n" || !strings.Contains(got.Patch, "+root-only") {
+			t.Fatalf("current branch added.txt run=%q, got %+v err=%v", file.RunID, got, err)
+		}
+	}
+	if !found {
+		t.Fatal("current branch is missing added.txt")
+	}
 	hasChanges := func() bool {
 		t.Helper()
 		endpoint := "/api/v1/me/agent-runs/" + string(item.RunID)
@@ -165,15 +186,13 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if response := libraryRequest(t, api, "GET", "/api/v1/projects/other/changes"+filePath, "", "", nil); response.Code != 404 {
 		t.Fatalf("越权读取 HTTP %d", response.Code)
 	}
-	type filePage struct {
-		File    domain.WorkspaceFileChange
-		Content *string
-		Patch   string
-	}
-	readFile := func(name string) filePage {
+	readFile := func(name string) domain.ChangeFilePage {
 		t.Helper()
 		url := path + "/" + string(item.RunID) + "/file?key=" + files[name].Key + "&content=1"
-		return libraryResponse[filePage](t, libraryRequest(t, api, "GET", url, "", "", nil), 200)
+		return libraryResponse[domain.ChangeFilePage](t, libraryRequest(t, api, "GET", url, "", "", nil), 200)
+	}
+	if got := readFile("added.txt"); got.Content == nil || *got.Content != "new\n" || !strings.Contains(got.Patch, "+new") {
+		t.Fatalf("worktree added.txt = %+v", got)
 	}
 	if got := readFile("note.txt"); got.Content == nil || *got.Content != "after\nsecond\n" || got.Patch != want {
 		t.Fatalf("single worktree file = %+v", got)
@@ -181,10 +200,10 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if got, err := f.s.WorkspaceFile(f.ctx, f.scope.ProjectID, "note.txt", item.RunID); err != nil || got.Content != "after\nsecond\n" || got.Patch != want {
 		t.Fatalf("single worktree by path = %+v, err = %v", got, err)
 	}
-	if got := readFile("drop.txt"); got.File.Action != domain.LiveChangeDeleted || got.Content != nil || !strings.Contains(got.Patch, "-removed") {
+	if got := readFile("drop.txt"); got.File == nil || got.File.Action != domain.LiveChangeDeleted || got.Content != nil || !strings.Contains(got.Patch, "-removed") {
 		t.Fatalf("deleted file = %+v", got)
 	}
-	if got := readFile("bin.dat"); !got.File.Binary || got.Content != nil {
+	if got := readFile("bin.dat"); got.File == nil || !got.File.Binary || got.Content != nil {
 		t.Fatalf("binary file = %+v", got)
 	}
 	archived := true
@@ -287,5 +306,43 @@ func runChatBrowser(t *testing.T, service *platform.Service, evidence, flow stri
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("浏览器验收失败 %v\n%s", err, out)
+	}
+}
+
+func TestWorkspaceFileRejectsPrivateWorktreePath(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := answerWorkspace{root: directProjectRoot(t)}
+	repo.git(t, "init", "-q", "--template=", "-b", "main")
+	repo.git(t, "commit", "--allow-empty", "-qm", "初始版本")
+	f := newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), repo.root)
+	task, _ := f.startCodingTask(t, f.member(t, "文档成员", domain.Permanent))
+	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
+		at := time.Now().UTC()
+		if err := emit(domain.ProviderEvent{Process: &process, AcceptedAt: &at, NativeSessionID: "private-path"}); err != nil {
+			return domain.ExecutionReceipt{}, err
+		}
+		err := os.WriteFile(filepath.Join(req.CWD, ".env"), []byte("fixture-only"), 0600)
+		done := time.Now().UTC()
+		return domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at, FinishedAt: &done, Text: "完成"}, err
+	}
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var run domain.RunChanges
+	waitForLaunchTest(t, func() bool {
+		page, err := f.s.Changes(f.ctx, f.scope, domain.ChangesQuery{TaskID: task.ID})
+		if err != nil || len(page.Items) != 1 {
+			return false
+		}
+		run = page.Items[0]
+		return true
+	})
+	if run.Source != "worktree" || len(run.Files) != 1 || run.Files[0].Path != ".env" {
+		t.Fatal("expected a stored worktree change for the private path")
+	}
+	got, err := f.s.WorkspaceFile(f.ctx, f.scope.ProjectID, ".env", run.RunID)
+	if !errors.Is(err, domain.Invalid) || got.Content != "" || got.Patch != "" {
+		t.Fatalf("private file returned content=%t, patch=%t, err=%v", got.Content != "", got.Patch != "", err)
 	}
 }

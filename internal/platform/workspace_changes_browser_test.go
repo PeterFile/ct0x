@@ -122,7 +122,8 @@ func TestWorkspaceChangesRepositories(t *testing.T) {
 	for i, tree := range attempt.RepositoryWorktrees {
 		file := ws.Files[2*i+1]
 		want := fmt.Sprintf("task-%d", i)
-		if file.Path != "shared.txt" || file.RunID != ws.TurnID || file.Preview == nil || len(file.Preview.Lines) != 2 || file.Preview.Lines[1].Text != want {
+		if file.Path != "shared.txt" || file.RunID != ws.TurnID || file.TreeID != tree.ID || file.RepositoryID != tree.RepositoryID || file.RepositoryName != tree.Name ||
+			file.Preview == nil || len(file.Preview.Lines) != 2 || file.Preview.Lines[1].Text != want {
 			t.Fatalf("preview %d = %+v", i, file)
 		}
 		path := endpoint + file.Key
@@ -130,20 +131,11 @@ func TestWorkspaceChangesRepositories(t *testing.T) {
 		if !strings.Contains(patch.Patch, "+"+want) {
 			t.Fatalf("stored patch %d = %+v", i, patch)
 		}
-		type filePage struct {
-			File struct {
-				Key          string
-				TreeID       domain.ID `json:"tree_id"`
-				RepositoryID domain.ID `json:"repository_id"`
-			}
-			Content *string
-			Patch   string
-		}
-		read := func() filePage {
-			return libraryResponse[filePage](t, libraryRequest(t, api, "GET", path+"&content=1", "", "", nil), 200)
+		read := func() domain.ChangeFilePage {
+			return libraryResponse[domain.ChangeFilePage](t, libraryRequest(t, api, "GET", path+"&content=1", "", "", nil), 200)
 		}
 		page := read()
-		if page.File.Key != file.Key || page.File.TreeID != tree.ID || page.File.RepositoryID != tree.RepositoryID ||
+		if page.File == nil || page.File.Key != file.Key || page.File.TreeID != tree.ID || page.File.RepositoryID != tree.RepositoryID ||
 			page.Content == nil || *page.Content != want || page.Patch != patch.Patch {
 			t.Fatalf("wrong repository file %d = %+v", i, page)
 		}

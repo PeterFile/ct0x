@@ -776,6 +776,9 @@ export interface WorktreeDiffFile {
 export type ChangeAttribution = "observed" | "isolated" | "conflict";
 
 export interface FileChange extends WorktreeDiffFile {
+  tree_id?: ID;
+  repository_id?: ID;
+  repository_name?: string;
   attribution?: ChangeAttribution;
   additions: number;
   deletions: number;
@@ -837,6 +840,10 @@ export interface DiffPreview {
 }
 
 export interface WorkspaceFileChange {
+  source?: RunChanges["source"];
+  tree_id?: ID;
+  repository_id?: ID;
+  repository_name?: string;
   key: string;
   path: string;
   old_path?: string;
@@ -860,6 +867,12 @@ export interface WorkspaceChanges {
   sequence: number;
   files: WorkspaceFileChange[];
   partial?: boolean;
+}
+
+export interface ChangeFilePage extends WorktreeDiffPage {
+  file?: WorkspaceFileChange;
+  content?: string;
+  truncated?: boolean;
 }
 
 export interface WorkspaceFileContent {
@@ -1383,7 +1396,7 @@ export type REST = {
   & Record<`PATCH ${ChannelPath}`, Command<ScopeUpdate, Channel>>
   & Record<`DELETE ${ProjectPath}` | `DELETE ${ChannelPath}`, Command<ScopeDeleteInput, ScopeDeleteReceipt>>
   & Record<`GET ${ProjectPath}/changes`, Query<PageQuery & { channel_id?: ID; task_id?: ID; run_id?: ID; message_ids?: string }, Page<RunChanges>>>
-  & Record<`GET ${ProjectPath}/changes/{run}/file`, Query<{ key: string }, WorktreeDiffPage>>
+  & Record<`GET ${ProjectPath}/changes/{run}/file`, Query<{ key: string; content?: "1" }, ChangeFilePage>>
   & Record<`GET ${ProjectPath}/channels`, Paged<Channel>>
   & Record<`POST ${ProjectPath}/channels`, Command<ChannelInput, Channel>>
   & Record<`GET ${ChannelPath}` | `GET ${ProjectPath}/channels/by-name/{name}`, Response<Channel>>
