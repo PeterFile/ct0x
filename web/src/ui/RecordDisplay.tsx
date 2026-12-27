@@ -113,9 +113,9 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       {list}
     </section>
     {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>
-      <button type="button" className="ops-return" onClick={() => onSelect(undefined)}>
+      <Button type="button" variant="ghost" className="ops-return" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={16} /> 返回{listLabel}
-      </button>
+      </Button>
       <Button type="button" variant="ghost" className="ops-collapse" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
       </Button>

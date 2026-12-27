@@ -307,12 +307,12 @@
 }
 .ops .ops-check:hover { border-color: var(--color-field-stroke-hover); }
 .ops-check > input { flex: none; cursor: pointer; margin: 0; }
-.ops button[type=submit]:not(.ui-kit, .primary, .danger, .danger-solid, .icon-button, .button-ghost, .button-link) {
+.ops button[type=submit]:not(.ui-kit, .danger, .icon-button, .button-link) {
   background: var(--color-control);
   border-color: var(--color-control-rule);
   color: var(--color-heading);
 }
-.ops button[type=submit]:not(.ui-kit, .primary, .danger, .danger-solid, .icon-button, .button-ghost, .button-link):hover:not(:disabled) {
+.ops button[type=submit]:not(.ui-kit, .danger, .icon-button, .button-link):hover:not(:disabled) {
   background: var(--color-control-hover);
   border-color: var(--color-field-stroke);
 }

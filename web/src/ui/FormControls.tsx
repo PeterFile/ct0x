@@ -2,10 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Icon } from "../Icon";
 import { Button } from "./Button";
 import { Input } from "./Input";
-import { Select as UiSelect } from "./Select";
+import { Select } from "./Select";
 import { Textarea } from "./Textarea";
-
-export type SelectOption = readonly [id: string, title: string];
 
 export const value = (data: FormData, name: string) => String(data.get(name) ?? "").trim();
 export const optional = (data: FormData, name: string) => value(data, name) || undefined;
@@ -73,22 +71,22 @@ export function Field({ label, name, initial, required, multiline, disabled }: {
   return multiline ? <Textarea {...props} /> : <Input {...props} />;
 }
 
-export function Select({ label, name, options, initial, placeholder, required, selected, onChange }: {
+export function SelectField({ label, name, options, initial, placeholder, required, selected, onChange }: {
   label: string;
   name: string;
-  options: readonly SelectOption[];
+  options: ReadonlyArray<readonly [id: string, title: string]>;
   initial?: string;
   placeholder?: string;
   required?: boolean;
   selected?: string;
   onChange?: (value: string) => void;
 }) {
-  return <label>{label}<UiSelect name={name} required={required} value={selected}
+  return <label>{label}<Select name={name} required={required} value={selected}
     defaultValue={selected === undefined ? initial ?? (placeholder ? "" : undefined) : undefined}
     onChange={onChange && (event => onChange(event.currentTarget.value))}>
     {placeholder && <option value="">{placeholder}</option>}
     {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-  </UiSelect></label>;
+  </Select></label>;
 }
 
 export function Check({ name, label, initial, required }: {

@@ -198,11 +198,11 @@ export function AppShell({
       }}>
       {skip}
       <header>
-        {narrow ? <button type="button" className="settings-switch" ref={navigationButton}
+        {narrow ? <Button type="button" variant="ghost" size="sm" className="settings-switch" ref={navigationButton}
           aria-expanded={navigationOpen} aria-controls="settings-navigation"
           onClick={() => navigationOpen ? dismissNavigation() : setNavigationOpen(true)}>
           {workspaceLabel}<Icon name="down" size={14} />
-        </button> : <strong aria-hidden="true">{workspaceLabel}</strong>}
+        </Button> : <strong aria-hidden="true">{workspaceLabel}</strong>}
         <Button type="button" variant="icon" aria-label="关闭设置，返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></Button>
       </header>
       {narrow && navigationOpen && <div className="settings-dismiss" onClick={dismissNavigation} />}
@@ -232,10 +232,10 @@ export function AppShell({
           <small role="status" id="settings-no-match">未找到匹配的设置项</small>
           <Button type="button" variant="ghost" size="sm" onClick={() => { setFilter(""); search.current?.focus(); }}>清除筛选</Button>
         </>}
-        <button type="button" className="back-to-list" aria-label="项目" onClick={() => {
+        <Button type="button" variant="ghost" size="sm" className="back-to-list" aria-label="项目" onClick={() => {
           if (navigationOpen) dismissNavigation();
           leavePage(onList);
-        }}><Icon name="back" size={14} />返回项目</button>
+        }}><Icon name="back" size={14} />返回项目</Button>
       </nav>
       <section id="workspace-page" className="ws-global" key={pageId} aria-label={workspaceLabel} inert={narrow && navigationOpen} tabIndex={-1}>
         {status === "offline" && <p className="connection-warning" role="status">{connection.offline}</p>}

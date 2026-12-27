@@ -72,16 +72,28 @@ it("PickList 渲染空态与选中态，RecordView 在进入和退出详情时�
   fireEvent.click(screen.getByRole("button", { name: "新建条目" }));
   expect(select).toHaveBeenCalledWith(null);
 
-  rerender(
-    <RecordView listLabel="条目列表" detailLabel="条目详情" selected="a" onSelect={select}
-      list={<PickList items={[{ id: "a", title: "第一项" }]} selected="a" onPick={pick} render={item => item.title} empty="暂无条目" />}>
+  const view = (selected?: string) => (
+    <RecordView listLabel="条目列表" detailLabel="条目详情" selected={selected} onSelect={select}
+      list={<PickList items={[{ id: "a", title: "第一项" }]} selected={selected} onPick={pick} render={item => item.title} empty="暂无条目" />}>
       <p>详情正文</p>
-    </RecordView>,
+    </RecordView>
   );
-  expect(screen.getByRole("button", { name: "第一项" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("region", { name: "条目详情" })).toHaveFocus();
-  fireEvent.click(screen.getByRole("button", { name: "第一项" }));
+  rerender(view());
+  const row = screen.getByRole("button", { name: "第一项" });
+  fireEvent.click(row);
   expect(pick).toHaveBeenCalledWith({ id: "a", title: "第一项" });
+  rerender(view("a"));
+  expect(row).toHaveAttribute("aria-pressed", "true");
+  const detail = screen.getByRole("region", { name: "条目详情" });
+  expect(detail).toHaveFocus();
+  const back = screen.getByRole("button", { name: "返回条目列表" });
+  expect(back.parentElement).toBe(detail);
+  fireEvent.click(back);
+  expect(select).toHaveBeenLastCalledWith(undefined);
+  rerender(view());
+  expect(detail).not.toBeInTheDocument();
+  expect(row).toHaveAttribute("aria-pressed", "false");
+  expect(row).toHaveFocus();
 });
 
 it.each([true, false])("退出新建时回焦到原入口，入口禁用后回到搜索，不提交外层表单，显示文字=%s", showCreateLabel => {

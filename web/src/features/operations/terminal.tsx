@@ -8,7 +8,7 @@ import type { ProviderStatus, TerminalFrame, TerminalRun } from "../../api/types
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { statusTone, timestamp } from "../../ui/format";
-import { Form, Select, Submit, value } from "../../ui/FormControls";
+import { Form, SelectField, Submit, value } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { channelPath, id, useRead } from "./shared";
 import type { PanelContext, Write } from "./shared";
@@ -54,7 +54,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       {catalog.error && <Data data={catalog.data} error={catalog.error} label="终端程序" retry={catalog.retry} loading={catalog.loading}>{null}</Data>}
     </> : <Data data={catalog.data} error={catalog.error} label="终端程序" retry={catalog.retry} loading={catalog.loading}>
       {options.length > 0 ? <Form onSubmit={start}>
-        <Select label="终端程序" name="provider" options={options} required />
+        <SelectField label="终端程序" name="provider" options={options} required />
         <Submit label="启动终端" busy={write.busy} primary />
       </Form> : <p className="muted">暂无可用的终端程序。</p>}
     </Data>}

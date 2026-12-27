@@ -243,7 +243,7 @@
 .inbox-message header { flex-wrap: wrap; margin-bottom: 3px; }
 .inbox-message header time { color: var(--color-muted); font-size: var(--text-meta); font-variant-numeric: tabular-nums; }
 .inbox-message .chat-markdown { font-size: var(--text-body); }
-.inbox-quote {
+.inbox-message .inbox-quote {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
@@ -261,7 +261,12 @@
   text-decoration: none;
 }
 .inbox-quote svg { margin-right: 4px; }
-.inbox-quote:hover:not(:disabled) {
+.inbox-message .inbox-quote:focus-visible {
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
+  box-shadow: none;
+}
+.inbox-message .inbox-quote:hover:not(:disabled) {
   background: var(--color-hover);
   color: var(--color-heading);
   text-decoration: none;
