@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { pendingWrites } from "../../api/client";
-import type { DirectChat, Message } from "../../api/types";
+import type { DirectChat, DirectDecision, Message } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
@@ -19,6 +19,11 @@ const chat = (id: string, title: string): DirectChat => ({
 const message = (id: string, content: string, sequence = 1): Message => ({
   id: "m" + sequence, direct_chat_id: id, project_id: "", sequence, source_kind: "member",
   sender_id: bot.id, content, created_at: "2026-12-26T10:00:00Z",
+});
+const question = (id: string, text: string): DirectDecision => ({
+  id: "dq_" + id, relay: "direct_chat", kind: "decision", direct_chat_id: id, direct_chat_title: "校对", project_id: "",
+  source_message_id: "m1", bot_id: bot.id, author_member_id: "", author_turn_id: "turn", author_name: bot.name, version: 1, status: "open",
+  created_at: "2026-12-26T10:00:00Z", question: { text, action: "native_reply" },
 });
 const page = (items: unknown[]) => Response.json({ items, next_cursor: "" });
 const button = (name: string) => screen.getByRole("button", { name });
@@ -57,10 +62,11 @@ function setup(chats: DirectChat[] = [], withProject = false) {
   const reads: string[] = [];
   const writes: { path: string; body: unknown; key: string | null }[] = [];
   const feeds = new Map<string, Message[]>();
+  const questions: DirectDecision[] = [];
   const activities = new Map<string, unknown>();
   const reconcile = vi.fn<() => Promise<Response>>();
   const created = new Map<string, DirectChat>();
-  const options = { offline: false, failed: false, unavailable: false };
+  const options = { offline: false, failed: false, unavailable: false, questionFailure: false, wrongReceipt: false };
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const { pathname: path, searchParams } = new URL(url, "http://localhost");
     const id = path.split("/")[4];
@@ -80,6 +86,17 @@ function setup(chats: DirectChat[] = [], withProject = false) {
       }
       if (options.offline) throw new Error("断线");
       if (options.failed) return Response.json({ error: { message: "项目已归档", code: "forbidden" } }, { status: 403 });
+      if (path.endsWith("/answer")) {
+        const item = questions.find(value => path === base + "/me/decisions/" + value.id + "/answer")!;
+        const reply = { ...item, status: "answered" as const, answer_id: "answer-" + item.id, answer_message_id: "m2",
+          answered_at: "2026-12-26T10:02:00Z", answer_progress: "saved" as const, answer_text: body.text };
+        if (options.wrongReceipt) return Response.json({ ...reply, direct_chat_id: b });
+        Object.assign(item, reply);
+        const origin = item.direct_chat_id;
+        feeds.set(origin, [...feeds.get(origin) ?? [], { ...message(origin, body.text, 2), source_kind: "local_user_chat",
+          sender_id: "user", reply_to_message_id: item.source_message_id }]);
+        return Response.json(reply);
+      }
       if (path.endsWith("/reconcile")) return reconcile();
       if (path.endsWith("/attachments")) return Response.json({ id: "attachment", direct_chat_id: id });
       if (path.endsWith("/messages")) {
@@ -103,14 +120,157 @@ function setup(chats: DirectChat[] = [], withProject = false) {
     if (path.startsWith(base + "/providers") || path === base + "/me/inbox") return Response.json([]);
     if (path === base + "/me/quotas") return Response.json({ items: [], alerts: [] });
     if (path === direct) return options.unavailable ? Response.json({ error: { message: "暂不可用" } }, { status: 503 }) : page(chats);
+    if (path === base + "/me/pending-decisions") return page(questions.filter(item => item.status === (searchParams.get("status") || "open")));
+    if (path.endsWith("/decisions")) return options.questionFailure ? Response.json({ error: { message: "稍后重试" } }, { status: 503 }) : page(questions);
     if (path.endsWith("/activity")) return Response.json(activities.get(id) ?? {});
     if (path.endsWith("/messages")) return page(feed.filter(item => item.sequence > Number(searchParams.get("after_sequence"))));
     if (path.endsWith("/content")) return Response.json({ encoding: "utf-8", content: "私聊附件正文" });
     return page([]);
   });
   vi.stubGlobal("fetch", fetcher);
-  return { reads, writes, feeds, activities, options, fetcher, reconcile };
+  return { reads, writes, feeds, activities, options, fetcher, reconcile, questions };
 }
+
+it("同一 Bot 的两段同名私聊分别作答，跨收件箱和刷新只复用原题草稿，回执跳到原提问和原答复", async () => {
+  const { feeds, questions, writes } = setup([chat(a, "校对"), chat(b, "校对")]);
+  const first = "按哪个月汇总？";
+  const second = "书单怎么排序？";
+  feeds.set(a, [message(a, first)]);
+  feeds.set(b, [message(b, second)]);
+  questions.push(question(a, first), question(b, second));
+  const app = render(<App />);
+  const answer = () => screen.findByRole("textbox", { name: "回复全部问题" });
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 校对" }));
+  fireEvent.change(await answer(), { target: { value: "十二月" } });
+  type("留给后续的普通消息");
+  fireEvent.click(button("私聊 校对 2"));
+  expect(await answer()).toHaveValue("");
+  expect(input()).toHaveValue("");
+  expect(screen.queryByText(first)).toBeNull();
+  fireEvent.change(await answer(), { target: { value: "按作者" } });
+  fireEvent.click(button("收件箱"));
+  const inbox = within(screen.getByRole("dialog", { name: "收件箱" }));
+  fireEvent.click(inbox.getByRole("tab", { name: "待我处理" }));
+  const group = within(inbox.getByRole("region", { name: "私聊" }));
+  const title = group.getByRole("heading", { name: "私聊" });
+  expect(title.textContent).toBe("私聊");
+  expect(title.querySelector("svg")).toBeInTheDocument();
+  expect(group.getByRole("button", { name: "私聊 校对" })).toHaveTextContent("林青");
+  expect(group.getByRole("button", { name: "私聊 校对 2" })).toBeVisible();
+  const form = within(await group.findByRole("form", { name: first }));
+  expect(form.getByRole("textbox")).toHaveValue("十二月");
+  fireEvent.click(form.getByRole("button", { name: "确认答复" }));
+  await waitFor(() => expect(button("收件箱")).toHaveTextContent("待答 1"));
+  expect(writes[0]).toMatchObject({ path: base + "/me/decisions/dq_" + a + "/answer",
+    body: { version: 1, text: "十二月", direct_source: { direct_chat_id: a, message_id: "m1" } } });
+  fireEvent.click(inbox.getByRole("button", { name: "关闭收件箱" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "收件箱" })).toBeNull());
+  app.unmount();
+  render(<App />);
+  expect(await answer()).toHaveValue("按作者");
+  fireEvent.click(button("确认答复"));
+  expect(await screen.findByText("答复已保存 按作者")).toBeVisible();
+  expect(writes[1].body).toEqual({ version: 1, text: "按作者", direct_source: { direct_chat_id: b, message_id: "m1" } });
+  questions[0].answer_progress = questions[0].native_reply_state = "received";
+  questions[1].answer_progress = questions[1].native_reply_state = "resumed";
+  act(() => Events.change(b));
+  expect(await screen.findByText("工作已恢复 按作者")).toBeVisible();
+  fireEvent.click(button("收件箱"));
+  const receipts = within(screen.getByRole("dialog", { name: "收件箱" }));
+  fireEvent.click(receipts.getByRole("tab", { name: "已答回执" }));
+  const firstCard = within((await receipts.findByText("答复已接收 十二月")).closest("article")!);
+  expect(receipts.getByText("工作已恢复 按作者")).toBeVisible();
+  fireEvent.click(firstCard.getByRole("button", { name: "查看原提问" }));
+  await waitFor(() => expect(location.hash).toBe("#aw?direct=" + a));
+  expect(input()).toHaveValue("留给后续的普通消息");
+  await waitFor(() => expect(screen.getByText("答复已接收 十二月").closest("article")).toHaveAttribute("aria-current", "location"));
+  expect(screen.getByText("答复已接收 十二月").closest("article")?.contains(document.activeElement)).toBe(false);
+  fireEvent.click(button("收件箱"));
+  const again = within(screen.getByRole("dialog", { name: "收件箱" }));
+  fireEvent.click(again.getByRole("tab", { name: "已答回执" }));
+  fireEvent.click(within((await again.findByText("工作已恢复 按作者")).closest("article")!).getByRole("button", { name: "查看私聊答复" }));
+  await waitFor(() => expect(screen.getByText("按作者").closest("article")).toHaveAttribute("aria-current", "location"));
+  expect(input()).toHaveValue("");
+  expect(writes).toHaveLength(2);
+});
+
+it("仅当前轮次有待答问题时显示等待回答，保留已有进展，撤回或切换轮次后恢复运行状态", async () => {
+  const { feeds, questions, activities } = setup([chat(a, "校对")]);
+  const current = { state: "running", turn_id: "turn", text: "已核对前两页" };
+  activities.set(a, current);
+  feeds.set(a, [message(a, "继续核对附录？")]);
+  questions.push({ ...question(a, "继续核对附录？"), author_turn_id: "turn" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 校对" }));
+  const activity = within(await screen.findByRole("region", { name: "当前运行" }));
+  expect(await activity.findByText("等待回答")).toBeVisible();
+  expect(activity.getByText("已核对前两页")).toBeVisible();
+  expect(activity.queryByText("生成中")).toBeNull();
+  activities.set(a, { ...current, turn_id: "next", text: "正在核对下一份文档" });
+  act(() => Events.change(a));
+  expect(await activity.findByText("正在核对下一份文档")).toBeVisible();
+  expect(activity.getByText("生成中")).toBeVisible();
+  activities.set(a, current);
+  questions[0].status = "withdrawn";
+  act(() => Events.change(a));
+  expect(await screen.findByText(/问题已撤回/)).toBeVisible();
+  expect(await activity.findByText("已核对前两页")).toBeVisible();
+  expect(activity.getByText("生成中")).toBeVisible();
+  expect(activity.queryByText("等待回答")).toBeNull();
+});
+
+it("异聊回执和刷新失败保留原答复，恢复后才能手动重试", async () => {
+  const { feeds, questions, writes, options } = setup([chat(a, "校对")]);
+  feeds.set(a, [message(a, "导出范围？")]);
+  questions.push(question(a, "导出范围？"));
+  options.wrongReceipt = true;
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 校对" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "回复全部问题" }), { target: { value: "仅工作日" } });
+  fireEvent.click(button("确认答复"));
+  await screen.findByRole("button", { name: "重试原答复" });
+  const key = "aw:v1:answer:dq_" + a + ":1";
+  expect(localStorage.getItem(key)).toContain("仅工作日");
+  const saved = pendingWrites();
+  expect(saved).toHaveLength(1);
+  options.questionFailure = true;
+  act(() => Events.change(a));
+  await screen.findByText(/私聊问题读取失败/);
+  expect(screen.queryByRole("button", { name: "重试原答复" })).toBeNull();
+  expect(pendingWrites()).toEqual(saved);
+  options.questionFailure = false;
+  options.wrongReceipt = false;
+  fireEvent.click(button("重新读取问题"));
+  fireEvent.click(await screen.findByRole("button", { name: "重试原答复" }));
+  await screen.findByText("答复已保存 仅工作日");
+  expect(writes).toEqual([writes[0], writes[0]]);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(pendingWrites()).toEqual([]);
+});
+
+it("关联项目删除后保留撤回问题的文字和已答历史，隐藏旧授权与其他 Bot 的题目", async () => {
+  const { feeds, questions, writes } = setup([{ ...chat(a, "校对"), read_only: true, project_name: "周报" }]);
+  feeds.set(a, [message(a, "补交哪些资料？"), message(a, "选哪个月？", 2), message(a, "旧操作", 3)]);
+  questions.push(
+    { ...question(a, "补交哪些资料？"), status: "withdrawn" },
+    { ...question(a, "选哪个月？"), id: "dq_received", source_message_id: "m2", status: "answered", answer_id: "answer",
+      answer_message_id: "m4", answer_text: "十二月", answer_progress: "received", native_reply_state: "received", answered_at: "2026-12-26T10:01:00Z" },
+    { ...question(a, "旧操作"), id: "dq_old", source_message_id: "m3", question: {
+      permission: true, action: "native_reply", text: "允许执行？", facts: "更新目录",
+      options: [{ label: "拒绝本次", effect: "deny_once" }, { label: "仅允许本次", effect: "allow_once" }] } },
+    { ...question(a, "其他 Bot 的问题"), id: "dq_wrong", bot_id: "other" },
+  );
+  localStorage.setItem("aw:v1:answer:dq_" + a + ":1", JSON.stringify({ question: { text: "只保留原文" } }));
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 校对" }));
+  expect(await screen.findByText(/问题已撤回/)).toHaveTextContent("补交哪些资料");
+  expect(screen.getByText(/未发送.*只保留原文/)).toBeVisible();
+  expect(screen.getByText("答复已接收 十二月")).toBeVisible();
+  expect(screen.queryByText("更新目录")).toBeNull();
+  expect(screen.queryByText("其他 Bot 的问题")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(确认答复|仅允许本次|拒绝本次|发送)$/ })).toBeNull();
+  expect(writes).toHaveLength(0);
+});
 
 async function chooseBot() {
   fireEvent.click(await screen.findByRole("button", { name: "新建私聊" }));
@@ -599,6 +759,33 @@ it("旧核对回执晚到时不改变新未知轮次，也不续用先前的确�
 const retired = { ...chat(a, "复核"), project_name: project.name, read_only: true };
 const bound = { ...chat(a, "复核"), project_name: project.name, project_id: project.id };
 const privateFile = direct + "/" + a + "/attachments/sample/content";
+
+it("已打开的关联私聊收到删除通知后，原地保留已答回执和撤回题目的草稿", async () => {
+  const chats: DirectChat[] = [bound];
+  const { feeds, questions, writes } = setup(chats, true);
+  feeds.set(a, ["本月怎么汇总？", "下一步怎么做？"].map((text, index) => ({
+    ...message(a, text, index + 1), project_id: project.id,
+  })));
+  questions.push(
+    { ...question(a, "本月怎么汇总？"), project_id: project.id, status: "answered", answer_id: "answer",
+      answer_message_id: "reply", answer_progress: "saved", answer_text: "按自然月", answered_at: "2026-12-26T10:01:00Z" },
+    { ...question(a, "下一步怎么做？"), project_id: project.id, id: "dq_next", source_message_id: "m2" },
+  );
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 复核" }));
+  fireEvent.change(await screen.findByRole("textbox", { name: "回复全部问题" }), { target: { value: "先校对正文" } });
+  expect(screen.getByText("答复已保存 按自然月")).toBeVisible();
+  chats[0] = retired;
+  questions[0].project_id = "";
+  questions[1].project_id = "";
+  questions[1].status = "withdrawn";
+  act(() => Events.projectChanged());
+  await screen.findByText(/关联项目已永久删除/);
+  expect(await screen.findByText(/未发送.*先校对正文/)).toBeVisible();
+  expect(screen.getByText("答复已保存 按自然月")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "确认答复" })).toBeNull();
+  expect(writes).toHaveLength(0);
+});
 
 it("项目删除通知到达时先暂停操作，确认只读后保留草稿与附件名，跨聊和重载仍隔离", async () => {
   const chats: DirectChat[] = [bound, chat(b, "个人")];

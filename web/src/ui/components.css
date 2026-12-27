@@ -1,0 +1,73 @@
+@import "tailwindcss/theme.css" layer(theme);
+
+@source "./*.tsx";
+@source not "./*.test.tsx";
+@custom-variant dark (&:where(.ui-kit, .ui-kit *));
+
+@theme inline {
+  --font-sans: var(--font-ui);
+  --color-bg: var(--bg);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-inverse: var(--inverse);
+  --color-inverse-fg: var(--inverse-fg);
+  --color-border: var(--border);
+  --color-border-soft: var(--border-soft);
+  --color-track: var(--track);
+  --color-track-strong: var(--track-strong);
+  --color-series-1: var(--series-1);
+  --color-select: var(--select);
+  --color-select-soft: var(--select-soft);
+  --color-select-text: var(--select-text);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-success-text: var(--success-text);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-text: var(--danger-text);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-text: var(--warning-text);
+  --background-image-button: var(--grad-primary);
+  --shadow-button-primary: var(--shadow-btn-primary);
+  --shadow-button-secondary: var(--shadow-btn-secondary);
+  --shadow-ui-card: var(--shadow-card);
+  --shadow-ui-field: var(--shadow-control);
+  --shadow-ui-hairline: var(--shadow-hairline);
+  --shadow-ui-overlay: var(--shadow-overlay);
+}
+
+@scope (:has(> .ui-kit)) to (:scope > :not(.ui-kit)) {
+  :where(button, input, textarea, select):where(.flex, .grid, .inline-flex, .outline-none, .bg-transparent) {
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+    align-items: normal;
+    justify-content: normal;
+    transition: none;
+    opacity: 1;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    font: inherit;
+  }
+
+  :where(button):where(.flex, .grid, .inline-flex, .outline-none) { white-space: normal; }
+  :where(a):where(.flex, .inline-flex, .outline-none) { text-decoration: none; }
+
+  @tailwind utilities source(none);
+}
+
+@keyframes ui-button-turn {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes ui-button-pulse {
+  50% { opacity: 0.4; animation-timing-function: ease-out; }
+}

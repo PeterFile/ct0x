@@ -33,3 +33,10 @@ type ChatAnswerSource struct {
 	Scope
 	MessageID ID `json:"message_id"`
 }
+
+const DirectQuestionPrefix = "dq_"
+
+type DirectAnswerSource struct {
+	DirectChatID ID `json:"direct_chat_id"`
+	MessageID    ID `json:"message_id"`
+}

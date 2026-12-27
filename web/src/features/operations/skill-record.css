@@ -99,7 +99,7 @@
   border-radius: 0;
   background: transparent;
 }
-.skill-promotion .primary { justify-self: end; }
+.skill-promotion button[type=submit] { justify-self: end; }
 @media (pointer: coarse) {
   .ops :is(.skill-promotion, .skill-editor) :is(input[type=text], .ops-check, button, input[name=name]) { min-height: 44px; }
   .ops[data-section="skills"] .ops-index :is(button, summary),

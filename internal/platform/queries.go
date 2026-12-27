@@ -145,15 +145,42 @@ func (s *Service) Skill(ctx context.Context, scope domain.Scope, id domain.ID) (
 }
 
 func (s *Service) PendingDecisions(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	page, err := view(ctx, s, func(r domain.Reader) (domain.Page[domain.Decision], error) { return r.PendingDecisions(scope, q) })
-	for i, d := range page.Items {
-		if d.Question.Permission {
-			if active, ok := s.nativeQuestions.Load(d.ID); ok {
-				page.Items[i].Question.Facts = active.(*nativeQuestion).operation
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Decision], error) {
+		page, err := r.PendingDecisions(scope, q)
+		if err == nil {
+			s.showNativeOperations(r, page.Items)
+		}
+		return page, err
+	})
+}
+
+func (s *Service) DirectDecisions(ctx context.Context, chat domain.ID, q domain.PageQuery) (domain.Page[domain.Decision], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Decision], error) {
+		c, err := s.readableDirectChat(r, chat)
+		if err != nil {
+			return domain.Page[domain.Decision]{}, err
+		}
+		page, err := r.DirectDecisions(chat, q)
+		if err == nil && !c.ReadOnly {
+			s.showNativeOperations(r, page.Items)
+		}
+		return page, err
+	})
+}
+
+func (s *Service) showNativeOperations(r domain.Reader, items []domain.Decision) {
+	for i, d := range items {
+		if d.Status != domain.DecisionOpen || !d.Question.Permission {
+			continue
+		}
+		if d.DirectChatID != "" {
+			if q, err := s.activeDirectQuestion(r, d); err == nil {
+				items[i].Question.Facts = q.operation
 			}
+		} else if active, ok := s.nativeQuestions.Load(d.ID); ok {
+			items[i].Question.Facts = active.(*nativeQuestion).operation
 		}
 	}
-	return page, err
 }
 
 func (s *Service) UnknownAttempts(ctx context.Context, scope domain.Scope, q domain.PageQuery) (domain.Page[domain.UnknownAttempt], error) {

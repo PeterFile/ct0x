@@ -29,7 +29,7 @@ func (merged WorktreeMergeDiff) Sync(parent string, id domain.ID, expected domai
 			return empty, err
 		}
 		defer prior.Close()
-		_, err = createWorktreeFrom(ctx, source, parent, id, expected.BaseCommit, prior, func(created string) error {
+		_, err = createWorktreeFrom(ctx, source, parent, id, expected.BaseCommit, prior, false, func(created string) error {
 			actual, resourceKey, _, err := ResolveRoot(created)
 			if err != nil || actual != path || created != path {
 				return errors.Join(ErrRootChanged, err)

@@ -194,11 +194,15 @@ func installLandlock(plan launchPlan) (int, error) {
 	}
 	defer unix.Close(int(ruleset))
 
+	read := uint64(directoryRead)
+	if plan.RestrictExecutables {
+		read &^= unix.LANDLOCK_ACCESS_FS_EXECUTE
+	}
 	for _, root := range plan.Roots {
 		if err := root.check(true); err != nil {
 			return 0, err
 		}
-		access := uint64(directoryRead)
+		access := read
 		if root.Write {
 			access |= directoryWrite
 		}
@@ -220,7 +224,7 @@ func installLandlock(plan launchPlan) (int, error) {
 			return 0, err
 		}
 	}
-	if err := landlockRule(ruleset, plan.Scratch, directoryRead|directoryWrite); err != nil {
+	if err := landlockRule(ruleset, plan.Scratch, read|directoryWrite); err != nil {
 		return 0, err
 	}
 	for _, marker := range plan.ReadOnlyFiles {

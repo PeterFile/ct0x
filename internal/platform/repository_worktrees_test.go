@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -71,6 +72,11 @@ func TestSelectedTaskDriverProcess(t *testing.T) {
 		}
 	}
 	for i, dir := range targets {
+		if expected, err := os.ReadFile(filepath.Join(dir, ".env.example")); err == nil {
+			if data, err := os.ReadFile(filepath.Join(dir, ".env")); err != nil || string(data) != string(expected) {
+				fail("setup")
+			}
+		}
 		b, err := os.ReadFile(filepath.Join(dir, "shared.txt"))
 		if err != nil || string(b) != "base" {
 			fail("isolation")
@@ -92,8 +98,9 @@ func TestSelectedTaskDelivery(t *testing.T) {
 			t.Skip("未安装 bubblewrap")
 		}
 	}
-	for _, mode := range []string{"legacy", "second", "multi"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, sample := range []string{"legacy", "second", "multi", "setup-second", "setup-multi"} {
+		t.Run(sample, func(t *testing.T) {
+			mode, setup := strings.CutPrefix(sample, "setup-")
 			multi := mode == "multi"
 			var repos []answerWorkspace
 			for _, alias := range []string{"甲 仓", "乙 仓", "未选仓"} {
@@ -104,7 +111,15 @@ func TestSelectedTaskDelivery(t *testing.T) {
 				repo := answerWorkspace{root: root}
 				repo.git(t, "init", "-q", "-b", "main")
 				writeProjectFile(t, root, "shared.txt", "base")
-				repo.git(t, "add", "shared.txt")
+				if setup {
+					if err := os.Mkdir(filepath.Join(root, ".agent-workspace"), 0700); err != nil {
+						t.Fatal(err)
+					}
+					writeProjectFile(t, root, ".gitignore", ".env\n")
+					writeProjectFile(t, root, ".env.example", alias)
+					writeProjectFile(t, root, domain.DefaultRepositorySetupPath, "cat .env.example >> .env\n")
+				}
+				repo.git(t, "add", ".")
 				repo.git(t, "commit", "-qm", "初始版本")
 				repos = append(repos, repo)
 			}
@@ -126,8 +141,14 @@ func TestSelectedTaskDelivery(t *testing.T) {
 			var secondID domain.ID
 			if mode != "legacy" {
 				r := libraryResponse[struct{ ID domain.ID }](t, libraryRequest(t, api, "POST", "/api/v1/projects/"+string(pid)+"/repositories", "bind", "", map[string]string{"name": "乙 仓", "root_path": repos[1].root}), 201)
-				if _, err := f.s.AddProjectRepository(f.ctx, pid, domain.ProjectRepositoryInput{Name: "未选仓", RootPath: repos[2].root}, key("bind unselected")); err != nil {
+				unselected, err := f.s.AddProjectRepository(f.ctx, pid, domain.ProjectRepositoryInput{Name: "未选仓", RootPath: repos[2].root}, key("bind unselected"))
+				if err != nil {
 					t.Fatal(err)
+				}
+				if setup {
+					for _, id := range []domain.ID{pid, r.ID, unselected.ID} {
+						trustSelectedSetup(t, f, id)
+					}
 				}
 				secondID = r.ID
 				input["repository_ids"] = []domain.ID{r.ID}
@@ -192,6 +213,9 @@ func TestSelectedTaskDelivery(t *testing.T) {
 				t.Fatalf("wrong combined paths or patches: %s", patches)
 			}
 			for _, repo := range repos {
+				if _, err := os.Stat(filepath.Join(repo.root, ".env")); !os.IsNotExist(err) {
+					t.Fatal("源仓发生初始化写入")
+				}
 				if repo.git(t, "status", "--porcelain") != "" {
 					t.Fatal("source changed")
 				}
@@ -206,6 +230,14 @@ func TestSelectedTaskDelivery(t *testing.T) {
 			if len(trees) == 0 || len(trees)*2 != len(seen) || trees[0].ID != attempt.ID || *trees[0].Worktree != *attempt.Worktree {
 				t.Fatal("incorrect tree inventory")
 			}
+			if setup {
+				checkSelectedSetupAudit(t, f, attempt, "setup_succeeded")
+				for _, tree := range trees {
+					if projectFileText(t, tree.Worktree.Path, ".env") != projectFileText(t, tree.Worktree.Path, ".env.example") {
+						t.Fatal("初始化文件与所属仓库不匹配")
+					}
+				}
+			}
 			if mode == "second" {
 				if len(trees) != 1 || trees[0].RepositoryID != secondID {
 					t.Fatal("unexpected primary")
@@ -219,12 +251,12 @@ func TestSelectedTaskDelivery(t *testing.T) {
 			if len(trees) != 2 || trees[0].RepositoryID != pid || trees[1].RepositoryID != secondID || trees[1].ID == attempt.ID {
 				t.Fatalf("wrong trees %+v", trees)
 			}
-			verifyTaskTreeDelivery(t, f, repos, attempt)
+			verifyTaskTreeDelivery(t, f, repos, attempt, setup)
 		})
 	}
 }
 
-func verifyTaskTreeDelivery(t *testing.T, f fixture, repos []answerWorkspace, attempt domain.Attempt) {
+func verifyTaskTreeDelivery(t *testing.T, f fixture, repos []answerWorkspace, attempt domain.Attempt, setup bool) {
 	t.Helper()
 	pid := f.scope.ProjectID
 	a, b := attempt.RepositoryWorktrees[0], attempt.RepositoryWorktrees[1]
@@ -274,6 +306,15 @@ func verifyTaskTreeDelivery(t *testing.T, f fixture, repos []answerWorkspace, at
 	}
 	if repos[1].git(t, "rev-parse", "HEAD^") != before || repos[1].git(t, "show", "HEAD:shared.txt") != "task-1" || repos[1].git(t, "show", "HEAD:created.txt") != "created" {
 		t.Fatal("B applied incorrectly")
+	}
+	if setup {
+		if _, err := f.s.ReleaseWorktree(f.ctx, pid, b.ID, key("keep local config")); !errors.Is(err, domain.Conflict) ||
+			projectFileText(t, b.Worktree.Path, ".env") != "乙 仓" || projectFileText(t, a.Worktree.Path, ".env") != "甲 仓" {
+			t.Fatal("释放时未保护初始化生成的本地配置")
+		}
+		if err := os.Remove(filepath.Join(b.Worktree.Path, ".env")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for range 2 {
 		out, err := f.s.ReleaseWorktree(f.ctx, pid, b.ID, key("release B"))

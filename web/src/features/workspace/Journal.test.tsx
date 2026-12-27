@@ -1,10 +1,111 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
-import type { Decision } from "../../api/types";
+import type { Decision, DirectChat, DirectDecision } from "../../api/types";
 import { Journal } from "./Journal";
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+const chat: DirectChat = {
+  id: "a", title: "工作记录", bot_id: "bot", bot_name: "小林", bot_avatar: { shape: "cloud", tint: "blue" },
+  created_at: "2026-12-26", updated_at: "2026-12-26", unread: 0,
+};
+const question: DirectDecision = {
+  id: "dq_1", relay: "direct_chat", kind: "decision", project_id: "", direct_chat_id: "a", direct_chat_title: chat.title,
+  source_message_id: "m", bot_id: "bot", author_member_id: "", author_turn_id: "turn", author_name: chat.bot_name, version: 3,
+  question: { text: "放在哪里？", action: "native_reply" }, created_at: chat.created_at, status: "open",
+};
+const pending = { method: "POST", path: "/api/v1/me/decisions/dq_1/answer", key: "original",
+  answerOrigin: { project_id: "", bot_id: "bot", author_turn_id: "turn" },
+  body: { version: 3, text: "放在附录", direct_source: { direct_chat_id: "a", message_id: "m" } } };
+const answered: DirectDecision = { ...question, status: "answered", answer_id: "answer", answer_message_id: "reply",
+  answered_at: "2026-12-26T10:00:00Z", answer_text: "放在附录", answer_progress: "saved" };
+
+it("待答读取失败时保留频道和私聊的原请求，核对后只允许手动重试同一份答复", async () => {
+  const records = [pending, { method: "POST", path: "/api/v1/me/decisions/other/answer", key: "other", body: { version: 1, text: "频道答复" } }];
+  localStorage.setItem("aw:v1:writes", JSON.stringify(records));
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...answered, bot_id: "different" }))
+    .mockResolvedValueOnce(Response.json(answered));
+  vi.stubGlobal("fetch", send);
+  const retry = vi.fn();
+  const view = render(<Journal onRetry={retry} directChats={[chat]} />);
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  for (const button of screen.getAllByRole("button", { name: "重试原请求" })) expect(button).toBeDisabled();
+  view.rerender(<Journal onRetry={retry} decisions={[question]} />);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  view.rerender(<Journal onRetry={retry} directChats={[chat]} decisions={[question]} />);
+  expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole("article", { name: /私聊 工作记录 · 小林/ })).toHaveTextContent("放在附录");
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByRole("alert");
+  expect(retry).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual(expect.arrayContaining(records));
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  await screen.findByText(/已收到待决答复请求的回执/);
+  expect(retry).toHaveBeenCalledExactlyOnceWith(pending, answered);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([records[1]]);
+  for (const [path, init] of send.mock.calls) {
+    expect(path).toBe(pending.path);
+    expect(JSON.parse(init.body)).toEqual(pending.body);
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe("original");
+  }
+});
+
+it("关联项目已永久删除后只允许清理原答复记录，保留草稿和只读历史", () => {
+  localStorage.setItem("aw:v1:writes", JSON.stringify([pending]));
+  localStorage.setItem("aw:v1:answer:dq_1:3", "保留原稿");
+  vi.stubGlobal("fetch", vi.fn());
+  render(<Journal onRetry={vi.fn()} directChats={[{ ...chat, read_only: true }]} decisions={[]} />);
+  expect(screen.getByText(/此私聊已只读/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "清除失效记录" }));
+  expect(localStorage.getItem("aw:v1:answer:dq_1:3")).toBe("保留原稿");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("私聊已答但丢失写入回执，历史读取失败仍保留原件，再次核对成功不重发", async () => {
+  localStorage.setItem("aw:v1:writes", JSON.stringify([pending]));
+  const send = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ items: [answered] }));
+  vi.stubGlobal("fetch", send);
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} directChats={[chat]} decisions={[]} />);
+  await screen.findByText(/暂时无法核对原问题/);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([pending]);
+  fireEvent.click(screen.getByRole("button", { name: "重新读取问题" }));
+  const check = await screen.findByRole("button", { name: "核对已答回执" });
+  expect(retry).not.toHaveBeenCalled();
+  fireEvent.click(check);
+  expect(retry).toHaveBeenCalledExactlyOnceWith(pending, answered);
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [path, init] of send.mock.calls) {
+    expect(path).toBe("/api/v1/direct-chats/a/decisions?limit=100");
+    expect(init.method).toBe("GET");
+  }
+});
+
+it.each([
+  { items: [{ ...answered, source_message_id: "other" }] }, { items: [{ ...answered, author_turn_id: "other" }] },
+  { items: [{ ...answered, answer_progress: "resumed", native_reply_state: "sending" }] },
+  { items: [{ ...answered, direct_chat_id: "b", id: "dq_2" }] },
+  { items: [answered, { ...answered, direct_chat_id: "b", id: "dq_2" }] }, { items: [] }, { items: [null] }, {},
+])("私聊历史不完整或回执来源和进度错配时不能清除原请求 %#", async wrong => {
+  localStorage.setItem("aw:v1:writes", JSON.stringify([pending]));
+  const send = vi.fn().mockResolvedValueOnce(Response.json(wrong))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...answered, answer_text: "放在正文" }] }));
+  vi.stubGlobal("fetch", send);
+  render(<Journal onRetry={vi.fn()} directChats={[chat]} decisions={[]} />);
+  await screen.findByText(/原问题与私聊不符/);
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "重新读取问题" }));
+  await screen.findByText(/私聊回执与原答复不符/);
+  expect(screen.getByRole("button", { name: "重试原请求" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "清除失效记录" })).toBeNull();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([pending]);
+});
 
 it("立即切换的重试沿用原请求，拒绝其他等待请求或未开始停止的回执", async () => {
   const path = "/api/v1/projects/p/channels/c/tasks/a/executor-switch";
@@ -294,6 +395,7 @@ it("重试聊天答复时异题回执不能触发清稿和已提交提示", asyn
   expect(await screen.findByRole("alert")).toHaveTextContent("服务尚未确认作答");
   expect(screen.queryByText(/已收到待决答复/)).toBeNull();
   expect(onRetry).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
 });
 
 it("其他窗口已清除的请求不能从旧页面再次提交", () => {

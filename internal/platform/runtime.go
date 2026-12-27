@@ -31,13 +31,14 @@ type run struct {
 	sources          []domain.ProjectRoot
 	worktreeEligible bool
 	worktreeRun
-	repositories  []worktreeRun
-	nativeBefore  *workspacefs.NativeSamples
-	projectBefore *workspacefs.ProjectSnapshot
-	gitCommon     *gitDirectory
-	view          projectRunView
-	liveChanges   *liveWorkspaceChanges
-	budgetError   error
+	repositories   []worktreeRun
+	pausedWorktree domain.ID
+	nativeBefore   *workspacefs.NativeSamples
+	projectBefore  *workspacefs.ProjectSnapshot
+	gitCommon      *gitDirectory
+	view           projectRunView
+	liveChanges    *liveWorkspaceChanges
+	budgetError    error
 }
 
 func (s *Service) Start(ctx context.Context) error {
@@ -87,10 +88,16 @@ func (s *Service) Start(ctx context.Context) error {
 			}
 			_, nodeErr := s.projectExecutionNode(tx, t.ProjectID)
 			if !retired && nodeErr == nil && stoppedBeforeLaunch(t) && errors.Is(nativeErr, domain.NotFound) && volume == nil {
-				if err := requeueUnstartedTurn(tx, events, t); err != nil {
+				setup, err := interruptedSetup(tx, &t, attempt)
+				if err != nil {
 					return err
 				}
-				continue
+				if !setup {
+					if err := requeueUnstartedTurn(tx, events, t); err != nil {
+						return err
+					}
+					continue
+				}
 			}
 			t.State, t.Reason, t.UpdatedAt = domain.RunUnknown, "服务重启，等待执行对账", now()
 			if retired {
@@ -344,6 +351,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 		var (
 			task             domain.TaskDetails
 			previousWorktree domain.ID
+			pausedWorktree   domain.ID
 			attempt          domain.Attempt
 		)
 		if w.TaskID != "" {
@@ -452,6 +460,9 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 						previousWorktree = attempt.ID
 					}
 					if attempt.State == domain.RunNotStarted {
+						if attempt.CancelRequestedAt != nil && len(attempt.RepositoryWorktrees) != 0 {
+							pausedWorktree = attempt.ID
+						}
 						prior, err := tx.InterruptedWorktreeSource(attempt)
 						if err != nil {
 							return err
@@ -685,6 +696,7 @@ func (s *Service) claim(ctx context.Context, id domain.ID) (job run, err error) 
 			view:             job.view,
 			worktreeRun:      worktreeRun{treeID: attempt.ID, previousWorktree: previousWorktree},
 			repositories:     repositories,
+			pausedWorktree:   pausedWorktree,
 			worktreeEligible: len(sources) > 0 && task.Assignment != nil && task.Assignment.MemberID == member.ID}
 		if executor != nil && executor.Status == domain.SwitchReady {
 			if err := bindTaskExecutor(tx, events, executor, w); err != nil {
@@ -848,6 +860,9 @@ func (s *Service) execute(ctx context.Context, job run) {
 		if job.continuation != nil {
 			defer job.continuation.Close()
 		}
+	}
+	if pending, ok := err.(unconfirmedSetup); ok {
+		receipt.State, receipt.Process, receipt.Reason = domain.RunUnknown, pending.process, pending.Error()
 	}
 	if err == nil && job.view.mode != originalProject {
 		err = s.prepareProjectView(ctx, &job)
@@ -1155,14 +1170,24 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 		}
 		return nil, domain.Forbidden
 	}
+	granted, err := s.checkSetupTarget(ctx, job, source.ID, job.treeID, useVolume)
+	if err != nil {
+		return nil, err
+	}
 	resolved, err := checkedNodeRoot(job.node.ResolveRoot, source.ResolvedRoot, source.ResourceKey)
 	if err != nil {
+		if granted {
+			return nil, setupRecheck
+		}
 		return nil, err
 	}
 	base := job.wakeup.BaseCommit
 	if base == "" {
 		var err error
 		base, err = workspacefs.ResolveWorktreeBase(ctx, resolved.LocalPath)
+		if err != nil && granted {
+			return nil, setupRecheck
+		}
 		if errors.Is(err, workspacefs.ErrWorktreeUnavailable) && !job.wakeup.UseWorktree && job.continuation == nil {
 			return nil, nil
 		}
@@ -1183,7 +1208,7 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 	if err := s.pinWorktreeBase(ctx, job, source, base, filepath.Join(dir, string(job.treeID))); err != nil {
 		return nil, err
 	}
-	tree, err := s.createAuthorizedWorktree(ctx, job, source, dir, base)
+	tree, err := s.createAuthorizedWorktree(ctx, job, source, dir, base, granted)
 	if err != nil {
 		return nil, worktreeReviewError(err)
 	}
@@ -1235,7 +1260,10 @@ func (s *Service) createWorktree(ctx context.Context, job run, useVolume bool) (
 	if err != nil {
 		return nil, err
 	}
-	return &tree, nil
+	if granted {
+		err = s.runRepositorySetup(ctx, job, source.ID, job.treeID, tree)
+	}
+	return &tree, err
 }
 
 func (s *Service) pinWorktreeBase(ctx context.Context, job run, source domain.ProjectRoot, base, path string) error {
@@ -1304,7 +1332,7 @@ func verifyWorktreeLaunch(r domain.Reader, job run, source domain.ProjectRoot) e
 	return nil
 }
 
-func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.ProjectRoot, dir, base string) (domain.Worktree, error) {
+func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source domain.ProjectRoot, dir, base string, setup bool) (domain.Worktree, error) {
 	if job.repository.ID == "" {
 		s.commit.Lock()
 		defer s.commit.Unlock()
@@ -1316,7 +1344,11 @@ func (s *Service) createAuthorizedWorktree(ctx context.Context, job run, source 
 	if err != nil {
 		return domain.Worktree{}, err
 	}
-	return workspacefs.CreateWorktreeFrom(ctx, resolved.LocalPath, dir, job.treeID, base, job.continuation)
+	create := workspacefs.CreateWorktreeFrom
+	if setup {
+		create = workspacefs.CreateSetupWorktree
+	}
+	return create(ctx, resolved.LocalPath, dir, job.treeID, base, job.continuation)
 }
 
 func (s *Service) acceptProviderEvent(ctx context.Context, job run, e domain.ProviderEvent, plan preparedRun) error {

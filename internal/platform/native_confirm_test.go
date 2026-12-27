@@ -37,6 +37,8 @@ func TestNativeConfirmRejectsBusinessAnswer(t *testing.T) {
 		`{"version":1,"permission":"allow_once","option_index":1}`,
 		`{"version":1,"permission":"allow_once","permanent":true}`,
 		`{"version":1,"permission":"allow_once","chat_source":{}}`,
+		`{"version":1,"permission":"allow_once","direct_source":{"direct_chat_id":"x","message_id":"y"}}`,
+		`{"version":1,"permission":"allow_once","direct_source":null}`,
 	} {
 		if w := f.request(http.MethodPost, path, body, fmt.Sprintf("business-%d", i), ""); w.Code != http.StatusBadRequest {
 			t.Fatalf("普通答复不能送入原生确认，第 %d 项收到 HTTP %d", i, w.Code)

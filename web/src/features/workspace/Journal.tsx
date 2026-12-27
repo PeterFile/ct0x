@@ -1,8 +1,9 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
-import type { AnswerInput } from "../../api/types";
-import { confirmedAnswer } from "../chat/answers";
+import type { AnswerInput, Decision } from "../../api/types";
+import { useCatalog } from "../../api/queries";
+import { confirmedAnswer } from "../../api/answers";
 import { writeDetails, type JournalContext } from "./writeDetails";
 import "./journal.css";
 
@@ -18,16 +19,30 @@ function OriginalText({ value }: { value: string }) {
   </>;
 }
 
-export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
+function CheckWrite({ write, context, revision, children }: {
+  write: Write;
+  context: JournalContext;
+  revision: number;
+  children: (detail: ReturnType<typeof writeDetails>, history?: Decision[]) => ReactNode;
+}) {
+  const detail = writeDetails(write, context);
+  const history = useCatalog<Decision>(detail.historyPath, revision);
+  if (!detail.historyPath || history.error || history.revision !== revision) return children(detail);
+  return children(writeDetails(write, context, history.data), history.data);
+}
+
+export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevision = 0, ...context }: JournalContext & {
   onRetry: (write: Write, result: unknown) => void;
   onRefresh?: () => void;
+  onRefreshQuestions?: () => void;
+  questionRevision?: number;
 }) {
   const inFlight = useRef(false);
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
   const [receipt, setReceipt] = useState("");
   const [target, setTarget] = useState("");
-  const [, setRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
   const writes = readJournal();
 
   function refresh() {
@@ -35,15 +50,16 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     onRefresh?.();
   }
 
-  async function retry(write: Write) {
+  async function retry(write: Write, history?: Decision[]) {
     if (inFlight.current) return;
-    const detail = writeDetails(write, context);
+    const detail = writeDetails(write, context, history);
     setTarget(detail.target);
     setReceipt("");
     const saved = readJournal()?.find(item => item.key === write.key);
     if (detail.blocked || detail.unavailable || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         saved.skillCommit !== write.skillCommit || saved.experienceChannel !== write.experienceChannel ||
         saved.worktreeBranch !== write.worktreeBranch ||
+        JSON.stringify(saved.answerOrigin) !== JSON.stringify(write.answerOrigin) ||
         JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || detail.unavailable || "原请求已变化，请重新核对本浏览器的暂存记录。");
       refresh();
@@ -53,15 +69,16 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     setBusy(write.key);
     setFailure("");
     try {
-      const result = await request(write.path, write);
-      if (write.path.endsWith("/answer") && !confirmedAnswer(write.path, write.body as AnswerInput, result)) {
-        setFailure("服务尚未确认作答，请到收件箱核对。");
-        refresh();
-        return;
-      }
+      const confirmReceipt = detail.decision?.relay === "direct_chat" ?
+        (result: unknown) => confirmedAnswer(write.path, write.body as AnswerInput, result, detail.decision) : undefined;
+      const result = detail.verified ?? await request(write.path, { ...write, confirmReceipt });
+      if (detail.verified) dismissWrite(write.key);
       setReceipt(`已收到${detail.resource}请求的回执。`);
       onRetry(write, result);
-    } catch (error) { setFailure(`${detail.resource} ${detail.action}　${errorText(error)}`); }
+    } catch (error) {
+      setFailure(`${detail.resource} ${detail.action}　${errorText(error)}`);
+      if (detail.decision?.relay === "direct_chat") onRefreshQuestions?.();
+    }
     finally { inFlight.current = false; setBusy(""); }
   }
 
@@ -80,19 +97,23 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
     </div> : <>
       <p className="muted">本浏览器尚未收到系统回执。重试会沿用原内容和请求标识。</p>
       <div className="write-list">
-        {writes.map(write => {
-          const detail = writeDetails(write, context);
-          return <article key={write.key} className="write-row" aria-label={`${detail.target} ${detail.resource} ${detail.action}`}>
+        {writes.map(write => <CheckWrite key={write.key} write={write} context={context} revision={revision + questionRevision}>
+          {(detail, history) => <article className="write-row" aria-label={`${detail.target} ${detail.resource} ${detail.action}`}>
             <div className="write-body">
               <h2>{detail.target}</h2>
               <p className="write-action">{detail.resource} {detail.action}{detail.version && ` 版本 ${detail.version}`}</p>
-              {detail.question && <p>{detail.question.text}</p>}
-              {detail.question?.permission && <code>{detail.question.facts}</code>}
+              {detail.decision && <p>{detail.decision.question.text}</p>}
+              {detail.decision?.status === "open" && detail.decision.question.permission && <code>{detail.decision.question.facts}</code>}
               {detail.scope && <p>{detail.scope}</p>}
               {detail.summary && <OriginalText value={detail.summary} />}
               {detail.warning && <p className="write-warning">{detail.warning}</p>}
               {detail.blocked && <p role="status">{detail.blocked}</p>}
-              {detail.unavailable && <p role="status">{detail.unavailable}</p>}
+              {detail.unavailable && <p role="status">{detail.unavailable}{" "}
+                {write.path.endsWith("/answer") && <button type="button" className="button-link" onClick={() => {
+                  refresh();
+                  onRefreshQuestions?.();
+                }}>重新读取问题</button>}
+              </p>}
               <details>
                 <summary>请求详情</summary>
                 <code>{write.method} {write.path}</code>
@@ -106,11 +127,11 @@ export function Journal({ onRetry, onRefresh, ...context }: JournalContext & {
               setReceipt("");
               refresh();
             }}>清除失效记录</button> : <button type="button" className={detail.danger ? "danger" : "button-secondary"}
-              disabled={!!busy || !!detail.unavailable} onClick={() => void retry(write)}>
-              {busy === write.key ? "确认中…" : "重试原请求"}
+              disabled={!!busy || !!detail.unavailable} onClick={() => void retry(write, history)}>
+              {busy === write.key ? "确认中…" : detail.verified ? "核对已答回执" : "重试原请求"}
             </button>}
-          </article>;
-        })}
+          </article>}
+        </CheckWrite>)}
       </div>
     </>}
   </div>;
