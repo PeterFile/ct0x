@@ -532,7 +532,12 @@ it("点击仅发现的 Agent 进入详情，过滤非安全链接并支持返回
   expect(detail().getByText("/opt/bin/cline")).toBeVisible();
   expect(detail().queryByRole("link")).toBeNull();
 
-  fireEvent.click(detail().getByRole("button", { name: "返回服务商列表" }));
+  const back = detail().getByRole("button", { name: "返回服务商列表" });
+  expect(back.parentElement).toBe(screen.getByRole("region", { name: "服务商详情" }));
+  expect(back).toHaveAttribute("type", "button");
+  fireEvent.click(back);
+  expect(screen.queryByRole("region", { name: "服务商详情" })).toBeNull();
+  expect(screen.getByRole("button", { name: /^Cline/ })).toHaveFocus();
   expect(screen.getByRole("searchbox", { name: "查找服务商" })).toHaveValue("cline");
   fireEvent.change(screen.getByRole("searchbox", { name: "查找服务商" }), { target: { value: "" } });
 

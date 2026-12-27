@@ -271,9 +271,9 @@ export function Providers({ context, write }: ViewProps) {
     const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
       write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
-      <button type="button" className="ops-return" onClick={() => setSelected(undefined)}>
+      <Button type="button" variant="ghost" className="ops-return" onClick={() => setSelected(undefined)}>
         <Icon name="back" size={16} /> 返回服务商列表
-      </button>
+      </Button>
       {warnings}
       {showFeedback && write.feedback}
       <ProviderDetail connection={connection} selector={selector} key={picked.key} row={picked}
