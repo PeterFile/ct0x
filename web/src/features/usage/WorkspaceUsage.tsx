@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
+import { CursorPagination } from "../../ui/Pagination";
 import { Budgets } from "./Budgets";
 import { UsageTrend } from "./UsageTrend";
 
@@ -347,10 +348,9 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
           {data && !data.items.length && <p>此页已无记录。</p>}
         </section>
       </> : <p className="ops-empty">{before ? "此页已无记录。" : "当前范围没有用量记录。"}</p>)}
-      {(before || next) && <div className="button-row">
-        {before && <button type="button" onClick={() => page(history.slice(0, -1))}>上一页</button>}
-        {next && <button type="button" onClick={() => page([...history, next])}>下一页</button>}
-      </div>}
+      <CursorPagination aria-label="用量明细分页"
+        previous={before ? { onClick: () => page(history.slice(0, -1)) } : undefined}
+        next={next ? { onClick: () => page([...history, next]) } : undefined} />
     </div>
   </div>;
 }

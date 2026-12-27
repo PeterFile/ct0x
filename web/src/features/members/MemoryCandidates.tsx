@@ -4,6 +4,7 @@ import { candidatePath, validCandidates, type BotMemory, type CandidatePage, typ
 import { useQuery } from "../../api/queries";
 import { Button } from "../../ui/Button";
 import { timestamp } from "../../ui/format";
+import { CursorPagination } from "../../ui/Pagination";
 import type { Scopes } from "./MemoryScopes";
 
 const labels = { pending: "待审核", approved: "已批准", rejected: "已拒绝" };
@@ -113,11 +114,9 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
           </div>}
         </article>;
       })}
-      {(view.before || more) && <div className="button-row">
-        {view.before && <button type="button" className="button-link" onClick={() => move({ status: view.status })}>回到最新建议</button>}
-        {more && more !== view.before && <button type="button" className="button-link"
-          onClick={() => move({ status: view.status, before: more })}>查看更早建议</button>}
-      </div>}
+      <CursorPagination aria-label="记忆建议分页"
+        first={view.before ? { label: "回到最新建议", onClick: () => move({ status: view.status }) } : undefined}
+        next={more && more !== view.before ? { label: "查看更早建议", onClick: () => move({ status: view.status, before: more }) } : undefined} />
     </>}
   </>;
 }

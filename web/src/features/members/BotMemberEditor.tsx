@@ -4,6 +4,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Switch } from "../../ui/Switch";
 import { AccountField } from "./AccountField";
 import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
 import { ModelFields } from "./ModelFields";
@@ -41,13 +42,14 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
   const joined = new Set(members.flatMap(item => item.status === "active" && item.bot_id ? [item.bot_id] : []));
   const duplicate = !!selected && joined.has(selected);
   const unavailable = loading || !!catalog.error || !bot || duplicate || !!member && bot.id !== member.bot_id;
+  const locked = busy || !!pending || !!leaving;
   const title = member ? "编辑频道配置" : browsing ? "选用已有 Bot" : "将 Bot 加入频道";
 
   useLayoutEffect(() => {
     const dialog = modal.current!;
     if (!dialog.open) dialog.showModal();
     dialog.scrollTop = 0;
-    dialog.querySelector<HTMLInputElement>("input")?.focus();
+    dialog.querySelector<HTMLElement>('input[type="search"], [role="switch"]')?.focus();
   }, [browsing, bot?.id]);
 
   useLayoutEffect(() => {
@@ -143,19 +145,17 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
           <div><strong>{bot.name}</strong><p>头像和默认配置由工作区的「Bot 管理」维护。</p></div>
         </div>
         <p className="people-hint">修改仅影响此频道，从下一轮生效。取消覆盖即可跟随 Bot 默认配置。</p>
-        <fieldset disabled={busy || !!pending || !!leaving}>
-          <label className="bot-override">
-            <input type="checkbox" checked={role} onChange={event => setRole(event.target.checked)} />覆盖角色
-          </label>
+        <fieldset disabled={locked}>
+          <Switch className="bot-override" label="覆盖角色" checked={role} disabled={locked}
+            onCheckedChange={next => { setRole(next); change(); }} />
           {role ? <label className="ws-field"><span>频道角色<span className="ws-required" aria-hidden="true"> *</span></span>
             <textarea name="role" rows={3} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
               onChange={event => setDraft({ ...draft, role: event.target.value })}
               aria-invalid={invalid || undefined} aria-describedby={invalid ? roleError : undefined} />
             {invalid && <span id={roleError} className="people-error" role="alert">请输入频道角色，或取消覆盖。</span>}
           </label> : <p className="bot-default-role">{bot.role}</p>}
-          <label className="bot-override">
-            <input type="checkbox" checked={model} onChange={event => setModel(event.target.checked)} />覆盖模型
-          </label>
+          <Switch className="bot-override" label="覆盖模型" checked={model} disabled={locked}
+            onCheckedChange={next => { setModel(next); change(); }} />
           {model ? <ModelFields providers={providers} initial={draft.model ?? bot} withAccount={false}
             onApply={next => {
               setDraft({ ...draft, model: { provider_id: next.agent, model: next.model, thinking_level: next.level } });

@@ -18,9 +18,9 @@ import (
 
 type workspaceChangesStub struct {
 	domain.Service
-	bus   *coordination.Events
-	get   func(domain.ID) (domain.WorkspaceChanges, error)
-	file  func(domain.ID, string, domain.ID) (domain.WorkspaceFileContent, error)
+	bus  *coordination.Events
+	get  func(domain.ID) (domain.WorkspaceChanges, error)
+	file func(domain.ID, string, domain.ID) (domain.WorkspaceFileContent, error)
 }
 
 func (s workspaceChangesStub) Events() domain.EventBus { return s.bus }
@@ -86,6 +86,10 @@ func TestWorkspaceChangesRESTAndValidation(t *testing.T) {
 		"/api/v1/projects/p1/workspace-changes/file?path=a.go&run_id=",
 		"/api/v1/projects/p1/workspace-changes/file?path=a.go&run_id=" + strings.Repeat("x", 257),
 		"/api/v1/projects/p1/workspace-changes/file?path=a.go&unknown=1",
+		"/api/v1/projects/p1/changes/r1/file?key=" + strings.Repeat("a", 64) + "&content=",
+		"/api/v1/projects/p1/changes/r1/file?key=" + strings.Repeat("a", 64) + "&content=2",
+		"/api/v1/projects/p1/changes/r1/file?key=" + strings.Repeat("a", 64) + "&content=1&tree_id=other",
+		"/api/v1/projects/p1/changes/r1/file?key=" + strings.Repeat("a", 64) + "&content=1&path=a.go",
 	} {
 		r := callHTTP(t, server, http.MethodGet, bad, "", nil)
 		if r.Code != http.StatusBadRequest {
