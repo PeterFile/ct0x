@@ -216,7 +216,7 @@ it("同名频道独立展开，只在需要时读取预览，并在后台消息�
     reads.push(url);
     return Response.json({ items: [{
       id: "b", sequence: 5, sender_name: "夏", sender_id: "agent", source_kind: "member", created_at: "2026-12-01T04:01:00Z",
-      content: "**原文**", reply_to_message_id: "quoted", quote_excerpt: "引用说明",
+      content: "**原文**", reply_to_message_id: "quoted", quote_excerpt: "**引用说明**",
     }] });
   });
   const mounted = render(panel([first, other], 1, jump));
@@ -234,7 +234,10 @@ it("同名频道独立展开，只在需要时读取预览，并在后台消息�
   expect(button("支付 / 日常")).toHaveAttribute("aria-expanded", "false");
   fireEvent.click(button("到频道看原消息"));
   expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "b");
-  fireEvent.click(button("引用说明"));
+  const quote = button("引用说明");
+  expect(quote).toHaveAccessibleDescription("跳转到被引用的消息");
+  fireEvent.click(quote);
+  expect(jump).toHaveBeenCalledTimes(2);
   expect(jump).toHaveBeenCalledWith(expect.objectContaining({ project_id: "p2", channel_id: "c1" }), "quoted");
 });
 

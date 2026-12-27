@@ -342,6 +342,7 @@
   font-size: var(--text-body);
   font-weight: var(--weight-semibold);
 }
+.subarea-bar .subarea-parent:focus-visible { background: var(--color-selected-strong); box-shadow: none; }
 .subarea-parent svg { color: var(--color-muted); }
 .subarea-parent span { overflow: hidden; text-overflow: ellipsis; }
 .subarea-bar strong { font-size: var(--text-body); min-width: 4em; }

@@ -38,10 +38,10 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
                 {items.length === 1 && day + " "}{time.format(created)}
               </time>
             </header>
-            {quote && <button type="button" className="inbox-quote" aria-description="跳转到被引用的消息"
+            {quote && <Button type="button" variant="link" className="inbox-quote" aria-description="跳转到被引用的消息"
               onClick={() => onJump(scope, quote)}>
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
-            </button>}
+            </Button>}
             <MessageContent content={questionPreview(message, decision) ?? message.content} path={path} onPreview={setPreview} />
             {decision && <Button type="button" variant="link" className="inbox-jump" onClick={() => onDecision(decision)}>在收件箱查看问题</Button>}
             <Button type="button" variant="link" className="inbox-jump" onClick={() => onJump(scope, message.id)}>
