@@ -149,20 +149,12 @@ jobs:
             TestProductionAdapterPolicyReadBoundary TestRestrictedPTYAgent TestRestrictedTerminalDriver \
             TestRetiredNativeExecutionRejectsVerifierAddress TestRetiredNativeExecutionRejectsWorktreeVolume
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
-            TestRepositorySetupExecution TestRepositorySetupSandbox TestRepositorySetupFailure TestRepositorySetupExternalTools \
-            TestRepositorySetupCancellation TestRepositorySetupTimeout TestRepositorySetupDrainsChildren \
-            TestRepositorySetupDispatchRecheck TestRepositorySetupRestart TestRepositorySetupStopsOnCommandError \
-            TestRepositorySetupFreshContinuation TestRepositorySetupPauseResume TestRepositorySetupContinuation TestRepositorySetupPublishedContinuation \
             TestNativeExecutionScopePinsMatchingTerminalTree TestNativeExecutionScopeRecognizesPhysicalDirectoryReplacement \
             TestNativeExecutionScopeRejectsStaleAuthorization TestNativeExecutionScopeRemapsOnlyAuthorizedWorktree \
             TestNativeExecutionScopeResolvesMappedRootOnItsNode TestNativeExecutionScopeUsesClaimedDirectRoot \
             TestNativeInventoryRejectsPrivateDirectory TestNativeReconcileBindsDiskEvidenceBeforeReleasingClaims \
             TestRetiredNativeExecutionKeepsClaimsAfterRestart TestRetiredNativeExecutionSuppressesPendingWakeup \
-            TestFifthDriverEndToEnd \
-            TestSelectedTaskDelivery/multi TestSelectedTaskDelivery/second \
-            TestSelectedTaskDelivery/setup-multi TestSelectedTaskDelivery/setup-second \
-            TestSelectedSetupGrant TestSelectedSetupPauseResume TestSelectedSetupSwitchRestart TestSelectedSetupInterrupted \
-            TestSelectedSetupPublishedContinuation
+            TestFifthDriverEndToEnd
           python3 .github/scripts/go_required.py --race --timeout 6m ./internal/workspacefs \
             TestNativeInventoryDurableBindingAndCorruptReceipt TestNativeInventoryKernelScopeAndChanges \
             TestNativeInventoryRejectsReplacedRootsAndLimits
@@ -170,6 +162,38 @@ jobs:
             TestRetiredNativeExecutionRequiresScopedPlatformRecord
           python3 .github/scripts/go_required.py --race --timeout 6m ./cmd/workspace \
             TestWorkspaceSchedulesRestrictedPTYAgent
+
+  linux_repository_setup:
+    name: Linux repository setup and delivery
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install bubblewrap if absent
+        run: |
+          if ! command -v bwrap; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+      - name: Verify offline setup and delivery for selected repositories
+        env:
+          AW_REQUIRE_LINUX_SANDBOX: '1'
+          AW_REQUIRE_OFFLINE_SANDBOX_TEST: '1'
+        run: |
+          python3 .github/scripts/go_required.py --race --timeout 6m ./internal/platform \
+            TestRepositorySetupExecution TestRepositorySetupSandbox TestRepositorySetupFailure TestRepositorySetupExternalTools \
+            TestRepositorySetupCancellation TestRepositorySetupTimeout TestRepositorySetupDrainsChildren \
+            TestRepositorySetupDispatchRecheck TestRepositorySetupRestart TestRepositorySetupStopsOnCommandError \
+            TestRepositorySetupFreshContinuation TestRepositorySetupPauseResume TestRepositorySetupContinuation TestRepositorySetupPublishedContinuation \
+            TestSelectedTaskDelivery/multi TestSelectedTaskDelivery/second \
+            TestSelectedTaskDelivery/setup-multi TestSelectedTaskDelivery/setup-second \
+            TestSelectedSetupGrant TestSelectedSetupPauseResume TestSelectedSetupSwitchRestart TestSelectedSetupInterrupted \
+            TestSelectedSetupPublishedContinuation
 
   linux_opencode_acp:
     name: Linux OpenCode ACP
@@ -219,7 +243,7 @@ jobs:
         run: python3 .github/scripts/pr_policy.py
 
   go:
-    needs: [go_vet, go_race, linux_native_boundaries, linux_opencode_acp, pr_policy]
+    needs: [go_vet, go_race, linux_native_boundaries, linux_repository_setup, linux_opencode_acp, pr_policy]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
@@ -228,12 +252,14 @@ jobs:
           GO_VET: ${{ needs.go_vet.result }}
           GO_RACE: ${{ needs.go_race.result }}
           LINUX_NATIVE: ${{ needs.linux_native_boundaries.result }}
+          LINUX_REPOSITORY_SETUP: ${{ needs.linux_repository_setup.result }}
           OPEN_CODE_ACP: ${{ needs.linux_opencode_acp.result }}
           PR_POLICY: ${{ needs.pr_policy.result }}
         run: |
           test "$GO_VET" = success
           test "$GO_RACE" = success
           test "$LINUX_NATIVE" = success
+          test "$LINUX_REPOSITORY_SETUP" = success
           test "$OPEN_CODE_ACP" = success
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             test "$PR_POLICY" = success
