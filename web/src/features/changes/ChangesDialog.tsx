@@ -4,6 +4,7 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Badge } from "../../ui/Badge";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
 import { useScrollableContent } from "../../ui/useScrollableContent";
@@ -104,7 +105,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
                   <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} </span>
                     {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
-              <small className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</small>
+              <Badge className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
               {file.binary ? <small>二进制</small> : !sharedCount && <LineCounts files={[file]} />}
             </button>
           </li>)}</ul>

@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { AlertBanner } from "./Alert";
+import { EmptyState } from "./EmptyState";
 import "./read-state.css";
 
 function isEmptyData(data: unknown): boolean {
@@ -21,17 +23,18 @@ export function Data({ data, error, children, label, empty, retry, loading, skel
   loading?: boolean;
   skeleton?: "rows" | "detail";
 }) {
+  const failureId = useId();
   const showEmpty = data !== undefined && empty !== undefined && empty !== null && empty !== false &&
     !loading && !error && isEmptyData(data);
   return <>
-    {error && <div role="alert" className="button-row">
-      <span>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>
-      {retry && <button type="button" className="button-link" onClick={retry} disabled={loading}>
-        {loading ? "正在读取…" : `重新读取${label ?? ""}`}
-      </button>}
-    </div>}
+    {error && <AlertBanner variant="danger"
+      title={<span id={failureId}>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>}
+      action={retry && {
+        label: loading ? "正在读取…" : `重新读取${label ?? ""}`,
+        onClick: retry, disabled: loading, describedBy: failureId,
+      }} />}
     {data !== undefined ? (
-      showEmpty ? (typeof empty === "string" ? <p className="ops-empty">{empty}</p> : empty) : children
+      showEmpty ? (typeof empty === "string" ? <EmptyState variant="no-results" size="sm" title={empty} className="mx-auto py-3" /> : empty) : children
     ) : !error && (skeleton ? <div className="read-skeleton" data-kind={skeleton}>
       <p className="sr-only" role="status">正在读取{label}…</p>
       <div className="read-skeleton-bars" aria-hidden="true">

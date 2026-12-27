@@ -1,0 +1,5 @@
+.ui-kit .alert-success { background-color: var(--alert-success); }
+.ui-kit .alert-warning { background-color: var(--alert-warning); }
+.ui-kit .alert-danger { background-color: var(--alert-danger); }
+.empty-loader stop:first-child { stop-color: var(--ai-start); }
+.empty-loader stop:last-child { stop-color: var(--ai-end); }
