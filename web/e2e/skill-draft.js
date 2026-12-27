@@ -71,9 +71,23 @@ async page => {
       posts[1].project_id !== draft.project_id || posts[1].channel_id !== draft.channel_id) throw Error("提升回执与原快照不符");
   const detail = page.getByRole("region", { name: "技能详情" });
   await detail.getByText("用户安装", { exact: true }).waitFor();
-  await detail.getByText("查看技术标识", { exact: true }).click();
-  await detail.getByText(global.id, { exact: true }).waitFor();
-  await detail.getByText(global.content_sha256, { exact: true }).waitFor();
+  const facts = detail.getByText("查看技术标识", { exact: true });
+  const identifier = detail.getByText(global.id, { exact: true });
+  const digest = detail.getByText(global.content_sha256, { exact: true });
+  await facts.click();
+  await identifier.waitFor();
+  await digest.waitFor();
+  await facts.press("Space");
+  await digest.waitFor({ state: "hidden" });
+  await facts.press("Enter");
+  await facts.press("Space");
+  await facts.press("Enter");
+  await facts.evaluate(async node => {
+    await Promise.allSettled(node.closest("details").getAnimations({ subtree: true }).map(animation => animation.finished));
+  });
+  if (!await facts.evaluate(node => node === document.activeElement) || !await identifier.isVisible() || !await digest.isVisible()) {
+    throw Error("连续开合后技术标识不可见或焦点丢失");
+  }
   if (await promotion.count()) throw Error("全局快照仍可提升");
   await page.screenshot({ path: "skill-saved.png" });
   return "skill-draft-e2e passed";
