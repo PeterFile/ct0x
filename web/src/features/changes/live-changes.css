@@ -488,18 +488,7 @@
   color: var(--color-muted);
   font-weight: var(--weight-normal);
 }
-.workspace-file-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-.workspace-file-tabs button {
-  min-height: 28px;
-  padding: 0 10px;
-  font-size: var(--text-meta);
-  border-radius: var(--radius-sm);
-}
+.workspace-file-tabs { flex: none; }
 .workspace-file-body {
   overflow: auto;
   overscroll-behavior: contain;
