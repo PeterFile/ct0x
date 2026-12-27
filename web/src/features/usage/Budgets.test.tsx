@@ -175,7 +175,15 @@ it("按成员设置选模顺序，提交时保留其他成员的策略和预算"
   enter("添加候选模型", "small");
   enter("添加候选模型", "pro");
   expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
-  fireEvent.click(screen.getAllByRole("button", { name: "标记为订阅内" })[1]);
+  const [small, pro] = screen.getAllByRole("button", { name: "标记为订阅内", pressed: false });
+  fireEvent.click(pro);
+  expect(small).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "改用计价", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeEnabled();
+  press("改用计价");
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
+  fireEvent.click(pro);
+  expect(request).not.toHaveBeenCalledWith(budgetsPath, expect.objectContaining({ method: "PUT" }));
   press("上移 pro");
   press("保存选模策略");
   await screen.findByText("选模策略已保存，下一轮生效。");
