@@ -9,7 +9,7 @@
   padding: var(--segment-padding);
   gap: 2px;
   background: var(--surface);
-  border-radius: var(--radius-pill);
+  border-radius: calc(var(--segment-height) / 2 + var(--segment-padding));
 }
 .ui-segments[data-compact] { display: inline-flex; --segment-height: 24px; }
 .ui-segments > button {
