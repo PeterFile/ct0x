@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AlertBanner } from "./Alert";
@@ -14,6 +16,33 @@ it("受控提醒保留操作与关闭请求，交由调用方确定可见状态"
   fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
   expect(change).toHaveBeenCalledExactlyOnceWith(false);
   expect(screen.getByRole("alert")).toHaveTextContent("载入失败网络不可用");
+});
+
+it.each(["按钮", "链接"])("提醒操作%s禁用时变淡且不可触发，恢复后可以重试", kind => {
+  const styles = readFileSync(resolve(import.meta.dirname, "notices.css"), "utf8");
+  const retry = vi.fn();
+  const href = kind === "链接" ? "#retry" : undefined;
+  const banner = (disabled: boolean) => <>
+    <style>{styles}</style>
+    <AlertBanner title="载入失败" action={{ label: "重试", onClick: retry, href, disabled }} />
+  </>;
+  const { rerender } = render(banner(true));
+  const action = screen.getByText("重试");
+  if (href) {
+    expect(action).toHaveAttribute("aria-disabled", "true");
+    expect(action).not.toHaveAttribute("href");
+  } else {
+    expect(action).toBeDisabled();
+  }
+  expect(action).toHaveStyle({ opacity: "var(--opacity-disabled)", cursor: "not-allowed" });
+  fireEvent.click(action);
+  expect(retry).not.toHaveBeenCalled();
+
+  rerender(banner(false));
+  const enabled = screen.getByRole(href ? "link" : "button", { name: "重试" });
+  expect(enabled).not.toHaveStyle({ opacity: "var(--opacity-disabled)" });
+  fireEvent.click(enabled);
+  expect(retry).toHaveBeenCalledOnce();
 });
 
 it("空态支持不同标题级别和次要操作，加载中不重复提交", () => {
