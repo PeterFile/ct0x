@@ -24,6 +24,13 @@ func recordDirectFailure(tx domain.Transaction, t *domain.DirectTurn) error {
 }
 
 func saveDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.DirectTurn) error {
+	withdrawn, err := tx.WithdrawDirectQuestions(t.ID, "", t.UpdatedAt)
+	if err != nil {
+		return err
+	}
+	for _, id := range withdrawn {
+		emit(events, domain.EventDecision, domain.Scope{}, id)
+	}
 	switch t.State {
 	case domain.RunFailed, domain.RunAborted, domain.RunNotStarted:
 		if err := recordDirectFailure(tx, &t); err != nil {

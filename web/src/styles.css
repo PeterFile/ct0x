@@ -42,7 +42,7 @@ hr { border: 0; border-top: var(--border-rule); margin-block: var(--space-4); }
 }
 ::selection { background: var(--color-selection); color: var(--color-heading); }
 :focus-visible { outline: none; }
-:is(button, summary, a, [role=button], [role=menuitem], [tabindex="0"]):focus-visible {
+:is(button, summary, a, [role=button], [role=menuitem], [tabindex="0"]):focus-visible:where(:not(.ui-kit, .ui-kit .outline-none)) {
   background-color: var(--color-selected-strong);
   color: var(--color-heading);
 }
@@ -201,7 +201,7 @@ small, time { font-size: var(--text-meta); color: var(--color-muted); line-heigh
 .muted { color: var(--color-muted); }
 
 :where(.ws-form, .ops) button:not([type]),
-:where(.ops) button[type=submit],
+:where(.ops) button[type=submit]:where(:not(.ui-kit)),
 button.primary,
 .primary {
   background: var(--color-brand);
@@ -209,7 +209,7 @@ button.primary,
   color: var(--color-heading);
 }
 :where(.ws-form, .ops) button:not([type]):hover:not(:disabled),
-:where(.ops) button[type=submit]:hover:not(:disabled),
+:where(.ops) button[type=submit]:where(:not(.ui-kit)):hover:not(:disabled),
 button.primary:hover:not(:disabled),
 .primary:hover:not(:disabled) {
   background: var(--color-brand-hover);

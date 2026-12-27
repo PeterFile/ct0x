@@ -200,9 +200,12 @@ func TestDirectChatConcurrentHistories(t *testing.T) {
 	secondReq := nextRun(t, f.p)
 	if !strings.Contains(firstReq.Prompt, "甲一") || strings.Contains(firstReq.Prompt, "甲二") || !strings.Contains(secondReq.Prompt, "乙一") ||
 		strings.Contains(secondReq.Prompt, "甲一") || firstReq.SessionID == secondReq.SessionID || firstReq.PromptCacheKey == secondReq.PromptCacheKey ||
-		firstReq.CWD == secondReq.CWD || firstReq.MCPToken != "" || firstReq.MCPURL != "" || firstReq.OpenQuestion != nil ||
+		firstReq.CWD == secondReq.CWD || firstReq.MCPToken != "" || firstReq.MCPURL != "" || firstReq.OpenQuestion == nil ||
 		firstReq.ClaimToken == "" || firstReq.Boundary == nil || firstReq.Boundary.ProjectWorkDir != firstReq.CWD || strings.Contains(firstReq.Prompt, firstReq.ClaimToken) {
 		t.Fatal("两段私聊共用了执行身份、历史或工作区")
+	}
+	if _, err := firstReq.OpenQuestion(f.ctx, domain.NativeQuestion{Key: "forged", NativeSessionID: "other", Text: "能继续吗？"}); !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatal("没有原生接收身份的运行仍可发起提问", err)
 	}
 	waitFor(t, func() bool {
 		x, _ := f.s.DirectActivity(f.ctx, a.ID)

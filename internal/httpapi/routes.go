@@ -49,6 +49,20 @@ func localAccountRoute(route Route) Route {
 	return route
 }
 
+func decisionRoute(route Route) Route {
+	local := localAccountRoute(route)
+	handler := route.Handler
+	route.Handler = func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("decision")
+		if strings.HasPrefix(id, domain.DirectQuestionPrefix) || id == "" && r.URL.Query().Get("project_id") == "" {
+			local.Handler(w, r)
+			return
+		}
+		handler(w, r)
+	}
+	return route
+}
+
 func restRoutes(s domain.Service) []Route {
 	return []Route{
 		localAccountRoute(read("/api/v1/me/routing", "", func(q request) (domain.RoutingReport, error) { return s.Routing(q.ctx) })),
@@ -182,7 +196,7 @@ func restRoutes(s domain.Service) []Route {
 				return domain.Page[domain.InboxMessage]{}, domain.Invalid
 			}
 		}),
-		read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {
+		decisionRoute(read("/api/v1/me/pending-decisions", pageFields+" "+scopeFields+" status", func(q request) (domain.Page[domain.Decision], error) {
 			switch status := q.query.Get("status"); status {
 			case "", string(domain.DecisionOpen):
 				return s.PendingDecisions(q.ctx, q.scope, q.page)
@@ -191,7 +205,7 @@ func restRoutes(s domain.Service) []Route {
 			default:
 				return domain.Page[domain.Decision]{}, domain.Invalid
 			}
-		}),
+		})),
 		read("/api/v1/me/unknown-attempts", pageFields+" "+scopeFields, func(q request) (domain.Page[domain.UnknownAttempt], error) {
 			return s.UnknownAttempts(q.ctx, q.scope, q.page)
 		}),
@@ -455,9 +469,9 @@ func restRoutes(s domain.Service) []Route {
 		change(http.MethodPost, "/api/v1/me/inbox/read", "", http.StatusOK, func(q request, body domain.InboxReadInput, mutation domain.Mutation) (int, error) {
 			return s.MarkInboxRead(q.ctx, body, mutation)
 		}),
-		change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body domain.AnswerInput, mutation domain.Mutation) (domain.Decision, error) {
-			return s.AnswerDecision(q.ctx, q.id("decision"), body, mutation)
-		}),
+		decisionRoute(change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body decisionAnswerRequest, mutation domain.Mutation) (domain.Decision, error) {
+			return s.AnswerDecision(q.ctx, q.id("decision"), body.AnswerInput, mutation)
+		})),
 		change(http.MethodPost, projectPath+"/channels", "", http.StatusCreated, func(q request, body domain.ChannelInput, mutation domain.Mutation) (domain.Channel, error) {
 			return s.CreateChannel(q.ctx, q.id("project"), body, mutation)
 		}),
@@ -552,6 +566,9 @@ func restRoutes(s domain.Service) []Route {
 		})),
 		localAccountRoute(change(http.MethodPost, directChatsPath, "", http.StatusCreated, func(q request, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.CreateDirectChat(q.ctx, in, m)
+		})),
+		localAccountRoute(read(directChatPath+"/decisions", pageFields, func(q request) (domain.Page[domain.Decision], error) {
+			return s.DirectDecisions(q.ctx, q.id("chat"), q.page)
 		})),
 		localAccountRoute(read(directChatPath+"/messages", pageFields+" after_sequence message_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.DirectHistory(q.ctx, q.id("chat"), q.history)

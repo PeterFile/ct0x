@@ -283,6 +283,43 @@ it("拒绝原生操作后断线，重试只重送原来的拒绝", async () => {
   expect(new Headers(writes[1].headers).get("Idempotency-Key")).toEqual(new Headers(writes[0].headers).get("Idempotency-Key"));
 });
 
+it.each([["拒绝本次", "deny_once", 0], ["仅允许本次", "allow_once", 1]] as const)("私聊%s只对原问题生效，待确认记录不保存操作内容", async (label, permission, index) => {
+  const decision: Decision = {
+    id: "dq_permission", direct_chat_id: "chat", direct_chat_title: "月报", bot_id: "bot", project_id: "",
+    kind: "decision", relay: "direct_chat", version: 2, author_member_id: "", source_message_id: "m", author_turn_id: "turn",
+    status: "open", created_at: item.created_at, question: { action: "native_reply", permission: true,
+      text: "执行本次操作？", facts: "生成核对清单", options: [
+        { label: "拒绝本次", effect: "deny_once" }, { label: "仅允许本次", effect: "allow_once" },
+      ] },
+  };
+  const confirmed = {
+    ...decision, status: "answered", question: { ...decision.question, facts: undefined },
+    answer_id: "answer", answer_message_id: "reply", answer_progress: "saved", answered_at: item.created_at,
+    answer_option_index: index, answer_text: label,
+  };
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...confirmed, author_turn_id: "another" }))
+    .mockResolvedValueOnce(Response.json(confirmed));
+  vi.stubGlobal("fetch", send);
+  const view = render(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
+  click(label);
+  await screen.findByRole("button", { name: "重试" + label });
+  expect(localStorage.getItem("aw:v1:writes")).not.toContain("生成核对清单");
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)[0].answerOrigin).toEqual({ bot_id: "bot", project_id: "", author_turn_id: "turn" });
+  view.rerender(<DecisionCard decision={decision} onAnswer={vi.fn()} unavailable />);
+  expect(screen.queryByText("生成核对清单")).toBeNull();
+  expect(screen.queryByRole("button", { name: /允许|拒绝/ })).toBeNull();
+  view.rerender(<DecisionCard decision={decision} onAnswer={vi.fn()} />);
+  expect(send).toHaveBeenCalledTimes(1);
+  click("重试" + label);
+  await screen.findByText("答复已保存 " + label);
+  expect(send).toHaveBeenCalledTimes(2);
+  for (const [url, init] of send.mock.calls) {
+    expect(url).toBe("/api/v1/me/decisions/dq_permission/answer");
+    expect(JSON.parse(init.body)).toEqual({ version: 2, direct_source: { direct_chat_id: "chat", message_id: "m" }, permission });
+  }
+  expect(localStorage.getItem("aw:v1:writes")).toBe("[]");
+});
+
 it.each([{ permission: "unknown" }, { permission: "allow_once", text: "不会放行" }, {}])("单次操作的原选择不完整时没有重发按钮 %j", body => {
   const question: Decision = { ...item, question: { action: "native_reply", permission: true,
     text: "CLI 请求确认本次操作", facts: "运行测试" } };

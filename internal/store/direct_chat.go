@@ -104,7 +104,9 @@ const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
 		AND sequence>c.read_sequence ORDER BY sequence LIMIT 1),''),
 	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence)
-	FROM direct_chats c JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
+	FROM direct_chats c` + directChatVisibility
+
+const directChatVisibility = ` JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
 	JOIN execution_nodes n ON n.id=c.node_id AND n.is_default=1
 	LEFT JOIN projects p ON p.id=c.project_id
 	LEFT JOIN retired_direct_chats h ON h.chat_id=c.id

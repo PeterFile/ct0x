@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { errorText, pendingWrites, request } from "../../api/client";
 import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
-import type { DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
+import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
@@ -70,7 +70,8 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
   </div>;
 }
 
-export function DirectActivity({ chat, messages, revision, visible, refresh, onPreview }: {
+export function DirectActivity({ chat, messages, questions, revision, visible, refresh, onPreview }: {
+  questions?: ReadonlyMap<string, Decision>;
   chat: DirectChat; messages: Message[]; revision: number; visible: boolean; refresh: () => void; onPreview: (preview: PreviewReference) => void;
 }) {
   const path = directPath(chat.id);
@@ -80,6 +81,9 @@ export function DirectActivity({ chat, messages, revision, visible, refresh, onP
   const { data, error } = snapshot;
   const fresh = "revision" in snapshot && snapshot.revision === revision + tick;
   const state = data?.state;
+  const turn = data?.turn_id;
+  const waiting = state === "running" && turn && questions && Array.from(questions.values()).some(item =>
+    item.status === "open" && item.author_turn_id === turn && (!item.expires_at || Date.parse(item.expires_at) > Date.now()));
   const active = state === "queued" || state === "starting" || state === "running";
   const running = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -110,7 +114,7 @@ export function DirectActivity({ chat, messages, revision, visible, refresh, onP
             {data.text && <Avatar id={chat.bot_id} size={32} />}
             <span className="message-author">
               <MemberName id={chat.bot_id} tinted>{chat.bot_name}</MemberName>
-              <small role="status">{error ? "上次状态" : statuses[state]}</small>
+              <small role="status">{error ? "上次状态" : waiting ? "等待回答" : statuses[state]}</small>
             </span>
           </span>
         </header>
