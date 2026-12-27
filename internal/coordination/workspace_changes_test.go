@@ -2,6 +2,7 @@ package coordination
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -150,5 +151,26 @@ func TestWorkspaceChangesGitBaselineAndClear(t *testing.T) {
 	bus.ClearWorkspaceChanges("p1")
 	if _, ok := bus.WorkspaceChangesSnapshot("p1"); ok {
 		t.Fatal("expected snapshot cleared")
+	}
+}
+
+func TestWorkspaceChangesSeparateRepositoryFiles(t *testing.T) {
+	bus := NewEvents()
+	bus.StartWorkspaceChanges("project", "run", "member", "小林", false, "", nil)
+	var files []domain.WorkspaceFileChange
+	if err := json.Unmarshal([]byte(`[
+		{"key":"one","tree_id":"attempt","repository_id":"api","repository_name":"接口仓","path":"shared.txt","action":"edited","additions":1},
+		{"key":"two","tree_id":"second","repository_id":"web","repository_name":"网页仓","path":"shared.txt","action":"edited","additions":2}
+	]`), &files); err != nil {
+		t.Fatal(err)
+	}
+	bus.UpdateWorkspaceChanges("project", "run", files, "", false)
+	if snap, _ := bus.WorkspaceChangesSnapshot("project"); len(snap.Files) != 2 || snap.Files[0].Key != "one" || snap.Files[1].Key != "two" {
+		t.Errorf("live workspace collapsed repositories: %+v", snap)
+	}
+	bus.FinishWorkspaceChanges("project", "run", false, "", files, false)
+	snap, _ := bus.WorkspaceChangesSnapshot("project")
+	if snap.Live || len(snap.Files) != 2 || snap.Files[0].Key != "one" || snap.Files[1].Key != "two" || snap.Files[1].RunID != "run" {
+		t.Errorf("settled workspace collapsed repositories: %+v", snap)
 	}
 }

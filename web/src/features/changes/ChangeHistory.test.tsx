@@ -248,6 +248,104 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(screen.queryByRole("button", { name: /app\.ts/ })).toBeNull();
   });
 
+  it.each(["current", "history"])("opens the selected repository in %s even with duplicate paths", async mode => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const files = ["接口仓", "网页仓"].map((name, i) => ({
+      key: "key-" + i, path: "shared.txt", type: "modify" as const, additions: 1, deletions: 1,
+      tree_id: "tree-" + i, repository_id: "repo-" + i, repository_name: name,
+    }));
+    const run: RunChanges = {
+      ...scope, run_id: "turn", run_state: "succeeded", attempt_id: "tree-0", task_id: "task",
+      member_id: "m", member_name: "小林", trigger_message_id: "t", reply_message_id: "r",
+      created_at: "2026-12-25T09:00:00Z", source: "worktree", files,
+    };
+    const current = mode === "current" ? run.run_id : "another-turn";
+    const workspace = {
+      project_id: "p", is_git: false, live: false, turn_id: current, sequence: 1,
+      files: files.map(file => ({ ...file, action: "edited", run_id: current })),
+    };
+    const patch = "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-base\n+task-1\n";
+    const picked = { ...files[1], action: "edited", run_id: run.run_id };
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return workspace;
+      if (url === "/api/v1/projects/p/changes/turn/file?key=key-1") return { patch };
+      if (url === "/api/v1/projects/p/changes/turn/file?key=key-1&content=1") return { file: picked, content: "task-1", patch };
+      throw new Error("unexpected " + url);
+    });
+    render(<ProjectChanges context={panel(request as ApiRequest, {
+      focusedChange: { run, file: files[1], ticket: 1 },
+    })} />);
+    const rows = await screen.findAllByRole("button", { name: /shared\.txt/ });
+    await waitFor(() => expect(rows[1]).toHaveAttribute("aria-expanded", "true"));
+    expect(rows[0]).toHaveAttribute("aria-expanded", "false");
+    expect(rows[0]).toHaveTextContent("接口仓");
+    expect(rows[1]).toHaveTextContent("网页仓");
+    expect(Boolean(screen.queryByText("正在查看聊天历史轮次的变更"))).toBe(mode === "history");
+    expect(await screen.findByText("task-1")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+    const dialog = within(await screen.findByRole("dialog", { name: /网页仓.*shared\.txt/ }));
+    expect(await dialog.findByText("task-1")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "完整差异" }));
+    expect(dialog.getByText("base")).toBeVisible();
+    expect(dialog.getByText("task-1")).toBeVisible();
+    expect(request.mock.calls.some(([url]) => url.includes("/workspace-changes/file"))).toBe(false);
+  });
+
+  it("rejects mismatched worktree replies and retries with the saved patch if the copy is unavailable", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const file = {
+      key: "web-key", path: "shared.txt", tree_id: "web-tree", repository_id: "web", repository_name: "网页仓",
+      run_id: "turn", action: "edited", additions: 1, deletions: 1, preview: { lines: [] },
+    };
+    const patch = "diff --git a/shared.txt b/shared.txt\n--- a/shared.txt\n+++ b/shared.txt\n@@ -1 +1 @@\n-base\n+task-1\n";
+    let retry = false;
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return { ...settledWorkspace, files: [file] };
+      if (url !== "/api/v1/projects/p/changes/turn/file?key=web-key&content=1") throw new Error("unexpected " + url);
+      return retry ? { file, patch } : { file: { ...file, tree_id: "api-tree" }, content: "task-0", patch: "+task-0" };
+    });
+    render(<ProjectChanges context={panel(request as ApiRequest)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /shared\.txt/ }));
+    fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByRole("alert")).toBeVisible();
+    expect(dialog.queryByText(/task-0/)).toBeNull();
+    retry = true;
+    fireEvent.click(dialog.getByRole("button", { name: "重试" }));
+    expect(await dialog.findByText(/仅显示已保存的差异/)).toBeVisible();
+    expect(dialog.getByText("task-1")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "文件内容" })).toBeNull();
+    expect(request.mock.calls.some(([url]) => url.includes("/workspace-changes/file"))).toBe(false);
+  });
+
+  it("keeps an empty single-repository file distinct from an unavailable worktree", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    const run: RunChanges = {
+      ...scope, run_id: "turn", run_state: "succeeded", attempt_id: "attempt", task_id: "task",
+      member_id: "m", member_name: "小林", trigger_message_id: "t", reply_message_id: "r",
+      created_at: "2026-12-25T09:00:00Z", source: "worktree",
+      files: [{ key: "empty", path: "empty.txt", type: "modify", additions: 0, deletions: 1 }],
+    };
+    const patch = "diff --git a/empty.txt b/empty.txt\n--- a/empty.txt\n+++ b/empty.txt\n@@ -1 +0,0 @@\n-before\n";
+    const request = vi.fn(async (url: string) => {
+      if (url === "/api/v1/projects/p/workspace-changes") return settledWorkspace;
+      if (url === "/api/v1/projects/p/changes/turn/file?key=empty") return { patch };
+      if (url === "/api/v1/projects/p/changes/turn/file?key=empty&content=1") {
+        return { file: { ...run.files[0], tree_id: run.attempt_id, run_id: run.run_id, action: "edited" }, content: "", patch };
+      }
+      throw new Error("unexpected " + url);
+    });
+    render(<ProjectChanges context={panel(request as ApiRequest, {
+      focusedChange: { run, file: run.files[0], ticket: 1 },
+    })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "打开文件" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(await dialog.findByText("空文件")).toBeVisible();
+    expect(dialog.queryByText(/无法核对工作副本/)).toBeNull();
+    fireEvent.click(dialog.getByRole("button", { name: "完整差异" }));
+    expect(dialog.getByText("before")).toBeVisible();
+  });
+
   it("links from chat clicks to current live rows or falls back cleanly to historical run view", async () => {
     vi.stubGlobal("EventSource", MockEventSource);
     const historicalRun: RunChanges = {

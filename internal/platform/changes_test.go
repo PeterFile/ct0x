@@ -165,6 +165,39 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if response := libraryRequest(t, api, "GET", "/api/v1/projects/other/changes"+filePath, "", "", nil); response.Code != 404 {
 		t.Fatalf("越权读取 HTTP %d", response.Code)
 	}
+	type filePage struct {
+		File    domain.WorkspaceFileChange
+		Content *string
+		Patch   string
+	}
+	readFile := func(name string) filePage {
+		t.Helper()
+		url := path + "/" + string(item.RunID) + "/file?key=" + files[name].Key + "&content=1"
+		return libraryResponse[filePage](t, libraryRequest(t, api, "GET", url, "", "", nil), 200)
+	}
+	if got := readFile("note.txt"); got.Content == nil || *got.Content != "after\nsecond\n" || got.Patch != want {
+		t.Fatalf("single worktree file = %+v", got)
+	}
+	if got, err := f.s.WorkspaceFile(f.ctx, f.scope.ProjectID, "note.txt", item.RunID); err != nil || got.Content != "after\nsecond\n" || got.Patch != want {
+		t.Fatalf("single worktree by path = %+v, err = %v", got, err)
+	}
+	if got := readFile("drop.txt"); got.File.Action != domain.LiveChangeDeleted || got.Content != nil || !strings.Contains(got.Patch, "-removed") {
+		t.Fatalf("deleted file = %+v", got)
+	}
+	if got := readFile("bin.dat"); !got.File.Binary || got.Content != nil {
+		t.Fatalf("binary file = %+v", got)
+	}
+	archived := true
+	if _, err := f.s.UpdateProject(f.ctx, f.scope.ProjectID, domain.ScopeUpdate{Archived: &archived}, key("archive project changes")); err != nil {
+		t.Fatal(err)
+	}
+	if res := libraryRequest(t, api, "GET", path+filePath+"&content=1", "", "", nil); res.Code != 404 {
+		t.Fatalf("archived project file status = %d", res.Code)
+	}
+	archived = false
+	if _, err := f.s.UpdateProject(f.ctx, f.scope.ProjectID, domain.ScopeUpdate{Archived: &archived}, key("restore project changes")); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.s.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -195,15 +228,19 @@ func TestWorktreeChangesHistory(t *testing.T) {
 	if patch.Patch != want || patch.Partial {
 		t.Fatalf("历史差异与执行结束时 Git 不符 %q，预期 %q", patch.Patch, want)
 	}
+	if got := readFile("note.txt"); got.Content != nil || got.Patch != want {
+		t.Fatalf("changed worktree after restart = %+v", got)
+	}
 	if data, err := os.ReadFile(filepath.Join(repo, "note.txt")); err != nil || string(data) != "private user edit\n" {
 		t.Fatalf("源目录已变更 %v", err)
 	}
 	verifyChangesBrowser(t, f.s, "changes")
-	archived := true
+	archived = true
 	if _, err := f.s.UpdateChannel(f.ctx, f.scope, domain.ScopeUpdate{Archived: &archived}, key("archive changes")); err != nil {
 		t.Fatal(err)
 	}
-	if hasChanges() || len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 {
+	if hasChanges() || len(list("")) != 0 || libraryRequest(t, api, "GET", path+filePath, "", "", nil).Code != 404 ||
+		libraryRequest(t, api, "GET", path+filePath+"&content=1", "", "", nil).Code != 404 {
 		t.Fatal("归档后仍能访问变更")
 	}
 }
