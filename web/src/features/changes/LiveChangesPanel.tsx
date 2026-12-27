@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   DiffPreview,
   FileChange,
@@ -305,7 +305,7 @@ export function LiveChangesView({
 
   const history = useMemo(() => focusedRun?.project_id === projectId ? runToWorkspaceChanges(focusedRun) : undefined, [focusedRun, projectId]);
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     if (!focusTicket || handledTicket.current === focusTicket || (loading && !data)) return;
     function match(files: WorkspaceFileChange[] = []) {
       if (!focusedFileKey && !focusedFilePath) return undefined;
