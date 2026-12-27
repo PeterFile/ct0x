@@ -104,7 +104,7 @@
   .budget-toggle strong { order: 1; flex-basis: 100%; }
 }
 @media (pointer: coarse) {
-  .ops[data-section="usage"] .budgets :is(button, input, select):where(:not(.ui-number-input *, .ui-select *)) {
+  .ops[data-section="usage"] .budgets :is(button, input, select):where(:not(.ui-number-input *)) {
     min-width: 44px;
     min-height: 44px;
   }

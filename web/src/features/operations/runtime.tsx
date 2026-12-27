@@ -6,11 +6,11 @@ import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
-import { Select } from "../../ui/Select";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
+import { Select } from "../../ui/Select";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
   ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,

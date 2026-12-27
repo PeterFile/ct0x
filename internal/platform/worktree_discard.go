@@ -105,6 +105,11 @@ func (s *Service) inspectDiscardWorktree(ctx context.Context, state discardWorkt
 		}
 		return state.record, nil
 	}
+	if state.synced == nil || state.synced.RootKey != "" {
+		if err := state.checkSyncRoot(ctx, false); err != nil {
+			return domain.WorktreeDiscardRecord{}, err
+		}
+	}
 	if state.application.State == domain.WorktreeApplicationApplied {
 		if err := checkWorktreeRoot(state.root, state.application.ResourceKey); err != nil {
 			return domain.WorktreeDiscardRecord{}, err

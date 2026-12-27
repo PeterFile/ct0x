@@ -11,28 +11,8 @@
 .bot-documents h2 { font-size: var(--text-body); }
 .bot-documents .page-heading { gap: var(--space-2); }
 .bot-documents :is(.page-heading, .button-row) button { min-height: var(--control-height); }
-.document-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  border-bottom: var(--border-rule);
-}
-.document-tabs button {
-  min-height: var(--control-height);
-  color: var(--color-secondary);
-  font: var(--text-compact) var(--font-mono);
-  background: transparent;
-  padding: 0 var(--space-2);
-  border: 0;
-  border-block-end: 2px solid transparent;
-  border-radius: 0;
-}
-.document-tabs button[aria-selected=true] {
-  color: var(--color-heading);
-  border-block-end-color: var(--color-indicator);
-}
-.document-tabs button:hover:not(:disabled) { background: var(--color-hover); }
-.document-tabs button:focus-visible { background: var(--color-selected-strong); }
+.bot-documents .document-tabs { gap: var(--space-3); }
+.document-tabs [role=tab] { font-family: var(--font-mono); }
 .document-purpose, .document-location, .document-version, .document-unsaved, .document-actions > span {
   color: var(--color-secondary);
   font-size: var(--text-compact);
@@ -111,5 +91,5 @@
   .document-editors textarea[readonly] { height: 7rem; }
 }
 @media (pointer: coarse) {
-  .bot-documents :is(.page-heading, .button-row, .document-tabs, .document-versions) button { min-height: 44px; }
+  .bot-documents :is(.page-heading, .button-row, .document-versions) button, .document-tabs [role=tab] { min-height: 44px; }
 }

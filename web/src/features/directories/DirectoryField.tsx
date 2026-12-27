@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Breadcrumbs } from "../../ui/Breadcrumb";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { ApiError, errorText, request } from "../../api/client";
@@ -61,13 +62,20 @@ function browseError(error: unknown) {
   return errorText(error);
 }
 
+function directoryTrail(page: DirectoryPage, previous: string[]) {
+  if (!page.parent_path || page.parent_path === page.path) return [page.path];
+  const parent = previous.indexOf(page.parent_path);
+  const ancestors = parent < 0 ? [page.parent_path] : previous.slice(0, parent + 1);
+  return [...ancestors, page.path];
+}
+
 function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: PickerProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const locationId = useId();
   const reasonId = useId();
   const opening = useRef(true);
-  const [target, setTarget] = useState({ path: initialPath });
+  const [target, setTarget] = useState<{ path?: string; previous: string[] }>({ path: initialPath, previous: [] });
   const [addressDraft, setAddressDraft] = useState<string>();
   const [view, setView] = useState<DirectoryView>({ state: "loading" });
 
@@ -93,7 +101,7 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
 
   function visit(path?: string) {
     setAddressDraft(undefined);
-    setTarget({ path });
+    setTarget({ path, previous: trail });
     setView({ state: "loading" });
   }
 
@@ -103,6 +111,7 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
   }
 
   const page = view.state === "ready" ? view.page : undefined;
+  const trail = page ? directoryTrail(page, target.previous) : [];
   const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
   const edited = page && address !== page.path;
@@ -135,6 +144,9 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
         </button>
         <button type="button" className="button-ghost" onClick={() => visit()}>个人目录</button>
       </div>
+      {page && <Breadcrumbs aria-label="目录层级" items={trail.map(path => ({
+        id: path, label: path.slice(path.lastIndexOf("/") + 1) || "/",
+      }))} onNavigate={(_, index) => visit(trail[index])} />}
       {view.state === "loading" && <p id={reasonId} role="status">{reason}</p>}
       {view.state === "error" && <p id={reasonId} className="ui-callout" data-tone="danger" role="alert">{reason}</p>}
       {page && <>

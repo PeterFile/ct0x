@@ -31,7 +31,7 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     align-items: center;
     gap: 8px;
   }
-  select.ui-select.ui-field > button {
+  select.ui-kit.ui-field.ui-select > button {
     all: unset;
     flex: 1;
     min-width: 0;

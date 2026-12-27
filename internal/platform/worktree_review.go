@@ -14,15 +14,20 @@ import (
 )
 
 type worktreeReviewState struct {
-	treeID      domain.ID
-	repository  *domain.ProjectRepository
-	attempt     domain.Attempt
-	turn        domain.Turn
-	root        string
-	nodeRoot    string
-	seal        domain.WorktreeSeal
-	application domain.WorktreeApplication
-	volume      *domain.WorktreeVolumeRecord
+	syncs        repositorySync
+	synced       *domain.WorktreeSyncRecord
+	original     *domain.Worktree
+	originalKey  string
+	repositoryID domain.ID
+	treeID       domain.ID
+	repository   *domain.ProjectRepository
+	attempt      domain.Attempt
+	turn         domain.Turn
+	root         string
+	nodeRoot     string
+	seal         domain.WorktreeSeal
+	application  domain.WorktreeApplication
+	volume       *domain.WorktreeVolumeRecord
 }
 
 func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktreeReviewState, error) {
@@ -31,7 +36,22 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if err != nil {
 		return state, err
 	}
-	state.treeID = attemptID
+	state.treeID, state.repositoryID = attemptID, projectID
+	originalID := attemptID
+	for _, x := range a.WorktreeSyncs {
+		if x.TreeID != attemptID {
+			continue
+		}
+		record, err := r.WorktreeSync(projectID, attemptID)
+		if err != nil {
+			return state, err
+		}
+		if record.WorktreeSync != x || record.AttemptID != a.ID || record.ChannelID != a.ChannelID || record.TaskID != a.TaskID || record.TaskRevision != a.TaskRevision {
+			return state, syncWorktreeUnavailable
+		}
+		originalID, state.synced = record.OriginalTreeID, &record
+		break
+	}
 	repos, err := r.TaskRepositories(domain.Scope{ProjectID: a.ProjectID, ChannelID: a.ChannelID}, a.TaskID)
 	if err != nil {
 		return state, err
@@ -42,8 +62,8 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 		}
 		a.Worktree = nil
 		for i, tree := range a.RepositoryWorktrees {
-			if tree.ID == attemptID && i < len(repos) && tree.RepositoryID == repos[i].ID && (i == 0) == (tree.ID == a.ID) {
-				state.repository = &repos[i]
+			if tree.ID == originalID && i < len(repos) && tree.RepositoryID == repos[i].ID && (i == 0) == (tree.ID == a.ID) {
+				state.repository, state.repositoryID = &repos[i], tree.RepositoryID
 				a.Worktree = tree.Worktree
 				break
 			}
@@ -51,6 +71,25 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	}
 	if a.Worktree == nil || a.TurnID == "" {
 		return state, domain.PreconditionFailed
+	}
+	if state.repository == nil && originalID != a.ID {
+		return state, syncWorktreeUnavailable
+	}
+	state.syncs = syncForRepository(a, state.repositoryID)
+	if record := state.synced; record != nil {
+		if record.RepositoryID != state.repositoryID {
+			return state, syncWorktreeUnavailable
+		}
+		state.original, a.Worktree = a.Worktree, &record.Worktree
+	} else if latest := state.syncs.current; latest != nil {
+		record, err := r.WorktreeSync(projectID, latest.TreeID)
+		if err != nil {
+			return state, err
+		}
+		if record.OriginalTreeID != attemptID || record.AttemptID != a.ID {
+			return state, syncWorktreeUnavailable
+		}
+		state.originalKey = record.OriginalKey
 	}
 	state.attempt = a
 	state.turn, err = r.Turn(a.TurnID)
@@ -87,12 +126,17 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if err != nil {
 		return state, err
 	}
-	if state.repository != nil && state.volume != nil {
+	if (state.repository != nil || state.synced != nil) && state.volume != nil {
 		return state, domain.PreconditionFailed
 	}
 	state.seal, err = r.WorktreeSeal(projectID, attemptID)
 	if err != nil {
 		return state, err
+	}
+	if x := state.synced; x != nil && x.Status != domain.WorktreeSyncPending {
+		if err := verifySyncHistory(r, *x, state.seal); err != nil {
+			return state, err
+		}
 	}
 	state.application, err = r.WorktreeApplication(projectID, attemptID)
 	if errors.Is(err, domain.NotFound) {
@@ -104,7 +148,7 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.ProjectRoot, error) {
 	var sourceRoot domain.ProjectRoot
 	a := state.attempt
-	if a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" {
+	if !state.current() || a.Worktree.State != domain.WorktreeActive || state.seal.Revision == "" {
 		return sourceRoot, domain.PreconditionFailed
 	}
 	if err := requireNoPendingWorktreeDiscard(r, a.ProjectID, state.treeID); err != nil {
@@ -149,6 +193,9 @@ func worktreeApplyRoot(r domain.Reader, state worktreeReviewState) (domain.Proje
 	for _, g := range sources {
 		if g.ResolvedRoot != state.nodeRoot || g.MemberID != state.turn.MemberID {
 			continue
+		}
+		if state.synced != nil {
+			return g, verifyContinuationRoots(r, state, g)
 		}
 		for _, root := range roots {
 			if root.Scope == scope && root.AttemptID == a.ID && root.MemberID == state.turn.MemberID &&
@@ -210,6 +257,12 @@ func (s *Service) visitAttemptWorktree(ctx context.Context, state worktreeReview
 	a := state.attempt
 	if state.volume != nil {
 		return s.visitVolumeWorktree(ctx, a, state.root, *state.volume, live, visit)
+	}
+	if state.synced != nil && state.synced.Status == domain.WorktreeSyncPending {
+		return workspacefs.WorktreePreview{}, syncWorktreePending
+	}
+	if err := state.checkSyncRoot(ctx, false); err != nil {
+		return workspacefs.WorktreePreview{}, err
 	}
 	return workspacefs.VisitWorktreeDiff(ctx, state.root, filepath.Join(s.cfg.DataDir, "worktrees"), state.treeID, *a.Worktree, visit)
 }
@@ -289,6 +342,20 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 	if live {
 		out.ApplyReason = "当前显示执行中的差异。工作完成且工作树封存后可手动合回"
 		return out, nil
+	}
+	if !state.latestSealed() {
+		out.ApplyReason = "这棵工作树已由同步版本替代，可继续查看、导出或单独清理"
+		return out, nil
+	}
+	if state.syncs.pending {
+		out.ApplyReason = syncWorktreePending.Message
+		return out, nil
+	}
+	if state.seal.Revision == out.Revision {
+		if head, err := workspacefs.ResolveWorktreeBase(ctx, state.root); err == nil && head != preview.BaseCommit {
+			_, err = s.checkWorktreeTarget(ctx, state, worktreeSyncSource)
+			out.SyncPreview = err == nil
+		}
 	}
 	if state.attempt.State != domain.RunSucceeded {
 		out.ApplyReason = "请等本次工作树执行成功后再确认合回"
@@ -384,8 +451,12 @@ func (s *Service) visitReviewedDiff(ctx context.Context, projectID, attemptID do
 }
 
 func (s *Service) checkWorktreeApplication(ctx context.Context, state worktreeReviewState) (string, error) {
+	return s.checkWorktreeTarget(ctx, state, worktreeApplyRoot)
+}
+
+func (s *Service) checkWorktreeTarget(ctx context.Context, state worktreeReviewState, target func(domain.Reader, worktreeReviewState) (domain.ProjectRoot, error)) (string, error) {
 	sourceRoot, err := view(ctx, s, func(r domain.Reader) (domain.ProjectRoot, error) {
-		sourceRoot, err := worktreeApplyRoot(r, state)
+		sourceRoot, err := target(r, state)
 		if err != nil {
 			return sourceRoot, err
 		}
@@ -462,12 +533,18 @@ func (s *Service) ApplyWorktree(ctx context.Context, projectID, attemptID domain
 	if err != nil {
 		return out, err
 	}
+	if !state.current() {
+		return out, syncWorktreeUnavailable
+	}
 	if state.application.State != domain.WorktreeApplicationApplied {
 		release, err := s.guardWorktreeRoots(ctx, state.root, state.attempt.Worktree.Path)
 		if err != nil {
 			return out, err
 		}
 		defer release()
+		if err := state.checkSyncRoot(ctx, false); err != nil {
+			return out, err
+		}
 	}
 	if state.application.State == domain.WorktreeApplicationUnapplied {
 		if err := dropWorktreeApplication(ctx, state, state.application); err != nil {
@@ -638,7 +715,7 @@ func (s *Service) publishWorktreeCommit(ctx context.Context, state worktreeRevie
 	if application.Merge != nil {
 		commit, err = s.prepareThreeWayApplication(ctx, state, application)
 	} else if state.volume != nil {
-		commit, err = workspacefs.PrepareWorktreeVolumeCommit(ctx, state.root, s.worktreeVolumesDir(), a.ID,
+		commit, err = workspacefs.PrepareWorktreeVolumeCommit(ctx, state.root, s.worktreeVolumesDir(), state.treeID,
 			state.volume.Generation, state.volume.Snapshot, application)
 	} else {
 		dir := filepath.Join(s.cfg.DataDir, "worktrees")
@@ -728,6 +805,10 @@ func verifyRepositoryTree(r domain.Reader, state worktreeReviewState) error {
 	if err != nil {
 		return err
 	}
+	originalPath := a.Worktree.Path
+	if state.original != nil {
+		originalPath = state.original.Path
+	}
 	var key string
 	var bound bool
 	for _, root := range roots {
@@ -737,12 +818,21 @@ func verifyRepositoryTree(r domain.Reader, state worktreeReviewState) error {
 		if root.ResolvedRoot == source.ResolvedRoot && root.ResourceKey == source.ResourceKey {
 			bound = true
 		}
-		if root.ResolvedRoot == a.Worktree.Path {
+		if root.ResolvedRoot == originalPath {
 			key = root.ResourceKey
 		}
 	}
 	if !bound {
 		return domain.Forbidden
+	}
+	if x := state.synced; x != nil {
+		if key == "" || key != x.OriginalKey || x.RepositoryID != source.ID || x.SourceKey != source.ResourceKey {
+			return domain.Forbidden
+		}
+		key = x.RootKey
+		if key == "" && x.Status == domain.WorktreeSyncPending {
+			return nil
+		}
 	}
 	if key == "" && a.State == domain.RunNotStarted || a.Worktree.State == domain.WorktreeReleased {
 		return nil

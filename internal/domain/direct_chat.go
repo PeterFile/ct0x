@@ -12,8 +12,38 @@ type DirectChatInput struct {
 	ProjectID ID     `json:"project_id,omitempty"`
 }
 
+type BranchSource struct {
+	ProjectID    ID `json:"project_id,omitempty"`
+	ChannelID    ID `json:"channel_id,omitempty"`
+	SubareaID    ID `json:"subarea_id,omitempty"`
+	DirectChatID ID `json:"direct_chat_id,omitempty"`
+	MessageID    ID `json:"message_id"`
+}
+
+type BranchInput struct {
+	Source BranchSource `json:"source"`
+	BotID  ID           `json:"bot_id"`
+	Title  string       `json:"title,omitempty"`
+	Model  *BotModel    `json:"model,omitempty"`
+}
+
+type ChatBranch struct {
+	Source          BranchSource `json:"source"`
+	SourceTitle     string       `json:"source_title"`
+	MessageCount    int          `json:"message_count"`
+	AnchorMessageID ID           `json:"anchor_message_id"`
+	Model           *BotModel    `json:"model,omitempty"`
+}
+
+type BranchMessage struct {
+	Message
+	AttachmentNames []string
+}
+
 type DirectChat struct {
 	DirectChatInput
+	Branch               *ChatBranch     `json:"branch,omitempty"`
+	ParentGeneration     int64           `json:"-"`
 	ID                   ID              `json:"id"`
 	BotName              string          `json:"bot_name"`
 	BotAvatar            BotAvatar       `json:"bot_avatar"`
@@ -82,6 +112,7 @@ type DirectChatService interface {
 	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
+	CreateBranch(context.Context, BranchInput, Mutation) (DirectChat, error)
 	DirectHistory(context.Context, ID, HistoryQuery) (Page[Message], error)
 	SendDirectMessage(context.Context, ID, DirectMessageInput, Mutation) (MessageResult, error)
 	ReadDirectChat(context.Context, ID, DirectReadInput, Mutation) (DirectChat, error)
@@ -99,6 +130,7 @@ type DirectChatReader interface {
 	DirectChat(ID) (DirectChat, error)
 	DirectHistory(ID, HistoryQuery) (Page[Message], error)
 	DirectMessage(ID, ID) (Message, error)
+	BranchMessages(BranchSource, int64, int64) ([]BranchMessage, error)
 	DirectContext(ID, int64, int64) ([]Message, error)
 	DirectAttachment(ID, ID) (Attachment, error)
 	DirectMessageFiles(ID, ID) ([]Attachment, error)
@@ -115,6 +147,7 @@ type DirectChatTransaction interface {
 	RecordDirectReply(Decision, NativeReplyState) error
 	WithdrawDirectQuestions(ID, ID, time.Time) ([]ID, error)
 	InsertDirectChat(DirectChat) error
+	InsertChatBranch(DirectChat) error
 	MarkDirectRead(ID, int64) error
 	SaveDirectSession(ID, DirectSession, DirectSession) error
 	InsertDirectMessage(Message) (Message, error)

@@ -25,5 +25,5 @@
 .skill-import article { padding-block-end: var(--space-2); }
 .skill-import :is(input, code) { min-width: 0; }
 @media (pointer: coarse) {
-  .ops .skill-import :is(input:not([type=checkbox]), select, button, .ops-check, summary):where(:not(.ui-select *)) { min-height: 44px; }
+  .ops .skill-import :is(input:not([type=checkbox]), select, button, .ops-check, summary) { min-height: 44px; }
 }

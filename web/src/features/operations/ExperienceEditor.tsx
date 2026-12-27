@@ -1,7 +1,8 @@
-import { type ChangeEvent, type ReactNode, useId, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useRef, useState } from "react";
 import { pendingWrites } from "../../api/client";
 import type { ExperienceInput, ProjectExperience, Scope } from "../../api/types";
-import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { ExperienceMessages } from "./ExperienceMessages";
 import type { useExperienceDraft } from "./experience-draft";
 import { Form, Submit } from "../../ui/FormControls";
@@ -19,7 +20,6 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
   const discard = useRef<HTMLDialogElement>(null);
   const discardTrigger = useRef<HTMLButtonElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
-  const discardSummaryId = useId();
   const composing = useRef(false);
   const busy = write.busy || !!draft.pending;
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "频道 " + scope.channel_id;
@@ -94,35 +94,19 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         </div>
       </footer>
     </Form>
-    <dialog ref={discard} className="ui-dialog task-discard-dialog" aria-label="丢弃经验草稿" aria-describedby={discardSummaryId}
-      onCancel={event => {
-        if (composing.current) event.preventDefault();
-      }}
+    <Dialog ref={discard} tone="danger" title="丢弃经验草稿？" aria-label="丢弃经验草稿" closeLabel="关闭丢弃草稿"
+      description={<>将清除「{target}」中尚未保存的内容和来源选择。丢弃后无法恢复。{pending.length > 0 && "待确认的原请求仍可在「写入待确认」核对。"}</>} busy={busy}
+      onCancel={event => { if (composing.current) event.preventDefault(); }}
+      onKeyDown={event => { if (event.key === "Escape" && composing.current) event.preventDefault(); }}
       onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}
-      onKeyDown={event => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) event.preventDefault();
-      }}
-      onClick={event => { if (event.target === event.currentTarget) discard.current?.close(); }}>
-      <header className="ui-dialog-header">
-        <h3>丢弃经验草稿？</h3>
-        <button type="button" className="icon-button" aria-label="关闭丢弃草稿" onClick={() => discard.current?.close()}>
-          <Icon name="close" size={16} />
-        </button>
-      </header>
-      <div className="ui-dialog-body">
-        <p id={discardSummaryId}>将清除「{target}」中尚未保存的内容和来源选择。丢弃后无法恢复。{pending.length > 0 && "待确认的原请求仍可在「写入待确认」核对。"}</p>
-      </div>
-      <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" ref={keep} onClick={() => discard.current?.close()}>继续编辑</button>
-        <button type="button" className="danger-solid" disabled={busy || context.readOnly} onClick={() => {
+      footer={<>
+        <Button variant="secondary" ref={keep} disabled={busy} onClick={() => discard.current?.close()}>继续编辑</Button>
+        <Button variant="destructive" disabled={busy || context.readOnly} onClick={() => {
           discard.current?.close();
           write.dismiss();
           editor.discard();
           onLeave();
-        }}>确认丢弃</button>
-      </footer>
-    </dialog>
+        }}>确认丢弃</Button>
+      </>} />
   </div>;
 }
