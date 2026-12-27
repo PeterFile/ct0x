@@ -96,6 +96,7 @@ export function Chart(props: ChartProps) {
   for (let i = step; i <= (prediction?.points.length ?? 0); i += step) grid.push(last + i);
 
   const lowX = x(low) * share;
+  const presenceKey = reduce && !visible ? "hidden" : "animated";
   const exit = { opacity: 0 };
   const fade = { duration: reduce ? 0 : 0.2 };
   return <section aria-label={props["aria-label"]} className={`ui-kit ui-chart ${props.className ?? ""}`}
@@ -109,7 +110,7 @@ export function Chart(props: ChartProps) {
       {prediction && <div className="ui-chart-control">{prediction.control}</div>}
     </div>
     {prediction && <div className="ui-chart-legend">
-      <AnimatePresence initial={false}>
+      <AnimatePresence key={presenceKey} initial={false}>
         {visible && <motion.span initial={false} exit={exit} transition={fade}>{prediction.label}</motion.span>}
       </AnimatePresence>
     </div>}
@@ -128,7 +129,7 @@ export function Chart(props: ChartProps) {
           <g className="ui-chart-series" style={{ transform: `translateY(${(upper - max) / height * 156}px) scale(${share}, ${range / height})` }}>
             <path fill={`url(#${gradient})`} d={area} />
             {!selection && <path fill="none" d={line} stroke={ink} vectorEffect="non-scaling-stroke" />}
-            <AnimatePresence initial={false}>
+            <AnimatePresence key={presenceKey} initial={false}>
               {visible && <motion.g initial={false} exit={exit} transition={reduce ? { duration: 0 } : { delay: 0.03, duration: 0.32 }}>
                 <path fill={ink} fillOpacity={0.16}
                   d={`M${end}L${future("upper").join("L")}L${future("lower").reverse().join("L")}Z`} />
@@ -155,7 +156,7 @@ export function Chart(props: ChartProps) {
     <div className="ui-chart-axis">
       <span>{props.startLabel}</span>
       <span className="ui-chart-current" style={{ left: percent(share) }}>{props.endLabel}</span>
-      <AnimatePresence initial={false}>
+      <AnimatePresence key={presenceKey} initial={false}>
         {visible && <motion.span initial={false} exit={exit} transition={fade}>{prediction.endLabel}</motion.span>}
       </AnimatePresence>
     </div>
