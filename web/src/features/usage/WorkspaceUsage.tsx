@@ -5,6 +5,7 @@ import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLi
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
+import { Input } from "../../ui/Input";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select } from "../../ui/Select";
 import { Treemap } from "../../ui/Treemap";
@@ -76,6 +77,7 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
   }, [period]);
   const changed = draft.from !== period.from || draft.to !== period.to;
   const required = Boolean(period.from || draft.from || draft.to);
+  const validation = invalid ? "error" : "none";
   function edit(next: Period) {
     setDraft(next);
     if (!next.from || !next.to || next.from <= next.to) setInvalid(false);
@@ -98,10 +100,10 @@ function Dates({ period, onChange }: { period: Period; onChange: (period: Period
       onChange(draft);
     }}>
       <DateRangePicker mode="range" label="日历选取" value={draft} onChange={edit} />
-      <input type="date" name="from" aria-label="开始日期" aria-invalid={invalid || undefined} value={draft.from} required={required}
+      <Input type="date" name="from" aria-label="开始日期" validation={validation} value={draft.from} required={required}
         onChange={event => edit({ ...draft, from: event.target.value })} />
       <span>至</span>
-      <input type="date" name="to" aria-label="结束日期" aria-invalid={invalid || undefined} value={draft.to} required={required}
+      <Input type="date" name="to" aria-label="结束日期" validation={validation} value={draft.to} required={required}
         onChange={event => edit({ ...draft, to: event.target.value })} />
       <Button type="submit" variant="primary">查询</Button>
     </form>
