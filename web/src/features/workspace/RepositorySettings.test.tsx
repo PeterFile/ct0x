@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { ScopeSettings } from "./ScopeSettings";
 
 beforeAll(stubDialogMethods);
@@ -142,4 +142,25 @@ it("保存期间不能重复提交或退出，拒绝回执后允许继续修改"
   expect(await screen.findByText(/版本已变化/)).toBeVisible();
   expect(field).toBeEnabled();
   expect(field).toHaveValue("编辑中的名称");
+});
+
+it("列表退场中重开管理仓库，旧动画结束不丢失新列表或项目草稿", async () => {
+  const read = vi.fn(async () => Response.json([repo]));
+  vi.stubGlobal("fetch", read);
+  const trigger = await open();
+  await screen.findByRole("button", { name: "管理仓库 界面" });
+  const list = screen.getByRole("dialog");
+  const finish = holdDialogExit(list);
+  fireEvent(list, new Event("cancel", { cancelable: true }));
+  expect(trigger).toHaveFocus();
+  expect(list).toBeInTheDocument();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  expect(await screen.findByRole("button", { name: "管理仓库 界面" })).toBeEnabled();
+  expect(screen.getByRole("heading", { name: /项目仓库/ })).toHaveFocus();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "返回项目设置" }));
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("名称草稿");
 });

@@ -4,6 +4,7 @@ import { projectChatWarning } from "./writeDetails";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
+import { useDialogEntry } from "../../ui/Dialog";
 import { deferredDialog } from "../../ui/deferredView";
 
 const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
@@ -88,7 +89,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const [invalid, setInvalid] = useState(false);
   const [leaving, setLeaving] = useState<"close" | "members" | "archive">();
   const [busy, setBusy] = useState(false);
-  const [repositoryTrigger, setRepositoryTrigger] = useState<HTMLButtonElement>();
+  const [repositoryTrigger, setRepositoryTrigger, repositoryKey] = useDialogEntry<HTMLButtonElement>();
   const modal = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -267,7 +268,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
         </>}
       </footer>
     </form>
-    {repositoryTrigger && settings.type === "project" && <RepositorySettings project={settings.target} path={path + "/repositories"}
+    {repositoryTrigger && settings.type === "project" && <RepositorySettings key={repositoryKey} project={settings.target} path={path + "/repositories"}
       trigger={repositoryTrigger} onClose={() => setRepositoryTrigger(undefined)} onMutation={() => onMutation("project")} />}
   </dialog>;
 }

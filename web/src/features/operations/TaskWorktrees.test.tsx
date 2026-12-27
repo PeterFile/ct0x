@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import { pendingWrites, request as apiRequest } from "../../api/client";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest } from "./shared";
 
 stubDialogMethods();
@@ -570,4 +570,24 @@ it("手动重新读取同一版本仍会请求文件差异，失败时不能合�
   click("重试读取文件差异");
   await screen.findByText("原始差异");
   expect(button("选择合回方式")).toBeEnabled();
+});
+
+it("工作树列表退场中重新选择工作树，每轮只读取一次，旧动画不会关闭新列表", async () => {
+  let reads = 0;
+  const { trigger, writes } = await openList(url => {
+    if (url === attempts) reads++;
+  });
+  await screen.findByRole("button", { name: "查看本轮变更" });
+  const list = screen.getByRole("dialog", { name: "任务工作树" });
+  const finish = holdDialogExit(list);
+  click("关闭任务工作树");
+  expect(trigger).toHaveFocus();
+  expect(list).toBeInTheDocument();
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name: "工作树" }));
+  await act(async () => finish());
+  expect(await screen.findByRole("button", { name: "查看本轮变更" })).toBeEnabled();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(reads).toBe(2);
+  expect(writes()).toEqual([]);
 });

@@ -8,12 +8,17 @@
     display var(--layer-out) allow-discrete, overlay var(--layer-out) allow-discrete;
 }
 
+:where(.ui-layer-panel) {
+  --dialog-width: min(480px, calc(100vw - 32px));
+  --dialog-height: calc(100dvh - 16px);
+}
+
 .ui-dialog.ui-layer-panel {
   --layer-gap: 24px;
   flex-direction: column;
-  width: var(--dialog-width, min(480px, calc(100vw - 32px)));
+  width: var(--dialog-width);
   max-width: none;
-  max-height: var(--dialog-height, calc(100dvh - 16px));
+  max-height: var(--dialog-height);
   background: var(--surface);
   color: var(--fg);
   border: 0;

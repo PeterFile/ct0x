@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { BotMemory, MemoryItem } from "../../api/botMemory";
 import { SettingsExit } from "../../shell/settingsExit";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { BotDocuments } from "./BotDocuments";
 
 const bot = { id: "proof", name: "校对" };
@@ -212,4 +212,19 @@ it("预览失败或确认时目标已变更，保留输入并要求重新预览�
   expect(dialog().queryByText("确认提升")).toBeNull();
   expect(dialog().getByLabelText("确认的结论")).toHaveValue(fields.decision);
   expect(posts.filter(post => post.path === promote)).toHaveLength(1);
+});
+
+it("提升窗口退场中从同一条记忆重开，退出回焦及时且旧回调不清空新草稿", async () => {
+  const { trigger, posts } = await open([item], () => Response.json({ ...preview, notice }));
+  const first = screen.getByRole("dialog", { name: openLabel });
+  const finish = holdDialogExit(first);
+  click("取消");
+  expect(first).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  change("问题", "下一份草稿");
+  await act(async () => finish());
+  expect(dialog().getByLabelText("问题")).toHaveValue("下一份草稿");
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(posts).toEqual([]);
 });

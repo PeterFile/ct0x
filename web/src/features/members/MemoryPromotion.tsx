@@ -20,6 +20,7 @@ type Props = {
   reload: () => void;
   exit: RefObject<(() => void) | null>;
   close: () => void;
+  returnFocus: () => void;
 };
 
 const labels = { problem: "问题", decision: "确认的结论", component: "适用组件",
@@ -94,7 +95,7 @@ function PublicFields({ preview }: { preview: PromotionPreview }) {
   </>;
 }
 
-export function MemoryPromotion({ initial, disk, readError, reload, exit, close }: Props) {
+export function MemoryPromotion({ initial, disk, readError, reload, exit, close, returnFocus }: Props) {
   const dialog = useDialogExit(close);
   const body = useRef<HTMLDivElement>(null);
   const focus = useRef<HTMLButtonElement>(null);
@@ -195,7 +196,7 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close 
   }
 
   return <Dialog {...dialog} title="提升为项目经验" className="memory-promotion" closeLabel={false}
-    bodyRef={body} bodyClassName="ws-stack" dismissOnBackdrop={false} busy={saving} onDismiss={cancel}
+    bodyRef={body} bodyClassName="ws-stack" dismissOnBackdrop={false} busy={saving} onDismiss={cancel} onClose={returnFocus}
     onKeyDown={event => {
       if (event.key !== "Escape" || event.target instanceof HTMLSelectElement) return;
       event.preventDefault();

@@ -234,6 +234,7 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
   const source = useProgressSource(!roster && fresh ? turn : undefined, step);
   const brief = useVisibleProgress(roster ? step : undefined);
   const onLog = member?.id === run.member_id && work && !work.readOnly ? () => {
+    setOpen(false);
     dialog.current?.close();
     work.onRun(member, run.turn_id, "timeline");
   } : undefined;

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } fro
 import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandidate,
   type MemoryFields, type MemoryItem, type PendingCandidate } from "../../api/botMemory";
 import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
+import { useDialogEntry } from "../../ui/Dialog";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
@@ -111,7 +112,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
   const scopes = useMemoryScopes(disk?.items, draft, view && candidates.page?.items);
   const [choice, setChoice] = useState<Confirmation>();
   const [selected, setSelected] = useState<string>();
-  const [promotion, setPromotion] = useState<PromotionSource & { button: HTMLButtonElement }>();
+  const [promotion, setPromotion, promotionKey] = useDialogEntry<PromotionSource & { button: HTMLButtonElement }>();
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const organize = useRef<HTMLButtonElement>(null);
@@ -368,11 +369,9 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           </article>)}
         </>}
       </fieldset>}
-      {promotion && <MemoryPromotion initial={promotion} disk={disk} readError={readError} reload={reload}
-        exit={promotionExit} close={() => {
-          setPromotion(undefined);
-          (promotion.button.isConnected ? promotion.button : add.current)?.focus({ preventScroll: true });
-        }} />}
+      {promotion && <MemoryPromotion key={promotionKey} initial={promotion} disk={disk} readError={readError} reload={reload}
+        exit={promotionExit} close={() => setPromotion(undefined)}
+        returnFocus={() => (promotion.button.isConnected ? promotion.button : add.current)?.focus({ preventScroll: true })} />}
     </>}
   </section>;
 }
