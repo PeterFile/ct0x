@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
-import { Select } from "../../ui/FormControls";
+import { Select } from "../../ui/Select";
 import { Data } from "../../ui/ReadState";
 import { channelPath, query, usePage, type PanelContext } from "./shared";
 import type { MessageSelection } from "./experience-draft";
@@ -19,7 +19,7 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
   useLayoutEffect(() => { select.current?.setCustomValidity(error || ""); }, [error]);
   return <div className="experience-choice">
     <label><span>{label}{required && <span className="ws-required" aria-hidden="true"> *</span>}</span>
-      <select ref={select} name={name} aria-label={label} required={required} autoFocus={focus} aria-invalid={!!error || undefined}
+      <Select ref={select} name={name} aria-label={label} required={required} autoFocus={focus} aria-invalid={!!error || undefined}
         value={selected?.message.id ?? ""} onChange={event => onPick(options.find(item => item.message.id === event.currentTarget.value))}>
         <option value="">{required ? "请选择" : "不添加"}</option>
         {options.map(({ message, location: origin, author }) => {
@@ -30,7 +30,7 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
             {prefix}{author} {text.slice(0, limit).join("")}{text.length > limit && "…"}
           </option>;
         })}
-      </select>
+      </Select>
     </label>
     {selected && <details key={selected.message.id}>
       <summary>{selected.location} 核对原文</summary>
@@ -99,7 +99,9 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
   const early = original && confirmed && confirmed.message.sequence < original.message.sequence;
   const ready = history.data && !history.error && !history.loading && !receipts.loading && !receipts.error;
   return <div className="experience-messages">
-    <Select label="消息位置" name="subarea_id" selected={subarea} onChange={subarea => change({ subarea })} options={[...locations]} />
+    <label>消息位置<Select name="subarea_id" value={subarea} onChange={event => change({ subarea: event.currentTarget.value })}>
+      {Array.from(locations, ([id, title]) => <option key={id} value={id}>{title}</option>)}
+    </Select></label>
     {tasks.error && <div className="button-row" role="alert">
       <span>子区选项可能不全，{tasks.error}</span>
       <button className="button-link" type="button" onClick={tasks.retry}>重新读取消息位置</button>

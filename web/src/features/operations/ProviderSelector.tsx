@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProviderBinary, ProviderInstallations } from "../../api/types";
 import { Form, Submit } from "../../ui/FormControls";
+import { Select } from "../../ui/Select";
 import { id, type Write } from "./shared";
 import "./provider-selector.css";
 
@@ -28,6 +29,7 @@ export function ProviderSelector({ group, name, write, drafts, unchecked }: {
   const { choice, candidates, configured_path } = group;
   const [draft, setDraft] = useState(() => drafts.get(group.id));
   const [clipped, setClipped] = useState(false);
+  const field = useRef<HTMLSelectElement>(null);
   const mirror = useRef<HTMLSpanElement>(null);
   const path = selectionPath(group.id);
   const saved = choice && candidates.find(item => sameBinary(choice, item) && selectable(item));
@@ -50,7 +52,7 @@ export function ProviderSelector({ group, name, write, drafts, unchecked }: {
 
   const display = picked ? candidateLabel(picked) : "";
   useLayoutEffect(() => {
-    const text = mirror.current;
+    const text = field.current?.querySelector("selectedcontent") ?? mirror.current;
     if (!text) return;
     const update = () => setClipped(text.scrollWidth > text.clientWidth + 1);
     update();
@@ -94,14 +96,15 @@ export function ProviderSelector({ group, name, write, drafts, unchecked }: {
       <label>
         <span>{name} 版本与路径{changed && <small>待保存</small>}</span>
         <span className="provider-binary-field">
-          <select aria-label={name + " 版本与路径"} disabled={write.busy} value={picked ? key(picked) : missing ? "saved" : ""}
+          <Select ref={field} aria-label={name + " 版本与路径"} disabled={write.busy}
+            value={picked ? key(picked) : missing ? "saved" : ""}
             onChange={event => change(event.target.value)}>
             <option value="">{automatic}</option>
             {missing && <option value="saved" disabled>{changed ? "待保存的版本已不可用" : problem}</option>}
             {candidates.map(item => <option key={key(item)} value={key(item)} disabled={!selectable(item)}>
               {candidateLabel(item)}
             </option>)}
-          </select>
+          </Select>
           <span ref={mirror} aria-hidden="true">{display}</span>
         </span>
       </label>
