@@ -239,6 +239,11 @@
 .chat-changes-old {
   color: var(--color-muted);
 }
+.change-repository {
+  font-family: var(--font-ui);
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
 .chat-changes-metrics {
   display: inline-flex;
   align-items: center;

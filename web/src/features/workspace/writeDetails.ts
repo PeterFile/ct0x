@@ -73,6 +73,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const memberName = (id: string) => context.members?.find(item =>
     item.project_id === projectId && item.channel_id === channelId && item.id === id)?.name || id;
   const attempt = segments[2] === "attempts" && decode(segments[3]);
+  const tree = attempt && ["worktree", "apply-worktree", "release-worktree"].includes(segments[4]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
     (direct || source) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
@@ -83,7 +84,8 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || chat?.project_name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
-    task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
+    task?.title || (taskId && `子区 ${taskId}`), attempt && (tree ? "工作树 " : "执行 ") + attempt,
+    write.worktreeOwner?.repository_id && "仓库 " + write.worktreeOwner.repository_id,
     session && `会话 ${session}`,
   ].filter(Boolean).join(" ") || (["skills", "skill-imports", "projects", "agent-profiles", "providers"].includes(segments[0]) ? "工作区" : "目标未知");
   const version = field("revision") || field("native_revision") || (Number.isInteger(input.version) && String(input.version));
@@ -312,7 +314,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     action = field("cancelled_at") ? "恢复任务" : "重试任务";
     warning = "重试可能启动新一轮执行，请核对任务的最新状态。";
     evidence = field("cancelled_at") ? "停止时间　" + field("cancelled_at") : "原执行　" + field("active_attempt_id");
-  } else if ((last === "dependencies" || last === "subareas") && Array.isArray(input.depends_on)) {
+  } else if ((last === "dependencies" || last === "subareas" || last === "tasks") && Array.isArray(input.depends_on)) {
     action = last === "dependencies" ? "保存依赖" : "创建并等待前置";
     scope = input.depends_on.length ? "前置任务　" + input.depends_on.map(id => context.tasks?.find(item =>
       item.project_id === projectId && item.channel_id === channelId && item.id === id)?.title || id).join("、") : "移除全部前置任务";
@@ -395,6 +397,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
+  if ((last === "subareas" || last === "tasks") && Array.isArray(input.repository_ids)) {
+    scope = [scope, "仓库顺序　" + input.repository_ids.join("、")].filter(Boolean).join("\n");
+  }
   if (!direct && !source && !unavailable && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }

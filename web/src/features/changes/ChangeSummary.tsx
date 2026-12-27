@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { deferredDialog } from "../../ui/deferredView";
-import type { FileChange, RunChanges } from "../../api/types";
+import type { FileChange, RunChanges, WorktreeChange } from "../../api/types";
 import { Icon } from "../../Icon";
 import { statuses } from "../chat/liveStatus";
 import { useChangeVisibility, type ChangePlacement } from "./ChangeVisibility";
@@ -46,7 +46,7 @@ function destination(application: RunChanges["application"], branch?: string) {
   return "工作树未合入";
 }
 
-function worktreeSource(run: RunChanges) {
+export function worktreeSource(run: WorktreeChange) {
   const direct = destination(run.application, run.branch);
   if (!run.continuation) return direct;
   const { application, branch } = run.continuation;
@@ -66,7 +66,10 @@ export function changeOverview(run: RunChanges) {
     source.push(changed.length ? "冲突文件未写入原目录" : "未写入原目录");
     if (changed.some(file => file.attribution !== "isolated")) source.push("部分文件归属不确定");
   }
-  if (run.source === "worktree") source.push(worktreeSource(run));
+  if (run.source === "worktree") {
+    const trees = new Set(run.files.map(file => file.tree_id).filter(Boolean));
+    source.push(trees.size ? trees.size + " 个仓库，合入情况见各文件" : worktreeSource(run));
+  }
   else if (!conflicts) source.push("原目录");
   if (!conflicts) {
     const attributed = run.attribution === "isolated" && changed.every(file => file.attribution === "isolated");

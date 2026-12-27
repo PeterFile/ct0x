@@ -36,14 +36,21 @@ const click = (name: string) => fireEvent.click(button(name));
 const find = (name: string) => screen.findByRole("button", { name });
 const publication = () => within(screen.getByRole("dialog", { name: "GitHub 发布" }));
 
-async function show(snapshot: Publication, preview: object = {}, readOnly = false) {
+const secondPath = "/api/v1/projects/p/attempts/b%2F2/worktree/publication";
+const paired = { ...attempt, repository_worktrees: [
+  { id: attempt.id, name: "接口仓", repository_id: "p", worktree: attempt.worktree },
+  { id: "b/2", name: "网页仓", repository_id: "web", worktree: { state: "active" } },
+] };
+
+async function show(snapshot: Publication, preview: object = {}, readOnly = false, second = false) {
+  const endpoint = second ? secondPath : path;
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
-    if (url === taskPath) return task;
+    if (url === taskPath) return second ? { ...task, repository_ids: ["p", "web"] } : task;
     if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
-    if (url === taskPath + "/attempts?limit=100") return { items: [attempt] };
-    if (url === path && options?.method === "POST") return apiRequest(url, options);
-    if (url === path) return snapshot;
-    if (url.startsWith(path + "?action=")) return { ...snapshot, preview: url.split("=")[1], confirmation: "temporary-grant", ...preview };
+    if (url === taskPath + "/attempts?limit=100") return { items: [second ? paired : attempt] };
+    if (url === endpoint && options?.method === "POST") return apiRequest(url, options);
+    if (url === endpoint) return snapshot;
+    if (url.startsWith(endpoint + "?action=")) return { ...snapshot, preview: url.split("=")[1], confirmation: "temporary-grant", ...preview };
     return { items: [] };
   });
   const panel = (id: string, revision: number) => <OperationsPanel section="tasks" scope={scope} members={[]}
@@ -53,8 +60,9 @@ async function show(snapshot: Publication, preview: object = {}, readOnly = fals
   fireEvent.click(screen.getByRole("menuitem", { name: "工作树" }));
   await act(() => vi.dynamicImportSettled());
   expect(screen.getByRole("dialog", { name: "任务工作树" })).toBeVisible();
-  const trigger = await find("GitHub 发布");
-  expect(request.mock.calls.some(([url]) => url.startsWith(path))).toBe(false);
+  const trigger = second ? within(await screen.findByRole("article", { name: /网页仓/ })).getByRole("button", { name: "GitHub 发布" }) :
+    await find("GitHub 发布");
+  expect(request.mock.calls.some(([url]) => url.startsWith(endpoint))).toBe(false);
   fireEvent.click(trigger);
   return {
     trigger, refresh: () => rerender(panel("t", 2)), switchTask: () => rerender(panel("t2", 3)),
@@ -62,6 +70,38 @@ async function show(snapshot: Publication, preview: object = {}, readOnly = fals
     writes: () => request.mock.calls.filter(([, options]) => options?.method === "POST"),
   };
 }
+
+it("第二仓发布使用实际完成执行判定，预览、确认和导回均指向第二棵树", async () => {
+  const web = { ...open, attempt_id: "b/2", repository: "owner/web", repository_key: "web" };
+  const { writes, update } = await show(web, {}, false, true);
+  const imported: Publication = { ...web, version: 6, imported: 1, action: "import" };
+  vi.stubGlobal("fetch", async (_url: string, options: RequestInit) => {
+    const value = JSON.parse(String(options.body)).action === "import" ? imported :
+      { ...imported, action: "merge" as const, version: 8, pr_state: "MERGED" as const };
+    update(value, {});
+    return Response.json(value);
+  });
+  await publication().findByText("owner/web");
+  click("导回未解决评论");
+  await publication().findByText("已导回 1 条新评论。");
+  await waitFor(() => expect(button("合并 PR")).toBeEnabled());
+  click("合并 PR");
+  await find("确认合并 PR");
+  expect(writes()).toHaveLength(1);
+  click("确认合并 PR");
+  await publication().findByText(/已合并/);
+  expect(writes()).toMatchObject([
+    [secondPath, { body: { action: "import" } }],
+    [secondPath, { body: { action: "merge", confirmation: "temporary-grant" } }],
+  ]);
+});
+
+it("第二仓不能把首仓的发布回执当作同仓旧轮次继续操作", async () => {
+  const { writes } = await show(open, {}, false, true);
+  await publication().findByText(/发布记录与当前任务不符/);
+  expect(publication().queryByRole("button", { name: "导回未解决评论" })).toBeNull();
+  expect(writes()).toEqual([]);
+});
 
 it("已释放的工作树按需读取发布记录，取消、刷新和切换任务都撤销原确认", async () => {
   const { trigger, refresh, switchTask, writes } = await show(open);

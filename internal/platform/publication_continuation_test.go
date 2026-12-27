@@ -16,12 +16,17 @@ func pushedTask(t *testing.T, apply bool) (*answerWorkspace, publicationFixture,
 	t.Helper()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
+	w := newAnswerWorkspace(t, false)
+	f, pushed := pushTaskRun(t, w, w.next(t), apply)
+	return w, f, pushed
+}
+
+func pushTaskRun(t *testing.T, w *answerWorkspace, first taskRun, apply bool) (publicationFixture, domain.PublicationView) {
+	t.Helper()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := newAnswerWorkspace(t, false)
-	first := w.next(t)
 	f := publicationFixture{fixture: w.fixture, task: w.task, attempt: domain.Attempt{ID: first.identity.AttemptID},
 		source: w.root, commands: t.TempDir(), git: git, worktree: first.request.CWD}
 	t.Setenv("GH_CONFIG_DIR", f.commands)
@@ -49,12 +54,17 @@ func pushedTask(t *testing.T, apply bool) (*answerWorkspace, publicationFixture,
 	if pushed.Status != "succeeded" {
 		t.Fatal(pushed.Message)
 	}
-	return w, f, pushed
+	return f, pushed
 }
 
 func reviewTask(t *testing.T, apply bool) (*answerWorkspace, publicationFixture, domain.PublicationView) {
 	t.Helper()
 	w, f, _ := pushedTask(t, apply)
+	return w, f, openTaskReview(t, w, f)
+}
+
+func openTaskReview(t *testing.T, w *answerWorkspace, f publicationFixture) domain.PublicationView {
+	t.Helper()
 	create, err := f.s.WorktreePublication(f.ctx, f.scope.ProjectID, f.attempt.ID, domain.PublicationCreate)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +81,7 @@ func reviewTask(t *testing.T, apply bool) (*answerWorkspace, publicationFixture,
 		t.Fatal("仅导入评审就重开了任务", err)
 	}
 	f.expectWrites(t, "push create")
-	return w, f, p
+	return p
 }
 
 func continueReview(t *testing.T, w *answerWorkspace, p domain.PublicationView, text string) taskRun {

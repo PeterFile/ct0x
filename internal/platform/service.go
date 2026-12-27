@@ -56,6 +56,7 @@ type Service struct {
 	providerRuns       sync.Map
 	directStreams      sync.Map
 	directQuestions    sync.Map
+	setupCancels       sync.Map
 	liveChangeSamplers sync.Map
 	quotaChecks        sync.Map
 	nativeQuestions    sync.Map

@@ -2,6 +2,7 @@ import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
 import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
+import { releasedWorktree, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
   AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
@@ -20,6 +21,7 @@ export type RequestOptions = {
   skillCommit?: string;
   experienceChannel?: string;
   worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
   answerOrigin?: DirectAnswerOrigin;
   branchProject?: string;
   confirmReceipt?: (value: unknown) => boolean;
@@ -30,6 +32,7 @@ export type Write = {
   answerOrigin?: DirectAnswerOrigin;
   branchProject?: string;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -250,15 +253,15 @@ function checkAttemptReceipt(write: Write, result: unknown) {
     }
     return;
   }
-  const action = write.path.match(/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/(worktree\/discard|release-worktree|cancel)$/)?.[1];
-  if (!action) return;
-  const matches = !!attempt?.id && !!attempt.project_id &&
-    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/" + action === write.path;
+  const match = write.path.match(/^(\/api\/v1\/projects\/[^/]+)\/attempts\/([^/]+)\/(worktree\/discard|release-worktree|cancel)$/);
+  if (!match) return;
+  const [, project, tree, action] = match;
+  const matches = !!attempt?.id && !!attempt.project_id && projectPath(attempt.project_id) === project;
   if (action === "cancel") {
-    if (!matches || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
+    if (!matches || encodeURIComponent(attempt.id) !== tree || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
       throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「写入待确认」核对原请求。" });
     }
-  } else if (!matches || attempt.worktree?.state !== "released") {
+  } else if (!matches || !releasedWorktree(attempt, decodeURIComponent(tree), write.worktreeOwner)) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
   }
 }
@@ -511,14 +514,20 @@ function checkCompactionReceipt(write: Write, result: unknown) {
   }
 }
 
-function checkSubareaReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
+function checkTaskCreationReceipt(write: Write, result: unknown) {
+  const target = write.path.match(/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/(subareas|tasks)$/)?.[1];
+  if (write.method !== "POST" || !target) return;
   const task = result as Task | undefined;
   const body = write.body as TaskInput | undefined;
-  if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
+  const ids = body?.repository_ids;
+  const received = task?.repository_ids;
+  const sameRepositories = ids === undefined ? received === undefined :
+    Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length && Array.isArray(received) &&
+    ids.length === received.length && ids.every((id, index) => !!id && id === received[index]);
+  if (!task?.id || !body?.title || channelPath(task) + "/" + target !== write.path || task.title !== body.title || !sameRepositories ||
       !sameDependencies(task.depends_on, body.depends_on) ||
-      (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
-    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
+      (body.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道、任务目标和仓库。" });
   }
 }
 
@@ -540,11 +549,13 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
       previous.answerOrigin && options.answerOrigin && !sameDirectOrigin(previous.answerOrigin, options.answerOrigin) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
+      previous.worktreeOwner && options.worktreeOwner && JSON.stringify(previous.worktreeOwner) !== JSON.stringify(options.worktreeOwner) ||
       previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
   if (path === branchesPath && !previous) write.branchProject = options.branchProject;
   const direct = path.startsWith(directChatsPath);
   const answer = method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) ? write.body as AnswerInput : undefined;
@@ -586,7 +597,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkMessageReceipt(write, value);
     checkDeadLetterReceipt(write, value);
     checkWorkInputReceipt(write, value);
-    checkSubareaReceipt(write, value);
+    checkTaskCreationReceipt(write, value);
     checkTaskStopReceipt(write, value);
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
         !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {

@@ -7,6 +7,7 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { activityAt, SubareaEntry } from "./SubareaEntry";
 import { taskStatusLabel, taskStatusState } from "../operations/task-status";
 import { TaskDependencyField } from "../operations/TaskDependencyField";
+import { TaskRepositoryField, useTaskRepositories, type TaskProject } from "../operations/TaskRepositoryField";
 import { useWrite } from "../operations/shared";
 import { ReferenceList, ReferencePicker } from "./References";
 import { recipientNames } from "./mentions";
@@ -18,6 +19,7 @@ export type SubareaView = "full" | "split";
 
 export type SubareaContext = {
   path: string;
+  taskProject?: TaskProject;
   channelName?: string;
   tasks?: Task[];
   onDetails?: (id: string) => void;
@@ -63,7 +65,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   const field = useId();
   const [draft, setDraft] = useState(() => readLocal<SubareaInput>(key, { title: "" }));
   const [restored] = useState(() => !!(draft.title.trim() || draft.description?.trim() || draft.assignee_member_id ||
-    draft.references?.length || draft.depends_on?.length));
+    draft.references?.length || draft.depends_on?.length || draft.repository_ids?.length));
   const [unknown, setUnknown] = useState(false);
   const write = useWrite(request, context.onRefresh);
   const names = recipientNames(context.members);
@@ -76,6 +78,8 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     if (submitted.current) actions.current?.scrollIntoView?.({ block: "nearest" });
   }, [write.busy, unknown]);
   const body = creationBody(draft);
+  const repositories = useTaskRepositories(context.taskProject, path, request, draft);
+  const canSubmit = !context.readOnly && !missing && !!draft.title.trim() && !write.busy && !repositories.blocked;
   const previous = pendingWrites().filter(write => write.path === path && write.method === "POST");
   const same = previous.some(write => JSON.stringify(write.body) === JSON.stringify(body));
   const changed = write.busy && JSON.stringify(submitted.current) !== JSON.stringify(body);
@@ -86,7 +90,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
   }
 
   async function create() {
-    if (context.readOnly || missing || !draft.title.trim() || write.busy) return;
+    if (!canSubmit) return;
     submitted.current = body;
     setUnknown(false);
     const task = await write.send<Task>(path, "POST", body, "", error => setUnknown(error instanceof ApiError && error.status === 0));
@@ -121,6 +125,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       {members.map(item => <option key={item.id} value={item.id}>{names.get(item.id)?.recipient}</option>)}
     </select></label>
     {missing && <p role="alert" id={field + "-missing"}>请改选频道默认接话人或其他可用成员。</p>}
+    <TaskRepositoryField choices={repositories} disabled={write.busy} onChange={repository_ids => change({ repository_ids })} />
     <TaskDependencyField path={context.path} request={request} selected={draft.depends_on ?? []}
       disabled={write.busy} onChange={ids => change({ depends_on: ids.length ? ids : undefined })} />
     <ReferenceList items={draft.references} onRemove={item => change({ references: draft.references?.filter(other => other !== item) })} />
@@ -138,7 +143,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     <div className="button-row" ref={actions}>
       {!draft.title.trim() && <small>填写名称后可创建</small>}
       <button type="button" disabled={write.busy} onClick={onBack}>返回列表</button>
-      <button className="primary" disabled={write.busy || !draft.title.trim() || !!missing}>
+      <button className="primary" disabled={!canSubmit}>
         {write.busy ? "正在创建…" : (same ? "重试" : "") + (draft.depends_on?.length ? "创建并等待前置" : "创建并开始")}
       </button>
     </div>

@@ -409,6 +409,21 @@ it("其他窗口已清除的请求不能从旧页面再次提交", () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it("另一窗口改动工作树所属仓库后，旧页面不能重试释放", () => {
+  const owner = { id: "run", project_id: "p", channel_id: "c", task_id: "task", task_revision: 1, repository_id: "web" };
+  const write = { method: "POST", key: "release", path: "/api/v1/projects/p/attempts/second/release-worktree", worktreeOwner: owner };
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  render(<Journal onRetry={vi.fn()} />);
+  const changed = { ...write, worktreeOwner: { ...owner, repository_id: "api" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
+});
+
 it("讨论预算用尽的明确回执不计作已委派，也不保留为未知请求", async () => {
   const receipt = { project_id: "p", channel_id: "c", task_id: "t", status: "budget_exhausted", notice: "当前协作已达到预算" };
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(receipt, { status: 201 })));
@@ -637,4 +652,22 @@ it("丢失分支回执后，须先核对来源和关联项目，删除后只能�
   fireEvent.click(screen.getByRole("button", { name: "清除失效记录" }));
   expect(send).toHaveBeenCalledTimes(1);
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});
+
+it("另一窗口改动分支来源项目后，旧页面不能重放创建请求", () => {
+  const project = { id: "p", name: "周报", node_id: "local", workspace_id: "w", created_at: chat.created_at };
+  const write = { path: "/api/v1/direct-chats/branches", method: "POST", key: "branch", branchProject: "p",
+    body: { source: { direct_chat_id: chat.id, message_id: "m" }, title: "复核", bot_id: "bot" } };
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  render(<Journal onRetry={vi.fn()} projects={[project]} directChats={[{ ...chat, project_id: "p" }]} />);
+  const retry = screen.getByRole("button", { name: "重试原请求" });
+  expect(retry).toBeEnabled();
+  const changed = { ...write, branchProject: "other" };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+  fireEvent.click(retry);
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
 });

@@ -60,6 +60,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
     if (detail.blocked || detail.unavailable || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         saved.skillCommit !== write.skillCommit || saved.experienceChannel !== write.experienceChannel ||
         saved.worktreeBranch !== write.worktreeBranch || saved.branchProject !== write.branchProject ||
+        JSON.stringify(saved.worktreeOwner) !== JSON.stringify(write.worktreeOwner) ||
         JSON.stringify(saved.answerOrigin) !== JSON.stringify(write.answerOrigin) ||
         JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || detail.unavailable || "原请求已变化，请重新核对本浏览器的暂存记录。");

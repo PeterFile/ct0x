@@ -245,9 +245,9 @@ async function highlighted(id: string) {
 
 it.each([false, true])("返回原消息跨页高亮，前进后退和刷新保留原范围，子区=%s", async subarea => {
   const { messages, reads, writes } = setup();
-  const view = render(<App />);
+  const view = await act(async () => render(<App />));
   const open = await screen.findByRole("button", { name: /复核校样/ });
-  if (subarea) fireEvent.click(open);
+  if (subarea) await act(async () => { fireEvent.click(open); });
   const id = subarea ? "task-note" : "entry";
   await waitFor(() => expect(row(id)).toBeVisible());
   type("原稿");
@@ -259,7 +259,7 @@ it.each([false, true])("返回原消息跨页高亮，前进后退和刷新保�
   expect(origin).toHaveTextContent("继承 1 条");
   type("分支原稿");
   for (let i = 0; i < 115; i++) messages.push({ ...message("new-" + i, "新消息 " + i, i + 10), subarea_id: subarea ? area : undefined });
-  fireEvent.click(button("返回原消息"));
+  await act(async () => { fireEvent.click(within(origin).getByRole("button", { name: "返回原消息" })); });
   await highlighted(id);
   const params = new URLSearchParams(location.hash.slice(4));
   expect(Object.fromEntries(params)).toEqual({ project: scope.project_id, channel: scope.channel_id, message: id, ...(subarea ? { subarea: area } : {}) });
@@ -274,7 +274,7 @@ it.each([false, true])("返回原消息跨页高亮，前进后退和刷新保�
   expect(editor()).toHaveValue("原稿");
   view.unmount();
   localStorage.setItem("aw:v1:selection", JSON.stringify({ projectId: other, channels: { [other]: other } }));
-  render(<App />);
+  await act(async () => render(<App />));
   await highlighted(id);
   expect(editor()).toHaveValue("原稿");
   expect(writes).toHaveLength(1);
@@ -316,18 +316,24 @@ it("多层分支每次返回直接父级，私聊旧页、同名会话和各自�
   messages.push(personal(next, "latest", "最新一问", 120));
   history.replaceState(null, "", "#aw?direct=" + other);
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  const view = render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "返回原消息" }));
+  const view = await act(async () => render(<App />));
+  const returnToParent = async () => {
+    const origin = await screen.findByRole("region", { name: "分支来源" });
+    await act(async () => { fireEvent.click(within(origin).getByRole("button", { name: "返回原消息" })); });
+  };
+  await returnToParent();
   await highlighted("copy");
   expect(location.hash).toBe("#aw?direct=" + next + "&message=copy");
-  expect(button("分支 复核")).toHaveAttribute("aria-current", "page");
-  expect(button("分支 复核")).toHaveTextContent("未读 1");
-  expect(button("分支 复核 2")).not.toHaveAttribute("aria-current");
+  const tree = within(screen.getByRole("navigation", { name: "项目与频道" }));
+  const current = tree.getByRole("button", { name: "分支 复核" });
+  expect(current).toHaveAttribute("aria-current", "page");
+  expect(current).toHaveTextContent("未读 1");
+  expect(tree.getByRole("button", { name: "分支 复核 2" })).not.toHaveAttribute("aria-current");
   expect(reads.some(url => url.pathname === direct + "/" + next + "/messages" && url.searchParams.has("before"))).toBe(true);
   view.unmount();
-  render(<App />);
+  await act(async () => render(<App />));
   await highlighted("copy");
-  fireEvent.click(button("返回原消息"));
+  await returnToParent();
   await highlighted("original");
   expect(location.hash).toBe("#aw?direct=" + first + "&message=original");
   await travel(-1);
