@@ -32,7 +32,16 @@ it("创建账号后按服务商显示登录命令，检查凭据后重新读取�
     .mockResolvedValue([{ ...created, auth_present: true }]);
   await show(request);
   await click("添加 轨道 账号");
-  fireEvent.change(screen.getByLabelText("账号别名"), { target: { value: "  工作账号  " } });
+  const alias = screen.getByRole("textbox", { name: "账号别名" });
+  expect(alias).toHaveFocus();
+  expect(alias).toBeRequired();
+  for (const value of ["   ", "名".repeat(65)]) {
+    fireEvent.change(alias, { target: { value } });
+    expect(alias).toBeInvalid();
+    await click("添加并查看登录命令");
+    expect(request).toHaveBeenCalledOnce();
+  }
+  fireEvent.change(alias, { target: { value: "  工作账号  " } });
   await click("添加并查看登录命令");
   expect(await screen.findByText(created.login_command)).toBeVisible();
   expect(screen.getByText(/在终端完成确认/)).toBeVisible();

@@ -5,6 +5,7 @@ import { directChatsPath, directPath } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, DirectChat, DirectChatInput, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Input } from "../../ui/Input";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import "./direct-chats.css";
 
@@ -110,9 +111,8 @@ function NewDirectChat({ list, projects, close }: { list: DirectList; projects?:
           <strong>{bot.name}</strong>
           <button type="button" className="button-link" onClick={() => setBotId("")} disabled={busy}>更换 Bot</button>
         </div>
-        <label><span className="ws-field-label">私聊名称</span>
-          <input autoFocus value={title} disabled={busy} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
-        </label>
+        <Input label={<span className="ws-field-label">私聊名称</span>}
+          autoFocus value={title} disabled={busy} placeholder={suggestion} onValueChange={setTitle} />
         <label><span className="ws-field-label">关联项目</span>
           <select value={projectId} disabled={busy} onChange={event => setProjectId(event.target.value)}>
             <option value="">不关联项目</option>

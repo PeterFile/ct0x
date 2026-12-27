@@ -81,6 +81,12 @@ it("仅可用条目显示入口，预览只包含修改后的字段，取消、�
     { ...item, id: "archived", project_id: "old" }, { ...item, id: "off", project_id: "p", channel_id: "archived" }],
   () => Response.json({ ...preview, notice }));
   expect(dialog().getByLabelText("确认的结论")).toHaveValue(item.content);
+  for (const name of ["问题", "确认的结论", "适用组件", "适用版本"]) {
+    expect(dialog().getByRole("textbox", { name })).toBeRequired();
+  }
+  expect(dialog().getByRole("textbox", { name: "适用或失效条件" })).not.toBeRequired();
+  expect(dialog().getByLabelText("适用或失效条件（选填）")).toHaveAttribute("rows", "2");
+  expect(dialog().getByLabelText("确认的结论")).toHaveAttribute("rows", "4");
   expect(button("预览提升")).toBeDisabled();
   expect(beforeUnload()).toBe(true);
   change("目标项目", "p");

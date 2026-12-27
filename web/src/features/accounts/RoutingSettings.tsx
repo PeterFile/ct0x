@@ -5,6 +5,7 @@ import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPol
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
+import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Switch } from "../../ui/Switch";
 import { useRead, type PanelContext, type Write } from "../operations/shared";
@@ -170,14 +171,16 @@ function ModelFields({ target, status, busy, onChange }: {
   const model = { value: target.model, disabled: busy, onChange: (e: ChangeEvent<HTMLSelectElement | HTMLInputElement>) =>
     onChange({ ...target, model: e.target.value, thinking_level: "" }) };
   return <div className="routing-models">
-    <label>备用模型
-      {status?.models?.length ? <select {...model}>
+    {status?.models?.length ? <label>备用模型
+      <select {...model}>
         <option value="">默认模型</option>
         {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} 不可用</option>}
         {models.map(m => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-      </select> : <input {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />}
+      </select>
+    </label> : <div>
+      <Input label="备用模型" {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />
       {!!candidates.length && <datalist id={list}>{candidates.map(m => <option key={connectionModelRef(m)} value={connectionModelRef(m)} />)}</datalist>}
-    </label>
+    </div>}
     {!modelAvailable(target, status) && <small>模型或推理等级已不可用，请重新选择。</small>}
     {(levels.length > 0 || target.thinking_level) && <label>推理等级
       <select disabled={busy} value={target.thinking_level} onChange={e => onChange({ ...target, thinking_level: e.target.value })}>

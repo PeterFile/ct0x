@@ -76,7 +76,7 @@
   .account-heading { gap: var(--space-2); }
   .account-row { margin-inline-start: 0; }
   .account-fields { grid-template-columns: minmax(0, 1fr) auto; }
-  .account-fields label:first-child { grid-column: 1 / -1; }
+  .account-fields > :first-child { grid-column: 1 / -1; }
   .account-editor .danger { margin-inline-start: 0; }
 }
 
@@ -88,5 +88,6 @@
     min-height: 44px;
     min-width: 44px;
   }
+  .account-editor .ui-field > div,
   .ops[data-section="accounts"] .ops-body label:has(input[type="checkbox"]) { min-height: 44px; }
 }

@@ -86,8 +86,11 @@ it("角色可单独覆盖，失联时保留草稿，收到错误频道回执时�
   click("加入频道");
   expect(field).toHaveFocus();
   expect(field).toHaveAccessibleDescription("请输入频道角色，或取消覆盖。");
+  expect(field).toBeInvalid();
   expect(writes).toHaveLength(0);
   fireEvent.change(field, { target: { value: "只校验数字" } });
+  expect(field).toBeValid();
+  expect(field).not.toHaveAccessibleDescription();
   toggle("覆盖角色");
   toggle("覆盖角色");
   const restored = screen.getByLabelText("频道角色");
@@ -129,6 +132,16 @@ it("编辑频道配置时读取 Bot 默认值，可重试并独立恢复角色�
   failed = false;
   click("重新读取 Bot");
   expect(await screen.findByLabelText("频道角色")).toHaveValue("单独复核");
+  const role = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "频道角色" });
+  expect(screen.queryByText("未保存")).toBeNull();
+  fireEvent.change(role, { target: { value: "逐行核对\n保留换行" } });
+  expect(screen.getByText("未保存")).toBeVisible();
+  expect(new FormData(role.form!).getAll("role")).toEqual(["逐行核对\n保留换行"]);
+  click("关闭");
+  expect(role).toBeDisabled();
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  click("继续编辑");
+  expect(role).toHaveValue("逐行核对\n保留换行");
   expect(screen.getByRole("button", { name: /选择 Agent.*custom/ })).toBeVisible();
   expect(screen.queryByLabelText("名称")).toBeNull();
   expect(screen.queryByRole("button", { name: "选择头像" })).toBeNull();

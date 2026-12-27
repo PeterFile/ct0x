@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openDialogStep } from "../../ui/dialogStep";
+import { Input } from "../../ui/Input";
+import { Textarea } from "../../ui/Textarea";
 import { Icon } from "../../Icon";
 import { ApiError, errorText, request } from "../../api/client";
 import type { ApiRequest } from "../../api/client";
@@ -21,15 +23,14 @@ export function DirectoryField({ label, path, onSelect, disabled, hintText, read
   const [trigger, setTrigger] = useState<HTMLElement>();
   const hint = useId();
   return <div className="directory-field" data-selected-path={!!path || undefined}>
-    <label>{label}（必选）
-      <textarea rows={1} readOnly aria-required="true" disabled={disabled} value={path} placeholder="尚未选择"
-        aria-haspopup="dialog" aria-describedby={hint} onClick={event => setTrigger(event.currentTarget)}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          setTrigger(event.currentTarget);
-        }} />
-    </label>
+    <Textarea label={label + "（必选）"} rows={1} autoGrow={false} readOnly aria-required="true"
+      disabled={disabled} value={path} placeholder="尚未选择"
+      aria-haspopup="dialog" aria-describedby={hint} onClick={event => setTrigger(event.currentTarget)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        setTrigger(event.currentTarget);
+      }} />
     <button type="button" disabled={disabled} aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
       <Icon name="folder" size={16} /> 浏览本机目录
     </button>
@@ -118,15 +119,15 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
     </header>
     <div className="ui-dialog-body directory-picker-body">
       <div className="directory-picker-location">
-        <label>绝对路径<input value={address} maxLength={2048} autoComplete="off" spellCheck={false}
+        <Input label="绝对路径" value={address} maxLength={2048} autoComplete="off" spellCheck={false}
           aria-describedby={edited ? locationId : undefined}
           onFocus={event => { if (!opening.current) setAddressDraft(event.currentTarget.value); }}
-          onChange={event => setAddressDraft(event.target.value)} onKeyDown={event => {
+          onValueChange={setAddressDraft} onKeyDown={event => {
             if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
               event.preventDefault();
               if (address) visit(address);
             }
-          }} /></label>
+          }} />
         <button type="button" disabled={!address} onClick={() => visit(address)}>前往</button>
       </div>
       <div className="directory-picker-nav">

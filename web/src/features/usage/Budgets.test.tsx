@@ -197,6 +197,22 @@ it("备用服务商使用独立候选集，隐藏及其他服务商的模型不�
   expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
 });
 
+it("修改价格的服务商后清空原模型并按新候选提交", async () => {
+  await open(async path => path.endsWith("providers") ? [
+    { id: "first", models: [{ id: "m1" }] }, { id: "second", models: [{ id: "m2" }] },
+  ] : report);
+  press("添加价格");
+  await screen.findByRole("option", { name: "first" });
+  enter("服务商", "first");
+  enter("模型 ID", "m1");
+  enter("服务商", "second");
+  const model = screen.getByLabelText<HTMLInputElement>("模型 ID");
+  expect(model).toHaveValue("");
+  expect(Array.from(model.list!.options, item => item.value)).toEqual(["m2"]);
+  enter("模型 ID", "m2");
+  expect(new FormData(model.form!).getAll("model")).toEqual(["m2"]);
+});
+
 it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", async () => {
   const model = "vendor/family/large";
   const config = { ...report, rates: [{ ...rate, provider_id: "orbit", model }] };

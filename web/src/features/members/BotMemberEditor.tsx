@@ -3,6 +3,7 @@ import { api, errorText, pendingWrites, request, type Write } from "../../api/cl
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Textarea } from "../../ui/Textarea";
 import { AccountField } from "./AccountField";
 import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
 import { ModelFields } from "./ModelFields";
@@ -146,12 +147,13 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
           <label className="bot-override">
             <input type="checkbox" checked={role} onChange={event => setRole(event.target.checked)} />覆盖角色
           </label>
-          {role ? <label className="ws-field"><span>频道角色<span className="ws-required" aria-hidden="true"> *</span></span>
-            <textarea name="role" rows={3} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
-              onChange={event => setDraft({ ...draft, role: event.target.value })}
-              aria-invalid={invalid || undefined} aria-describedby={invalid ? roleError : undefined} />
+          {role ? <>
+            <Textarea label={<>频道角色<span className="ws-required" aria-hidden="true"> *</span></>}
+              name="role" rows={3} autoGrow={false} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
+              onValueChange={role => setDraft({ ...draft, role })}
+              validation={invalid ? "error" : "none"} aria-describedby={invalid ? roleError : undefined} />
             {invalid && <span id={roleError} className="people-error" role="alert">请输入频道角色，或取消覆盖。</span>}
-          </label> : <p className="bot-default-role">{bot.role}</p>}
+          </> : <p className="bot-default-role">{bot.role}</p>}
           <label className="bot-override">
             <input type="checkbox" checked={model} onChange={event => setModel(event.target.checked)} />覆盖模型
           </label>

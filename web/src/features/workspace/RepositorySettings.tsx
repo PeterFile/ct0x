@@ -5,6 +5,7 @@ import { useQuery } from "../../api/queries";
 import type { Project, ProjectRepository, ProjectRepositoryInput, ProjectRepositoryUpdate, RepositorySetupConfirmation, RepositorySetupPreview } from "../../api/types";
 import { Icon } from "../../Icon";
 import { openDialogStep } from "../../ui/dialogStep";
+import { Input } from "../../ui/Input";
 import { DirectoryField } from "../directories/DirectoryField";
 import "./repositories.css";
 
@@ -161,13 +162,11 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
         {repo ? <code>{repo.root_path}</code> : <DirectoryField label="仓库根目录" path={draft.root} disabled={busy}
           hintText="选择本机 Git 仓库根目录。添加仓库不会更换项目主目录。"
           onSelect={root => setDraft({ ...draft, root, name: draft.name || root.split("/").at(-1) || "" })} />}
-        {!repo?.primary && <label><span className="ws-field-label">仓库名称</span>
-          <input value={draft.name} disabled={busy} onChange={event => setDraft({ ...draft, name: event.currentTarget.value })} />
-        </label>}
-        <label><span className="ws-field-label">初始化脚本相对路径</span>
-          <input className="repository-path" spellCheck={false} value={draft.setup} disabled={busy}
-            onChange={event => setDraft({ ...draft, setup: event.currentTarget.value })} />
-        </label>
+        {!repo?.primary && <Input label={<span className="ws-field-label">仓库名称</span>}
+          value={draft.name} disabled={busy} onValueChange={name => setDraft({ ...draft, name })} />}
+        <Input label={<span className="ws-field-label">初始化脚本相对路径</span>}
+          className="repository-path" spellCheck={false} value={draft.setup} disabled={busy}
+          onValueChange={setup => setDraft({ ...draft, setup })} />
         {!repo ? <small>添加后可预览已提交的脚本。默认路径没有脚本时跳过初始化。</small> :
           dirty ? <small>保存后重新预览脚本。修改路径会撤销原有信任。</small> :
           <SetupPreview key={repo.revision} path={endpoint + "/setup"} repo={repo} busy={busy} onWrite={write}

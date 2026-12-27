@@ -5,6 +5,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
 import { deferredDialog } from "../../ui/deferredView";
+import { Input } from "../../ui/Input";
 
 const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
 
@@ -206,28 +207,22 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
             <p>审计记录与本机项目目录会保留。</p>
             {type === "project" && <p>{projectChatWarning}</p>}
           </div>
-          <label>
-            <span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>
-            <input key="confirm" type="text" name="confirm_name" ref={field} required disabled={busy} autoComplete="off"
-              aria-describedby={info + (mismatch || failure ? " " + issue : "")} aria-invalid={mismatch || undefined}
-              value={confirmation} onChange={event => { setConfirmation(event.target.value); setFailure(""); }} />
-          </label>
+          <Input key="confirm" type="text" name="confirm_name" ref={field} required disabled={busy} autoComplete="off"
+            label={<span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>}
+            aria-describedby={info + (mismatch || failure ? " " + issue : "")} validation={mismatch ? "error" : "none"}
+            value={confirmation} onValueChange={value => { setConfirmation(value); setFailure(""); }} />
           {(failure || mismatch) && <p role="alert" className="tree-field-error" id={issue}>{failure || "请核对完整名称及首尾空格。"}</p>}
         </> : <>
           {parentArchived ? <p>所属项目已归档，频道历史只读。请先在项目设置中恢复项目。</p> :
             archived ? <p>{kind}已归档，历史只读。恢复后可继续协作。</p> : <>
-              <label>
-                <span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>
-                <input key="name" name="name" ref={field} value={name} required disabled={busy}
-                  aria-invalid={invalid || undefined} aria-describedby={invalid ? issue : undefined}
-                  onInvalid={event => { event.preventDefault(); requireName(); }}
-                  onChange={event => { setInvalid(false); setName(event.target.value); }} />
-              </label>
+              <Input key="name" name="name" ref={field} value={name} required disabled={busy}
+                label={<span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>}
+                validation={invalid ? "error" : "none"} aria-describedby={invalid ? issue : undefined}
+                onInvalid={event => { event.preventDefault(); requireName(); }}
+                onValueChange={value => { setInvalid(false); setName(value); }} />
               {invalid && <p role="alert" id={issue} className="tree-field-error">请输入名称。</p>}
-              <label>
-                <span className="ws-field-label">简介（可选）</span>
-                <input name="description" value={description} disabled={busy} onChange={event => setDescription(event.target.value)} />
-              </label>
+              <Input label={<span className="ws-field-label">简介（可选）</span>}
+                name="description" value={description} disabled={busy} onValueChange={setDescription} />
               {settings.type === "project" && <div className="page-heading tree-repositories">
                 <span className="ws-field-label">Git 仓库与初始化脚本</span>
                 <button type="button" className="button-secondary" disabled={busy}

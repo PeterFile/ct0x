@@ -33,6 +33,33 @@ it.each(["聚焦空地址栏", "输入后清空并移开焦点"])("%s时，迟�
   await waitFor(() => expect(address).toHaveValue(home));
 });
 
+it("键盘选目录时等待组字完成，选择后还焦到只读路径", async () => {
+  const homePage = { node_id: "local", path: home, items: [], selectable: false, truncated: false };
+  const read = vi.fn().mockResolvedValueOnce(homePage).mockResolvedValue({ ...homePage, path: readPath, selectable: true });
+  const select = vi.fn();
+  render(<DirectoryField label="仓库根目录" path="" onSelect={select} read={read} />);
+  const trigger = screen.getByRole("textbox", { name: "仓库根目录（必选）" });
+  expect(trigger).toHaveAttribute("readonly");
+  expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+  expect(trigger).toHaveAccessibleDescription(/请选择本机目录/);
+  fireEvent.keyDown(trigger, { key: "Enter", isComposing: true });
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.keyDown(trigger, { key: " " });
+  const address = screen.getByRole("textbox", { name: "绝对路径" });
+  await waitFor(() => expect(address).toHaveValue(home));
+  fireEvent.change(address, { target: { value: readPath } });
+  expect(address).toHaveAccessibleDescription(/当前显示.*前往/);
+  fireEvent.keyDown(address, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(address, { key: "Enter", keyCode: 229 });
+  expect(read).toHaveBeenCalledOnce();
+  fireEvent.keyDown(address, { key: "Enter" });
+  const choose = screen.getByRole("button", { name: "选择当前目录" });
+  await waitFor(() => expect(choose).toBeEnabled());
+  fireEvent.click(choose);
+  expect(select).toHaveBeenCalledWith(readPath);
+  expect(trigger).toHaveFocus();
+});
+
 it("从项目入口浏览和切换目录，取消时不提交", async () => {
   const write = vi.fn();
   const request: ApiRequest = async <T,>(target: string) => {

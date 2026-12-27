@@ -3,6 +3,7 @@ import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandi
   type MemoryFields, type MemoryItem, type PendingCandidate } from "../../api/botMemory";
 import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
 import { formatDateTime, timestamp } from "../../ui/format";
+import { Textarea } from "../../ui/Textarea";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
 import { MemoryOrganization, useMemoryPage } from "./MemoryOrganization";
@@ -299,10 +300,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
               本页已找不到这条待审核建议。草稿已保留，请先复制草稿，再取消编辑并核对审核记录。
             </p>}
           </div>}
-          <label className="ws-field">记忆内容
-            <textarea rows={5} ref={editor} spellCheck={false} autoComplete="off" value={draft.content}
-              onChange={event => edit({ ...draft, content: event.currentTarget.value })} />
-          </label>
+          <Textarea label="记忆内容" rows={5} autoGrow={false} ref={editor} spellCheck={false} autoComplete="off"
+            value={draft.content} onValueChange={content => edit({ ...draft, content })} />
           <ScopeFields draft={draft} edit={edit} scopes={scopes} />
           {scopes.missingSource ? <p role="alert">来源项目或频道不可用，无法批准。可取消编辑后拒绝这条建议。</p> :
             invalidScope && <p role="alert">原项目或频道不可用，请重新选择范围。</p>}
