@@ -34,12 +34,13 @@ it.each(["按钮", "链接"])("提醒操作%s禁用时变淡且不可触发，�
   } else {
     expect(action).toBeDisabled();
   }
-  expect(action).toHaveStyle({ opacity: "var(--opacity-disabled)", cursor: "not-allowed" });
+  expect(action).toHaveStyle({ opacity: "var(--opacity-disabled)", cursor: "not-allowed", scale: "none" });
   fireEvent.click(action);
   expect(retry).not.toHaveBeenCalled();
 
   rerender(banner(false));
   const enabled = screen.getByRole(href ? "link" : "button", { name: "重试" });
+  if (href) expect(enabled).toHaveAttribute("href", href);
   expect(enabled).not.toHaveStyle({ opacity: "var(--opacity-disabled)" });
   fireEvent.click(enabled);
   expect(retry).toHaveBeenCalledOnce();
