@@ -67,11 +67,10 @@
 .subarea-create small { font-size: var(--text-meta); font-weight: var(--weight-normal); color: var(--color-secondary); }
 .subarea-create .button-row { flex-wrap: wrap; }
 .subarea-create .button-row small { margin-right: auto; }
-.subarea-create .button-secondary { display: inline-flex; align-items: center; gap: 6px; }
 .subarea-create [role="alert"], .subarea-pending { color: var(--color-warning); }
 .subarea-destination { display: flex; flex-wrap: wrap; gap: 8px; color: var(--color-secondary); }
 .subarea-destination span { color: var(--color-warning); }
-.subarea-dialog .primary, .subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
+.subarea-row, .subarea-bar, .subarea-row button, .subarea-bar button,
 .subarea-dialog h2, .subarea-search, .subarea-name {
   display: flex;
   align-items: center;

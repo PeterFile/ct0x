@@ -9,6 +9,7 @@ import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
+import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
@@ -188,7 +189,7 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           </span>}
         </span>
         {overview && <div className="trace-switch">
-          {!full && <button type="button" className="button-ghost" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</button>}
+          {!full && <Button type="button" variant="ghost" size="sm" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</Button>}
           {current && <Avatar id={current.member_id} size={22} />}
           <select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
             {"HTMLSelectedContentElement" in window && <button type="button">{createElement("selectedcontent")}</button>}
@@ -203,11 +204,11 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           <input ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
             placeholder="搜索步骤" value={query} disabled={!trace}
             onChange={event => { setQuery(event.target.value); setOpened(undefined); }} />
-          {query && <button type="button" className="icon-button" aria-label="清空步骤搜索"
-            onClick={clearSearch}><Icon name="close" size={14} /></button>}
+          {query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
+            onClick={clearSearch}><Icon name="close" size={14} /></Button>}
         </div>
-        <button type="button" className="icon-button" aria-label="关闭追踪"
-          onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
+        <Button type="button" variant="icon" aria-label="关闭追踪"
+          onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></Button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
         opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
@@ -534,10 +535,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
             {isOpen && multiTargets && <div className="trace-targets" role="group" aria-label="查看本轮步骤">
               <span className="trace-targets-label">查看本轮步骤</span>
               <div className="trace-targets-list">
-                {multiTargets.map(target => <button key={target.id} type="button" className="button-secondary" aria-label={target.label}
+                {multiTargets.map(target => <Button key={target.id} type="button" variant="secondary" size="sm" aria-label={target.label}
                   onClick={() => inspect(target.id)}>
                   <span>{roundLabel(target.label, target.ordinal)}</span><Icon name="expand" size={14} />
-                </button>)}
+                </Button>)}
               </div>
             </div>}
           </li>;
@@ -548,16 +549,16 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
     </div>
     <footer className="trace-playback">
       <div className="trace-replay-controls" role="group" aria-label="时间轴回放" aria-describedby={replaySpan ? undefined : reason}>
-        <button type="button" className="button-secondary trace-replay-play" disabled={!replaySpan} onClick={togglePlay}>
+        <Button type="button" variant="secondary" size="sm" className="trace-replay-play" disabled={!replaySpan} onClick={togglePlay}>
           <Icon name={playing ? "pause" : "resume"} size={14} />
           {playing ? "暂停" : replaying ? "继续" : "回放"}
-        </button>
-        <button type="button" className="button-ghost" disabled={!replaySpan} aria-label="从头重放" onClick={restartReplay}>
+        </Button>
+        <Button type="button" variant="icon" disabled={!replaySpan} aria-label="从头重放" onClick={restartReplay}>
           <Icon name="restart" size={14} />
-        </button>
-        {replaying && <button type="button" className="button-ghost" aria-label="结束重放" onClick={stopReplay}>
+        </Button>
+        {replaying && <Button type="button" variant="icon" aria-label="结束重放" onClick={stopReplay}>
           <Icon name="stop" size={13} />
-        </button>}
+        </Button>}
         <select aria-label="回放速度" value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
           {replaySpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
         </select>

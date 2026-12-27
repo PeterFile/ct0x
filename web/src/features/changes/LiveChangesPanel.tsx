@@ -9,6 +9,7 @@ import type {
   WorktreeDiffPage,
 } from "../../api/types";
 import { Icon, type IconName } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { id, query, type ApiRequest, type PanelContext } from "../operations/shared";
 import { DiffStat, SignedCounts, splitFilePath } from "./DiffStat";
@@ -143,9 +144,9 @@ function RowPreview({
   return <div className="live-changes-preview-body">
     <div className="live-changes-preview-bar">
       <span className="live-changes-preview-label">{label}</span>
-      <button
+      <Button
         type="button"
-        className="live-changes-open-btn"
+        variant="secondary" size="xs" className="live-changes-open-btn"
         tabIndex={expanded ? 0 : -1}
         onClick={event => {
           event.stopPropagation();
@@ -153,7 +154,7 @@ function RowPreview({
         }}
       >
         打开文件
-      </button>
+      </Button>
     </div>
     {currentFetch?.loading ? <p className="live-changes-preview-note" role="status">正在读取变更片段…</p> :
       currentFetch?.error ? <p className="live-changes-preview-note" role="alert">{currentFetch.error}</p> :
@@ -356,11 +357,11 @@ export function LiveChangesView({
   return <section className="live-changes" aria-label="实时变更列表">
     {historicalMode && focusedRun && <div className="live-changes-banner" role="status">
       <span>正在查看聊天历史轮次的变更</span>
-      <button type="button" className="button-link" onClick={() => {
+      <Button type="button" variant="link" onClick={() => {
         setHistoricalMode(false);
         setSelectedKey(undefined);
         onClearFocus?.();
-      }}>返回当前变更</button>
+      }}>返回当前变更</Button>
     </div>}
 
     <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label="变更">

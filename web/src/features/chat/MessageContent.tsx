@@ -10,6 +10,7 @@ import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
 import type { FileContent } from "../../api/types";
 import { highlightMentions, type RecipientNames } from "./mentions";
+import { Button } from "../../ui/Button";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Icon } from "../../Icon";
 import { planSection } from "./planSection";
@@ -128,9 +129,9 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   return <div className="chat-code-block">
     <div className="chat-code-header">
       <span>{language || "代码"}</span>
-      <button type="button" className="button-ghost" onClick={() => void copy()} aria-live="polite">
+      <Button type="button" variant="ghost" size="xs" onClick={() => void copy()} aria-live="polite">
         <Icon name={copied ? "check" : "copy"} size={14} />{label}
-      </button>
+      </Button>
     </div>
     <pre ref={block}>{children}</pre>
   </div>;
@@ -236,17 +237,17 @@ export function FilePreview({ reference, onClose }: {
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="ui-dialog-header">
       <h2 ref={title} tabIndex={-1}>{reference.name}</h2>
-      <button type="button" className="icon-button" aria-label="关闭预览" onClick={() => dialog.current?.close()}>
+      <Button type="button" variant="icon" aria-label="关闭预览" onClick={() => dialog.current?.close()}>
         <Icon name="close" />
-      </button>
+      </Button>
     </header>
     <div className="ui-dialog-body chat-file-content">
       {error && <div className="button-row">
         <p role="alert">附件读取失败　{error}</p>
-        <button type="button" className="button-link" onClick={() => {
+        <Button type="button" variant="link" onClick={() => {
           setError("");
           setAttempt(n => n + 1);
-        }}>重新读取附件</button>
+        }}>重新读取附件</Button>
       </div>}
       {!error && !preview && <p role="status">正在读取附件…</p>}
       {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}

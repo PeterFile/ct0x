@@ -2240,9 +2240,12 @@ it("频道标题为纯展示不含点击资料弹层，单栏侧栏可切换项�
     expect(tools.queryByRole("button", { name: "项目资料" })).toBeNull();
     expect(tools.getByRole("button", { name: "搜索历史" })).toBeVisible();
     expect(tools.getByRole("button", { name: "子区" })).toBeVisible();
+    act(() => { width = 360; media.dispatchEvent(new Event("change")); });
     const sidebarTrigger = tools.getByRole("button", { name: "频道侧栏" });
     expect(sidebarTrigger).toBeVisible();
+    Object.defineProperty(sidebarTrigger, "getClientRects", { value: () => [new DOMRect(0, 0, 32, 34)] });
     fireEvent.click(sidebarTrigger);
+    expect(tools.queryByRole("button", { name: "频道侧栏" })).toBeNull();
     const tabs = within(screen.getByRole("navigation", { name: "频道侧栏" }));
     expect(tabs.getByRole("button", { name: "项目变更" })).toBeVisible();
     expect(tabs.getByRole("button", { name: "项目经验" })).toBeVisible();
@@ -2250,6 +2253,7 @@ it("频道标题为纯展示不含点击资料弹层，单栏侧栏可切换项�
     fireEvent.click(tabs.getByRole("button", { name: "项目经验" }));
     expect(screen.getByText("资料面板 experiences")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
+    expect(tools.getByRole("button", { name: "频道侧栏" })).toHaveFocus();
     expect(input).toHaveValue("跨栏草稿");
     expect(writes).toHaveLength(0);
   } finally {

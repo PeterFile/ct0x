@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { WorkspaceFileContent } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { openDialogStep } from "../../ui/dialogStep";
 import { id, query, type ApiRequest } from "../operations/shared";
@@ -91,15 +92,15 @@ export function WorkspaceFileDialog({
               { value: "content", label: "文件内容" },
               { value: "diff", label: "完整差异" },
             ]} />}
-          <button type="button" className="icon-button" aria-label="关闭文件" onClick={() => dialog.current?.close()}>
+          <Button type="button" variant="icon" aria-label="关闭文件" onClick={() => dialog.current?.close()}>
             <Icon name="close" size={16} />
-          </button>
+          </Button>
         </header>
         <div className="workspace-file-body" tabIndex={0}>
           {result.loading && <p className="workspace-file-state" role="status">正在读取文件…</p>}
           {result.error && <div className="workspace-file-state" role="alert">
             <span>{result.error}</span>
-            <button type="button" className="button-link" onClick={() => setAttempt(n => n + 1)}>重试</button>
+            <Button type="button" variant="link" onClick={() => setAttempt(n => n + 1)}>重试</Button>
           </div>}
           {!result.loading && !result.error && result.data && <>
             {result.data.binary ? <p className="workspace-file-state">二进制文件，无法显示文本内容。</p> :

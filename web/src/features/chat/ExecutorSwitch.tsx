@@ -6,6 +6,7 @@ import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
 import type { BotModel, ExecutorSwitchInput, ExecutorSwitchReceipt, ProviderStatus, RunTarget, Task } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { AgentDirectory, ModelFields } from "../members/ModelFields";
 import { ProfileSummary } from "../members/ProfileSummary";
@@ -53,11 +54,11 @@ export function ExecutorSwitch(props: Props) {
     !sameModel(source.current_model, run.current_model) || source.pending_switch?.id !== pending?.id ||
     source.pending_switch?.status !== pending?.status || source.pending_switch && pending && !sameModel(source.pending_switch.target, pending.target));
   return <>
-    <button type="button" ref={trigger} className={label ? "button-ghost switch-status" : "icon-button"}
+    <Button type="button" ref={trigger} variant={label ? "ghost" : "icon"} size="xs" className={label ? "switch-status" : undefined}
       aria-label={label ?? title} aria-haspopup="dialog" aria-expanded={!!source} aria-disabled={disabled}
       onClick={() => { if (!disabled) setSource(run); }}>
       {label || <Icon name="cpu" size={16} />}
-    </button>
+    </Button>
     {source && trigger.current && createPortal(<SwitchDialog source={source} task={task} trigger={trigger.current}
       stale={!!stale || unavailable} targets={targets} providerRevision={providerRevision} onClose={() => setSource(undefined)} />, document.body)}
   </>;
@@ -102,7 +103,7 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
     onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="ui-dialog-header">
       <h2>{title}</h2>
-      <button type="button" className="icon-button" aria-label="关闭切换" onClick={onClose}><Icon name="close" /></button>
+      <Button type="button" variant="icon" aria-label="关闭切换" onClick={onClose}><Icon name="close" /></Button>
     </header>
     <div className="ui-dialog-body ws-stack">
       <p>只切换「{task.title}」使用的 Agent、模型或推理级别。负责人和成员默认设置保持不变。</p>
@@ -117,7 +118,7 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
           </AgentDirectory>
           {directory.error && <div className="button-row">
             <span role="alert">无法读取 Agent 目录，已保留选择。</span>
-            <button type="button" className="button-link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</button>
+            <Button type="button" variant="link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</Button>
           </div>}
         </fieldset>}
       <p id={warning} className="ui-callout" data-tone="warning">{stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}
@@ -126,14 +127,14 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
       {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
       {targets.failed ? <div className="button-row">
         <span role="alert">暂时无法核对当前运行，已保留选择。</span>
-        <button type="button" className="button-link" disabled={targets.loading} onClick={targets.retry}>重新核对切换</button>
+        <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对切换</Button>
       </div> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
     </div>
     {!stopping && <footer className="ui-dialog-footer button-row">
-      <button type="button" className="primary" disabled={blocked} onClick={() => void submit(false)}>
+      <Button type="button" variant="primary" disabled={blocked} onClick={() => void submit(false)}>
         {pending ? "取消等待" : "等待本轮结束后切换"}
-      </button>
-      <button type="button" className="danger-ghost" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>立即切换</button>
+      </Button>
+      <Button type="button" variant="ghost" className="danger-ghost" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>立即切换</Button>
     </footer>}
   </dialog>;
 }

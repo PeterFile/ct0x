@@ -49,6 +49,7 @@
 .live-controls .live-steer { color: var(--color-accent); max-width: 15rem; }
 .live-controls .live-steer:disabled { color: var(--color-muted); opacity: 1; }
 .live-actions .live-action-short { display: none; }
+.live-actions button > span { min-width: 0; }
 .live-actions .live-action-full { overflow: hidden; text-overflow: ellipsis; }
 .live-actions button[aria-busy=true] { color: var(--color-warning); opacity: 1; }
 .live-actions button[aria-busy=true] svg { display: none; }

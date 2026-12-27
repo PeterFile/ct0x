@@ -4,6 +4,7 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -34,7 +35,7 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
     {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
-      <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</button></p>
+      <p role="alert">{error} <Button variant="secondary" type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</Button></p>
       : data ? <Patch data={file.partial && !data.partial ? { ...data, partial: true } : data} /> : <p role="status">正在读取差异…</p>}
   </section>;
 }
@@ -88,9 +89,9 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
             {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
           </div>
         </div>
-        <button type="button" className="icon-button" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
+        <Button type="button" variant="icon" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
           <Icon name="close" size={16} />
-        </button>
+        </Button>
       </header>
       <div className="worktree-review-body">
         <nav ref={files} className="worktree-review-files" aria-label="变更文件" data-shared-origin={sharedOrigin || undefined}>
@@ -113,10 +114,10 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
         <RecordedDiff key={JSON.stringify([run.run_id, run.revision, current.key])} run={run} file={current} />
       </div>
       <footer ref={details} className="changes-origin">
-        {onLocate && run.trigger_message_id && <button type="button" className="button-secondary" onClick={() => {
+        {onLocate && run.trigger_message_id && <Button type="button" variant="secondary" onClick={() => {
           dialog.current?.close();
           onLocate(run.trigger_message_id);
-        }}>定位触发消息</button>}
+        }}>定位触发消息</Button>}
         <details className="changes-origin-details"><summary>查看来源标识</summary>
           <dl>{[
             ["执行者", run.member_id], ["执行时间", run.created_at], ["项目", run.project_id], ["频道", run.channel_id],

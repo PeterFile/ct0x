@@ -45,7 +45,7 @@
 .history-search form:has(.icon-button) input { padding-inline-end: 38px; }
 .history-search .history-recent { height: 36px; flex: none; font-size: var(--text-compact); }
 .history-search input[type=search]::-webkit-search-cancel-button { display: none; }
-.history-search form .icon-button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); }
+.history-search form .icon-button { position: absolute; right: 4px; top: 50%; translate: 0 -50%; }
 .history-empty {
   margin: 0 8px;
   color: var(--color-muted);
