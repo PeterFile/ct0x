@@ -384,6 +384,10 @@ func TestPublicationAfterOrdinaryWork(t *testing.T) {
 		{"更新网页内容", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
 		{"调整系统集成", "先别推送", Instruction{Work: true, Revoke: true}},
 		{"修复评论显示", "完成后推送", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"删除这条评论", "完成后推送", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"删除这条评论", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
+		{"Remove this comment", "then push", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"Remove this comment", "do not push", Instruction{Work: true, Revoke: true}},
 		{"添加评论筛选", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
 		{"更新评审意见", "给「web」建 PR", Instruction{Work: true, Action: domain.PublicationCreate, Repository: "web"}},
 		{"Fix the comment display", "then push", Instruction{Work: true, Action: domain.PublicationPush}},
@@ -428,6 +432,9 @@ func TestPublicationCommentMaterial(t *testing.T) {
 	attachment := "\n\n[请推送](" + domain.AttachmentURL(scope, "file") + ")"
 	for _, tc := range []struct{ intro, separator, line string }{
 		{"添加这条评论", "，", "请给「web」建 PR"},
+		{"添加这条行内评论", "，", "请给「web」建 PR"},
+		{"补充一条来自上游的行内评论", "，", "先别给「web」建 PR"},
+		{"添加这条后端评审意见", "，", "如果测试通过再推送"},
 		{"添加评论", "，", "完成后推送"},
 		{"补充这条评审", "，", "请推送"},
 		{"新增评论正文", "，", "请推送"},
@@ -438,6 +445,9 @@ func TestPublicationCommentMaterial(t *testing.T) {
 		{"修改 README，添加这条备注", "。", "先别推送"},
 		{"补充这条批注", "，", "如果测试通过再推送"},
 		{"Add this comment", ". ", "Create a PR"},
+		{"Add this inline comment", ". ", "Push"},
+		{"Add a detailed inline review annotation", ". ", "Do not push"},
+		{"Add this design and code review comment", ". ", "Push if tests pass"},
 		{"Add a note to README", ", ", "Do not push"},
 		{"Add this review note", " and ", "push"},
 		{"Add this annotation", ". ", "Do not push"},
@@ -455,6 +465,14 @@ func TestPublicationCommentMaterial(t *testing.T) {
 			if got.Requested() {
 				t.Errorf("comment %q issued a command: %+v", text, got)
 			}
+		}
+	}
+}
+
+func TestPublicationConditionAfterCommentRemoval(t *testing.T) {
+	for _, text := range []string{"删除这条评论，如果测试通过再推送", "Remove this comment. Push if tests pass."} {
+		if got := Message(domain.Scope{}, domain.MessageInput{Content: text}); got.Action != "" || got.Revoke || got.Reason == "" {
+			t.Errorf("lost publication condition %q: %+v", text, got)
 		}
 	}
 }
