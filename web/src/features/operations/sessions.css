@@ -221,22 +221,7 @@
 }
 .session-history .compaction-reason + .session-note { margin: 0; font-size: var(--text-meta); }
 @media (pointer: coarse) {
-  .session-history .session-compact-button, .session-detail .session-history > button { min-height: 44px; }
-}
-.session-compact-button {
-  min-height: 26px;
-  padding: 0 9px;
-  border: var(--border-rule);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-secondary);
-  font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
-}
-.session-compact-button:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  border-color: var(--color-rule-strong);
-  color: var(--color-heading);
+  .session-history .session-line > button, .session-detail .session-history > button { min-height: 44px; }
 }
 .session-history ol {
   list-style: none;

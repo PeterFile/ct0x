@@ -3,6 +3,7 @@ import { importKind, localWatch, matchesImport } from "../../api/skills";
 import type {
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillLocation, SkillPreview, SkillPreviewInput, SkillPreviewItem, SkillSnapshot,
 } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Form, SelectField, Submit, value } from "../../ui/FormControls";
 import { Switch } from "../../ui/Switch";
@@ -76,13 +77,13 @@ function ImportPreview({ result, cancel, destination, locked, confirm }: {
   return <Form readOnly={locked} onSubmit={data => confirm(chosen, canWatch && !includesUpdate && data.has("watch_local"))}>
     <div className="skill-destination">
       <h4 ref={heading} tabIndex={-1}>{update ? "更新预览" : "找到 " + result.items.length + " 项技能"}</h4>
-      {cancel && <button type="button" className="button-link" onClick={cancel}>取消更新</button>}
+      {cancel && <Button type="button" variant="link" onClick={cancel}>取消更新</Button>}
     </div>
     <SkillOrigin source={result} />
-    {!update && bulk.length > 1 && <button type="button" className="button-link"
+    {!update && bulk.length > 1 && <Button type="button" variant="link"
       onClick={() => setSelected(all ? [] : [...new Set([...selected, ...bulk])])}>
       {all ? "取消全选" : bulk.length === available.length ? "全选可导入项" : "全选无需重新授权的技能"}
-    </button>}
+    </Button>}
     {result.items.map(item => {
       const { skill, current_id, current_commit, directory_revision } = item;
       const unchanged = isCurrent(item, result);
@@ -227,9 +228,9 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
         <p className="skill-target">若目录已更换，请在「{project ? "项目技能" : "工作区技能库"}」选择「导入技能」，重新输入目录路径并预览确认。关闭监听无需重新授权。</p>}
     </>}
     {skill ? <div className="button-row">
-      <button ref={checkButton} type="button" disabled={locked} onClick={() => void preview({ ...scope, snapshot_id: skill.id })}>检查更新</button>
-      <button type="button" disabled={busy} aria-expanded={stage?.kind === "history"}
-        onClick={() => setStage(stage?.kind === "history" ? undefined : { kind: "history" })}>版本历史</button>
+      <Button variant="secondary" ref={checkButton} type="button" disabled={locked} onClick={() => void preview({ ...scope, snapshot_id: skill.id })}>检查更新</Button>
+      <Button variant="secondary" type="button" disabled={busy} aria-expanded={stage?.kind === "history"}
+        onClick={() => setStage(stage?.kind === "history" ? undefined : { kind: "history" })}>版本历史</Button>
     </div> : <div onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
       onChange={() => { setStage(undefined); write.dismiss(); }}>
       <Form readOnly={locked} onSubmit={readSource}>

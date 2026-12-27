@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Button } from "../../ui/Button";
 import "./collaboration-record.css";
 
 export function RecordText({ text }: { text: string }) {
@@ -17,8 +18,8 @@ export function RecordText({ text }: { text: string }) {
   }, [text, open]);
   return <div>
     <p ref={ref} className="ops-prose task-collab-text" data-clamped={!open}>{text}</p>
-    {clipped && <button type="button" className="button-link" aria-expanded={open} onClick={() => setOpen(!open)}>
+    {clipped && <Button type="button" variant="link" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? "收起全文" : "展开全文"}
-    </button>}
+    </Button>}
   </div>;
 }

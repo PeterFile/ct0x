@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { sendTerminalControl } from "../../api/client";
 import type { ProviderStatus, TerminalFrame, TerminalRun } from "../../api/types";
 import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
 import { statusTone, timestamp } from "../../ui/format";
 import { Form, SelectField, Submit, value } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
@@ -65,9 +66,9 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
         </div>
         {!context.readOnly && <div className="button-row">
           {viewed.state === "unknown" &&
-            <button type="button" className="button-secondary" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</button>}
+            <Button type="button" variant="secondary" disabled={write.busy} onClick={() => void command("reconcile")}>核对退出状态</Button>}
           {(viewed.state === "running" || viewed.state === "starting" || viewed.state === "unknown") &&
-            <button type="button" className="danger" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</button>}
+            <Button type="button" variant="destructive" disabled={write.busy} onClick={() => void command("cancel")}>取消运行</Button>}
         </div>}
       </header>
       <TerminalSurface key={url} url={url} run={viewed} onRun={observe} readOnly={context.readOnly} />

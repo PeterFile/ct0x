@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { query } from "../../api/client";
 import type { WorktreeDiffFile, WorktreeDiffPage } from "../../api/types";
 import { Patch } from "../changes/Patch";
+import { Button } from "../../ui/Button";
 import { useRead, type PanelContext } from "./shared";
 
 type Props = {
@@ -49,16 +50,16 @@ export function useWorktreeFileDiff({ path, file, context, conflict }: Props) {
     </div>
     {error && <div className="button-row worktree-review-pages" role="alert">
       <span>{label}读取失败：{error}</span>
-      <button type="button" className="button-link" onClick={retry}>重试读取{label}</button>
+      <Button type="button" variant="link" onClick={retry}>重试读取{label}</Button>
     </div>}
     {!data && !error && <p role="status">正在读取{label}…</p>}
     {data?.partial && <p className="muted">仅显示本段补丁原文。</p>}
     {data && <Patch data={data} />}
     {(cursors.length > 1 || forward) && <div className="worktree-review-pages button-row">
-      {cursors.length > 1 && <button type="button" onClick={() => navigate(cursors.slice(0, -1))}>上一段差异</button>}
+      {cursors.length > 1 && <Button variant="secondary" size="sm" type="button" onClick={() => navigate(cursors.slice(0, -1))}>上一段差异</Button>}
       {forward && <>
         <span className="muted">此文件还有差异</span>
-        <button type="button" onClick={() => navigate([...cursors, next])}>下一段差异</button>
+        <Button variant="secondary" size="sm" type="button" onClick={() => navigate([...cursors, next])}>下一段差异</Button>
       </>}
     </div>}
   </div>;

@@ -2,6 +2,7 @@ import { useId, useState, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
+import { Button } from "../../ui/Button";
 import { DataTable, type DataTableColumn } from "../../ui/DataTable";
 import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
@@ -49,10 +50,10 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
     <div className="run-usage">
       <div className="run-usage-title">
         <h3 ref={heading} tabIndex={-1} id={title}>本轮用量</h3>
-        {first && total && <button type="button" className="button-link" aria-controls={table}
+        {first && total && <Button type="button" variant="link" aria-controls={table}
           aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
           首次调用<Icon name="down" size={14} />
-        </button>}
+        </Button>}
         {!first && <span>首次调用未提供</span>}
       </div>
       {!total && <p className="muted">回执未提供累计用量。</p>}

@@ -1,6 +1,7 @@
 import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { SelectField } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { channelPath, usePage, type PanelContext } from "./shared";
@@ -60,9 +61,9 @@ export function TaskSourceLink({ context, source }: {
   if (!source || !scope?.channel_id) return null;
   const origin = { project_id: scope.project_id, channel_id: scope.channel_id, message_id: source.id };
   return <small className="task-source-link">
-    草稿来源 {context.onMessageJump ? <button type="button" className="button-link" onClick={() => context.onMessageJump?.(origin)}>
+    草稿来源 {context.onMessageJump ? <Button type="button" variant="link" onClick={() => context.onMessageJump?.(origin)}>
       回看原话 #{source.sequence}
-    </button> : `原话 #${source.sequence}`}
+    </Button> : `原话 #${source.sequence}`}
   </small>;
 }
 
@@ -101,8 +102,8 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
           {source && source.content !== excerpt(source.content) && <p tabIndex={0} className="ops-prose task-source-preview">{source.content}</p>}
           {source && <small>{updated}，{description}。</small>}
           <div className="button-row">
-            <button type="button" className="button-secondary" disabled={!source || page.loading}
-              onClick={() => source && onPick(source)}>填入任务目标</button>
+            <Button type="button" variant="secondary" disabled={!source || page.loading}
+              onClick={() => source && onPick(source)}>填入任务目标</Button>
           </div>
         </div> : <p className="muted">本页没有你发过的文字消息。</p>}
       </Data>
