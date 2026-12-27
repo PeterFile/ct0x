@@ -19,8 +19,11 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.memory-expiry > label { flex: 1 1 15rem; }
+.memory-expiry > .ui-field { flex: 1 1 15rem; }
 .memory-expiry button { min-height: var(--control-height); }
+@media (pointer: coarse) {
+  .memory-expiry .ui-field > div, .memory-entries .memory-expiry > button { min-height: 44px; }
+}
 .memory-item {
   display: grid;
   gap: var(--space-2);
@@ -42,6 +45,7 @@
 .memory-entries input[type=datetime-local] { font-variant-numeric: tabular-nums; }
 @container (max-width: 30rem) {
   .memory-scopes { grid-template-columns: minmax(0, 1fr); }
+  .memory-expiry .ui-field > div { gap: var(--space-1); padding-inline: var(--space-2); }
 }
 .memory-views { flex-wrap: wrap; }
 .ui-segments.memory-views > button { min-width: max-content; }
