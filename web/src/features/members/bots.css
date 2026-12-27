@@ -1,4 +1,4 @@
-.bot-library > .page-heading > input {
+.bot-library > .page-heading > .ui-field {
   flex: 1 1 12rem;
   min-width: 0;
   margin-right: auto;
@@ -9,7 +9,7 @@
 .bot-library .page-heading h2 { font-size: var(--text-body); }
 .bot-templates button > small { flex: none; margin-left: auto; }
 @container (max-width: 28rem) {
-  .bot-library > .page-heading > input { flex-basis: 100%; }
+  .bot-library > .page-heading > .ui-field { flex-basis: 100%; }
 }
 .bot-channel :is(.profile-identity p, .people-hint, .bot-default-role, .profile-summary) {
   overflow-wrap: anywhere;

@@ -1,12 +1,21 @@
-import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
 import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
 import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { Input } from "../../ui/Input";
+import { ChipInput } from "../../ui/TagInput";
+import { Textarea } from "../../ui/Textarea";
 import { IdentityFields } from "./AvatarEditor";
 import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
+
+export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
+  return <ChipInput name="skills" label={<>技能<span className="muted">（选填）</span></>} aria-label="技能"
+    hint="用逗号或换行分隔" placeholder="例如：go, sqlite, review" autoFocus={autoFocus}
+    validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates defaultValue={skills} onValueChange={onChange} />;
+}
 
 function matchesTemplate(value: unknown, body: ProfileInput, initial?: AgentProfile) {
   const profile = value as AgentProfile | undefined;
@@ -28,11 +37,11 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
   const [original] = useState(() => bot && storedAppearance(record?.id ?? crypto.randomUUID(), record?.avatar));
   const [avatar, setAvatar] = useState<Appearance>();
   const form = useRef<HTMLFormElement>(null);
+  const composing = useRef(false);
   const keep = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const initial = useRef<string>(undefined);
-  const id = useId();
   const [modified, setModified] = useState(false);
   const [invalid, setInvalid] = useState({ name: false, role: false, agent: false });
   const [revision, changed] = useReducer(n => n + 1, 0);
@@ -80,7 +89,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || exit || (blocked && !pending)) return;
+    if (busy || exit || composing.current || (blocked && !pending)) return;
     let body = pending?.body as ProfileInput | (BotInput & { template_profile_id?: string }) | undefined;
     if (!body) {
       const input = peopleInput(new FormData(event.currentTarget));
@@ -114,8 +123,10 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
   }
 
   return <form className="ws-form people-editor template-editor" ref={form} onSubmit={submit} aria-busy={busy}
+    onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+    onPaste={event => { if (event.defaultPrevented) changed(); }}
     onChange={event => { if (event.currentTarget.contains(event.target)) changed(); }} onKeyDown={event => {
-      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
+      if (event.key !== "Escape" || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 ||
           !event.currentTarget.contains(event.target as Node)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -129,25 +140,15 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       record ? "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。" : "创建后，可在多个频道选用此 Bot。"}</p>}
     <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? "Bot 资料" : "模板资料"}>
       {original ? <IdentityFields name={profile?.name} draft={avatar ?? original} workspace busy={busy} invalid={invalid.name}
-        onChange={setAvatar} onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} /> : <label className="ws-field">
-        <span>名称<span className="ws-required" aria-hidden="true"> *</span></span>
-        <input name="name" autoFocus aria-label="名称" aria-required="true" placeholder="例如：后端工程师" defaultValue={profile?.name}
-          aria-invalid={invalid.name || undefined} aria-describedby={invalid.name ? id + "-name" : undefined} />
-        {invalid.name && <span className="people-error" id={id + "-name"} role="alert">请输入模板名称。</span>}
-      </label>}
-      <label className="ws-field">
-        <span>角色<span className="ws-required" aria-hidden="true"> *</span></span>
-        <textarea name="role" rows={3} aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
-          defaultValue={profile?.role} aria-invalid={invalid.role || undefined} aria-describedby={invalid.role ? id + "-role" : undefined} />
-        {invalid.role && <span className="people-error" role="alert" id={id + "-role"}>请输入{bot ? " Bot " : "模板"}角色。</span>}
-      </label>
+        onChange={setAvatar} onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} /> :
+        <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
+          aria-label="名称" aria-required="true" placeholder="例如：后端工程师" defaultValue={profile?.name}
+          error={invalid.name && "请输入模板名称。"} />}
+      <Textarea name="role" label={<>角色<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
+        defaultValue={profile?.role} error={invalid.role && (bot ? "请输入 Bot 角色。" : "请输入模板角色。")} />
       <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
-      <label className="ws-field">
-        <span>技能<span className="muted">（选填）</span></span>
-        <textarea name="skills" aria-label="技能" placeholder="例如：go, sqlite, review" aria-describedby={id + "-skills"}
-          defaultValue={profile?.skills?.join("\n")} rows={2} />
-        <span className="people-hint" id={id + "-skills"}>用逗号或换行分隔</span>
-      </label>
+      <SkillInput skills={profile?.skills} onChange={changed} />
     </fieldset>
     {!pending && blocked}
     {failure && <div role="alert" className="template-failure">{failure}{pending && " 原请求见「写入待确认」。"}</div>}

@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Fragment, useContext, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Fragment, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
 import { memberLabels } from "../../memberLabels";
@@ -9,8 +9,10 @@ import { LiveStep, runTarget } from "../chat/LiveActivity";
 import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { Input } from "../../ui/Input";
+import { Textarea } from "../../ui/Textarea";
 import { ProfileSummary } from "./ProfileSummary";
-import { ProfileEditor } from "./ProfileEditor";
+import { ProfileEditor, SkillInput } from "./ProfileEditor";
 import { BotMemberEditor } from "./BotMemberEditor";
 import { peopleInput } from "./peopleInput";
 import { AvatarEditor, IdentityFields } from "./AvatarEditor";
@@ -20,15 +22,9 @@ import type { AgentProfile, Member, MemberInput, ProviderStatus } from "../../ap
 import { statusTone } from "../../ui/format";
 import "./people.css";
 
-function MemberSkills({ skills }: { skills?: string[] }) {
+function MemberSkills({ skills, onChange }: { skills?: string[]; onChange: () => void }) {
   const [open, setOpen] = useState(!!skills?.length);
-  const description = useId();
-  return open ? <label className="ws-field">
-    <span>技能<span className="muted">（选填）</span></span>
-    <textarea name="skills" aria-label="技能" aria-describedby={description} autoFocus={!skills?.length}
-      placeholder="例如：go, sqlite, review" defaultValue={skills?.join("\n")} rows={2} />
-    <span className="people-hint" id={description}>用逗号或换行分隔</span>
-  </label> : <>
+  return open ? <SkillInput skills={skills} onChange={onChange} autoFocus={!skills?.length} /> : <>
     <input type="hidden" name="skills" value="" />
     <button type="button" className="button-link member-skills" onClick={() => setOpen(true)}>
       <Icon name="plus" size={14} />添加技能（选填）
@@ -69,6 +65,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
   const [avatar, setAvatar] = useState<Appearance>();
   const modal = useRef<HTMLDialogElement>(null);
   const form = useRef<HTMLFormElement>(null);
+  const composing = useRef(false);
   const initialValues = useRef<string>(undefined);
   const keep = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -213,12 +210,12 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
     </header>
     {editor === "avatar-error" && <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再到成员资料重选头像。</p>}
     {browsing && <div className="bot-templates">
-      <input type="search" aria-label="搜索模板" placeholder="搜索名称、角色、服务商 ID 或模型" value={search}
+      <Input type="search" aria-label="搜索模板" placeholder="搜索名称、角色、服务商 ID 或模型" value={search}
         onKeyDown={event => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || options.length !== 1) return;
           event.preventDefault();
           selectTemplate(options[0]);
-        }} onChange={event => setSearch(event.target.value)} />
+        }} onValueChange={setSearch} />
       {replacing && <p className="template-warning">选用模板或从空白开始会重填资料，并重置头像草稿。</p>}
       <div className="template-results">
         {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
@@ -240,9 +237,11 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
       <button type="button" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</button>
     </div>}
     {editor !== "avatar-error" && (!browsing || replacing) && <form hidden={browsing} key={generation} ref={form}
+      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+      onPaste={event => { if (event.defaultPrevented) changed(); }}
       className="ws-form bot-form" aria-busy={busy} onChange={event => { if (event.currentTarget.contains(event.target)) changed(); }} onSubmit={event => {
       event.preventDefault();
-      if (busy || unavailable || browsing || leaving) return;
+      if (busy || unavailable || browsing || leaving || composing.current) return;
       if (pending) return void save(pending.body as MemberInput);
       const data = new FormData(event.currentTarget);
       const input = peopleInput(data);
@@ -268,11 +267,10 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
         <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
           automatic={!editing && !avatar} onChange={setAvatar} busy={busy} invalid={invalid.name}
           onReset={() => setAvatar(editing ? defaultAppearance(editing.id) : undefined)} />
-        <label className="ws-field"><span>角色<span className="muted">（选填）</span></span>
-          <textarea name="role" aria-label="角色" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} rows={2} />
-        </label>
+        <Textarea name="role" label={<>角色<span className="muted">（选填）</span></>}
+          aria-label="角色" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} minRows={2} />
         <ModelFields providers={providers} initial={item} owner={item?.id} invalid={invalid.agent} onApply={changed} />
-        <MemberSkills skills={item?.skills} />
+        <MemberSkills skills={item?.skills} onChange={changed} />
       </fieldset>
       {failure && <p role="alert">{failure}<br />{pending ? "请先核对成员名单，原请求见「写入待确认」。" : "请核对后再保存。"}</p>}
       {leaving ? <div className="template-exit">

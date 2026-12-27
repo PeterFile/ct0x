@@ -1,6 +1,11 @@
 async page => {
   page.setDefaultTimeout(10000);
   const button = (host, name) => host.getByRole("button", { name, exact: true });
+  const skillField = host => host.getByRole("textbox", { name: "技能", exact: true });
+  const skillsFilled = async host => {
+    const labels = await host.getByRole("button", { name: /^移除 / }).evaluateAll(items => items.map(item => item.getAttribute("aria-label")));
+    return labels.join() === "移除 csv,移除 check,移除 review" && await skillField(host).inputValue() === "";
+  };
   const writes = [];
   page.on("request", request => {
     const path = new URL(request.url()).pathname;
@@ -21,7 +26,12 @@ async page => {
   const roleField = form.getByRole("textbox", { name: "角色", exact: true });
   await form.getByRole("textbox", { name: "名称", exact: true }).fill(name);
   await roleField.fill("核实数据。");
-  await form.locator("textarea[name=skills]").fill(" csv，check,\n review ");
+  await skillField(form).fill(" csv，check,\n review ");
+  const draft = await skillField(form).inputValue();
+  const pending = await skillField(form).evaluate(el => new FormData(el.form).get("skills"));
+  if (draft.trim() !== "review" || pending !== "csv\ncheck\n" + draft) {
+    throw Error("技能标签或未失焦的草稿未进入表单 " + JSON.stringify({ draft, pending }));
+  }
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   await picker.waitFor();
@@ -46,7 +56,7 @@ async page => {
   }
   const row = settings.getByRole("article", { name, exact: true });
   await button(row, "编辑模板").click();
-  if (await form.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview") throw Error("技能没有逐行预填");
+  if (!await skillsFilled(form)) throw Error("技能标签没有按顺序预填");
   await roleField.fill(role);
   const update = page.waitForResponse(response =>
     response.request().method() === "PUT" && response.url().endsWith("/agent-profiles/" + profile.id));
@@ -67,7 +77,7 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "添加成员", exact: true });
   const member = dialog.getByRole("textbox", { name: "名称", exact: true });
   if (await member.inputValue() !== name || await dialog.locator("textarea[name=role]").inputValue() !== role ||
-      await dialog.locator("textarea[name=skills]").inputValue() !== "csv\ncheck\nreview" || writes.length !== 2) {
+      !await skillsFilled(dialog) || writes.length !== 2) {
     throw Error("模板预填、成员角色或预填时的写入次数错误");
   }
   await member.fill("林晨");
