@@ -10,6 +10,7 @@ import { Select } from "../../ui/Select";
 import { Input } from "../../ui/Input";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
+import { Button } from "../../ui/Button";
 import { readSourceMessage } from "../chat/history";
 import { BranchBase, BranchWorktreeField, useBranchWorktree, worktreeUnavailable } from "./BranchWorktree";
 import "./direct-chats.css";
@@ -149,21 +150,21 @@ export function NewDirectChat({ list, projects, branch, close }: {
     onClick={event => { if (event.target === event.currentTarget && !busy) close(); }}>
     <header className="ui-dialog-header">
       <h2>新建{name}</h2>
-      <button type="button" className="icon-button" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></button>
+      <Button type="button" variant="icon" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></Button>
     </header>
     {!bot ? <div className="ui-dialog-body">
       {description}
       {recovery ?? <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
         retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />}
-      {!recovery && !loading && !bots.error && !bots.data?.length && <button type="button" className="button-secondary"
-        onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</button>}
+      {!recovery && !loading && !bots.error && !bots.data?.length && <Button type="button" variant="secondary"
+        onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</Button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
       <div className="ui-dialog-body ws-form">
         {description}
         <div className="direct-choice">
           <BotPortrait bot={bot} />
           <strong>{bot.name}</strong>
-          <button type="button" className="button-link" onClick={() => setBotId("")} disabled={locked}>更换 Bot</button>
+          <Button type="button" variant="link" onClick={() => setBotId("")} disabled={locked}>更换 Bot</Button>
         </div>
         <Input label={<span className="ws-field-label">{name}名称</span>}
           autoFocus value={title} disabled={locked} placeholder={suggestion} onValueChange={setTitle} />
@@ -188,13 +189,13 @@ export function NewDirectChat({ list, projects, branch, close }: {
           </Select>
         </label>}
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
-        {bots.error && <p role="alert">Bot 读取失败，{bots.error} <button type="button" className="button-link" onClick={refresh}>重新读取</button></p>}
+        {bots.error && <p role="alert">Bot 读取失败，{bots.error} <Button type="button" variant="link" onClick={refresh}>重新读取</Button></p>}
         {recovery ?? (failure && <p role="alert">{failure}</p>)}
       </div>
       <footer className="ui-dialog-footer">
-        <button type="submit" className="primary" disabled={blocked}>
+        <Button type="submit" variant="primary" disabled={blocked}>
           {busy ? "正在创建…" : pending ? "重试原请求" : branch ? "创建分支" : "开始私聊"}
-        </button>
+        </Button>
       </footer>
     </form>}
   </dialog>, document.body);
@@ -205,9 +206,9 @@ export function DirectChats({ list, projects, drafts }: { list: DirectList; proj
   return <section className="direct-list" aria-label="私聊">
     <div className="tree-section-label">
       <span>私聊</span>
-      <button type="button" className="icon-button" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></button>
+      <Button type="button" variant="icon" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></Button>
     </div>
-    {list.error && <p role="alert">私聊读取失败，{list.error} <button type="button" className="button-link" onClick={list.refresh}>重新读取私聊</button></p>}
+    {list.error && <p role="alert">私聊读取失败，{list.error} <Button type="button" variant="link" onClick={list.refresh}>重新读取私聊</Button></p>}
     {!list.chats && !list.error && <p role="status">正在读取私聊…</p>}
     {list.chats?.map(chat => {
       const draft = drafts.has(directPath(chat.id));
@@ -290,11 +291,11 @@ export function BranchOrigin({ chat, chats, blocked, onReturn }: {
       {model && " · " + [model.provider_id, model.model, model.thinking_level && (levels.get(model.thinking_level) ?? model.thinking_level)].filter(Boolean).join(" · ")}
     </span>
     {!readOnly && <div className="branch-actions">
-      {base && <button type="button" className="button-link" aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}>代码基准</button>}
-      <button type="button" className="button-link" disabled={busy} onClick={locate}>
+      {base && <Button type="button" variant="link" aria-expanded={expanded}
+        onClick={() => setExpanded(!expanded)}>代码基准</Button>}
+      <Button type="button" variant="link" disabled={busy} onClick={locate}>
         {busy ? "正在定位…" : failure ? "重新定位" : "返回原消息"}
-      </button>
+      </Button>
     </div>}
     {base && (expanded || chat.read_only) && <BranchBase base={base} />}
     {failure && !readOnly && <span role="alert">{failure}</span>}

@@ -53,6 +53,21 @@ it("创建账号后按服务商显示登录命令，检查凭据后重新读取�
   expect(screen.queryByText(created.login_command)).toBeNull();
 });
 
+it("复制登录命令失败后可重试，提示随结果更新且不会检查凭据", async () => {
+  const writeText = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const request = vi.fn().mockResolvedValue([account]);
+  await show(request);
+  await click("重新登录");
+  await click("复制命令");
+  expect(await screen.findByText("无法访问剪贴板，请手动复制命令。")).toBeVisible();
+  await click("复制命令");
+  expect(await screen.findByText("已复制登录命令。")).toBeVisible();
+  expect(screen.queryByText("无法访问剪贴板，请手动复制命令。")).toBeNull();
+  expect(writeText).toHaveBeenCalledWith(account.login_command);
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("保留未登记和没有账号能力的历史账号，不提供登录、管理或新增入口", async () => {
   await show(async () => [{ ...account, provider_id: "retired" }, { ...account, id: "other", provider_id: "local", label: "历史" }]);
   for (const name of ["retired", "本机助手"]) {

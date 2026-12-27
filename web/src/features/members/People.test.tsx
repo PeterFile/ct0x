@@ -245,6 +245,7 @@ it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色�
   expect(screen.getByRole("button", { name: "移除 写作" })).toBeVisible();
   expect(screen.getByLabelText("技能")).toHaveValue("");
   expect(screen.getByLabelText("角色")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "保存成员" })).toHaveProperty("type", "submit");
   fireEvent.compositionStart(name);
   fireEvent.submit(name.closest("form")!);
   expect(save).not.toHaveBeenCalled();

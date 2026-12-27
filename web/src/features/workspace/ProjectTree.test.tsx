@@ -397,7 +397,10 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   expect(screen.getByText(/请先在项目设置中恢复项目/)).toBeVisible();
   expect(screen.getByRole("heading", { name: /频道设置.*架构评审/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^(归档|恢复|保存)$/ })).toBeNull();
-  fireEvent.click(screen.getByText("永久删除频道", { selector: "button" }));
+  const remove = screen.getByRole("button", { name: "永久删除频道" });
+  expect(remove).toBeInstanceOf(HTMLButtonElement);
+  expect(remove).toHaveAccessibleDescription("进入名称确认");
+  fireEvent.click(remove);
   const name = screen.getByLabelText("输入名称 架构评审 确认");
   fireEvent.change(name, { target: { value: "架构评审" } });
   fireEvent.click(screen.getByText("确认永久删除"));

@@ -50,7 +50,7 @@ function SetupPreview({ path, repo, busy, onWrite, onRefresh }: {
   return <section className="repository-script" aria-label="脚本预览">
     <div className="page-heading">
       <strong>脚本预览</strong>
-      <button type="button" className="button-link" disabled={busy || !current} onClick={refresh}>重新预览</button>
+      <Button type="button" variant="link" disabled={busy || !current} onClick={refresh}>重新预览</Button>
     </div>
     {!current && <p role="status">正在核对脚本…</p>}
     {current?.error && <p role="alert">{current.error}</p>}
@@ -68,12 +68,12 @@ function SetupPreview({ path, repo, busy, onWrite, onRefresh }: {
             <input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.currentTarget.checked)} />
             我已核对脚本原文，同意执行当前内容
           </label>
-          <button type="button" className="primary" disabled={!confirmed || busy || !preview.preview_id} onClick={trust}>信任此脚本</button>
+          <Button type="button" variant="primary" disabled={!confirmed || busy || !preview.preview_id} onClick={trust}>信任此脚本</Button>
         </>}
       </> : repo.has_trust ? <p role="alert">找不到已信任的脚本。请恢复脚本或撤销信任，再启动任务。</p> : <p>未找到默认脚本，无需初始化。</p>}
     </>}
-    {(repo.has_trust || preview?.trusted) && <button type="button" className="button-secondary" disabled={busy}
-      onClick={() => void onWrite(path + "/trust", { method: "DELETE" })}>撤销信任</button>}
+    {(repo.has_trust || preview?.trusted) && <Button type="button" variant="secondary" disabled={busy}
+      onClick={() => void onWrite(path + "/trust", { method: "DELETE" })}>撤销信任</Button>}
   </section>;
 }
 
@@ -182,7 +182,7 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
       </header>
       <div className="ui-dialog-body ws-form">
         {notice && !editorTrigger && <p role="status">{notice}</p>}
-        {repos.error && <p role="alert">{repos.error} <button type="button" className="button-link" onClick={() => setRevision(n => n + 1)}>重新读取仓库</button></p>}
+        {repos.error && <p role="alert">{repos.error} <Button type="button" variant="link" onClick={() => setRevision(n => n + 1)}>重新读取仓库</Button></p>}
         {loading && <p role="status">正在读取仓库…</p>}
         {!loading && repos.data?.length === 0 && !repos.error && <p>尚未添加仓库</p>}
         {repos.data?.map(item => <button type="button" key={item.id} className="repository-row" aria-label={"管理仓库 " + item.name}
@@ -193,9 +193,9 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
         </button>)}
       </div>
       <footer className="ui-dialog-footer">
-        <button type="button" className="button-secondary" onClick={back}>返回项目设置</button>
-        <button type="button" className="primary" disabled={loading || !repos.data || !!repos.error}
-          onClick={event => show(edit(), event.currentTarget)}>添加仓库</button>
+        <Button type="button" variant="secondary" onClick={back}>返回项目设置</Button>
+        <Button type="button" variant="primary" disabled={loading || !repos.data || !!repos.error}
+          onClick={event => show(edit(), event.currentTarget)}>添加仓库</Button>
       </footer>
     </dialog>
     <Drawer ref={drawer} open={!!editorTrigger} trigger={editorTrigger} onDismiss={back} busy={busy}
@@ -234,7 +234,7 @@ export default function RepositorySettings({ project, path, trigger, onClose, on
             onRefresh={() => { setFailure(""); setNotice(""); }} />}
         {repo && !repo.primary && <div className="tree-danger-row">
           <small>只解除绑定，保留本机目录。</small>
-          <button type="button" className="danger-ghost" disabled={busy || dirty} onClick={() => setConfirm("remove")}>移除仓库</button>
+          <Button type="button" variant="ghost" className="danger-ghost" disabled={busy || dirty} onClick={() => setConfirm("remove")}>移除仓库</Button>
         </div>}
       </>}
     </Drawer>

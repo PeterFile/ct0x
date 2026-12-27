@@ -142,6 +142,21 @@ it("删除预算先确认，取消不发送请求，确认后保留价格", asyn
   await screen.findByText("尚未限制成员执行费用。");
 });
 
+it("同名模型按服务商移除价格，取消后焦点回到原入口", async () => {
+  const other = { ...rate, provider_id: "orbit" };
+  const request = vi.fn().mockResolvedValue({ ...report, rates: [rate, other] });
+  await open(request);
+  press("移除价格 orbit small");
+  expect(screen.getByText(/移除「orbit small」的价格后/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "取消" })).toHaveFocus();
+  press("取消");
+  expect(screen.getByRole("button", { name: "移除价格 orbit small" })).toHaveFocus();
+  expect(request).toHaveBeenCalledOnce();
+  press("移除价格 orbit small");
+  press("确认移除");
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: { revision: 3, limits: [limit], rates: [rate] } });
+});
+
 it("按成员设置选模顺序，提交时保留其他成员的策略和预算", async () => {
   const another = { member_id: "m2", provider_id: "pi", strategy: "cost", options: [{ model: "small" }] };
   const config = { ...report, rates: [{ ...rate, provider_id: "orbit" }], selections: [another] };

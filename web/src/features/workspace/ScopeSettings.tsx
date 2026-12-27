@@ -4,6 +4,7 @@ import { projectChatWarning } from "./writeDetails";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { deferredDialog } from "../../ui/deferredView";
 import { Input } from "../../ui/Input";
@@ -69,11 +70,11 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
     {error && <div role="alert">
       {roster?.error && <p>成员读取失败：{roster.error}</p>}
       {rules?.error && <p>频道策略读取失败：{rules.error}</p>}
-      <button type="button" className="button-link" disabled={busy} onClick={() => setRevision(n => n + 1)}>重新读取接话人</button>
+      <Button type="button" variant="link" disabled={busy} onClick={() => setRevision(n => n + 1)}>重新读取接话人</Button>
     </div>}
     {ready && !eligible.length && <div className="tree-no-member">
       <p>{onAdd ? "暂无可用接话人。请添加成员或检查频道名单。" : `暂无可用接话人。请到「${channel.name}」的频道管理检查名单或添加成员。`}</p>
-      {onAdd && <button type="button" className="button-link" disabled={busy} onClick={onAdd}>添加成员</button>}
+      {onAdd && <Button type="button" variant="link" disabled={busy} onClick={onAdd}>添加成员</Button>}
     </div>}
   </div>;
 }
@@ -198,8 +199,8 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     <form className="tree-modal-form" onSubmit={save}>
       <header className="ui-dialog-header">
         <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</h2>
-        <button type="button" className="icon-button" disabled={busy || !!leaving} aria-label="关闭弹窗"
-          onClick={() => leave("close")}><Icon name="close" size={16} /></button>
+        <Button type="button" variant="icon" disabled={busy || !!leaving} aria-label="关闭弹窗"
+          onClick={() => leave("close")}><Icon name="close" size={16} /></Button>
       </header>
       <div className="ui-dialog-body ws-form" inert={!!leaving}>
         {removing ? <>
@@ -226,8 +227,8 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
                 name="description" value={description} disabled={busy} onValueChange={setDescription} />
               {settings.type === "project" && <div className="page-heading tree-repositories">
                 <span className="ws-field-label">Git 仓库与初始化脚本</span>
-                <button type="button" className="button-secondary" disabled={busy}
-                  onClick={event => setRepositoryTrigger(event.currentTarget)}>管理仓库</button>
+                <Button type="button" variant="secondary" disabled={busy}
+                  onClick={event => setRepositoryTrigger(event.currentTarget)}>管理仓库</Button>
               </div>}
               {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} selected={member} busy={busy}
                 onSelect={setMember} onAdd={onOpenMembers && (() => leave("members"))} />}
@@ -235,31 +236,31 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
           {failure && <p role="alert">{failure}</p>}
           <div className="tree-danger-row">
             <small>{scope}将一并删除。</small>
-            <button type="button" className="danger-ghost" disabled={busy} aria-description="进入名称确认" onClick={() => {
+            <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description="进入名称确认" onClick={() => {
               setFailure("");
               setConfirmation("");
-            }}>永久删除{kind}</button>
+            }}>永久删除{kind}</Button>
           </div>
         </>}
       </div>
       <footer className="ui-dialog-footer tree-settings-footer">
         {leaving ? <div className="tree-discard">
           <p role="alert">{leaving === "archive" ? "只归档，不保存本次修改。" : leaving === "members" ? "前往添加成员会放弃本次修改。" : "关闭会放弃未保存的修改。"}</p>
-          <button type="button" className="button-secondary" onClick={() => setLeaving(undefined)}>继续编辑</button>
-          <button type="button" className="danger" onClick={() => finish(leaving)}>
+          <Button type="button" variant="secondary" onClick={() => setLeaving(undefined)}>继续编辑</Button>
+          <Button type="button" variant="destructive" onClick={() => finish(leaving)}>
             {leaving === "archive" ? "确认归档" : leaving === "members" ? "放弃并前往" : "放弃修改"}
-          </button>
+          </Button>
         </div> : removing ? <>
-          <button type="button" className="button-secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</button>
-          <button type="submit" className="danger-solid" disabled={busy || confirmation !== target.name}>确认永久删除</button>
+          <Button type="button" variant="secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</Button>
+          <Button type="submit" variant="destructive" disabled={busy || confirmation !== target.name}>确认永久删除</Button>
         </> : <>
           {!parentArchived && <div className="tree-archive-controls">
-            <button type="button" className="button-link" disabled={busy} aria-describedby={editable ? info : undefined}
-              onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</button>
+            <Button type="button" variant="link" disabled={busy} aria-describedby={editable ? info : undefined}
+              onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</Button>
             {editable && <small id={info}>{dirty ? "归档不会保存上面的修改" : "归档后历史只读，可在此恢复"}</small>}
           </div>}
-          <button type="button" className="button-ghost" data-compact={editable} disabled={busy} onClick={() => leave("close")}>关闭</button>
-          {editable && <button type="submit" className="primary" disabled={busy}>保存</button>}
+          <Button type="button" variant="ghost" data-compact={editable} disabled={busy} onClick={() => leave("close")}>关闭</Button>
+          {editable && <Button type="submit" variant="primary" disabled={busy}>保存</Button>}
         </>}
       </footer>
     </form>
