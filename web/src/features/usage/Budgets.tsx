@@ -3,6 +3,7 @@ import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, typ
 import { Icon } from "../../Icon";
 import { formatDateTime } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
+import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
 import { useRead, useWrite, type PanelContext } from "../operations/shared";
 import { amount, LimitFields, limitName, RateFields, rateName, targetLabels } from "./BudgetEditors";
@@ -76,7 +77,7 @@ function Editor({ edit, report, context, onClose, onSave }: {
           <p>{formatDateTime(edit.initial.created_at)} 执行 <code>{edit.initial.turn_id}</code></p>
         </div>
         <p className="budget-wide">请按账单填写实际费用。确认后将结算本轮预留，无法撤销。</p>
-        <label>实际费用（美元）<input {...amount} name="actual_usd" autoFocus /></label>
+        <NumberInput label="实际费用（美元）" {...amount} name="actual_usd" autoFocus />
       </>}
       {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，按量付费的候选模型需要先设置价格。</p>}
       <div className="budget-wide button-row">

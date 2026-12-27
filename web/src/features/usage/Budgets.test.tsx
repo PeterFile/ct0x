@@ -228,3 +228,45 @@ it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", a
     selections: [{ member_id: "m", provider_id: "orbit", strategy: "cost", options: [{ model }] }],
   } });
 });
+
+it("新增限额保持空白，阻止零与超过六位精度的金额，允许最小正金额", async () => {
+  const request = vi.fn().mockResolvedValue({ ...report, limits: [] });
+  render(<Budgets context={{ request: request as ApiRequest, members: [], revision: 1 }} />);
+  fireEvent.click(await screen.findByRole("button", { name: /未设置预算/ }));
+  press("添加预算");
+  const field = screen.getByLabelText("预算上限（美元）");
+  expect(field).toHaveValue(null);
+  for (const value of ["", "0", "0.0000001", "1.1234567", "1000001"]) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+    press("保存");
+    expect(field).toBeInvalid();
+    expect(request).toHaveBeenCalledOnce();
+  }
+  enter("预算上限（美元）", "0.000001");
+  press("保存");
+  await screen.findByText("设置已保存。");
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [{ ...limit, limit_usd: 0.000001 }], rates: [rate],
+  } });
+});
+
+it("价格中的 Token 数量必须为正整数，清空后不会把上次的值写回去", async () => {
+  const request = vi.fn().mockResolvedValue(report);
+  await open(request);
+  press(/编辑价格/);
+  const field = screen.getByLabelText("每轮预计输入 Token");
+  for (const value of ["0", "3.2", "", "10000001"]) {
+    fireEvent.change(field, { target: { value } });
+    fireEvent.blur(field);
+    press("保存");
+    expect(field).toBeInvalid();
+    expect(request).toHaveBeenCalledOnce();
+  }
+  enter("每轮预计输入 Token", "1");
+  press("保存");
+  await screen.findByText("设置已保存。");
+  expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
+    revision: 3, limits: [limit], rates: [{ ...rate, input_tokens: 1 }],
+  } });
+});

@@ -1,18 +1,23 @@
 import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { CircleDot, Layers, User } from "lucide-react";
 import { Icon } from "../../Icon";
 import { channelPath, query, readJournal, request } from "../../api/client";
 import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
 import { openDialogStep } from "../../ui/dialogStep";
+import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
 import { MemberWork } from "../members/MemberWork";
 import { useWrite } from "../operations/shared";
 import { recipientNames, type RecipientNames } from "./mentions";
 import "./dead-letters.css";
 
-const states = { open: "待处理", replayed: "已请求重放", archived: "已归档", all: "全部状态" };
+const states = { open: "待处理", replayed: "已请求重放", archived: "已归档" };
 const stages = { route: "未能安排", delivery: "未能投递", recovery: "结果待核对" };
+
+const stateOptions = (Object.keys(states) as DeadLetter["state"][]).map(value => ({ value, label: states[value] }));
+const stageOptions = (Object.keys(stages) as DeadLetter["stage"][]).map(value => ({ value, label: stages[value] }));
 
 type Props = {
   path: string;
@@ -176,24 +181,24 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       <button type="button" className="icon-button" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></button>
     </header>
     <div className="ui-dialog-body">
-      <fieldset className="dead-letter-filters" aria-label="筛选死信" disabled={write.busy}>
-        <input type="search" ref={search} aria-label="搜索死信" placeholder="搜索原文或失败原因" value={filter.q ?? ""}
-          onChange={event => change({ ...filter, q: event.target.value })} />
-        <select aria-label="状态" value={filter.state}
-          onChange={event => change({ ...filter, state: event.target.value as DeadLetterQuery["state"] })}>
-          {Object.entries(states).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        <select aria-label="阶段" value={filter.stage ?? ""}
-          onChange={event => change({ ...filter, stage: event.target.value as DeadLetterQuery["stage"] })}>
-          <option value="">全部阶段</option>
-          {Object.entries(stages).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-        </select>
-        <select aria-label="收件人" value={filter.recipient_member_id ?? ""}
-          onChange={event => change({ ...filter, recipient_member_id: event.target.value })}>
-          <option value="">全部收件人</option>
-          {members.map(member => <option key={member.id} value={member.id}>{recipients(names, [member.id])}</option>)}
-        </select>
-      </fieldset>
+      <FilterBar label="筛选死信" searchLabel="搜索死信" placeholder="搜索原文或失败原因" searchRef={search} disabled={write.busy}
+        definitions={[
+          { id: "state", label: "状态", single: true, icon: <CircleDot size={16} aria-hidden />, options: stateOptions },
+          { id: "stage", label: "阶段", single: true, icon: <Layers size={16} aria-hidden />, options: stageOptions },
+          { id: "recipient_member_id", label: "收件人", single: true, optional: true, icon: <User size={16} aria-hidden />,
+            options: members.map(member => ({ value: member.id, label: recipients(names, [member.id]) })) },
+        ]}
+        value={{ search: filter.q ?? "", filters: {
+          state: filter.state && filter.state !== "all" ? [filter.state] : [],
+          stage: filter.stage ? [filter.stage] : [],
+          recipient_member_id: filter.recipient_member_id ? [filter.recipient_member_id] : [],
+        } }}
+        onChange={({ search, filters }) => change({
+          message_id: filter.message_id, q: search,
+          state: stateOptions.find(item => item.value === filters.state?.[0])?.value ?? "all",
+          stage: stageOptions.find(item => item.value === filters.stage?.[0])?.value,
+          recipient_member_id: filters.recipient_member_id?.[0],
+        })} />
       {filter.message_id && <p>仅显示这一条消息的记录。<button type="button" className="button-link" disabled={write.busy}
         onClick={() => change({ state: "open" })}>查看全频道</button></p>}
       {error && <p role="alert">死信读取失败。{error} <button type="button" className="button-link" disabled={loading}

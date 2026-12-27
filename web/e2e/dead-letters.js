@@ -35,6 +35,35 @@ async page => {
     await page.screenshot({ path: "desktop.png" });
     await touch.screenshot({ path: "mobile.png" });
 
+    const add = button(center(page), "添加筛选");
+    await add.press("Enter");
+    await button(center(page), "收件人").press("Enter");
+    const recipient = center(page).getByRole("searchbox", { name: "搜索收件人" });
+    await recipient.fill("库存");
+    await recipient.press("ArrowDown");
+    const member = center(page).getByRole("radio", { name: "库存核对员" });
+    if (!await member.evaluate(node => node === document.activeElement)) throw Error("键盘无法聚焦收件人");
+    await member.press("Space");
+    await button(center(page), "应用").click();
+    await button(center(page), "移除收件人筛选").waitFor();
+    await replay(page).waitFor();
+    await button(center(page), "移除收件人筛选").click();
+    await replay(page).waitFor();
+
+    const stage = button(center(touch), "阶段");
+    await stage.tap();
+    const panel = center(touch).getByRole("dialog", { name: "阶段" });
+    await panel.getByRole("radio", { name: "未能安排" }).tap();
+    if (await panel.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      return node.scrollWidth > node.clientWidth || rect.left < 0 || rect.right > innerWidth || rect.top < 0 || rect.bottom > innerHeight;
+    })) throw Error("窄屏筛选菜单超出可见范围");
+    await touch.screenshot({ path: "mobile-filter.png" });
+    await touch.keyboard.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    if (!await stage.evaluate(node => node === document.activeElement)) throw Error("关闭筛选后未回到阶段按钮");
+    await replay(touch).waitFor();
+
     const target = "**/dead-letters/actions";
     const requests = [];
     let release;
@@ -65,7 +94,9 @@ async page => {
       await replay(client).waitFor({ state: "hidden" });
     }
     if (statuses.sort().join() !== "replayed,unchanged") throw Error("同一次失败被重复处理 " + statuses);
-    await center(page).getByRole("combobox", { name: "状态", exact: true }).selectOption("replayed");
+    await button(center(page), "状态").click();
+    await center(page).getByRole("radio", { name: "已请求重放" }).click();
+    await button(center(page), "应用").click();
     const history = failure(page).locator("details").filter({ hasText: "重试历史" });
     await history.locator("summary").click();
     await history.getByText(/不可用/).first().waitFor();

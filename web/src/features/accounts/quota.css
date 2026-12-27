@@ -384,22 +384,7 @@
   font-size: var(--text-micro);
   color: var(--color-secondary);
 }
-.quota-mini-track {
-  position: relative;
-  width: 34px;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-progress-track);
-  overflow: hidden;
-}
-.quota-mini-fill {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--color-secondary);
-}
-.quota-provider-summary[data-tone="warning"] .quota-mini-fill { background: var(--color-warning); }
-.quota-provider-summary[data-tone="danger"] .quota-mini-fill { background: var(--color-danger); }
+.quota-mini-track { width: 34px; }
 .quota-summary-pct {
   min-width: 3ch;
   text-align: right;
@@ -558,7 +543,7 @@
 }
 
 .ops .ops-body .quota-settings > form,
-.ops .quota-settings label,
+.quota-threshold,
 .quota-caption {
   display: flex;
   align-items: center;
@@ -566,15 +551,13 @@
   gap: var(--space-2);
 }
 .ops .ops-body .quota-settings > form { gap: var(--space-4); }
-.ops .ops-body .quota-settings input[type="number"] {
-  width: 5em;
-  font-variant-numeric: tabular-nums;
-}
+.quota-threshold { font-size: var(--text-compact); }
+.quota-threshold .ui-number-input { width: 140px; }
 .quota-settings small, .quota-window time {
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
-.quota-settings button, .quota-caption button { margin-inline-start: auto; }
+.quota-settings > form > button, .quota-alert button, .quota-caption button { margin-inline-start: auto; }
 .quota-alert {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -603,20 +586,7 @@
   min-height: 23px;
 }
 .quota-window > :last-child { text-align: right; }
-.quota-window [role="meter"] {
-  overflow: hidden;
-  height: 5px;
-  background: var(--color-selected);
-  border-radius: var(--radius-pill);
-  color: var(--color-indicator);
-}
-.quota-window [role="meter"] > span {
-  display: block;
-  height: 100%;
-  background-color: currentColor;
-  border-radius: inherit;
-}
-.quota-window[data-low="true"] > :is([role="meter"], span:nth-child(3)) { color: var(--color-warning); }
+.quota-window[data-low="true"] > span:nth-child(3) { color: var(--color-warning); }
 .quota-unavailable, .quota-alert[data-spent="true"], .quota-window[data-spent="true"] > span:nth-child(3) { color: var(--color-danger); }
 @container operations (width < 34rem) {
   .quota-window { grid-template-columns: minmax(0, auto) minmax(28px, 1fr) auto; gap: var(--space-1) var(--space-2); }

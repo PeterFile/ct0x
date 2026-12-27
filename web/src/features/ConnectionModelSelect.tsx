@@ -1,4 +1,5 @@
 import type { ConnectionModel, ProviderStatus } from "../api/types";
+import { Select } from "../ui/Select";
 
 export function connectionCandidates(status?: ProviderStatus) {
   return status?.capabilities?.connection_config ? status.connection?.candidates ?? [] : [];
@@ -19,13 +20,13 @@ export function ConnectionModelSelect({ name, models, selection, onSelect, disab
   }
   return <label>
     <span>{name} 模型选择{changed && <small>未保存</small>}</span>
-    <select name="selection" aria-label={name + " 模型选择"} disabled={disabled} value={selection}
+    <Select name="selection" aria-label={name + " 模型选择"} disabled={disabled} value={selection}
       onChange={event => onSelect(event.currentTarget.value)}>
       <option value="">自动选择 沿用 {name} 默认模型</option>
       {Array.from(groups, ([provider, entries]) => <optgroup key={provider} label={`${name} ${provider}`}>
         {entries.map(model => <option key={model.model} value={connectionModelRef(model)}>{connectionModelRef(model)}</option>)}
       </optgroup>)}
       <option value="manual">手动填写</option>
-    </select>
+    </Select>
   </label>;
 }

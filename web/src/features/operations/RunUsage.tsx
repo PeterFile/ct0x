@@ -2,6 +2,7 @@ import { useId, useState, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
+import { DataTable, type DataTableColumn } from "../../ui/DataTable";
 import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
 
@@ -18,7 +19,9 @@ function rate({ input_tokens: input, cache_read_tokens: read }: Usage) {
   return Number.isSafeInteger(read) && read >= 0 && read <= input ? percent.format(read / input) : "未知";
 }
 
-const metrics: [string, (usage: Usage) => string][] = [
+type Metric = [string, (usage: Usage) => string];
+
+const metrics: Metric[] = [
   ["输入 Token", usage => value(usage.input_tokens)],
   ["缓存读取 Token", usage => value(usage.cache_read_tokens)],
   ["缓存命中率", rate],
@@ -37,6 +40,11 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
   const total = run.receipt?.usage;
   const first = run.receipt?.first_call_usage;
   const comparison = first && (!total || expanded) ? first : undefined;
+  const columns: DataTableColumn<Metric>[] = [
+    { key: "metric", header: "指标", rowHeader: true, cell: ([label]) => label },
+  ];
+  if (total) columns.push({ key: "total", header: "累计", align: "right", cell: ([, display]) => display(total) });
+  if (comparison) columns.push({ key: "first", header: "首次调用", align: "right", cell: ([, display]) => display(comparison) });
   return <>
     <div className="run-usage">
       <div className="run-usage-title">
@@ -48,19 +56,8 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
         {!first && <span>首次调用未提供</span>}
       </div>
       {!total && <p className="muted">回执未提供累计用量。</p>}
-      {(total || comparison) && <div className="run-usage-scroll">
-        <table id={table} aria-labelledby={title}>
-          <thead><tr><th scope="col">指标</th>
-            {total && <th scope="col">累计</th>}
-            {comparison && <th scope="col">首次调用</th>}
-          </tr></thead>
-          <tbody>{metrics.map(([label, display]) => <tr key={label}>
-            <th scope="row">{label}</th>
-            {total && <td>{display(total)}</td>}
-            {comparison && <td>{display(comparison)}</td>}
-          </tr>)}</tbody>
-        </table>
-      </div>}
+      {(total || comparison) && <DataTable id={table} aria-labelledby={title} rows={metrics}
+        columns={columns} rowKey={([label]) => label} />}
     </div>
     <details className="run-skills"><summary>本轮技能快照</summary>
       {run.skills?.length ? run.skills.map(skill => <article key={skill.id}>

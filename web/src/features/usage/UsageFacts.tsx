@@ -1,4 +1,5 @@
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
+import { StatCard } from "../../ui/StatCard";
 import { formatDateTime } from "../../ui/format";
 import type { PanelContext } from "../operations/shared";
 import { money, turnCostNotes } from "./costs";
@@ -20,7 +21,7 @@ export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { valu
     <dl className="usage-numbers" aria-label="Token 构成">
       {["输入", "输出", "缓存读取", "缓存写入"].map((label, index) => {
         const amount = index === 3 && unknownWrites && !value.cache_write ? "未知" : count(segments[index]);
-        return <div key={label} data-long={amount.length > 14 || undefined}><dt>{label}</dt><dd>{amount}</dd></div>;
+        return <StatCard key={label} as="definition" label={label} value={amount} long={amount.length > 14} />;
       })}
     </dl>
   </>;
@@ -43,10 +44,11 @@ function Costs({ totals }: { totals: UsageTotals }) {
   return <dl className="usage-costs" aria-label="费用">
     {supplied.map(([label, , amount]) => {
       const text = money(amount);
-      return <div key={label} data-long={text.length > 14 || undefined}><dt>{label}</dt><dd>{text}</dd></div>;
+      return <StatCard key={label} as="definition" label={label} value={text} long={text.length > 14} />;
     })}
-    <div className={totals.unknown_costs ? "usage-unknown" : undefined}><dt>费用未知</dt><dd>{count(totals.unknown_costs)} 条</dd></div>
-    {!!missing.length && <div className="usage-unreported"><dt>{missing.join("、")}</dt><dd>未提供</dd></div>}
+    <StatCard as="definition" label="费用未知" value={count(totals.unknown_costs) + " 条"}
+      className={totals.unknown_costs ? "usage-unknown" : undefined} />
+    {!!missing.length && <StatCard as="definition" className="usage-unreported" label={missing.join("、")} value="未提供" />}
   </dl>;
 }
 
@@ -54,7 +56,7 @@ export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals
   const amount = count(totalTokens(totals));
   return <div className="usage-summary" role="group" aria-label="累计用量">
     <div className="usage-overview">
-      {showTotal && <div><strong data-long={amount.length > 14 || undefined}>{amount}</strong> Token</div>}
+      {showTotal && <dl><StatCard as="definition" label="Token" value={amount} long={amount.length > 14} /></dl>}
       <span>{count(totals.calls)} 次调用 {count(totals.aggregates)} 条汇总</span>
     </div>
     <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />
