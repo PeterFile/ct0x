@@ -363,6 +363,10 @@ func TestWorktreeSyncPendingBlocksPreviousDelivery(t *testing.T) {
 	if err != nil || review.ApplyAllowed || review.SyncPreview || review.Revision != before.Revision || review.ApplyReason == "" {
 		t.Errorf("original review: %+v %v", review, err)
 	}
+	blocked, err := f.s.WorktreeThreeWay(f.ctx, project, id, before.Revision)
+	if err != nil || blocked.SyncAllowed || blocked.SyncReason == "" {
+		t.Errorf("new sync offered while the first is pending: %+v %v", blocked, err)
+	}
 	var patch strings.Builder
 	if err := f.s.WriteWorktreePatch(f.ctx, project, id, before.Revision, &patch); err != nil || !strings.Contains(patch.String(), "+reviewed") {
 		t.Fatalf("original patch unavailable: %v", err)
@@ -382,6 +386,13 @@ func TestWorktreeSyncPendingBlocksPreviousDelivery(t *testing.T) {
 		t.Error("pending sync allowed the original tree to move the source branch")
 	}
 	f.expectWrites(t, "")
+	if _, err := f.s.AddWorkInput(f.ctx, f.scope, f.task.ID, domain.WorkInput{Content: "继续修改"}, key("reopen")); !errors.Is(err, domain.PreconditionRequired) {
+		t.Fatalf("reopened with an unconfirmed copy: %v", err)
+	}
+	task, err := f.s.Task(f.ctx, f.scope, f.task.ID)
+	if err != nil || task.Status != domain.TaskCompleted || task.CompletedAttemptID != id {
+		t.Fatalf("original task changed: %v", err)
+	}
 }
 
 func TestWorktreeSyncRetiresPreviousPublicationAndApply(t *testing.T) {

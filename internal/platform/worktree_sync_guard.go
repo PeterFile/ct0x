@@ -3,11 +3,13 @@ package platform
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/workspacefs"
 )
 
+var syncWorktreePending = domain.Problem{Code: domain.PreconditionRequired, Message: "同步副本尚未确认，原工作树已保留。请重试原请求或核对清理范围"}
 var syncWorktreeUnavailable = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核实原任务工作树、负责人或授权，已保留原记录"}
 
 func requireSyncAttempt(r domain.Reader, state worktreeReviewState, task domain.TaskDetails) error {
@@ -77,10 +79,23 @@ func requireSyncAttempt(r domain.Reader, state worktreeReviewState, task domain.
 	return verifyAttemptActor(r, a, wake)
 }
 
+func requireNoPendingSync(owner domain.Attempt) error {
+	if slices.ContainsFunc(owner.WorktreeSyncs, activePendingSync) {
+		return syncWorktreePending
+	}
+	return nil
+}
+
 func recordWorktreeSyncRetry(tx domain.Transaction, task domain.TaskDetails, prior domain.ID, attempt domain.Attempt, notice domain.ID) error {
 	failed, err := tx.Attempt(task.ProjectID, prior)
-	if err != nil || failed.State != domain.RunNotStarted {
+	if err != nil {
 		return err
+	}
+	if err := requireNoPendingSync(failed); err != nil {
+		return err
+	}
+	if failed.State != domain.RunNotStarted {
+		return nil
 	}
 	source, err := tx.InterruptedWorktreeSource(failed)
 	if err != nil || source == "" {
@@ -88,6 +103,9 @@ func recordWorktreeSyncRetry(tx domain.Transaction, task domain.TaskDetails, pri
 	}
 	owner, err := tx.Attempt(task.ProjectID, source)
 	if err != nil {
+		return err
+	}
+	if err := requireNoPendingSync(owner); err != nil {
 		return err
 	}
 	for _, record := range owner.WorktreeSyncs {

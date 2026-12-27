@@ -99,10 +99,7 @@ func subareaCard(r domain.Reader, scope domain.Scope, id domain.ID) (contextpack
 	if len(attempt.RepositoryWorktrees) > 0 {
 		repository = attempt.RepositoryWorktrees[0].RepositoryID
 	}
-	treeID, tree := id, attempt.Worktree
-	if current := currentSync(attempt, repository); current != nil {
-		treeID, tree = current.TreeID, &current.Worktree
-	}
+	treeID, tree := syncForRepository(attempt, repository).tree(id, attempt.Worktree)
 	if tree != nil && tree.State == domain.WorktreeActive {
 		app, err := r.WorktreeApplication(scope.ProjectID, treeID)
 		if err != nil && !errors.Is(err, domain.NotFound) {

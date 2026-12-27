@@ -14,6 +14,7 @@ import (
 )
 
 type worktreeReviewState struct {
+	syncs        repositorySync
 	synced       *domain.WorktreeSyncRecord
 	original     *domain.Worktree
 	originalKey  string
@@ -74,12 +75,13 @@ func readWorktreeReview(r domain.Reader, projectID, attemptID domain.ID) (worktr
 	if state.repository == nil && originalID != a.ID {
 		return state, syncWorktreeUnavailable
 	}
+	state.syncs = syncForRepository(a, state.repositoryID)
 	if record := state.synced; record != nil {
 		if record.RepositoryID != state.repositoryID {
 			return state, syncWorktreeUnavailable
 		}
 		state.original, a.Worktree = a.Worktree, &record.Worktree
-	} else if latest := currentSync(a, state.repositoryID); latest != nil {
+	} else if latest := state.syncs.current; latest != nil {
 		record, err := r.WorktreeSync(projectID, latest.TreeID)
 		if err != nil {
 			return state, err
@@ -257,7 +259,7 @@ func (s *Service) visitAttemptWorktree(ctx context.Context, state worktreeReview
 		return s.visitVolumeWorktree(ctx, a, state.root, *state.volume, live, visit)
 	}
 	if state.synced != nil && state.synced.Status == domain.WorktreeSyncPending {
-		return workspacefs.WorktreePreview{}, domain.Problem{Code: domain.PreconditionRequired, Message: "同步副本尚未确认，原工作树已保留。请重试原请求或核对清理范围"}
+		return workspacefs.WorktreePreview{}, syncWorktreePending
 	}
 	if err := state.checkSyncRoot(ctx, false); err != nil {
 		return workspacefs.WorktreePreview{}, err
@@ -341,8 +343,12 @@ func (s *Service) WorktreeReview(ctx context.Context, projectID, attemptID domai
 		out.ApplyReason = "当前显示执行中的差异。工作完成且工作树封存后可手动合回"
 		return out, nil
 	}
-	if !state.current() {
+	if !state.latestSealed() {
 		out.ApplyReason = "这棵工作树已由同步版本替代，可继续查看、导出或单独清理"
+		return out, nil
+	}
+	if state.syncs.pending {
+		out.ApplyReason = syncWorktreePending.Message
 		return out, nil
 	}
 	if state.seal.Revision == out.Revision {

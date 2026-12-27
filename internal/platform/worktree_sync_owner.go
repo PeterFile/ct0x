@@ -9,11 +9,49 @@ import (
 	"agentworkspace/internal/workspacefs"
 )
 
-func (state worktreeReviewState) current() bool {
+type repositorySync struct {
+	current *domain.WorktreeSync
+	pending bool
+}
+
+func activePendingSync(x domain.WorktreeSync) bool {
+	return x.Status == domain.WorktreeSyncPending && x.Worktree.State == domain.WorktreeActive
+}
+
+func syncForRepository(a domain.Attempt, repository domain.ID) (sync repositorySync) {
+	for i := range a.WorktreeSyncs {
+		x := &a.WorktreeSyncs[i]
+		if x.RepositoryID != repository {
+			continue
+		}
+		if x.Status == domain.WorktreeSyncCurrent {
+			sync.current = x
+		} else if activePendingSync(*x) {
+			sync.pending = true
+		}
+	}
+	return sync
+}
+
+func (sync repositorySync) tree(id domain.ID, original *domain.Worktree) (domain.ID, *domain.Worktree) {
+	if sync.pending {
+		return "", nil
+	}
+	if sync.current != nil {
+		return sync.current.TreeID, &sync.current.Worktree
+	}
+	return id, original
+}
+
+func (state worktreeReviewState) latestSealed() bool {
 	if state.synced != nil {
 		return state.synced.Status == domain.WorktreeSyncCurrent
 	}
-	return currentSync(state.attempt, state.repositoryID) == nil
+	return state.syncs.current == nil
+}
+
+func (state worktreeReviewState) current() bool {
+	return !state.syncs.pending && state.latestSealed()
 }
 
 func (state worktreeReviewState) checkSyncRoot(ctx context.Context, allowMissing bool) error {

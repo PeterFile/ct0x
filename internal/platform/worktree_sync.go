@@ -78,16 +78,6 @@ func (s *Service) SyncWorktree(ctx context.Context, project, treeID domain.ID, i
 	return s.materializeWorktreeSync(ctx, state, candidate, idem)
 }
 
-func currentSync(a domain.Attempt, repository domain.ID) *domain.WorktreeSync {
-	for i := range a.WorktreeSyncs {
-		x := &a.WorktreeSyncs[i]
-		if x.RepositoryID == repository && x.Status == domain.WorktreeSyncCurrent {
-			return x
-		}
-	}
-	return nil
-}
-
 func worktreeSyncSource(r domain.Reader, state worktreeReviewState) (domain.ProjectRoot, error) {
 	var empty domain.ProjectRoot
 	a, t := state.attempt, state.turn
@@ -104,7 +94,7 @@ func worktreeSyncSource(r domain.Reader, state worktreeReviewState) (domain.Proj
 	if err := requireSyncAttempt(r, state, task); err != nil {
 		return empty, err
 	}
-	if !state.current() {
+	if !state.latestSealed() {
 		return empty, syncWorktreeUnavailable
 	}
 	if repo := state.repository; repo != nil {

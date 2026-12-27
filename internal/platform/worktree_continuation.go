@@ -21,8 +21,12 @@ func (s *Service) prepareWorktree(ctx context.Context, job *run, useVolume bool)
 		if err != nil {
 			return "", err
 		}
-		if record := currentSync(owner, job.worktreeSourceRoot().ID); record != nil {
-			return record.TreeID, nil
+		sync := syncForRepository(owner, job.worktreeSourceRoot().ID)
+		if sync.pending {
+			return "", syncWorktreePending
+		}
+		if sync.current != nil {
+			return sync.current.TreeID, nil
 		}
 		return job.previousWorktree, nil
 	})

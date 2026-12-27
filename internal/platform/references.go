@@ -129,9 +129,7 @@ func (s *Service) ReferenceFiles(ctx context.Context, scope domain.Scope, taskID
 					trees = []domain.RepositoryWorktree{{ID: id, RepositoryID: scope.ProjectID, Worktree: a.Worktree}}
 				}
 				for _, row := range trees {
-					if current := currentSync(a, row.RepositoryID); current != nil {
-						row.ID, row.Worktree = current.TreeID, &current.Worktree
-					}
+					row.ID, row.Worktree = syncForRepository(a, row.RepositoryID).tree(row.ID, row.Worktree)
 					if row.Worktree == nil || row.Worktree.State != domain.WorktreeActive {
 						continue
 					}

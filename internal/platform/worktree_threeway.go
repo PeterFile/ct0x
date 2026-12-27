@@ -59,6 +59,9 @@ func (s *Service) readWorktreeThreeWay(ctx context.Context, projectID, attemptID
 		}
 	}
 	return worktreeReviewError(s.visitWorktreeThreeWay(ctx, state, resourceKey, func(preview workspacefs.WorktreePreview, plan domain.WorktreeMergePlan, binding domain.WorktreeMergeBinding, files workspacefs.WorktreeMergeDiff) error {
+		if syncErr == nil && state.syncs.pending {
+			syncErr = syncWorktreePending
+		}
 		if syncErr == nil {
 			syncErr = requireSyncPlan(plan, plan.Version)
 		}
