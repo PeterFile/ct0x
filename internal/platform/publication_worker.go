@@ -45,6 +45,9 @@ func validatePublicationRequest(r domain.Reader, q publicationJob) error {
 	if !now().Before(q.ExpiresAt) {
 		return domain.Problem{Code: domain.PreconditionFailed, Message: "发布目标确定后已超过 10 分钟，为避免使用过期授权，工作台已停止自动发布。请在原任务中重新提出请求。"}
 	}
+	if err == nil && q.index >= 0 && q.index < len(current.Targets) && current.Targets[q.index].Revoked {
+		return publicationWithdrawn
+	}
 	if err != nil || !q.matches(current) {
 		return publicationChanged
 	}
@@ -178,7 +181,7 @@ func (s *Service) runPublicationRequest(ctx context.Context, q publicationJob) e
 		revoked := q.index < len(current.Targets) && current.Targets[q.index].Revoked
 		if current.State == domain.PublicationSettled || revoked {
 			if pushed && q.index < len(current.Targets) && (current.Targets[q.index].Result == "" || revoked) {
-				if revoked && q.Action == domain.PublicationCreate && errors.Is(err, publicationChanged) {
+				if revoked && q.Action == domain.PublicationCreate && errors.Is(err, publicationWithdrawn) {
 					result = "已确认推送。创建 PR 的请求已撤销。"
 				}
 				return publicationNotice(tx, events, q.Scope, q.TaskID, publicationText(q.Target.Name)+"："+result)

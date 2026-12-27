@@ -19,6 +19,7 @@ import (
 )
 
 var (
+	publicationWithdrawn      = domain.Problem{Code: domain.Conflict, Message: "自动发布请求已撤销。"}
 	publicationChanged        = domain.Problem{Code: domain.Conflict, Message: "任务、仓库或发布版本已变化，请刷新后重新确认"}
 	publicationNotReady       = domain.Problem{Code: domain.PreconditionFailed, Message: "请先确认任务已完成，工作树已封存且没有待核对的合回"}
 	publicationRequiresPush   = domain.Problem{Code: domain.PreconditionFailed, Message: "请先推送本次任务的提交并核对远端分支"}
@@ -387,6 +388,9 @@ func (s *Service) writePublication(ctx context.Context, plan publicationPlan, re
 		}
 		return authorizePublication(r, p, plan.state, grant)
 	}); err != nil {
+		if errors.Is(err, publicationWithdrawn) {
+			return failedPublication(p, publicationWithdrawn, false), nil
+		}
 		return failedPublication(p, publicationChanged, false), nil
 	}
 	if err := remote.write(ctx, plan.git, action); errors.Is(err, workspacefs.ErrWorktreeReviewChanged) {
