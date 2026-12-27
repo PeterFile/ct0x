@@ -210,23 +210,24 @@ export function DateRangePicker(props: DateRangePickerProps) {
     const days = Array.from({ length: lastDate(new Date(cursor)) }, (_, i) => month + "-" + String(i + 1).padStart(2, "0"));
     const focus = blocked(cursor) ? days.find(day => day > cursor && !blocked(day)) ??
       [...days].reverse().find(day => day < cursor && !blocked(day)) : cursor;
+    const monthAnchor = start && focus ? focus : cursor;
     const before = shift(days[0], -1);
     const after = shift(days[days.length - 1], 1);
     const end = preview === cursor ? focus : preview;
     const range = start ? ordered(start, end || start) : { from, to };
     const isPreview = !!start && !!end && start !== end;
     const title = format.month.format(new Date(cursor));
-    function move(day: string, keyboard: boolean) {
+    function move(day: string) {
       if (!day || day.slice(0, 7) < min.slice(0, 7) || day.slice(0, 7) > max.slice(0, 7)) return;
       const next = day < min ? min : day > max ? max : day;
-      setCalendar({ cursor: next, direction: day < cursor ? -1 : 1, start, preview: keyboard && start ? next : undefined });
+      setCalendar({ cursor: next, direction: day < cursor ? -1 : 1, start, preview: start ? next : undefined });
     }
     function keyDown(event: KeyboardEvent) {
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
       const page = event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0;
       if (page) {
         event.preventDefault();
-        move(shift(focus ?? cursor, 0, page * (event.shiftKey ? 12 : 1)), true);
+        move(shift(focus ?? cursor, 0, page * (event.shiftKey ? 12 : 1)));
         return;
       }
       if (!focus || event.shiftKey) return;
@@ -241,7 +242,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
       const step = edge ? event.key === "Home" ? 1 : -1 : distance;
       let day = shift(focus, distance);
       for (let i = 0; day && i < (edge ? 7 : 31); i++) {
-        if (!blocked(day)) return move(day, true);
+        if (!blocked(day)) return move(day);
         day = shift(day, step);
       }
     }
@@ -260,9 +261,9 @@ export function DateRangePicker(props: DateRangePickerProps) {
       <header>
         <div className="ui-date-month" aria-live="polite">{slide(title)}</div>
         <button type="button" aria-label="上个月" disabled={!before || before < min}
-          onClick={() => move(shift(cursor, 0, -1), false)}><ChevronLeft aria-hidden size={18} strokeWidth={1.6} /></button>
+          onClick={() => move(shift(monthAnchor, 0, -1))}><ChevronLeft aria-hidden size={18} strokeWidth={1.6} /></button>
         <button type="button" aria-label="下个月" disabled={!after || after > max}
-          onClick={() => move(shift(cursor, 0, 1), false)}><ChevronRight aria-hidden size={18} strokeWidth={1.6} /></button>
+          onClick={() => move(shift(monthAnchor, 0, 1))}><ChevronRight aria-hidden size={18} strokeWidth={1.6} /></button>
       </header>
       <div className="ui-date-week" aria-hidden>{format.weekdays.map((day, index) => <span key={index}>{day}</span>)}</div>
       <div className="ui-date-pages" role="group" aria-label={title} onKeyDown={keyDown}

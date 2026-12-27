@@ -89,6 +89,12 @@ async page => {
   await budget.getByLabel("预算上限（美元）").fill("1.5");
   await button(budget, "保存").click();
   await budget.getByText(/成员日预算 小雨/).waitFor();
+  const aligned = await button(usage, "近 7 天").evaluate(node => {
+    const mark = node.querySelector(".ui-segment-mark")?.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    return mark && Math.abs(mark.top - box.top) < 1 && Math.abs(mark.left - box.left) < 1;
+  });
+  if (!aligned) throw Error("保存预算时选中背景离开日期按钮");
   await page.screenshot({ path: "budget-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   if (await budget.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("窄屏预算内容超出容器");

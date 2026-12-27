@@ -35,7 +35,17 @@ async page => {
   if (await button("信任此脚本").isEnabled()) throw Error("撤销后仍保留旧确认");
   await input("仓库名称").fill("新版用户端");
   await button("保存仓库设置").click();
-  await button("返回仓库列表").click();
+  const [overlap] = await Promise.all([
+    page.evaluate(() => new Promise(resolve => {
+      const drawer = document.querySelector("dialog:modal");
+      drawer.addEventListener("close", () => {
+        const mask = getComputedStyle(drawer, "::backdrop");
+        resolve(!!document.querySelector("dialog:modal") && Number(mask.opacity) > 0);
+      }, { once: true });
+    })),
+    button("返回仓库列表").click(),
+  ]);
+  if (overlap) throw Error("恢复仓库列表后，编辑抽屉仍有一层可见遮罩");
   await button("管理仓库 新版用户端").waitFor();
   await capture("narrow-list.png");
   await button("管理仓库 新版用户端").click();

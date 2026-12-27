@@ -375,6 +375,7 @@ it("从频道原话填写时将简短摘要填入目标、完整原话写入空�
   const select = await screen.findByLabelText("本频道中你发过的消息");
   fireEvent.change(select, { target: { value: "m1" } });
   click("填入任务目标");
+  expect(screen.getByLabelText("任务目标")).toHaveFocus();
   expect(screen.getByLabelText("任务目标")).toHaveValue("请帮我修复旧版导出字段顺序问题");
   fireEvent.click(screen.getByText("说明、类型和负责人"));
   expect(screen.getByLabelText("说明与约束")).toHaveValue(first.content);

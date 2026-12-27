@@ -71,6 +71,7 @@ type Service struct {
 	wg                 sync.WaitGroup
 	wake               chan struct{}
 	steerWake          chan struct{}
+	publicationWake    chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {
@@ -115,7 +116,8 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 	return &Service{cfg: cfg, db: db, provider: provider, defaultNode: defaultNode, nodes: nodes, events: coordination.NewEvents(), blobs: blobs, wake: make(chan struct{}, 1), routeWake: make(chan struct{}, 1),
 		worktreeClaims: make(map[chan struct{}][]domain.TurnExecutionRoot),
 		heldFiles:      make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
-		dataIdentity: dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
+		publicationWake: make(chan struct{}, 1),
+		dataIdentity:    dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
 }
 
 func (s *Service) Events() domain.EventBus { return s.events }
@@ -185,6 +187,12 @@ func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]dom
 	}
 	for _, event := range events {
 		s.events.Publish(event)
+		if event.Type == domain.EventTask {
+			select {
+			case s.publicationWake <- struct{}{}:
+			default:
+			}
+		}
 	}
 	s.wakeScheduler()
 	return nil

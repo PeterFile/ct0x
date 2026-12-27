@@ -28,6 +28,25 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("进入模板选择才读取模板，退出后恢复 Bot 搜索和创建入口的焦点", async () => {
+  const templates = vi.fn(() => page([]));
+  vi.stubGlobal("fetch", async (url: string) => url.startsWith(path + "?") ? page([bot]) : templates());
+  open();
+  expect(screen.getByRole("heading", { level: 1, name: "Bot 管理" })).toBeVisible();
+  await screen.findByRole("article", { name: "复核" });
+  fireEvent.change(screen.getByRole("searchbox", { name: "搜索 Bot" }), { target: { value: "复核" } });
+  expect(templates).not.toHaveBeenCalled();
+  click("从模板创建");
+  expect(screen.getByRole("heading", { level: 2, name: "从模板创建" })).toBeVisible();
+  expect(screen.getByRole("searchbox", { name: "搜索模板" })).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "新建 Bot" })).toBeNull();
+  await screen.findByText("暂无可用模板");
+  expect(templates).toHaveBeenCalledOnce();
+  click("返回 Bot 列表");
+  expect(screen.getByRole("button", { name: "从模板创建" })).toHaveFocus();
+  expect(screen.getByRole("searchbox", { name: "搜索 Bot" })).toHaveValue("复核");
+});
+
 it("Bot 名录只在首次使用时提供创建引导，筛选无匹配时保留搜索焦点", async () => {
   vi.stubGlobal("fetch", async () => page([]));
   open();

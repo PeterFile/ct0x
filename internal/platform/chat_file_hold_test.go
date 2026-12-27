@@ -112,6 +112,7 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 		{"原目录小活", "把标题改短一点", true, false, "direct", false, false},
 		{"独立副本", "把标题改短一点", true, true, "copy", false, false},
 		{"指定提交", "请提交当前改动", true, true, "direct", false, true},
+		{"原始远端命令", "git push --force", true, true, "direct", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := ""
@@ -145,7 +146,10 @@ func TestChatFileInstructionsMatchWorkLocation(t *testing.T) {
 					t.Errorf("工作目录与项目说明不符 %q", rule)
 				}
 			}
-			for _, rule := range []string{"separate worktree", "only the requested changes", "Git"} {
+			if strings.Contains(req.SystemPrompt+turn.Instructions, "pull requests") || strings.Contains(req.SystemPrompt+turn.Instructions, "The workspace handles") {
+				t.Error("普通对话或本地提交不应带有远端发布指引")
+			}
+			for _, rule := range []string{"separate worktree", "only the requested changes", "Git", "Do not write to remote repositories"} {
 				if strings.Contains(req.SystemPrompt+turn.Instructions, rule) != tc.git {
 					t.Errorf("提交要求与 Git 指引不符 %q", rule)
 				}

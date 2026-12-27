@@ -12,6 +12,7 @@
 .bot-documents .page-heading { gap: var(--space-2); }
 .bot-documents :is(.page-heading, .button-row) button { min-height: var(--control-height); }
 .bot-documents .document-tabs { gap: var(--space-3); }
+.document-tabs > .ui-tabs-strip { margin-inline: var(--space-1); }
 .document-tabs [role=tab] { font-family: var(--font-mono); }
 .document-purpose, .document-location, .document-version, .document-unsaved, .document-actions > span {
   color: var(--color-secondary);
@@ -80,7 +81,8 @@
 .document-editors textarea {
   font: var(--text-small)/var(--leading-chat) var(--font-mono);
   color: var(--color-text);
-  padding: var(--space-3);
+  min-height: var(--control-height);
+  resize: vertical;
 }
 .document-editors textarea[readonly] { color: var(--color-secondary); }
 .document-actions { justify-content: flex-end; }

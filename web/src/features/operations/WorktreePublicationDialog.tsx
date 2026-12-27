@@ -6,7 +6,8 @@ import {
   matchesPreview, matchesPublicationReceipt, publicationActions, remoteAction, validPublication,
   type Publication, type PublicationAction, type RemoteAction,
 } from "../../api/publication";
-import type { Attempt, Task } from "../../api/types";
+import type { Attempt, Task, WorktreePreview } from "../../api/types";
+import type { WorktreeCopy } from "../../api/worktrees";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -15,7 +16,8 @@ import "./worktree-publication.css";
 
 type Props = {
   repositories: ReadonlyMap<string, string>;
-  endpoint: string; treeID: string; attempt: Attempt; task: Task; identifier: string; context: PanelContext;
+  tree: WorktreeCopy;
+  endpoint: string; attempt: Attempt; task: Task; identifier: string; context: PanelContext;
   write: Write; stale: boolean; pending?: string; trigger: HTMLButtonElement; onClose: () => void;
 };
 
@@ -62,7 +64,9 @@ function PublicationDetails({ value: p, action }: { value: Publication; action?:
   </dl>;
 }
 
-export default function WorktreePublicationDialog({ endpoint, treeID, repositories, attempt, task, identifier, context, write, stale, pending, trigger, onClose }: Props) {
+export default function WorktreePublicationDialog({ endpoint: worktreePath, tree, repositories, attempt, task, identifier, context, write, stale, pending, trigger, onClose }: Props) {
+  const { id: treeID, sync } = tree;
+  const endpoint = worktreePath + "/publication";
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const primary = useRef<HTMLButtonElement>(null);
@@ -72,21 +76,33 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
   useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
   const read = useRead<Publication>(context, endpoint, "retain");
   const snapshot = validPublication(read.data, attempt) && (read.data.attempt_id === treeID ? read.data.task_revision === attempt.task_revision :
-    repositories.get(read.data.attempt_id) === repositories.get(treeID))
+    !tree.copy && !tree.repository_id || repositories.get(read.data.attempt_id) === repositories.get(treeID))
     ? read.data : undefined;
   const readError = read.error || (!read.loading && !snapshot ? "发布记录与当前任务不符，请重新读取。" : undefined);
-  const current = task.status === "completed" && task.completed_attempt_id === attempt.id &&
+  const current = tree.current && task.status === "completed" && task.completed_attempt_id === attempt.id &&
     task.revision === attempt.task_revision && attempt.state === "succeeded";
   const outstanding = pending === endpoint && !write.busy;
   const blocked = !!context.readOnly || stale || !!readError || read.loading || write.busy || !!pending && pending !== endpoint;
   const uncertain = outstanding || snapshot?.status === "pending" || snapshot?.status === "uncertain";
-  const next = current && snapshot && !uncertain ? remoteAction(snapshot, treeID) : undefined;
+  const previousTree = snapshot && snapshot.attempt_id !== treeID;
+  const sameBase = sync && previousTree && snapshot.status === "succeeded" && snapshot.task_revision === attempt.task_revision &&
+    snapshot.head === sync.target_commit && snapshot.published_head === snapshot.head && snapshot.remote_head === snapshot.head;
+  const syncedHead = sameBase && snapshot.published_head_tree_id === treeID && snapshot.branch === "worktree/" + task.id &&
+    snapshot.repository_id && snapshot.parent && snapshot.version > 0 && (!snapshot.pull_request || snapshot.pr_state === "OPEN");
+  const candidate = current && snapshot && !uncertain && (!snapshot.published_head_tree_id || syncedHead) &&
+    (!sync || previousTree || snapshot.revision === sync.revision) ? remoteAction(snapshot, treeID) : undefined;
+  const checkChanges = sync && previousTree && candidate === "push";
+  const changes = useRead<WorktreePreview>(context, checkChanges && sameBase
+    ? query(worktreePath, { revision: sync.revision }) : undefined, true);
+  const newChanges = checkChanges && sameBase &&
+    changes.data?.revision === sync.revision && (changes.data.applied || changes.data.apply_allowed && !!changes.data.files?.length);
+  const next = !checkChanges || newChanges ? candidate : undefined;
   const action = selected && selected.snapshot === snapshot && selected.revision === context.revision && !blocked &&
     selected.action === next ? selected.action : undefined;
   const preview = useRead<unknown>(context, action ? query(endpoint, { action }) : undefined, true);
-  const confirmation = snapshot && action && matchesPreview(preview.data, action, snapshot, attempt, treeID) ? preview.data : undefined;
+  const confirmation = snapshot && action && matchesPreview(preview.data, action, snapshot, attempt, treeID) &&
+    (!checkChanges || preview.data.revision === sync.revision && preview.data.parent === snapshot.head) ? preview.data : undefined;
   const previewError = preview.error || (!preview.loading && !confirmation ? "仓库、分支或提交已变化，请取消并重新读取发布记录。" : undefined);
-  const previousTree = snapshot && snapshot.attempt_id !== treeID;
   const canRefresh = snapshot && snapshot.version > 0 && snapshot.status !== "ready";
   const feedback = submitted && write.path === endpoint && !action &&
     (!write.confirmed || submitted === "import" || readError || read.loading) && write.feedback;
@@ -149,7 +165,11 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
         {confirmation && <><p>{consequences[action]}</p><PublicationDetails value={confirmation} action={action} /></>}
       </Data> : <Data data={snapshot} error={readError} loading={read.loading} label="发布记录" retry={read.retry}>
         {snapshot && <>
-          {previousTree && <p role="status">以下是同一仓库其他工作树的发布记录，对应任务版本 {snapshot.task_revision}。</p>}
+          {syncedHead ? <p role="status">当前副本已同步到已发布的提交，沿用原任务分支。PR 状态以 GitHub 为准。</p> :
+            previousTree && <p role="status">以下是同一仓库其他工作树的发布记录，对应任务版本 {snapshot.task_revision}。</p>}
+          {checkChanges && (changes.loading ? <p role="status">正在核对同步后的变更…</p> :
+            changes.error ? <p role="alert">{changes.error} <button type="button" className="button-link" onClick={changes.retry}>重试读取变更</button></p> :
+            !newChanges && <p>尚未核实当前副本的发布条件，请刷新 GitHub 状态。</p>)}
           <p role="status" className="publication-state">{snapshot.action && publicationActions[snapshot.action] + " · "}{stateLabels[snapshot.status]}</p>
           {snapshot.message && !feedback && <p role="alert">{snapshot.message}</p>}
           <PublicationDetails value={snapshot} />

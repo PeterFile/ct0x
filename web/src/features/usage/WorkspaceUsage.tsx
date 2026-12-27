@@ -7,6 +7,8 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { DateRangePicker, localDay, validDay, type DateRange as Period } from "../../ui/DateRangePicker";
 import { SegmentedControl } from "../../ui/SegmentedControl";
+import { Select } from "../../ui/Select";
+import { Treemap } from "../../ui/Treemap";
 import { count, UsageRecords, UsageSummary } from "./UsageFacts";
 import { CursorPagination } from "../../ui/Pagination";
 import { Budgets } from "./Budgets";
@@ -151,39 +153,48 @@ function identifiers(dimension: UsageDimension, entries: UsageShare[]) {
   return result;
 }
 
+const compactCount = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 }).format;
+
 function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
   rankings: UsageReport["rankings"]; dimension: UsageDimension; selected?: string;
   onSwitch: (value: UsageDimension) => void; onSelect: (row: RankedShare) => void;
 }) {
   const [showIDs, setShowIDs] = useState(false);
   const entries = rankings[dimension] ?? [];
-  const max = entries.length && totalTokens(entries[0]);
   const multiple = entries.length > 1;
   const shortIDs = identifiers(dimension, entries);
   const hasID = entries.some(row => row.id && labelFor(dimension, row) !== row.id);
+  const rows = entries.map((item, index) => {
+    const row = { ...item, shortID: shortIDs.get(item.id) };
+    const name = rankingLabel(dimension, row);
+    const detail = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" ");
+    return { id: row.id, label: `${index + 1}. ${name}`, value: totalTokens(row), detail, row, name };
+  });
+  const total = rows.reduce((sum, entry) => sum + entry.value, 0);
   return <section className="usage-ranking" aria-label="用量排行">
     <div>
       <h3>Token 排行</h3>
       {hasID && <button type="button" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
         onClick={() => setShowIDs(current => !current)}>ID</button>}
-      <select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}>
-        {dimensions.map(key => <option key={key} value={key}>{labels[key]}</option>)}
-      </select>
+      <Select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}
+        options={dimensions.map(value => ({ value, label: labels[value] }))} />
     </div>
+    {multiple && total > 0 && <figure>
+      <Treemap key={dimension} aria-label={labels[dimension] + " Token 占比"} data={rows}
+        valueLabel="Token" shareLabel="榜内占比" format={count} compact={compactCount}
+        selection={{ selected, select: id => onSelect(rows.find(entry => entry.id === id)!.row) }} />
+      <figcaption>占比按本榜的 {count(total)} Token 计算</figcaption>
+    </figure>}
     {!entries.length ? <p className="muted">当前范围没有关联{labels[dimension]}。</p> :
-      <ol key={dimension}>{entries.map((item, index) => {
-        const row = { ...item, shortID: shortIDs.get(item.id) };
-        const name = rankingLabel(dimension, row);
-        const source = [row.project_name || row.project_id, row.channel_name, dimension !== "session" && row.shortID].filter(Boolean).join(" ");
-        const tokens = totalTokens(row);
-        const label = [multiple && `第 ${index + 1} 名`, name, source, count(tokens) + " Token"].filter(Boolean).join("，");
+      <ol key={dimension}>{rows.map(({ row, name, detail, value }, index) => {
+        const tokens = count(value);
+        const label = [multiple && `第 ${index + 1} 名`, name, detail, tokens + " Token"].filter(Boolean).join("，");
         return <li key={row.id}>
           <button type="button" aria-current={selected === row.id || undefined} aria-label={label} aria-description={row.id || undefined}
             onClick={() => onSelect(row)}>
             {multiple && <span className="ranking-place">{index + 1}</span>}
-            <span>{name}{source && <small>{source}</small>}</span>
-            <strong data-long={count(tokens).length > 12 || undefined}>{count(tokens)}</strong>
-            {multiple && <span className="usage-track" aria-hidden="true"><i style={{ width: `${max ? tokens / max * 100 : 0}%` }} /></span>}
+            <span>{name}{detail && <small>{detail}</small>}</span>
+            <strong data-long={tokens.length > 12 || undefined}>{tokens}</strong>
           </button>
           {showIDs && row.id && row.id !== name && <code tabIndex={0}>{row.id}</code>}
         </li>;

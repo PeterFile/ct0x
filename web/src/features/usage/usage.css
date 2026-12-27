@@ -58,7 +58,7 @@
   gap: 8px;
 }
 .usage .usage-dates, .usage .usage-ranking > div, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
-.usage .usage-ranking > div { flex-wrap: nowrap; gap: 6px; }
+.usage .usage-ranking > div { gap: 6px; }
 .usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
 .usage .ranking-identifiers {
   width: 36px;
@@ -70,7 +70,7 @@
   border: 0;
 }
 .usage .ranking-identifiers[aria-pressed=true] { background: var(--color-selected); color: var(--color-heading); }
-.usage .usage-ranking select {
+.usage .usage-ranking select.ui-select {
   width: auto;
   min-width: 6rem;
   max-width: 12rem;
@@ -260,6 +260,10 @@ details[open] > summary .usage-limits { display: none; }
 @media (forced-colors: active) {
   .usage-trend .usage-day::before { forced-color-adjust: none; background: ButtonText; }
 }
+.usage-ranking figure { margin: 0; }
+.usage-ranking figcaption { margin-top: 4px; font-size: var(--text-meta); color: var(--color-muted); overflow-wrap: anywhere; }
+.usage-ranking .ui-treemap { height: clamp(108px, 14vh, 144px); }
+.usage-ranking figure + ol { max-height: 144px; }
 .usage-ranking ol { list-style: none; max-height: 196px; overflow: auto; margin: 0; padding: 2px; display: grid; gap: 2px; }
 .usage-ranking li { min-width: 0; container: rank / inline-size; }
 .usage-ranking li:only-child button { grid-template-columns: minmax(0, 1fr) auto; }
@@ -290,7 +294,7 @@ details[open] > summary .usage-limits { display: none; }
   color: var(--color-text);
   white-space: normal;
 }
-.usage-ranking button:hover:not(:disabled) { background-color: var(--color-hover); border-color: transparent; color: var(--color-heading); }
+.usage-ranking li button:hover:not(:disabled) { background-color: var(--color-hover); border-color: transparent; color: var(--color-heading); }
 .usage-ranking button[aria-current=true] { background: var(--color-selected); color: var(--color-heading); }
 .usage-ranking .ranking-place { font-size: var(--text-meta); color: var(--color-muted); }
 .usage-ranking button strong { text-align: end; max-width: 13rem; }
@@ -301,22 +305,9 @@ details[open] > summary .usage-limits { display: none; }
 .usage-ranking button:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
   .usage .ranking-identifiers { width: 44px; }
-  .usage-ranking li button, .usage .ranking-identifiers, .usage .usage-ranking select { min-height: 44px; }
+  .usage-ranking li button, .usage .ranking-identifiers, .usage .usage-ranking select.ui-select { min-height: 44px; }
 }
 .usage-ranking button small, .usage-record :is(strong, small) { display: block; }
-.usage-track {
-  grid-column: 2 / -1;
-  height: 4px;
-  border-radius: var(--radius-pill);
-  background: var(--color-hover-strong);
-  overflow: hidden;
-}
-.usage-track > i {
-  display: block;
-  height: 100%;
-  background: var(--color-indicator);
-  border-radius: var(--radius-pill);
-}
 .usage-list h3 small { margin-left: 6px; font-weight: var(--weight-normal); }
 .usage-record { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding-block: 8px; border-top: var(--border-rule); }
 .usage-record details { min-width: 0; }

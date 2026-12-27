@@ -437,23 +437,13 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .decision-option small { display: block; font-size: var(--text-meta); color: var(--color-secondary); }
 .decision-option strong { color: var(--color-secondary); font-size: var(--text-meta); font-weight: var(--weight-normal); }
 .decision-form .decision-clear { margin-right: auto; font-size: var(--text-meta); }
-.decision-card .answer-note { display: grid; gap: 4px; width: 100%; min-width: 0; }
-.answer-note > span { color: var(--color-secondary); font-size: var(--text-meta); font-weight: var(--weight-normal); }
 .decision-card .answer-note textarea {
-  display: block;
-  box-sizing: border-box;
-  min-width: 0;
-  width: 100%;
-  max-width: 100%;
-  padding: 6px 9px;
-  line-height: 20px;
-  min-height: 74px;
-  max-height: min(26dvh, 12rem);
-  font-size: var(--text-small);
+  min-height: 66px;
+  max-height: calc(min(26dvh, 12rem) - 8px);
   resize: vertical;
 }
-.decision-card .answer-note textarea[rows="1"] { field-sizing: content; resize: none; min-height: 56px; }
-.decision-card .answer-note textarea[rows="1"]:not(:focus):placeholder-shown { min-height: 34px; height: 34px; }
+.decision-card .answer-note textarea[rows="1"] { field-sizing: content; resize: none; min-height: 48px; }
+.decision-card .answer-note textarea[rows="1"]:not(:focus):placeholder-shown { min-height: 26px; height: 26px; padding-block: 3px; }
 @media (pointer: coarse) {
   .decision-option { min-height: 38px; padding-block: 8px; }
 }

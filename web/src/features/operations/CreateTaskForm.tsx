@@ -6,6 +6,8 @@ import { pendingWrites } from "../../api/client";
 import type { Task, TaskInput } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
 import { Select, Submit } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
+import { Textarea } from "../../ui/Textarea";
 import { PeoplePicker } from "./PeoplePicker";
 import { channelPath, memberOptions, type PanelContext, type Write } from "./shared";
 import { TaskDependencyField } from "./TaskDependencyField";
@@ -86,7 +88,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
     <div className="task-create-goal">
       <div className="ws-field">
         <div><label htmlFor={target}>任务目标</label> <small>必填</small></div>
-        <input id={target} ref={goal} name="title" value={draft.title} required placeholder="要完成什么？"
+        <Input id={target} ref={goal} name="title" value={draft.title} required placeholder="要完成什么？"
           onChange={event => change({ title: event.target.value })} />
       </div>
       <TaskSourceLink context={context} source={draft.source} />
@@ -109,7 +111,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         change({ showOptions: !draft.showOptions, submitted: draft.submitted });
       }}><span>说明、类型和负责人</span>{!draft.showOptions && summary && <small>{summary}</small>}</summary>
       <div className="task-create-options-body">
-        <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
+        <Textarea label="说明与约束" name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} />
         <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
         <small>{draft.repository_ids?.length ? "选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。" :

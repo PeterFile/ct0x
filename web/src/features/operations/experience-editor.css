@@ -69,7 +69,7 @@
   .experience-editor .ops-fields > footer { position: static; }
 }
 @media (pointer: coarse) {
-  .ops .experience-editor :is(input, select, button, summary),
+  .ops .experience-editor :is(.ui-field > div, select, button, summary),
   .ops .experience-editor .ops-fields > .button-link,
   .ops .ops-detail:has(> .experience-editor) > .ops-return { min-height: 44px; }
 }
