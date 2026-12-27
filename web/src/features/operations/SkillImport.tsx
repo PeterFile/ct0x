@@ -4,6 +4,7 @@ import type {
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillLocation, SkillPreview, SkillPreviewInput, SkillPreviewItem, SkillSnapshot,
 } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { Form, Select, Submit, value } from "../../ui/FormControls";
 import { Switch } from "../../ui/Switch";
 import { SkillContents, SkillOrigin, watchLabels } from "./SkillRecord";
@@ -235,14 +236,12 @@ export function SkillImport({ context, write, onSaved, skill, refreshing }: Prop
       <Form readOnly={locked} onSubmit={readSource}>
         <Select label="来源类型" name="kind" selected={kind} options={[["local", "本地目录"], ["git", "Git 仓库"]]}
           onChange={next => setKind(next === "git" ? "git" : "local")} />
-        <label>{kind === "git" ? "仓库地址" : "目录路径"}
-          <input name="location" required spellCheck={false} autoComplete="off" autoCapitalize="none"
-            placeholder={kind === "git" ? "HTTPS 地址或本地仓库绝对路径" : "服务所在主机的绝对路径"} />
-        </label>
-        {kind === "git" && <label>Git 引用
-          <input name="ref" placeholder="分支、标签或提交，默认 HEAD" spellCheck={false} autoCapitalize="none" />
-        </label>}
-        <label>子目录<input name="subdir" placeholder="可选，填写相对路径" spellCheck={false} autoCapitalize="none" /></label>
+        <Input label={kind === "git" ? "仓库地址" : "目录路径"}
+          name="location" required spellCheck={false} autoComplete="off" autoCapitalize="none"
+          placeholder={kind === "git" ? "HTTPS 地址或本地仓库绝对路径" : "服务所在主机的绝对路径"} />
+        {kind === "git" && <Input label="Git 引用"
+          name="ref" placeholder="分支、标签或提交，默认 HEAD" spellCheck={false} autoCapitalize="none" />}
+        <Input label="子目录" name="subdir" placeholder="可选，填写相对路径" spellCheck={false} autoCapitalize="none" />
         <Submit label="预览导入" busy={locked} primary={stage?.kind !== "preview"} />
       </Form>
     </div>}

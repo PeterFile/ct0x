@@ -3,6 +3,7 @@ import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { ConnectionModelSelect, connectionModelRef } from "../ConnectionModelSelect";
 import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
 import { id, type Write } from "./shared";
 import "./provider-connection.css";
 
@@ -76,14 +77,12 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       {!!models.length && <ConnectionModelSelect name={name} models={models} selection={manual ? "manual" : selection}
         onSelect={select} disabled={disabled} changed={changed} />}
       {manual && <div className="connection-fields">
-        <label><span>{name} 厂商{!models.length && changed && <small>未保存</small>}</span>
-          <input name="provider" aria-label={name + " 厂商"} required={!automatic} disabled={disabled} value={fields.provider}
-            onChange={event => edit({ selection: "manual", fields: { ...fields, provider: event.currentTarget.value } })} />
-        </label>
-        <label>{name} 模型 ID
-          <input name="model" required={!automatic} disabled={disabled} value={fields.model}
-            onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
-        </label>
+        <Input label={<span>{name} 厂商{!models.length && changed && <small>未保存</small>}</span>}
+          name="provider" aria-label={name + " 厂商"} required={!automatic} disabled={disabled} value={fields.provider}
+          onChange={event => edit({ selection: "manual", fields: { ...fields, provider: event.currentTarget.value } })} />
+        <Input label={name + " 模型 ID"}
+          name="model" required={!automatic} disabled={disabled} value={fields.model}
+          onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
       </div>}
       {(risk || resetRisk) && <p id={riskId} className="connection-risk">{risk}{resetRisk && "恢复自动后，默认模型使用本地 HTTP。"}HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台无法验证服务进程身份。</p>}
       <p className="connection-limit">{setup}本地检测只核对配置。

@@ -68,7 +68,7 @@
 .worktree-discard-confirmation label { font-weight: var(--weight-medium); color: var(--color-heading); }
 .worktree-discard-hint { font-size: var(--text-compact); overflow-wrap: anywhere; }
 .worktree-discard-hint code { color: var(--color-heading); white-space: pre-wrap; }
-.worktree-discard-confirmation input { grid-column: 1 / -1; min-width: 0; width: 100%; }
+.worktree-discard-confirmation > .ui-field { grid-column: 1 / -1; }
 .worktree-discard .ui-dialog-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

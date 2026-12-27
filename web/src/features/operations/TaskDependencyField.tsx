@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TaskGraph, TaskGraphNode } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { useRead, type ApiRequest } from "./shared";
 import { taskStatusLabel } from "./task-status";
@@ -22,7 +23,7 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
   const full = selected.length >= 32;
   const missing = selected.filter(id => !nodes.some(task => task.id === id));
   return <fieldset className="dependency-choices" aria-label="前置任务" disabled={disabled}>
-    {(nodes.length > 8 || filter) && <input type="search" aria-label="筛选前置任务" placeholder="按任务名筛选" value={filter}
+    {(nodes.length > 8 || filter) && <Input type="search" aria-label="筛选前置任务" placeholder="按任务名筛选" value={filter}
       onChange={event => setFilter(event.target.value)} onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Enter") event.preventDefault();

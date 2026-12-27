@@ -39,9 +39,64 @@ CREATE TABLE IF NOT EXISTS worktree_review_comments (
 ) STRICT, WITHOUT ROWID;`
 
 func (r repository) WorktreePublication(s domain.Scope, task domain.ID, repositoryKey string) (domain.WorktreePublication, error) {
-	return readOne(r, scanPublication, `SELECT record_json FROM worktree_publications
+	p, err := readOne(r, scanPublication, `SELECT record_json FROM worktree_publications
 		WHERE project_id=? AND channel_id=? AND task_id=? AND repository_key=?`,
 		s.ProjectID, s.ChannelID, task, repositoryKey)
+	if err == nil && (p.Status == "pending" || p.Status == "uncertain") &&
+		(p.Action == domain.PublicationRefresh || p.Action == domain.PublicationImport) {
+		return r.recoverPublicationAction(p)
+	}
+	return p, err
+}
+
+func (r repository) recoverPublicationAction(p domain.WorktreePublication) (domain.WorktreePublication, error) {
+	operation := "publish_worktree:" + string(p.AttemptID)
+	rows, err := r.tx.QueryContext(r.ctx, `SELECT record_id, result_json, count(*) OVER (PARTITION BY result_json->>'version')
+		FROM idempotency_keys WHERE operation IN (?,?) AND actor_id=? AND scope_id=? AND erased_by IS NULL
+		ORDER BY result_json->>'version' DESC NULLS FIRST`,
+		operation, "prompt_"+operation, domain.LocalUser, p.ProjectID)
+	if err != nil {
+		return p, dbError(err)
+	}
+	defer rows.Close()
+	version := p.Version
+	for rows.Next() {
+		var receipt domain.WorktreePublication
+		var record domain.ID
+		var copies int
+		if err := rows.Scan(&record, jsonInto(&receipt), &copies); err != nil {
+			return p, dbError(err)
+		}
+		if copies != 1 || receipt.Version != version || !samePublicationReceipt(p, receipt) {
+			return p, nil
+		}
+		switch receipt.Action {
+		case domain.PublicationRefresh, domain.PublicationImport:
+			if record != "" {
+				return p, nil
+			}
+			version--
+		case domain.PublicationPush, domain.PublicationCreate, domain.PublicationMerge:
+			if record != "" && receipt.Status == "uncertain" {
+				p.Action = receipt.Action
+			}
+			return p, nil
+		default:
+			return p, nil
+		}
+	}
+	return p, dbError(rows.Err())
+}
+
+func samePublicationReceipt(p, receipt domain.WorktreePublication) bool {
+	if receipt.Version == p.Version && receipt.Action != p.Action {
+		return false
+	}
+	receipt.Action, receipt.Version, receipt.UpdatedAt = p.Action, p.Version, p.UpdatedAt
+	if p.PublishedTree != nil && receipt.PublishedTree != nil && *p.PublishedTree == *receipt.PublishedTree {
+		receipt.PublishedTree = p.PublishedTree
+	}
+	return receipt == p
 }
 
 func (r repository) ContinuationPublications(s domain.Scope, task domain.ID) ([]domain.WorktreePublication, error) {

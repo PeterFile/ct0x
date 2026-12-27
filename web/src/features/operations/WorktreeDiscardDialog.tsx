@@ -1,6 +1,7 @@
 import { useLayoutEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { errorText, pendingWrites } from "../../api/client";
@@ -93,7 +94,7 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onDisca
             <div className="worktree-discard-confirmation">
               <label htmlFor={input}>确认文字</label>
               <p id={hint} className="worktree-discard-hint">逐字输入 <code>{data.confirmation}</code></p>
-              <input id={input} value={confirmation} onChange={event => setConfirmation(event.currentTarget.value)}
+              <Input id={input} value={confirmation} onChange={event => setConfirmation(event.currentTarget.value)}
                 onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
                 aria-describedby={hint} autoComplete="off" spellCheck={false} disabled={write.busy || reread} />
             </div>
