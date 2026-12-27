@@ -1,4 +1,7 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Toast, type ToastItem } from "./Toast";
@@ -77,4 +80,46 @@ it("紧凑通知保留操作，输入法不触发关闭，键盘逐条关闭并�
   fireEvent.click(last);
   expect(before).toHaveFocus();
   expect(screen.queryByRole("status")).toBeNull();
+});
+
+it("紧凑通知展开时首条在前，连续关闭时保持退场宽度和末条位置", () => {
+  const items = [{ id: "a", title: "十月份的工作报表已生成" }, { id: "b", title: "已发送" }];
+  const styles = readFileSync(resolve(import.meta.dirname, "toast.css"), "utf8");
+  const stack = (rows: ToastItem[]) => <>
+    <style>{styles}</style>
+    <Toast compact items={rows} onDismiss={vi.fn()} />
+  </>;
+  const { rerender } = render(stack(items));
+  const first = screen.getByRole("status");
+  fireEvent.mouseEnter(first);
+  const second = screen.getAllByRole("status")[1];
+  const layer = (card: HTMLElement) => Number(getComputedStyle(card).zIndex);
+  expect(layer(first)).toBeGreaterThan(layer(second));
+  Object.assign(first.style, { width: "240px", height: "48px" });
+  Object.assign(second.style, { width: "120px", height: "48px" });
+  rerender(stack(items.slice(1)));
+  expect(first).toHaveAttribute("inert");
+  expect(layer(first)).toBeLessThan(layer(second));
+  expect(getComputedStyle(first).position).toBe("absolute");
+  expect(getComputedStyle(first).maxWidth).toBe("none");
+  rerender(stack([]));
+  expect(second).toHaveAttribute("inert");
+  expect(getComputedStyle(second).position).toBe("relative");
+  expect(getComputedStyle(first).maxWidth).toBe("none");
+});
+
+it.each(["never", "always"] as const)("加载完成后原地切换图标，减少动画偏好为 %s", async reducedMotion => {
+  const notice = (variant: "loading" | "success") => <MotionConfig reducedMotion={reducedMotion}>
+    <Toast items={[{ id: "write", variant, title: variant === "loading" ? "提交中" : "已保存" }]} onDismiss={vi.fn()} />
+  </MotionConfig>;
+  const { rerender } = render(notice("loading"));
+  const card = screen.getByRole("status");
+  const spinner = card.querySelector(".toast-spinner");
+  expect(spinner).toBeInTheDocument();
+  rerender(notice("success"));
+  expect(card).toHaveTextContent("已保存");
+  if (reducedMotion === "always") expect(spinner).not.toBeInTheDocument();
+  else expect(spinner).toBeInTheDocument();
+  await waitFor(() => expect(card.querySelector(".toast-icon")).toBeInTheDocument());
+  expect(spinner).not.toBeInTheDocument();
 });
