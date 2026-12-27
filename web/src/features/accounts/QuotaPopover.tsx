@@ -624,14 +624,14 @@ export function QuotaPopover({
       </div>
 
       <footer className="quota-popover-footer">
-        <button type="button" className="quota-popover-link" onClick={() => jump("usage")}>
+        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("usage")}>
           <span>使用详情</span>
           <Icon name="chevronRight" size={14} />
-        </button>
-        <button type="button" className="quota-popover-link" onClick={() => jump("providers")}>
+        </Button>
+        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("providers")}>
           <span>管理账户</span>
           <Icon name="chevronRight" size={14} />
-        </button>
+        </Button>
       </footer>
     </div>,
     anchorRef.current?.closest("dialog[open]") ?? document.body,

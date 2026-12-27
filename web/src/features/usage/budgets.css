@@ -43,6 +43,8 @@
   padding: 4px 8px;
   font-size: var(--text-compact);
 }
+.budget-row button[aria-pressed] { background: var(--color-control); color: var(--color-heading); }
+.budget-row button[aria-pressed=true] { background: var(--color-selected); }
 .budgets p { font-size: var(--text-compact); margin: 0; }
 .budget-row > div:first-child {
   flex: 1 1 22rem;
