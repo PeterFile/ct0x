@@ -550,11 +550,15 @@ func readUntrackedFile(ctx context.Context, root *os.Root, relPath string) (data
 	return buf, actual.Mode(), false, true, nil
 }
 
+func ValidWorkspaceFilePath(name string) bool {
+	return validPath(name, false) && !privateChangePath(name)
+}
+
 func ReadWorkspaceFile(ctx context.Context, root, resourceKey, relPath string) (content string, binary, deleted, truncated bool, err error) {
 	if err := ctx.Err(); err != nil {
 		return "", false, false, false, err
 	}
-	if !validPath(relPath, false) || privateChangePath(relPath) {
+	if !ValidWorkspaceFilePath(relPath) {
 		return "", false, false, false, ErrPath
 	}
 	canonical, key, identity, err := ResolveRoot(root)
@@ -615,6 +619,14 @@ func ReadWorkspaceFile(ctx context.Context, root, resourceKey, relPath string) (
 	if err != nil {
 		return "", false, false, false, err
 	}
+	if err := pinned.checkRoot(); err != nil {
+		return "", false, false, false, err
+	}
+	content, binary, truncated = workspaceFileText(data)
+	return content, binary, false, truncated, nil
+}
+
+func workspaceFileText(data []byte) (content string, binary, truncated bool) {
 	if len(data) > maxWorkspaceFileBytes {
 		truncated = true
 		data = data[:maxWorkspaceFileBytes]
@@ -626,11 +638,8 @@ func ReadWorkspaceFile(ctx context.Context, root, resourceKey, relPath string) (
 			data = data[:cut-1]
 		}
 	}
-	if err := pinned.checkRoot(); err != nil {
-		return "", false, false, false, err
-	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
-		return "", true, false, truncated, nil
+		return "", true, truncated
 	}
-	return string(data), false, false, truncated, nil
+	return string(data), false, truncated
 }

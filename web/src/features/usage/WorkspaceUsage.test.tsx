@@ -400,6 +400,8 @@ it("后页加载或失败仍可返回，重试保留原游标，回到首页时�
   openUsage(load);
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   await screen.findByRole("alert");
+  const controls = within(screen.getByRole("navigation", { name: "用量明细分页" }));
+  expect(controls.queryByRole("button", { name: "下一页" })).toBeNull();
   expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
   expect(screen.getByText("共 10 条")).toBeVisible();
   expect(screen.queryByText("此页已无记录。")).toBeNull();

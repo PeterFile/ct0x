@@ -453,7 +453,7 @@ export function Runs({ context, write }: ViewProps) {
           runs.loading ? <p className="log-empty" role="status">正在读取运行列表…</p> :
             <EmptyState compact variant="no-results" title={empty} />)}
       </Data>
-      {wrongPage ? runs.before && <button type="button" onClick={runs.first}>回到第一页</button> : runs.controls}
+      {wrongPage ? runs.firstControl : runs.controls}
     </>}>
     {listed && <SessionOverview key={listed.first_run_id} context={context} log={listed} selected={selected?.id} current={mismatch ? undefined : run}
       onSelect={item => setSelected({ id: item.id, log: listed })} />}

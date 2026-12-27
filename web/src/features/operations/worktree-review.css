@@ -6,6 +6,9 @@
   overflow: hidden;
   background: var(--color-panel);
   color: var(--color-text);
+}
+.worktree-review,
+.workspace-file-diff {
   --diff-background-color: var(--color-canvas);
   --diff-text-color: var(--color-text);
   --diff-font-family: var(--font-mono);

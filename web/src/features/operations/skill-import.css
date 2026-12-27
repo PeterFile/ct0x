@@ -19,11 +19,21 @@
 }
 .ops .skill-import .ops-check:has(:disabled) { color: var(--color-secondary); cursor: default; }
 .ops .skill-import .ops-check:has(:focus-visible) { background: var(--color-selected-strong); }
+.skill-import .skill-watch { align-items: center; }
+.skill-import .skill-watch label {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-height);
+  font-size: var(--text-small);
+  font-weight: var(--weight-medium);
+  color: var(--color-heading);
+}
 .ops .skill-import button { scroll-margin-block-end: var(--space-4); }
 .ops .skill-import .button-link { justify-self: start; padding-inline: 0; }
 .skill-import .skill-destination { color: var(--color-secondary); }
 .skill-import article { padding-block-end: var(--space-2); }
 .skill-import :is(input, code) { min-width: 0; }
 @media (pointer: coarse) {
-  .ops .skill-import :is(input:not([type=checkbox]), select, button, .ops-check, summary) { min-height: 44px; }
+  .ops .skill-import :is(input:not([type=checkbox]), select, button, .ops-check, summary):where(:not(.ui-kit *)),
+  .ops .skill-import .skill-watch label { min-height: 44px; }
 }

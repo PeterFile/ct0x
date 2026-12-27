@@ -31,16 +31,20 @@ type DiffPreview struct {
 }
 
 type WorkspaceFileChange struct {
-	Key       string           `json:"key"`
-	Path      string           `json:"path"`
-	OldPath   string           `json:"old_path,omitempty"`
-	Action    LiveChangeAction `json:"action"`
-	Additions int              `json:"additions"`
-	Deletions int              `json:"deletions"`
-	Binary    bool             `json:"binary,omitempty"`
-	Partial   bool             `json:"partial,omitempty"`
-	RunID     ID               `json:"run_id,omitempty"`
-	Preview   *DiffPreview     `json:"preview,omitempty"`
+	Source         string           `json:"source,omitempty"`
+	TreeID         ID               `json:"tree_id,omitempty"`
+	RepositoryID   ID               `json:"repository_id,omitempty"`
+	RepositoryName string           `json:"repository_name,omitempty"`
+	Key            string           `json:"key"`
+	Path           string           `json:"path"`
+	OldPath        string           `json:"old_path,omitempty"`
+	Action         LiveChangeAction `json:"action"`
+	Additions      int              `json:"additions"`
+	Deletions      int              `json:"deletions"`
+	Binary         bool             `json:"binary,omitempty"`
+	Partial        bool             `json:"partial,omitempty"`
+	RunID          ID               `json:"run_id,omitempty"`
+	Preview        *DiffPreview     `json:"preview,omitempty"`
 }
 
 type WorkspaceChanges struct {
@@ -54,6 +58,13 @@ type WorkspaceChanges struct {
 	Sequence   uint64                `json:"sequence"`
 	Files      []WorkspaceFileChange `json:"files"`
 	Partial    bool                  `json:"partial,omitempty"`
+}
+
+type ChangeFilePage struct {
+	WorktreeDiffPage
+	File      *WorkspaceFileChange `json:"file,omitempty"`
+	Content   *string              `json:"content,omitempty"`
+	Truncated bool                 `json:"truncated,omitempty"`
 }
 
 type WorkspaceFileContent struct {

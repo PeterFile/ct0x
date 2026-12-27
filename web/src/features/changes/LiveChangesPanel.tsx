@@ -52,7 +52,11 @@ function runToWorkspaceChanges(run: RunChanges): WorkspaceChanges {
     sequence: 0,
     partial: run.partial,
     files: run.files.map(file => ({
+      source: run.source,
       key: file.key,
+      tree_id: file.tree_id ?? (run.source === "worktree" && !file.repository_id ? run.attempt_id : undefined),
+      repository_id: file.repository_id,
+      repository_name: file.repository_name,
       path: file.path,
       old_path: file.old_path,
       action: fileChangeToAction(file.type),
@@ -199,7 +203,8 @@ function LiveChangeRow({
   const displayAdd = useAnimatedCount(file.additions, animate && !reverted);
   const displayDel = useAnimatedCount(file.deletions, animate && !reverted);
   const { dir, name } = splitFilePath(file.path);
-  const fullLabel = file.old_path ? `${file.old_path} → ${file.path}` : file.path;
+  const repo = file.repository_name || file.repository_id;
+  const fullLabel = (repo ? repo + " · " : "") + (file.old_path ? `${file.old_path} → ${file.path}` : file.path);
 
   return <li
     ref={rowRef}
@@ -220,9 +225,12 @@ function LiveChangeRow({
       >
         <span className="live-changes-file" title={fullLabel}>
           <Icon name={action.icon} size={15} className="live-changes-file-icon" />
-          <span className="live-changes-path">
-            {dir && <span className="live-changes-dir">{dir}</span>}
-            <span className="live-changes-name">{name}</span>
+          <span className="live-changes-file-label">
+            {repo && <span className="live-changes-repository">{repo}</span>}
+            <span className="live-changes-path">
+              {dir && <span className="live-changes-dir">{dir}</span>}
+              <span className="live-changes-name">{name}</span>
+            </span>
           </span>
         </span>
         <span className="live-changes-action">
@@ -281,48 +289,45 @@ export function LiveChangesView({
 }) {
   const [selectedKey, setSelectedKey] = useState<string>();
   const [historicalMode, setHistoricalMode] = useState(false);
-  const [openFile, setOpenFile] = useState<{ path: string; runId?: string }>();
+  const [openFile, setOpenFile] = useState<WorkspaceFileChange>();
   const openTrigger = useRef<HTMLButtonElement | null>(null);
   const rowNodes = useRef(new Map<string, HTMLLIElement>());
   const handledTicket = useRef<number | undefined>(undefined);
 
-  const liveFiles = data?.files ?? [];
-  const matchingLiveFile = useMemo(() => {
-    if (!focusedFilePath && !focusedFileKey) return undefined;
-    return liveFiles.find(item => item.path === focusedFilePath || (focusedFileKey && item.key === focusedFileKey));
-  }, [liveFiles, focusedFilePath, focusedFileKey]);
+  const history = useMemo(() => focusedRun?.project_id === projectId ? runToWorkspaceChanges(focusedRun) : undefined, [focusedRun, projectId]);
 
   useEffect(() => {
-    if (!focusTicket || handledTicket.current === focusTicket) return;
-    if (loading && !data) return;
+    if (!focusTicket || handledTicket.current === focusTicket || (loading && !data)) return;
     handledTicket.current = focusTicket;
-    if (matchingLiveFile) {
-      setHistoricalMode(false);
-      setSelectedKey(matchingLiveFile.key);
-      requestAnimationFrame(() => {
-        rowNodes.current.get(matchingLiveFile.key)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-      });
-    } else if (focusedRun) {
-      setHistoricalMode(true);
-      const target = focusedRun.files.find(item => item.path === focusedFilePath || item.key === focusedFileKey) ?? focusedRun.files[0];
-      if (target) {
-        setSelectedKey(target.key);
-        requestAnimationFrame(() => {
-          rowNodes.current.get(target.key)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-        });
-      }
+    function match(files: WorkspaceFileChange[] = []) {
+      if (!focusedFileKey && !focusedFilePath) return undefined;
+      const matches = files.filter(file =>
+        (!focusedFileKey || file.key === focusedFileKey) && (!focusedFilePath || file.path === focusedFilePath));
+      return matches.length === 1 ? matches[0] : undefined;
     }
-  }, [focusTicket, loading, data, matchingLiveFile, focusedRun, focusedFilePath, focusedFileKey]);
+    const previous = match(history?.files);
+    const current = match(data?.files);
+    const sameFile = current && previous && current.key === previous.key &&
+      current.tree_id === previous.tree_id && current.repository_id === previous.repository_id &&
+      (current.run_id === previous.run_id || (!current.run_id && previous.source === "native"));
+    const showHistory = Boolean(history && !sameFile);
+    const target = showHistory ? previous : current;
+    setHistoricalMode(showHistory);
+    setSelectedKey(target?.key);
+    if (target) {
+      requestAnimationFrame(() => {
+        const row = rowNodes.current.get(target.key);
+        row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
+        row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+      });
+    }
+  }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey]);
 
   useEffect(() => {
-    if (!focusedRun) setHistoricalMode(false);
-  }, [focusedRun]);
+    if (!history) setHistoricalMode(false);
+  }, [history]);
 
-  const effective = useMemo(() => {
-    if (historicalMode && focusedRun) return runToWorkspaceChanges(focusedRun);
-    return data;
-  }, [historicalMode, focusedRun, data]);
-
+  const effective = historicalMode && history ? history : data;
   const files = effective?.files ?? [];
   const totals = useMemo(() => summarizeWorkspace(files), [files]);
   const shouldAnimateTotals = !historicalMode && animate;
@@ -398,7 +403,7 @@ export function LiveChangesView({
               onToggle={() => setSelectedKey(current => current === file.key ? undefined : file.key)}
               onOpenFile={button => {
                 openTrigger.current = button;
-                setOpenFile({ path: file.path, runId: file.run_id });
+                setOpenFile(file);
               }}
             />)}
           </ul>
@@ -410,8 +415,7 @@ export function LiveChangesView({
 
     {openFile && <WorkspaceFileDialog
       projectId={projectId}
-      filePath={openFile.path}
-      runId={openFile.runId}
+      file={openFile}
       request={request}
       trigger={openTrigger}
       onClose={() => setOpenFile(undefined)}
