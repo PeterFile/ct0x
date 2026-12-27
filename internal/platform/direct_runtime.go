@@ -218,8 +218,10 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 		}
 		if t.State == domain.RunSucceeded {
 			c, err := s.directChat(tx, t.ChatID)
-			if err != nil || c.Session != j.chat.Session || directRef(c) != directRef(j.chat) {
+			if err != nil || c.Session != j.chat.Session || directRef(c) != directRef(j.chat) || !j.sameBranchWorktree(c) {
 				t.State, t.Reason = domain.RunUnknown, "私聊身份已变更，执行结果待核对"
+			} else if j.checkout.Path != "" && s.admitBranchWorktree(ctx, tx, c, &j.directAdmission) != nil {
+				t.State, t.Reason = domain.RunUnknown, "仓库授权或分支工作树已变化，执行结果待核对"
 			}
 		}
 		if t.State == domain.RunSucceeded {

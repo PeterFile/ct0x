@@ -222,6 +222,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read(repositoriesPath, "", func(q request) ([]domain.ProjectRepository, error) {
 			return s.ProjectRepositories(q.ctx, q.id("project"))
 		})),
+		localAccountRoute(read(repositoryPath+"/branch-base", "", func(q request) (domain.BranchWorktree, error) {
+			return s.BranchWorktreeBase(q.ctx, q.id("project"), q.id("repository"))
+		})),
 		localAccountRoute(read(repositoryPath+"/setup", "", func(q request) (domain.RepositorySetupPreview, error) {
 			return s.RepositorySetup(q.ctx, q.id("project"), q.id("repository"))
 		})),
