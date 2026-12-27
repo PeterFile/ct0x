@@ -25,17 +25,24 @@ export type DisclosureProps = Omit<ComponentProps<"details">, "open"> & {
   chevron?: boolean;
 } & ({ open: boolean; onOpenChange: (open: boolean) => void } | { open?: boolean; onOpenChange?: never });
 
+function observeNativeOpen(content: HTMLDivElement | null) {
+  if (!content) return;
+  const details = content.parentElement!;
+  const sync = () => content.toggleAttribute("inert", !details.hasAttribute("open"));
+  sync();
+  const observer = new MutationObserver(sync);
+  observer.observe(details, { attributeFilter: ["open"] });
+  return () => observer.disconnect();
+}
+
 export function Disclosure({
   label, summaryProps, variant, chevron = true, className = "", open, onOpenChange, onToggle, children, ...props
 }: DisclosureProps) {
   const reduce = useReduce();
-  const [nativeOpen, setNativeOpen] = useState(!!open);
   return <details {...props} className={`${variant === "plain" ? "" : "ui-kit "}ui-accordion ${className}`}
-    open={open} data-reduce={reduce || undefined} onToggle={event => {
-      if (event.target !== event.currentTarget) return;
-      if (!onOpenChange) setNativeOpen(event.currentTarget.open);
-      onToggle?.(event);
-    }}>
+    open={open} data-reduce={reduce || undefined} onToggle={onToggle && (event => {
+      if (event.target === event.currentTarget) onToggle(event);
+    })}>
     <summary {...summaryProps} onClick={onOpenChange && (event => {
       event.preventDefault();
       onOpenChange(!open);
@@ -43,7 +50,10 @@ export function Disclosure({
       {label}
       {chevron && <ChevronDown className="ui-accordion-chevron" size={20} strokeWidth={1.5} aria-hidden />}
     </summary>
-    <div className="ui-accordion-content" inert={onOpenChange ? !open : !nativeOpen}><div>{children}</div></div>
+    <div className="ui-accordion-content" inert={onOpenChange ? !open : undefined}
+      ref={onOpenChange ? undefined : observeNativeOpen}>
+      <div>{children}</div>
+    </div>
   </details>;
 }
 

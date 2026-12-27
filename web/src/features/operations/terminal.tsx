@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { sendTerminalControl } from "../../api/client";
 import type { ProviderStatus, TerminalFrame, TerminalRun } from "../../api/types";
+import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp } from "../../ui/format";
 import { Form, Select, Submit, value } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
@@ -59,7 +60,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       <header className="terminal-toolbar">
         <div>
           <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
-          <p role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</p>
+          <Badge role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</Badge>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
         {!context.readOnly && <div className="button-row">
@@ -81,7 +82,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
                 select(run.id);
                 main.current?.scrollIntoView?.({ block: "start" });
               }}>
-              <span>{name(run)}</span><span className="ui-badge" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}</span>
+              <span>{name(run)}</span><Badge className="ui-badge" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}</Badge>
               {timestamp(run.created_at)}
             </button></li>)}
           </ul>

@@ -35,14 +35,30 @@ it("受控模式由调用方决定是否展开或收起", () => {
   expect(screen.getByText("内容已保存")).toBeVisible();
 });
 
+it("原生切换在异步通知前就更新内容的键盘可达性", async () => {
+  const toggle = vi.fn();
+  render(<Disclosure label="查看历史原文" onToggle={toggle}><pre tabIndex={0}>原文</pre></Disclosure>);
+  const summary = screen.getByText("查看历史原文");
+  const source = screen.getByText("原文");
+  fireEvent.click(summary);
+  await Promise.resolve();
+  expect(toggle).not.toHaveBeenCalled();
+  expect(source.closest("[inert]")).toBeNull();
+  fireEvent.click(summary);
+  await Promise.resolve();
+  expect(toggle).not.toHaveBeenCalled();
+  expect(source.closest("[inert]")).not.toBeNull();
+});
+
 it("原生开关只通知本层，收起后保留表单值和标题焦点入口", async () => {
   const summary = createRef<HTMLElement>();
   const changes: boolean[] = [];
+  const nested = vi.fn();
   const capture = vi.fn();
   render(<Disclosure label="发送" summaryProps={{ ref: summary, "aria-label": "发送经验" }}
     onToggle={event => changes.push(event.currentTarget.open)} onChangeCapture={capture}>
     <form aria-label="发送表单"><input aria-label="成员" name="member" /></form>
-    <Disclosure label="查看来源">原始消息</Disclosure>
+    <Disclosure label="查看来源" onToggle={nested}>原始消息</Disclosure>
   </Disclosure>);
   const input = screen.getByLabelText("成员");
   expect(input.closest("[inert]")).not.toBeNull();
@@ -50,11 +66,13 @@ it("原生开关只通知本层，收起后保留表单值和标题焦点入口"
   summary.current!.focus();
   expect(screen.getByText("发送")).toHaveFocus();
   fireEvent.click(summary.current!);
-  await waitFor(() => expect(input.closest("[inert]")).toBeNull());
+  await waitFor(() => expect(changes).toEqual([true]));
+  expect(input.closest("[inert]")).toBeNull();
   fireEvent.change(input, { target: { value: "小林" } });
   expect(capture).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByText("查看来源"));
-  await waitFor(() => expect(screen.getByText("原始消息").closest("[inert]")).toBeNull());
+  await waitFor(() => expect(nested).toHaveBeenCalledTimes(1));
+  expect(screen.getByText("原始消息").closest("[inert]")).toBeNull();
   expect(changes).toEqual([true]);
   fireEvent.click(summary.current!);
   await waitFor(() => expect(changes).toEqual([true, false]));

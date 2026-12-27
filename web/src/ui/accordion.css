@@ -47,6 +47,7 @@
 .ui-accordion[open]::details-content {
   grid-template-rows: 1fr;
   opacity: 1;
+  transition-property: grid-template-rows, opacity;
 }
 .ui-accordion > .ui-accordion-content {
   min-width: 0;

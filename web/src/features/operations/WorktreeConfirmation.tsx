@@ -1,6 +1,6 @@
 import { useId } from "react";
-import type { WorktreeApplyInput, WorktreeThreeWayPlan } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import type { WorktreeApplyInput, WorktreeThreeWayPlan } from "../../api/types";
 import { Select } from "../../ui/Select";
 
 export type Confirmation = {

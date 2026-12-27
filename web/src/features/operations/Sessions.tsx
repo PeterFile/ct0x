@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
 import { Disclosure } from "../../ui/Accordion";
+import { Badge } from "../../ui/Badge";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
@@ -96,7 +97,7 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   return <li>
     <div className="session-line">
       <strong>{trigger || "触发方式未知"}{mode ? " " + mode : trigger && "压缩"}</strong>
-      <span className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</span>
+      <Badge className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
     </div>
     <div className="compaction-times">
       <span>请求 <TimeHint at={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>

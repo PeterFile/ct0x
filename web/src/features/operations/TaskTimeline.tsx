@@ -2,6 +2,7 @@ import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "r
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
+import { Badge } from "../../ui/Badge";
 import { formatDateTime, formatShortTime } from "../../ui/format";
 import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
@@ -753,10 +754,10 @@ function CardRow({ entry, roster, names }: {
       <div className="task-timeline-card-head">
         <div className="task-timeline-card-identity" id={description}>
           {cardIdentity()}
-          <span className="ui-badge" data-tone={entry.tone === "neutral" ? undefined : entry.tone}>
-            {entry.tone === "danger" && <StatusMark state={entry.sourceKind === "stopped" ? "stopped" : "failed"} />}
+          <Badge className="ui-badge" data-tone={entry.tone === "neutral" ? undefined : entry.tone}
+            icon={entry.tone === "danger" && <StatusMark state={entry.sourceKind === "stopped" ? "stopped" : "failed"} />}>
             {entry.badge}
-          </span>
+          </Badge>
         </div>
         <TimeButton at={entry.at} />
       </div>
