@@ -171,7 +171,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
-  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "confirmReceipt">;
+  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "syncRepositoryName" | "confirmReceipt">;
 
 type WriteStatus = {
   id: string;
@@ -207,6 +207,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
         ...(notice?.worktreeBranch && { worktreeBranch: notice.worktreeBranch }),
         ...(notice?.worktreeOwner && { worktreeOwner: notice.worktreeOwner }),
+        ...(notice?.syncRepositoryName && { syncRepositoryName: notice.syncRepositoryName }),
         ...(notice?.confirmReceipt && { confirmReceipt: notice.confirmReceipt }),
       });
       setStatus({ ...operation, variant: "success", text: typeof receipt === "function" ? receipt(result) : receipt });

@@ -42,12 +42,20 @@ const paired = { ...attempt, repository_worktrees: [
   { id: "b/2", name: "网页仓", repository_id: "web", worktree: { state: "active" } },
 ] };
 
-async function show(snapshot: Publication, preview: object = {}, readOnly = false, second = false) {
-  const endpoint = second ? secondPath : path;
+const syncID = "synced";
+const syncedPath = "/api/v1/projects/p/attempts/" + syncID + "/worktree";
+const syncedOwner = { ...paired, worktree_syncs: [{ attempt_id: attempt.id, repository_id: "web", tree_id: syncID, previous_tree_id: "b/2",
+  target_commit: head, revision: "synced-seal", status: "current", worktree: { state: "active" } }] };
+
+async function show(snapshot: Publication, preview: object = {}, readOnly = false, second = false,
+  copy?: "当前副本" | "原始副本", changed = false) {
+  const endpoint = copy === "当前副本" ? syncedPath + "/publication" : second ? secondPath : path;
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (url === taskPath) return second ? { ...task, repository_ids: ["p", "web"] } : task;
     if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
-    if (url === taskPath + "/attempts?limit=100") return { items: [second ? paired : attempt] };
+    if (url === taskPath + "/attempts?limit=100") return { items: [copy ? syncedOwner : second ? paired : attempt] };
+    if (url === syncedPath + "?revision=synced-seal") return { branch: "main", revision: "synced-seal",
+      files: changed ? [{ key: "doc", path: "报告.txt", type: "modify" }] : [], apply_allowed: changed, applied: false };
     if (url === endpoint && options?.method === "POST") return apiRequest(url, options);
     if (url === endpoint) return snapshot;
     if (url.startsWith(endpoint + "?action=")) return { ...snapshot, preview: url.split("=")[1], confirmation: "temporary-grant", ...preview };
@@ -60,7 +68,7 @@ async function show(snapshot: Publication, preview: object = {}, readOnly = fals
   fireEvent.click(screen.getByRole("menuitem", { name: "工作树" }));
   await act(() => vi.dynamicImportSettled());
   expect(screen.getByRole("dialog", { name: "任务工作树" })).toBeVisible();
-  const trigger = second ? within(await screen.findByRole("article", { name: /网页仓/ })).getByRole("button", { name: "GitHub 发布" }) :
+  const trigger = second ? within(await screen.findByRole("article", { name: new RegExp("网页仓.*" + (copy ?? "")) })).getByRole("button", { name: "GitHub 发布" }) :
     await find("GitHub 发布");
   expect(request.mock.calls.some(([url]) => url.startsWith(endpoint))).toBe(false);
   fireEvent.click(trigger);
@@ -295,4 +303,68 @@ it("后端返回失败时显示具体原因，不把 HTTP 成功当成发布成�
   expect(await publication().findByRole("alert")).toHaveTextContent("无法核对 GitHub 状态");
   expect(publication().queryByText(/推送分支成功/)).toBeNull();
   expect(pendingWrites()).toEqual([]);
+});
+
+const previous = { ...pushed, attempt_id: "b/2", parent: "a".repeat(40), published_head_tree_id: syncID };
+const previousPR = { ...previous, ...open, attempt_id: "b/2" };
+
+it.each([
+  [previous, "创建 PR", "create"],
+  [previousPR, "合并 PR", "merge"],
+] as const)("同步到已核对的分支头后沿用原发布，逐次确认%s %s", async (snapshot, name, action) => {
+  const { writes, update } = await show(snapshot, {}, false, true, "当前副本");
+  const result = { ...previousPR, published_head_tree_id: undefined, action, version: 9, pr_state: action === "merge" ? "MERGED" : "OPEN" } as const;
+  vi.stubGlobal("fetch", async () => {
+    update(result, {});
+    return Response.json(result);
+  });
+  fireEvent.click(await find(name));
+  await find("确认" + name);
+  expect(writes()).toEqual([]);
+  click("取消");
+  click(name);
+  fireEvent.click(await find("确认" + name));
+  await publication().findByText(action === "merge" ? /已合并/ : /开放中/);
+  expect(screen.queryByText("推送分支")).toBeNull();
+  expect(writes()).toMatchObject([[syncedPath + "/publication", { body: { action, confirmation: "temporary-grant" } }]]);
+  expect(pendingWrites()).toEqual([]);
+});
+
+it.each([
+  { published_head_tree_id: undefined }, { published_head_tree_id: "other" }, { task_revision: 1 }, { attempt_id: "foreign" },
+  { branch: "other" }, { status: "pending" }, { status: "failed" }, { repository_id: undefined },
+  { remote_head: "d".repeat(40) }, { published_head: "d".repeat(40) }, { pr_state: "CLOSED" }, { pr_state: "MERGED" },
+] as const)("同步树的原发布未核对时禁止新写入 %j", async invalid => {
+  const { writes } = await show({ ...previousPR, ...invalid }, {}, false, true, "当前副本");
+  await publication().findByText(/owner\/project|发布记录与当前任务不符/);
+  for (const name of ["推送分支", "创建 PR", "合并 PR"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it.each([
+  { published_head_tree_id: undefined }, { published_head_tree_id: "other" }, { attempt_id: syncID },
+  { revision: "synced-seal" }, { parent: "d".repeat(40) }, { version: 6 }, { branch: "other" }, { task_revision: 1 },
+  { status: "uncertain" }, { pull_request: 41 }, { repository_id: "other" }, { head: "d".repeat(40) },
+])("同步后的操作预览与原发布不符时撤回确认 %j", async invalid => {
+  const { writes } = await show(previousPR, invalid, false, true, "当前副本");
+  fireEvent.click(await find("合并 PR"));
+  await publication().findByRole("alert");
+  expect(screen.queryByText("确认合并 PR")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("已被同步替代的原稿不能再次发布或合并", async () => {
+  await show({ ...open, attempt_id: "b/2" }, {}, false, true, "原始副本");
+  expect(await find("刷新 GitHub 状态")).toBeEnabled();
+  expect(screen.queryByText("合并 PR")).toBeNull();
+  expect(screen.queryByText("推送分支")).toBeNull();
+});
+
+it("同步后还有新差异时，仅允许预览以原任务分支头为父提交的推送", async () => {
+  const { writes } = await show({ ...previousPR, published_head_tree_id: undefined },
+    { ...followup, attempt_id: syncID, revision: "synced-seal" }, false, true, "当前副本", true);
+  fireEvent.click(await find("推送分支"));
+  await find("确认推送分支");
+  click("取消");
+  expect(writes()).toEqual([]);
 });

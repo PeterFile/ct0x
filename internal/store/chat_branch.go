@@ -8,6 +8,10 @@ CREATE TABLE IF NOT EXISTS direct_branches (
 	parent_generation INTEGER NOT NULL CHECK(parent_generation>0),
 	branch_json TEXT NOT NULL CHECK(json_valid(branch_json))
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS direct_branch_checkouts (
+	chat_id TEXT PRIMARY KEY REFERENCES direct_branches(chat_id) ON DELETE CASCADE,
+	identity TEXT NOT NULL DEFAULT '' CHECK(identity='' OR (length(identity)=64 AND identity NOT GLOB '*[^0-9a-f]*'))
+) STRICT, WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS direct_inherited_messages (
 	chat_id TEXT NOT NULL,
 	message_id TEXT NOT NULL,
@@ -49,7 +53,22 @@ func (r repository) InsertChatBranch(c domain.DirectChat) error {
 		c.ID, c.ParentGeneration, asJSON(c.Branch)); err != nil {
 		return err
 	}
+	if c.Branch.Worktree != nil {
+		if err := r.exec(`INSERT INTO direct_branch_checkouts(chat_id) VALUES(?)`, c.ID); err != nil {
+			return err
+		}
+	}
 	return r.change(`UPDATE direct_chats SET read_sequence=(SELECT sequence FROM direct_messages WHERE chat_id=?1 AND id=?2)
 		WHERE id=?1 AND EXISTS(SELECT 1 FROM direct_inherited_messages WHERE chat_id=?1 AND message_id=?2)`,
 		domain.NotFound, c.ID, c.Branch.AnchorMessageID)
+}
+
+func (r repository) BindBranchCheckout(t domain.DirectTurn, identity string) error {
+	if identity == "" || t.ClaimToken == "" {
+		return domain.PreconditionFailed
+	}
+	return r.change(`UPDATE direct_branch_checkouts SET identity=? WHERE chat_id=? AND identity=''
+		AND EXISTS(SELECT 1 FROM direct_turns WHERE id=? AND chat_id=? AND state='starting' AND claim_token=?)
+		AND NOT EXISTS(SELECT 1 FROM retired_direct_chats WHERE chat_id=direct_branch_checkouts.chat_id)`,
+		domain.PreconditionFailed, identity, t.ChatID, t.ID, t.ChatID, t.ClaimToken)
 }

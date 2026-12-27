@@ -21,18 +21,31 @@ type BranchSource struct {
 }
 
 type BranchInput struct {
-	Source BranchSource `json:"source"`
-	BotID  ID           `json:"bot_id"`
-	Title  string       `json:"title,omitempty"`
-	Model  *BotModel    `json:"model,omitempty"`
+	Source   BranchSource         `json:"source"`
+	BotID    ID                   `json:"bot_id"`
+	Title    string               `json:"title,omitempty"`
+	Model    *BotModel            `json:"model,omitempty"`
+	Worktree *BranchWorktreeInput `json:"worktree,omitempty"`
+}
+
+type BranchWorktreeInput struct {
+	RepositoryID   ID     `json:"repository_id"`
+	BaseCommit     string `json:"base_commit"`
+	SourceRevision string `json:"source_revision"`
+}
+
+type BranchWorktree struct {
+	BranchWorktreeInput
+	RepositoryName string `json:"repository_name"`
 }
 
 type ChatBranch struct {
-	Source          BranchSource `json:"source"`
-	SourceTitle     string       `json:"source_title"`
-	MessageCount    int          `json:"message_count"`
-	AnchorMessageID ID           `json:"anchor_message_id"`
-	Model           *BotModel    `json:"model,omitempty"`
+	Source          BranchSource    `json:"source"`
+	SourceTitle     string          `json:"source_title"`
+	MessageCount    int             `json:"message_count"`
+	AnchorMessageID ID              `json:"anchor_message_id"`
+	Model           *BotModel       `json:"model,omitempty"`
+	Worktree        *BranchWorktree `json:"worktree,omitempty"`
 }
 
 type BranchMessage struct {
@@ -44,6 +57,7 @@ type DirectChat struct {
 	DirectChatInput
 	Branch               *ChatBranch     `json:"branch,omitempty"`
 	ParentGeneration     int64           `json:"-"`
+	WorktreeIdentity     string          `json:"-"`
 	ID                   ID              `json:"id"`
 	BotName              string          `json:"bot_name"`
 	BotAvatar            BotAvatar       `json:"bot_avatar"`
@@ -113,6 +127,7 @@ type DirectChatService interface {
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
 	CreateBranch(context.Context, BranchInput, Mutation) (DirectChat, error)
+	BranchWorktreeBase(context.Context, ID, ID) (BranchWorktree, error)
 	DirectHistory(context.Context, ID, HistoryQuery) (Page[Message], error)
 	SendDirectMessage(context.Context, ID, DirectMessageInput, Mutation) (MessageResult, error)
 	ReadDirectChat(context.Context, ID, DirectReadInput, Mutation) (DirectChat, error)
@@ -148,6 +163,7 @@ type DirectChatTransaction interface {
 	WithdrawDirectQuestions(ID, ID, time.Time) ([]ID, error)
 	InsertDirectChat(DirectChat) error
 	InsertChatBranch(DirectChat) error
+	BindBranchCheckout(DirectTurn, string) error
 	MarkDirectRead(ID, int64) error
 	SaveDirectSession(ID, DirectSession, DirectSession) error
 	InsertDirectMessage(Message) (Message, error)

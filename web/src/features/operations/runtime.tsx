@@ -6,10 +6,11 @@ import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
-import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
 import type {
@@ -282,15 +283,13 @@ export function Providers({ context, write }: ViewProps) {
 
   return <section className="ops-provider-index" aria-label="服务商列表" tabIndex={-1} ref={indexRef}>
     <div className="ops-provider-toolbar">
-      <div className="ops-provider-search">
-        <Icon name="search" size={16} />
-        <input type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
-          onChange={event => setKeyword(event.currentTarget.value)} onKeyDown={event => {
-            if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            setKeyword("");
-          }} />
-      </div>
+      <Input className="ops-provider-search" leadingIcon={<Icon name="search" size={16} />}
+        type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
+        onValueChange={setKeyword} onKeyDown={event => {
+          if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          event.preventDefault();
+          setKeyword("");
+        }} />
       <Button type="button" variant="secondary" disabled={write.busy} onClick={() =>
         void write.send("/api/v1/providers/reprobe", "POST", null, {
           target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",

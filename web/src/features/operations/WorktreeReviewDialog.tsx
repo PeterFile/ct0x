@@ -5,10 +5,12 @@ import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { changeLabels } from "../changes/Patch";
 import { ApiError, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
-import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeThreeWayPlan } from "../../api/types";
+import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeSyncInput, WorktreeSyncResult, WorktreeThreeWayPlan } from "../../api/types";
+import { matchesSyncReceipt, type WorktreeCopy, type WorktreeOwner } from "../../api/worktrees";
 import { failure, useRead, type PanelContext, type Write } from "./shared";
 import { branchName, WorktreeConfirmation, type Confirmation } from "./WorktreeConfirmation";
 import { WorktreePatchActions } from "./WorktreePatchActions";
+import { WorktreeSyncPreview } from "./WorktreeSyncPreview";
 import { useWorktreeFileDiff } from "./WorktreeFileDiff";
 import "./worktree-review.css";
 
@@ -26,12 +28,14 @@ const conflictLabels: Record<string, string> = {
 const previewInterval = 2000;
 
 type Props = {
+  tree: WorktreeCopy; owner: WorktreeOwner; onSyncFailure: () => void;
   taskTitle: string; identifier: string; endpoint: string; running: boolean; trigger: HTMLButtonElement;
   context: PanelContext; write: Write; onClose: () => void;
 };
 type Preview = { stamp?: number; fileRefresh?: number; data?: WorktreePreview; error?: string };
 
-export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, running, context, write, trigger, onClose }: Props) {
+export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, tree, owner, onSyncFailure,
+  running, context, write, trigger, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   const [preview, setPreview] = useState<Preview>({});
@@ -41,6 +45,9 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const [saved, setSaved] = useState<Confirmation>();
   const [unresolved, setUnresolved] = useState(false);
   const [confirming, setConfirming] = useState<Confirmation>();
+  const [syncPreview, setSyncPreview] = useState<Preview | "submitting">();
+  const submittingSync = syncPreview === "submitting";
+  const [syncError, setSyncError] = useState<string>();
   const [applyError, setApplyError] = useState<string>();
   const [appliedBranch, setAppliedBranch] = useState<string>();
   const [chosenConflict, setChosenConflict] = useState<string>();
@@ -65,6 +72,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
 
   useEffect(() => {
+    if (submittingSync) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
@@ -90,7 +98,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [endpoint, request, stamp, refresh, running, fileStart, pinned]);
+  }, [endpoint, request, stamp, refresh, running, fileStart, pinned, submittingSync]);
 
   const current = preview.data;
   const files = current?.files ?? [];
@@ -100,6 +108,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const refreshing = preview.stamp !== stamp;
   const stale = !!preview.error || refreshing;
   const applyPath = endpoint + "/apply-worktree";
+  const syncPath = endpoint + "/worktree/sync";
   const previous = useSyncExternalStore(subscribeJournal, () =>
     pendingWrites().find(entry => entry.path === applyPath && entry.method === "POST")?.key);
   const outstanding = !!previous && !write.busy && !applied;
@@ -108,15 +117,25 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     ? query(endpoint + "/worktree/patch", { revision: current.revision })
     : undefined;
   const matches = !!confirming && confirming.revision === current?.revision && confirming.source === current.branch;
-  const canApply = !running && !context.readOnly && current?.apply_allowed && !!current.branch?.trim() && !!current.revision?.trim() &&
+  const canWrite = !submittingSync && !running && !context.readOnly && !!current?.branch?.trim() && !!current.revision?.trim() &&
+    (!tree.sync || tree.sync.revision === current.revision) &&
     !!files.length && !stale && !applied && !reconcileNeeded && !outstanding && !unresolved;
+  const canSync = canWrite && current?.sync_preview === true && !confirming;
+  const syncing = canSync && syncPreview === preview;
+  const canApply = canWrite && current?.apply_allowed && !syncing;
   const active = canApply && matches ? confirming : undefined;
-  const mergePath = active?.mode === "three_way"
-    ? query(endpoint + "/worktree/three-way", { revision: active.revision }) : undefined;
+  const mergePath = syncing || active?.mode === "three_way"
+    ? query(endpoint + "/worktree/three-way", { revision: current?.revision }) : undefined;
   const { data: merge, error: mergeError } = useRead<WorktreeThreeWayPlan>(context, mergePath, true);
-  const mergeVersion = merge?.state === "ready" && current?.branch && merge.branch &&
-    branchName(merge.branch) === branchName(current.branch) && merge.version?.trim() ? merge.version : undefined;
-  const conflicts = merge?.state === "conflict" ? merge.paths ?? [] : [];
+  const matchingPlan = merge && typeof merge.branch === "string" && branchName(merge.branch) === target &&
+    typeof merge.version === "string" && merge.version.trim() ? merge : undefined;
+  const mergeVersion = matchingPlan?.state === "ready" ? matchingPlan.version : undefined;
+  const syncPlan = syncing && matchingPlan?.sync_allowed === true &&
+    (matchingPlan.state === "ready" || matchingPlan.state === "unchanged") && !matchingPlan.paths?.length &&
+    typeof matchingPlan.target_commit === "string" && matchingPlan.target_commit.trim() &&
+    typeof matchingPlan.base_commit === "string" && matchingPlan.base_commit.trim() && matchingPlan.target_commit !== matchingPlan.base_commit &&
+    (!tree.worktree?.base_commit || tree.worktree.base_commit === matchingPlan.base_commit) ? matchingPlan : undefined;
+  const conflicts = merge?.state === "conflict" && Array.isArray(merge.paths) ? merge.paths : [];
   const selectedConflict = conflicts.find(file => file.key === chosenConflict) ?? conflicts[0];
   const diffPath = !applied && !reconcileNeeded && current?.revision ? selectedConflict && merge ?
     query(endpoint + "/worktree/three-way/diff", { revision: current.revision, version: merge.version, file: selectedConflict.key }) :
@@ -137,11 +156,16 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const changed = confirming && current && !matches && !applied && !reconcileNeeded;
 
   useEffect(() => {
-    if (applyError || write.busy || mergeError) {
+    if (applyError || syncError || write.busy || mergeError) {
       const stage = dialog.current?.querySelector(".worktree-review-stage");
       if (stage) stage.scrollTop = 0;
     }
-  }, [applyError, write.busy, mergeError]);
+  }, [applyError, syncError, write.busy, mergeError]);
+
+  useLayoutEffect(() => {
+    if (syncing) dialog.current?.querySelector<HTMLButtonElement>(".worktree-sync-back")?.focus();
+    else if (syncPreview && !submittingSync) setSyncPreview(undefined);
+  }, [syncing, syncPreview, submittingSync]);
 
   useEffect(() => {
     if (!changed) return;
@@ -160,6 +184,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
 
   function begin() {
     if (!current || !canApply || !diff.ready || write.busy) return;
+    setSyncError(undefined);
     setApplyError(undefined);
     update({
       source: current.branch, revision: current.revision,
@@ -175,6 +200,12 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
 
   function back() {
     if (write.busy) return;
+    if (syncing) {
+      setSyncPreview(undefined);
+      setChosenConflict(undefined);
+      requestAnimationFrame(() => dialog.current?.querySelector<HTMLButtonElement>(".worktree-begin-sync")?.focus());
+      return;
+    }
     setSaved(confirming);
     setConfirming(undefined);
     setChosenConflict(undefined);
@@ -183,11 +214,33 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   }
 
   function reload() {
+    setSyncPreview(undefined);
     if (confirming) setSaved(confirming);
     setConfirming(undefined);
     setChosenConflict(undefined);
     setPage({ starts: [0] });
     setRefresh(value => value + 1);
+  }
+
+  async function synchronize() {
+    if (!current || !syncPlan || !diff.ready || write.busy) return;
+    const body: WorktreeSyncInput = { revision: current.revision, merge_version: syncPlan.version };
+    const worktreeOwner = { ...owner, sync: { previous_tree_id: tree.id, target_commit: syncPlan.target_commit } };
+    setSyncPreview("submitting");
+    const result = await write.send<WorktreeSyncResult>(syncPath, "POST", body, {
+      target: taskTitle + " · " + identifier, action: "同步工作树", worktreeOwner, syncRepositoryName: tree.name,
+      receipt: receipt => {
+        if (!matchesSyncReceipt(receipt, worktreeOwner, body.revision)) {
+          throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「写入待确认」核对原请求。" });
+        }
+        return "工作树已同步，原副本已保留。";
+      },
+    }, error => {
+      setSyncError(failure(error).problem?.message || errorText(error));
+      reload();
+      onSyncFailure();
+    });
+    if (result) onClose();
   }
 
   function failed(error: unknown, mode: "confirm" | "reconcile") {
@@ -250,7 +303,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   }
 
   return createPortal(<dialog ref={dialog} className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title}
-    onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) onClose(); }}
+    onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) syncing ? back() : onClose(); }}
     data-receipt={!!(applied || reconcileNeeded)}
     onClick={event => { if (event.target === event.currentTarget && !write.busy) onClose(); }}
     onKeyDown={event => {
@@ -319,13 +372,14 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       </div>
       <footer className="worktree-review-footer">
         <div className="worktree-review-stage">
-          {refreshing && current && <p role="status">正在更新变更，仍显示上次预览…</p>}
+          {refreshing && current && !submittingSync && <p role="status">正在更新变更，仍显示上次预览…</p>}
           {preview.error && <p role="alert">{current ? "变更更新失败，仍显示上次预览：" : "读取工作树变更失败："}{preview.error}</p>}
           {preview.error && !current && fileStarts.length > 1 &&
             <Button type="button" variant="link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</Button>}
           {applied && <p role="status">已合回 {target || "目标分支"}。</p>}
           {(!applied || pending) && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
-          {write.busy && <p role="status">正在等待合回回执…</p>}
+          {syncError && <p role="alert">{syncError}</p>}
+          {write.busy && <p role="status">{write.path === syncPath ? "正在等待同步回执…" : "正在等待合回回执…"}</p>}
           {reconcileNeeded && <p role="status">
             {!applyError && "已确认的合回尚无最终回执。"}{!target ? "缺少目标分支，请重新读取变更。" :
               context.readOnly ? "请在可写状态下核对。" : "核对可能继续写入原目标分支，或创建原定的新分支。"}
@@ -343,7 +397,8 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {canApply && !active && current?.current_blocked && <p className="worktree-blocked">{current.current_blocked}</p>}
           {active && <WorktreeConfirmation value={active} update={update} blocked={current?.current_blocked}
             busy={write.busy} ready={!!mergeVersion} merge={merge} error={mergeError} />}
-          {current && !canApply && !applied && !reconcileNeeded && !outstanding && !unresolved &&
+          {syncing && <WorktreeSyncPreview plan={merge} branch={target} error={mergeError} ready={!!syncPlan} />}
+          {current && !submittingSync && !syncing && !canApply && !applied && !reconcileNeeded && !outstanding && !unresolved &&
             (current.apply_reason || !!files.length) && !stale &&
             <p>{current.apply_reason || (context.readOnly ? "当前为只读，不能合回。" :
               running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
@@ -356,15 +411,23 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {reconcileRevision && <Button type="button" variant="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
             {write.busy ? "正在核对…" : "核对并完成原合回"}
           </Button>}
-          {active ? <div className="worktree-write-actions">
+          {syncing ? <div className="worktree-write-actions">
+            <Button type="button" variant="secondary" className="worktree-sync-back" onClick={back} disabled={write.busy}>返回审阅</Button>
+            {syncPlan && <Button type="button" variant="primary" disabled={write.busy || !diff.ready}
+              onClick={() => void synchronize()}>确认同步</Button>}
+          </div> : active ? <div className="worktree-write-actions">
             {missing.length > 0 && <small>请填写{missing.join("、")}</small>}
             <Button type="button" variant="secondary" onClick={back} disabled={write.busy}>返回审阅</Button>
             <Button type="button" variant="primary" onClick={() => void apply("confirm")} disabled={write.busy || !validConfirmation}>
               {write.busy ? "正在合回…" : "确认合回"}
             </Button>
-          </div> : canApply && <Button type="button" variant="primary" className="worktree-begin" disabled={write.busy || !diff.ready} onClick={begin}>
-            选择合回方式
-          </Button>}
+          </div> : (canSync || canApply) && <div className="worktree-write-actions">
+            {canSync && <Button type="button" variant="secondary" className="worktree-begin-sync" disabled={write.busy || !diff.ready}
+              onClick={() => { setApplyError(undefined); setSyncError(undefined); setSyncPreview(preview); }}>预览同步</Button>}
+            {canApply && <Button type="button" variant="primary" className="worktree-begin" disabled={write.busy || !diff.ready} onClick={begin}>
+              选择合回方式
+            </Button>}
+          </div>}
         </div>
       </footer>
     </div>

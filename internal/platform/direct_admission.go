@@ -7,13 +7,16 @@ import (
 	"time"
 
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/workspacefs"
 )
 
 type directAdmission struct {
 	directTarget
-	status domain.ProviderStatus
-	route  domain.ExecutionRoute
-	boot   string
+	status     domain.ProviderStatus
+	route      domain.ExecutionRoute
+	boot       string
+	repository domain.ProjectRepository
+	checkout   workspacefs.BranchCheckout
 }
 
 func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain.DirectChat, turn domain.ID, files bool) (a directAdmission, err error) {
@@ -81,7 +84,10 @@ func (s *Service) directAdmission(ctx context.Context, r domain.Reader, c domain
 		return a, domain.Problem{Code: domain.Conflict, Message: "当前账号不可用或额度不足，请核对账号状态或等待额度重置"}
 	}
 	a.status, a.route, a.boot = status, route, gatedLaunchBootPrefix+s.nodeLaunchBootID(a.node)
-	return a, nil
+	if c.Branch != nil && c.Branch.Worktree != nil {
+		err = s.admitBranchWorktree(ctx, r, c, &a)
+	}
+	return a, err
 }
 
 type directQuote struct {
@@ -214,4 +220,31 @@ func (j directJob) current(r domain.Reader) (domain.DirectTurn, error) {
 		return t, domain.PreconditionFailed
 	}
 	return t, nil
+}
+
+func (s *Service) currentDirectAdmission(ctx context.Context, r domain.Reader, j directJob) (directAdmission, error) {
+	c, err := s.directChat(r, j.chat.ID)
+	if err != nil {
+		return directAdmission{}, err
+	}
+	if c.Session != j.chat.Session || directRef(c) != directRef(j.chat) || !j.sameBranchWorktree(c) {
+		return directAdmission{}, domain.PreconditionFailed
+	}
+	a, err := s.directAdmission(ctx, r, c, j.turn.ID, len(j.files) > 0)
+	if err != nil {
+		return directAdmission{}, err
+	}
+	if a.route != j.route || a.boot != j.boot || a.checkout != j.checkout || a.status.Selection() != j.status.Selection() ||
+		a.status.Capabilities != j.status.Capabilities || a.status.Connection.ConnectionEvidence != j.status.Connection.ConnectionEvidence ||
+		a.project.RootResourceKey != j.project.RootResourceKey || a.project.Name != j.project.Name || !a.bot.UpdatedAt.Equal(j.bot.UpdatedAt) {
+		return directAdmission{}, domain.PreconditionFailed
+	}
+	budget, err := r.BudgetConfig()
+	if err != nil {
+		return directAdmission{}, err
+	}
+	if budget.Revision != j.budgetRevision {
+		return directAdmission{}, domain.PreconditionFailed
+	}
+	return a, nil
 }

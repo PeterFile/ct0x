@@ -6,6 +6,7 @@ import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOver
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { Input } from "../../ui/Input";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { deferredDialog } from "../../ui/deferredView";
@@ -238,27 +239,23 @@ export function Tasks({ context, write }: ViewProps) {
 
   return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel={context.readOnly ? undefined : "新建任务"} showCreateLabel={!!empty}
     createStatus={pendingDraft ? "未保存" : undefined} selected={selected} onSelect={setSelected} toolbar={
-      <div className="task-list-toolbar">
-        <div className="task-list-search">
-          <Icon name="search" size={14} />
-          <input ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
-            onChange={event => setKeyword(event.currentTarget.value)}
-            onCompositionStart={() => { composing.current = true; }}
-            onCompositionEnd={() => { composing.current = false; }}
-            onKeyDown={event => {
-              if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key !== "Escape") return;
-              event.preventDefault();
-              event.stopPropagation();
-              if (keyword) setKeyword("");
-            }} />
-          {keyword && <>
-            <span className="task-filter-scope" aria-hidden="true">本页</span>
-            <Button type="button" variant="icon" aria-label="清空筛选"
-              onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
-          </>}
-        </div>
-      </div>
+      <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
+        ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
+        onValueChange={setKeyword}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onKeyDown={event => {
+          if (composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key !== "Escape") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (keyword) setKeyword("");
+        }}
+        trailing={keyword && <>
+          <span className="task-filter-scope" aria-hidden="true">本页</span>
+          <Button type="button" variant="icon" aria-label="清空筛选"
+            onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
+        </>} />
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
       {initialLoading ? <Data data={undefined} label="任务与待办" skeleton="rows">{null}</Data> : <>
