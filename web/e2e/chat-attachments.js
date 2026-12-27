@@ -60,11 +60,13 @@ async entryPage => {
     await page.keyboard.press("Escape");
     if (!await focused(menuTrigger)) throw new Error("退出文件菜单后没有回到附件按钮");
     await menuTrigger.press("Enter");
+    if (!await focused(attach)) throw new Error("回车打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("Tab");
     if (await menu.count() || !await focused(page.getByRole("button", { name: "发送", exact: true }))) {
       throw new Error("Tab 没有退出菜单并移到发送按钮");
     }
     await menuTrigger.press("ArrowDown");
+    if (!await focused(attach)) throw new Error("向下键打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("Shift+Tab");
     if (await menu.count() || !await focused(input)) throw new Error("Shift+Tab 没有退出菜单并移到消息输入框");
     await input.focus();
