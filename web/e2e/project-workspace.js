@@ -47,8 +47,25 @@ async page => {
     await timeline.getByText(summary, { exact: true }).waitFor();
     if (await timeline.getByRole("group", { name: "权限申请" }).count()) throw new Error("仍出现目录审批");
   }
-  await timeline.getByRole("button", { name: /1 个文件有变更.*运行期间观察到/ }).waitFor();
+  const changes = timeline.getByRole("region", { name: "变更文件，共 1 个", exact: true });
+  await changes.getByRole("button", { name: "变更文件 1 +1 −0", exact: true }).click();
+  await changes.getByRole("button", { name: "checked.txt +1 −0", exact: true }).click();
+  const preview = page.getByRole("region", { name: "checked.txt 最近变更片段", exact: true });
+  await preview.getByText("核对通过", { exact: true }).waitFor();
   await page.screenshot({ path: "direct-change.png" });
+  await button("工作区设置").click();
+  await button("Agent 运行日志").click();
+  const runs = page.getByRole("region", { name: "运行列表" });
+  await runs.getByRole("button", { name: /^已完成.*请只读调查项目中的样本.*2 轮/ }).click();
+  const detail = page.getByRole("region", { name: "运行详情" });
+  await detail.getByText("切换轮次", { exact: true }).click();
+  await detail.getByRole("list", { name: "会话轮次" }).getByRole("button", { name: /请修改项目样本并测试/ }).click();
+  await detail.getByRole("list", { name: "运行时间线" }).getByText("请修改项目样本并测试", { exact: true }).waitFor();
+  await detail.getByText("工作位置", { exact: true }).waitFor();
+  await detail.getByText("项目原目录", { exact: true }).waitFor();
+  await detail.getByRole("button", { name: "1 个文件有变更 +1 −0 原目录 运行期间观察到，归属不确定", exact: true }).waitFor();
+  await page.screenshot({ path: "write-run.png" });
+  await button("关闭设置，返回聊天").click();
   await button("子区").click();
   const areas = page.getByRole("dialog", { name: "子区", exact: true });
   await areas.getByRole("button", { name: "创建", exact: true }).waitFor();
