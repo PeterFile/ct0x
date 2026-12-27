@@ -5,6 +5,7 @@ import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { SettingsExit } from "./settingsExit";
+import { Button } from "../ui/Button";
 import "./shell.css";
 
 export const journalHint = "本浏览器等待系统回执的写入";
@@ -180,9 +181,9 @@ export function AppShell({
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
-        <button type="button" className="icon-button ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="设置" onClick={() => onNavigate("providers")}>
+        <Button type="button" variant="icon" className="ws-utility-settings" data-route="providers" aria-label="工作区设置" data-tip="设置" onClick={() => onNavigate("providers")}>
           <Icon name="settings" size={15} />
-        </button>
+        </Button>
         <QuotaShortcut onNavigate={onNavigate} />
         {status !== "live" && (listOnly || status === "connecting") &&
           <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
@@ -202,7 +203,7 @@ export function AppShell({
           onClick={() => navigationOpen ? dismissNavigation() : setNavigationOpen(true)}>
           {workspaceLabel}<Icon name="down" size={14} />
         </button> : <strong aria-hidden="true">{workspaceLabel}</strong>}
-        <button type="button" className="icon-button" aria-label="关闭设置，返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></button>
+        <Button type="button" variant="icon" aria-label="关闭设置，返回聊天" onClick={returnToChat}><Icon name="close" size={16} /></Button>
       </header>
       {narrow && navigationOpen && <div className="settings-dismiss" onClick={dismissNavigation} />}
       <nav id="settings-navigation" className="ws-settings-nav" aria-label="工作区导航" hidden={narrow && !navigationOpen}>
@@ -229,7 +230,7 @@ export function AppShell({
         {recovery.map(item => navButton(item))}
         {!entries.length && <>
           <small role="status" id="settings-no-match">未找到匹配的设置项</small>
-          <button type="button" onClick={() => { setFilter(""); search.current?.focus(); }}>清除筛选</button>
+          <Button type="button" variant="ghost" size="sm" onClick={() => { setFilter(""); search.current?.focus(); }}>清除筛选</Button>
         </>}
         <button type="button" className="back-to-list" aria-label="项目" onClick={() => {
           if (navigationOpen) dismissNavigation();

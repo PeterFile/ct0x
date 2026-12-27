@@ -253,7 +253,9 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
 
   vi.useFakeTimers();
   try {
-    fireEvent.click(trace.getByRole("button", { name: "回放" }));
+    const play = trace.getByRole("button", { name: "回放" });
+    play.focus();
+    fireEvent.click(play);
     expect(trace.queryAllByRole("listitem")).toHaveLength(0);
     expect(trace.queryByText("没有匹配的步骤")).toBeNull();
     expect(usage.getByText("本轮耗时").nextElementSibling).toHaveTextContent("0 秒");
@@ -261,6 +263,7 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
     expect(usage.getByText("失败").nextElementSibling).toHaveTextContent("0");
     expect(usage.getByText("失败").nextElementSibling).not.toHaveAttribute("data-tone");
     expect(trace.getByRole("button", { name: "暂停" })).toBeVisible();
+    expect(trace.getByRole("button", { name: "暂停" })).toHaveFocus();
     expect(trace.getByRole("button", { name: "结束重放" })).toBeVisible();
     expect(rows).toHaveAttribute("data-replaying", "true");
     expect(rows.style.getPropertyValue("--playhead")).toBe("0%");
@@ -301,6 +304,7 @@ it("重放从空时间线按真实时刻逐步显现步骤，支持暂停、继�
 
     fireEvent.click(trace.getByRole("button", { name: "暂停" }));
     expect(trace.getByRole("button", { name: "继续" })).toBeVisible();
+    expect(trace.getByRole("button", { name: "继续" })).toHaveFocus();
     act(() => vi.advanceTimersByTime(2000));
     expect(slider).toHaveValue("4000");
     expect(trace.getAllByRole("listitem")).toHaveLength(3);

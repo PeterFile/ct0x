@@ -183,6 +183,7 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
 
     const openButtons = screen.getAllByRole("button", { name: "打开文件" });
     fireEvent.click(openButtons[0]);
+    expect(totalRow).toHaveAttribute("aria-expanded", "true");
     const dialog = within(await screen.findByRole("dialog", { name: "查看文件 src/cart/total.ts" }));
     expect(await dialog.findByText("return 42;")).toBeVisible();
     const views = within(dialog.getByRole("group", { name: "视图切换" }));
@@ -200,6 +201,7 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     expect(dialog.getByText("return 42;")).toBeVisible();
     fireEvent.click(dialog.getByRole("button", { name: "关闭文件" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(openButtons[0]).toHaveFocus();
   });
 
   it("streams live editing shimmer, ticking updates, and discards previous turn UI on next turn for non-git projects", async () => {

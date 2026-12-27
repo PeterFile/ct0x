@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
 import type { ExperienceInput, Message } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import "./collect-experience.css";
 
@@ -36,7 +37,7 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
     restore.current = false;
     const current = dialog.current;
     const target = current?.querySelector<HTMLInputElement>("[data-failed=true] input:enabled")
-      ?? current?.querySelector<HTMLButtonElement>("footer .primary:enabled");
+      ?? current?.querySelector<HTMLButtonElement>("footer button[data-collect-action]:enabled");
     target?.focus();
     target?.closest("label")?.scrollIntoView?.({ block: "nearest" });
   }, [busy, failures, saved]);
@@ -114,12 +115,12 @@ export function ExperienceSelection({ message, items, label, close }: Props & { 
     </div>
     <footer className="ui-dialog-footer">
       {saved.length > 0 && <span role="status">已收录 {saved.length} 条项目经验</span>}
-      <button type="button" className={done ? "primary" : undefined} disabled={busy} onClick={() => dialog.current?.close()}>
+      <Button type="button" variant={done ? "primary" : "secondary"} data-collect-action={done || undefined} disabled={busy} onClick={() => dialog.current?.close()}>
         {done ? "完成" : saved.length ? "关闭，保留已收录项" : "取消"}
-      </button>
-      {!done && <button type="button" className="primary" disabled={busy || !pending.length} onClick={() => void save()}>
+      </Button>
+      {!done && <Button type="button" variant="primary" data-collect-action disabled={busy || !pending.length} onClick={() => void save()}>
         {busy ? "正在收录…" : `确认收录 ${pending.length} 条`}
-      </button>}
+      </Button>}
     </footer>
   </dialog>;
 }

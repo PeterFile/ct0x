@@ -112,6 +112,7 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
     await waitFor(() => expect(select).toBeEnabled());
     fireEvent.click(select);
     await waitFor(() => expect(dialog).not.toBeVisible());
+    expect(screen.getByRole("button", { name: "浏览本机目录" })).toHaveFocus();
   }
 
   let dialog = openPicker();
@@ -125,6 +126,7 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("此目录不可浏览");
   fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
   await waitFor(() => expect(dialog).not.toBeVisible());
+  expect(screen.getByRole("button", { name: "浏览本机目录" })).toHaveFocus();
   expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue("");
   expect(write).not.toHaveBeenCalled();
 

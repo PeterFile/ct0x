@@ -4,6 +4,7 @@ import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, Message, Page, Task } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { CursorPagination } from "../../ui/Pagination";
 import { questionPreview } from "../inbox/inboxData";
@@ -296,8 +297,8 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     <header className="history-header">
       <h2>{title || "搜索结果"}{queryLabel && <span tabIndex={0}> {queryLabel}</span>}</h2>
       {summary && <p role="status">{summary}</p>}
-      {onClose && <button type="button" className="icon-button" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
-        onClick={onClose}><Icon name="close" size={16} /></button>}
+      {onClose && <Button type="button" variant="icon" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
+        onClick={onClose}><Icon name="close" size={16} /></Button>}
     </header>
     {!embedded && <form role="search" onSubmit={event => {
       event.preventDefault();
@@ -327,17 +328,17 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           cancelDebounce();
           if (!composing.current) scheduleSearch(next);
         }}
-        trailing={input && <button key="clear" type="button" className="icon-button" aria-label="清除搜索" onClick={event => {
+        trailing={input && <Button key="clear" type="button" variant="icon" aria-label="清除搜索" onClick={event => {
           event.currentTarget.form?.querySelector("input")?.focus();
           clearInput();
-        }}><Icon name="close" size={16} /></button>} />
-      {!input && <button key="submit" type="submit" className="button-ghost history-recent"><Icon name="search" size={14} />最近消息</button>}
+        }}><Icon name="close" size={16} /></Button>} />
+      {!input && <Button key="submit" type="submit" variant="ghost" className="history-recent"><Icon name="search" size={14} />最近消息</Button>}
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
       {error && <div className="button-row">
         <p role="alert">{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</p>
-        <button type="button" className="button-link" disabled={refreshing} onClick={retry}>{refreshing ? "正在重试…" : "重试搜索"}</button>
+        <Button type="button" variant="link" disabled={refreshing} onClick={retry}>{refreshing ? "正在重试…" : "重试搜索"}</Button>
       </div>}
       {search === undefined && !embedded && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
       {data && <>
