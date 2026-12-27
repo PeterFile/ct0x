@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MemoryAction, MemoryItem } from "../../api/botMemory";
+import { Pagination } from "../../ui/Pagination";
 import type { MemoryPreview } from "./useBotDocuments";
 import "./memory-organization.css";
 
@@ -16,14 +17,12 @@ export function useMemoryPage<T>(items: T[]) {
   function move(next: number) {
     first.current?.scrollIntoView?.({ block: "center" });
     summary.current?.focus();
-    setPage(next);
+    setPage(next - 1);
   }
 
-  const controls = pages > 1 && <div className="button-row" role="group" aria-label="记忆分页">
-    <button type="button" disabled={!current} onClick={() => move(current - 1)}>上一页</button>
-    <span role="status" tabIndex={-1} ref={summary}>第 {current + 1} / {pages} 页，共 {items.length} 条</span>
-    <button type="button" disabled={current + 1 === pages} onClick={() => move(current + 1)}>下一页</button>
-  </div>;
+  const controls = pages > 1 && <Pagination variant="compact" aria-label="记忆分页" total={items.length}
+    page={current + 1} pageSize={pageSize} onPageChange={move}
+    compactSummary={<span role="status" tabIndex={-1} ref={summary}>第 {current + 1} / {pages} 页，共 {items.length} 条</span>} />;
   return { start, first, controls, visible: items.slice(start, start + pageSize) };
 }
 
