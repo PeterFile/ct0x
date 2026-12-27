@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { PageHeader } from "../../ui/PageHeader";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
@@ -16,9 +17,9 @@ function OriginalText({ value }: { value: string }) {
   const long = value.length > 140 || lines.length > 3;
   return <>
     <p>{long && !open ? lines.slice(0, 3).join("\n").slice(0, 140) + "…" : value}</p>
-    {long && <button type="button" className="button-link" aria-expanded={open} onClick={() => setOpen(!open)}>
+    {long && <Button type="button" variant="link" aria-expanded={open} onClick={() => setOpen(!open)}>
       {open ? "收起原文" : "展开原文"}
-    </button>}
+    </Button>}
   </>;
 }
 
@@ -92,7 +93,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
     {receipt && <p role="status" className="write-feedback">{target} <span>{receipt}</span></p>}
     {!writes ? <div className="write-empty">
       <p role="alert">无法读取本浏览器的暂存记录</p>
-      <button className="button-secondary" type="button" onClick={refresh}>重新读取</button>
+      <Button type="button" variant="secondary" onClick={refresh}>重新读取</Button>
     </div> : !writes.length ? <div className="write-empty">
       <p>本浏览器暂无待确认的写入</p>
       <small>断线后可在这里核对本浏览器已暂存的请求。</small>
@@ -111,11 +112,11 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
               {detail.warning && <p className="write-warning">{detail.warning}</p>}
               {detail.blocked && <p role="status">{detail.blocked}</p>}
               {detail.unavailable && <p role="status">{detail.unavailable}{" "}
-                {write.path === branchesPath && <button type="button" className="button-link" onClick={onRefreshQuestions}>重新核对来源</button>}
-                {write.path.endsWith("/answer") && <button type="button" className="button-link" onClick={() => {
+                {write.path === branchesPath && <Button type="button" variant="link" onClick={onRefreshQuestions}>重新核对来源</Button>}
+                {write.path.endsWith("/answer") && <Button type="button" variant="link" onClick={() => {
                   refresh();
                   onRefreshQuestions?.();
-                }}>重新读取问题</button>}
+                }}>重新读取问题</Button>}
               </p>}
               <Disclosure label="请求详情">
                 <code>{write.method} {write.path}</code>
@@ -123,15 +124,15 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
                 {detail.evidence && <code>{detail.evidence}</code>}
               </Disclosure>
             </div>
-            {detail.blocked ? <button type="button" className="button-secondary" disabled={!!busy} onClick={() => {
+            {detail.blocked ? <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
               dismissWrite(write.key);
               setFailure("");
               setReceipt("");
               refresh();
-            }}>清除失效记录</button> : <button type="button" className={detail.danger ? "danger" : "button-secondary"}
+            }}>清除失效记录</Button> : <Button type="button" variant={detail.danger ? "destructive" : "secondary"}
               disabled={!!busy || !!detail.unavailable} onClick={() => void retry(write, history)}>
               {busy === write.key ? "确认中…" : detail.verified ? "核对已答回执" : "重试原请求"}
-            </button>}
+            </Button>}
           </article>}
         </CheckWrite>)}
       </div>

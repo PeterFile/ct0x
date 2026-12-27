@@ -2,6 +2,7 @@ import { useEffect, useReducer, type ReactNode, type RefObject } from "react";
 import { candidatePath, validCandidates, type BotMemory, type CandidatePage, type CandidateQuery,
   type MemorySource, type PendingCandidate } from "../../api/botMemory";
 import { useQuery } from "../../api/queries";
+import { Button } from "../../ui/Button";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Disclosure } from "../../ui/Accordion";
 import { timestamp } from "../../ui/format";
@@ -35,7 +36,7 @@ export function CandidateStatus({ candidates }: { candidates: ReturnType<typeof 
   const { error, loading, retry } = candidates;
   if (loading) return <p role="status">正在读取记忆建议…</p>;
   return error && <div role="alert">建议读取失败，{error}
-    <button type="button" className="button-link" onClick={retry}>重新读取建议</button>
+    <Button type="button" variant="link" onClick={retry}>重新读取建议</Button>
   </div>;
 }
 

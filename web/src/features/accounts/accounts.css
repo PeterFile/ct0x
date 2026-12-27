@@ -71,13 +71,13 @@
   gap: var(--space-2);
 }
 .account-fields button { min-height: var(--control-height); }
-.account-editor .danger { margin-inline-start: auto; }
+.account-editor .account-remove { margin-inline-start: auto; }
 @container operations (width < 30rem) {
   .account-heading { gap: var(--space-2); }
   .account-row { margin-inline-start: 0; }
   .account-fields { grid-template-columns: minmax(0, 1fr) auto; }
   .account-fields label:first-child { grid-column: 1 / -1; }
-  .account-editor .danger { margin-inline-start: 0; }
+  .account-editor .account-remove { margin-inline-start: 0; }
 }
 
 .account-assignments { font-size: var(--text-meta); overflow-wrap: anywhere; }

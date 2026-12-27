@@ -538,7 +538,9 @@ it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
   vi.stubGlobal("fetch", fetchMock);
   render(<QuotaMonitor revision={0}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor>);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(quotasPath, expect.anything()));
+  expect(await screen.findByRole("button", { name: "刷新额度" })).toBeEnabled();
   const initialQuotaReads = fetchMock.mock.calls.filter(([url]) => url === quotasPath).length;
+  expect(initialQuotaReads).toBe(1);
   await act(async () => { vi.advanceTimersByTime(65000); });
   expect(fetchMock.mock.calls.filter(([url]) => url === quotasPath).length).toBe(initialQuotaReads);
 });

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MemoryAction, MemoryItem } from "../../api/botMemory";
+import { Button } from "../../ui/Button";
 import { Pagination } from "../../ui/Pagination";
 import type { MemoryPreview } from "./useBotDocuments";
 import "./memory-organization.css";
@@ -65,8 +66,8 @@ export function MemoryOrganization({ preview, disabled, pending, cancel, update,
       </p>}
       <span role="status">已选 {checked.size} 条{page.controls && <span>（所有页）</span>}</span>
       {!pending && <div className="button-row">
-        <button type="button" className="button-secondary" ref={cancel} onClick={() => update()}>取消整理</button>
-        <button type="button" className="primary" disabled={disabled || stale || !checked.size} onClick={confirm}>确认整理</button>
+        <Button type="button" variant="secondary" ref={cancel} onClick={() => update()}>取消整理</Button>
+        <Button type="button" variant="primary" disabled={disabled || stale || !checked.size} onClick={confirm}>确认整理</Button>
       </div>}
       {page.controls}
     </div>

@@ -4,6 +4,7 @@ import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types
 import { createPortal } from "react-dom";
 import { providerBrands } from "../operations/providerBrands";
 import { ProviderIcon } from "../operations/ProviderIcon";
+import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
@@ -248,7 +249,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
         placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型" value={query} onValueChange={setQuery} />
       {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
         <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
-        <button type="button" className="button-link" onClick={directory.retry}>重试</button>
+        <Button type="button" variant="link" onClick={directory.retry}>重试</Button>
       </div>}
       {unavailable ? directory.loading && <p role="status">正在读取 Agent 目录…</p> : agent ? <div className="picker-columns">
         <div className="picker-column picker-agents" role="group" aria-label="Agent">
@@ -309,8 +310,8 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
         <small aria-live="polite">{chosen && <span>{describe(next, chosen)}</span>}
           {required && <span>{required}</span>}
         </small>
-        <button type="button" className="button-ghost" onClick={() => close()}>取消</button>
-        <button type="button" className="primary" disabled={!canApply} onClick={() => close(next)}>应用选择</button>
+        <Button type="button" variant="ghost" onClick={() => close()}>取消</Button>
+        <Button type="button" variant="primary" disabled={!canApply} onClick={() => close(next)}>应用选择</Button>
       </footer>
     </div>
   </dialog>;

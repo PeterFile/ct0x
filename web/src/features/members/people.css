@@ -329,7 +329,7 @@
 .bot-identity .avatar-editor .button-row { margin-top: 0; }
 .bot-form textarea:not(.ui-field textarea) { width: 100%; min-width: 0; min-height: 60px; resize: vertical; }
 .bot-form .button-row { margin-top: 4px; }
-.bot-form .primary { min-width: 80px; }
+.bot-form button[type=submit] { min-width: 80px; }
 .bot-templates, .bot-templates [role=group] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

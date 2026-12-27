@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from "react";
 import { providerName, type ProviderAccount } from "../../api/accounts";
 import { quotasPath, type QuotaAlert, type QuotaReport, type AccountQuota } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
 import { Progress } from "../../ui/Progress";
@@ -55,10 +56,10 @@ function AlertRow({ alert, report, providers, write }: { alert: QuotaAlert; repo
   const label = providerName(providers, alert.provider_id) + " " + (item?.label || "本机配置") + " " + windowName(alert.key);
   return <div className="quota-alert" data-spent={alert.threshold === 100}>
     <span>{label}已用 {percent(alert.used_percent)}，{alert.threshold === 100 ? "额度已耗尽" : "达到 " + alert.threshold + "% 提醒线"}</span>
-    <button type="button" className="button-link" aria-label={"关闭" + label + "提醒"} disabled={write.busy}
+    <Button type="button" variant="link" aria-label={"关闭" + label + "提醒"} disabled={write.busy}
       onClick={async () => {
         if (await write.send(quotasPath + "/dismiss", "POST", { id: alert.id }, "已关闭本次提醒。")) state?.reload();
-      }}>知道了</button>
+      }}>知道了</Button>
   </div>;
 }
 
@@ -79,7 +80,7 @@ export function QuotaSettings({ providers, write }: { providers: DriverSpec[]; w
             required min={1} max={94} defaultValue={data.threshold} />
           <span>时提醒</span>
         </div>
-        <button type="submit" disabled={write.busy}>保存设置</button>
+        <Button type="submit" variant="primary" disabled={write.busy}>保存设置</Button>
       </Form>
       <small>{data.monitoring ? "同一周期达到提醒线、95% 和 100% 时各提醒一次。" : "监控已关闭，暂停自动刷新和提醒，仍可手动刷新。"}</small>
       {data.monitoring && data.alerts?.map(alert => <AlertRow key={alert.id} alert={alert} report={data} providers={providers} write={write} />)}
@@ -120,8 +121,8 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
   return <div className={"quota-details" + (account ? "" : " quota-host")} role="group" aria-label={label + "额度"}>
     <div className="quota-caption">
       <small>{summary}</small>
-      {provider.capabilities.quota && <button className="button-link" type="button" onClick={refresh}
-        disabled={write.busy} aria-label={"刷新" + label + "额度"}>刷新额度</button>}
+      {provider.capabilities.quota && <Button type="button" variant="link" onClick={refresh}
+        disabled={write.busy} aria-label={"刷新" + label + "额度"}>刷新额度</Button>}
     </div>
     {item.ordinary_usage_allowed === false && <span className="quota-unavailable">普通额度不可用</span>}
     {reportedWindows(item).map(w => {

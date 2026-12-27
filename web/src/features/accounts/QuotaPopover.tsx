@@ -4,6 +4,7 @@ import { providerName } from "../../api/accounts";
 import type { AccountQuota, QuotaAlert, QuotaReport, QuotaWindow } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { formatProgressPercent as formatRemainingPercent, Progress, ProgressPercent, ProgressTrack, type ProgressTone } from "../../ui/Progress";
 import { ProviderIcon } from "../operations/ProviderIcon";
 
@@ -402,9 +403,10 @@ export function QuotaPopover({
         </div>
         <div className="quota-popover-tools">
           {refreshable && (
-            <button
+            <Button
               type="button"
-              className="icon-button quota-refresh-button"
+              variant="icon"
+              className="quota-refresh-button"
               aria-label="刷新全部额度"
               data-tip="刷新"
               disabled={refreshingAll}
@@ -412,17 +414,17 @@ export function QuotaPopover({
               onClick={onRefreshAll}
             >
               <Icon name="refresh" size={14} />
-            </button>
+            </Button>
           )}
-          <button
+          <Button
             type="button"
-            className="icon-button"
+            variant="icon"
             aria-label="账号与额度设置"
             data-tip="设置"
             onClick={() => jump("accounts")}
           >
             <Icon name="sliders" size={14} />
-          </button>
+          </Button>
         </div>
       </header>
 
@@ -430,16 +432,16 @@ export function QuotaPopover({
         {refreshError && (
           <div className="quota-popover-error" role="alert">
             <span>{refreshError}</span>
-            <button type="button" className="icon-button" aria-label="关闭刷新错误" onClick={onClearRefreshError}>
+            <Button type="button" variant="icon" aria-label="关闭刷新错误" onClick={onClearRefreshError}>
               <Icon name="close" size={12} />
-            </button>
+            </Button>
           </div>
         )}
 
         {error ? (
           <div className="quota-popover-empty">
             <p role="alert">无法读取额度信息：{error}</p>
-            <button type="button" className="button-link" onClick={onRetry}>重试</button>
+            <Button type="button" variant="link" onClick={onRetry}>重试</Button>
           </div>
         ) : !report ? (
           <p className="quota-popover-empty" role="status">正在读取额度…</p>
@@ -467,9 +469,10 @@ export function QuotaPopover({
                       <span className="quota-provider-name">{entry.name}</span>
                       {plan && <span className="quota-provider-meta">{plan}</span>}
                       {entry.canRefresh && (
-                        <button
+                        <Button
                           type="button"
-                          className="icon-button quota-provider-refresh quota-refresh-button"
+                          variant="icon"
+                          className="quota-provider-refresh quota-refresh-button"
                           aria-label={`刷新 ${entry.name} 额度`}
                           data-tip="刷新"
                           disabled={isRefreshing}
@@ -477,11 +480,12 @@ export function QuotaPopover({
                           onClick={() => onRefreshEntry(entry)}
                         >
                           <Icon name="refresh" size={13} />
-                        </button>
+                        </Button>
                       )}
                     </div>
-                    <button
+                    <Button
                       type="button"
+                      variant="link"
                       className="quota-provider-action"
                       data-tone={entry.item.status === "login" || entry.item.ordinary_usage_allowed === false ? "warning" : undefined}
                       disabled={canClickRefresh && isRefreshing}
@@ -492,7 +496,7 @@ export function QuotaPopover({
                     >
                       <span>{actionText}</span>
                       <Icon name="chevronRight" size={13} />
-                    </button>
+                    </Button>
                   </div>
                 );
               }
@@ -536,9 +540,10 @@ export function QuotaPopover({
                       )}
                     </button>
                     {entry.canRefresh && isExpanded && (
-                      <button
+                      <Button
                         type="button"
-                        className="icon-button quota-provider-refresh quota-provider-refresh-inline quota-refresh-button"
+                        variant="icon"
+                        className="quota-provider-refresh quota-provider-refresh-inline quota-refresh-button"
                         aria-label={`刷新 ${entry.name} 额度`}
                         data-tip="刷新"
                         disabled={isRefreshing}
@@ -546,7 +551,7 @@ export function QuotaPopover({
                         onClick={() => onRefreshEntry(entry)}
                       >
                         <Icon name="refresh" size={13} />
-                      </button>
+                      </Button>
                     )}
                   </div>
 
