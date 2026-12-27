@@ -145,42 +145,15 @@ small, time { font-size: var(--text-meta); color: var(--color-muted); line-heigh
 .muted { color: var(--color-muted); }
 
 :where(.ws-form, .ops) button:not([type]),
-:where(.ops) button[type=submit]:where(:not(.ui-kit)),
-button.primary,
-.primary {
+:where(.ops) button[type=submit]:where(:not(.ui-kit)) {
   background: var(--color-brand);
   border-color: transparent;
   color: var(--color-heading);
 }
 :where(.ws-form, .ops) button:not([type]):hover:not(:disabled),
-:where(.ops) button[type=submit]:where(:not(.ui-kit)):hover:not(:disabled),
-button.primary:hover:not(:disabled),
-.primary:hover:not(:disabled) {
+:where(.ops) button[type=submit]:where(:not(.ui-kit)):hover:not(:disabled) {
   background: var(--color-brand-hover);
   border-color: transparent;
-}
-button.primary:enabled:active,
-.primary:enabled:active {
-  background: var(--color-brand-active);
-}
-button.button-secondary {
-  background: var(--color-control);
-  border-color: var(--color-control-rule);
-  color: var(--color-heading);
-}
-button.button-secondary:hover:not(:disabled) {
-  background: var(--color-control-hover);
-  border-color: var(--color-field-stroke);
-}
-button.button-ghost {
-  background: transparent;
-  border-color: transparent;
-  color: var(--color-secondary);
-}
-button.button-ghost:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  border-color: transparent;
-  color: var(--color-heading);
 }
 button.button-link {
   background: transparent;
@@ -205,15 +178,6 @@ button.danger:hover:not(:disabled) {
   background: var(--color-danger-bg);
   border-color: transparent;
   color: var(--color-heading);
-}
-button.danger-solid {
-  background: var(--color-danger-bg);
-  border-color: transparent;
-  color: var(--color-heading);
-}
-button.danger-solid:hover:not(:disabled) {
-  background: var(--color-danger-bg-hover);
-  border-color: transparent;
 }
 button.danger-ghost {
   background: transparent;
@@ -362,12 +326,6 @@ strong[data-member-tint="gray"] { color: var(--color-member-name-gray); }
   flex: none;
 }
 
-.ui-card {
-  background: var(--color-surface);
-  border: var(--border-rule);
-  border-radius: var(--radius-overlay);
-  padding: var(--space-5);
-}
 .ui-badge {
   display: inline-flex;
   align-items: center;
