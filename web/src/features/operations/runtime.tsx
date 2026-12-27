@@ -12,6 +12,7 @@ import { Check, Form, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
+import { Select } from "../../ui/Select";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
   ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,
@@ -434,7 +435,7 @@ export function Runs({ context, write }: ViewProps) {
     list={<>
       {!selected && <h3 className="sr-only">运行列表</h3>}
       <label><span>按成员筛选<small>{scope}</small></span>
-        <select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
+        <Select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
           const member = event.target.value;
           changingFilter.current = true;
           if (!context.scope?.channel_id) linkRunMember(member);
@@ -443,7 +444,7 @@ export function Runs({ context, write }: ViewProps) {
         }}>
           <option value="">全部成员</option>
           {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
+        </Select>
       </label>
       <Data {...runs} label="运行列表" data={page} error={wrongPage ? "记录与当前筛选范围不符。" : runs.error}>
         {page && (page.items.length ? <SessionDirectory items={page.items} members={memberLabels} selected={listed?.id ?? selected?.id}

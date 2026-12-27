@@ -3,6 +3,7 @@ import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type
 import type { ProviderStatus } from "../../api/types";
 import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
 import { query, useRead, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 
@@ -44,12 +45,12 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
     }} placeholder="按名称查找" /></label>
     <Data {...targets} label={label}>
       <label>选择{label}
-        <select required name="target_id" value={labels.has(selected) ? selected : ""} onChange={event => setSelected(event.target.value)}>
+        <Select required name="target_id" value={labels.has(selected) ? selected : ""} onChange={event => setSelected(event.target.value)}>
           <option value="" disabled>{targets.data?.items?.length ? "请选择" + label : "没有匹配的" + label}</option>
           {targets.data?.items?.map(item => <option key={item.id} value={item.id}>
             {[item.name, item.project_name, item.channel_name, labels.get(item.id)].filter(Boolean).join(" ")}
           </option>)}
-        </select>
+        </Select>
       </label>
       {selected.length > 8 && labels.get(selected) === selected &&
         <p className="budget-wide budget-identity">{label}编号 <code>{selected}</code></p>}
@@ -61,9 +62,9 @@ export function LimitFields({ context, initial }: { context: PanelContext; initi
   const [scope, setScope] = useState<BudgetScope>("workspace");
   return <>
     {initial ? <strong>{limitName(initial)}</strong> : <>
-      <label>预算范围<select name="scope" value={scope} onChange={e => setScope(e.target.value as BudgetScope)}>
+      <label>预算范围<Select name="scope" value={scope} onChange={e => setScope(e.target.value as BudgetScope)}>
         {Object.entries(scopes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-      </select></label>
+      </Select></label>
       {scope !== "workspace" && <Targets key={scope} context={context} scope={scope} />}
     </>}
     <NumberInput label="预算上限（美元）" {...amount} min={amount.step} name="limit_usd" defaultValue={initial?.limit_usd} />
@@ -78,11 +79,11 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
   return <>
     {initial ? <strong className="budget-wide">{rateName(initial)}</strong> : <>
       <Data {...providers} label="服务商">
-        <label>服务商<select required name="provider_id" value={provider} onChange={e => setProvider(e.target.value)}>
+        <label>服务商<Select required name="provider_id" value={provider} onChange={e => setProvider(e.target.value)}>
           <option value="" disabled>选择服务商</option>
           {providers.data?.filter(p => p.transport !== "pty" || p.pty_agent).map(p =>
             <option key={p.id} value={p.id}>{p.display_name || p.id}</option>)}
-        </select></label>
+        </Select></label>
       </Data>
       <label>模型 ID<input key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" /></label>
       <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
