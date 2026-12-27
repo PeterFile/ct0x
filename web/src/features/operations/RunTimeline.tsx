@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, RunActivity } from "../../api/types";
 import { formatDateTime, statusTone } from "../../ui/format";
+import { CursorPagination } from "../../ui/Pagination";
 import { Facts } from "../../ui/RecordDisplay";
 import { toolAction } from "../toolAction";
 import { RecordText } from "./CollaborationRecord";
@@ -167,10 +168,9 @@ export function RunTimeline({ run, context, heading }: {
   return <div className="run-timeline">
     <div className="run-timeline-head">
       <h4 ref={heading} tabIndex={-1}>运行时间线</h4>
-      {before && <button type="button" className="button-link"
-        onClick={() => change(cursors.slice(0, -1))}>较新的成员发言</button>}
-      {next && <button type="button" className="button-link"
-        onClick={() => change([...cursors, next])}>更早的成员发言</button>}
+      <CursorPagination aria-label="成员发言分页"
+        previous={before ? { label: "较新的成员发言", onClick: () => change(cursors.slice(0, -1)) } : undefined}
+        next={next ? { label: "更早的成员发言", onClick: () => change([...cursors, next]) } : undefined} />
     </div>
     {!!run.active_tools?.length && <p className="muted">操作状态截至上次读取。</p>}
     {cropped && <p className="run-cutoff">操作记录仅保留前 {tools?.length ?? 0} 项。</p>}

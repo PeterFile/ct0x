@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Data } from "../../ui/ReadState";
 import { usePage, type ApiRequest } from "./shared";
@@ -15,6 +15,28 @@ function Results({ request, path = "/items?q=one", revision = 0 }: {
 
 const first = { items: ["第一页数据"], next_cursor: "second/2" };
 const second = { items: ["第二页数据"], next_cursor: "third" };
+
+it("刷新中禁用两个翻页方向，返回首页失败保留当前页并重试首页", async () => {
+  let finish!: (data: typeof second) => void;
+  const request = vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second)
+    .mockImplementationOnce(() => new Promise(done => { finish = done; }))
+    .mockRejectedValueOnce({ status: 503, problem: { message: "服务繁忙" } }).mockResolvedValueOnce(first);
+  const view = render(<Results request={request} />);
+  fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
+  await screen.findByText("第二页数据");
+  view.rerender(<Results request={request} revision={1} />);
+  const controls = within(screen.getByRole("navigation", { name: "分页" }));
+  for (const name of ["回到第一页", "下一页"]) expect(controls.getByRole("button", { name })).toBeDisabled();
+  await act(async () => finish(second));
+  fireEvent.click(screen.getByRole("button", { name: "回到第一页" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("第一页读取失败，仍显示原页：服务繁忙");
+  expect(screen.getByText("第二页数据")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "重试翻页" }));
+  expect(await screen.findByText("第一页数据")).toBeVisible();
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/items?q=one", "/items?q=one&before=second%2F2", "/items?q=one&before=second%2F2", "/items?q=one", "/items?q=one",
+  ]);
+});
 
 it("翻页等待和失败保留原页，重试同一游标，重复游标不能循环", async () => {
   let reject!: (reason: unknown) => void;
