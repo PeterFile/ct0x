@@ -542,3 +542,53 @@ func TestBranchWorktreePreservesUnregisteredFiles(t *testing.T) {
 		t.Fatal("覆盖了未登记的工作树", err)
 	}
 }
+
+func TestBranchWorktreeRechecksAccountQuotaAndBudgetOnRetry(t *testing.T) {
+	f := newCodeBranch(t, true)
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.executor.(*directTestDriver).status.Models = []domain.ProviderModel{{ID: "analysis", ThinkingLevels: []string{"high"}}}
+	f.fixture = restartDirectFixture(t, f.fixture)
+	f.input.Model = &domain.BotModel{ProviderID: "test", Model: "analysis", ThinkingLevel: "high"}
+	c := f.create(t, "code-account")
+	original, _ := branchRun(t, f.fixture, c, "起草")
+	f.checkBoundary(t, c, original)
+	branchWrite(t, original.CWD, "draft.txt", "保留草稿")
+	account, err := f.s.CreateProviderAccount(f.ctx, domain.ProviderAccountInput{ProviderID: "test", Label: "复核账号"}, key("account"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	yes := true
+	if _, err := f.s.UpdateProviderAccount(f.ctx, account.ID, domain.ProviderAccountUpdate{Revision: 1, Default: &yes}, key("assign")); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := branchRun(t, f.fixture, c, "复核")
+	b := current.Boundary
+	if current.AccountID != account.ID || current.AccountRevision != 1 || current.SessionID == original.SessionID || current.NativeSessionID != "" ||
+		current.CWD != original.CWD || current.Model != "analysis" || current.ThinkingLevel != "high" || current.AccountHome == "" ||
+		b == nil || !slices.Equal(b.WritableRoots, []string{current.AccountHome}) || !slices.Equal(b.ReadOnlyRoots, original.Boundary.ReadOnlyRoots) ||
+		!slices.Equal(b.WorktreeMarkers, original.Boundary.WorktreeMarkers) {
+		t.Fatal("切换默认账号未更换执行身份，或改变了已选择的基准和写入边界")
+	}
+	quota := func(used float64) {
+		t.Helper()
+		if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+			return tx.SaveAccountQuota(domain.AccountQuota{QuotaTarget: domain.QuotaTarget{ProviderID: "test", AccountID: account.ID},
+				AuthRevision: 1, Status: "ok", UpdatedAt: time.Now().UTC(), Windows: []domain.QuotaWindow{{Key: "primary", UsedPercent: used}}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quota(100)
+	f.rejectSend(t, c, "复核")
+	quota(0)
+	if _, err := f.s.SaveBudgets(f.ctx, budgetConfig(), key("no-analysis-price")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.CreateBranch(f.ctx, f.input, key("code-account")); !errors.Is(err, domain.Conflict) {
+		t.Fatal("旧回执绕过当前模型预算", err)
+	}
+	f.rejectSend(t, c, "复核")
+	branchFile(t, original.CWD, "draft.txt", "保留草稿")
+}
