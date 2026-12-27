@@ -8,6 +8,7 @@ import { Select, Submit } from "../../ui/FormControls";
 import { PeoplePicker } from "./PeoplePicker";
 import { channelPath, memberOptions, type PanelContext, type Write } from "./shared";
 import { TaskDependencyField } from "./TaskDependencyField";
+import { TaskRepositoryField, useTaskRepositories } from "./TaskRepositoryField";
 import { summarizeTaskSourceTitle, TaskSourceLink, TaskSourcePicker } from "./TaskSources";
 import { hasTaskContent, type TaskDraft, type TaskDrafts } from "./task-draft";
 
@@ -29,12 +30,14 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const missing = !!assignee && !person;
   const unavailable = context.loadingMembers ? "正在核对成员…" : "原成员不可用";
   const owner = person ? person.recipient : missing ? unavailable : "频道默认接话人";
-  const canSubmit = !!draft.title.trim() && !missing && !context.readOnly;
+  const repositories = useTaskRepositories(context.taskProject, path, context.request, draft);
+  const canSubmit = !!draft.title.trim() && !missing && !context.readOnly && !repositories.blocked;
   const waiting = !!draft.depends_on?.length;
   const body: TaskInput = {
     title: draft.title.trim(), description: draft.description?.trim() || undefined,
     kind: draft.kind ?? "general", assignee_member_id: assignee || undefined,
     depends_on: waiting ? draft.depends_on : undefined,
+    repository_ids: draft.repository_ids,
   };
   const sent = JSON.stringify(body);
   const pending = pendingWrites().filter(item => item.path === path && item.method === "POST");
@@ -108,12 +111,15 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         <label>说明与约束<textarea name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} /></label>
         <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-        <small>独立工作树用于分开编辑。文件和命令权限由 CLI 管理。</small>
+        <small>{draft.repository_ids?.length ? "选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。" :
+          "独立工作树用于分开编辑。文件和命令权限由 CLI 管理。"}</small>
         <PeoplePicker people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
           options={missing ? [[assignee!, unavailable], ...members] : members}
           onChange={id => change({ assignee_member_id: id })} />
       </div>
     </details>
+    <TaskRepositoryField choices={repositories} disabled={write.busy} onChange={repository_ids =>
+      change({ repository_ids, showOptions: draft.showOptions || (!!repository_ids && !assignee && !context.taskProject?.defaultMemberID) })} />
     <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
       selected={draft.depends_on ?? []} disabled={write.busy} onChange={depends_on => change({ depends_on })} />
     {missing && !context.loadingMembers && <p className="ui-callout" data-tone="danger" role="alert">

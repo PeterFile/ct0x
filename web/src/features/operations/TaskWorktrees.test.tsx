@@ -25,9 +25,10 @@ const file = endpoint + "/worktree/file?revision=rev1&key=first";
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const click = (name: string | RegExp) => fireEvent.click(button(name));
 
-async function openList(handle: (url: string, method: string, options?: Parameters<ApiRequest>[1]) => unknown, readOnly = false) {
+async function openList(handle: (url: string, method: string, options?: Parameters<ApiRequest>[1]) => unknown, readOnly = false,
+  repository_ids?: string[]) {
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
-    if (url === taskPath) return task;
+    if (url === taskPath) return { ...task, repository_ids };
     if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
     return handle(url, options?.method ?? "GET", options) ?? (url === attempts ? { items: [attempt] } :
       url === endpoint + "/worktree" ? preview : url === file ? { patch: "原始差异", partial: true } : { items: [] });
@@ -39,6 +40,7 @@ async function openList(handle: (url: string, method: string, options?: Paramete
   fireEvent.click(trigger);
   expect(request.mock.calls.some(([url]) => url.includes("/attempts"))).toBe(false);
   fireEvent.click(screen.getByRole("menuitem", { name: "工作树" }));
+  await act(() => vi.dynamicImportSettled());
   await screen.findByRole("dialog", { name: "任务工作树" });
   return {
     trigger,
@@ -305,6 +307,114 @@ it("异轮回执不能把本轮工作树标成已释放", async () => {
   click("确认安全释放");
   expect(await screen.findByRole("alert")).toHaveTextContent("尚未收到本轮工作树已释放的回执");
   expect(screen.getByText("工作树 · 已保留")).toBeVisible();
+});
+
+const secondEndpoint = "/api/v1/projects/p/attempts/tree%2F2";
+const firstTree = { id: attempt.id, name: "接口仓", repository_id: "p", worktree: attempt.worktree };
+const secondTree = { id: "tree/2", name: "网页仓", repository_id: "b", worktree: attempt.worktree };
+const pair = { ...attempt, repository_worktrees: [firstTree, secondTree] };
+const secondReleased = { ...pair, repository_worktrees: [firstTree, { ...secondTree, worktree: released.worktree }] };
+
+it("一轮两仓的审阅、补丁和三方策略只使用所选工作树，不重复首仓", async () => {
+  const { writes } = await openList(url => {
+    if (url === attempts) return { items: [pair] };
+    if (url === secondEndpoint + "/worktree") return { ...preview, current_blocked: "源分支已前进", suggested_branch: "review/web" };
+    if (url === secondEndpoint + "/worktree/file?revision=rev1&key=first") return { patch: "网页变更", partial: true };
+    if (url === secondEndpoint + "/worktree/three-way?revision=rev1") return {
+      state: "ready", version: "web-plan", branch: "master", paths: [],
+    };
+    if (url === secondEndpoint + "/apply-worktree") return { applied: true, branch: "master" };
+  }, false, ["p", "b"]);
+  const row = within(await screen.findByRole("article", { name: /第 1 轮.*网页仓/ }));
+  expect(screen.getAllByRole("article")).toHaveLength(2);
+  expect(row.getByText("网页仓 · 已保留")).toBeVisible();
+  expect(screen.getByRole("article", { name: /第 1 轮.*接口仓/ })).toHaveTextContent("已保留");
+  fireEvent.click(row.getByRole("button", { name: "查看本轮变更" }));
+  await screen.findByText("网页变更");
+  click("补丁");
+  expect(screen.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", secondEndpoint + "/worktree/patch?revision=rev1");
+  click("选择合回方式");
+  fireEvent.change(screen.getByLabelText("合入方式"), { target: { value: "three_way" } });
+  await waitFor(() => expect(button("确认合回")).toBeEnabled());
+  click("确认合回");
+  await screen.findByText("已合回 master。");
+  expect(writes()).toMatchObject([[secondEndpoint + "/apply-worktree", { body: { merge_version: "web-plan" } }]]);
+});
+
+it.each(["release-worktree", "worktree/discard"])("按目标树核对 %s 的整轮回执，重放时保留仓库和执行归属", async action => {
+  const target = secondEndpoint + "/" + action;
+  const responses = [
+    { ...released, repository_worktrees: [{ ...firstTree, worktree: released.worktree }, secondTree] },
+    { ...secondReleased, task_id: "other" },
+    { ...secondReleased, repository_worktrees: [firstTree, { ...secondTree, repository_id: "other", worktree: released.worktree }] },
+    secondReleased,
+  ];
+  const fetcher = vi.fn(async () => Response.json(responses.shift()));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await openList((url, method, options) => {
+      if (url === attempts) return { items: [pair] };
+      if (url === target) return method === "POST" ? apiRequest(url, options) : discard;
+    }, false, ["p", "b"]);
+    const row = within(await screen.findByRole("article", { name: /网页仓/ }));
+    if (action === "release-worktree") {
+      fireEvent.click(row.getByRole("button", { name: "安全释放工作树" }));
+      fireEvent.click(row.getByRole("button", { name: "确认安全释放" }));
+    } else {
+      fireEvent.click(row.getByRole("button", { name: /丢弃工作树/ }));
+      fireEvent.change(await screen.findByLabelText("确认文字"), { target: { value: discard.confirmation } });
+      click("确认丢弃本轮工作树");
+    }
+    await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+    if (action === "worktree/discard") {
+      const dialog = within(screen.getByRole("dialog", { name: "丢弃工作树" }));
+      expect(await dialog.findByRole("alert")).toHaveTextContent("尚未收到本轮工作树已释放的回执");
+      fireEvent.click(dialog.getByRole("button", { name: "取消" }));
+    }
+    await row.findByText(/本轮有写入尚未确认/);
+    expect(row.getByText(/已保留/)).toBeVisible();
+    expect(within(screen.getByRole("article", { name: /接口仓/ })).getByRole("button", { name: "安全释放工作树" })).toBeEnabled();
+    const [saved] = pendingWrites();
+    expect(saved.path).toBe(target);
+    for (let i = 0; i < 2; i++) {
+      await expect(apiRequest(target, saved)).rejects.toMatchObject({ status: 0 });
+      expect(pendingWrites()).toEqual([saved]);
+    }
+    await expect(apiRequest(target, saved)).resolves.toEqual(secondReleased);
+    expect(pendingWrites()).toHaveLength(0);
+  } finally {
+    vi.unstubAllGlobals();
+    localStorage.removeItem("aw:v1:writes");
+  }
+});
+
+it("释放回执只更新目标工作树，旧快照不重新启用已释放的首仓", async () => {
+  const current = { ...released, repository_worktrees: [{ ...firstTree, worktree: released.worktree }, secondTree] };
+  await openList(url => {
+    if (url === attempts) return { items: [current] };
+    if (url === secondEndpoint + "/release-worktree") return secondReleased;
+  }, false, ["p", "b"]);
+  fireEvent.click(await screen.findByRole("button", { name: "安全释放工作树" }));
+  click("确认安全释放");
+  expect(await screen.findByText("网页仓 · 已释放")).toBeVisible();
+  expect(screen.getByText("接口仓 · 已释放")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "查看本轮变更" })).toBeNull();
+});
+
+it("未准备好的树不能显示为已释放，仓库与任务不符时拒绝操作", async () => {
+  let valid = true;
+  const { refresh } = await openList(url => {
+    if (url === attempts) return { items: [{ ...pair, state: "running", repository_worktrees: [
+      firstTree, { ...secondTree, repository_id: valid ? "b" : "foreign", worktree: null },
+    ] }] };
+  }, false, ["p", "b"]);
+  expect(await screen.findByRole("article", { name: /网页仓/ })).toHaveTextContent("尚未创建");
+  expect(screen.queryByText(/已释放/)).toBeNull();
+  expect(screen.getByRole("article", { name: /接口仓/ })).toHaveTextContent("使用中");
+  valid = false;
+  refresh();
+  await screen.findByText("执行记录与当前任务不符。");
+  expect(screen.queryByText("查看本轮变更")).toBeNull();
 });
 
 it("合回收到异分支回执不会显示成功，也不发起第二次合回", async () => {

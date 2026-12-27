@@ -71,6 +71,22 @@ func (s *Service) prepareRepositoryWorktrees(ctx context.Context, job *run) erro
 	if err := s.checkRepositoryDriver(job.node, job.route.ProviderID); err != nil {
 		return err
 	}
+	job.repositories[0].treeID = job.attempt.ID
+	if job.pausedWorktree != "" {
+		part := *job
+		part.worktreeRun = job.repositories[0]
+		part.previousWorktree = job.pausedWorktree
+		paused, err := view(ctx, s, func(r domain.Reader) (worktreeReviewState, error) {
+			return readContinuationWorktree(r, part)
+		})
+		if err != nil || paused.attempt.ID != job.pausedWorktree || paused.attempt.State != domain.RunNotStarted {
+			return worktreeContinuationBlocked
+		}
+		if job.previousWorktree == job.pausedWorktree {
+			job.previousWorktree = ""
+		}
+		job.pausedWorktree = ""
+	}
 	var previous domain.Attempt
 	if job.previousWorktree != "" {
 		var err error
@@ -103,7 +119,6 @@ func (s *Service) prepareRepositoryWorktrees(ctx context.Context, job *run) erro
 	}
 	for i := range job.repositories {
 		target := &job.repositories[i]
-		target.treeID = job.attempt.ID
 		if i != 0 {
 			target.treeID = newID()
 		}

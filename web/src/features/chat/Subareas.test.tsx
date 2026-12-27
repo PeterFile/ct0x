@@ -374,6 +374,49 @@ it("子区表单保留前置选择，详情栏显示前置状态和负责人", a
   expect(writes).toEqual([{ url: path + "/subareas", body: { title: "检查排版", depends_on: ["a"] } }]);
 });
 
+it("子区仅选第二仓，重开后按标识识别改名仓库，并在明确负责人后原样重试", async () => {
+  const onOpen = vi.fn();
+  const context: SubareaContext = {
+    path, readOnly: false, members: [{ ...scope, id: "m", name: "小林", status: "active" } as SubareaContext["members"][number]],
+    questions: [], receipts: [], unread: new Map(), onAnswer: vi.fn(), onOpen, onRefresh: vi.fn(),
+    taskProject: { id: "p", node_id: "local", root_path: "/app" },
+  };
+  const second = { id: "b", name: "网页仓", node_id: "local", project_id: "p", primary: false, root_path: "/web" };
+  const calls: RequestInit[] = [];
+  vi.stubGlobal("fetch", async (url: string, options: RequestInit) => {
+    if (url.endsWith("/repositories")) return Response.json([
+      { ...second, id: "p", name: "主仓", primary: true, root_path: "/app" }, second,
+    ]);
+    calls.push(options);
+    if (calls.length === 1) throw new TypeError("断线");
+    return Response.json({ ...task, ...JSON.parse(String(options.body)) });
+  });
+  const open = () => {
+    fireEvent.click(button("子区"));
+    fireEvent.click(button("创建"));
+  };
+  render(<Subareas context={context} onBrowse={vi.fn()} />);
+  open();
+  fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "核对导航" } });
+  fireEvent.click(await screen.findByText("工作仓库"));
+  fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
+  expect(button("创建并开始")).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("负责人"), { target: { value: "m" } });
+  fireEvent.click(button("关闭子区"));
+  second.name = "前端";
+  open();
+  expect(await screen.findByRole("checkbox", { name: "前端" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "主仓" })).not.toBeChecked();
+  fireEvent.click(button("创建并开始"));
+  await screen.findByText(/再次创建将原样重试/);
+  fireEvent.click(button("重试创建并开始"));
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith("a"));
+  expect(JSON.parse(String(calls[0].body))).toEqual({ title: "核对导航", repository_ids: ["b"], assignee_member_id: "m" });
+  expect(calls[1].body).toBe(calls[0].body);
+  expect(new Headers(calls[1].headers).get("Idempotency-Key")).toBe(new Headers(calls[0].headers).get("Idempotency-Key"));
+  expect(localStorage.getItem("aw:v1:create:" + path)).toBeNull();
+});
+
 it("创建回执未知时区分原样重试与新草稿，返回保留筛选，归档立即恢复只读", async () => {
   const context: SubareaContext = {
     path, readOnly: false, members: [], tasks: tasks as Task[], questions: [], receipts: [], unread: new Map(),

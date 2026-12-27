@@ -2,14 +2,15 @@ import { useLayoutEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
-import { ApiError, errorText, pendingWrites } from "../../api/client";
+import { errorText, pendingWrites } from "../../api/client";
 import type { Attempt, WorktreeDiscardInput, WorktreeDiscardPreview } from "../../api/types";
 import { formatDateTime } from "../../ui/format";
 import { failure, useRead, type PanelContext, type Write } from "./shared";
 import "./WorktreeDiscardDialog.css";
 
 type Props = {
-  endpoint: string; attempt: Attempt; taskTitle: string; identifier: string; trigger: HTMLButtonElement; onReleased: () => void;
+  endpoint: string; attempt: Attempt; taskTitle: string; identifier: string; trigger: HTMLButtonElement;
+  onDiscard: (body: WorktreeDiscardInput, onError: (error: unknown) => void) => Promise<void>;
   context: PanelContext; write: Write; onClose: () => void;
 };
 
@@ -39,7 +40,7 @@ export default function WorktreeDiscardDialog(props: Props) {
   </dialog>, document.body);
 }
 
-function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onReleased, context, write, onClose, onRead }: Props & { onRead: () => void }) {
+function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onDiscard, context, write, onClose, onRead }: Props & { onRead: () => void }) {
   const { data, error } = useRead<WorktreeDiscardPreview>(context, endpoint, true);
   const input = useId();
   const hint = useId();
@@ -62,20 +63,10 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onRelea
     if (!data || !confirmed || write.busy) return;
     setProblem(undefined);
     const body: WorktreeDiscardInput = { revision: data.revision, confirmation };
-    const result = await write.send<Attempt>(endpoint, "POST", body, receipt => {
-      if (receipt?.id !== attempt.id || receipt.project_id !== attempt.project_id || receipt.channel_id !== attempt.channel_id ||
-        receipt.task_id !== attempt.task_id || receipt.worktree?.state !== "released") {
-        throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
-      }
-      return `“${taskTitle}” · ${updated}，本轮工作树已丢弃。`;
-    }, cause => {
+    await onDiscard(body, cause => {
       const { status, problem: detail } = failure(cause);
       setProblem({ text: detail?.message || errorText(cause), reread: !status || status >= 500 || status === 409 || status === 412 || status === 428 });
     });
-    if (result) {
-      onReleased();
-      onClose();
-    }
   }
 
   return <>

@@ -150,7 +150,7 @@ it("频道记忆只允许原频道，复用真实触发消息，失败后按同�
   expect(posts[1].key).not.toBe(posts[0].key);
   expect(posts[2]).toEqual(posts[1]);
   expect(JSON.stringify(storage.mock.calls)).not.toContain(fields.problem);
-  expect(beforeUnload()).toBe(true);
+  await waitFor(() => expect(beforeUnload()).toBe(true));
   click("完成");
   expect(screen.queryByRole("dialog", { name: openLabel })).toBeNull();
 });
