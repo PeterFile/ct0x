@@ -5,6 +5,7 @@ import { memberLabels } from "../../memberLabels";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { Progress } from "../../ui/Progress";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
@@ -45,8 +46,8 @@ function WindowMeter({ data, loading, error, retry }: {
     </div>
     <Data label="会话上下文" data={data} loading={loading} error={error} retry={retry}>
       {sample ? <>
-        {percentage && <meter aria-label="上下文占用" value={used} max={limit}
-          aria-valuetext={`${amount(used)} / ${amount(limit)} Token，${percentage}`} />}
+        {percentage && <Progress role="meter" aria-label="上下文占用" value={used} max={limit} size="sm" tone="accent"
+          showValue={false} valueText={`${amount(used)} / ${amount(limit)} Token，${percentage}`} />}
         <div className="session-capacity">
           <span>{amount(used)} / {amount(limit)} Token</span>
           <span>本轮峰值 {amount(reading(sample.peak_tokens))}</span>
