@@ -79,6 +79,7 @@ type DirectTurn struct {
 }
 
 type DirectChatService interface {
+	DirectDecisions(context.Context, ID, PageQuery) (Page[Decision], error)
 	DirectChats(context.Context, PageQuery) (Page[DirectChat], error)
 	CreateDirectChat(context.Context, DirectChatInput, Mutation) (DirectChat, error)
 	DirectHistory(context.Context, ID, HistoryQuery) (Page[Message], error)
@@ -91,6 +92,8 @@ type DirectChatService interface {
 }
 
 type DirectChatReader interface {
+	DirectDecision(ID) (Decision, error)
+	DirectDecisions(ID, PageQuery) (Page[Decision], error)
 	DirectProtectedPaths(ExecutionNodeID) ([]string, error)
 	DirectChats(PageQuery) (Page[DirectChat], error)
 	DirectChat(ID) (DirectChat, error)
@@ -107,6 +110,10 @@ type DirectChatReader interface {
 }
 
 type DirectChatTransaction interface {
+	InsertDirectQuestion(Decision) error
+	AnswerDirectQuestion(Decision) error
+	RecordDirectReply(Decision, NativeReplyState) error
+	WithdrawDirectQuestions(ID, ID, time.Time) ([]ID, error)
 	InsertDirectChat(DirectChat) error
 	MarkDirectRead(ID, int64) error
 	SaveDirectSession(ID, DirectSession, DirectSession) error

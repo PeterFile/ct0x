@@ -1,8 +1,10 @@
 import { getAnswerPath, type Write } from "../../api/client";
-import { validDirectWrite } from "../../api/directChats";
+import { confirmedAnswer, inQuestionChat, sameAnswerSource, sameDirectOrigin, validDirectAnswer } from "../../api/answers";
+import { directPath, validDirectWrite } from "../../api/directChats";
 import { isPublicationAction, publicationActions } from "../../api/publication";
 import type { AnswerInput, Channel, Decision, DirectChat, InboxChannel, Member, Project, Task } from "../../api/types";
 import { answerSummary } from "../inbox/answerSummary";
+import { canRetryAnswer } from "../inbox/OriginalAnswer";
 
 export type JournalContext = {
   projects?: Project[];
@@ -38,7 +40,7 @@ function decode(value?: string) {
   }
 }
 
-export function writeDetails(write: Write, context: JournalContext) {
+export function writeDetails(write: Write, context: JournalContext, history?: Decision[]) {
   const segments = write.path.split("?")[0].split("/").slice(3);
   const last = segments.at(-1);
   const kind = segments[0] === "skill-imports" ? "skills" : [...segments].reverse().find(key => Object.hasOwn(resources, key));
@@ -47,13 +49,16 @@ export function writeDetails(write: Write, context: JournalContext) {
   const input = write.body && typeof write.body === "object" ? write.body as Record<string, unknown> : {};
   const field = (name: string) => typeof input[name] === "string" ? input[name] : "";
   const answer = input as unknown as AnswerInput;
-  const decision = last === "answer" ? context.decisions?.find(item => getAnswerPath(item.id) === write.path) : undefined;
+  const found = last === "answer" ? (history ?? context.decisions)?.find(item => item?.id && getAnswerPath(item.id) === write.path) : undefined;
+  const source = last === "answer" ? answer.direct_source : undefined;
+  const decision = found && sameAnswerSource(found, answer) && (!write.answerOrigin || sameDirectOrigin(found, write.answerOrigin)) ? found : undefined;
   const same = decision?.version === answer.version ? decision : undefined;
   const localWatch = segments[0] === "skills" && last === "local-watch" && write.method === "PUT";
   const skill = localWatch || ((segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST");
   const direct = segments[0] === "direct-chats";
-  const chat = direct ? context.directChats?.find(item => item.id === segments[1]) : undefined;
-  const projectId = direct ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
+  const chatId = direct ? segments[1] : source?.direct_chat_id;
+  const chat = chatId ? context.directChats?.find(item => item.id === chatId) : undefined;
+  const projectId = direct || source ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     decision?.project_id || answer.chat_source?.project_id;
   const channelId = segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
     kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
@@ -68,13 +73,13 @@ export function writeDetails(write: Write, context: JournalContext) {
   const attempt = segments[2] === "attempts" && decode(segments[3]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
-    direct && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : segments[1] ? "私聊 " + segments[1] : "Bot " + field("bot_id")),
+    (direct || source) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
-    project?.name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
+    project?.name || chat?.project_name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
     channel?.name || decision?.channel_name || inbox?.channel_name || (channelId && `频道名未知（${channelId}）`),
     task?.title || (taskId && `子区 ${taskId}`), attempt && `执行 ${attempt}`,
     session && `会话 ${session}`,
@@ -85,6 +90,8 @@ export function writeDetails(write: Write, context: JournalContext) {
   let warning = "";
   let blocked = "";
   let unavailable = "";
+  let historyPath = "";
+  let verified: Decision | undefined;
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
@@ -216,17 +223,44 @@ export function writeDetails(write: Write, context: JournalContext) {
     else if (typeof input.default === "boolean") action = input.default ? "设为默认" : "恢复本机默认";
     else if (typeof input.priority === "number") action = `调整到第 ${input.priority} 位`;
   } else if (last === "answer") {
-    summary = answerSummary(answer, same?.question);
-    if (!same || same.status !== "open" || (same.expires_at && !(Date.parse(same.expires_at) > Date.now()))) {
+    if (source && chat?.read_only) {
+      blocked = "关联项目已永久删除，此私聊已只读。";
+    } else if (!context.decisions) {
+      unavailable = "暂时无法核对原问题，请重新读取后重试。";
+    } else if (source && !chat) {
+      unavailable = "暂时无法核对原私聊，请重新读取后重试。";
+    } else if (source && chat) {
+      if (write.method !== "POST" || !validDirectAnswer(answer)) {
+        blocked = "私聊答复的范围或内容无效，请核对原请求。";
+      } else if (!found && !history) {
+        historyPath = directPath(chat.id) + "/decisions";
+        unavailable = "暂时无法核对原问题，请重新读取后重试。";
+      } else if (!decision || !inQuestionChat(decision, chat) || history?.some(item => !inQuestionChat(item, chat))) {
+        unavailable = "原问题与私聊不符，暂时无法核对答复。";
+      } else if (!same) {
+        blocked = "未找到原版本的问题，请核对最新事项。";
+      } else if (same.status === "answered") {
+        if (confirmedAnswer(write.path, answer, same)) verified = same;
+        else unavailable = "私聊回执与原答复不符，请到收件箱核对。";
+      } else if (same.status === "open" && same.question.permission && !same.question.facts) {
+        unavailable = "暂时无法核实原操作，请重新读取后重试。";
+      } else if (!canRetryAnswer(same, answer)) {
+        blocked = "无法确认原事项仍可作答，请在收件箱核对最新状态。";
+      }
+    } else if (!same || same.status !== "open" || (same.expires_at && !(Date.parse(same.expires_at) > Date.now()))) {
       blocked = "无法确认原事项仍可作答，请在收件箱核对最新状态。";
     } else if (answer.option_index !== undefined && (same.unavailable_option_indices?.includes(answer.option_index) ||
         !same.question.options?.[answer.option_index])) {
       blocked = "原选项已不可用，请回到原题核对。";
     }
-    if (answer.permission) {
+    summary = answerSummary(answer, !unavailable && !blocked ? same?.question : undefined);
+    if (verified) {
+      action = "核对已答回执";
+      warning = "私聊中已有相同答复，核对后只清除本机暂存，不会再次发送。";
+    } else if (answer.permission) {
       action = "单次授权";
       warning = answer.permission === "allow_once" ? "仅允许本次操作，可能立即执行。" : "拒绝本次操作，不授予权限。";
-      if (!same?.question.permission || !same.question.facts) blocked = "无法核实原操作，请查看运行记录。";
+      if (!unavailable && !blocked && (!same?.question.permission || !same.question.facts)) blocked = "无法核实原操作，请查看运行记录。";
       danger = true;
     } else if (answer.member_id) {
       warning = `交给 ${memberName(answer.member_id)} 接手。${answer.permanent ? "同时将临时成员转为固定成员。" : ""}`;
@@ -348,8 +382,9 @@ export function writeDetails(write: Write, context: JournalContext) {
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
-  if (!direct && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
+  if (!direct && !source && !unavailable && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }
-  return { target, resource, action, summary, version, warning, danger, blocked, unavailable, question: same?.question, scope, evidence };
+  return { target, resource, action, summary, version, warning, danger, blocked, unavailable, scope, evidence,
+    historyPath, verified, decision: unavailable || blocked ? undefined : same };
 }

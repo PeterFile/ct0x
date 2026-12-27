@@ -8,11 +8,12 @@ import { answerSummary } from "./answerSummary";
 import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { AnswerInput, Decision, DirectChat, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
-import { directPath } from "../../api/directChats";
+import { directChatsPath, directPath } from "../../api/directChats";
 import { BotPortrait } from "../members/Bots";
 import { HandoverChoices, handoverContext, validHandover } from "./Handover";
 import { choiceLabel, OwnerChoices, ownerPrompt, RequestedWork, validOwnerChoice } from "./OwnerChoices";
-import { answerDraftKey, clearSentAnswer, confirmedAnswer } from "../chat/answers";
+import { confirmedAnswer, sameAnswerSource, sameDirectOrigin } from "../../api/answers";
+import { answerDraftKey, clearSentAnswer } from "../chat/answers";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { query, usePage, useWrite } from "../operations/shared";
@@ -63,8 +64,11 @@ function DecisionTime({ value }: { value: string }) {
 
 export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
   const path = getAnswerPath(decision.id);
-  return writes.find(write => write.method === "POST" && write.path === path &&
-    (write.body as AnswerInput | undefined)?.version === decision.version);
+  return writes.find(write => {
+    const input = write.body as AnswerInput | undefined;
+    return write.method === "POST" && write.path === path && input?.version === decision.version && sameAnswerSource(decision, input) &&
+      (!write.answerOrigin || sameDirectOrigin(decision, write.answerOrigin));
+  });
 }
 
 function receiptSummary(decision: Decision) {
@@ -81,6 +85,8 @@ function receiptSummary(decision: Decision) {
 
 type Props = {
   decision: Decision;
+  direct?: DirectChat;
+  unavailable?: boolean;
   task?: Task;
   members?: Member[];
   inline?: boolean;
@@ -97,7 +103,7 @@ type Props = {
   request?: ApiRequest;
 };
 
-export function DecisionCard({ decision, task, members, inline, waiting, collapsed, areaName, focused, reminder, onChoose, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
+export function DecisionCard({ decision, direct, unavailable: readFailed, task, members, inline, waiting, collapsed, areaName, focused, reminder, onChoose, place = "list", onOrigin, onOriginal, onAnswer, request: send = request }: Props) {
   const localKey = answerDraftKey(decision);
   const [draft, setDraft] = useState(() => readDraft(localKey, decision));
   const card = useRef<HTMLElement>(null);
@@ -178,11 +184,13 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
       target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，答复时将核验接手资格。` : "答复时将核验接手资格。");
   const busy = sending || editor.saving;
   const waitingLabel = waiting && !busy && !pending && !expired && !invalid && receipt.status === "open" ? "等待回答" : undefined;
-  const authorId = decision.author_member_id;
-  const kind = authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
-  const author = kind === "system" ? "平台" : kind === "user" ? "你" :
+  const privateChat = decision.relay === "direct_chat";
+  const authorId = privateChat ? decision.bot_id : decision.author_member_id;
+  const kind = privateChat ? "member" : authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
+  const author = privateChat ? decision.author_name || direct?.bot_name || "Bot" : kind === "system" ? "平台" : kind === "user" ? "你" :
     members?.find(member => member.id === authorId)?.name || decision.author_name || "频道成员";
-  const origin = [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
+  const origin = privateChat ? ["私聊 " + (direct?.title || decision.direct_chat_title), direct?.project_name || decision.project_name].filter(Boolean).join(" / ") :
+    [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
     editor.retain();
@@ -201,14 +209,17 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     await sendAnswer(body);
   }
 
-  async function sendAnswer(body: AnswerInput) {
-    if (!editor.active || busy || receipt.status !== "open" || invalid || !(deadline > Date.now())) return;
-    if (transfer?.stale || (pending && !canRetryAnswer(decision, body, roster))) return;
+  async function sendAnswer(input: AnswerInput) {
+    if (!editor.active || busy || receipt.status !== "open" || invalid || readFailed || direct?.read_only || !(deadline > Date.now())) return;
+    const body = privateChat && !pending ? {
+      ...input, direct_source: { direct_chat_id: decision.direct_chat_id, message_id: decision.source_message_id },
+    } : input;
+    if (transfer?.stale || ((pending || privateChat) && !canRetryAnswer(decision, body, roster))) return;
     setSending(true);
     editor.setSaving(true);
     setFailure("");
     try {
-      const confirmReceipt = owner ? (value: unknown) => {
+      const confirmReceipt = privateChat ? (value: unknown) => confirmedAnswer(path, body, value, decision) : owner ? (value: unknown) => {
         const index = body.option_index;
         if (!confirmedAnswer(path, body, value) || !value.answer_id || value.source_message_id !== decision.source_message_id ||
             value.project_id !== decision.project_id || value.channel_id !== decision.channel_id || value.subarea_id !== decision.subarea_id ||
@@ -217,8 +228,10 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
         const expected = question.options?.[index];
         return !!selected && selected.effect === expected?.effect && selected.member_id === expected?.member_id;
       } : undefined;
-      const result = await send<Decision>(path, { method: "POST", key: pending?.key, body, confirmReceipt });
-      if (!confirmedAnswer(path, body, result) || (confirmReceipt && !confirmReceipt(result))) {
+      const result = await send<Decision>(path, { method: "POST", key: pending?.key, body, confirmReceipt,
+        ...(privateChat && { answerOrigin: { bot_id: decision.bot_id, project_id: decision.project_id, author_turn_id: decision.author_turn_id } }),
+      });
+      if (!confirmedAnswer(path, body, result, decision) || (owner && !confirmReceipt?.(result))) {
         setFailure("服务尚未确认作答。");
         return;
       }
@@ -247,19 +260,21 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
   const inbox = place === "inbox";
   const list = place === "list" && collapsed;
   const location = decision.subarea_id ? areaName ? `子区 ${areaName}` : "来自子区" : "主频道";
+  const answerLink = `到${privateChat ? "私聊" : "频道"}${pending || invalid || expired || readFailed ? "核对" : "作答"}`;
+  const receiptLink = !receipt.answer_message_id ? "查看原提问" : privateChat ? "查看私聊答复" : "查看原频道答复";
   function edit() {
     onChoose?.();
     editor.edit();
   }
   const source = (origin || onOrigin || onOriginal) && <header className="decision-origin">
     {reminder && <strong className="inbox-reminder">本次提醒</strong>}
-    {list ? <span>{location}</span> :
+    {privateChat ? <span>{origin}</span> : list ? <span>{location}</span> :
       inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
     {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
     {onOrigin && (!onOriginal || !answered || receipt.answer_message_id && receipt.answer_message_id !== decision.source_message_id) &&
       <button type="button" className="button-link" onClick={() => onOrigin(receipt)}>
-      {answered ? receipt.answer_message_id ? "查看原频道答复" : "查看原提问" : pending || invalid || expired ? "到频道核对" : "到频道作答"}
+      {answered ? receiptLink : answerLink}
     </button>}
   </header>;
   const Card = inline ? "section" : "article";
@@ -297,16 +312,18 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     {versionNeeded && <span>事项版本 {decision.version}</span>}
     {versionNeeded && decision.task_revision !== undefined && <span>任务版本 {decision.task_revision}</span>}
     <TechnicalFacts rows={[
+      ["私聊 ID", privateChat ? decision.direct_chat_id : undefined],
       ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id], ["任务 ID", decision.task_id],
       ["事项版本", versionNeeded ? undefined : decision.version], ["任务版本", versionNeeded ? undefined : decision.task_revision],
     ]} />
   </div>;
   const identity = <div className="decision-author">
     {(!inline || answered) && <>
-      <Avatar id={authorId || decision.id} kind={kind} size={20} />
+      {direct ? <BotPortrait bot={{ id: direct.bot_id, avatar: direct.bot_avatar }} size={20} /> :
+        <Avatar id={authorId || decision.id} kind={kind} size={20} />}
       <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
     </>}
-    <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? "CLI 操作确认" : labels[decision.kind]}</span>
+    <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? "CLI 操作确认" : privateChat ? "私聊提问" : labels[decision.kind]}</span>
     {(!inline || answered) && decision.created_at && <DecisionTime value={decision.created_at} />}
     {(!inline || versionNeeded) && (!answered || detailsOpen) && metadata}
   </div>;
@@ -315,7 +332,7 @@ export function DecisionCard({ decision, task, members, inline, waiting, collaps
     {!inline && source}
     {(!inline || versionNeeded) && identity}
     <QuestionCard decision={receipt} inline={inline} waitingLabel={waitingLabel} draft={draft.question} update={question => update({ ...draft, question })}
-      busy={busy} pending={pendingAnswer} invalid={invalid} expired={expired} submit={body => void sendAnswer(body)} />
+      busy={busy} pending={pendingAnswer} invalid={invalid} unavailable={readFailed || direct?.read_only} expired={expired} submit={body => void sendAnswer(body)} />
     {failure && <p role="alert">{failure}</p>}
   </Card>;
 
@@ -415,7 +432,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView?.({ block: "start" });
   }, [open, receipts.before]);
-  const items = receipts.data?.items.filter(item => item.project_id === scope.project_id && item.channel_id === scope.channel_id &&
+  const items = receipts.data?.items.filter(item => item.relay !== "direct_chat" && item.project_id === scope.project_id && item.channel_id === scope.channel_id &&
     item.status === "answered" && item.id);
   const mismatch = items?.length !== receipts.data?.items.length;
   return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
@@ -458,21 +475,26 @@ type InboxProps = {
   onJump: (scope: Scope, message: string) => void;
   onDirect?: (id: string, message: string) => void;
   directError?: string;
+  directChecking?: boolean;
+  onRefresh?: () => void;
   onAnswer: Props["onAnswer"];
   feedback?: ReactNode;
   onRead: () => void;
   onClose: () => void;
 };
 
-function InboxDecisions({ row, target, reminder, onChoose, summary, onAnswer, onJump, onOrigin }: Pick<InboxProps, "onAnswer" | "onJump" | "onOrigin" | "summary"> & {
+function InboxDecisions({ row, target, reminder, onChoose, summary, onAnswer, onJump, onOrigin, onDirect, directChecking }: Pick<InboxProps, "onAnswer" | "onJump" | "onOrigin" | "summary" | "onDirect" | "directChecking"> & {
   row: InboxRow; target?: string; reminder: boolean; onChoose: () => void;
 }) {
   return row.decisions.map(decision => <DecisionCard key={`${decision.id}:${decision.version}`} decision={decision}
+    direct={row.direct} unavailable={!!row.direct && directChecking}
     place="inbox" collapsed={row.decisions.length > 1 || !!target} focused={target === answerDraftKey(decision)}
     reminder={reminder && target === answerDraftKey(decision)} onChoose={onChoose} onAnswer={onAnswer}
     areaName={decision.subarea_id ? summary.byPath.get(streamKey(channelPath(decision), decision.subarea_id))?.subarea_name : undefined}
-    onOriginal={decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
-    onOrigin={decision.channel_id ? onOrigin : undefined} />);
+    onOriginal={decision.relay === "direct_chat" ? () => onDirect?.(decision.direct_chat_id, decision.source_message_id) :
+      decision.channel_id ? () => onJump(decision, decision.source_message_id) : undefined}
+    onOrigin={decision.relay === "direct_chat" ? receipt => onDirect?.(decision.direct_chat_id, receipt.answer_message_id ?? decision.source_message_id) :
+      decision.channel_id ? onOrigin : undefined} />);
 }
 
 export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisionError }: {
@@ -510,7 +532,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
     return () => observer.disconnect();
   }, [open]);
   const { project_name: project, channel_name: name, subarea_name: area } = row.origin;
-  const label = [project, name, area].filter(Boolean).join(" / ");
+  const label = row.direct ? "私聊 " + row.direct.title : [project, name, area].filter(Boolean).join(" / ");
   const count = row.count ? (tab === "answered" ? `本页 ${row.count}` : row.count) : "写入待确认";
   const detail = !row.count ? "写入待确认" : tab === "answered" ? `本页 ${row.count} 项` :
     row.waiting ? `${row.count} 项可答，${row.waiting} 项待确认` : `${row.count} 项`;
@@ -519,7 +541,10 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
       <button type="button" className="inbox-expand" aria-label={label} aria-expanded={open}
         aria-description={detail} onClick={() => { reveal.current = !open; setOpen(!open); }}>
         <Icon name="down" size={14} />
-        <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " " + area}</strong>
+        {row.direct ? <>
+          <BotPortrait bot={{ id: row.direct.bot_id, avatar: row.direct.bot_avatar }} size={20} />
+          <strong>{[row.direct.title, row.direct.bot_name, row.direct.project_name].filter(Boolean).join(" · ")}</strong>
+        </> : <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " " + area}</strong>}
         <span className="inbox-count" data-waiting={!!row.waiting || undefined}>{count}
           {row.count > 0 && row.waiting > 0 && ` 可答 ${row.waiting} 待确认`}</span>
       </button>
@@ -532,7 +557,7 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
 }
 
 export function Inbox({ items, count, waiting, error, revision, receiptRevision = revision, messageRevision, summary, projects, loading, messageError,
-  focused, onOrigin, onJump, onDirect, directError, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
+  focused, onOrigin, onJump, onDirect, directError, directChecking, onRefresh, onAnswer, onRead, onClose, feedback, activeTab, onTab }: InboxProps) {
   const [target, setTarget] = useState(focused && answerDraftKey(focused));
   const [reminder, setReminder] = useState(!!focused);
   useEffect(() => {
@@ -635,15 +660,17 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
               onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</button>
           </div>)}
         </section>}
+        {!messages && directError && <p role="alert">私聊读取失败，暂时无法核对私聊问题。{" "}
+          <button type="button" className="button-link" onClick={onRefresh}>重新读取私聊</button></p>}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
-          retry={tab === "answered" ? receipts.retry : undefined} loading={receipts.loading}>
+          retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
           {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
-          {!failure && !missing && sections.size === 0 && !direct.length && !(tab === "unread" && directError) &&
+          {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
             <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>
               <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
-                {marks.get(project)?.text ?? section.name.slice(0, 2)}
+                {project === directChatsPath ? <Icon name="thread" size={15} /> : marks.get(project)?.text ?? section.name.slice(0, 2)}
               </span>
               <strong tabIndex={0}>{section.name}</strong>
               {section.waiting > 0 ? <span>可答 {section.count} 答复待确认 {section.waiting}</span> :
@@ -661,7 +688,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
                     onAnswer={(receipt, issue) => {
                       if (receipt?.status === "answered" && answerDraftKey(receipt) === target) clearTarget();
                       onAnswer(receipt, issue);
-                    }} onJump={onJump} onOrigin={onOrigin} />}
+                    }} onJump={onJump} onOrigin={onOrigin} onDirect={onDirect} directChecking={directChecking || !!directError} />}
               </ChannelRow>;
             })}
           </section>)}
@@ -684,7 +711,7 @@ export function useDecisionReminders(items: Decision[] | undefined, waiting: Rea
     seen.current = snapshot;
     try { writeLocal(reminderKey, snapshot); } catch {}
     setReminders(current => new Set(items.filter(item =>
-      previous && !waiting.has(item.id) && !inboxOpen && (!viewedChannel || channelPath(item) !== viewedChannel) &&
+      previous && !waiting.has(item.id) && !inboxOpen && (!viewedChannel || item.relay === "direct_chat" || channelPath(item) !== viewedChannel) &&
       (current.has(item.id) || !Object.hasOwn(previous, item.id)),
     ).map(item => item.id)));
   }, [items, waiting, inboxOpen, viewedChannel]);
