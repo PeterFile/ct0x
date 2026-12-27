@@ -229,7 +229,7 @@ function AnimatedStatCard({
               transition={reduce ? { duration: 0 } : fastSpring}
               className="flex items-center gap-2.5 whitespace-nowrap tabular-nums"
             >
-              <span className="font-medium text-fg">{labels?.[active] ?? `第 ${active + 1} 个点`}</span>
+              <span className="truncate font-medium text-fg">{labels?.[active] ?? `第 ${active + 1} 个点`}</span>
               {previous && active < previous.length && (
                 <span className="inline-flex items-center gap-1.5 text-fg-muted">
                   <svg width="12" height="2" aria-hidden className="overflow-visible">
