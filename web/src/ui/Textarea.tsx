@@ -52,6 +52,7 @@ export function Textarea({
   readOnly,
   maxLength,
   "aria-describedby": describedBy,
+  "aria-invalid": invalid,
   ...rest
 }: TextareaProps) {
   const autoId = useId();
@@ -101,11 +102,7 @@ export function Textarea({
     : filled
       ? `bg-muted focus-within:bg-surface ${disabled ? "" : "hover:not-focus-within:bg-track"}`
       : `bg-surface ${disabled ? "" : "hover:not-focus-within:bg-subtle"}`;
-  const edge =
-    state === "error" ? "shadow-[0_0_0_1px_var(--danger)]" : filled ? "focus-within:shadow-[var(--shadow-control)]" : "shadow-[var(--shadow-control)]";
-  const ring = `has-[textarea:focus-visible]:ring-2 has-[textarea:focus-visible]:ring-offset-2 has-[textarea:focus-visible]:ring-offset-[var(--bg)] ${
-    state === "error" ? "has-[textarea:focus-visible]:ring-[var(--danger)]" : "has-[textarea:focus-visible]:ring-[var(--select)]"
-  }`;
+  const edge = filled ? "focus-within:shadow-[var(--shadow-control)]" : "shadow-[var(--shadow-control)]";
   const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 };
 
   return (
@@ -117,7 +114,7 @@ export function Textarea({
       )}
 
       <div
-        className={`flex flex-col rounded-[14px] transition-[background-color,box-shadow] duration-150 ${s.box} ${fill} ${edge} ${ring} ${
+        className={`ui-text-control flex flex-col rounded-[14px] transition-[background-color,box-shadow] duration-150 ${s.box} ${fill} ${edge} ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-text"
         }`}
         onMouseDown={(e) => {
@@ -136,7 +133,7 @@ export function Textarea({
           disabled={disabled}
           readOnly={readOnly}
           maxLength={maxLength}
-          aria-invalid={state === "error" || undefined}
+          aria-invalid={state === "error" || invalid}
           aria-describedby={[describedBy, message ? msgId : undefined, showCount ? countId : undefined].filter(Boolean).join(" ") || undefined}
           onChange={(e) => {
             if (value === undefined) setOwn(e.target.value);

@@ -362,6 +362,9 @@ func (s *Service) finishSteer(ctx context.Context, record domain.SteerRecord, ex
 		}
 		emit(events, domain.EventDelivery, message.Scope, delivery.ID)
 		if message.TaskID != "" {
+			if err := acceptPublicationInput(tx, message.Scope, message.ID, record.TurnID); err != nil {
+				return err
+			}
 			if err := linkTaskMessage(tx, message.Scope, message.TaskID, message.ID, message.SenderID, "steer"); err != nil {
 				return err
 			}

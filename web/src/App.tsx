@@ -966,6 +966,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
+    projects: !projects.error && projects.revision === projectRevision ? availableProjects : undefined,
+    projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
     open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); },
   };
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {

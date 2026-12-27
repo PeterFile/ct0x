@@ -54,6 +54,7 @@ export function Input({
   disabled,
   readOnly,
   "aria-describedby": describedBy,
+  "aria-invalid": invalid,
   ...rest
 }: InputProps) {
   const autoId = useId();
@@ -96,11 +97,7 @@ export function Input({
     : filled
       ? `bg-muted focus-within:bg-surface ${disabled ? "" : "hover:not-focus-within:bg-track"}`
       : `bg-surface ${disabled ? "" : "hover:not-focus-within:bg-subtle"}`;
-  const edge =
-    state === "error" ? "shadow-[0_0_0_1px_var(--danger)]" : filled ? "focus-within:shadow-[var(--shadow-control)]" : "shadow-[var(--shadow-control)]";
-  const ring = `has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-[var(--bg)] ${
-    state === "error" ? "has-[input:focus-visible]:ring-[var(--danger)]" : "has-[input:focus-visible]:ring-[var(--select)]"
-  }`;
+  const edge = filled ? "focus-within:shadow-[var(--shadow-control)]" : "shadow-[var(--shadow-control)]";
 
   return (
     <div className={`ui-kit ui-field flex w-full min-w-0 flex-col ${className}`}>
@@ -111,7 +108,7 @@ export function Input({
       )}
 
       <div
-        className={`flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${ring} ${
+        className={`ui-text-control flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-text"
         }`}
         onMouseDown={(e) => {
@@ -131,7 +128,7 @@ export function Input({
           defaultValue={defaultValue}
           disabled={disabled}
           readOnly={readOnly}
-          aria-invalid={state === "error" || undefined}
+          aria-invalid={state === "error" || invalid}
           aria-describedby={[describedBy, message ? msgId : undefined, state === "success" ? okId : undefined].filter(Boolean).join(" ") || undefined}
           onChange={(e) => {
             if (value === undefined) setHasText(e.target.value.length > 0);

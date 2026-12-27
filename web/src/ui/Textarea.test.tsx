@@ -40,3 +40,15 @@ it("受控多行字段保留选区和校验说明，允许隐藏计数或禁用"
   rerender(view(true));
   expect(field).toBeDisabled();
 });
+
+it("外部标记和组件错误均可标明无效，移除后恢复有效", () => {
+  const view = (invalid: boolean, error?: string) => <Textarea label="备注" aria-invalid={invalid} error={error} />;
+  const { rerender } = render(view(true));
+  const field = screen.getByRole("textbox", { name: "备注" });
+  expect(field).toBeInvalid();
+  rerender(view(false, "请修改备注"));
+  expect(field).toBeInvalid();
+  expect(field).toHaveAccessibleDescription("请修改备注");
+  rerender(view(false));
+  expect(field).toBeValid();
+});
