@@ -14,6 +14,47 @@ const readPath = `${home}/资料 + #? `;
 const writePath = `${home}/交付`;
 const reviewPath = `${home}/核对`;
 
+it("面包屑仅访问已返回的目录，不把本机地址写入链接或越过个人目录边界", async () => {
+  const paths = [home, readPath, `${readPath}/日常`, `${readPath}/日常/报告`, `${readPath}/日常/报告/周五`];
+  const visited: string[] = [];
+  const read: ApiRequest = async <T,>(target: string) => {
+    const path = new URL(target, "http://127.0.0.1").searchParams.get("path") ?? home;
+    visited.push(path);
+    const index = paths.indexOf(path);
+    const child = paths[index + 1];
+    return { path, parent_path: paths[index - 1], selectable: index > 0, truncated: false,
+      items: child ? [{ path: child, name: child.slice(path.length + 1) }] : [] } as T;
+  };
+  const select = vi.fn();
+  render(<DirectoryField label="本机目录路径" path="" onSelect={select} read={read} />);
+  fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+  const dialog = screen.getByRole("dialog");
+  const nav = () => within(dialog).getByRole("navigation", { name: "目录层级" });
+  for (const name of ["资料 + #?", "日常", "报告", "周五"]) {
+    const list = await within(dialog).findByRole("list", { name: "子目录" });
+    fireEvent.click(within(list).getByRole("button", { name }));
+  }
+  await within(dialog).findByText("周五");
+  expect(nav().querySelector("[href]")).toBeNull();
+  expect(within(nav()).queryByRole("button", { name: "周五" })).toBeNull();
+  const address = within(dialog).getByRole("textbox", { name: "绝对路径" });
+  fireEvent.change(address, { target: { value: "/draft" } });
+  const more = within(nav()).getByRole("button", { name: "显示其余 2 项" });
+  fireEvent.click(more);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(address).toHaveValue("/draft");
+  expect(more).toHaveFocus();
+  expect(within(dialog).getByRole("button", { name: "选择当前目录" })).toBeDisabled();
+  fireEvent.click(more);
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Enter" });
+  await waitFor(() => expect(address).toHaveValue(readPath));
+  fireEvent.click(within(nav()).getByRole("button", { name: "local" }));
+  await waitFor(() => expect(address).toHaveValue(home));
+  expect(within(nav()).queryByRole("button")).toBeNull();
+  expect(visited).toEqual([...paths, readPath, home]);
+  expect(select).not.toHaveBeenCalled();
+});
+
 it.each(["聚焦空地址栏", "输入后清空并移开焦点"])("%s时，迟到的个人目录不改写地址", async action => {
   const read = vi.fn().mockResolvedValue({ node_id: "local", path: home, items: [], selectable: false, truncated: false });
   render(<DirectoryField label="本机目录路径" path="" onSelect={vi.fn()} read={read} />);

@@ -590,6 +590,9 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     return () => window.clearTimeout(timer);
   }, [result]);
   const totals = { unread: summary.unread, mentions: summary.mentions, pending: count, answered: 0 };
+  const categories = (Object.keys(tabs) as InboxTab[]).map(value => ({
+    value, label: tabs[value], count: totals[value] || undefined,
+  }));
 
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -636,8 +639,8 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</button>}
         <button type="button" className="icon-button" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
       </header>
-      <Tabs focusPanel label="收件箱分类" labels={tabs} counts={totals} value={tab} feedback={feedback}
-        className="inbox-tabs" panelClassName="inbox-scroll" onChange={value => {
+      <Tabs label="收件箱分类" items={categories} value={tab} feedback={feedback} size="sm" layout="stretch" activationMode="manual"
+        className="inbox-tabs" panelClassName="inbox-scroll" onValueChange={value => {
           if (value !== tab) clearTarget();
           setTab(value);
         }}>

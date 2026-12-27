@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
+import { PageHeader } from "../../ui/PageHeader";
 import type { Scope } from "../../api/types";
 import { type PanelContext, ResourceScope, useWrite } from "./shared";
 import { deferredPage } from "./deferredPage";
@@ -46,19 +47,17 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const resource = context.scope && (section === "changes" || section === "experiences" || section === "skills");
   const close = closeLabel ?? `关闭${pageName}`;
   return <div className="ops" data-section={section}>
-    <header className="ops-header">
-      <div className="ops-title">
-        {navigation ?? <>
-          <Icon name={section} />
-          <h2>{pageName}</h2>
-          {context.terminalLocation && <span className="muted">{context.terminalLocation}</span>}
-        </>}
-        {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
-          aria-description={resource ? pageName : undefined}><Icon name="close" /></button>}
-      </div>
+    <PageHeader className="ops-header" rowClassName="ops-title"
+      title={navigation ?? <>
+        <Icon name={section} />
+        <h2>{pageName}</h2>
+        {context.terminalLocation && <span className="muted">{context.terminalLocation}</span>}
+      </>}
+      actions={onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
+        aria-description={resource ? pageName : undefined}><Icon name="close" /></button>}>
       {section !== "reconcile" && section !== "providers" &&
         (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}
-    </header>
+    </PageHeader>
     <div className="ops-body" tabIndex={-1}>
       {resource && context.readOnly && <p className="resource-archive" role="status">
         {context.archivedScope === "project" ? "项目" : "频道"}已归档，历史记录只读。
