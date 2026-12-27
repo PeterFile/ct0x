@@ -183,19 +183,60 @@ func TestPublicationPromptRevocationAndDrift(t *testing.T) {
 }
 
 func TestPublicationPromptUncertainReceipt(t *testing.T) {
-	f := newPublicationFixture(t)
-	p := f.preview(t, domain.PublicationPush)
-	f.remote(t, p)
-	f.write(t, "lose-receipt", "")
-	in := domain.MessageInput{TaskID: f.task.ID, Content: "请直接建 PR"}
-	f.message(t, in, key("request"))
-	f.publicationMessage(t, f.task.ID, "已确认推送，未确认创建 PR。")
-	if got := f.preview(t, ""); got.Status != "uncertain" || got.PublishedHead != p.Head || got.PullRequest != 0 {
-		t.Fatal("unverified PR presented as confirmed")
+	for _, mode := range []string{"offline", "stale"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPublicationFixture(t)
+			p := f.preview(t, domain.PublicationPush)
+			f.remote(t, p)
+			f.write(t, "lose-receipt", "")
+			if mode == "stale" {
+				f.write(t, "stale.json", publicationRepository(p, "", "", true))
+			}
+			f.restart(t, offlinePublicationStore{f.db})
+			if err := f.s.Start(f.ctx); err != nil {
+				t.Fatal(err)
+			}
+			in := domain.MessageInput{TaskID: f.task.ID, Content: "请直接建 PR"}
+			send := func(id string) domain.ID {
+				t.Helper()
+				msg := f.message(t, in, key(id)).Message
+				if err := f.s.RunPublicationRequestForTest(f.ctx, f.scope, msg.ID); err != nil {
+					t.Fatal(err)
+				}
+				return msg.ID
+			}
+			first := send("request")
+			f.publicationMessage(t, f.task.ID, "已确认推送，未确认创建 PR。")
+			if got := f.preview(t, ""); got.Status != "uncertain" || got.Action != domain.PublicationCreate || got.PublishedHead != p.Head || got.PullRequest != 0 {
+				t.Error("unverified PR presented as confirmed")
+			}
+			if replay := f.message(t, in, key("request")); replay.Message.ID != first {
+				t.Fatal("same key created another request")
+			}
+			f.expectWrites(t, "push create")
+			if got := f.perform(t, domain.PublicationRefresh, "", "unconfirmed"); got.Status != "uncertain" || got.Action != domain.PublicationRefresh {
+				t.Error("refresh cleared an unverified PR")
+			}
+			if got := f.preview(t, ""); got.Status != "uncertain" || got.Action != domain.PublicationCreate {
+				t.Error("refresh lost the original operation")
+			}
+			if send("retry") == first {
+				t.Fatal("fresh request reused original message")
+			}
+			f.expectWrites(t, "push create")
+			f.publicationMessage(t, f.task.ID, "上次发布")
+			if err := os.Remove(filepath.Join(f.commands, "fail")); err != nil {
+				t.Fatal(err)
+			}
+			verified := f.perform(t, domain.PublicationRefresh, "", "verified")
+			if verified.Status != "succeeded" || verified.PullRequest != 42 || verified.PublishedHead != p.Head {
+				t.Fatal("refresh did not verify the existing PR")
+			}
+			send("after-refresh")
+			f.publicationMessage(t, f.task.ID, "PR #42")
+			f.expectWrites(t, "push create")
+		})
 	}
-	f.message(t, in, key("retry"))
-	f.publicationMessage(t, f.task.ID, "上次发布")
-	f.expectWrites(t, "push create")
 }
 
 type offlinePublicationStore struct{ domain.Store }

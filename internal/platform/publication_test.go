@@ -153,6 +153,7 @@ case " $* " in
     GIT_ALLOW_PROTOCOL=file "`+f.git+`" -c core.hooksPath=/dev/null push -q --no-verify "$GH_CONFIG_DIR/remote" "$last"
     echo push >> "$GH_CONFIG_DIR/log"
     touch "$GH_CONFIG_DIR/pushed"
+    if test -e "$GH_CONFIG_DIR/lose-push"; then touch "$GH_CONFIG_DIR/fail"; exit 1; fi
     exit 0;;
 esac
 exec "`+f.git+`" "$@"
@@ -168,6 +169,7 @@ body=$(cat)
 case "$body" in *fixtureOnly*) exit 99;; esac
 case "$body" in
 *"query Publication("*)
+  if test -e fail && test -e stale.json; then cat stale.json; exit 0; fi
   if test -e fail; then echo 'ghp_fixturePRIVATE123' >&2; exit 1; fi
   if test -e merged; then cat merged.json
   elif test -e created; then cat open.json
@@ -203,6 +205,7 @@ case "$body" in
   esac
   echo merge >> log
   touch merged
+  if test -e lose-merge; then touch fail; exit 1; fi
   echo '{"data":{"mergePullRequest":{"pullRequest":{"id":"pr"}}}}';;
 *) exit 1;;
 esac
@@ -545,4 +548,50 @@ func TestPublicationNewAttemptAfterFailedPreflight(t *testing.T) {
 		t.Fatalf("retry failed %+v", result)
 	}
 	f.expectWrites(t, "push")
+}
+
+func TestPublicationStaleReceipt(t *testing.T) {
+	f := newPublicationFixture(t)
+	p := f.preview(t, domain.PublicationPush)
+	f.remote(t, p)
+	open := publicationRepository(p, "OPEN", "SUCCESS", true)
+	f.write(t, "open.json", open)
+	f.write(t, "threads2.json", `{"data":{"node":{"id":"pr","headRefOid":"`+p.Head+`","reviewThreads":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}`)
+	for _, tc := range []struct {
+		action              domain.PublicationAction
+		fault, stale, state string
+	}{
+		{domain.PublicationPush, "lose-push", publicationRepository(p, "", "", false), ""},
+		{domain.PublicationCreate, "lose-receipt", publicationRepository(p, "", "", true), "OPEN"},
+		{domain.PublicationMerge, "lose-merge", open, "MERGED"},
+	} {
+		id := string(tc.action)
+		f.write(t, tc.fault, "")
+		f.write(t, "stale.json", tc.stale)
+		preview := f.preview(t, tc.action)
+		lost := f.perform(t, tc.action, preview.Confirmation, id)
+		if lost.Status != "uncertain" || lost.PreflightOnly || lost.CanMerge {
+			t.Errorf("%s: unconfirmed write reported as %s", id, lost.Status)
+		}
+		if replay := f.perform(t, tc.action, preview.Confirmation, id); replay.Version != lost.Version {
+			t.Errorf("%s: same key changed receipt", id)
+		}
+		if stale := f.perform(t, domain.PublicationRefresh, "", id+"-stale"); stale.Status != "uncertain" || stale.CanMerge {
+			t.Errorf("%s: stale refresh reported as %s", id, stale.Status)
+		}
+		if tc.action == domain.PublicationCreate {
+			retry := f.preview(t, tc.action)
+			if got := f.perform(t, tc.action, retry.Confirmation, "retry"); got.Status != "uncertain" {
+				t.Errorf("manual retry lost the uncertain receipt: %s", got.Status)
+			}
+		}
+		if err := os.Remove(filepath.Join(f.commands, "fail")); err != nil {
+			t.Fatal(err)
+		}
+		verified := f.perform(t, domain.PublicationRefresh, "", id+"-verified")
+		if verified.Status != "succeeded" || verified.PublishedHead != p.Head || verified.PRState != tc.state || tc.state != "" && verified.PullRequest != 42 {
+			t.Fatalf("%s: remote evidence not recognized: %s/%s #%d", id, verified.Status, verified.PRState, verified.PullRequest)
+		}
+	}
+	f.expectWrites(t, "push create merge")
 }
