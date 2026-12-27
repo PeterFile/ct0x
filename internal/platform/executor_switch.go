@@ -93,6 +93,9 @@ func (s *Service) SwitchTaskExecutor(ctx context.Context, scope domain.Scope, id
 					return empty, domain.Problem{Code: domain.PreconditionFailed, Message: "尚未确认原进程，无法立即切换，请等待本轮结束"}
 				}
 				x.Status = domain.SwitchStopping
+				if err := revokePublication(tx, events, scope, id); err != nil {
+					return empty, err
+				}
 				if err := requestTurnStop(tx, events, &t, now()); err != nil {
 					return empty, err
 				}

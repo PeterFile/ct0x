@@ -104,8 +104,9 @@ const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
 		AND sequence>c.read_sequence ORDER BY sequence LIMIT 1),''),
 	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence),
-	br.branch_json,COALESCE(br.parent_generation,0)
-	FROM direct_chats c LEFT JOIN direct_branches br ON br.chat_id=c.id` + directChatVisibility
+	br.branch_json,COALESCE(br.parent_generation,0),wc.identity
+	FROM direct_chats c LEFT JOIN direct_branches br ON br.chat_id=c.id
+	LEFT JOIN direct_branch_checkouts wc ON wc.chat_id=c.id` + directChatVisibility
 
 const directChatVisibility = ` JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
 	JOIN execution_nodes n ON n.id=c.node_id AND n.is_default=1
@@ -115,9 +116,16 @@ const directChatVisibility = ` JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c
 	(c.project_id IS NULL OR p.workspace_id=c.workspace_id AND p.node_id=c.node_id AND p.archived_at IS NULL)`
 
 func scanDirectChat(row scanner) (c domain.DirectChat, err error) {
+	var identity *string
 	err = row.Scan(&c.ID, &c.WorkspaceID, &c.OwnerID, &c.NodeID, &c.BotID, &c.BotName, jsonInto(&c.BotAvatar),
 		&c.ProjectID, &c.ProjectName, &c.ReadOnly, &c.Title, jsonInto(&c.Session), when(&c.CreatedAt), when(&c.UpdatedAt),
-		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread, jsonInto(&c.Branch), &c.ParentGeneration)
+		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread, jsonInto(&c.Branch), &c.ParentGeneration, &identity)
+	if err == nil && (identity != nil) != (c.Branch != nil && c.Branch.Worktree != nil) {
+		return c, domain.PreconditionFailed
+	}
+	if identity != nil {
+		c.WorktreeIdentity = *identity
+	}
 	return
 }
 

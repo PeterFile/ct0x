@@ -4,6 +4,7 @@ import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
+import { Input } from "../../ui/Input";
 import { Tabs } from "../../ui/Tabs";
 import { Icon } from "../../Icon";
 import { TaskMark } from "../operations/StatusMark";
@@ -124,11 +125,8 @@ function TaskChoices({ path, names, selected, choose }: {
   }
   return <>
     <div className="reference-filter">
-      <label className="reference-search">
-        <Icon name="search" size={16} />
-        <input autoFocus type="search" aria-label={title} placeholder={activeOnly ? "按子区标题搜索" : "按任务标题搜索"}
-          value={search} onChange={event => setSearch(event.target.value)} />
-      </label>
+      <Input autoFocus type="search" aria-label={title} placeholder={activeOnly ? "按子区标题搜索" : "按任务标题搜索"}
+        leadingIcon={<Icon name="search" size={16} />} value={search} onValueChange={setSearch} />
       {!!matches?.length && <button type="button" className="button-link" aria-pressed={showIds} onClick={() => setShowIds(!showIds)}>
         {showIds ? "收起编号" : "显示编号"}
       </button>}
@@ -177,10 +175,8 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   const { data, error } = useQuery<{ items: MessageReference[]; partial?: boolean }>(
     query(path + "/references", { q: term, task_id: subareaId }), 0);
   return <>
-    <label className="reference-search">
-      <Icon name="search" size={16} />
-      <input autoFocus type="search" aria-label="搜索项目文件" placeholder="输入文件名或路径" value={search} onChange={event => setSearch(event.target.value)} />
-    </label>
+    <Input autoFocus type="search" aria-label="搜索项目文件" placeholder="输入文件名或路径"
+      leadingIcon={<Icon name="search" size={16} />} value={search} onValueChange={setSearch} />
     {term === search && !error && data?.partial && <p role="status">只列出了部分文件，请细化搜索。</p>}
     <div className="reference-choices">
       {term !== search ? <p role="status">正在查找…</p> : error ? <p role="alert">文件查找失败：{error}</p> :

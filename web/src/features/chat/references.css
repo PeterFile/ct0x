@@ -132,25 +132,6 @@
   align-items: center;
 }
 .reference-filter > button { flex: none; min-height: 32px; font-size: var(--text-compact); }
-.reference-search {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.reference-search > svg {
-  position: absolute;
-  left: 10px;
-  color: var(--color-muted);
-  pointer-events: none;
-}
-.reference-search > input {
-  min-width: 0;
-  width: 100%;
-  padding-left: 32px;
-  min-height: 34px;
-}
 .reference-choices {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

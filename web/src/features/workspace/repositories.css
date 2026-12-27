@@ -1,5 +1,9 @@
 .repository-dialog:not(.ui-drawer) { --dialog-width: min(38rem, calc(100vw - 24px)); }
 
+.repository-dialog[open] + .repository-dialog.ui-drawer:not([open])::backdrop {
+  transition: none;
+}
+
 .repository-dialog h2 span {
   display: block;
   font-size: var(--text-compact);

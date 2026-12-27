@@ -176,7 +176,8 @@ it("单项排行仅保留对象和数值，核对标识不查询，维度为空�
   const region = await screen.findByRole("region", { name: "用量排行" });
   const list = within(region);
   expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
-  expect(region.querySelector(".ranking-place, .usage-track, code")).toBeNull();
+  expect(region.querySelector(".ranking-place, code")).toBeNull();
+  expect(list.queryByRole("listbox")).toBeNull();
   const ids = list.getByRole("button", { name: "显示完整标识" });
   fireEvent.click(ids);
   expect(ids).toHaveAttribute("aria-pressed", "true");
@@ -209,7 +210,14 @@ it("重名排行保留原序与项目路径，前缀冲突时继续区分，按�
   expect(rows).toHaveLength(2);
   expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 读书 abcde1239，2,000 Token");
   expect(rows[1]).toHaveAccessibleDescription(second.id);
-  expect(rows[1].querySelector(".usage-track i")).toHaveStyle({ width: "50%" });
+  const chart = within(list.getByRole("listbox", { name: "成员 Token 占比" }));
+  const tiles = chart.getAllByRole("option");
+  expect(tiles).toHaveLength(2);
+  expect(tiles[0]).toHaveAccessibleName("1. 小雨，p1 读书 abcde1239，Token 2,000，榜内占比 67%");
+  expect(tiles[1]).toHaveAccessibleName("2. 小雨，p1 读书 abcde1238，Token 1,000，榜内占比 33%");
+  const area = (tile: HTMLElement) => parseFloat(tile.style.width) * parseFloat(tile.style.height);
+  expect(area(tiles[1]) / area(tiles[0])).toBeCloseTo(0.5, 2);
+  expect(list.getByText("占比按本榜的 3,000 Token 计算")).toBeVisible();
   fireEvent.click(rows[1]);
   expect(queries.at(-1)?.get("member_id")).toBe(second.id);
   expect(await screen.findByRole("button", { name: /移除.*小雨 abcde1238/ })).toBeVisible();
@@ -228,9 +236,45 @@ it("同成员会话不重复短标识，全零排行不绘制用量", async () =
   const region = await screen.findByRole("region", { name: "用量排行" });
   fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
   expect(within(region).getByRole("button", { name: "第 2 名，小雨 abcdef122，0 Token" })).toBeVisible();
-  const bars = region.querySelectorAll(".usage-track i");
-  expect(bars).toHaveLength(2);
-  for (const bar of bars) expect(bar).toHaveStyle({ width: "0%" });
+  expect(within(region).getByRole("button", { name: "第 1 名，小雨 abcdef121，0 Token" })).toBeEnabled();
+  expect(within(region).queryByRole("listbox")).toBeNull();
+});
+
+it("矩形图只按当前维度计量，预览不查询，选取和移除筛选恢复焦点，零值仍可选择", async () => {
+  const queries: URLSearchParams[] = [];
+  const empty = share("empty", "无用量", { input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  const first = share("one", "一组", { input: 16537433203783 });
+  const tiny = share("two", "二组", { input: 0, output: 0, cache_read: 1, cache_write: 0 });
+  openUsage(async params => {
+    queries.push(params);
+    return { ...report, rankings: { ...report.rankings, member: [first, tiny, empty] } };
+  });
+  const chart = await screen.findByRole("listbox", { name: "成员 Token 占比" });
+  const tiles = within(chart).getAllByRole("option");
+  expect(tiles).toHaveLength(2);
+  expect(tiles[0]).toHaveAccessibleName(/Token 16,537,433,204,563/);
+  expect(tiles[1]).toHaveAccessibleName(/Token 1，榜内占比 <1%/);
+  act(() => tiles[0].focus());
+  fireEvent.keyDown(tiles[0], { key: "ArrowRight" });
+  expect(tiles[1]).toHaveFocus();
+  expect(screen.getByRole("tooltip")).toHaveTextContent("二组Token1榜内占比<1%");
+  expect(queries).toHaveLength(1);
+  fireEvent.keyDown(tiles[1], { key: "Enter" });
+  expect(queries.at(-1)?.get("member_id")).toBe("two");
+  const remove = await screen.findByRole("button", { name: /移除成员 二组/ });
+  expect(remove).toHaveFocus();
+  fireEvent.click(remove);
+  const rank = await screen.findByLabelText("排行维度");
+  expect(rank).toHaveFocus();
+  press(/第 3 名，无用量，0 Token/);
+  expect(queries.at(-1)?.get("member_id")).toBe("empty");
+  fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "channel" } });
+  const channels = await screen.findByRole("listbox", { name: "频道 Token 占比" });
+  expect(within(channels).getAllByRole("option", { name: /榜内占比 50%/ })).toHaveLength(2);
+  fireEvent.click(within(channels).getByRole("option", { name: /结算/ }));
+  expect(queries.at(-1)?.get("channel_id")).toBe("c7");
+  expect(queries.at(-1)?.get("project_id")).toBe("p2");
+  expect(queries.at(-1)?.get("member_id")).toBe("empty");
 });
 
 it("明细按游标翻页保持服务端总数，不给压缩汇总伪造调用或消息，切换日期回到第一页", async () => {
