@@ -9,7 +9,7 @@ from pathlib import Path
 
 PLATFORM_PACKAGE = "internal/platform"
 SPLIT_PACKAGES = {
-    PLATFORM_PACKAGE: 13,
+    PLATFORM_PACKAGE: 16,
     "internal/httpapi": 2,
     "internal/provider": 2,
 }
