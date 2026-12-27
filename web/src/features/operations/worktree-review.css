@@ -234,7 +234,7 @@
   .worktree-read-actions { flex-wrap: wrap; }
   .worktree-write-actions { margin-inline-start: auto; }
   .worktree-review-actions :is(button, a) { padding-inline: 8px; min-height: 32px; }
-  .worktree-review-actions > .primary { margin-inline-start: auto; }
+  .worktree-review-actions > [data-variant=primary] { margin-inline-start: auto; }
 }
 @media (max-width: 31rem) {
   .worktree-review-actions { padding: 8px; }

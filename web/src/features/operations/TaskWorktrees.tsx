@@ -5,6 +5,7 @@ import { ApiError, pendingWrites, subscribeJournal } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { Attempt, RepositoryWorktree, Task, WorktreeDiscardInput } from "../../api/types";
 import { releasedWorktree, validTreeList, worktreeOwner } from "../../api/worktrees";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -68,9 +69,9 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
     onClick={event => { if (event.target === event.currentTarget && !write.busy) onClose(); }}>
     <header className="ui-dialog-header">
       <div><h2>任务工作树</h2><p>{task.title}</p></div>
-      <button type="button" className="icon-button" aria-label="关闭任务工作树" disabled={write.busy} onClick={onClose}>
+      <Button type="button" variant="icon" aria-label="关闭任务工作树" disabled={write.busy} onClick={onClose}>
         <Icon name="close" size={16} />
-      </button>
+      </Button>
     </header>
     <div className="ui-dialog-body">
       {loading && trees && <p role="status">正在刷新工作树…</p>}
@@ -139,22 +140,22 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     </details>
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
-      {active && <button type="button" className="button-secondary" disabled={write.busy || stale}
-        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</button>}
-      <button type="button" className="button-secondary" disabled={write.busy || stale}
-        onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>GitHub 发布</button>
+      {active && <Button type="button" variant="secondary" disabled={write.busy || stale}
+        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</Button>}
+      <Button type="button" variant="secondary" disabled={write.busy || stale}
+        onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>GitHub 发布</Button>
       {!blocked && !confirming && <>
-        <button type="button" className="button-ghost" disabled={write.busy || !!pending}
-          onClick={() => setAction({ kind: "release", revision: context.revision, updated: attempt.updated_at })}>安全释放工作树</button>
-        <button type="button" className="danger" disabled={write.busy || (!!pending && pending !== discard)}
-          onClick={event => setAction({ kind: "discard", trigger: event.currentTarget })}>丢弃工作树 · 先核对范围</button>
+        <Button type="button" variant="ghost" disabled={write.busy || !!pending}
+          onClick={() => setAction({ kind: "release", revision: context.revision, updated: attempt.updated_at })}>安全释放工作树</Button>
+        <Button type="button" variant="destructive" className="task-worktree-discard" disabled={write.busy || (!!pending && pending !== discard)}
+          onClick={event => setAction({ kind: "discard", trigger: event.currentTarget })}>丢弃工作树 · 先核对范围</Button>
       </>}
     </div>
     {confirming && !blocked && <>
       <p>检查通过后移除本轮工作树。若存在尚未合回的改动，将保留工作树。</p>
       <div className="button-row">
-        <button type="button" disabled={write.busy} onClick={close}>取消</button>
-        <button type="button" className="primary" disabled={write.busy || !!pending} onClick={() => void removeTree(null)}>确认安全释放</button>
+        <Button variant="secondary" type="button" disabled={write.busy} onClick={close}>取消</Button>
+        <Button type="button" variant="primary" disabled={write.busy || !!pending} onClick={() => void removeTree(null)}>确认安全释放</Button>
       </div>
     </>}
     {pending && !write.busy && <p role="status">{pending === publication ? "发布结果待核对，请打开「GitHub 发布」。" :

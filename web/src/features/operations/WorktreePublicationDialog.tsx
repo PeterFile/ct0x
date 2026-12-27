@@ -7,6 +7,7 @@ import {
   type Publication, type PublicationAction, type RemoteAction,
 } from "../../api/publication";
 import type { Attempt, Task } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -138,9 +139,9 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
     onCancel={event => { event.stopPropagation(); event.preventDefault(); back(); }}>
     <header className="ui-dialog-header">
       <h2>{action ? headings[action] : "GitHub 发布"}</h2>
-      <button type="button" className="icon-button" disabled={write.busy} aria-label={action ? "返回发布记录" : "关闭 GitHub 发布"} onClick={back}>
+      <Button type="button" variant="icon" disabled={write.busy} aria-label={action ? "返回发布记录" : "关闭 GitHub 发布"} onClick={back}>
         <Icon name="close" size={16} />
-      </button>
+      </Button>
     </header>
     <div className="ui-dialog-body">
       <p className="publication-title"><strong>{confirmation?.title ?? (!previousTree && snapshot ? snapshot.title : task.title)}</strong>
@@ -165,21 +166,21 @@ export default function WorktreePublicationDialog({ endpoint, treeID, repositori
     <footer className="ui-dialog-footer">
       {feedback}
       {action ? <div className="button-row">
-        <button type="button" ref={cancel} className="button-secondary" onClick={back}>取消</button>
-        {confirmation && <button className={action === "merge" ? "danger-solid" : "primary"} type="button" onClick={() => void send(action)}>
+        <Button type="button" ref={cancel} variant="secondary" onClick={back}>取消</Button>
+        {confirmation && <Button variant={action === "merge" ? "destructive" : "primary"} type="button" onClick={() => void send(action)}>
           确认{publicationActions[action]}
-        </button>}
+        </Button>}
       </div> : snapshot && <div className="button-row">
-        <button type="button" className="button-link" disabled={read.loading || write.busy}
-          onClick={() => { setSubmitted(undefined); read.retry(); }}>重新读取记录</button>
-        {canRefresh && <button type="button" className="button-secondary" disabled={blocked}
-          onClick={() => void send("refresh")}>{publicationActions.refresh}</button>}
-        {snapshot.pull_request && <button type="button" className="button-secondary" disabled={blocked || uncertain}
-          onClick={() => void send("import")}>{publicationActions.import}</button>}
-        {next && <button type="button" ref={primary} className="primary" disabled={blocked}
+        <Button type="button" variant="link" disabled={read.loading || write.busy}
+          onClick={() => { setSubmitted(undefined); read.retry(); }}>重新读取记录</Button>
+        {canRefresh && <Button type="button" variant="secondary" disabled={blocked}
+          onClick={() => void send("refresh")}>{publicationActions.refresh}</Button>}
+        {snapshot.pull_request && <Button type="button" variant="secondary" disabled={blocked || uncertain}
+          onClick={() => void send("import")}>{publicationActions.import}</Button>}
+        {next && <Button type="button" ref={primary} variant="primary" disabled={blocked}
           onClick={() => { write.dismiss(); setSelected({ action: next, snapshot, revision: context.revision }); }}>
           {publicationActions[next]}
-        </button>}
+        </Button>}
       </div>}
     </footer>
   </dialog>, document.body);

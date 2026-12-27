@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TaskGraph, TaskGraphNode } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { useRead, type ApiRequest } from "./shared";
 import { taskStatusLabel } from "./task-status";
@@ -31,9 +32,9 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
           setFilter("");
         }
       }} />}
-    {missing.map(id => <button key={id} type="button" className="button-link" onClick={() => onChange(selected.filter(v => v !== id))}>
+    {missing.map(id => <Button key={id} type="button" variant="link" onClick={() => onChange(selected.filter(v => v !== id))}>
       移除不可用的前置任务 {id}
-    </button>)}
+    </Button>)}
     {full && <p role="status">最多选择 32 项前置任务。</p>}
     {matches.length ? <div className="dependency-options">
       {matches.map(task => {

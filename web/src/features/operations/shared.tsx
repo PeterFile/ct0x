@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button } from "../../ui/Button";
 import { Toast } from "../../ui/Toast";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { TaskDrafts } from "./task-draft";
@@ -155,7 +156,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
   const controls = retain ? <div className="button-row">
     {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> : <>
       <span role="alert">{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</span>
-      <button type="button" className="button-link" onClick={result.retry}>重试翻页</button>
+      <Button type="button" variant="link" onClick={result.retry}>重试翻页</Button>
     </>}
   </div> : next || before ? <div className="button-row">
     {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>{firstLabel}</button>}
@@ -255,8 +256,8 @@ export function ResourceScope({ context, crossChannel }: { context: PanelContext
   }, [label, expanded]);
   return <p className="resource-scope" data-expanded={expanded}>
     <span ref={text}>{label}</span>
-    {clipped && <button type="button" className="button-link" aria-expanded={expanded}
-      onClick={() => setExpanded(current => !current)}>{expanded ? "收起范围" : crossChannel ? "跨频道范围" : "完整可见范围"}</button>}
+    {clipped && <Button type="button" variant="link" aria-expanded={expanded}
+      onClick={() => setExpanded(current => !current)}>{expanded ? "收起范围" : crossChannel ? "跨频道范围" : "完整可见范围"}</Button>}
   </p>;
 }
 

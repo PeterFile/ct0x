@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "../../Icon";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, RunActivity } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { formatDateTime, statusTone } from "../../ui/format";
 import { Facts } from "../../ui/RecordDisplay";
 import { toolAction } from "../toolAction";
@@ -129,15 +130,15 @@ function EventRow({ entry, showDay }: { entry: ReturnType<typeof timed>; showDay
   const { stamp, content } = entry;
   return <li>
     <div className="run-event">
-      {stamp ? <button type="button" className="run-time" aria-label={"发生于 " + stamp.full}
+      {stamp ? <Button type="button" variant="link" className="run-time" aria-label={"发生于 " + stamp.full}
         data-tip={entry.at} data-tip-on-click>
         <time dateTime={entry.at}>{showDay ? stamp.full : stamp.time}</time>
-      </button> : <span className="run-time">未记录时间</span>}
+      </Button> : <span className="run-time">未记录时间</span>}
       {entry.state && <span className="run-result" data-state={entry.stateKey} data-tone={statusTone(entry.stateKey)}>{entry.state}</span>}
-      {entry.evidence ? <button type="button" className="run-evidence" aria-expanded={open} aria-controls={evidence}
+      {entry.evidence ? <Button type="button" variant="link" className="run-evidence" aria-expanded={open} aria-controls={evidence}
         onClick={() => setOpen(previous => !previous)}>
         {entry.title}<Icon name="down" size={14} />
-      </button> : <strong>{entry.title}</strong>}
+      </Button> : <strong>{entry.title}</strong>}
       {entry.summary && <span className="run-tool-summary">{entry.summary}</span>}
     </div>
     {entry.evidence && <div id={evidence} className="run-evidence-body" hidden={!open}>{entry.evidence}</div>}
@@ -177,7 +178,7 @@ export function RunTimeline({ run, context, heading }: {
     {before && earlier.loading ? <p role="status">正在读取较早的成员发言…</p> :
       before && earlier.error && <div role="alert" className="button-row">
         <span>成员发言读取失败：{earlier.error}</span>
-        <button type="button" className="button-link" onClick={earlier.retry}>重新读取成员发言</button>
+        <Button type="button" variant="link" onClick={earlier.retry}>重新读取成员发言</Button>
       </div>}
     {before && page && !page.messages?.length && <p role="status">这一页没有成员发言。</p>}
     <ol aria-label="运行时间线" className="ops-timeline">

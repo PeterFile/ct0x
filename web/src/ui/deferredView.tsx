@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
+import { Button } from "./Button";
 import "./deferred-view.css";
 
 type View<Props> = { default: ComponentType<Props> };
@@ -71,9 +72,9 @@ export function deferredDialog<Props extends { onClose: () => void }>(
       }}>
       {view === null ? <>
         <span>{title}载入失败。</span>
-        <button type="button" className="button-link" onClick={() => finish(retry)}>重新载入</button>
+        <Button type="button" variant="link" onClick={() => finish(retry)}>重新载入</Button>
       </> : <span>正在打开{title}…</span>}
-      <button type="button" className="button-link" onClick={() => finish(props.onClose)}>取消</button>
+      <Button type="button" variant="link" onClick={() => finish(props.onClose)}>取消</Button>
     </span>;
   };
 }

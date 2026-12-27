@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Button } from "../../ui/Button";
 import { Icon } from "../../Icon";
 
 export function WorktreePatchActions({ url }: { url: string }) {
@@ -68,14 +69,14 @@ export function WorktreePatchActions({ url }: { url: string }) {
       event.stopPropagation();
       dismiss();
     }}>
-      <button type="button" className="button-ghost worktree-patch-trigger" ref={trigger} aria-expanded={open}
-        aria-controls={controls} onClick={() => setOpen(value => !value)}>{copying ? "正在复制…" : "补丁"}<Icon name="down" size={14} /></button>
+      <Button type="button" variant="ghost" className="worktree-patch-trigger" ref={trigger} aria-expanded={open}
+        aria-controls={controls} onClick={() => setOpen(value => !value)}>{copying ? "正在复制…" : "补丁"}<Icon name="down" size={14} /></Button>
       <div id={controls} role="group" aria-label="本次审阅版本的补丁" data-open={open}>
         <a className="worktree-patch-download" href={url} download="worktree.patch" onClick={dismiss}
           aria-description="下载本次审阅版本的补丁文件">导出 .patch</a>
-        <button type="button" className="button-ghost" onClick={() => void copy()} disabled={copying}>
+        <Button type="button" variant="ghost" onClick={() => void copy()} disabled={copying}>
           <Icon name="copy" size={15} />{copying ? "正在复制…" : "复制补丁"}
-        </button>
+        </Button>
       </div>
     </div>
     {status && <p role="status" className="worktree-copy-status">{status}</p>}

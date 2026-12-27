@@ -97,43 +97,12 @@
   margin-top: 4px;
   font-size: var(--text-meta);
 }
-.trace-open {
-  margin-inline-start: auto;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--control-height-sm);
-  padding: 0 10px;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-accent);
-  background: var(--color-brand-soft);
-  font-size: var(--text-compact);
-}
-.trace-open:is(:hover, :focus-visible):not(:disabled) {
-  background: var(--color-mention-bg);
-  border-color: transparent;
-  color: var(--color-heading);
-}
+.trace-open { margin-inline-start: auto; color: var(--color-accent); }
 .ops-prose { white-space: pre-wrap; font-size: var(--text-body); }
 .trace-loading, .run-message-links [role=status] { font-size: var(--text-compact); color: var(--color-secondary); }
 .ops-author, .ops-actions { flex-wrap: wrap; }
 .run-message-links { gap: 4px; }
-.run-message-links button {
-  min-height: var(--control-height-sm);
-  padding: 0 10px;
-  border-color: transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-accent);
-  background: transparent;
-  font-size: var(--text-compact);
-}
-.run-message-links button:enabled:is(:hover, :focus-visible) {
-  background: var(--color-hover-strong);
-  border-color: transparent;
-  color: var(--color-heading);
-}
+.run-message-links button { color: var(--color-accent); }
 .ops-author time, .ops-author small { font-size: var(--text-meta); }
 .ops-author time { margin-inline-start: auto; }
 .ops :where(section, article, form):not(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard):not(:is(.decision-card, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) > button { justify-self: start; }
@@ -1138,7 +1107,7 @@
   background: var(--color-aside);
   border-top: var(--border-rule);
 }
-.task-create-actions .button-ghost { margin-inline-end: auto; color: var(--color-secondary); }
+.task-create-actions .task-discard-trigger { margin-inline-end: auto; color: var(--color-secondary); }
 .ws-global .task-create-actions { background: var(--color-panel); }
 .task-discard-dialog { width: min(24rem, calc(100vw - 32px)); }
 .task-discard-dialog .ui-dialog-header h3 { font-size: var(--text-title); }

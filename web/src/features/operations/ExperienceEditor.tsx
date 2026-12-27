@@ -77,7 +77,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         {field("applicable_version", "适用版本")}
       </div>
       {adding ? field("conditions", "适用或失效条件", 3) :
-        <button type="button" className="button-link" onClick={() => setAdding(true)}>添加适用或失效条件</button>}
+        <Button type="button" variant="link" onClick={() => setAdding(true)}>添加适用或失效条件</Button>}
       {children}
       <footer>
         <div ref={context.feedbackSlot} />
@@ -86,10 +86,10 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         </p>}
         <div className="experience-destination">
           <span>{target}</span>
-          {dirty && <button ref={discardTrigger} type="button" className="button-ghost" onClick={() => {
+          {dirty && <Button ref={discardTrigger} type="button" variant="ghost" className="experience-discard-trigger" onClick={() => {
             discard.current?.showModal();
             keep.current?.focus();
-          }}>丢弃草稿</button>}
+          }}>丢弃草稿</Button>}
           <Submit label={same && !busy ? "重试保存项目经验" : "保存项目经验"} busy={busy || !scope.channel_id} primary />
         </div>
       </footer>

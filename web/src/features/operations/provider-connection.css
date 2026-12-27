@@ -22,6 +22,13 @@
   gap: var(--space-2);
 }
 .connection-actions { align-items: center; justify-content: flex-end; }
+.connection-actions > button[type=submit] {
+  max-width: 100%;
+  height: auto;
+  padding-block: 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .provider-connection .ui-callout { max-height: 25dvh; overflow: auto; }
 .provider-connection .ui-callout[data-tone=success] { background: transparent; padding: 0; border: 0; text-align: end; }
 .provider-connection .ui-callout[data-tone=success] .ops-write-target { display: none; }

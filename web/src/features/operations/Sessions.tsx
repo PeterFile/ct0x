@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
 import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
@@ -151,7 +152,7 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
       error ? <p role="alert">用量读取失败：{error}</p> :
         mismatch ? <p role="alert">用量明细与当前会话不符，无法核实本代消耗。</p> :
           data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
-    {(error || mismatch) && <button type="button" onClick={retry} disabled={loading}>重试读取用量</button>}
+    {(error || mismatch) && <Button variant="secondary" type="button" onClick={retry} disabled={loading}>重试读取用量</Button>}
     {verified && <>
       <p className="session-note">含运行与压缩用量</p>
       <details>
@@ -208,18 +209,18 @@ function SessionDetail({ session, target, path, context, write }: {
       <div className="session-line">
         <h4>压缩{session.compaction_state !== "idle" && <> <span data-tone={statusTone(session.compaction_state)}>
           {compactionStates[session.compaction_state] ?? "状态未知"}</span></>}</h4>
-        {writable && !pending && !recovered && <button type="button" className="session-compact-button" disabled={write.busy} onClick={() => void write.send<Session>(
+        {writable && !pending && !recovered && <Button type="button" variant="outline" size="xs" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, { target, action: "请求压缩会话", receipt: "压缩请求已送达。" },
-        )}>请求压缩会话</button>}
+        )}>请求压缩会话</Button>}
       </div>
       {note && <p className="compaction-reason" data-warning={pending || session.compaction_state === "failed"}>{note}</p>}
       {writable && pending && note && <>
         <p className="session-note">须先核实原进程已退出。建立替代会话后，原记录和压缩覆盖位置会保留。</p>
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Session>(
+        <Button variant="secondary" type="button" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/recover-compaction", "POST", null, {
             target, action: "建立替代会话", receipt: "已建立替代会话。原记录和压缩覆盖位置已保留。",
           },
-        )}>建立替代会话并继续</button>
+        )}>建立替代会话并继续</Button>
       </>}
       {hasHistory && <details open={showHistory}>
         <summary onClick={event => {

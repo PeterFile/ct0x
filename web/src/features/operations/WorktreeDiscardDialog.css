@@ -78,7 +78,7 @@
   font-size: var(--text-compact);
 }
 .worktree-discard .ui-dialog-footer .button-row { justify-content: flex-end; gap: 8px 14px; flex-wrap: wrap; }
-.worktree-discard .ui-dialog-footer .button-secondary { margin-inline-end: auto; }
+.worktree-discard .ui-dialog-footer .worktree-discard-cancel { margin-inline-end: auto; }
 @media (max-width: 30rem) {
   .worktree-discard :is(.ui-dialog-body, .ui-dialog-footer, .ui-dialog-header) { padding: 12px 14px; }
   .worktree-discard-body { gap: 10px; }

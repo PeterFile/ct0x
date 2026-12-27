@@ -2,6 +2,7 @@ import { useState } from "react";
 import { projectPath } from "../../api/client";
 import type { Project, ProjectRepository, TaskInput } from "../../api/types";
 import { useRead, type ApiRequest } from "./shared";
+import { Button } from "../../ui/Button";
 import "./task-dependency-field.css";
 
 export type TaskProject = Pick<Project, "id" | "node_id" | "root_path"> & {
@@ -66,11 +67,11 @@ export function TaskRepositoryField({ choices, disabled, onChange }: {
     {loading && <small role="status">正在核对仓库…</small>}
     {error && <div className="button-row" role="alert">
       <span>仓库读取失败，{error}</span>
-      <button type="button" className="button-link" onClick={retry} disabled={loading}>重新读取仓库</button>
+      <Button type="button" variant="link" onClick={retry} disabled={loading}>重新读取仓库</Button>
     </div>}
-    {!loading && missing.map(id => <button key={id} type="button" className="button-link" disabled={disabled} onClick={() => remove(id)}>
+    {!loading && missing.map(id => <Button key={id} type="button" variant="link" disabled={disabled} onClick={() => remove(id)}>
       移除不可用的仓库 {id}
-    </button>)}
+    </Button>)}
     {needsOwner && <small role="alert">频道未设置默认接话人，请先选择负责人。</small>}
   </div>;
 }
