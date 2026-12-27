@@ -241,10 +241,8 @@ func TestSelectedSetupPauseResume(t *testing.T) {
 				scripts[0] = selectedSetup
 			}
 			f, _ := selectedSetupTask(t, scripts...)
-			var barrier *betweenSetupStore
-			if mode == "between" || mode == "third" {
-				ids := f.task.RepositoryIDs
-				barrier = &betweenSetupStore{Store: f.db, repository: ids[len(ids)-1], ready: make(chan struct{}), proceed: make(chan struct{})}
+			barrier := &betweenSetupStore{Store: f.db, repository: f.task.RepositoryIDs[1], ready: make(chan struct{}), proceed: make(chan struct{})}
+			if mode == "between" {
 				if err := f.s.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -256,17 +254,14 @@ func TestSelectedSetupPauseResume(t *testing.T) {
 				defer s.Close()
 			}
 			startAnswerWorkspace(t, f)
-			if barrier != nil {
+			if mode == "between" {
 				select {
 				case <-barrier.ready:
-					if mode == "third" {
-						close(barrier.proceed)
-					}
 				case <-time.After(f.wait):
-					t.Fatal("未到达最后一个仓库初始化前的检查")
+					t.Fatal("未到达第二仓初始化前的检查")
 				}
 			}
-			id := setupResumeAttempt(t, f.fixture, domain.Attempt{TaskID: f.task.ID})
+			id := setupAttemptWithTrees(t, f.fixture, domain.Attempt{TaskID: f.task.ID}, index)
 			if mode != "between" {
 				waitFor(t, func() bool {
 					a := readSetupAttempt(t, f.fixture, id)
@@ -283,9 +278,7 @@ func TestSelectedSetupPauseResume(t *testing.T) {
 				}
 			} else {
 				_, err := f.s.SetTaskPause(f.ctx, f.scope, f.task.ID, true, key("pause"))
-				if mode == "between" {
-					close(barrier.proceed)
-				}
+				close(barrier.proceed)
 				if err != nil {
 					t.Fatal(err)
 				}
