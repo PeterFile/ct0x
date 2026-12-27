@@ -137,13 +137,18 @@ async page => {
   await manage();
   await page.setViewportSize({ width: 390, height: 844 });
   await selectBot(name);
-  const roleOverride = by(page, "checkbox", "覆盖角色");
-  const modelOverride = by(page, "checkbox", "覆盖模型");
-  await roleOverride.check();
+  const roleOverride = by(page, "switch", "覆盖角色");
+  const modelOverride = by(page, "switch", "覆盖模型");
+  if (!await roleOverride.evaluate(el => el === document.activeElement)) throw Error("未聚焦覆盖角色开关");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.keyboard.press("Space");
+  await button(dialog, "返回 Bot 列表").click();
+  await button(dialog, "继续编辑").click();
   await field(page, "频道角色").fill(localRole);
-  await modelOverride.check();
+  await modelOverride.press("Enter");
   await chooseModel(dialog, "cross-check");
   await capture("bot-overrides", 390, dialog);
+  await page.emulateMedia({ reducedMotion: null });
   const second = await join(name);
   if (second.id === first.id || second.channel_id === first.channel_id || second.role !== localRole ||
       second.model !== "cross-check" || second.bot_overrides?.role !== localRole ||
@@ -174,12 +179,12 @@ async page => {
   await button(panel, "设置 " + name + " 的 Agent").click();
   const editing = by(page, "dialog", "编辑频道配置");
   await editing.waitFor();
-  if (!await roleOverride.isChecked() || !await modelOverride.isChecked() ||
+  if (await roleOverride.getAttribute("aria-checked") !== "true" || await modelOverride.getAttribute("aria-checked") !== "true" ||
       await field(editing, "频道角色").inputValue() !== localRole || !(await editing.innerText()).includes("cross-check")) {
     throw Error("刷新后频道覆盖配置丢失");
   }
-  await roleOverride.uncheck();
-  await modelOverride.uncheck();
+  await roleOverride.click();
+  await modelOverride.click();
   const reset = await save(button(editing, "保存频道配置"), "PATCH", "/members/" + second.id);
   checkInherited(reset);
   await panel.getByText(role, { exact: true }).waitFor();
