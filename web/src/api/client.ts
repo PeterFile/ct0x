@@ -22,6 +22,7 @@ export type RequestOptions = {
   experienceChannel?: string;
   worktreeBranch?: string;
   worktreeOwner?: WorktreeOwner;
+  syncRepositoryName?: string;
   answerOrigin?: DirectAnswerOrigin;
   branchProject?: string;
   confirmReceipt?: (value: unknown) => boolean;
@@ -33,6 +34,7 @@ export type Write = {
   branchProject?: string;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
   worktreeOwner?: WorktreeOwner;
+  syncRepositoryName?: string;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -592,6 +594,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (sync && (!validSyncRequest(write.worktreeOwner, body, path) || pendingWrites().some(item => item.path === path && item.key !== write.key))) {
     throw new ApiError(409, { code: "conflict", message: "同步请求与原工作树不符，请先核对原请求。" });
   }
+  if (sync && !previous && options.syncRepositoryName) write.syncRepositoryName = options.syncRepositoryName;
   if (path === branchesPath && !previous) write.branchProject = options.branchProject;
   const direct = path.startsWith(directChatsPath);
   const answer = method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) ? write.body as AnswerInput : undefined;

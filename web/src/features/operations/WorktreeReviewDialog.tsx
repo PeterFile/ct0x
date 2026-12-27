@@ -227,7 +227,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     const worktreeOwner = { ...owner, sync: { previous_tree_id: tree.id, target_commit: syncPlan.target_commit } };
     setSyncPreview("submitting");
     const result = await write.send<WorktreeSyncResult>(syncPath, "POST", body, {
-      target: taskTitle + " · " + identifier, action: "同步工作树", worktreeOwner,
+      target: taskTitle + " · " + identifier, action: "同步工作树", worktreeOwner, syncRepositoryName: tree.name,
       receipt: receipt => {
         if (!matchesSyncReceipt(receipt, worktreeOwner, body.revision)) {
           throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「写入待确认」核对原请求。" });

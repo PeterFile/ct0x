@@ -339,8 +339,11 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   } else if (sync) {
     action = "核对同步副本";
     warning = "重试会核对原同步结果，必要时继续创建副本。不会更改源分支、运行模型或发布。";
+    const name = typeof write.syncRepositoryName === "string" && write.syncRepositoryName.trim();
+    const commit = write.worktreeOwner?.sync?.target_commit;
+    scope = [name && "仓库 " + name, typeof commit === "string" && "目标提交 " + commit.slice(0, 10)].filter(Boolean).join(" · ");
     if (!validSyncRequest(write.worktreeOwner, write.body, write.path)) blocked = "缺少原工作树、封存或计划版本，请返回任务核对。";
-    evidence = "目标提交　" + (write.worktreeOwner?.sync?.target_commit ?? "") + "\n同步计划　" + field("merge_version");
+    evidence = "目标提交　" + (commit ?? "") + "\n同步计划　" + field("merge_version");
   } else if (last === "apply-worktree") {
     action = "写入分支";
     warning = field("new_branch") ? `可能继续写入新分支 ${field("new_branch")}。` :

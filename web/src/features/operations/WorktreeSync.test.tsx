@@ -191,6 +191,7 @@ it.each(["串仓", "错误树", "断线", "待确认", "刷新失败"])("%s 后�
   unmount();
   render(<Journal onRetry={vi.fn()} />);
   const journal = within(screen.getByRole("article", { name: /工作树 web\/1 仓库 web 同步工作树/ }));
+  expect(journal.getByText("仓库 网页仓 · 目标提交 bbbbbbbbbb")).toBeVisible();
   fireEvent.click(journal.getByRole("button", { name: "重试原请求" }));
   await screen.findByText("已收到同步工作树请求的回执。");
   expect(pendingWrites()).toEqual([]);
@@ -267,7 +268,7 @@ it("迟到的历史回执不能覆盖新副本，原键可以核销该次同步"
   await expect(request(saved.path, { ...saved, worktreeOwner: { ...saved.worktreeOwner!, repository_id: "p" } })).rejects.toMatchObject({ status: 409 });
   expect(writes).toHaveLength(1);
   unmount();
-  await expect(request(saved.path, saved)).resolves.toEqual(receipt);
+  await expect(request(saved.path, { ...saved, syncRepositoryName: "已改名" })).resolves.toEqual(receipt);
   expect(pendingWrites()).toEqual([]);
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
