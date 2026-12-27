@@ -39,6 +39,7 @@ type Instruction struct {
 const publicationNegation = `(?:不要|别|勿|不许|不再|暂不|不准|取消|撤回|撤销|停止|暂停|禁止|无需|不用|不必|先不|不允许|不需要|我会自己|我自己|\b(?:do\s+not|don't|never|stop|cancel|hold\s+off)\b)`
 const publicationRequestPrefix = `(?:(?:请|麻烦|帮我|给我|现在|直接|立即|仅|只|先|再|然后|完成后|完成之后|做好后|做好之后|最后|分别|都|并且?|并|顺便|提交并|一下|please\b|then\b|and\b|now\b)\s*)*`
 const publicationChanges = `(?:(?:本次|这次|当前|这些|刚才|此任务|这个任务)(?:的)?)?(?:改动|修改|变更|代码|提交|成果|分支)`
+const publicationLiteralText = `(?:原话|(?:这|下|[几一二两三四五六七八九十0-9]+)\s*[句行段](?:话|文字|文本|内容)?|(?:(?:新增|增加|添加|补充|追加|插入).*|更新|修改|调整|这些?|此)\s*(?:文字|文本|内容))`
 const publicationPullRequest = `(?:pr|pull\s+request)`
 const publicationPushText = `(?:(?:提交(?:` + publicationChanges + `)?并)?(?:把|将)?(?:` + publicationChanges + `)?(?:推送(?:一下)?|(?:推|发)到远端|(?:推|发)到远程)(?:` + publicationChanges + `)?(?:到|至)?\s*(?:远端|远程|origin|github)?(?:仓库)?|push(?:\s+(?:(?:the|these|my|our|this)\s+)?(?:changes|commits?|branch))?(?:\s+to\s+origin)?)`
 const publicationCreateText = `(?:(?:针对` + publicationChanges + `)?(?:建|创建|开|发起|提|提交|新建)(?:一个|个)?\s*` + publicationPullRequest + `|(?:open|create|submit|raise|send)\s+(?:a\s+)?` + publicationPullRequest + `(?:\s+for\s+(?:this\s+task|these\s+changes))?)`
@@ -56,7 +57,7 @@ var (
 	publicationNoMerge           = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)(?:自动)?(?:合并|合入|merge)(?:\s*(?:the\s+)?pr)?$`)
 	publicationNoPR              = regexp.MustCompile(`(?i)^(?:但|但是|请|也|and\s+|but\s+)?(?:不要|别|不必|不|不用|禁止|do\s+not\s+|don't\s+)` + publicationCreateText + `$`)
 	publicationTaskStart         = regexp.MustCompile(`(?i)^(?:(?:请|帮我|麻烦|先|继续|现在|please\b)\s*)*(?:修复|修改|修正|修一下|更新|实现|调整|处理|补充|增加|新增|添加|优化|完善|改进|改正|改用|完成|解决|重构|清理|删除|移除|write\s+(?:a\s+)?tests?\b|fix\b|repair\b|implement\b|update\b|add\b|change\b|improve\b|refactor\b|remove\b)`)
-	publicationReplacement       = regexp.MustCompile(`(?i)(?:为|改成|换成|改作|(?:修改|调整|替换).*成|叫作?|名为|写成|变成|文字是|内容是|标题是|\b(?:to|to read|with|as|saying|named|called))$|如下|下列|以下|(?:这|下|[几一二两三四五六七八九十0-9]+)\s*[句行段]话?$|(?:原话|文字|文本|内容)$|\b(?:following|below)\b|\b(?:a|this|these|the|one|next)\s+(?:lines?|sentences?|paragraphs?|text)(?:\s+(?:to|in|into)\b.*)?$`)
+	publicationReplacement       = regexp.MustCompile(`(?i)(?:为|改成|换成|改作|叫作?|名为|写成|变成|(?:文字|文本|内容|标题|名称|按钮|标签)(?:是|成)|` + publicationLiteralText + `|\b(?:to|to read|with|as|saying|named|called))$|如下|下列|以下|\b(?:following|below)\b|\b(?:a|this|these|the|one|next)\s+(?:lines?|sentences?|paragraphs?|text)(?:\s+(?:to|in|into)\b.*)?$`)
 	publicationWorkEnd           = regexp.MustCompile(`(?i)(?:之?后|然后|并且?|完再|完|(?:\s+and|\s+then)\s+)(?:再)?`)
 	publicationPrefix            = regexp.MustCompile(`(?i)^` + publicationRequestPrefix)
 	publicationPushOnly          = regexp.MustCompile(`(?i)^` + publicationPushText + `(?:吧|一下| now)?$`)
