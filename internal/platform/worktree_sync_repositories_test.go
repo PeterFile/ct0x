@@ -50,6 +50,21 @@ func TestWorktreeSyncSelectedRepository(t *testing.T) {
 				if _, err := f.s.SyncWorktree(f.ctx, project, id, in, key("wrong-"+keyName)); err == nil {
 					t.Fatal("other repository accepted confirmation")
 				}
+				if tree != trees[1].ID {
+					failSyncReceipt(t, &f.fixture)
+					if _, err := f.s.SyncWorktree(f.ctx, project, tree, in, key(keyName)); !errors.Is(err, domain.Unavailable) {
+						t.Fatalf("missing receipt fault: %v", err)
+					}
+					reopenFixture(t, &f.fixture)
+					old, err := f.s.WorktreeReview(f.ctx, project, tree, domain.WorktreeReviewQuery{})
+					if err != nil || old.ApplyAllowed || old.SyncPreview {
+						t.Fatalf("previous sync still writable: %+v %v", old, err)
+					}
+					refs, err := f.s.ReferenceFiles(f.ctx, f.scope, f.task.ID, "draft")
+					if err != nil || len(refs.Items) != 1 || refs.Items[0].CopyID != trees[0].ID {
+						t.Fatalf("unexpected pending file origins: %+v %v", refs, err)
+					}
+				}
 				synced, err := f.s.SyncWorktree(f.ctx, project, tree, in, key(keyName))
 				if err != nil || synced.AttemptID != id || synced.RepositoryID != extra.ID || synced.PreviousTreeID != tree || synced.TargetCommit != plan.TargetCommit {
 					t.Fatalf("wrong selected receipt: %+v %v", synced, err)
@@ -168,7 +183,6 @@ func TestWorktreeSyncSelectedRepository(t *testing.T) {
 
 func TestWorktreeSyncRetryAfterAnswer(t *testing.T) {
 	f, extra := simulatedRepositoryTask(t, domain.BoundaryEnforced)
-	api := libraryAPI(t, f.fixture)
 	run := f.next(t)
 	trees := selectedTrees(t, f, run)
 	if len(trees) != 2 || trees[1].RepositoryID != extra.ID {
@@ -205,10 +219,15 @@ func TestWorktreeSyncRetryAfterAnswer(t *testing.T) {
 	}
 	in := domain.WorktreeSyncInput{Revision: review.Revision, MergeVersion: plan.Version}
 	url := "/api/v1/projects/" + string(project) + "/attempts/" + string(treeID) + "/worktree/sync"
-	result := libraryResponse[domain.WorktreeSyncResult](t, libraryRequest(t, api, "POST", url, "sync-retry", "", in), 200)
-	if result.AttemptID != run.identity.AttemptID || result.RepositoryID != extra.ID {
-		t.Fatal("wrong predecessor")
+	failSyncReceipt(t, &f.fixture)
+	if res := libraryRequest(t, libraryAPI(t, f.fixture), "POST", url, "sync-retry", "", in); res.Code != 503 {
+		t.Fatalf("missing receipt fault: HTTP %d", res.Code)
 	}
+	reopenFixture(t, &f.fixture)
+	if err := f.s.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	api := libraryAPI(t, f.fixture)
 	restore := func(id domain.ID, key string, expected int) {
 		t.Helper()
 		res := libraryRequest(t, api, "POST", f.path()+"/restore", key, "", domain.RestoreTaskInput{ActiveAttemptID: id})
@@ -216,11 +235,22 @@ func TestWorktreeSyncRetryAfterAnswer(t *testing.T) {
 			t.Fatalf("restore returned %d, want %d", res.Code, expected)
 		}
 	}
+	restore(failed.ID, "pending", 428)
+	f.git(t, "commit", "--allow-empty", "-qm", "advance first baseline")
+	first, err := f.s.SyncWorktree(f.ctx, project, trees[0].ID, syncPreview(t, f, trees[0].ID, false), key("sync-first"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore(failed.ID, "pending-with-current", 428)
+	result := libraryResponse[domain.WorktreeSyncResult](t, libraryRequest(t, api, "POST", url, "sync-retry", "", in), 200)
+	if result.AttemptID != run.identity.AttemptID || result.RepositoryID != extra.ID {
+		t.Fatal("wrong predecessor")
+	}
 	restore(result.AttemptID, "old", 409)
 	restore(failed.ID, "retry", 200)
 	next := f.next(t)
 	current := selectedTrees(t, f, next)
-	if len(current) != 2 || current[1].Worktree.BaseCommit != plan.TargetCommit {
+	if len(current) != 2 || current[0].Worktree.BaseCommit != first.TargetCommit || current[1].Worktree.BaseCommit != plan.TargetCommit {
 		t.Fatal("lost synchronized baseline")
 	}
 	for i, tree := range current {

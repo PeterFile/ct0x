@@ -233,6 +233,19 @@ func (tx syncReceiptTransaction) InsertAudit(event domain.AuditEvent) error {
 	return tx.Transaction.InsertAudit(event)
 }
 
+func failSyncReceipt(t *testing.T, f *fixture) {
+	t.Helper()
+	if err := f.s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service, err := platform.New(f.serviceConfig, syncReceiptFault{f.db}, f.executor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = service.Close() })
+	f.s = service
+}
+
 func TestWorktreeSyncPendingReceipt(t *testing.T) {
 	for _, edit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "resume", true: "retain"}[edit], func(t *testing.T) {
@@ -243,15 +256,7 @@ func TestWorktreeSyncPendingReceipt(t *testing.T) {
 			f.complete(t, first)
 			f.git(t, "commit", "--allow-empty", "-qm", "latest")
 			in := syncPreview(t, f, id, true)
-			if err := f.s.Close(); err != nil {
-				t.Fatal(err)
-			}
-			service, err := platform.New(f.serviceConfig, syncReceiptFault{f.db}, f.executor)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = service.Close() })
-			f.s = service
+			failSyncReceipt(t, &f.fixture)
 			request := func() (domain.WorktreeSyncResult, error) {
 				return f.s.SyncWorktree(f.ctx, f.scope.ProjectID, id, in, key("retry"))
 			}
@@ -274,6 +279,9 @@ func TestWorktreeSyncPendingReceipt(t *testing.T) {
 				}
 				syncFile(t, candidate.Worktree.Path, "draft", "later")
 				syncDiscard(t, f, candidate.TreeID)
+				if syncPreview(t, f, id, true) != in {
+					t.Fatal("discarding an unconfirmed copy changed the original plan")
+				}
 			} else if err != nil || result.TreeID != candidate.TreeID || len(syncOwner(t, f, id).WorktreeSyncs) != 1 {
 				t.Fatalf("lost or duplicated candidate: %+v %v", result, err)
 			}
@@ -334,6 +342,46 @@ func TestWorktreeSyncKeepsPendingAnswerAndPause(t *testing.T) {
 			f.complete(t, next)
 		})
 	}
+}
+
+func TestWorktreeSyncPendingBlocksPreviousDelivery(t *testing.T) {
+	f := newPublicationFixture(t)
+	failSyncReceipt(t, &f.fixture)
+	id, project := f.attempt.ID, f.scope.ProjectID
+	before := f.preview(t, domain.PublicationPush)
+	f.remote(t, before)
+	f.runGit(t, f.source, "commit", "--allow-empty", "-qm", "advanced")
+	plan, err := f.s.WorktreeThreeWay(f.ctx, project, id, before.Revision)
+	if err != nil || !plan.SyncAllowed {
+		t.Fatalf("plan: %v", err)
+	}
+	in := domain.WorktreeSyncInput{Revision: before.Revision, MergeVersion: plan.Version}
+	if _, err := f.s.SyncWorktree(f.ctx, project, id, in, key("pending")); !errors.Is(err, domain.Unavailable) {
+		t.Fatalf("missing receipt fault: %v", err)
+	}
+	review, err := f.s.WorktreeReview(f.ctx, project, id, domain.WorktreeReviewQuery{})
+	if err != nil || review.ApplyAllowed || review.SyncPreview || review.Revision != before.Revision || review.ApplyReason == "" {
+		t.Errorf("original review: %+v %v", review, err)
+	}
+	var patch strings.Builder
+	if err := f.s.WriteWorktreePatch(f.ctx, project, id, before.Revision, &patch); err != nil || !strings.Contains(patch.String(), "+reviewed") {
+		t.Fatalf("original patch unavailable: %v", err)
+	}
+	if _, err := f.s.WorktreePublication(f.ctx, project, id, domain.PublicationPush); !errors.Is(err, domain.PreconditionFailed) {
+		t.Errorf("push preview: %v", err)
+	}
+	push := domain.PublicationInput{Action: domain.PublicationPush, Confirmation: before.Confirmation}
+	if _, err := f.s.PublishWorktree(f.ctx, project, id, push, key("old-confirmation")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Errorf("previous push confirmation: %v", err)
+	}
+	apply := domain.WorktreeApplyInput{Revision: in.Revision, Mode: domain.WorktreeApplyThreeWay, MergeVersion: in.MergeVersion}
+	if _, err := f.s.ApplyWorktree(f.ctx, project, id, apply, key("old-plan")); !errors.Is(err, domain.PreconditionFailed) {
+		t.Errorf("previous merge plan: %v", err)
+	}
+	if f.runGit(t, f.source, "rev-parse", "HEAD") != plan.TargetCommit {
+		t.Error("pending sync allowed the original tree to move the source branch")
+	}
+	f.expectWrites(t, "")
 }
 
 func TestWorktreeSyncRetiresPreviousPublicationAndApply(t *testing.T) {
