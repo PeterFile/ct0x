@@ -54,6 +54,36 @@ afterEach(() => {
   localStorage.clear();
 });
 
+it("默认只读待审核数量，主动切换后读取列表，再次选择当前状态可刷新", async () => {
+  const queries: string[] = [];
+  const writes = await open({ read: params => {
+    queries.push(params.get("status") + "/" + params.get("limit"));
+    return Response.json({ items: [], pending_count: queries.length === 1 ? 0 : 12 });
+  } });
+  const views = within(screen.getByRole("group", { name: "记忆与审核记录" }));
+  const pending = await views.findByRole("button", { name: "待审核 0" });
+  expect(pending).toBeVisible();
+  const entries = button("记忆条目");
+  entries.focus();
+  fireEvent.keyDown(entries, { key: "ArrowRight" });
+  expect(pending).toHaveFocus();
+  fireEvent.keyDown(pending, { key: "ArrowRight" });
+  expect(button("已批准")).toHaveFocus();
+  expect(views.getByRole("button", { pressed: true })).toHaveAccessibleName("记忆条目");
+  expect(queries).toEqual(["pending/1"]);
+  click("已批准");
+  await screen.findByText("暂无已批准的建议");
+  expect(views.getByRole("button", { pressed: true })).toHaveAccessibleName("已批准");
+  expect(button("待审核 12")).toBeVisible();
+  click("已批准");
+  await waitFor(() => expect(queries).toEqual(["pending/1", "approved/10", "approved/10"]));
+  click("记忆条目");
+  expect(await views.findByRole("button", { name: "记忆条目", pressed: true })).toBeVisible();
+  await screen.findByRole("button", { name: "待审核 12" });
+  expect(queries.at(-1)).toBe("pending/1");
+  expect(writes).toEqual([]);
+});
+
 it("待审核和已拒绝的建议与当前记忆隔离，候选和外部出处始终以纯文本展示", async () => {
   const storage = vi.spyOn(Storage.prototype, "setItem");
   const writes = await open({ read: params => Response.json({ items: params.get("status") === "rejected" ?
@@ -131,6 +161,7 @@ it("读取失败或 Bot 不匹配时不伪装为空队列，跨页和切换审�
   click("重新读取建议");
   fireEvent.click(await screen.findByRole("button", { name: "待审核 2" }));
   fireEvent.click(await screen.findByRole("button", { name: "查看更早建议" }));
+  expect(screen.getByRole("button", { name: /^待审核/, pressed: true })).toHaveFocus();
   click("已拒绝");
   await screen.findByText("暂无已拒绝的建议");
   await act(async () => { resolveOld(Response.json({ items: [{ ...suggestion, bot_id: "other" }], pending_count: 2 })); });

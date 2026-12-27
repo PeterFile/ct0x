@@ -39,6 +39,21 @@
   background: var(--track-strong);
   box-shadow: var(--shadow-btn-secondary);
 }
+@supports (anchor-scope: --ui-segment) and (inset: anchor(top)) {
+  .ui-segments {
+    position: relative;
+    anchor-scope: --ui-segment;
+    overflow: clip;
+  }
+  .ui-segments > button[aria-pressed=true] {
+    position: static;
+    anchor-name: --ui-segment;
+  }
+  .ui-segment-mark {
+    position-anchor: --ui-segment;
+    inset: anchor(top) anchor(right) anchor(bottom) anchor(left);
+  }
+}
 .ui-segment-icon { position: relative; display: flex; }
 .ui-segment-icon svg { width: 16px; height: 16px; }
 .ui-segment-label {
