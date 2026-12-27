@@ -1,7 +1,9 @@
-import { useId, useRef } from "react";
+import { useRef } from "react";
 import type { SkillInput, SkillSnapshot } from "../../api/types";
 import type { useSkillDraft } from "./skill-draft";
 import { Check, Form, Submit } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
+import { Textarea } from "../../ui/Textarea";
 import { failure, type PanelContext, type Write } from "./shared";
 
 type Props = { context: PanelContext; write: Write; onSaved: (id: string) => void };
@@ -10,8 +12,6 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
   const { draft, save, clear } = editor;
   const channel = context.taskChannelName ? "#" + context.taskChannelName : "频道 " + context.scope?.channel_id;
   const target = [context.projectName, channel].filter(Boolean).join(" ");
-  const nameHint = useId();
-  const textHint = useId();
   const composing = useRef(false);
   const busy = write.busy || !!draft.pending;
   return <div className="skill-editor">
@@ -33,31 +33,25 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
         onSaved(result.id);
       } else save({ ...draft, pending: false, rejected, submitted: rejected ? undefined : body });
     }}>
-      <div>
-        <label><span>技能名称 <span className="ws-required" aria-hidden="true">*</span></span>
-          <input name="name" aria-describedby={nameHint} placeholder="例如 source-check" required value={draft.name}
-            pattern=".*\S.*" title="请输入技能名称。"
-            autoCapitalize="none" autoComplete="off" spellCheck={false}
-            onCompositionStart={() => { composing.current = true; }}
-            onCompositionEnd={() => { composing.current = false; }}
-            onChange={event => {
-              const name = event.currentTarget.value;
-              event.currentTarget.setCustomValidity(name && !name.trim() ? "请输入技能名称。" : "");
-              save({ name, content: draft.content });
-            }} />
-        </label>
-        <p id={nameHint} className="skill-field-hint">列表名称限小写字母、数字和连字符，最多 64 字符。</p>
-      </div>
-      <div>
-        <label><span>SKILL.md 正文 <span className="ws-required" aria-hidden="true">*</span></span>
-          <textarea name="content" aria-describedby={textHint} rows={12} required value={draft.content}
-            autoCapitalize="none" spellCheck={false} placeholder={"---\nname: source-check\ndescription: 核对材料来源\n---\n\n逐项检查引用与原文。"}
-            onCompositionStart={() => { composing.current = true; }}
-            onCompositionEnd={() => { composing.current = false; }}
-            onChange={event => save({ name: draft.name, content: event.currentTarget.value })} />
-        </label>
-        <p id={textHint} className="skill-field-hint">YAML 头部需有同名的 name 和用途说明 description。</p>
-      </div>
+      <Input label={<span>技能名称 <span className="ws-required" aria-hidden="true">*</span></span>}
+        hint="列表名称限小写字母、数字和连字符，最多 64 字符。"
+        name="name" placeholder="例如 source-check" required value={draft.name}
+        pattern=".*\S.*" title="请输入技能名称。"
+        autoCapitalize="none" autoComplete="off" spellCheck={false}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onChange={event => {
+          const name = event.currentTarget.value;
+          event.currentTarget.setCustomValidity(name && !name.trim() ? "请输入技能名称。" : "");
+          save({ name, content: draft.content });
+        }} />
+      <Textarea label={<span>SKILL.md 正文 <span className="ws-required" aria-hidden="true">*</span></span>} autoGrow={false}
+        hint="YAML 头部需有同名的 name 和用途说明 description。"
+        name="content" rows={12} required value={draft.content}
+        autoCapitalize="none" spellCheck={false} placeholder={"---\nname: source-check\ndescription: 核对材料来源\n---\n\n逐项检查引用与原文。"}
+        onCompositionStart={() => { composing.current = true; }}
+        onCompositionEnd={() => { composing.current = false; }}
+        onChange={event => save({ name: draft.name, content: event.currentTarget.value })} />
       <div className="skill-destination">
         <span>{target}</span>
         <Submit label="保存频道技能草稿" busy={busy} primary />

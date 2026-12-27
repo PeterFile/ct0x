@@ -29,5 +29,5 @@
   .connection-fields { grid-template-columns: minmax(0, 1fr); }
 }
 @media (pointer: coarse) {
-  .ops .provider-connection :is(select, input, button) { min-height: 44px; }
+  .ops .provider-connection :is(select, .ui-field > div, button) { min-height: 44px; }
 }
