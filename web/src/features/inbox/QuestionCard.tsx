@@ -13,7 +13,7 @@ export function useQuestionReceipts(scope: Scope | undefined, revision: number) 
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
   });
   const receipts = useCatalog<Decision>(path || "", revision);
-  const answers = useMemo(() => receipts.data?.filter(item => item.status === "answered" && inlineDecisionKind(item) &&
+  const answers = useMemo(() => receipts.data?.filter(item => item.relay !== "direct_chat" && item.status === "answered" && inlineDecisionKind(item) &&
     item.project_id === scope?.project_id && item.channel_id === scope?.channel_id),
   [receipts.data, scope?.project_id, scope?.channel_id]);
   return { answers, hasReceipts: !!receipts.data?.length || !!receipts.error };
@@ -58,10 +58,11 @@ type Props = {
   busy: boolean;
   pending?: AnswerInput;
   invalid: boolean;
+  unavailable?: boolean;
   expired: boolean;
 };
 
-export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, invalid, expired }: Props) {
+export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQuestionDraft(decision.question), update, submit, busy, pending, invalid, expired, unavailable: readFailed }: Props) {
   const { question, version } = decision;
   const items = question.items ?? [];
   const direct = draft.direct || !items.length;
@@ -81,7 +82,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
     <span>截止 <time dateTime={expires}>{formatDateTime(expires)}</time></span>;
 
   if (question.permission) {
-    const unavailable = !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
+    const unavailable = readFailed || !question.facts?.trim() || question.action !== "native_reply" || invalid || expired || decision.status !== "open";
     const retry = pending && canRetryAnswer(decision, pending);
     return <section className="question-form" aria-label={question.text}>
       <div className="question-heading"><h3 tabIndex={-1}>{question.text}</h3>{deadline}{waitingLabel && <span>{waitingLabel}</span>}</div>
@@ -120,7 +121,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   if (decision.status !== "open" || invalid || expired) {
     const unsent = answerSummary({ version, text: draft.text, answers: draft.answers.filter(value => value.text || value.option_ids?.length) }, question);
     return <div className="question-form">
-      <p role="status">{expired ? "问题已过期" : "问题已失效"} {questionTitle(question, draft.index)}</p>
+      <p role="status">{expired ? "问题已过期" : decision.status === "withdrawn" ? "问题已撤回" : "问题已失效"} {questionTitle(question, draft.index)}</p>
       {question.facts && <p>{question.facts}</p>}
       {pending ? <OriginalAnswer decision={decision} input={pending} /> : unsent && <p>未发送　{unsent}</p>}
     </div>;
@@ -130,7 +131,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
   }));
   const complete = answers.map(value => !!(value.option_ids?.length || value.text));
   const last = draft.index === items.length - 1;
-  const disabled = direct ? !draft.text.trim() : !complete[draft.index];
+  const disabled = readFailed || (direct ? !draft.text.trim() : !complete[draft.index]);
   function send() {
     if (busy || pending || disabled) return;
     if (direct) return submit({ version, text: draft.text.trim() });
@@ -157,7 +158,7 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
     </div>
     {question.facts && <p>{question.facts}</p>}
     {busy ? <p role="status">正在发送答复…</p> : pending ?
-      <OriginalAnswer decision={decision} input={pending} inChat={inline} onRetry={() => submit(pending)} /> : <>
+      <OriginalAnswer decision={decision} input={pending} inChat={inline} onRetry={readFailed ? undefined : () => submit(pending)} /> : <>
       {direct ? <>
         {items.length > 0 && (items.length !== 1 || item.text !== heading) &&
           <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}

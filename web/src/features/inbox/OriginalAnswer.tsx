@@ -1,4 +1,5 @@
 import type { AnswerInput, Decision, Member } from "../../api/types";
+import { matchesDirectAnswer } from "../../api/answers";
 import { answerSummary } from "./answerSummary";
 import { validHandover } from "./Handover";
 import { choiceLabel, validOwnerChoice } from "./OwnerChoices";
@@ -7,6 +8,9 @@ export function canRetryAnswer(decision: Decision, input: AnswerInput, members?:
   if (decision.status !== "open" || input.version !== decision.version ||
       (decision.expires_at && !(Date.parse(decision.expires_at) > Date.now()))) return false;
   const { question } = decision;
+  if (decision.relay === "direct_chat") return matchesDirectAnswer(decision, input) &&
+    (!question.permission || !!question.facts?.trim());
+  if (input.direct_source !== undefined) return false;
   if (decision.kind === "handover") return validHandover(decision, input, members);
   if (question.action === "choose_owner") return validOwnerChoice(decision, input, members) &&
     (input.text === undefined || typeof input.text === "string");
