@@ -645,6 +645,22 @@ it("只高亮有效收件人的首处正文提及，保留无标记、重名、�
   expect(recipients).toHaveTextContent(/蓝鲸 复核.*离任.*other.*仅代码/);
 });
 
+it("已处理的补充不显示停止警告，未接收的投递停止仍有警告", async () => {
+  const items: Message[] = (["processed", "received", "queued"] as const).map((work_input_state, index) => ({
+    ...message, id: "input" + index, sequence: index + 1, source_kind: "local_user_chat", content: "补充" + index,
+    route: { status: "resolved", work_input_state, queue_state: "suppressed" },
+  }));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(...items)));
+  openChat();
+  const [processed, received, stopped] = await screen.findAllByLabelText("消息路由状态");
+  expect(processed).toHaveTextContent("负责人已处理");
+  expect(received).toHaveTextContent("负责人已收到");
+  expect(processed).not.toHaveAttribute("data-queue", "suppressed");
+  expect(received).not.toHaveAttribute("data-queue", "suppressed");
+  expect(stopped).toHaveTextContent("有投递已停止");
+  expect(stopped).toHaveAttribute("data-queue", "suppressed");
+});
+
 it("普通路由不产生状态行，保留异常、补充和排队的独立事实，系统事件打断归组", async () => {
   const routes: Message["route"][] = [
     { status: "resolved", queue_state: "processing" },

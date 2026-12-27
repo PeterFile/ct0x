@@ -24,7 +24,7 @@ import { ExperienceNotice, verifiedShare, type ExperiencePage, type ExperienceSh
 import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
 import { messageNotice } from "./messageNotices";
 import { writeReceipt } from "./WriteReceipt";
-import { decisionAction, routeText } from "./routeLabels";
+import { decisionAction, routeDelivery, routeText } from "./routeLabels";
 import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
 import { useMessageRecovery } from "./MessageRecovery";
@@ -1779,16 +1779,16 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const outcomes = route.delivery_outcomes;
-  const consumed = route.work_input_state === "processed" || route.work_input_state === "received";
-  const failed = route.status === "unavailable" || route.steer_state === "unknown" || (!consumed && route.queue_state === "suppressed") ||
+  const { received, queue } = routeDelivery(route);
+  const failed = route.status === "unavailable" || route.steer_state === "unknown" || queue === "suppressed" ||
     outcomes?.some(item => !["delivered", "queued", "steered", "collecting", "awaiting_decision"].includes(item.status) &&
-      !(item.status === "suppressed" && consumed));
+      !(item.status === "suppressed" && received));
   const showOutcomes = outcomes && (outcomes.length > 1 || (outcomes.length > 0 && !!message.recipient_member_ids?.length) || outcomes.some(item =>
     item.reason || !["delivered", "queued", "steered"].includes(item.status)));
   if (!text && !showOutcomes && !recovery && !canReroute && !failed) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
-    {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={route.queue_state}>
+    {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={queue}>
       {text && <span>{text}</span>}
       {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
       {explanation && <details key={explanation}><summary>安排详情</summary><p>{explanation}</p></details>}
