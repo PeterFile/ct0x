@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
+import { branchesPath } from "../../api/directChats";
 import type { AnswerInput, Decision } from "../../api/types";
 import { useCatalog } from "../../api/queries";
 import { confirmedAnswer } from "../../api/answers";
@@ -58,7 +59,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
     const saved = readJournal()?.find(item => item.key === write.key);
     if (detail.blocked || detail.unavailable || !saved || saved.method !== write.method || saved.path !== write.path || saved.skillChecksum !== write.skillChecksum ||
         saved.skillCommit !== write.skillCommit || saved.experienceChannel !== write.experienceChannel ||
-        saved.worktreeBranch !== write.worktreeBranch ||
+        saved.worktreeBranch !== write.worktreeBranch || saved.branchProject !== write.branchProject ||
         JSON.stringify(saved.answerOrigin) !== JSON.stringify(write.answerOrigin) ||
         JSON.stringify(saved.body) !== JSON.stringify(write.body)) {
       setFailure(detail.blocked || detail.unavailable || "原请求已变化，请重新核对本浏览器的暂存记录。");
@@ -77,7 +78,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
       onRetry(write, result);
     } catch (error) {
       setFailure(`${detail.resource} ${detail.action}　${errorText(error)}`);
-      if (detail.decision?.relay === "direct_chat") onRefreshQuestions?.();
+      if (detail.decision?.relay === "direct_chat" || write.path === branchesPath) onRefreshQuestions?.();
     }
     finally { inFlight.current = false; setBusy(""); }
   }
@@ -109,6 +110,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
               {detail.warning && <p className="write-warning">{detail.warning}</p>}
               {detail.blocked && <p role="status">{detail.blocked}</p>}
               {detail.unavailable && <p role="status">{detail.unavailable}{" "}
+                {write.path === branchesPath && <button type="button" className="button-link" onClick={onRefreshQuestions}>重新核对来源</button>}
                 {write.path.endsWith("/answer") && <button type="button" className="button-link" onClick={() => {
                   refresh();
                   onRefreshQuestions?.();

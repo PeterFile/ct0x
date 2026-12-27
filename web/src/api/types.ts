@@ -158,8 +158,29 @@ export interface DirectChatInput {
   project_id?: ID;
 }
 
+export type BranchSource = { message_id: ID } & (
+  | { project_id: ID; channel_id: ID; subarea_id?: ID; direct_chat_id?: never }
+  | { direct_chat_id: ID; project_id?: never; channel_id?: never; subarea_id?: never }
+);
+
+export interface BranchInput {
+  source: BranchSource;
+  bot_id: ID;
+  title?: string;
+  model?: BotModel;
+}
+
+export interface ChatBranch {
+  source: BranchSource;
+  source_title: string;
+  message_count: number;
+  anchor_message_id: ID;
+  model?: BotModel;
+}
+
 export interface DirectChat extends DirectChatInput {
   id: ID;
+  branch?: ChatBranch;
   bot_name: string;
   bot_avatar: BotAvatar;
   project_name?: string;
@@ -392,6 +413,7 @@ export interface ReplySteps {
 
 export interface Message extends Scope {
   direct_chat_id?: ID;
+  inherited_author?: string;
   subarea_id?: ID;
   subarea_entry?: boolean;
   references?: MessageReference[];
@@ -1366,6 +1388,7 @@ export type REST = {
   "PUT /api/v1/bots/{bot}": Command<BotInput, Bot>;
   "GET /api/v1/direct-chats": Paged<DirectChat>;
   "POST /api/v1/direct-chats": Command<DirectChatInput, DirectChat>;
+  "POST /api/v1/direct-chats/branches": Command<BranchInput, DirectChat>;
   "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
   "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
   "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
