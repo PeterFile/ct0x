@@ -5,6 +5,15 @@ async page => {
   const menu = page.getByRole("dialog", { name: "子区", exact: true });
   const branch = button(page, "子区 整理导出");
   const waiting = "整理导出，1 项待答";
+  const checkDraft = async (address, draft, heading) => {
+    await heading.waitFor();
+    const form = page.getByRole("form", { name: address, exact: true });
+    const editor = form.getByRole("textbox", { name: "消息", exact: true });
+    await editor.waitFor();
+    if (await editor.getAttribute("aria-description") !== address || await editor.inputValue() !== draft) {
+      throw Error("输入框目的地或草稿不符，预期" + address);
+    }
+  };
   await page.setViewportSize({ width: 1280, height: 800 });
   await button(page, "测试").click();
   await button(page, "群").click();
@@ -25,7 +34,7 @@ async page => {
   await checkTip("添加附件或引用文件、任务", "above", "附件");
   await page.screenshot({ path: "composer-tip.png" });
   await input.fill("频道草稿");
-  await page.getByRole("form", { name: "发到 #群", exact: true }).getByText("发到 #群", { exact: true }).waitFor();
+  await checkDraft("发到 #群", "频道草稿", page.getByRole("heading", { name: "群", exact: true }));
   await button(page, "子区").press("Enter");
   await menu.getByRole("searchbox").waitFor();
   await checkTip("创建", "below");
@@ -47,8 +56,33 @@ async page => {
     throw Error("退出引用选择器时丢失创建草稿或原焦点");
   }
   await menu.getByLabel("需求", { exact: true }).fill("整理导出样本");
-  await menu.getByRole("combobox", { name: "负责人", exact: true }).selectOption({ label: "小林" });
-  await button(menu, "创建并开始").click();
+  const assignee = menu.getByRole("combobox", { name: "负责人", exact: true });
+  if (await page.evaluate(() => CSS.supports("appearance", "base-select"))) {
+    const before = await assignee.inputValue();
+    await assignee.press("Space");
+    await page.keyboard.press("End");
+    if (!await assignee.evaluate(node => node.querySelector("option:focus-visible")?.selected === false)) {
+      throw Error("键盘没有移到未选中的负责人");
+    }
+    await page.keyboard.press("Escape");
+    if (!await menu.isVisible() || await assignee.inputValue() !== before || !await assignee.evaluate(node => node === document.activeElement)) {
+      throw Error("取消选择改变了负责人或丢失焦点");
+    }
+    await assignee.click();
+    await assignee.getByRole("option", { name: "小林", exact: true }).click();
+  } else {
+    await assignee.selectOption({ label: "小林" });
+  }
+  const selected = await assignee.inputValue();
+  if (!selected) throw Error("未选中负责人");
+  const [created] = await Promise.all([
+    page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/subareas")),
+    button(menu, "创建并开始").click(),
+  ]);
+  const submitted = created.postDataJSON();
+  if (submitted.assignee_member_id !== selected || submitted.title !== "整理导出" || submitted.description !== "整理导出样本") {
+    throw Error("创建子区时提交的负责人或草稿不符");
+  }
   const choice = root => root.getByRole("radio", { name: "JSON", exact: true });
   await timeline.getByText("选择导出格式", { exact: true }).waitFor();
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();
@@ -77,7 +111,7 @@ async page => {
   await timeline.getByRole("form", { name: "纳入周末样本吗？" }).waitFor();
   if (await input.inputValue()) throw Error("主频道草稿串入子区");
   await input.fill("子区草稿");
-  await page.getByRole("form", { name: "发到 整理导出", exact: true }).getByText("发到 整理导出", { exact: true }).waitFor();
+  await checkDraft("发到 整理导出", "子区草稿", page.getByRole("region", { name: "当前子区" }).getByText("整理导出", { exact: true }));
   await page.reload();
   await timeline.getByRole("form", { name: "纳入周末样本吗？" }).waitFor();
   if (await input.inputValue() !== "子区草稿") throw Error("刷新丢失子区草稿");
