@@ -171,7 +171,8 @@
   font-size: var(--text-compact);
   color: var(--color-muted);
 }
-.usage-overview strong { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.02em; color: var(--color-heading); }
+.usage-overview dl { min-width: 0; margin: 0; }
+.usage-overview .ui-kit { padding: 12px 16px; }
 .usage-bar {
   display: flex;
   gap: 1px;
@@ -187,27 +188,28 @@
 .usage-numbers, .usage-costs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-5);
+  gap: var(--space-2);
   margin: 0;
 }
-.usage-numbers > div, .usage-costs > div { min-width: 0; }
-.usage-numbers dt, .usage-costs dt, .usage-axis, .usage-peak, .usage-record small, .usage-ranking small, .usage-detail, .usage-summary small {
+.usage-numbers > div, .usage-costs > div {
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+.usage-record small, .usage-ranking small, .usage-detail, .usage-summary small {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
 .usage-numbers dt { display: flex; align-items: center; gap: 6px; }
 .usage-numbers dd, .usage-costs dd {
-  margin: var(--space-1) 0 0;
-  color: var(--color-heading);
-  font-weight: var(--weight-medium);
+  font-size: var(--text-title);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
 }
-.usage-numbers dd { font-size: var(--text-body); }
 .usage-summary .usage-numbers dt::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-indicator); flex: none; }
 .usage-summary .usage-numbers div:nth-child(2) dt::before { background: var(--color-success); }
 .usage-summary .usage-numbers div:nth-child(3) dt::before { background: var(--color-link); }
 .usage-summary .usage-numbers div:nth-child(4) dt::before { background: var(--color-warning); }
-.usage-costs { border-top: var(--border-rule); padding-block-start: 10px; }
-.usage-costs dd { font-size: var(--text-small); }
 .usage-costs .usage-unknown dd, .usage-limits { color: var(--color-warning); }
 @container usage-facts (width >= 37rem) {
   .usage-unreported:nth-child(3) { grid-column: span 2; }
@@ -217,25 +219,17 @@
 .usage-limits { font-size: var(--text-meta); font-weight: var(--weight-normal); }
 details[open] > summary .usage-limits { display: none; }
 @container usage-facts (width < 37rem) {
-  .usage-numbers, .usage-costs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 18px; }
-  .usage-numbers > div, .usage-costs > div {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 2px 6px;
-    align-items: baseline;
-    justify-content: space-between;
-  }
-  .usage-numbers dd, .usage-costs dd { margin: 0 0 0 auto; font-size: var(--text-compact); }
-  .usage-costs .usage-unreported { grid-column: 1 / -1; justify-content: flex-start; }
-  .usage-costs .usage-unreported dd { margin: 0; }
+  .usage-numbers, .usage-costs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .usage-numbers > div, .usage-costs > div { padding: 10px 12px; }
+  .usage-numbers dd, .usage-costs dd { font-size: var(--text-body); }
+  .usage-costs .usage-unreported { grid-column: 1 / -1; }
 }
 @container usage-facts (width < 21rem) {
-  .usage-overview strong[data-long] { font-size: var(--text-title); }
+  .usage-overview [data-long] dd { font-size: var(--text-title); }
   .usage-numbers > [data-long], .usage-costs > [data-long] { grid-column: 1 / -1; }
 }
 @container usage-facts (width < 17rem) {
-  .usage-numbers > div { display: block; }
-  .usage-costs { grid-template-columns: minmax(0, 1fr); }
+  .usage-numbers, .usage-costs { grid-template-columns: minmax(0, 1fr); }
 }
 .usage-analysis {
   display: grid;
@@ -281,115 +275,14 @@ details[open] > summary .usage-limits { display: none; }
   transform: rotate(45deg);
 }
 .usage-trend h3 { line-height: var(--control-height-sm); }
-.usage-trend p { font-size: var(--text-meta); color: var(--color-muted); }
-.usage-trend p strong { font-size: var(--text-compact); color: var(--color-heading); }
-.usage-trend p small { flex-basis: 100%; }
-.usage-trend .usage-period { display: none; }
-.usage-chart-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: stretch;
-  min-height: 120px;
-}
-.usage-peak { max-width: 100%; overflow-wrap: anywhere; align-self: start; line-height: 1; }
-.usage-chart {
-  display: flex;
-  flex: 1 1 10rem;
-  min-width: 0;
-  min-height: 120px;
-  align-items: stretch;
-  position: relative;
-  border-bottom: var(--border-rule);
-}
-.usage-chart::before, .usage-chart::after {
-  content: "";
-  position: absolute;
-  inset: 25% 0;
-  border-block: var(--border-rule);
-  pointer-events: none;
-}
-.usage-chart::after { inset: 50% 0 auto; border-bottom: 0; }
-.usage-chart button {
-  position: relative;
-  flex: 1;
-  border: 0;
-  border-radius: var(--radius-xs);
-  padding: 0;
-  background: transparent;
-}
-.usage-chart button:hover:not(:disabled) { background-color: var(--color-hover); border-color: transparent; }
-.usage-chart button:focus-visible { background: var(--color-selected-strong); }
-.usage-chart svg {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  pointer-events: none;
-  fill: var(--color-indicator);
-}
-.usage-chart line { stroke: var(--color-indicator); stroke-width: 2; }
-.usage-chart button[data-highlight=true] rect { fill: var(--color-mention); }
-.usage-chart button[data-highlight=true] i { background: var(--color-mention); }
-@media (any-pointer: coarse) {
-  .usage-trend .usage-chart-wrap { display: block; min-height: auto; }
-  .usage-chart::before, .usage-chart::after,
-  .usage-trend .usage-peak, .usage-trend .usage-chart svg { display: none; }
-  .usage-trend .usage-chart {
-    display: grid;
-    min-height: auto;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px var(--space-3);
-    background: none;
-    border: 0;
-  }
-  .usage-chart button { min-height: 44px; }
-  .usage-trend .usage-period {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0 6px;
-    width: 100%;
-    padding-block: 4px 7px;
-    text-align: start;
-    color: var(--color-secondary);
-    font-size: var(--text-meta);
-    font-weight: var(--weight-normal);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .usage-period strong { color: var(--color-heading); }
-  @container trend (width < 19rem) {
-    .usage-period strong { flex-basis: 100%; }
-  }
-  .usage-period i, .usage-period::after {
-    position: absolute;
-    inset: auto auto 0 0;
-    height: 3px;
-    border-radius: var(--radius-xs);
-    background: var(--color-indicator);
-  }
-  .usage-period::after { content: ""; width: 100%; height: 1px; background: var(--color-rule); }
-  .usage-period i { z-index: 1; }
-  .usage-period i::after {
-    content: "";
-    position: absolute;
-    left: max(0px, 100% - 6px);
-    bottom: 0;
-    width: 6px;
-    height: 6px;
-    background: inherit;
-  }
+.usage .ui-chart.usage-trend { display: block; }
+.usage-trend .ui-chart-heading small { display: block; }
+.usage-trend .ui-chart-value { font-size: var(--text-title); line-height: var(--leading-body); }
+@container trend (width < 19rem) {
+  .usage-trend .ui-chart-period strong { flex-basis: 100%; }
 }
 @media (forced-colors: active) {
-  .usage-chart svg { forced-color-adjust: none; fill: ButtonText; }
-  .usage-chart line { stroke: ButtonText; }
-  .usage-chart button[data-highlight=true] rect { fill: Highlight; }
-  .usage-trend .usage-day::before, .usage-chart i { forced-color-adjust: none; background: ButtonText; }
-  .usage-chart button[data-highlight=true] i { background: Highlight; }
+  .usage-trend .usage-day::before { forced-color-adjust: none; background: ButtonText; }
 }
 .usage-ranking ol { list-style: none; max-height: 196px; overflow: auto; margin: 0; padding: 2px; display: grid; gap: 2px; }
 .usage-ranking li { min-width: 0; container: rank / inline-size; }
