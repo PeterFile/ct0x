@@ -263,7 +263,7 @@
 .message[data-grouped="true"] { margin-top: 0; padding-block: 3px; }
 .message:not([data-outgoing="true"]):is(:hover, :focus-within, [data-menu-open="true"]) { background: var(--color-message-hover); }
 .message[data-replying=true] { background: var(--color-message-hover); }
-.message[data-located=true] {
+.message[data-located=true][aria-current="location"] {
   background: var(--color-brand-soft);
 }
 .reply-marker { display: inline-flex; vertical-align: middle; margin-inline-start: 4px; color: var(--color-accent); }
@@ -590,7 +590,7 @@
   transition: opacity var(--motion-fast) var(--motion-ease);
 }
 .message:not(.member-notice) > .message-actions { grid-area: 4 / 1; }
-@media (hover: hover) and (pointer: fine) {
+@media (hover: hover) and (pointer: fine) and (width >= 44rem) {
   .message > .message-body > header { min-height: 32px; }
   .message:not(:has(> .message-actions > .reply-progress)) > .message-body > header > .message-heading { padding-inline-end: 56px; }
   .message[data-grouped=true]:not([data-outgoing="true"]):not(:has(> .message-actions > .reply-progress)) > .message-body { padding-inline-end: 98px; }
@@ -779,7 +779,7 @@
   .message[data-outgoing="true"] {
     grid-template-columns: minmax(0, 1fr) auto fit-content(min(86%, 38rem));
   }
-  @media (hover: hover) and (pointer: fine) {
+  @media (hover: hover) and (pointer: fine) and (width >= 44rem) {
     .message[data-outgoing="true"] > .message-actions:not(:has([role=status], [role=alert])) {
       position: absolute;
       grid-area: auto;
@@ -1529,7 +1529,7 @@
   .upload-progress button { min-height: 36px; min-width: 36px; }
 }
 
-@media (hover: none), (pointer: coarse) {
+@media (hover: none), (pointer: coarse), (width < 44rem) {
   .message-subarea .message-menu-trigger { width: 38px; height: 44px; }
   .message-actions {
     opacity: 1;

@@ -1,13 +1,14 @@
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, errorText, request } from "../../api/client";
-import { branchesPath, directChatsPath, directPath } from "../../api/directChats";
+import { branchesPath, directChatsPath, directPath, validBranchSource } from "../../api/directChats";
 import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
-import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Project, ProviderStatus } from "../../api/types";
+import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { BotChoices, BotPortrait } from "../members/Bots";
-import { AgentDirectory, ModelFields } from "../members/ModelFields";
+import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
+import { readSourceMessage } from "../chat/history";
 import "./direct-chats.css";
 
 export type DirectList = {
@@ -193,4 +194,57 @@ export function DirectHeader({ chat }: { chat?: DirectChat }) {
       <small><span>{chat.bot_name} · {chat.project_name || "未关联项目"}</span>{chat.read_only && " · 只读"}</small>
     </div>
   </div>;
+}
+
+export function BranchOrigin({ chat, chats, blocked, onReturn }: {
+  chat: DirectChat; chats?: DirectChat[]; blocked: boolean; onReturn: (source: BranchSource, message: Message) => void;
+}) {
+  const request = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const branch = chat.branch;
+  const source = branch?.source;
+  const model = branch?.model;
+  const readOnly = blocked || chat.read_only;
+  useLayoutEffect(() => {
+    setBusy(false);
+    setFailure("");
+    return () => { request.current?.abort(); request.current = null; };
+  }, [chat.id, chat.project_id, readOnly, source?.message_id, source?.direct_chat_id, source?.channel_id, source?.subarea_id]);
+
+  async function locate() {
+    if (request.current || readOnly) return;
+    const parent = chats?.find(item => item.id === source?.direct_chat_id);
+    if (!validBranchSource(source) || (source.direct_chat_id
+      ? !parent || parent.id === chat.id || parent.read_only || parent.project_id !== chat.project_id
+      : source.project_id !== chat.project_id)) {
+      setFailure("原消息已不可用。");
+      return;
+    }
+    const controller = new AbortController();
+    request.current = controller;
+    setBusy(true);
+    try {
+      const message = await readSourceMessage(source, chat.project_id, controller.signal);
+      if (!controller.signal.aborted) onReturn(source, message);
+    } catch (error) {
+      if (!controller.signal.aborted) setFailure("无法返回原消息，" + errorText(error));
+    } finally {
+      if (!controller.signal.aborted) {
+        request.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  if (!branch) return null;
+  return <section className="branch-origin" aria-label="分支来源">
+    <span>来自「{branch.source_title}」 · 继承 {branch.message_count} 条
+      {model && " · " + [model.provider_id, model.model, model.thinking_level && (levels.get(model.thinking_level) ?? model.thinking_level)].filter(Boolean).join(" · ")}
+    </span>
+    {!readOnly && <button type="button" className="button-link" disabled={busy} onClick={locate}>
+      {busy ? "正在定位…" : failure ? "重新定位" : "返回原消息"}
+    </button>}
+    {failure && !readOnly && <span role="alert">{failure}</span>}
+  </section>;
 }

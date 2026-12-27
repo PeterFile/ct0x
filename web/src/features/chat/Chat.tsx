@@ -24,7 +24,7 @@ import { ConstraintNotice, useConstraintNotices } from "./ConstraintNotice";
 import { messageNotice } from "./messageNotices";
 import { writeReceipt } from "./WriteReceipt";
 import { decisionAction, routeText } from "./routeLabels";
-import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline } from "./history";
+import { inChat, messageLookup, useFeed, useScrollReveal, useTimeline, type MessageJump } from "./history";
 import { DirectActivity, DirectRead } from "./DirectActivity";
 import { useMessageRecovery } from "./MessageRecovery";
 import { ChatChanges } from "../changes/ChatChanges";
@@ -229,7 +229,7 @@ type Props = {
   inbox?: InboxChannel;
   onRead?: (channel: InboxChannel) => void;
   readOnly?: boolean;
-  jump?: { id: string; ticket: number; focusNotice?: boolean };
+  jump?: MessageJump;
   mention?: { id: string; ticket: number };
   decisionsByMessage?: ReadonlyMap<string, Decision>;
   answersByMessage?: ReadonlyMap<string, Decision>;
@@ -288,7 +288,7 @@ export function Chat({
   const tokenCounterRef = useRef(0);
   const [policyAttempt, setPolicyAttempt] = useState(draft.recipients.length ? 1 : 0);
   const policy = useQuery<Policy>(policyAttempt ? path + "/policy" : "", policyRevision + policyAttempt);
-  const feed = useFeed(path, messageRevision, activityFresh, subareaId);
+  const feed = useFeed(path, messageRevision, activityFresh, subareaId, jump?.source && (direct?.project_id ?? jump.source.project_id ?? ""));
   const constraints = useConstraintNotices(path, composerOnly ? undefined : subareaId, feed.items);
   const timeline = useTimeline(path, visible, feed, jump, subareaId, onLocate, layoutSignal, direct?.first_unread_message_id);
   const noticeButton = useRef<HTMLButtonElement>(null);
@@ -1240,7 +1240,7 @@ export function Chat({
               waiting.single.version === decision.version && steps?.question_message_id === message.id;
             const questionCard = hasQuestionCard && decision && onAnswer && <DecisionCard inline key={`${decision.id}:${decision.version}`}
               direct={direct} unavailable={questionChecking || !!questionError}
-              focused={!!direct && decision.status === "open" && timeline.located === message.id}
+              focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
               <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
@@ -1317,7 +1317,7 @@ export function Chat({
             </button>;
             if (entry) return <Fragment key={message.id}>
               {separators}
-              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id}
+              <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
                 onContextMenu={openMessageMenu} onKeyDown={menuKey} aria-current={timeline.located === message.id ? "location" : undefined}>
                 {entry}
                 {branchAction && trigger}
@@ -1330,7 +1330,7 @@ export function Chat({
             if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
               return <Fragment key={message.id}>
                 {separators}
-                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id}
+                <article className="message member-notice" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
                   aria-current={timeline.located === message.id ? "location" : undefined}
                   data-grouped={false} data-replying={draft.quote?.id === message.id}
                   data-menu-open={messageMenu?.id === message.id || undefined} onContextMenu={openMessageMenu} onKeyDown={menuKey}>
@@ -1351,7 +1351,7 @@ export function Chat({
             }
             return <Fragment key={message.id}>
               {separators}
-              <article className="message" data-message={message.id} data-located={timeline.located === message.id}
+              <article className="message" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
                 data-inherited={inherited || undefined}
                 aria-current={timeline.located === message.id ? "location" : undefined}
                 data-grouped={grouped} data-outgoing={outgoing} data-replying={draft.quote?.id === message.id}
