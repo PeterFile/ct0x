@@ -69,6 +69,25 @@ it("在选择框内取消不关闭依赖图，切换任务后再按 Escape 返�
   expect(writes).toEqual([]);
 });
 
+it("筛选前置任务时回车不提交，组字期间保留筛选，首次取消仅清空搜索", async () => {
+  const others = Array.from({ length: 8 }, (_, i) => ({ ...root, id: "other-" + i, title: "其他任务 " + i }));
+  const { writes } = setup([root, report, ...others]);
+  const { view, dialog } = await openGraph();
+  const filter = view.getByRole("searchbox", { name: "筛选前置任务" });
+  filter.focus();
+  fireEvent.change(filter, { target: { value: "其他" } });
+  expect(view.queryByRole("checkbox", { name: root.title })).toBeNull();
+  expect(fireEvent.keyDown(filter, { key: "Enter" })).toBe(false);
+  fireEvent.keyDown(filter, { key: "Escape", isComposing: true });
+  expect(filter).toHaveValue("其他");
+  fireEvent.keyDown(filter, { key: "Escape" });
+  expect(filter).toHaveFocus();
+  expect(filter).toHaveValue("");
+  expect(view.getByRole("checkbox", { name: root.title })).toBeChecked();
+  expect(dialog).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 it("按前置状态分组并在图内保存汇合关系，禁用多级下游并保留实际前置方向", async () => {
   const publish = { ...report, id: "e", title: "发布周报", depends_on: ["d"] };
   const { writes } = setup([root, second, report, review, publish]);

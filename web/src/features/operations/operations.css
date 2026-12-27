@@ -1072,14 +1072,7 @@
 }
 .task-stop strong { font-size: var(--text-body); color: var(--color-heading); }
 .task-stop > p { color: var(--color-secondary); }
-.task-stop label {
-  display: grid;
-  gap: 6px;
-  font-size: var(--text-meta);
-  font-weight: var(--weight-semibold);
-  color: var(--color-secondary);
-}
-.task-stop textarea { min-height: 56px; font-weight: var(--weight-normal); color: var(--color-text); }
+.task-stop textarea { min-height: 56px; resize: vertical; }
 .ops[data-section="tasks"] .technical-facts {
   border-radius: var(--radius-control);
 }
@@ -1121,6 +1114,8 @@
   gap: 10px;
 }
 .task-create-goal { gap: 6px; }
+.task-create-goal .ws-field > .ui-field { font-weight: var(--weight-normal); letter-spacing: normal; }
+.task-create-options-body textarea { resize: vertical; }
 .task-create .ws-field > div label { display: inline; font-size: var(--text-small); }
 .task-create .ws-field small { font-weight: var(--weight-normal); }
 .task-create-hint, .task-create-pending {
