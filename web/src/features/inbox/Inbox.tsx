@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Tabs } from "../../ui/Tabs";
+import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
@@ -377,12 +378,10 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         {transfer && <HandoverChoices decision={decision} info={transfer} draft={draft} members={roster}
           loading={load && choices.revision !== decision.version + lookup} error={choices.error}
           load={() => setLookup(previous => previous + 1)} update={values => update({ ...draft, ...values })} />}
-        <label className="answer-note">
-          {owner ? <span>补充说明（选填）</span> : handover ? <span>交接补充（选填）</span> :
-            (!question.options?.length || draft.text) && <span>{question.options?.length ? "补充或另答" : "答复"}</span>}
-          <textarea aria-label="答复" value={draft.text} placeholder={owner ? undefined : handover ? "补充交接说明" : question.options?.length ? "补充或另答" : "写下你的答复"}
-            onChange={event => update({ ...draft, text: event.target.value })} rows={question.options?.length ? 1 : 3} />
-        </label>
+        <Textarea className="answer-note" aria-label="答复" autoGrow={false} rows={question.options?.length ? 1 : 3}
+          label={owner ? "补充说明（选填）" : handover ? "交接补充（选填）" : question.options?.length ? draft.text && "补充或另答" : "答复"}
+          placeholder={owner ? undefined : handover ? "补充交接说明" : question.options?.length ? "补充或另答" : "写下你的答复"}
+          value={draft.text} onValueChange={text => update({ ...draft, text })} />
         {consequence && selectedOption?.effect !== "cancel" && <p className="handover-consequence">{consequence}</p>}
         {handover && (draft.option !== "" || draft.member) && !canAnswer && !transfer?.stale &&
           <p role="alert">请重新核对接手人和当前选项。</p>}

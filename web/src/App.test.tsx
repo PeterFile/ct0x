@@ -1546,6 +1546,29 @@ describe("原生工作台", () => {
     expect(searches.map(url => [url.pathname, url.searchParams.get("q"), url.searchParams.get("fuzzy")])).toEqual(Array(3).fill([`${c("p1")}/history`, "订单", "1"]));
   });
 
+  it("顶栏搜索组字时保留焦点，确认后只提交一次并保留选区", async () => {
+    const { reads, options } = setup();
+    options.historyPaged = true;
+    render(<App />);
+    await openChannel();
+    const input = screen.getByRole("searchbox", { name: "搜索历史" }) as HTMLInputElement;
+    act(() => { input.focus(); });
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "ding" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.submit(input.form!);
+    expect(input).toHaveFocus();
+    expect(reads.some(path => path.includes("/history?"))).toBe(false);
+    fireEvent.compositionEnd(input, { target: { value: "订单" } });
+    input.setSelectionRange(1, 2);
+    fireEvent.submit(input.form!);
+    await screen.findByText("第一组搜索结果");
+    expect(reads.filter(path => path.includes("/history?"))).toHaveLength(1);
+    expect(new FormData(input.form!).get("q")).toBe("订单");
+    expect(input).toHaveFocus();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([1, 2]);
+  });
+
   it("未切换频道时，输入满 200 毫秒才按最新词搜索一次", async () => {
     const { reads, options } = setup();
     options.historyPaged = true;

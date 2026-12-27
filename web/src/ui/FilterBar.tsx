@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, Plus, Search, X } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent, useSpring, useTransform } from "motion/react";
 import { Button } from "./Button";
+import { Input } from "./Input";
 import { fastSpring, spring, useReduce } from "./useReduce";
 import "./filter-bar.css";
 
@@ -163,12 +164,9 @@ function FilterChoices({ definition, selected, onApply, text }: {
   const options = definition.options.filter(option => option.label.toLocaleLowerCase().includes(needle));
   const tabStop = definition.single ? options.find(item => draft.includes(item.value)) ?? options[0] : undefined;
   return <>
-    <div className="filter-search">
-      <Search size={16} aria-hidden />
-      <input ref={input} className="ui-kit ui-field" type="search" aria-label={"搜索" + definition.label}
-        placeholder={definition.placeholder ?? "搜索" + definition.label + "…"} value={search}
-        onChange={event => setSearch(event.target.value)} />
-    </div>
+    <Input ref={input} className="filter-search" leadingIcon={<Search size={16} aria-hidden />}
+      type="search" aria-label={"搜索" + definition.label} placeholder={definition.placeholder ?? "搜索" + definition.label + "…"}
+      value={search} onValueChange={setSearch} />
     <div className="filter-options" role={definition.single ? "radiogroup" : "group"} aria-label={definition.label}>
       {options.map(({ value, label, count }) => {
         const checked = draft.includes(value);
@@ -237,24 +235,22 @@ export function FilterBar<Key extends string>({ definitions, value, onChange, re
   }
 
   return <fieldset className="ui-kit filter-bar" aria-label={label} disabled={disabled} data-reduce={reduce}>
-    <div className="filter-search">
-      <Search size={20} aria-hidden />
-      <input type="search" ref={search} className="ui-kit ui-field" aria-label={searchLabel} placeholder={placeholder}
-        value={composition ?? value.search} onCompositionStart={event => setComposition(event.currentTarget.value)}
-        onCompositionEnd={event => { setComposition(null); updateSearch(event.currentTarget.value); }}
-        onChange={event => composition === null ? updateSearch(event.target.value) : setComposition(event.target.value)}
-        onKeyDown={event => {
-          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          if (event.key === "Enter") event.preventDefault();
-          if (event.key === "Escape" && value.search) {
-            event.preventDefault();
-            event.stopPropagation();
-            updateSearch("");
-          }
-        }} />
-      {value.search && <button type="button" aria-label="清空搜索" className="filter-dismiss"
-        onClick={() => { updateSearch(""); search.current?.focus(); }}><X size={16} aria-hidden /></button>}
-    </div>
+    <Input type="search" ref={search} className="filter-search" size="sm" leadingIcon={<Search className="filter-search-icon" size={20} aria-hidden />}
+      aria-label={searchLabel} placeholder={placeholder} value={composition ?? value.search}
+      onCompositionStart={event => setComposition(event.currentTarget.value)}
+      onCompositionEnd={event => { setComposition(null); updateSearch(event.currentTarget.value); }}
+      onValueChange={next => composition === null ? updateSearch(next) : setComposition(next)}
+      onKeyDown={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Enter") event.preventDefault();
+        if (event.key === "Escape" && value.search) {
+          event.preventDefault();
+          event.stopPropagation();
+          updateSearch("");
+        }
+      }}
+      trailing={value.search && <button type="button" aria-label="清空搜索" className="filter-dismiss"
+        onClick={() => { updateSearch(""); search.current?.focus(); }}><X size={16} aria-hidden /></button>} />
     {visible.map(item => {
       const selected = value.filters[item.id] ?? [];
       const summary = selected.map(id => item.options.find(option => option.value === id)?.label ?? id).join(text.separator);

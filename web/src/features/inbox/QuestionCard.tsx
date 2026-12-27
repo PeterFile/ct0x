@@ -3,6 +3,7 @@ import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } f
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import { formatDateTime } from "../../ui/format";
+import { Textarea } from "../../ui/Textarea";
 import { inlineDecisionKind, questionTitle } from "./inboxData";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
@@ -162,8 +163,8 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
       {direct ? <>
         {items.length > 0 && (items.length !== 1 || item.text !== heading) &&
           <ol>{items.map(entry => <li key={entry.id}>{entry.text}</li>)}</ol>}
-        <textarea aria-label="回复全部问题" placeholder="写下你的答复…" rows={3} value={draft.text}
-          onChange={event => update({ ...draft, text: event.target.value })} />
+        <Textarea aria-label="回复全部问题" placeholder="写下你的答复…" autoGrow={false} rows={3} value={draft.text}
+          onValueChange={text => update({ ...draft, text })} />
       </> : <fieldset key={item.id} aria-label={item.text}>
         <legend>{item.text !== heading && item.text} <span>{multiple ? "可多选" : "单选"}</span></legend>
         {item.options.map((option, index) => <label className="decision-option" key={option.id}>
@@ -176,10 +177,8 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
             </strong>}
           </span></span>
         </label>)}
-        <label className="answer-note">{answer?.text && <span>其他答案或补充</span>}
-          <textarea aria-label="自定义或补充" placeholder="其他答案或补充" rows={1} value={answer?.text ?? ""}
-            onChange={event => setAnswer({ text: event.target.value })} />
-        </label>
+        <Textarea className="answer-note" label={answer?.text && "其他答案或补充"} aria-label="自定义或补充"
+          placeholder="其他答案或补充" autoGrow={false} rows={1} value={answer?.text ?? ""} onValueChange={text => setAnswer({ text })} />
         {!multiple && !!ids.length && <button type="button" className="button-link question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</button>}
       </fieldset>}
       <div className="question-actions">
