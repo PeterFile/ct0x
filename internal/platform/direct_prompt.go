@@ -107,9 +107,10 @@ type directPlan struct {
 	req     domain.RunRequest
 	workKey string
 	next    sessionContinuation
+	docs    checkedBotDocuments
 }
 
-func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, docs checkedBotDocuments, plan directPlan) (preparedBotSession, sessionContinuation, error) {
+func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJob, plan directPlan) (preparedBotSession, sessionContinuation, error) {
 	prepared, err := prepareBotSession(directRef(j.chat), func() (data botSessionData, err error) {
 		c, err := s.directChat(r, j.chat.ID)
 		if err != nil {
@@ -141,7 +142,7 @@ func (s *Service) directSession(ctx context.Context, r domain.Reader, j directJo
 			return r.Skills(j.turn.Scope, "", q)
 		}
 		data.references = func(ref botSessionRef, scope domain.Scope) []botSessionReference {
-			return docs.references(r, ref, scope, now())
+			return plan.docs.references(r, ref, scope, now())
 		}
 		return data, nil
 	})
@@ -209,12 +210,12 @@ func (s *Service) copyDirectFile(work *os.Root, a domain.Attachment) error {
 	return nil
 }
 
-func (s *Service) directProtectedPaths(ctx context.Context, node domain.ExecutionNodeID) ([]string, error) {
+func (s *Service) directProtectedPaths(r domain.Reader, node domain.ExecutionNodeID) ([]string, error) {
 	protected, err := s.protectedHostPaths()
 	if err != nil {
 		return nil, err
 	}
-	roots, err := view(ctx, s, func(r domain.Reader) ([]string, error) { return r.DirectProtectedPaths(node) })
+	roots, err := r.DirectProtectedPaths(node)
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +229,7 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 	if err != nil {
 		return p, err
 	}
-	protected, err := s.directProtectedPaths(ctx, j.node.ID)
+	protected, err := view(ctx, s, func(r domain.Reader) ([]string, error) { return s.directProtectedPaths(r, j.node.ID) })
 	if err != nil {
 		return p, err
 	}
@@ -256,9 +257,9 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 			}
 		}
 	}
-	docs := s.checkBotDocuments(ctx, directRef(j.chat))
+	p.docs = s.checkBotDocuments(ctx, directRef(j.chat))
 	err = s.read(ctx, func(r domain.Reader) error {
-		prepared, next, err := s.directSession(ctx, r, *j, docs, p)
+		prepared, next, err := s.directSession(ctx, r, *j, p)
 		if err != nil {
 			return err
 		}
@@ -291,12 +292,12 @@ func (s *Service) prepareDirect(ctx context.Context, j *directJob) (p directPlan
 	return p, nil
 }
 
-func (s *Service) checkDirectWork(ctx context.Context, j directJob, p directPlan) error {
+func (s *Service) checkDirectWork(r domain.Reader, j directJob, p directPlan) error {
 	work, key, err := s.directWork(j.chat.ID, false)
 	if err != nil || work != p.req.CWD || key != p.workKey {
 		return domain.PreconditionFailed
 	}
-	current, err := s.directProtectedPaths(ctx, j.node.ID)
+	current, err := s.directProtectedPaths(r, j.node.ID)
 	if err != nil || !slices.Equal(current, p.req.Boundary.ProtectedHomes) {
 		return domain.Forbidden
 	}

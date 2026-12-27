@@ -615,7 +615,7 @@ export interface DecisionQuestion {
   requested_task?: TaskInput;
 }
 
-export interface Decision extends Scope {
+interface DecisionFields extends Scope {
   subarea_id?: ID;
   author_name?: string;
   id: ID;
@@ -628,7 +628,6 @@ export interface Decision extends Scope {
   authority_generation?: number;
   owner_member_id?: ID;
   kind: DecisionKind;
-  relay: "task_owner" | "origin_channel";
   status: "open" | "answered" | "withdrawn";
   source_message_id: ID;
   author_member_id: ID;
@@ -648,10 +647,22 @@ export interface Decision extends Scope {
   withdrawn_at?: Timestamp;
 }
 
+export type DirectDecision = DecisionFields & {
+  relay: "direct_chat";
+  direct_chat_id: ID;
+  direct_chat_title: string;
+  bot_id: ID;
+  author_turn_id: ID;
+  native_reply_state?: "sending" | "received" | "resumed";
+};
+
+export type Decision = DirectDecision | (DecisionFields & { relay: "task_owner" | "origin_channel" });
+
 export interface AnswerInput {
   permission?: "allow_once" | "deny_once";
   answers?: QuestionAnswer[];
   chat_source?: Scope & { message_id: ID; subarea_id?: ID };
+  direct_source?: { direct_chat_id: ID; message_id: ID };
   version: number;
   text?: string;
   option_index?: number;
@@ -1373,6 +1384,7 @@ export type REST = {
   "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
   "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
   "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
+  "GET /api/v1/direct-chats/{chat}/decisions": Paged<Decision>;
   "POST /api/v1/direct-chats/{chat}/reconcile": Command<{ turn_id: ID }, DirectReconciliation>;
   "POST /api/v1/direct-chats/{chat}/read": Command<{ through_message_id: ID }, DirectChat>;
   "POST /api/v1/direct-chats/{chat}/attachments": Command<Blob, Attachment> & { query: { name: string } };

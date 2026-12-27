@@ -34,13 +34,14 @@ const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,COALESCE((
 const decisionFrom = ` FROM decisions d
 	JOIN projects p ON p.id=d.project_id JOIN channels c ON c.id=d.channel_id AND c.project_id=d.project_id`
 
-const decisionSelect = `SELECT ` + decisionColumns + `,NULL` + decisionFrom
+const decisionSelect = `SELECT ` + decisionColumns + `,NULL,'','',''` + decisionFrom
 
 func scanDecision(row scanner) (d domain.Decision, err error) {
 	err = row.Scan(&d.ID, &d.ProjectID, &d.ChannelID, &d.ProjectName, &d.ChannelName, &d.SubareaID, &d.AnswerProgress, &d.AuthorName, &d.TaskID, &d.TaskRevision, &d.AssignmentID,
 		&d.MandateID, &d.AuthorityGeneration, &d.OwnerMemberID, &d.Kind, &d.Relay, &d.Status, &d.SourceMessageID, &d.AuthorMemberID,
 		&d.AuthorTurnID, &d.Version, jsonInto(&d.Question), &d.AnswerID, &d.AnswerText, &d.AnswerOptionIndex, &d.AnswerMessageID,
-		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.UnavailableOptionIndices))
+		when(&d.CreatedAt), maybeWhen(&d.ExpiresAt), maybeWhen(&d.AnsweredAt), maybeWhen(&d.WithdrawnAt), &d.NativeReplyState, jsonInto(&d.Answers), jsonInto(&d.UnavailableOptionIndices),
+		&d.DirectChatID, &d.DirectChatTitle, &d.BotID)
 	switch d.NativeReplyState {
 	case domain.NativeReceived:
 		d.AnswerProgress = domain.AnswerReceived
@@ -87,12 +88,22 @@ const pendingDecisionFilter = `d.recipient_id='user' AND d.status='open'
 		AND (` + decisionSourceCurrent + `)`
 
 func (r repository) PendingDecisions(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL`+decisionFrom+` WHERE `+pendingDecisionFilter, s)
-	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{nowUTC()}, args...)...)
+	query, args := decisionScope(decisionSelect+` WHERE `+pendingDecisionFilter, s)
+	at := nowUTC()
+	if s == (domain.Scope{}) {
+		query = `SELECT * FROM (` + query + ` UNION ALL ` + directDecisionSelect + `
+			AND d.status='open' AND h.chat_id IS NULL AND (d.expires_at IS NULL OR d.expires_at>?)) d WHERE 1`
+		args = []any{defaultWorkspaceID, domain.LocalUser, at}
+	}
+	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(d.CreatedAt, d.ID) }, query, "d.created_at, d.id", append([]any{at}, args...)...)
 }
 
 func (r repository) DecisionReceipts(s domain.Scope, q domain.PageQuery) (domain.Page[domain.Decision], error) {
-	query, args := decisionScope(`SELECT `+decisionColumns+`,NULL`+decisionFrom+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
+	query, args := decisionScope(decisionSelect+` WHERE d.recipient_id='user' AND d.status='answered'`, s)
+	if s == (domain.Scope{}) {
+		query = `SELECT * FROM (` + query + ` UNION ALL ` + directDecisionSelect + ` AND d.status='answered') d WHERE 1`
+		args = []any{defaultWorkspaceID, domain.LocalUser}
+	}
 	return readPage(r, scanDecision, q, func(d domain.Decision) []string { return timeKey(*d.AnsweredAt, d.ID) }, query, "d.answered_at, d.id", args...)
 }
 
@@ -192,6 +203,9 @@ func (r repository) Decision(id domain.ID) (domain.Decision, error) {
 }
 
 func (r repository) WithdrawNativeQuestions(at time.Time) error {
+	if err := r.exec(`UPDATE direct_questions SET status='withdrawn',withdrawn_at=? WHERE status='open'`, stamp(at)); err != nil {
+		return err
+	}
 	query := `UPDATE decisions SET status='withdrawn',withdrawn_at=?
 		WHERE status='open' AND question_json->>'action'='native_reply'`
 	return r.exec(query, stamp(at))

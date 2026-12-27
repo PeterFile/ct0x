@@ -133,6 +133,37 @@ type changeRequest interface {
 	decodeRequest(http.ResponseWriter, *http.Request) bool
 }
 
+type decisionAnswerRequest struct {
+	domain.AnswerInput
+}
+
+func (body *decisionAnswerRequest) decodeRequest(w http.ResponseWriter, r *http.Request) bool {
+	raw, ok := readBody(w, r, true)
+	if !ok || !decodeJSONBody(w, raw, &body.AnswerInput) {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		writeProblem(w, domain.Invalid)
+		return false
+	}
+	if strings.HasPrefix(r.PathValue("decision"), domain.DirectQuestionPrefix) {
+		if len(fields) != 3 || fields["direct_source"] == nil || fields["version"] == nil ||
+			fields["text"] == nil && fields["answers"] == nil && fields["permission"] == nil {
+			writeProblem(w, domain.Invalid)
+			return false
+		}
+	} else {
+		for key := range fields {
+			if strings.EqualFold(key, "direct_source") {
+				writeProblem(w, domain.Invalid)
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (noBody) decodeRequest(w http.ResponseWriter, r *http.Request) bool {
 	raw, ok := readBody(w, r, false)
 	if !ok {

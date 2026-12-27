@@ -1,4 +1,6 @@
 import { channelPath, streamKey } from "../../api/client";
+import { inQuestionChat } from "../../api/answers";
+import { directChatsPath, directPath } from "../../api/directChats";
 import type { Decision, DecisionQuestion, DirectChat, InboxChannel, Message, Scope } from "../../api/types";
 
 export function inlineDecisionKind({ kind, question, owner_member_id }: Decision) {
@@ -19,10 +21,18 @@ export function questionSummary(question: DecisionQuestion) {
   return !question.permission && question.items && question.items.length > 1 ? `${title} 共 ${question.items.length} 题` : title;
 }
 
+export function matchesQuestionMessage(message: Message, decision: Decision, retiredChatId?: string) {
+  if (decision.relay !== "direct_chat") return !message.direct_chat_id;
+  const projectId = retiredChatId === decision.direct_chat_id && decision.status !== "open" ? "" : message.project_id;
+  return message.direct_chat_id === decision.direct_chat_id && projectId === decision.project_id &&
+    message.source_kind === "member" && message.sender_id === decision.bot_id && message.id === decision.source_message_id;
+}
+
 export function questionPreview(message: Message, decision?: Decision) {
   if (!decision || decision.status !== "open" || inlineDecisionKind(decision) !== "question" ||
     decision.question.permission || message.source_kind !== "member" || !message.id || !message.sender_id ||
-    decision.source_message_id !== message.id || decision.author_member_id !== message.sender_id ||
+    !matchesQuestionMessage(message, decision) || decision.source_message_id !== message.id ||
+    (decision.relay !== "direct_chat" && decision.author_member_id !== message.sender_id) ||
     decision.project_id !== message.project_id || decision.channel_id !== message.channel_id ||
     decision.subarea_id !== message.subarea_id || decision.task_id !== message.task_id ||
     decision.expires_at && !(Date.parse(decision.expires_at) > Date.now())) return;
@@ -62,23 +72,26 @@ export function summarizeInbox(channels: InboxChannel[] = [], chats: DirectChat[
     unread += channel.unread;
     mentions += channel.mentions;
   }
-  return { channels, direct, channelUnread, byPath, projects, unread, mentions };
+  const directById = new Map(chats.map(chat => [chat.id, chat]));
+  return { channels, direct, directById, channelUnread, byPath, projects, unread, mentions };
 }
 
 export type InboxSummary = ReturnType<typeof summarizeInbox>;
 export type InboxTab = "unread" | "mentions" | "pending" | "answered";
 
 type Location = Scope & { subarea_id?: string; subarea_name?: string; project_name?: string; channel_name?: string };
-export type InboxRow = { origin: Location; count: number; waiting: number; decisions: Decision[] };
+export type InboxRow = { origin: Location; direct?: DirectChat; count: number; waiting: number; decisions: Decision[] };
 type Section = { name: string; count: number; waiting: number; rows: Map<string, InboxRow> };
 
 export function groupInbox(tab: InboxTab, summary: InboxSummary, decisions: Decision[], waiting: ReadonlySet<string>) {
   const sections = new Map<string, Section>();
   function add(origin: Location, count: number, decision?: Decision) {
-    const id = origin.project_id;
-    const path = streamKey(channelPath(origin), decision ? undefined : origin.subarea_id);
-    const group = sections.get(id) ?? { name: origin.project_name || "未命名项目", count: 0, waiting: 0, rows: new Map<string, InboxRow>() };
-    const row: InboxRow = group.rows.get(path) ?? { origin, count: 0, waiting: 0, decisions: [] };
+    const direct = decision?.relay === "direct_chat" ? summary.directById.get(decision.direct_chat_id) : undefined;
+    if (decision?.relay === "direct_chat" && (!inQuestionChat(decision, direct) || decision.status !== (tab === "answered" ? "answered" : "open"))) return;
+    const id = direct ? directChatsPath : origin.project_id;
+    const path = direct ? directPath(direct.id) : streamKey(channelPath(origin), decision ? undefined : origin.subarea_id);
+    const group = sections.get(id) ?? { name: direct ? "私聊" : origin.project_name || "未命名项目", count: 0, waiting: 0, rows: new Map<string, InboxRow>() };
+    const row: InboxRow = group.rows.get(path) ?? { origin, direct, count: 0, waiting: 0, decisions: [] };
     if (decision) row.decisions.push(decision);
     if (decision && !count) {
       row.waiting++;

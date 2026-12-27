@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import { directChatsPath, directPath } from "./api/directChats";
+import { inQuestionChat } from "./api/answers";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
 import type { AgentProfile, AnswerInput, Channel, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
@@ -21,7 +22,7 @@ import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { DeadLetters } from "./features/chat/DeadLetters";
 import { useExperienceShares, type ExperiencePage } from "./features/chat/ExperienceNotice";
 import { ChangeProjects } from "./features/changes/ChangeProjects";
-import { clearSentAnswer } from "./features/chat/answers";
+import { answerDraftKey, clearSentAnswer } from "./features/chat/answers";
 import { clearSentDraft } from "./features/chat/draft";
 import { useRunTargets } from "./features/chat/RunDestination";
 import { ExecutorSwitch } from "./features/chat/ExecutorSwitch";
@@ -291,8 +292,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || page === "bots" || loadMembers ? `${api}/providers` : "", providerRevision);
-  const decisionRevision = revision("decision") + projectRevision + revision("channel");
-  const receiptRevision = decisionRevision + revision("turn") + revision("delivery") + Number(status === "live");
+  const decisionRevision = revision("decision") + bindingRevision + revision("channel");
+  const receiptRevision = decisionRevision + revision("turn") + revision("delivery");
+  const directMessageRevision = revision("direct_chat", { entity_id: directId });
+  const directQuestionRevision = directMessageRevision + revision("decision") + bindingRevision + revision("bot");
+  const directHistory = useCatalog<Decision>(direct ? directPath(direct.id) + "/decisions" : "", directQuestionRevision);
+  const directQuestions = useMemo(() => {
+    const pending = new Map<string, Decision>();
+    const history = new Map<string, Decision>();
+    for (const item of directHistory.data ?? []) {
+      if (!inQuestionChat(item, direct)) continue;
+      const target = item.status === "open" ? pending : history;
+      target.set(item.source_message_id, item);
+    }
+    return { pending, history };
+  }, [directHistory.data, direct]);
   const answerRevision = revision("decision", scope) + revision("turn", scope) + revision("delivery", scope) + Number(status === "live");
   const { answers, hasReceipts } = useQuestionReceipts(!scopeArchived && (path === answerChannel || path === subareaChannel || scopedPage === "tasks") ? scope : undefined, answerRevision);
   const answersByMessage = useMemo(() => new Map(answers?.map(item => [item.source_message_id, item])), [answers]);
@@ -304,24 +318,27 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       .then(() => invalidate("inbox"), () => {});
   }, []);
   const decisions = useCatalog<Decision>(`${api}/me/pending-decisions`, decisionRevision);
-  const unresolved = useMemo(() => decisions.data?.filter(decision => decision.status === "open"), [decisions.data]);
+  const decisionsReady = decisions.revision === decisionRevision && !decisions.error;
+  const unresolved = useMemo(() => decisions.data?.filter(item => item.status === "open" &&
+    (item.relay !== "direct_chat" || inQuestionChat(item, summary.directById.get(item.direct_chat_id)))), [decisions.data, summary.directById]);
   const writes = useMemo(pendingWrites, [journalRevision]);
   const waiting = useMemo(() => new Set(unresolved?.filter(item => pendingDecisionAnswer(item, writes)).map(item => item.id)), [unresolved, writes]);
-  const actionable = useMemo(() => unresolved?.filter(item => !waiting.has(item.id)), [unresolved, waiting]);
+  const actionable = useMemo(() => unresolved?.filter(item => !waiting.has(item.id) &&
+    (!item.expires_at || Date.parse(item.expires_at) > Date.now())), [unresolved, waiting, decisionRevision]);
   const channelItems = useMemo(() =>
-    unresolved?.filter(decision => decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
+    unresolved?.filter(decision => decision.relay !== "direct_chat" && decision.project_id === projectId && decision.channel_id === channelId) ?? [], [unresolved, projectId, channelId]);
   useEffect(() => {
     const now = Date.now();
     let next = Infinity;
-    for (const item of channelItems) {
-      if (!item.task_id || !item.expires_at) continue;
+    for (const item of unresolved ?? []) {
+      if (!item.expires_at) continue;
       const deadline = Date.parse(item.expires_at);
       if (deadline > now) next = Math.min(next, deadline);
     }
     if (!Number.isFinite(next)) return;
     const timer = setTimeout(() => invalidate("decision"), Math.min(next - now, 2147483647));
     return () => clearTimeout(timer);
-  }, [channelItems]);
+  }, [unresolved, decisionRevision]);
   const channelDecisions = useMemo(() => channelItems.filter(item => !waiting.has(item.id)), [channelItems, waiting]);
   const decisionsFor = useCallback((areaId?: string) => {
     const byMessage = new Map<string, Decision>();
@@ -671,10 +688,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(undefined);
   }
 
-  function refreshDecisions(_receipt?: Decision, issue = "") {
+  function refreshDecisions(receipt?: Decision, issue = "") {
     setAnswerIssue(issue);
     invalidate("decision");
-    invalidate("message");
+    if (receipt?.relay === "direct_chat" || issue) refreshDirect();
+    if (receipt?.relay !== "direct_chat") invalidate("message");
+  }
+
+  function refreshQuestions() {
+    invalidate("decision");
+    refreshDirect();
   }
 
   function channelJump(id: string) {
@@ -759,7 +782,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       taskDrafts.clearCollaboration(write.path, write.body);
     }
     if (write.method === "POST" && write.path.endsWith("/work-inputs") && result) taskDrafts.clearInput(write.path, write.body);
-    if (write.path.endsWith("/answer") && result) clearSentAnswer(write.path, write.body as AnswerInput);
+    if (write.path.endsWith("/answer") && result) {
+      const receipt = result as Decision;
+      if (receipt.relay === "direct_chat") {
+        const key = answerDraftKey(receipt);
+        localStorage.removeItem(key);
+        window.dispatchEvent(new CustomEvent(key, { detail: receipt }));
+      } else clearSentAnswer(write.path, write.body as AnswerInput);
+    }
     if (write.path.endsWith("/messages") && result) clearSentDraft(write.path, write.body);
     if (write.method === "POST" && write.path.endsWith("/subareas") && result) {
       if (!taskDrafts.clear(write.path, write.body)) clearSentSubarea(write.path, write.body);
@@ -922,7 +952,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     const visible = !inbox && !page && (!mobile || (pane === "chat" && !panel));
     if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
-      messageRevision={revision("direct_chat", { entity_id: direct.id })} activityFresh={status === "live"}
+      messageRevision={directMessageRevision} activityFresh={status === "live"}
+      decisionsByMessage={directQuestions.pending} answersByMessage={directQuestions.history} onAnswer={refreshDecisions}
+      questionError={directHistory.error || directList.error || decisions.error}
+      questionChecking={!directReady || !decisionsReady || directHistory.revision !== directQuestionRevision}
+      onRefreshQuestions={refreshQuestions}
       jump={jump?.path === location ? jump : undefined}
       uploads={chatUploads.uploads.filter(entry => entry.path === location)} onUpload={files => chatUploads.add(location, files)}
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
@@ -1017,7 +1051,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}
-        decisions={decisions.error ? undefined : decisions.data} tasks={tasks.data} members={members.data}
+        decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
+        onRefreshQuestions={refreshQuestions} questionRevision={decisionRevision + directRevision}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={<>
       {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
@@ -1026,6 +1061,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       focused={inbox.focused} activeTab={inbox.tab} onTab={changeInboxTab} onClose={closeInbox}
       onRead={() => { invalidate("inbox"); if (summary.direct.length) refreshDirect(); }} onJump={jumpFromInbox}
       onDirect={(id, message) => jumpFromInbox({ directId: id }, message)} directError={directList.error}
+      directChecking={!directReady || !decisionsReady} onRefresh={refreshQuestions}
       onOrigin={item => jumpFromInbox(item, item.answer_message_id ?? item.source_message_id, item.status === "open" ? item : undefined)}
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <div role="status">
