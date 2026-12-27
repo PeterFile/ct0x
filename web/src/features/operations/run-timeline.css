@@ -11,7 +11,6 @@
   flex-wrap: wrap;
 }
 .run-timeline-head h4 { margin-inline-end: auto; scroll-margin-block-start: 100px; }
-.run-timeline-head .button-link { padding-inline: var(--space-1); min-height: 28px; font-size: var(--text-compact); }
 .run-timeline > p { font-size: var(--text-compact); }
 .run-cutoff, .run-result[data-tone=warning], .run-result[data-state=uncertain] { color: var(--color-warning); }
 .ops-timeline {
@@ -79,7 +78,7 @@
   .run-evidence-body .ops-facts > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }
 @media (pointer: coarse) {
-  .ops-timeline button, .ops-timeline .button-link, .run-timeline-head .button-link { min-height: 44px; }
+  .ops-timeline button, .ops-timeline .button-link { min-height: 44px; }
   .ops-timeline > li:has(.run-event button)::before { top: 19px; }
   .ops-timeline > li:not(:last-child):has(.run-event button)::after { top: 28px; }
   .ops-timeline > li:not(:last-child):has(+ li .run-event button)::after { bottom: -24px; }

@@ -8,6 +8,7 @@ import type { ApiRequest } from "../../api/client";
 import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, FileChange, Member, Page, RunChanges, Scope, Task, UnknownAttempt } from "../../api/types";
+import { CursorPagination } from "../../ui/Pagination";
 
 type MessageOrigin = { message_id: string } & (
   | { project_id: string; channel_id: string; subarea_id?: string }
@@ -128,7 +129,7 @@ export function useRead<T>(context: Pick<PanelContext, "request" | "revision">, 
 }
 
 export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false,
-  nextLabel = "下一页", firstLabel = "回到第一页") {
+  nextLabel = "下一页", firstLabel = "回到第一页", paginationLabel = "分页") {
   type Position = { path: string; cursors: string[]; previous?: { data: Result; before?: string; revision: number } };
   const [page, setPage] = useState<Position>(() => ({ path, cursors: initialBefore ? [initialBefore] : [] }));
   const current: Position = page.path === path ? page : { path, cursors: [] };
@@ -153,17 +154,18 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
     if (result.loading) return;
     setPage({ path, cursors, previous: result.data && { before, revision: context.revision, data: result.data } });
   }
+  const first = () => setPage({ path, cursors: [] });
+  const firstControl = before && <CursorPagination aria-label={paginationLabel} first={{ label: firstLabel, onClick: first }} />;
   const controls = retain ? <div className="button-row">
     {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> : <>
       <span role="alert">{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</span>
       <Button type="button" variant="link" onClick={result.retry}>重试翻页</Button>
     </>}
-  </div> : next || before ? <div className="button-row">
-    {before && <button type="button" disabled={result.loading} onClick={() => navigate([])}>{firstLabel}</button>}
-    {next && <button type="button" disabled={result.loading} onClick={() => navigate([...current.cursors, next])}>{nextLabel}</button>}
-  </div> : null;
-  return { ...result, data, error: retain ? undefined : result.error, controls, before,
-    nextFailed: !!(retain && target && result.error), first: () => setPage({ path, cursors: [] }) };
+  </div> : <CursorPagination aria-label={paginationLabel} disabled={result.loading}
+    first={before ? { label: firstLabel, onClick: () => navigate([]) } : undefined}
+    next={next ? { label: nextLabel, onClick: () => navigate([...current.cursors, next]) } : undefined} />;
+  return { ...result, data, error: retain ? undefined : result.error, controls, before, first, firstControl,
+    nextFailed: !!(retain && target && result.error) };
 }
 
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;

@@ -17,7 +17,7 @@ const member: Member = { id: "member", project_id: "p", channel_id: "c", bot_id:
   avatar: bot.avatar, provider_id: bot.provider_id, role: bot.role, model: bot.model, status: "active", join_kind: "manual", created_at };
 const providers = [accountDriver("test", "本地测试")];
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
-const toggle = (name: string) => fireEvent.click(screen.getByRole("checkbox", { name }));
+const toggle = (name: string) => fireEvent.click(screen.getByRole("switch", { name }));
 const choose = () => {
   click("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "选用已有 Bot" }));
@@ -51,7 +51,7 @@ it("频道按需读取 Bot，禁止重复加入，允许离席 Bot 重入并显�
   choose();
   expect(await screen.findByRole("button", { name: "在席" })).toBeDisabled();
   click("复核");
-  expect(screen.getByRole("checkbox", { name: "覆盖角色" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "覆盖角色" })).not.toBeChecked();
   expect(within(screen.getByRole("dialog", { name: "将 Bot 加入频道" })).getByText("核对资料")).toBeVisible();
   toggle("覆盖模型");
   click(/^选择 Agent/);
@@ -66,6 +66,32 @@ it("频道按需读取 Bot，禁止重复加入，允许离席 Bot 重入并显�
     bot_id: "bot", bot_overrides: { model: { provider_id: "test", model: "", thinking_level: "" } },
   }]]);
   expect(screen.getByRole("button", { name: "添加成员" })).toHaveFocus();
+});
+
+it.each(["覆盖角色", "覆盖模型"])("只切换「%s」也会拦截离开，放弃后恢复继承", async name => {
+  const request = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ items: [bot] }));
+  vi.stubGlobal("fetch", request);
+  open([]);
+  choose();
+  fireEvent.click(await screen.findByRole("button", { name: "复核" }));
+  expect(screen.getByRole("switch", { name: "覆盖角色" })).toHaveFocus();
+  const control = screen.getByRole("switch", { name });
+  fireEvent.click(screen.getByText(name));
+  expect(control).toBeChecked();
+  expect(screen.getByText("未保存")).toBeVisible();
+  click("返回 Bot 列表");
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  expect(control).toBeDisabled();
+  click("继续编辑");
+  expect(control).toBeEnabled();
+  expect(control).toBeChecked();
+  click("返回 Bot 列表");
+  click("放弃修改");
+  expect(screen.getByRole("searchbox", { name: "搜索 Bot" })).toHaveFocus();
+  click("复核");
+  expect(screen.getByRole("switch", { name })).not.toBeChecked();
+  expect(screen.queryByText("未保存")).toBeNull();
+  expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
 
 it("角色可单独覆盖，失联时保留草稿，收到错误频道回执时继续保留原请求", async () => {
@@ -98,6 +124,8 @@ it("角色可单独覆盖，失联时保留草稿，收到错误频道回执时�
   click("加入频道");
   await screen.findByRole("button", { name: "原样重试" });
   expect(restored).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "覆盖角色" })).toBeDisabled();
+  expect(screen.getByRole("switch", { name: "覆盖模型" })).toBeDisabled();
   expect(JSON.parse(String(writes[0].body))).toEqual({ bot_id: bot.id, bot_overrides: { role: "只校验数字" } });
   click("原样重试");
   expect(await screen.findByText(/频道配置回执与原请求不符/)).toBeVisible();
@@ -134,7 +162,7 @@ it("编辑频道配置时读取 Bot 默认值，可重试并独立恢复角色�
   expect(screen.queryByRole("button", { name: "选择头像" })).toBeNull();
   toggle("覆盖角色");
   expect(screen.getByText("核对资料")).toBeVisible();
-  expect(screen.getByRole("checkbox", { name: "覆盖模型" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "覆盖模型" })).toBeChecked();
   toggle("覆盖模型");
   expect(screen.getByText(/本地测试 default-model 高/)).toBeVisible();
   click("保存频道配置");

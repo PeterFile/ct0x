@@ -100,14 +100,14 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
   const anchor = log.project_id && log.channel_id && log.session_id && log.first_run_id;
   const rounds = usePage<SessionLog>(context, grouped && anchor ? query(sessionLogsPath, {
     project_id: log.project_id, channel_id: log.channel_id, session_id: log.session_id, anchor_run_id: log.first_run_id, limit: "10",
-  }) : "", undefined, true, "更早的轮次");
+  }) : "", undefined, true, "更早的轮次", undefined, "会话轮次分页");
   if (grouped && !anchor) return <p role="alert">缺少会话或首轮标识，无法核对轮次。</p>;
   const items = grouped ? rounds.data?.items : [log];
   if (items?.some(item => !item.id || item.project_id !== log.project_id || item.channel_id !== log.channel_id ||
       item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
     return <div role="alert">轮次与当前会话不符。
       {grouped && <Button type="button" variant="link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</Button>}
-      {rounds.before && <button type="button" onClick={rounds.first}>回到第一页</button>}
+      {rounds.firstControl}
     </div>;
   }
   if (!items && rounds.before && rounds.error) return <>
@@ -191,7 +191,8 @@ function SidebarLog({ log, context }: LogProps) {
 }
 
 export function SidebarLogs({ context, sessionID, memberID }: { context: PanelContext; sessionID: string; memberID: string }) {
-  const logs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, session_id: sessionID, limit: "5" }), undefined, true, "更早的会话");
+  const logs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, session_id: sessionID, limit: "5" }),
+    undefined, true, "更早的会话", undefined, "会话日志分页");
   const mismatch = logs.data?.items.some(log => !log.id || log.session_id !== sessionID || log.member_id !== memberID ||
     log.channel_id !== context.scope?.channel_id || log.project_id !== context.scope?.project_id);
   return <section className="session-logs" aria-label="会话日志">
@@ -201,6 +202,6 @@ export function SidebarLogs({ context, sessionID, memberID }: { context: PanelCo
       {!logs.data?.items.length && <p className="session-note">暂无运行记录。</p>}
       {logs.controls}
     </Data>
-    {logs.before && (mismatch || (!logs.data && logs.error)) && <button type="button" onClick={logs.first}>回到第一页</button>}
+    {(mismatch || (!logs.data && logs.error)) && logs.firstControl}
   </section>;
 }

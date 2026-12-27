@@ -1,0 +1,111 @@
+.ui-treemap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 16 / 9;
+  isolation: isolate;
+  container: treemap / size;
+  font-size: var(--text-compact);
+  line-height: 16px;
+  color: var(--fg);
+}
+.ui-treemap > :first-child { position: absolute; inset: 0; }
+.ui-treemap-tile {
+  position: absolute;
+  overflow: hidden;
+  border-radius: min(8px, 16%);
+  background: var(--treemap-7);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  text-align: start;
+}
+.ui-treemap-tile[data-tone="1"] { background: var(--treemap-1); }
+.ui-treemap-tile[data-tone="2"] { background: var(--treemap-2); }
+.ui-treemap-tile[data-tone="3"] { background: var(--treemap-3); }
+.ui-treemap-tile[data-tone="4"] { background: var(--treemap-4); }
+.ui-treemap-tile[data-tone="5"] { background: var(--treemap-5); }
+.ui-treemap-tile[data-tone="6"] { background: var(--treemap-6); }
+.ui-treemap-tile[role=option] { cursor: pointer; }
+.ui-treemap-tile[data-nested] { border-radius: min(var(--radius-sm), 16%); }
+.ui-treemap-tile span, .ui-treemap-tip > span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.ui-treemap-tile span { margin-inline: 8px 4px; }
+.ui-treemap-tile span:first-child { margin-top: 5px; opacity: 0.92; }
+.ui-treemap-tile span + span {
+  font-size: var(--text-meta);
+  letter-spacing: -0.01em;
+  padding-top: 1px;
+  opacity: 0.7;
+}
+.ui-treemap-tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  box-shadow: inset 0 0 0 2px var(--series-1);
+  border-radius: inherit;
+  pointer-events: none;
+}
+.ui-treemap-tile:is([data-active], [aria-selected=true], :focus-visible)::after { opacity: 1; }
+.ui-treemap-tile:focus-visible { outline: 2px solid var(--fg); outline-offset: -2px; }
+.ui-treemap-tip {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: max-content;
+  min-width: min(184px, 100%);
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  padding: 11px 12px 13px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-composer-popover);
+  background: var(--inverse);
+  color: var(--inverse-fg);
+  pointer-events: none;
+  line-height: 20px;
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+}
+.ui-treemap-tip > span { contain: inline-size; font-size: var(--text-meta); opacity: 0.6; margin-bottom: 6px; }
+.ui-treemap-tip > div { display: flex; align-items: center; gap: 10px; color: var(--treemap-tip-label); }
+.ui-treemap-tip > div + div { margin-top: 4px; }
+.ui-treemap-tip > div::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: 2px;
+  background: currentColor;
+  opacity: 0.65;
+  border-radius: 50%;
+}
+.ui-treemap-tip div span { margin-left: auto; color: var(--inverse-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.ui-treemap:not([data-reduce]) .ui-treemap-tile {
+  animation: ui-treemap-in 235ms cubic-bezier(.28, .16, .34, 1) backwards;
+}
+.ui-treemap:not([data-reduce]) .ui-treemap-tile::after { transition: opacity 100ms ease-out; }
+.ui-treemap:not([data-reduce]) .ui-treemap-tip { animation: ui-treemap-tip-in 110ms ease-out; }
+@keyframes ui-treemap-in {
+  from { opacity: 0; transform: scale(.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ui-treemap-tip-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@container treemap (height < 100px) or (width < 210px) {
+  .ui-treemap-tip { padding: 4px 6px; font-size: var(--text-meta); line-height: 16px; }
+  .ui-treemap-tip > div { gap: 4px; }
+  .ui-treemap-tip > div::before { display: none; }
+  .ui-treemap-tip > span { margin-bottom: 0; }
+  .ui-treemap-tip > div + div { margin-top: 0; }
+}
+@media (forced-colors: active) {
+  .ui-treemap-tile, .ui-treemap-tip { border: 1px solid CanvasText; }
+  .ui-treemap-tile:is([data-active], [aria-selected=true])::after { border: 2px solid Highlight; }
+}

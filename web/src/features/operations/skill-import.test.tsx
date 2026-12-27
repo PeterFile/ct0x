@@ -18,6 +18,7 @@ const button = (name: string) => screen.getByRole("button", { name });
 const input = (name: string) => screen.getByRole("textbox", { name });
 const fill = (name: string, value: string) => fireEvent.change(input(name), { target: { value } });
 const check = (name: string) => screen.getByRole("checkbox", { name });
+const watchToggle = () => screen.getByRole("switch", { name: "监听本地更新" });
 type Options = Parameters<ApiRequest>[1];
 
 it("工作区先预览正文和资源，明确选择新增及更新项，跳过冲突和无变化的技能", async () => {
@@ -49,8 +50,10 @@ it("工作区先预览正文和资源，明确选择新增及更新项，跳过�
   fireEvent.click(button("预览导入"));
   const row = within(await screen.findByRole("article", { name: "audit" }));
   expect(screen.getByRole("heading", { name: "找到 4 项技能" })).toHaveFocus();
-  expect(check("监听本地更新")).not.toBeChecked();
-  fireEvent.click(check("监听本地更新"));
+  expect(watchToggle()).not.toBeChecked();
+  expect(watchToggle()).toHaveAccessibleDescription("本地文件变化时仅提示，预览并确认后才会更新。");
+  fireEvent.click(screen.getByText("监听本地更新"));
+  expect(watchToggle()).toBeChecked();
   expect(row.getByText("references/审核.md")).toBeVisible();
   fireEvent.click(row.getByText("查看技能正文"));
   expect(row.getByText("逐项核对")).toBeVisible();
@@ -61,15 +64,16 @@ it("工作区先预览正文和资源，明确选择新增及更新项，跳过�
   fireEvent.submit(button("确认导入").closest("form")!);
   expect(request.mock.calls.filter(([path]) => path === imports)).toHaveLength(0);
   fireEvent.click(button("全选可导入项"));
-  expect(check("监听本地更新")).toBeDisabled();
-  expect(check("监听本地更新")).not.toBeChecked();
+  expect(watchToggle()).toBeDisabled();
+  expect(watchToggle()).toHaveAccessibleDescription("所选项包含已有技能。请单独选择新增技能以开启监听。");
+  expect(watchToggle()).not.toBeChecked();
   expect(check("audit")).toBeChecked();
   expect(check("check")).toBeChecked();
   expect(check("conflict")).not.toBeChecked();
   fireEvent.click(check("check"));
   expect(check("check")).not.toBeChecked();
-  expect(check("监听本地更新")).toBeEnabled();
-  expect(check("监听本地更新")).not.toBeChecked();
+  expect(watchToggle()).toBeEnabled();
+  expect(watchToggle()).not.toBeChecked();
   fireEvent.click(check("check"));
   fireEvent.click(button("确认导入"));
   expect(button("确认导入")).toBeDisabled();
@@ -109,7 +113,7 @@ it.each([409, 412])("项目 Git 导入拒绝带凭据的地址，冲突 %i 后�
   fill("Git 引用", "main");
   fireEvent.click(button("预览导入"));
   expect(await screen.findByText("resolved")).toBeVisible();
-  expect(screen.queryByRole("checkbox", { name: "监听本地更新" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "监听本地更新" })).toBeNull();
   fireEvent.click(check("audit"));
   fill("子目录", "skills");
   expect(screen.queryByRole("button", { name: "确认导入" })).toBeNull();
@@ -193,7 +197,7 @@ it("目录已更换但内容相同时须手动勾选，过期后重新预览再�
     expect(row.getByText(/沿用现有监听设置.*不会新建版本/)).toBeVisible();
     expect(screen.queryByText(/Git 提交/)).toBeNull();
     expect(screen.queryByText(ticket, { exact: false })).toBeNull();
-    expect(screen.queryByRole("checkbox", { name: "监听本地更新" })).toBeNull();
+    expect(screen.queryByRole("switch", { name: "监听本地更新" })).toBeNull();
     expect(button("确认导入")).toBeDisabled();
     fireEvent.click(check("audit"));
     expect(button("确认导入")).toBeEnabled();
@@ -231,7 +235,7 @@ it("全选跳过已更换的目录，单独勾选并确认后才会授权并更�
   expect(check("review")).toBeChecked();
   expect(screen.getByText(/沿用现有监听设置.*更新为预览版本/)).toBeVisible();
   fireEvent.click(check("audit"));
-  expect(check("监听本地更新")).toBeDisabled();
+  expect(watchToggle()).toBeDisabled();
   fireEvent.click(button("取消全选"));
   expect(check("audit")).not.toBeChecked();
   expect(button("确认导入")).toBeDisabled();
@@ -296,12 +300,12 @@ it("项目监听只提交项目和快照，过时后刷新服务端状态，归�
     members={[]} request={request as ApiRequest} readOnly={readOnly} archivedScope={readOnly ? "project" : undefined} />;
   const view = render(panel(false));
   fireEvent.click(await screen.findByRole("button", { name: "audit 项目 · 本地导入" }));
-  fireEvent.click(await screen.findByRole("checkbox", { name: "监听本地更新" }));
+  fireEvent.click(await screen.findByRole("switch", { name: "监听本地更新" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("当前版本已变化");
   expect(await screen.findByText("监听中")).toBeVisible();
   view.rerender(panel(true));
-  expect(check("监听本地更新")).toBeChecked();
-  expect(check("监听本地更新")).toBeDisabled();
+  expect(watchToggle()).toBeChecked();
+  expect(watchToggle()).toBeDisabled();
   expect(request.mock.calls.filter(([url]) => url === path)).toEqual([
     [path, { method: "PUT", body: { project_id: "p", enabled: true }, skillChecksum: "first" }],
   ]);
@@ -327,11 +331,18 @@ it("项目首次导入时可为所选技能开启监听，更新提醒保留原�
   fill("目录路径", "/private/skills");
   fireEvent.click(button("预览导入"));
   fireEvent.click(await screen.findByRole("checkbox", { name: "audit" }));
-  expect(check("监听本地更新")).not.toBeChecked();
-  fireEvent.click(check("监听本地更新"));
+  expect(watchToggle()).not.toBeChecked();
+  const form = button("确认导入").closest("form")!;
+  fireEvent.click(watchToggle());
+  expect(new FormData(form).getAll("watch_local")).toEqual(["on"]);
+  act(() => form.reset());
+  expect(watchToggle()).not.toBeChecked();
+  expect(new FormData(form).has("watch_local")).toBe(false);
+  fireEvent.click(watchToggle());
+  expect(request.mock.calls.some(([path]) => path === imports)).toBe(false);
   fireEvent.click(button("确认导入"));
   expect(await screen.findByText("监听中")).toBeVisible();
-  expect(check("监听本地更新")).toBeChecked();
+  expect(watchToggle()).toBeChecked();
   saved = { ...current, local_watch: "update" };
   view.rerender(panel(1));
   expect(await screen.findByRole("button", { name: "audit 项目 · 本地导入 有更新" })).toBeInTheDocument();
@@ -386,7 +397,7 @@ it("从项目管理工作区技能时监听失败可重试，来源不可用仍�
   });
   render(<OperationsPanel section="skills" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "audit 工作区 · 本地导入" }));
-  const toggle = await screen.findByRole("checkbox", { name: "监听本地更新" });
+  const toggle = await screen.findByRole("switch", { name: "监听本地更新" });
   fireEvent.click(toggle);
   expect(await screen.findByRole("alert")).toHaveTextContent("暂时无法修改监听");
   expect(toggle).not.toBeChecked();
@@ -394,21 +405,22 @@ it("从项目管理工作区技能时监听失败可重试，来源不可用仍�
   const manage = within(screen.getByRole("region", { name: "管理导入的技能" }));
   expect(await manage.findByText("来源不可用")).toBeVisible();
   expect(toggle).toBeChecked();
+  expect(toggle).toHaveAccessibleDescription("请检查本地目录和读取权限。当前快照仍可用。");
   expect(screen.getByText("逐项核对")).toBeVisible();
   fireEvent.click(button("检查更新"));
   expect(await screen.findByRole("alert")).toHaveTextContent("无法访问本地目录");
   expect(manage.getByText(/工作区技能库.*重新输入目录路径.*关闭监听无需重新授权/)).toBeVisible();
   fireEvent.click(button("版本历史"));
   expect(await screen.findByText("当前版本")).toBeVisible();
-  expect(screen.getAllByRole("checkbox", { name: "监听本地更新" })).toHaveLength(1);
+  expect(screen.getAllByRole("switch", { name: "监听本地更新" })).toHaveLength(1);
   expect(button("回滚到此版本")).toBeEnabled();
   fireEvent.click(toggle);
   expect(await screen.findByText("已关闭本地更新监听。")).toBeVisible();
   await waitFor(() => {
     const refreshed = within(screen.getByRole("region", { name: "管理导入的技能" }));
-    const watchToggle = refreshed.getByRole("checkbox", { name: "监听本地更新" });
-    expect(watchToggle).toBeEnabled();
-    expect(watchToggle).not.toBeChecked();
+    const refreshedToggle = refreshed.getByRole("switch", { name: "监听本地更新" });
+    expect(refreshedToggle).toBeEnabled();
+    expect(refreshedToggle).not.toBeChecked();
     expect(refreshed.queryByText("来源不可用")).toBeNull();
   });
   fireEvent.click(button("回滚到此版本"));
@@ -444,7 +456,7 @@ it("分页核对项目历史，回滚需再次确认原版本和资源，失败�
   render(<OperationsPanel section="skills" revision={0} scope={scope} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "audit 项目 · Git 导入" }));
   fireEvent.click(await screen.findByRole("button", { name: "版本历史" }));
-  expect(screen.queryByRole("checkbox", { name: "监听本地更新" })).toBeNull();
+  expect(screen.queryByRole("switch", { name: "监听本地更新" })).toBeNull();
   expect(await screen.findByText("当前版本")).toBeVisible();
   expect(screen.queryByRole("button", { name: "回滚到此版本" })).toBeNull();
   fireEvent.click(button("下一页版本"));

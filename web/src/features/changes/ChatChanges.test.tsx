@@ -113,6 +113,7 @@ describe("ChatChanges", () => {
     fireEvent.click(screen.getByRole("button", { name: /src\/billing\/schedule\.ts/ }));
     const dialog = within(await screen.findByRole("dialog", { name: "本次变更" }));
     expect(await dialog.findByText("schedule-updated")).toBeVisible();
+    expect(dialog.queryByRole("button", { name: "打开项目变更" })).toBeNull();
     expect(urls).toHaveLength(1);
     expect(urls[0]).toContain("key=f2");
   });

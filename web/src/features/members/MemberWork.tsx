@@ -7,6 +7,7 @@ import { channelPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, MemberWorkItem, Page } from "../../api/types";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
+import { CursorPagination } from "../../ui/Pagination";
 import { statuses } from "../chat/liveStatus";
 import { questionSummary } from "../inbox/inboxData";
 import { taskStates } from "../operations/task-status";
@@ -432,10 +433,11 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
             <p role="status">{before ? "没有更早的记录" : "暂无工作记录"}</p> :
             <WorkRows rows={rows} member={member} context={context} close={onClose} />}
         {(before || more || (error && !loading)) && <div className="member-work-pages">
-          {before && <button type="button" className="button-link" onClick={() => setBefore("")}>回到最新</button>}
+          <CursorPagination aria-label="工作记录分页"
+            first={before ? { label: "回到最新", onClick: () => setBefore("") } : undefined}
+            next={more ? { label: "查看更早记录", onClick: () => setBefore(more) } : undefined} />
           {error && !loading && <button type="button" className="button-secondary"
             onClick={() => setRetry(value => value + 1)}>重试读取工作记录</button>}
-          {more && <button type="button" className="button-link" onClick={() => setBefore(more)}>查看更早记录</button>}
         </div>}
       </div>
     </>}
