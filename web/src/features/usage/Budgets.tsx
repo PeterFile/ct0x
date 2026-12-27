@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
@@ -81,7 +82,7 @@ function Editor({ edit, report, context, onClose, onSave }: {
       </>}
       {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，按量付费的候选模型需要先设置价格。</p>}
       <div className="budget-wide button-row">
-        <button type="button" onClick={onClose} autoFocus={removing}>取消</button>
+        <Button type="button" variant="secondary" onClick={onClose} autoFocus={removing}>取消</Button>
         <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing}
           label={removing ? "确认移除" : edit.kind === "settle" ? "确认结算" : "保存"} />
       </div>
@@ -104,15 +105,15 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           <strong>{rateName(row)} 预留 {money(row.reserved_usd)}</strong>
           <p>{formatDateTime(row.created_at)} 执行 {row.turn_id}</p>
         </div>
-        {!readOnly && <button type="button" aria-description={"执行 " + row.turn_id} {...action({ kind: "settle", initial: row })}>核对费用</button>}
+        {!readOnly && <Button type="button" variant="secondary" size="xs" aria-description={"执行 " + row.turn_id} {...action({ kind: "settle", initial: row })}>核对费用</Button>}
       </div>)}
     </section>}
     <section aria-label="当前预算">
       <div className="budget-heading">
         <h3>当前预算</h3>
         <div className="button-row">
-          <button type="button" onClick={onRefresh}>刷新预算</button>
-          {!readOnly && <button type="button" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</button>}
+          <Button type="button" variant="secondary" size="xs" onClick={onRefresh}>刷新预算</Button>
+          {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</Button>}
         </div>
       </div>
       {!report.limits.length && <p className="muted">尚未限制成员执行费用。</p>}
@@ -131,15 +132,15 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           </p>
         </div>
         {!readOnly && <div className="button-row">
-          <button type="button" aria-label={"编辑" + limitName(row, labels)} {...action({ kind: "limit", initial: row })}>编辑</button>
-          <button type="button" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></button>
+          <Button type="button" variant="secondary" size="xs" aria-label={"编辑" + limitName(row, labels)} {...action({ kind: "limit", initial: row })}>编辑</Button>
+          <Button type="button" variant="icon" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></Button>
         </div>}
       </div>)}
     </section>
     <section aria-label="模型价格">
       <div className="budget-heading">
         <h3>模型价格</h3>
-        {!readOnly && <button type="button" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</button>}
+        {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</Button>}
       </div>
       {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的付费模型需要价格才能执行。</p>}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
@@ -149,15 +150,15 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           <p>每轮预计输入 {row.input_tokens}、输出 {row.output_tokens} Token</p>
         </div>
         {!readOnly && <div className="button-row">
-          <button type="button" aria-label={"编辑价格 " + rateName(row)} {...action({ kind: "rate", initial: row })}>编辑</button>
-          <button type="button" aria-label={"移除价格 " + rateName(row)} {...action({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></button>
+          <Button type="button" variant="secondary" size="xs" aria-label={"编辑价格 " + rateName(row)} {...action({ kind: "rate", initial: row })}>编辑</Button>
+          <Button type="button" variant="icon" aria-label={"移除价格 " + rateName(row)} {...action({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></Button>
         </div>}
       </div>)}
     </section>
     <section aria-label="成员选模">
       <div className="budget-heading">
         <h3>按预算选模</h3>
-        {!readOnly && <button type="button" {...action({ kind: "models" })}>设置选模策略</button>}
+        {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "models" })}>设置选模策略</Button>}
       </div>
       <p className="muted">{report.selections?.length ? "已设置 " + report.selections.length + " 项策略。" : "默认沿用成员的固定模型。"} 可按质量顺序或预计费用选择模型。</p>
     </section>

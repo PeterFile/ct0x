@@ -3,6 +3,7 @@ import { api, errorText, pendingWrites, request, type Write } from "../../api/cl
 import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
 import { defaultAppearance, resolveAppearance, storedAppearance, type Appearance } from "../../Avatar";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { ChipInput } from "../../ui/TagInput";
 import { Textarea } from "../../ui/Textarea";
@@ -156,14 +157,14 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
     {exit ? <div className="template-exit">
       <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : bot ? "离开会放弃本次 Bot 修改。" : "离开会放弃本次模板修改。"}</p>
       <div className="button-row">
-        <button type="button" ref={keep} className="button-secondary" onClick={continueEditing}>{pending ? "留在此处" : "继续编辑"}</button>
-        <button type="button" className={pending ? "button-secondary" : "danger"} onClick={exit}>{pending ? "退出编辑" : "放弃修改"}</button>
+        <Button type="button" ref={keep} variant="secondary" onClick={continueEditing}>{pending ? "留在此处" : "继续编辑"}</Button>
+        <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={exit}>{pending ? "退出编辑" : "放弃修改"}</Button>
       </div>
     </div> : <div className="button-row">
-      <button type="button" ref={cancel} className="button-secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</button>
-      <button type="submit" ref={submitButton} className="primary" disabled={busy || !!blocked && !pending}>
+      <Button type="button" ref={cancel} variant="secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</Button>
+      <Button type="submit" ref={submitButton} variant="primary" disabled={busy || !!blocked && !pending}>
         {busy ? "正在保存…" : pending ? "原样重试" : bot ? "保存 Bot" : "保存模板"}
-      </button>
+      </Button>
     </div>}
   </form>;
 }

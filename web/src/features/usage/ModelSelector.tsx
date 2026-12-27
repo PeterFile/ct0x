@@ -2,6 +2,7 @@ import { useState } from "react";
 import { budgetsPath, type BudgetReport, type ModelSelection } from "../../api/budgets";
 import { routingPath, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
@@ -30,7 +31,7 @@ export function ModelSelector(props: Props) {
   return <section aria-label="设置选模策略">
     <div className="budget-heading">
       <h3>按预算选模</h3>
-      <button type="button" onClick={onClose}>返回预算</button>
+      <Button type="button" variant="secondary" size="xs" onClick={onClose}>返回预算</Button>
     </div>
     <Data {...routing} label="成员">
       <fieldset className="budget-editor">
@@ -100,13 +101,13 @@ function Choices({ member, provider, source, configured, report, context, onClos
               {allowsSubscription && <button type="button" aria-pressed={!!row.subscription}
                 onClick={() => setOptions(options.map(o => o === row ? { ...o, subscription: !o.subscription } : o))}>
                 {row.subscription ? "改用计价" : "标记为订阅内"}</button>}
-              {index > 0 && <button type="button" aria-label={"上移 " + row.model} onClick={() => {
+              {index > 0 && <Button type="button" variant="secondary" size="xs" aria-label={"上移 " + row.model} onClick={() => {
                 const next = [...options];
                 next.splice(index, 1);
                 next.splice(index - 1, 0, row);
                 setOptions(next);
-              }}>上移</button>}
-              <button type="button" aria-label={"移除 " + row.model} onClick={() => setOptions(options.filter(o => o !== row))}>移除</button>
+              }}>上移</Button>}
+              <Button type="button" variant="secondary" size="xs" aria-label={"移除 " + row.model} onClick={() => setOptions(options.filter(o => o !== row))}>移除</Button>
             </div>
           </div>;
         })}
@@ -118,8 +119,8 @@ function Choices({ member, provider, source, configured, report, context, onClos
         {allowsSubscription && <p className="budget-wide muted">仅标记套餐覆盖的模型。检测到可用额度时优先选择，不预留金额。额度不明时跳过该模型。服务商仍可能按账号设置额外收费。</p>}
       </>}
       <div className="budget-wide button-row">
-        <button type="button" onClick={onClose}>取消</button>
-        <button type="submit" className="primary" disabled={!valid}>保存选模策略</button>
+        <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" disabled={!valid}>保存选模策略</Button>
       </div>
     </fieldset>
     {write.feedback}

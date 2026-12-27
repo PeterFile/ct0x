@@ -3,6 +3,7 @@ import { projectPath } from "../../api/client";
 import { validBranchWorktree, validId, validRepositoryName } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { BranchWorktree, Project, ProjectRepository, ProviderStatus } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
 
@@ -88,7 +89,7 @@ export function BranchWorktreeField({ state, disabled, onChange, reload }: {
     <Switch side="left" label="独立代码工作树" checked={enabled} disabled={disabled || !enabled && !!unavailable}
       onCheckedChange={on => { onChange(); state.toggle(on); }} />
     {unavailable ? <small role="status">{unavailable} {reload &&
-      <button type="button" className="button-link" disabled={disabled} onClick={reload}>重新读取</button>}</small> : enabled && <>
+      <Button type="button" variant="link" disabled={disabled} onClick={reload}>重新读取</Button>}</small> : enabled && <>
       <small>代码从所选仓库当前提交开始，与消息时间无关。不带入未提交的修改和草稿，不会自动合回。</small>
       {!!repositories?.length && <label className="ws-field">
         <span className="ws-field-label">代码仓库</span>
@@ -98,8 +99,8 @@ export function BranchWorktreeField({ state, disabled, onChange, reload }: {
           {repositories.map(repo => <option key={repo.id} value={repo.id}>{repo.name}{repo.primary && " · 主仓库"}</option>)}
         </Select>
       </label>}
-      {error ? <small role="alert">{error} <button type="button" className="button-link" disabled={disabled}
-        onClick={() => { onChange(); state.retry(); }}>重新核对基准</button></small> :
+      {error ? <small role="alert">{error} <Button type="button" variant="link" disabled={disabled}
+        onClick={() => { onChange(); state.retry(); }}>重新核对基准</Button></small> :
         base ? <div aria-live="polite"><small>基准提交</small><BranchBase base={base} /></div> :
         <small role="status">{listed ? "正在读取基准提交…" : "正在读取代码仓库…"}</small>}
     </>}
