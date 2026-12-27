@@ -1245,7 +1245,7 @@ export function Chat({
               focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
-              <button type="button" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</button>
+              <Button type="button" variant="link" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</Button>
               {draft.quote?.id === message.id && <span className="reply-marker">
                 <Icon name="reply" size={14} /><span className="sr-only">正在回复此消息</span>
               </span>}

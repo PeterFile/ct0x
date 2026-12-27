@@ -2340,6 +2340,52 @@ it("同版答复等待回执时只计入写入待确认，旧版写入不遮挡�
   expect(within(cards.find(c => c.closest('[aria-label="支付"]'))!).getByRole("button", { name: "核对原答复" })).toBeEnabled();
 });
 
+it("时间提示显示到秒，按 Escape 收起后保留当前消息的焦点", async () => {
+  const { feed } = setup();
+  feed[0] = { ...message, created_at: "2026-12-02T10:14:25" };
+  render(<App />);
+  await openChannel();
+  const time = await screen.findByRole("button", { name: "发送于 2026/12/2 10:14:25" });
+  expect(time).toHaveTextContent("10:14");
+  time.focus();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.click(time);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/2 10:14:25");
+  fireEvent.keyDown(time, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(time).toHaveFocus();
+});
+
+it("窄屏设置导航收起后焦点回到入口，再次展开可返回项目列表", async () => {
+  const media = new EventTarget();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: 390 < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  try {
+    setup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "工作区设置" }));
+    const dialog = screen.getByRole("dialog", { name: "工作区设置" });
+    const settings = within(dialog);
+    const toggle = settings.getByRole("button", { name: "服务商", expanded: false });
+    fireEvent.click(toggle);
+    const navigation = settings.getByRole("navigation", { name: "工作区导航" });
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-controls", navigation.id);
+    expect(within(navigation).getByRole("button", { name: "服务商" })).toHaveFocus();
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(navigation).not.toBeVisible();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveFocus();
+    fireEvent.click(toggle);
+    fireEvent.click(within(navigation).getByRole("button", { name: "项目" }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "项目列表" })).toHaveFocus();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {
   setup();
   render(<App />);
