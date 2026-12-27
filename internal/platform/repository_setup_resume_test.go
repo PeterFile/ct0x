@@ -12,11 +12,19 @@ import (
 
 func setupResumeAttempt(t *testing.T, f fixture, previous domain.Attempt) domain.ID {
 	t.Helper()
+	return setupAttemptWithTrees(t, f, previous, 0)
+}
+
+func setupAttemptWithTrees(t *testing.T, f fixture, previous domain.Attempt, minTrees int) domain.ID {
+	t.Helper()
 	var id domain.ID
 	waitFor(t, func() bool {
 		task, err := f.s.Task(f.ctx, f.scope, previous.TaskID)
 		id = task.ActiveAttemptID
-		return err == nil && id != "" && id != previous.ID
+		if err != nil || id == "" || id == previous.ID {
+			return false
+		}
+		return minTrees == 0 || len(readSetupAttempt(t, f, id).RepositoryWorktrees) >= minTrees
 	})
 	return id
 }

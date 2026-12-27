@@ -4,6 +4,7 @@ import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
+import { Button } from "../../ui/Button";
 import { useDialogEntry } from "../../ui/Dialog";
 import { Data } from "../../ui/ReadState";
 import { usePage } from "../operations/shared";
@@ -43,10 +44,10 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
               <Icon name="reply" size={14} />{plainMessageExcerpt(message.quote_excerpt ?? "") || "查看引用"}
             </button>}
             <MessageContent content={questionPreview(message, decision) ?? message.content} path={path} onPreview={setPreview} />
-            {decision && <button type="button" className="button-link inbox-jump" onClick={() => onDecision(decision)}>在收件箱查看问题</button>}
-            <button type="button" className="button-link inbox-jump" onClick={() => onJump(scope, message.id)}>
+            {decision && <Button type="button" variant="link" className="inbox-jump" onClick={() => onDecision(decision)}>在收件箱查看问题</Button>}
+            <Button type="button" variant="link" className="inbox-jump" onClick={() => onJump(scope, message.id)}>
               {scope.subarea_id ? "到子区看原消息" : "到频道看原消息"}
-            </button>
+            </Button>
           </div>
         </article>
       </Fragment>;

@@ -38,3 +38,53 @@ it("加载时保留按钮名称并阻止重复提交，加载结束后恢复操�
   expect(click).toHaveBeenCalledOnce();
   expect(submit).toHaveBeenCalledOnce();
 });
+
+it("行内操作和关闭按钮保留焦点、忙碌状态与原生表单行为", () => {
+  const submit = vi.fn(event => event.preventDefault());
+  const close = vi.fn();
+  const ref = createRef<HTMLButtonElement>();
+  render(<form onSubmit={submit}>
+    <Button variant="link" ref={ref} aria-expanded={false} aria-busy disabled>重新读取</Button>
+    <Button variant="icon" aria-label="关闭收件箱" data-tip="关闭" onClick={close}><svg aria-hidden /></Button>
+    <Button variant="link" type="submit">继续</Button>
+  </form>);
+  const retry = screen.getByRole("button", { name: "重新读取", busy: true, expanded: false });
+  expect(retry).toBe(ref.current);
+  expect(retry).toBeDisabled();
+  const dismiss = screen.getByRole("button", { name: "关闭收件箱" });
+  dismiss.focus();
+  fireEvent.click(dismiss);
+  expect(dismiss).toHaveFocus();
+  expect(close).toHaveBeenCalledOnce();
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "继续" }));
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("已显示的操作可以接收新的焦点引用，替换或撤回时清理旧引用", () => {
+  const ref = createRef<HTMLButtonElement>();
+  const release = vi.fn();
+  const mount = vi.fn(() => release);
+  const { rerender } = render(<Button variant="link">查看子区</Button>);
+  const action = screen.getByRole("button", { name: "查看子区" });
+
+  rerender(<Button variant="link" ref={ref}>查看子区</Button>);
+  ref.current?.focus();
+  expect(action).toHaveFocus();
+
+  rerender(<Button variant="link" ref={mount}>查看子区</Button>);
+  expect(ref.current).toBeNull();
+  expect(mount).toHaveBeenCalledWith(action);
+  rerender(<Button variant="link">查看子区</Button>);
+  expect(release).toHaveBeenCalledOnce();
+  expect(action).toHaveFocus();
+});
+
+it("切换到危险操作时更新按钮外观并保持键盘焦点", () => {
+  const { rerender } = render(<Button variant="secondary">重试原请求</Button>);
+  const retry = screen.getByRole("button", { name: "重试原请求" });
+  retry.focus();
+  rerender(<Button variant="destructive">重试原请求</Button>);
+  expect(retry).toHaveAttribute("data-variant", "destructive");
+  expect(retry).toHaveFocus();
+});

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
+import { Badge } from "../../ui/Badge";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
@@ -95,7 +96,7 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   return <li>
     <div className="session-line">
       <strong>{trigger || "触发方式未知"}{mode ? " " + mode : trigger && "压缩"}</strong>
-      <span className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</span>
+      <Badge className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
     </div>
     <div className="compaction-times">
       <span>请求 <TimeHint at={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>
@@ -122,7 +123,7 @@ function matchesUsage(items: UsageRow[], session: Session, context: PanelContext
 function SessionRecords({ session, context, report }: { session: Session; context: PanelContext; report: UsageReport }) {
   const complete = !report.next_cursor && report.items?.length === report.totals.calls + report.totals.aggregates;
   const page = usePage<UsageRow, UsageReport>(context, complete ? "" : usagePath(context, session, "5"),
-    undefined, true, "下一页用量", "回到用量首页");
+    undefined, true, "下一页用量", "回到用量首页", "会话用量分页");
   const items = complete ? report.items : page.data?.items;
   const mismatch = items && !matchesUsage(items, session, context);
   return <>
@@ -189,7 +190,7 @@ function SessionDetail({ session, target, path, context, write }: {
   session: Session; target: string; path: string; context: PanelContext; write: Write;
 }) {
   const history = usePage<CompactionRecord, SessionContext>(context, path + "/context?limit=10", undefined, true,
-    "下一页历史", "回到历史首页");
+    "下一页历史", "回到历史首页", "压缩历史分页");
   const mismatch = history.data && history.data.session_id !== session.id;
   const verified = mismatch ? undefined : history.data;
   const pending = session.compaction_state === "requested";
@@ -227,7 +228,7 @@ function SessionDetail({ session, target, path, context, write }: {
         }}>压缩历史</summary>
         {!!verified?.items.length && <ol>{verified.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>}
         {verified && !verified.items.length && !history.loading && <p className="session-note">本页没有压缩记录。</p>}
-        {mismatch ? history.before && <button type="button" onClick={history.first}>回到历史首页</button> : history.controls}
+        {mismatch ? history.firstControl : history.controls}
       </details>}
     </section>
     <TechnicalFacts rows={[
@@ -343,7 +344,7 @@ function SessionPage({ context, write, path, items }: {
 
 export function Sessions({ context, write }: { context: PanelContext; write: Write }) {
   const path = channelPath(context.scope as Scope) + "/sessions";
-  const sessions = usePage<Session>(context, path, undefined, false, "下一页会话", "回到会话首页");
+  const sessions = usePage<Session>(context, path, undefined, false, "下一页会话", "回到会话首页", "会话列表分页");
   const page = useRef<HTMLDivElement>(null);
   const previous = useRef(sessions.before);
   useLayoutEffect(() => {

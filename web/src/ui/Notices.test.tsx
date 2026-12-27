@@ -1,0 +1,40 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { AlertBanner } from "./Alert";
+import { Badge } from "./Badge";
+import { EmptyState } from "./EmptyState";
+
+it("受控提醒保留操作与关闭请求，交由调用方确定可见状态", () => {
+  const change = vi.fn();
+  const retry = vi.fn();
+  render(<AlertBanner open variant="danger" title="载入失败" action={{ label: "重试", onClick: retry }}
+    dismissible onOpenChange={change}>网络不可用</AlertBanner>);
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(retry).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+  expect(change).toHaveBeenCalledExactlyOnceWith(false);
+  expect(screen.getByRole("alert")).toHaveTextContent("载入失败网络不可用");
+});
+
+it("空态支持不同标题级别和次要操作，加载中不重复提交", () => {
+  const save = vi.fn();
+  const panel = (loading: boolean) => <EmptyState variant="error" title="暂无结果" headingAs="h4"
+    primaryAction={{ label: "重试", onClick: save, loading }} secondaryAction={{ label: "帮助", href: "/help" }} />;
+  const { rerender } = render(panel(true));
+  expect(screen.getByRole("heading", { name: "暂无结果", level: 4 })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "帮助" })).toHaveAttribute("href", "/help");
+  fireEvent.click(screen.getByRole("button", { name: "重试", busy: true }));
+  expect(save).not.toHaveBeenCalled();
+  rerender(panel(false));
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+  expect(save).toHaveBeenCalledOnce();
+});
+
+it("徽章只在启用播报时暴露实时状态，更新标签只播报最新值", () => {
+  const { rerender } = render(<Badge tone="warning" dot>排队中</Badge>);
+  expect(screen.queryByRole("status")).toBeNull();
+  rerender(<Badge live tone="accent" dot>处理中</Badge>);
+  expect(screen.getByRole("status")).toHaveTextContent("处理中");
+  rerender(<Badge live tone="success" dot>已完成</Badge>);
+  expect(screen.getByRole("status")).toHaveTextContent(/^已完成$/);
+});

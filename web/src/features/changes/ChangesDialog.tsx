@@ -4,6 +4,7 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Badge } from "../../ui/Badge";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
 import { useScrollableContent } from "../../ui/useScrollableContent";
@@ -38,9 +39,10 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   </section>;
 }
 
-export default function ChangesDialog({ trigger, run, initialKey, onLocate, onClose }: ChangeProps & {
+export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSelectFile, onClose }: ChangeProps & {
   trigger: RefObject<HTMLButtonElement | null>;
   initialKey?: string;
+  onSelectFile?: (run: RunChanges, file: FileChange) => void;
   onClose: () => void;
 }) {
   const { counts, source, label } = changeOverview(run);
@@ -104,7 +106,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
                   <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} </span>
                     {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
-              <small className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</small>
+              <Badge className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
               {file.binary ? <small>二进制</small> : !sharedCount && <LineCounts files={[file]} />}
             </button>
           </li>)}</ul>
@@ -112,6 +114,10 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
         <RecordedDiff key={JSON.stringify([run.run_id, run.revision, current.key])} run={run} file={current} />
       </div>
       <footer ref={details} className="changes-origin">
+        {onSelectFile && <button type="button" className="button-secondary" onClick={() => {
+          onClose();
+          onSelectFile(run, current);
+        }}>打开项目变更</button>}
         {onLocate && run.trigger_message_id && <button type="button" className="button-secondary" onClick={() => {
           dialog.current?.close();
           onLocate(run.trigger_message_id);

@@ -37,6 +37,15 @@ type liveFileEntry struct {
 	lastSig         fileSignature
 }
 
+type workspaceFileID struct {
+	tree, repository domain.ID
+	path             string
+}
+
+func workspaceID(file domain.WorkspaceFileChange) workspaceFileID {
+	return workspaceFileID{file.TreeID, file.RepositoryID, file.Path}
+}
+
 type projectLiveChanges struct {
 	projectID  domain.ID
 	isGit      bool
@@ -47,8 +56,18 @@ type projectLiveChanges struct {
 	memberName string
 	sequence   uint64
 	partial    bool
-	order      []string
-	entries    map[string]*liveFileEntry
+	order      []workspaceFileID
+	entries    map[workspaceFileID]*liveFileEntry
+}
+
+func (s *projectLiveChanges) fileRun(file domain.WorkspaceFileChange, previous *liveFileEntry) domain.ID {
+	if file.RunID != "" || s.isGit && file.TreeID == "" && file.RepositoryID == "" {
+		return file.RunID
+	}
+	if previous != nil && !previous.touchedThisTurn {
+		return previous.file.RunID
+	}
+	return s.turnID
 }
 
 func settledChangeAction(action domain.LiveChangeAction) domain.LiveChangeAction {
@@ -107,9 +126,10 @@ func fileSignatureOf(f domain.WorkspaceFileChange) fileSignature {
 }
 
 func workspaceFileEqual(a, b domain.WorkspaceFileChange) bool {
-	if a.Key != b.Key || a.Path != b.Path || a.OldPath != b.OldPath || a.Action != b.Action ||
+	if a.Source != b.Source || a.Key != b.Key || a.Path != b.Path || a.OldPath != b.OldPath || a.Action != b.Action ||
 		a.Additions != b.Additions || a.Deletions != b.Deletions || a.Binary != b.Binary ||
-		a.Partial != b.Partial || a.RunID != b.RunID {
+		a.Partial != b.Partial || a.RunID != b.RunID || a.TreeID != b.TreeID ||
+		a.RepositoryID != b.RepositoryID || a.RepositoryName != b.RepositoryName {
 		return false
 	}
 	if (a.Preview == nil) != (b.Preview == nil) {
@@ -154,7 +174,7 @@ func (b *Events) StartWorkspaceChanges(projectID, turnID, memberID domain.ID, me
 	b.wsChangesMu.Lock()
 	defer b.wsChangesMu.Unlock()
 	var seq uint64
-	var priorOrder []string
+	var priorOrder []workspaceFileID
 	if existing := b.wsChanges[projectID]; existing != nil {
 		seq = existing.sequence
 		if isGit && existing.isGit && existing.branch == branch {
@@ -170,25 +190,26 @@ func (b *Events) StartWorkspaceChanges(projectID, turnID, memberID domain.ID, me
 		memberID:   memberID,
 		memberName: memberName,
 		sequence:   seq + 1,
-		entries:    make(map[string]*liveFileEntry),
+		entries:    make(map[workspaceFileID]*liveFileEntry),
 	}
 	if isGit && len(baseline) > 0 {
-		byPath := make(map[string]domain.WorkspaceFileChange, len(baseline))
+		byID := make(map[workspaceFileID]domain.WorkspaceFileChange, len(baseline))
 		for _, item := range baseline {
 			if item.Path == "" {
 				continue
 			}
-			byPath[item.Path] = item
+			byID[workspaceID(item)] = item
 		}
 		addBaseline := func(item domain.WorkspaceFileChange) {
-			if _, exists := next.entries[item.Path]; exists {
+			id := workspaceID(item)
+			if _, exists := next.entries[id]; exists {
 				return
 			}
 			f := cloneFileChange(item)
 			f.Action = settledChangeAction(f.Action)
 			sig := fileSignatureOf(f)
-			next.order = append(next.order, f.Path)
-			next.entries[f.Path] = &liveFileEntry{
+			next.order = append(next.order, id)
+			next.entries[id] = &liveFileEntry{
 				file:        f,
 				baseline:    true,
 				baselineSig: sig,
@@ -198,7 +219,7 @@ func (b *Events) StartWorkspaceChanges(projectID, turnID, memberID domain.ID, me
 			}
 		}
 		for _, p := range priorOrder {
-			if item, ok := byPath[p]; ok {
+			if item, ok := byID[p]; ok {
 				addBaseline(item)
 			}
 		}
@@ -227,22 +248,18 @@ func (b *Events) UpdateWorkspaceChanges(projectID, turnID domain.ID, current []d
 		state.partial = partial
 		changed = true
 	}
-	currByPath := make(map[string]domain.WorkspaceFileChange, len(current))
-	for _, item := range current {
-		if item.Path == "" {
-			continue
-		}
-		currByPath[item.Path] = item
-	}
+	currByID := make(map[workspaceFileID]bool, len(current))
 	for _, raw := range current {
 		if raw.Path == "" {
 			continue
 		}
+		id := workspaceID(raw)
+		currByID[id] = true
 		f := cloneFileChange(raw)
 		settled := settledChangeAction(f.Action)
 		newSig := fileSignatureOf(f)
 		hinted := matchesHintPath(f.Path, activeHintPath)
-		if entry, exists := state.entries[f.Path]; exists {
+		if entry, exists := state.entries[id]; exists {
 			prev := entry.file
 			tickChanged := newSig != entry.lastSig || entry.file.Action == domain.LiveChangeReverted
 			if !entry.baseline || newSig != entry.baselineSig || hinted {
@@ -253,11 +270,7 @@ func (b *Events) UpdateWorkspaceChanges(projectID, turnID domain.ID, current []d
 			} else {
 				f.Action = settled
 			}
-			if f.RunID == "" && entry.touchedThisTurn {
-				f.RunID = state.turnID
-			} else if f.RunID == "" {
-				f.RunID = prev.RunID
-			}
+			f.RunID = state.fileRun(f, entry)
 			if f.Additions > 0 || f.Deletions > 0 {
 				entry.lastAdd, entry.lastDel = f.Additions, f.Deletions
 			}
@@ -268,11 +281,9 @@ func (b *Events) UpdateWorkspaceChanges(projectID, turnID domain.ID, current []d
 			}
 		} else {
 			f.Action = activeChangeAction(settled)
-			if f.RunID == "" {
-				f.RunID = state.turnID
-			}
-			state.order = append(state.order, f.Path)
-			state.entries[f.Path] = &liveFileEntry{
+			f.RunID = state.fileRun(f, nil)
+			state.order = append(state.order, id)
+			state.entries[id] = &liveFileEntry{
 				file:            f,
 				touchedThisTurn: true,
 				lastAdd:         f.Additions,
@@ -284,7 +295,7 @@ func (b *Events) UpdateWorkspaceChanges(projectID, turnID domain.ID, current []d
 	}
 	nextOrder := state.order[:0]
 	for _, p := range state.order {
-		if _, present := currByPath[p]; present {
+		if currByID[p] {
 			nextOrder = append(nextOrder, p)
 			continue
 		}
@@ -298,9 +309,7 @@ func (b *Events) UpdateWorkspaceChanges(projectID, turnID domain.ID, current []d
 			entry.file.Additions = entry.lastAdd
 			entry.file.Deletions = entry.lastDel
 			entry.file.Preview = nil
-			if entry.file.RunID == "" {
-				entry.file.RunID = state.turnID
-			}
+			entry.file.RunID = state.fileRun(entry.file, entry)
 			nextOrder = append(nextOrder, p)
 			if !workspaceFileEqual(prev, entry.file) {
 				changed = true
@@ -330,7 +339,7 @@ func (b *Events) FinishWorkspaceChanges(projectID, turnID domain.ID, isGit bool,
 	if state == nil {
 		state = &projectLiveChanges{
 			projectID: projectID,
-			entries:   make(map[string]*liveFileEntry),
+			entries:   make(map[workspaceFileID]*liveFileEntry),
 		}
 		b.wsChanges[projectID] = state
 	}
@@ -341,32 +350,27 @@ func (b *Events) FinishWorkspaceChanges(projectID, turnID domain.ID, isGit bool,
 	if turnID != "" {
 		state.turnID = turnID
 	}
-	finalByPath := make(map[string]domain.WorkspaceFileChange, len(final))
+	finalByID := make(map[workspaceFileID]bool, len(final))
 	for _, raw := range final {
 		if raw.Path == "" {
 			continue
 		}
-		finalByPath[raw.Path] = raw
+		id := workspaceID(raw)
+		finalByID[id] = true
 		f := cloneFileChange(raw)
 		f.Action = settledChangeAction(f.Action)
 		newSig := fileSignatureOf(f)
-		if entry, exists := state.entries[f.Path]; exists {
-			if f.RunID == "" && entry.touchedThisTurn {
-				f.RunID = state.turnID
-			} else if f.RunID == "" {
-				f.RunID = entry.file.RunID
-			}
+		if entry, exists := state.entries[id]; exists {
+			f.RunID = state.fileRun(f, entry)
 			if f.Additions > 0 || f.Deletions > 0 {
 				entry.lastAdd, entry.lastDel = f.Additions, f.Deletions
 			}
 			entry.lastSig = newSig
 			entry.file = f
 		} else {
-			if f.RunID == "" {
-				f.RunID = state.turnID
-			}
-			state.order = append(state.order, f.Path)
-			state.entries[f.Path] = &liveFileEntry{
+			f.RunID = state.fileRun(f, nil)
+			state.order = append(state.order, id)
+			state.entries[id] = &liveFileEntry{
 				file:            f,
 				touchedThisTurn: true,
 				lastAdd:         f.Additions,
@@ -377,7 +381,7 @@ func (b *Events) FinishWorkspaceChanges(projectID, turnID domain.ID, isGit bool,
 	}
 	nextOrder := state.order[:0]
 	for _, p := range state.order {
-		if _, present := finalByPath[p]; present {
+		if finalByID[p] {
 			nextOrder = append(nextOrder, p)
 			continue
 		}
@@ -390,9 +394,7 @@ func (b *Events) FinishWorkspaceChanges(projectID, turnID domain.ID, isGit bool,
 			entry.file.Additions = entry.lastAdd
 			entry.file.Deletions = entry.lastDel
 			entry.file.Preview = nil
-			if entry.file.RunID == "" {
-				entry.file.RunID = state.turnID
-			}
+			entry.file.RunID = state.fileRun(entry.file, entry)
 			nextOrder = append(nextOrder, p)
 		} else {
 			delete(state.entries, p)
