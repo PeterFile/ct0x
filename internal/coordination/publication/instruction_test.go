@@ -372,12 +372,37 @@ func TestPublicationWithdrawalScope(t *testing.T) {
 	}
 }
 
+func TestPublicationAfterOrdinaryWork(t *testing.T) {
+	for _, tc := range []struct {
+		work, command string
+		want          Instruction
+	}{
+		{"更新网页内容", "完成后推送", Instruction{Work: true, Action: domain.PublicationPush}},
+		{"调整系统集成", "完成后请建 PR", Instruction{Work: true, Action: domain.PublicationCreate}},
+		{"更新网页内容", "完成后给「web」建 PR", Instruction{Work: true, Action: domain.PublicationCreate, Repository: "web"}},
+		{"调整系统集成", "完成后推送「web」", Instruction{Work: true, Action: domain.PublicationPush, Repository: "web"}},
+		{"更新网页内容", "先别给「web」建 PR", Instruction{Work: true, Revoke: true, Repository: "web"}},
+		{"调整系统集成", "先别推送", Instruction{Work: true, Revoke: true}},
+	} {
+		for _, got := range []Instruction{
+			Message(domain.Scope{}, domain.MessageInput{Content: tc.work + "，" + tc.command}),
+			Task(domain.TaskInput{Title: tc.work, Requirement: tc.command}),
+			Input(domain.WorkInput{Content: tc.work, Constraint: tc.command}),
+		} {
+			if got != tc.want {
+				t.Errorf("%s，%s: got %+v, want %+v", tc.work, tc.command, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestPublicationLiteralContent(t *testing.T) {
 	for _, preamble := range []string{
 		"添加这句文字", "增加一行内容", "添加这段内容", "添加以下内容", "添加这句原话",
 		"修改 README 添加一行", "新增一行", "修改标题成", "Add the following line", "Add this sentence",
+		"添加内容", "修改页面标题成", "更新这段内容", "补充这些文字",
 	} {
-		for _, line := range []string{"给「web」建 PR", "请推送", "别给「web」建 PR", "「给 web 建 PR」"} {
+		for _, line := range []string{"给「web」建 PR", "请推送", "别给「web」建 PR", "「给 web 建 PR」", "完成后推送", "完成后请给「web」建 PR"} {
 			text := preamble + "\n" + line
 			for _, got := range []Instruction{
 				Message(domain.Scope{}, domain.MessageInput{Content: text}),
