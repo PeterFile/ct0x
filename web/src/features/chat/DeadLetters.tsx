@@ -5,6 +5,7 @@ import { channelPath, query, readJournal, request } from "../../api/client";
 import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { openDialogStep } from "../../ui/dialogStep";
 import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
@@ -220,14 +221,13 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
           <Original text={message.content} />
           <p><span>{stages[letter.stage]} · {states[letter.state]}</span>　{letter.reason}</p>
           {letter.advice && <p>{letter.advice}</p>}
-          <details>
-            <summary>重试历史</summary>
+          <Disclosure label="重试历史">
             <ol>
               <li>{timestamp(message.created_at)} 发送原消息 #{message.sequence}</li>
               {letter.history?.map((step, index) => <li key={index}>{timestamp(step.at)} {step.detail}
                 {!!step.recipient_member_ids?.length && " · " + recipients(names, step.recipient_member_ids)}</li>)}
             </ol>
-          </details>
+          </Disclosure>
           <div className="dead-letter-actions">
             <button type="button" className="button-link" onClick={() => { onClose(); onLocate(message); }}>定位原消息</button>
             {actionable && <>

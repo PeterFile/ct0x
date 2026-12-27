@@ -5,6 +5,7 @@ import { ApiError, pendingWrites, subscribeJournal } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { Attempt, RepositoryWorktree, Task, WorktreeDiscardInput } from "../../api/types";
 import { releasedWorktree, validTreeList, worktreeOwner } from "../../api/worktrees";
+import { Disclosure } from "../../ui/Accordion";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -133,10 +134,10 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
       <span>{runStates[attempt.state]} · 任务版本 {attempt.task_revision}</span>
     </div>
     <p>{byline} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
-    <details><summary>执行标识</summary>
+    <Disclosure label="执行标识">
       <div>执行 <code>{attempt.id}</code></div>
       {tree.repository_id && <><div>仓库 <code>{tree.repository_id}</code></div><div>工作树 <code>{tree.id}</code></div></>}
-    </details>
+    </Disclosure>
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && <button type="button" className="button-secondary" disabled={write.busy || stale}

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ProviderStatus } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { statusTone } from "../../ui/format";
 import { Facts, TimeHint } from "../../ui/RecordDisplay";
 import { connectionModelRef } from "../ConnectionModelSelect";
@@ -100,11 +101,10 @@ export function ProviderSummary({ status, description, website, inlineReceipt }:
   const pending = pendingInspection(status);
   return <>
     {warning && <p className="inspection-warning">{description}</p>}
-    {description && !warning && <details className="provider-description">
-      <summary>本机发现说明</summary>
+    {description && !warning && <Disclosure className="provider-description" label="本机发现说明">
       <p>{description}</p>
       {!showSite && website}
-    </details>}
+    </Disclosure>}
     {showSite && website && <Facts rows={[["官方网站", website]]} />}
     <div className="provider-health">
       <dl>
@@ -148,8 +148,7 @@ function Abilities({ status }: { status: ProviderStatus }) {
 
 export function ProviderReport({ status }: { status: ProviderStatus }) {
   const transport = status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport;
-  return <details className="provider-inspection">
-    <summary>检测详情与回执</summary>
+  return <Disclosure className="provider-inspection" label="检测详情与回执">
     {!activeObservation(status) && <ModelObservation status={status} />}
     <Facts rows={[["能力", <Abilities status={status} />]]} />
     <InspectionRecord subject={["本次检测路径", status.path && <code>{status.path}</code>]}
@@ -161,5 +160,5 @@ export function ProviderReport({ status }: { status: ProviderStatus }) {
       ["最近运行账户厂商", status.connection?.last_run?.connection?.account_provider],
     ]} />
     {!earlyEvidence(status) && <LocalInspection status={status} />}
-  </details>;
+  </Disclosure>;
 }

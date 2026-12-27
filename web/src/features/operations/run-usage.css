@@ -16,7 +16,7 @@
 .run-usage-title .button-link { font-size: var(--text-compact); min-height: 28px; }
 .run-usage-title [aria-expanded=true] svg { transform: rotate(180deg); }
 .run-usage :is(th, td) { white-space: nowrap; }
-.ops .run-skills > article { gap: var(--space-2); padding-block: var(--space-2); }
+.ops .run-skills article { gap: var(--space-2); padding-block: var(--space-2); }
 .run-skills :is(.ops-prose, code) { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .run-skills code { color: var(--color-text); background: transparent; padding: 0; border: 0; font-size: var(--text-compact); }
 .run-skills .button-link { font-size: var(--text-compact); }

@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { WorktreeApplyInput, WorktreeThreeWayPlan } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { Select } from "../../ui/Select";
 
 export type Confirmation = {
@@ -62,10 +63,9 @@ export function WorktreeConfirmation({ value, update, blocked, busy, ready, merg
           {merge.message && <span>{merge.message} </span>}可合入 <code>{target}</code>，仍需确认。
         </p> : <p role="alert">目标分支或合并版本不符，请重新读取变更。</p> :
         <p role="status" className="worktree-blocked">{merge.message || mergeNotices[merge.state]}</p>)}
-      {blocked && threeWay && <details className="worktree-direct-reason">
-        <summary>直接合回当前分支的限制</summary>
+      {blocked && threeWay && <Disclosure className="worktree-direct-reason" label="直接合回当前分支的限制">
         <p>{blocked}</p>
-      </details>}
+      </Disclosure>}
     </div>
     {(!threeWay || ready) && <>
       <label><span>提交作者</span>

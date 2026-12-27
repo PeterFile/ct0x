@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { formatDateTime } from "../../ui/format";
 import { Select } from "../../ui/Select";
 import { Data } from "../../ui/ReadState";
@@ -32,11 +33,10 @@ function MessageChoice({ name, label, items, selected, onPick, location, error, 
         })}
       </Select>
     </label>
-    {selected && <details key={selected.message.id}>
-      <summary>{selected.location} 核对原文</summary>
+    {selected && <Disclosure key={selected.message.id} label={`${selected.location} 核对原文`}>
       <p>{selected.author} <time dateTime={selected.message.created_at}>{formatDateTime(selected.message.created_at)}</time></p>
       <p className="experience-source-text">{selected.message.content || "无文字内容"}</p>
-    </details>}
+    </Disclosure>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

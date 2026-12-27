@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type ComponentProps, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { useReduce } from "./useReduce";
 import "./accordion.css";
@@ -18,24 +18,45 @@ export type AccordionProps = {
   onValueChange?: (value: string | null) => void;
 };
 
-export function Accordion({ items, className = "", value, defaultValue = null, onValueChange }: AccordionProps) {
+export type DisclosureProps = Omit<ComponentProps<"details">, "open"> & {
+  label: ReactNode;
+  summaryProps?: Omit<ComponentProps<"summary">, "children" | "onClick">;
+  variant?: "default" | "plain";
+  chevron?: boolean;
+} & ({ open: boolean; onOpenChange: (open: boolean) => void } | { open?: boolean; onOpenChange?: never });
+
+export function Disclosure({
+  label, summaryProps, variant, chevron = true, className = "", open, onOpenChange, onToggle, children, ...props
+}: DisclosureProps) {
+  const reduce = useReduce();
+  const [nativeOpen, setNativeOpen] = useState(!!open);
+  return <details {...props} className={`${variant === "plain" ? "" : "ui-kit "}ui-accordion ${className}`}
+    open={open} data-reduce={reduce || undefined} onToggle={event => {
+      if (event.target !== event.currentTarget) return;
+      if (!onOpenChange) setNativeOpen(event.currentTarget.open);
+      onToggle?.(event);
+    }}>
+    <summary {...summaryProps} onClick={onOpenChange && (event => {
+      event.preventDefault();
+      onOpenChange(!open);
+    })}>
+      {label}
+      {chevron && <ChevronDown className="ui-accordion-chevron" size={20} strokeWidth={1.5} aria-hidden />}
+    </summary>
+    <div className="ui-accordion-content" inert={onOpenChange ? !open : !nativeOpen}><div>{children}</div></div>
+  </details>;
+}
+
+export function Accordion({ items, className, value, defaultValue = null, onValueChange }: AccordionProps) {
   const [selected, setSelected] = useState(defaultValue);
   const active = value === undefined ? selected : value;
-  const reduce = useReduce();
-
-  return items.map(({ id, label, description, content }) => {
-    const open = active === id;
-    return <details key={id} className={`ui-kit ui-accordion ${className}`} open={open} data-reduce={reduce || undefined}>
-      <summary aria-description={description} onClick={event => {
-        event.preventDefault();
-        const next = open ? null : id;
+  return items.map(({ id, label, description, content }) =>
+    <Disclosure key={id} className={className} label={label} summaryProps={{ "aria-description": description }}
+      open={active === id} onOpenChange={open => {
+        const next = open ? id : null;
         if (value === undefined) setSelected(next);
         onValueChange?.(next);
       }}>
-        {label}
-        <ChevronDown size={20} strokeWidth={1.5} aria-hidden />
-      </summary>
-      <div className="ui-accordion-content" inert={!open}><div>{content}</div></div>
-    </details>;
-  });
+      {content}
+    </Disclosure>);
 }

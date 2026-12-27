@@ -3,6 +3,7 @@ import { documentPath, validVersions, type BotDocument } from "../../api/botDocu
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Page } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { timestamp } from "../../ui/format";
 
 export const documentSources = { initial: "初始文档", disk: "磁盘编辑", editor: "界面编辑", restore: "历史恢复", conflict: "冲突副本" };
@@ -71,10 +72,9 @@ function VersionDiff({ disk, version }: { disk: BotDocument; version: BotDocumen
     <h4>恢复后的变化</h4>
     <DocumentDiff before={disk.content} after={version.content} label="版本差异"
       unchanged={!!disk.missing === !!version.missing ? "与磁盘内容相同" : version.missing ? "删除空文件" : "创建空文件"} />
-    <details>
-      <summary>查看历史原文</summary>
+    <Disclosure label="查看历史原文">
       <pre tabIndex={0}>{version.missing ? "此版本已删除文件。" : version.content || "空文件"}</pre>
-    </details>
+    </Disclosure>
   </div>;
 }
 

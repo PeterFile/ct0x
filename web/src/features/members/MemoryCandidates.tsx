@@ -2,6 +2,7 @@ import { useEffect, useReducer, type ReactNode, type RefObject } from "react";
 import { candidatePath, validCandidates, type BotMemory, type CandidatePage, type CandidateQuery,
   type MemorySource, type PendingCandidate } from "../../api/botMemory";
 import { useQuery } from "../../api/queries";
+import { Disclosure } from "../../ui/Accordion";
 import { timestamp } from "../../ui/format";
 import type { Scopes } from "./MemoryScopes";
 
@@ -37,8 +38,7 @@ export function CandidateStatus({ candidates }: { candidates: ReturnType<typeof 
 }
 
 export function SourceDetails({ source, scopes }: { source: MemorySource; scopes: Scopes }) {
-  return <details className="technical-facts memory-source">
-    <summary>查看来源</summary>
+  return <Disclosure className="technical-facts memory-source" label="查看来源">
     <div className="ws-stack">
       <span>{scopes.label(source)}</span>
       <div>Bot 提供的出处，未经核实。触发消息仅供查找上下文。
@@ -54,7 +54,7 @@ export function SourceDetails({ source, scopes }: { source: MemorySource; scopes
         <span>提交于 {timestamp(source.created_at)}</span>
       </div>
     </div>
-  </details>;
+  </Disclosure>;
 }
 
 type Props = {

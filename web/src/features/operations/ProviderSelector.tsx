@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ProviderBinary, ProviderInstallations } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { Form, Submit } from "../../ui/FormControls";
 import { Select } from "../../ui/Select";
 import { id, type Write } from "./shared";
@@ -77,10 +78,9 @@ export function ProviderSelector({ group, name, write, drafts, unchecked }: {
       <strong>已保存的版本需核对</strong>
       <p>{changed ? problem : "已保存路径"} <code>{choice.path}</code></p>
     </div>}
-    {configured_path && <details className="provider-configured">
-      <summary>启动参数路径</summary>
+    {configured_path && <Disclosure className="provider-configured" label="启动参数路径">
       <code>{configured_path}</code>
-    </details>}
+    </Disclosure>}
     <Form onSubmit={async () => {
       if (write.busy || !available || !draft) return;
       const binary = draft.path ? { path: draft.path, version: draft.version } : { path: "" };
