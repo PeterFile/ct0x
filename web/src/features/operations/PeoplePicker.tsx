@@ -1,7 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Input } from "../../ui/Input";
+import { Select } from "../../ui/Select";
 import type { Member } from "../../api/types";
 
 export type Person = Pick<Member, "id" | "name" | "role" | "provider_id" | "model">;
@@ -141,22 +144,22 @@ export function PeoplePicker(props: Props) {
   }}>
     <div className="ws-field">
       <span><label htmlFor={field}>{label}</label>{required && <span className="ws-required" aria-hidden="true">*</span>}</span>
-      <select id={field} ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
+      <Select id={field} ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
         onChange={event => choose(event.currentTarget.value)}>
         {placeholder && <option value="">{placeholder}</option>}
         {value && !items.some(item => item.id === value) && <option disabled value={value}>原选择不可用</option>}
         {Array.from(groups, ([group, entries]) => group ?
           <optgroup key={group} label={group}>{entries.map(option)}</optgroup> : entries.map(option))}
-      </select>
+      </Select>
     </div>
-    <button type="button" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
+    <Button type="button" variant="icon" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
       data-tip="搜索" data-tip-side="above" aria-description="按名称或角色搜索"
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         if (open) return close();
         setHighlight(value || results("")[0]?.id || "");
         setQuery("");
-      }}><Icon name="search" size={15} /></button>
+      }}><Icon name="search" size={15} /></Button>
     {open && <div className="picker-panel" ref={panel}>
       <div className="picker-current">{label} {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
       <Input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
@@ -191,7 +194,8 @@ export function PeoplePicker(props: Props) {
           {item.id === value && <Icon name="check" size={16} />}
         </div>)}
       </div>
-      {!matches.length ? <p role="status">{!items.length && props.emptyLabel || "没有符合条件的候选。"}</p> :
+      {!matches.length ? <EmptyState size="sm" variant="no-results" align="start" headingAs="h4"
+        title={!items.length && props.emptyLabel || "没有符合条件的候选。"} /> :
         highlight && !current && <p role="status">原候选已不可用，请重新选择。</p>}
     </div>}
   </div>;
