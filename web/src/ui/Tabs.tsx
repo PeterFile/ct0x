@@ -48,6 +48,16 @@ export interface TabsProps<T extends string = string> {
 const fade = 40;
 const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]";
 
+function revealTab(row: HTMLDivElement, behavior: ScrollBehavior) {
+  if (row.scrollWidth <= row.clientWidth) return;
+  const tab = row.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
+  if (!tab) return;
+  const left = tab.getBoundingClientRect().left - row.getBoundingClientRect().left + row.scrollLeft;
+  if (left < row.scrollLeft + fade) row.scrollTo({ left: Math.max(0, left - fade), behavior });
+  else if (left + tab.offsetWidth > row.scrollLeft + row.clientWidth - fade)
+    row.scrollTo({ left: left + tab.offsetWidth - row.clientWidth + fade, behavior });
+}
+
 const useIso = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 const SIZES = {
@@ -127,20 +137,20 @@ export function Tabs<T extends string>({
     if (!el) return;
     measure();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
+    let width = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (width !== el.clientWidth) {
+        width = el.clientWidth;
+        revealTab(el, "auto");
+      }
+      measure();
+    });
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
   }, [measure, vertical]);
   useEffect(() => {
-    const el = row.current;
-    const tab = el?.querySelector<HTMLElement>('[role="tab"][tabindex="0"]');
-    if (!el || !tab || el.scrollWidth <= el.clientWidth) return;
-    const left = tab.getBoundingClientRect().left - el.getBoundingClientRect().left + el.scrollLeft;
-    const pad = fade;
-    if (left < el.scrollLeft + pad) el.scrollTo({ left: Math.max(0, left - pad), behavior: reduce ? "auto" : "smooth" });
-    else if (left + tab.offsetWidth > el.scrollLeft + el.clientWidth - pad)
-      el.scrollTo({ left: left + tab.offsetWidth - el.clientWidth + pad, behavior: reduce ? "auto" : "smooth" });
+    if (row.current) revealTab(row.current, reduce ? "auto" : "smooth");
   }, [tabStop, reduce, vertical]);
   const ramp = (clear: number) => (clear > 8 ? clear + 12 : fade);
   const mask =
