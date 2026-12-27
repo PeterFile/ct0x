@@ -123,6 +123,10 @@ func TestWorktreeAdmissionDuringApply(t *testing.T) {
 	}
 }
 
+func TestWorktreeAdmissionDuringSync(t *testing.T) {
+	testWorktreeAdmission(t, "sync")
+}
+
 func TestWorktreeAdmissionDuringCleanup(t *testing.T) {
 	for _, command := range []string{"release", "discard"} {
 		t.Run(command, func(t *testing.T) {
@@ -165,6 +169,21 @@ func testWorktreeAdmission(t *testing.T, command string) {
 	project, attempt := f.scope.ProjectID, f.attempt.ID
 	var finish func()
 	switch command {
+	case "sync":
+		f.git("commit", "--allow-empty", "-qm", "new baseline")
+		review, err := f.s.WorktreeReview(f.ctx, project, attempt, domain.WorktreeReviewQuery{})
+		if err != nil || !review.SyncPreview {
+			t.Fatalf("同步预览失败 %v", err)
+		}
+		plan, err := f.s.WorktreeThreeWay(f.ctx, project, attempt, review.Revision)
+		if err != nil || !plan.SyncAllowed {
+			t.Fatalf("同步计划失败 %v", err)
+		}
+		in := domain.WorktreeSyncInput{Revision: review.Revision, MergeVersion: plan.Version}
+		finish = pauseWorktreeGit(t, f.attempt.Worktree.Path, "write-tree", nil, func() error {
+			_, err := f.s.SyncWorktree(f.ctx, project, attempt, in, key("sync"))
+			return err
+		})
 	case "release":
 		if err := os.WriteFile(filepath.Join(f.attempt.Worktree.Path, "note.txt"), []byte("old"), 0600); err != nil {
 			t.Fatal(err)

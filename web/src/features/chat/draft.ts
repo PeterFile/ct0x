@@ -1,7 +1,7 @@
 import { readLocal, streamKey, writeLocal } from "../../api/client";
 import type { Message, MessageInput, MessageReference, Task } from "../../api/types";
 
-export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind"> & {
+export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind" | "inherited_author"> & {
   answer?: { id: string; version: number; automatic: boolean };
 };
 export type TaskReference = Pick<Task, "id" | "title">;

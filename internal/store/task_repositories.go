@@ -81,7 +81,8 @@ func (r repository) TaskRepositories(scope domain.Scope, task domain.ID) ([]doma
 
 func (r repository) WorktreeOwner(project, tree domain.ID) (domain.Attempt, error) {
 	return readOne(r, scanAttempt, `SELECT `+attemptColumns+` FROM attempts a WHERE a.project_id=? AND a.id=COALESCE(
-		(SELECT owner_attempt_id FROM repository_worktrees WHERE tree_id=? AND project_id=?),?)`, project, tree, project, tree)
+		(SELECT owner_attempt_id FROM repository_worktrees WHERE tree_id=?2 AND project_id=?1),
+		(SELECT attempt_id FROM worktree_syncs WHERE tree_id=?2 AND project_id=?1),?2)`, project, tree)
 }
 
 func (r repository) InsertRepositoryWorktree(a domain.Attempt, tree domain.RepositoryWorktree) error {
@@ -93,7 +94,8 @@ func (r repository) InsertRepositoryWorktree(a domain.Attempt, tree domain.Repos
 		SELECT ?1,a.id,a.task_id,a.project_id,a.channel_id,a.task_revision,s.repository_id,?2,?3,'active'
 		FROM attempts a JOIN task_repositories s ON s.task_id=a.task_id
 		WHERE a.id=?4 AND a.project_id=?5 AND a.channel_id=?6 AND a.task_revision=?7 AND a.task_id=?8
-		AND a.state='starting' AND a.turn_id=?9 AND s.repository_id=?10 AND ((s.position=0 AND a.id=?1
+		AND a.state='starting' AND a.turn_id=?9 AND NOT EXISTS(SELECT 1 FROM worktree_syncs WHERE tree_id=?1)
+			AND s.repository_id=?10 AND ((s.position=0 AND a.id=?1
 			AND a.worktree_path=?2 AND a.worktree_base_commit=?3 AND a.worktree_state='active')
 			OR (s.position>0 AND NOT EXISTS(SELECT 1 FROM attempts WHERE id=?1)))`, domain.PreconditionFailed,
 		tree.ID, tree.Worktree.Path, tree.Worktree.BaseCommit, a.ID, a.ProjectID, a.ChannelID, a.TaskRevision, a.TaskID, a.TurnID, tree.RepositoryID)

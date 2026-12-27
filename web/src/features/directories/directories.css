@@ -57,7 +57,7 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.directory-picker button:not(.icon-button) { min-block-size: var(--control-height); }
+.directory-picker button:not(.icon-button, :where(.ui-kit button)) { min-block-size: var(--control-height); }
 .directory-picker-nav button:not(.icon-button) { min-block-size: var(--control-height-sm); padding-inline: 10px; }
 .directory-picker-list {
   max-block-size: min(16rem, 34dvh);

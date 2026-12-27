@@ -51,11 +51,33 @@ func (s *Service) readWorktreeThreeWay(ctx context.Context, projectID, attemptID
 	if revision == "" || state.seal.Revision != revision {
 		return worktreeReviewError(workspacefs.ErrWorktreeReviewChanged)
 	}
-	resourceKey, err := s.checkWorktreeApplication(ctx, state)
-	if err != nil {
-		return err
+	resourceKey, syncErr := s.checkWorktreeTarget(ctx, state, worktreeSyncSource)
+	if syncErr != nil {
+		resourceKey, err = s.checkWorktreeApplication(ctx, state)
+		if err != nil {
+			return err
+		}
 	}
-	return worktreeReviewError(s.visitWorktreeThreeWay(ctx, state, resourceKey, visit))
+	return worktreeReviewError(s.visitWorktreeThreeWay(ctx, state, resourceKey, func(preview workspacefs.WorktreePreview, plan domain.WorktreeMergePlan, binding domain.WorktreeMergeBinding, files workspacefs.WorktreeMergeDiff) error {
+		if syncErr == nil && state.syncs.pending {
+			syncErr = syncWorktreePending
+		}
+		if syncErr == nil {
+			syncErr = requireSyncPlan(plan, plan.Version)
+		}
+		if syncErr == nil {
+			syncErr = s.verifySyncPublication(ctx, state, binding)
+		}
+		plan.SyncAllowed = syncErr == nil
+		if syncErr != nil {
+			plan.SyncReason = syncWorktreeUnavailable.Message
+			var problem domain.Problem
+			if errors.As(syncErr, &problem) && problem.Message != "" {
+				plan.SyncReason = problem.Message
+			}
+		}
+		return visit(preview, plan, binding, files)
+	}))
 }
 
 func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeReviewState, resourceKey string,
@@ -69,8 +91,7 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 			if err := checkWorktreeRoot(state.root, resourceKey); err != nil {
 				return err
 			}
-			version := hash(strings.Join([]string{state.seal.Revision, resourceKey, merge.Repository, preview.Branch, merge.Target, merge.Tree,
-				strconv.FormatBool(merge.Dirty), strconv.FormatBool(len(merge.Conflicts) > 0)}, "\x00"))
+			version := worktreeMergeVersion(state.seal, resourceKey, merge)
 			plan := domain.WorktreeMergePlan{
 				Version: version, Branch: worktreeBranch(preview.Branch), BaseCommit: preview.BaseCommit, TargetCommit: merge.Target,
 				State: domain.WorktreeMergeReady, Paths: append([]domain.WorktreeMergePath{}, merge.Conflicts...),
@@ -94,6 +115,11 @@ func (s *Service) visitWorktreeThreeWay(ctx context.Context, state worktreeRevie
 		})
 	})
 	return err
+}
+
+func worktreeMergeVersion(seal domain.WorktreeSeal, resourceKey string, merge workspacefs.WorktreeThreeWay) string {
+	return hash(strings.Join([]string{seal.Revision, resourceKey, merge.Repository, seal.Branch, merge.Target, merge.Tree,
+		strconv.FormatBool(merge.Dirty), strconv.FormatBool(len(merge.Conflicts) > 0)}, "\x00"))
 }
 
 func requireReadyWorktreeMerge(plan domain.WorktreeMergePlan, version string) error {

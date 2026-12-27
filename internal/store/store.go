@@ -152,7 +152,7 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(botSchema); err != nil {
 		return nil, storeError("初始化工作区 Bot 失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
-	if _, err := writeDB.Exec(directChatSchema + directQuestionSchema); err != nil {
+	if _, err := writeDB.Exec(directChatSchema + directQuestionSchema + chatBranchSchema); err != nil {
 		return nil, storeError("初始化私聊失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
 	if _, err := writeDB.Exec(botDocumentSchema); err != nil {
@@ -169,6 +169,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	}
 	if _, err := writeDB.Exec(changesSchema); err != nil {
 		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
+	if _, err := writeDB.Exec(worktreeSyncSchema); err != nil {
+		return nil, storeError("初始化工作树同步记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
 	if _, err := writeDB.Exec(publicationSchema); err != nil {
 		return nil, storeError("初始化工作树发布记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
