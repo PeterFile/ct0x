@@ -35,8 +35,6 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 	f.git(t, "init", "-q")
 	f.git(t, "commit", "--allow-empty", "-qm", "base")
 	f.fixture = newFixtureWithRouter(t, testMessageRouter(fixtureDiscussion), f.root)
-	f.running = make(chan taskRun, 1)
-	f.wait = 20 * time.Second
 	f.owner = f.member(t, "负责人", domain.Permanent)
 	f.task, _ = f.startCodingTask(t, f.owner)
 	if manual {
@@ -50,6 +48,8 @@ func newAnswerWorkspace(t *testing.T, manual bool) *answerWorkspace {
 
 func startAnswerWorkspace(t *testing.T, f *answerWorkspace) {
 	t.Helper()
+	f.running = make(chan taskRun, 1)
+	f.wait = 20 * time.Second
 	f.p.run = func(ctx context.Context, req domain.RunRequest, emit func(domain.ProviderEvent) error) (domain.ExecutionReceipt, error) {
 		at := time.Now().UTC()
 		receipt := domain.ExecutionReceipt{State: domain.RunSucceeded, Process: process, AcceptedAt: &at}

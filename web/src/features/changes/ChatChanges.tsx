@@ -42,7 +42,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
   if (!run.files.length) return null;
 
   function openFile(file: FileChange, button: HTMLButtonElement) {
-    if (onSelectFile) {
+    if (onSelectFile && !file.tree_id) {
       onSelectFile(run, file);
       return;
     }
@@ -75,7 +75,8 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
         <div className="chat-changes-drawer-inner">
           <ul className="chat-changes-list">
             {run.files.map(file => {
-              const label = file.old_path ? `${file.old_path} → ${file.path}` : file.path;
+              const repo = file.repository_name || file.repository_id;
+              const label = (repo ? repo + " · " : "") + (file.old_path ? `${file.old_path} → ${file.path}` : file.path);
               return <li key={file.key} className="chat-changes-item">
                 <button
                   type="button"
@@ -84,6 +85,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
                   onClick={event => openFile(file, event.currentTarget)}
                 >
                   <span className="chat-changes-path" title={label}>
+                    {repo && <span className="change-repository">{repo} · </span>}
                     {file.old_path && <><span className="chat-changes-old">{file.old_path}</span><span className="chat-changes-old"> → </span></>}
                     {file.path}
                   </span>

@@ -409,6 +409,21 @@ it("其他窗口已清除的请求不能从旧页面再次提交", () => {
   expect(send).not.toHaveBeenCalled();
 });
 
+it("另一窗口改动工作树所属仓库后，旧页面不能重试释放", () => {
+  const owner = { id: "run", project_id: "p", channel_id: "c", task_id: "task", task_revision: 1, repository_id: "web" };
+  const write = { method: "POST", key: "release", path: "/api/v1/projects/p/attempts/second/release-worktree", worktreeOwner: owner };
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  render(<Journal onRetry={vi.fn()} />);
+  const changed = { ...write, worktreeOwner: { ...owner, repository_id: "api" } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([changed]));
+  fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("原请求已变化");
+  expect(send).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([changed]);
+});
+
 it("讨论预算用尽的明确回执不计作已委派，也不保留为未知请求", async () => {
   const receipt = { project_id: "p", channel_id: "c", task_id: "t", status: "budget_exhausted", notice: "当前协作已达到预算" };
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(receipt, { status: 201 })));

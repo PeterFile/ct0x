@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { Toast } from "../../ui/Toast";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { TaskDrafts } from "./task-draft";
+import type { TaskProject } from "./TaskRepositoryField";
+import type { ApiRequest } from "../../api/client";
 import type { SkillDrafts } from "./skill-draft";
 import type { ExperienceDrafts } from "./experience-draft";
 import type { Decision, ErrorResponse, FileChange, Member, Page, RunChanges, Scope, Task, UnknownAttempt } from "../../api/types";
@@ -11,17 +13,7 @@ type MessageOrigin = { message_id: string } & (
   | { direct_chat_id: string }
 );
 
-export type ApiRequest = <T>(path: string, options?: {
-  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  body?: unknown;
-  key?: string;
-  signal?: AbortSignal;
-  skillChecksum?: string;
-  skillCommit?: string;
-  experienceChannel?: string;
-  worktreeBranch?: string;
-  confirmReceipt?: (value: unknown) => boolean;
-}) => Promise<T>;
+export type { ApiRequest };
 
 export interface PanelContext {
   experiencePage?: ExperiencePage;
@@ -46,6 +38,7 @@ export interface PanelContext {
   receiptGroup?: ReactNode;
   focusedDecision?: string;
   taskDrafts?: TaskDrafts;
+  taskProject?: TaskProject;
   skillDrafts?: SkillDrafts;
   taskChannelName?: string;
   messageRevision?: number;
@@ -175,7 +168,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
-  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "confirmReceipt">;
+  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "confirmReceipt">;
 
 type WriteStatus = {
   id: string;
@@ -210,6 +203,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
         ...(notice?.skillCommit && { skillCommit: notice.skillCommit }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),
         ...(notice?.worktreeBranch && { worktreeBranch: notice.worktreeBranch }),
+        ...(notice?.worktreeOwner && { worktreeOwner: notice.worktreeOwner }),
         ...(notice?.confirmReceipt && { confirmReceipt: notice.confirmReceipt }),
       });
       setStatus({ ...operation, variant: "success", text: typeof receipt === "function" ? receipt(result) : receipt });

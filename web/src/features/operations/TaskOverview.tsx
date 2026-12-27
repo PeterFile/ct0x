@@ -154,6 +154,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         <Badge className="ui-badge" data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
           {taskStatusLabel(task)}
         </Badge>
+        {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
         {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
           <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
         </button>}
