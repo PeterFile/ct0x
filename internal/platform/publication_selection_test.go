@@ -618,7 +618,10 @@ func TestPublicationPromptNamedWithdrawal(t *testing.T) {
 				web.expectWrites(t, "")
 			} else {
 				w.verifyPush(t, request.Message.ID, trees[1])
-				w.result(t, task.ID, "已确认 1 个仓库")
+				w.result(t, task.ID, "已确认 1 个仓库发布成功。已撤销 1 个仓库的自动发布。")
+				if mode == "pushed" {
+					w.result(t, task.ID, "api：已确认推送。创建 PR 的请求已撤销。")
+				}
 				if q := read(); q.State != domain.PublicationSettled || !q.Targets[0].Revoked || !q.Targets[1].Succeeded {
 					t.Fatal("unaffected repository was not published")
 				}
