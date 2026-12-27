@@ -150,7 +150,7 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     </details>
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
-      {active && <button type="button" className="button-secondary" disabled={write.busy || stale}
+      {active && tree.copy !== "pending" && <button type="button" className="button-secondary" disabled={write.busy || stale}
         onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</button>}
       {tree.copy !== "pending" && <button type="button" className="button-secondary" disabled={write.busy || stale}
         onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>GitHub 发布</button>}

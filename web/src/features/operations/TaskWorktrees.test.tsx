@@ -615,7 +615,9 @@ it("待确认的副本只阻止所属仓库的写入，清理后才恢复上一�
   }, false, ["p", "b"]);
   const unconfirmed = within(await screen.findByRole("article", { name: /网页仓.*待确认副本/ }));
   expect(unconfirmed.getByRole("button", { name: /丢弃工作树/ })).toBeEnabled();
+  expect(unconfirmed.queryByRole("button", { name: "查看本轮变更" })).toBeNull();
   expect(unconfirmed.queryByRole("button", { name: "GitHub 发布" })).toBeNull();
+  expect(within(screen.getByRole("article", { name: /网页仓.*原始副本/ })).getByRole("button", { name: "查看本轮变更" })).toBeEnabled();
   const current = within(screen.getByRole("article", { name: /网页仓.*当前副本/ }));
   fireEvent.click(current.getByRole("button", { name: "查看本轮变更" }));
   await screen.findByText("保存的改动");

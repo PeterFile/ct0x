@@ -658,6 +658,12 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }, async error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       if (sync && write.worktreeOwner) {
+        if (error.status === 404) {
+          if (error.problem.code === "not_found" && error.problem.message === "该请求的原始结果已随项目或频道永久删除") {
+            dismissWrite(write.key);
+          }
+          throw error;
+        }
         const history = await readSyncHistory(write.worktreeOwner, signal).catch(() => undefined);
         if (!history || history.some(item => item.copy === "pending" && item.worktree?.state === "active")) throw error;
       }

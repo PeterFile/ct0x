@@ -272,3 +272,50 @@ it("迟到的历史回执不能覆盖新副本，原键可以核销该次同步"
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
 });
+
+it.each([true, false])("在途同步收到任务更新时不重读原树，成功=%s", async succeeded => {
+  let finish: ((response?: Response) => void) | undefined;
+  const { reads, writes, refresh } = await openReview({ reply: url => {
+    if (url === source + "/sync") return new Promise<Response | undefined>(resolve => { finish = resolve; });
+  } });
+  const oldReads = () => reads.filter(url => url === source);
+  click("预览同步");
+  fireEvent.click(await find("确认同步"));
+  expect(finish).toBeDefined();
+  await act(async () => refresh());
+  expect(oldReads()).toHaveLength(1);
+  expect(writes).toHaveLength(1);
+  await act(async () => finish?.(succeeded ? undefined :
+    Response.json({ error: { code: "unavailable", message: "尚未保存同步结果" } }, { status: 503 })));
+  if (succeeded) {
+    await screen.findByRole("article", { name: /网页仓.*当前副本/ });
+    expect(screen.queryByRole("dialog", { name: "审阅工作树变更" })).toBeNull();
+    expect(oldReads()).toHaveLength(1);
+    expect(pendingWrites()).toEqual([]);
+  } else {
+    await dialog().findByText("尚未保存同步结果");
+    await waitFor(() => expect(oldReads()).toHaveLength(2));
+    await dialog().findByText("原稿");
+    expect(pendingWrites()).toMatchObject([{ key: writes[0].key, path: source + "/sync", body: writes[0].body }]);
+  }
+});
+
+const removedResult = "该请求的原始结果已随项目或频道永久删除";
+it.each([
+  ["not_found", removedResult, true],
+  ["not_found", "未找到工作树", false],
+  ["unavailable", removedResult, false],
+] as const)("仅用同步请求的明确永久删除回执清理暂存记录 %s %s", async (code, message, removed) => {
+  const originalWrite = { method: "POST", path: source + "/sync", key: "sync-origin", body: { revision: "sealed", merge_version: "plan" },
+    worktreeOwner: { ...scope, id: owner, task_id: task.id, task_revision: task.revision, repository_id: "web",
+      sync: { previous_tree_id: original, target_commit: head } } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([originalWrite]));
+  vi.stubGlobal("fetch", async (url: string) => url === catalog ? Response.json({ items: removed ? [] : [attempt] }) :
+    Response.json({ error: { code, message } }, { status: 404 }));
+  render(<Journal onRetry={vi.fn()} />);
+  click("重试原请求");
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(pendingWrites()).toEqual(removed ? [] : [originalWrite]);
+  if (removed) expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  else expect(screen.getByRole("button", { name: "重试原请求" })).toBeEnabled();
+});

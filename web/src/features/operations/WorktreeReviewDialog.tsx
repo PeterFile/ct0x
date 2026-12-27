@@ -44,7 +44,8 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const [saved, setSaved] = useState<Confirmation>();
   const [unresolved, setUnresolved] = useState(false);
   const [confirming, setConfirming] = useState<Confirmation>();
-  const [syncPreview, setSyncPreview] = useState<Preview>();
+  const [syncPreview, setSyncPreview] = useState<Preview | "submitting">();
+  const submittingSync = syncPreview === "submitting";
   const [syncError, setSyncError] = useState<string>();
   const [applyError, setApplyError] = useState<string>();
   const [appliedBranch, setAppliedBranch] = useState<string>();
@@ -70,6 +71,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
 
   useEffect(() => {
+    if (submittingSync) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     async function read() {
@@ -95,7 +97,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       controller.abort();
       clearTimeout(timer);
     };
-  }, [endpoint, request, stamp, refresh, running, fileStart, pinned]);
+  }, [endpoint, request, stamp, refresh, running, fileStart, pinned, submittingSync]);
 
   const current = preview.data;
   const files = current?.files ?? [];
@@ -114,7 +116,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     ? query(endpoint + "/worktree/patch", { revision: current.revision })
     : undefined;
   const matches = !!confirming && confirming.revision === current?.revision && confirming.source === current.branch;
-  const canWrite = !running && !context.readOnly && !!current?.branch?.trim() && !!current.revision?.trim() &&
+  const canWrite = !submittingSync && !running && !context.readOnly && !!current?.branch?.trim() && !!current.revision?.trim() &&
     (!tree.sync || tree.sync.revision === current.revision) &&
     !!files.length && !stale && !applied && !reconcileNeeded && !outstanding && !unresolved;
   const canSync = canWrite && current?.sync_preview === true && !confirming;
@@ -161,8 +163,8 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
 
   useLayoutEffect(() => {
     if (syncing) dialog.current?.querySelector<HTMLButtonElement>(".worktree-sync-back")?.focus();
-    else if (syncPreview) setSyncPreview(undefined);
-  }, [syncing, syncPreview]);
+    else if (syncPreview && !submittingSync) setSyncPreview(undefined);
+  }, [syncing, syncPreview, submittingSync]);
 
   useEffect(() => {
     if (!changed) return;
@@ -223,7 +225,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     if (!current || !syncPlan || !diff.ready || write.busy) return;
     const body: WorktreeSyncInput = { revision: current.revision, merge_version: syncPlan.version };
     const worktreeOwner = { ...owner, sync: { previous_tree_id: tree.id, target_commit: syncPlan.target_commit } };
-    setSyncPreview(undefined);
+    setSyncPreview("submitting");
     const result = await write.send<WorktreeSyncResult>(syncPath, "POST", body, {
       target: taskTitle + " · " + identifier, action: "同步工作树", worktreeOwner,
       receipt: receipt => {
@@ -369,7 +371,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       </div>
       <footer className="worktree-review-footer">
         <div className="worktree-review-stage">
-          {refreshing && current && <p role="status">正在更新变更，仍显示上次预览…</p>}
+          {refreshing && current && !submittingSync && <p role="status">正在更新变更，仍显示上次预览…</p>}
           {preview.error && <p role="alert">{current ? "变更更新失败，仍显示上次预览：" : "读取工作树变更失败："}{preview.error}</p>}
           {preview.error && !current && fileStarts.length > 1 &&
             <button type="button" className="button-link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</button>}
@@ -395,7 +397,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {active && <WorktreeConfirmation value={active} update={update} blocked={current?.current_blocked}
             busy={write.busy} ready={!!mergeVersion} merge={merge} error={mergeError} />}
           {syncing && <WorktreeSyncPreview plan={merge} branch={target} error={mergeError} ready={!!syncPlan} />}
-          {current && !syncing && !canApply && !applied && !reconcileNeeded && !outstanding && !unresolved &&
+          {current && !submittingSync && !syncing && !canApply && !applied && !reconcileNeeded && !outstanding && !unresolved &&
             (current.apply_reason || !!files.length) && !stale &&
             <p>{current.apply_reason || (context.readOnly ? "当前为只读，不能合回。" :
               running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
