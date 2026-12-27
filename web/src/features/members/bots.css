@@ -14,15 +14,13 @@
 .bot-channel :is(.profile-identity p, .people-hint, .bot-default-role, .profile-summary) {
   overflow-wrap: anywhere;
 }
-.bot-override {
-  display: flex;
+.bot-channel .bot-override {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
-  color: var(--color-heading);
-  font-size: var(--text-small);
   font-weight: var(--weight-medium);
-  cursor: pointer;
 }
+.bot-override label { width: auto; }
 .bot-default-role {
   color: var(--color-secondary);
   font-size: var(--text-small);
@@ -32,5 +30,5 @@
 }
 .bot-channel > .button-row { justify-content: flex-end; }
 @media (pointer: coarse) {
-  .bot-override { min-height: 36px; }
+  .bot-override label { display: flex; align-items: center; min-height: 36px; }
 }

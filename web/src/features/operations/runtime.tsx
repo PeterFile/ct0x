@@ -6,6 +6,7 @@ import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { Icon, type IconName } from "../../Icon";
+import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
@@ -560,7 +561,7 @@ export function Reconcile({ context, write }: ViewProps) {
       {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
         <header>
           <h3>{attemptName(context, attempt)}</h3>
-          <span className="ui-badge" data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</span>
+          <Badge className="ui-badge" data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</Badge>
         </header>
         <div className="attempt-meta">
           <span>执行 {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?
