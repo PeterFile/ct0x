@@ -318,6 +318,8 @@ it("创建子区的草稿独立保存，指定负责人后进入新消息流", a
   fireEvent.click(button("创建"));
   expect(screen.getByText("#编辑")).toBeVisible();
   expect(button("创建并开始")).toBeDisabled();
+  expect(button("创建并开始")).toHaveProperty("type", "submit");
+  expect(button("返回列表")).toHaveProperty("type", "button");
   expect(screen.getByText("填写名称后可创建")).toBeVisible();
   fireEvent.change(screen.getByLabelText("子区名称"), { target: { value: "重排目录" } });
   fireEvent.change(screen.getByLabelText("需求"), { target: { value: "按日期排序" } });

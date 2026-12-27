@@ -49,10 +49,10 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
   }
 
   return <div className="live-progress">
-    <button ref={trigger} type="button" className="button-link live-review" disabled={!fresh} onClick={() => {
+    <Button ref={trigger} type="button" variant="link" className="live-review" disabled={!fresh} onClick={() => {
       dialog.current?.showModal();
       cancel.current?.focus();
-    }}>核对私聊执行</button>
+    }}>核对私聊执行</Button>
     {createPortal(<Dialog ref={dialog} title="核对私聊执行" closeLabel={false} bodyClassName="ws-stack"
       busy={busy} dismissOnBackdrop={false} onCancel={event => { event.preventDefault(); close(); }}
       footer={<>
@@ -105,7 +105,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   if (!visible || !error && !confirmed && !showRun) return null;
   return <section className="live-activity" aria-label="当前运行">
     {confirmed && <p role="status" className="history-state">已将本轮标记为失败，未重发原消息。</p>}
-    {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <button type="button" className="button-link" onClick={poll}>重新读取</button></p>}
+    {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <Button type="button" variant="link" onClick={poll}>重新读取</Button></p>}
     {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
       <div>
         <header>

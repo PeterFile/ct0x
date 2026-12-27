@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
@@ -145,10 +146,10 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
       </>}
     <div className="button-row" ref={actions}>
       {!draft.title.trim() && <small>填写名称后可创建</small>}
-      <button type="button" disabled={write.busy} onClick={onBack}>返回列表</button>
-      <button className="primary" disabled={!canSubmit}>
+      <Button variant="secondary" type="button" disabled={write.busy} onClick={onBack}>返回列表</Button>
+      <Button type="submit" variant="primary" disabled={!canSubmit}>
         {write.busy ? "正在创建…" : (same ? "重试" : "") + (draft.depends_on?.length ? "创建并等待前置" : "创建并开始")}
-      </button>
+      </Button>
     </div>
   </form>;
 }
@@ -195,7 +196,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <button ref={trigger} type="button" className="icon-button subarea-trigger" aria-label="子区" data-tip="子区" aria-haspopup="dialog" aria-expanded={open}
+    <Button ref={trigger} type="button" variant="icon" className="subarea-trigger" aria-label="子区" data-tip="子区" aria-haspopup="dialog" aria-expanded={open}
       aria-description={summary || undefined} onClick={() => {
         setCreating(false);
         setQuery("");
@@ -203,7 +204,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         setOpen(true);
       }}>
       <Icon name="thread" size={16} />
-    </button>
+    </Button>
     {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
       onClose={event => {
         if (event.currentTarget !== event.target || event.currentTarget.dataset.suspended || event.currentTarget.open) return;
@@ -215,19 +216,19 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
         <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>
         {!creating && <Input className="subarea-search" size="sm" type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名"
           leadingIcon={<Icon name="search" size={16} />} value={query} onValueChange={setQuery} />}
-        {!creating && context.onViewChange && <button type="button" className="icon-button subarea-view-switch"
+        {!creating && context.onViewChange && <Button type="button" variant="icon" className="subarea-view-switch"
           aria-pressed={context.view === "split"}
           aria-label={context.view === "split" ? "当前右侧分栏打开，点击切换为整页" : "当前整页打开，点击切换为右侧分栏"}
           data-tip={context.view === "split" ? "整页" : "分栏"}
           onClick={() => context.onViewChange?.(context.view === "split" ? "full" : "split")}>
           <Icon name={context.view === "split" ? "expand" : "panelRight"} size={16} />
-        </button>}
-        {!context.readOnly && !creating && <button type="button" className="icon-button subarea-create-trigger"
+        </Button>}
+        {!context.readOnly && !creating && <Button type="button" variant="icon" className="subarea-create-trigger"
           aria-label="创建" data-tip="创建" onClick={() => setCreating(true)}>
           <Icon name="plus" size={16} />
-        </button>}
-        <button type="button" className="icon-button" aria-label="关闭子区" aria-description={creating ? "关闭创建子区表单" : "关闭子区列表"}
-          onClick={() => dialog.current?.close()}><Icon name="close" /></button>
+        </Button>}
+        <Button type="button" variant="icon" aria-label="关闭子区" aria-description={creating ? "关闭创建子区表单" : "关闭子区列表"}
+          onClick={() => dialog.current?.close()}><Icon name="close" /></Button>
       </header>
       <div className="ui-dialog-body">
         {creating ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
@@ -236,7 +237,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           {!!waiting && <p className="subarea-waiting">本频道子区共 {count} 项待答，其中 {waiting} 项待确认</p>}
           {context.error && <div role="alert" className="button-row">
             <span>{results?.length ? "子区更新失败，显示上次结果" : "子区读取失败"}：{context.error}</span>
-            <button type="button" className="button-link" onClick={onBrowse}>重新读取子区</button>
+            <Button type="button" variant="link" onClick={onBrowse}>重新读取子区</Button>
           </div>}
           {!results && !context.error && <p role="status">正在读取子区…</p>}
           {results && !results.length && !context.error && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
@@ -267,18 +268,18 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
       <strong tabIndex={0}>{task.title}</strong>
       {context.executorSwitch}
       {canTogglePause(task, context) &&
-        <button type="button" disabled={write.busy} onClick={() => void write.send<Task>(
+        <Button type="button" variant="ghost" size="xs" disabled={write.busy} onClick={() => void write.send<Task>(
           context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
-        )}><Icon name={action} size={14} />{action === "resume" ? "继续工作" : "请求暂停"}</button>}
-      <button type="button" className="icon-button" aria-label="详情" data-tip="详情" onClick={() => onDetails(task.id)}>
+        )}><Icon name={action} size={14} />{action === "resume" ? "继续工作" : "请求暂停"}</Button>}
+      <Button type="button" variant="icon" aria-label="详情" data-tip="详情" onClick={() => onDetails(task.id)}>
         <Icon name="tasks" size={16} />
-      </button>
+      </Button>
     </> : <span role={context.error ? "alert" : "status"}>{subareaFallback(context)}</span>}
-    {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
+    {context.onViewChange && <Button type="button" variant="icon" className="subarea-view-toggle"
       aria-label="切换为右侧分栏" data-tip="分栏"
       onClick={() => context.onViewChange?.("split")}>
       <Icon name="panelRight" size={16} />
-    </button>}
+    </Button>}
     {write.feedback}
   </section>;
 }
@@ -345,19 +346,19 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
       </div>
       <div className="subarea-split-actions">
         {context.executorSwitch}
-        {context.onViewChange && <button type="button" className="icon-button subarea-view-toggle"
+        {context.onViewChange && <Button type="button" variant="icon" className="subarea-view-toggle"
           aria-label="切换为整页浏览" data-tip="整页"
           onClick={() => context.onViewChange?.("full")}>
           <Icon name="expand" size={16} />
-        </button>}
-        {task && <button ref={more} type="button" className="icon-button"
+        </Button>}
+        {task && <Button ref={more} type="button" variant="icon"
           aria-label="更多子区操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
           onClick={toggleMenu}>
           <Icon name="more" size={18} />
-        </button>}
-        <button type="button" className="icon-button" aria-label="关闭子区" aria-keyshortcuts="Escape" onClick={onClose}>
+        </Button>}
+        <Button type="button" variant="icon" aria-label="关闭子区" aria-keyshortcuts="Escape" onClick={onClose}>
           <Icon name="close" size={18} />
-        </button>
+        </Button>
       </div>
     </header>
     {write.feedback && <div className="subarea-split-feedback">{write.feedback}</div>}

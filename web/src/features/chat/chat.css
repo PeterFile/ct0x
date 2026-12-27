@@ -480,7 +480,7 @@
 }
 .message-route[data-queue="queued"], .message-route[data-status="pending"] { color: var(--color-waiting); }
 .message-route[data-status="unavailable"] { color: var(--color-danger); }
-.message-task, .message-decision {
+.message-task, button.message-decision {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -510,7 +510,7 @@
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
-.message-decision {
+button.message-decision {
   background: transparent;
   border: 0;
   margin-block-start: 3px;
@@ -529,7 +529,7 @@
   overflow-wrap: anywhere;
   text-align: left;
 }
-.message-decision:hover:not(:disabled) {
+button.message-decision:hover:not(:disabled) {
   background: var(--color-mark-bg);
   border-color: var(--color-field-stroke);
   color: var(--color-warning);
@@ -1036,8 +1036,7 @@
     background-color var(--motion-duration) var(--motion-changes-ease),
     color var(--motion-duration) var(--motion-changes-ease),
     border-color var(--motion-duration) var(--motion-changes-ease),
-    box-shadow var(--motion-duration) var(--motion-changes-ease),
-    transform var(--motion-fast) var(--motion-ease);
+    box-shadow var(--motion-duration) var(--motion-changes-ease);
 }
 .composer-toolbar > .composer-send:has(> svg) {
   width: 34px;
@@ -1046,14 +1045,13 @@
 .composer-toolbar > .composer-send:enabled {
   background: var(--color-composer-send-bg);
   color: var(--color-composer-send-fg);
+}
+.composer-toolbar > .composer-send:enabled:not(:focus-visible) {
   box-shadow: var(--shadow-composer-send);
 }
 .composer-toolbar > .composer-send:enabled:hover {
   background: var(--color-composer-send-hover);
   color: var(--color-composer-send-fg);
-}
-.composer-toolbar > .composer-send:enabled:active {
-  transform: scale(0.95);
 }
 .ws-shell[data-subarea-split="true"] .im-chat .composer:not(:focus-within) .composer-toolbar > .composer-send:enabled,
 .ws-shell[data-subarea-split="true"]:has(.im-chat .composer:focus-within) .im-subarea-split .composer:not(:focus-within) .composer-toolbar > .composer-send:enabled {
@@ -1291,7 +1289,7 @@
   letter-spacing: var(--tracking-meta);
 }
 .chat-code-header > button {
-  min-height: 24px;
+  height: 24px;
   padding: 2px 8px;
   font-size: var(--text-micro);
   border-radius: var(--radius-sm);

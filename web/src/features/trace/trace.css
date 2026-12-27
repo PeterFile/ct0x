@@ -208,7 +208,7 @@
   font-size: var(--text-compact);
   overflow-wrap: anywhere;
 }
-.trace-targets button { white-space: normal; text-align: start; padding-block: 4px; }
+.trace-targets button { height: auto; white-space: normal; text-align: start; padding-block: 4px; }
 .trace-targets button > span { min-width: 0; }
 .trace-switch > button { flex: none; height: var(--control-height-sm); }
 .trace-axis, .trace-legend, .trace-replay-time {
@@ -230,7 +230,7 @@
   justify-content: center;
   gap: 5px;
 }
-.trace-replay-controls button.button-ghost { padding-inline: 8px; }
+.trace-replay-controls button.icon-button { padding-inline: 8px; }
 .trace-axis, .trace-row {
   display: grid;
   grid-template-columns: var(--trace-columns);

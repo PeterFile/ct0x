@@ -32,9 +32,9 @@ export function DirectoryField({ label, path, onSelect, disabled, hintText, read
           setTrigger(event.currentTarget);
         }} />
     </label>
-    <button type="button" disabled={disabled} aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
+    <Button type="button" variant="secondary" disabled={disabled} aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
       <Icon name="folder" size={16} /> 浏览本机目录
-    </button>
+    </Button>
     <p id={hint} className="directory-hint">
       {hintText ?? <>{!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</>}
     </p>
@@ -134,13 +134,13 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
             if (address) visit(address);
           }
         }} /></label>
-      <button type="button" disabled={!address} onClick={() => visit(address)}>前往</button>
+      <Button type="button" variant="secondary" disabled={!address} onClick={() => visit(address)}>前往</Button>
     </div>
     <div className="directory-picker-nav">
-      <button type="button" className="button-ghost" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
+      <Button type="button" variant="ghost" size="sm" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
         <Icon name="up" size={15} /> 上一级
-      </button>
-      <button type="button" className="button-ghost" onClick={() => visit()}>个人目录</button>
+      </Button>
+      <Button type="button" variant="ghost" size="sm" onClick={() => visit()}>个人目录</Button>
     </div>
     {page && <Breadcrumbs aria-label="目录层级" items={trail.map(path => ({
       id: path, label: path.slice(path.lastIndexOf("/") + 1) || "/",

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { channelPath, errorText, query, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { ConstraintImpact, Message, Page, TaskDetails, TaskWorkInput } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import "./constraint-notice.css";
@@ -95,11 +96,11 @@ function ConstraintDetails({ match: { impact, title }, message, trigger, close }
     </> : <div>
       <p>{message.content}</p>
       <p role="alert">{result.error ? "读取工作输入失败，" + result.error : "没有找到可核实的工作输入。"}</p>
-      <button className="button-link" type="button" onClick={() => {
+      <Button variant="link" type="button" onClick={() => {
         dialog.current?.querySelector("button")?.focus();
         setResult(undefined);
         setAttempt(previous => previous + 1);
-      }}>重新查找</button>
+      }}>重新查找</Button>
     </div>}
     <TechnicalFacts rows={[
       ["任务 ID", impact.task_id], ["影响 ID", impact.id], ["输入 ID", impact.input_id],
@@ -114,7 +115,7 @@ export function ConstraintNotice({ match, message }: { match: Match; message: Me
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="constraint-notice">
     <span>任务约束已更新</span>
-    <button ref={trigger} type="button" className="button-link" aria-haspopup="dialog" onClick={() => setOpen(true)}>查看变更</button>
+    <Button ref={trigger} type="button" variant="link" aria-haspopup="dialog" onClick={() => setOpen(true)}>查看变更</Button>
     {open && <ConstraintDetails key={match.impact.id + ":" + key} match={match} message={message} trigger={trigger.current}
       close={() => setOpen(undefined)} />}
   </div>;

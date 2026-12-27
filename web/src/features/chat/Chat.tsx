@@ -2,6 +2,7 @@ import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { handleMenuKey } from "../../ui/menuKeys";
@@ -1197,14 +1198,14 @@ export function Chat({
   const historyFailure = feed.failure && <div className="history-state" role="alert">
     <div className="button-row">
       <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
-      <button type="button" className="button-link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</button>
+      <Button type="button" variant="link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</Button>
     </div>
     <details><summary>错误详情</summary>{feed.failure}</details>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
     {direct && questionError && <div className="history-state button-row" role="alert">
       <span>私聊问题读取失败，暂时无法核对答复。{questionError}</span>
-      <button type="button" className="button-link" onClick={onRefreshQuestions}>重新读取问题</button>
+      <Button type="button" variant="link" onClick={onRefreshQuestions}>重新读取问题</Button>
     </div>}
     {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
@@ -1221,9 +1222,9 @@ export function Chat({
               {gap && feed.paging !== gap && feed.gapFailures.has(gap) && <p role="alert" className="history-gap-error">
                 {gap.after_sequence ? "中间消息" : "更早的消息"}读取失败：{feed.gapFailures.get(gap)}
               </p>}
-              {gap && <button type="button" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
+              {gap && <Button type="button" variant="outline" size="xs" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
                 {feed.paging === gap ? "正在加载…" : gap.after_sequence ? "加载中间消息" : "加载更早的消息"}
-              </button>}
+              </Button>}
               {divider && <div className="message-date" role="separator" aria-label={divider}>{divider}</div>}
               {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息"><span>以下为新消息</span></div>}
             </>;
@@ -1307,10 +1308,10 @@ export function Chat({
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
-            const trigger = <button type="button" className="icon-button message-menu-trigger" onClick={openMessageMenu} aria-label="消息操作" data-tip="更多"
+            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label="消息操作" data-tip="更多"
               aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
               <Icon name="more" size={16} />
-            </button>;
+            </Button>;
             if (entry) return <Fragment key={message.id}>
               {separators}
               <div className="message-subarea" data-message={message.id} data-located={timeline.located === message.id} tabIndex={jump?.source && timeline.located === message.id ? -1 : undefined}
@@ -1379,11 +1380,11 @@ export function Chat({
                       {combined ? references : notice.result ? <span className="brief-result">
                         <StatusMark state={notice.result} />{notice.text}
                       </span> : content}
-                      {notice.result && !taskId && <button type="button" className="button-link"
-                        onClick={() => onOpenTask(linkedTask.id)}>查看任务</button>}
-                      {onOpenSubarea ? <button type="button" className="button-link"
+                      {notice.result && !taskId && <Button type="button" variant="link"
+                        onClick={() => onOpenTask(linkedTask.id)}>查看任务</Button>}
+                      {onOpenSubarea ? <Button type="button" variant="link"
                         ref={jump?.focusNotice && jump.id === message.id ? noticeButton : undefined}
-                        onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</button> :
+                        onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</Button> :
                         <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
                     </div> : content)}
                   {questionCard && timeline.located === message.id && questionPreview(message, decision) &&
@@ -1400,10 +1401,10 @@ export function Chat({
                     <MessageRouting recovery={recovery.get(message.id)} hasDecision={!!questionCard || canDecision} action={action}
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly} onDeadLetters={onDeadLetters}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
-                  {canDecision && decision && <button type="button" className="message-decision" onClick={() => onDecision(decision)}
+                  {canDecision && decision && <Button type="button" variant="link" className="message-decision" onClick={() => onDecision(decision)}
                     aria-description={action && "到侧栏查看待决事项"}>
                     <Icon name="decisions" size={16} /><span>{action || "到侧栏查看待决事项"}</span>
-                  </button>}
+                  </Button>}
                 </div>
                 {message.source_kind === "member" && steps && steps.count > 0 ?
                   <ReplyProgress key={steps.turn_id} steps={steps} message={message} memberLabel={label(message)}
@@ -1424,17 +1425,17 @@ export function Chat({
         </>}
         {changed.error && <div className="button-row history-state" role="alert">
           <span>本页消息的文件变更读取失败</span>
-          <button type="button" className="button-link" disabled={changed.retrying} onClick={changed.retry}>
+          <Button type="button" variant="link" disabled={changed.retrying} onClick={changed.retry}>
             {changed.retrying ? "正在读取变更…" : "重试读取变更"}
-          </button>
+          </Button>
         </div>}
       </div>
     </div>}
     {renderComposer(<div className="discussion-composer">
-      {composerOnly && sentMessage && <button type="button" className="button-link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</button>}
-      {!composerOnly && !timeline.following && !locationFailure && <button type="button" className="message-latest" onClick={timeline.latest}>
+      {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</Button>}
+      {!composerOnly && !timeline.following && !locationFailure && <Button type="button" variant="ghost" size="xs" className="message-latest" onClick={timeline.latest}>
         回到最新消息<Icon name="down" size={16} />
-      </button>}
+      </Button>}
       {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
       {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} {...control} names={memberById}
         onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
@@ -1444,7 +1445,7 @@ export function Chat({
       {replies.failure && <div className="composer-notice">
         <div className="button-row">
           <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
-          <button type="button" onClick={replies.retry}>重新核对回复</button>
+          <Button variant="secondary" type="button" onClick={replies.retry}>重新核对回复</Button>
         </div>
         {[...replies.unverified].map(([id, fragment], index) => <details key={id}>
           <summary>{recipientName(fragment.member)} 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</summary>
@@ -1454,19 +1455,19 @@ export function Chat({
       </div>}
       {locationFailure && <div className="location-error button-row">
         <span role="alert">{locationFailure.reason}</span>
-        <button type="button" className="button-link" onClick={() => {
+        <Button type="button" variant="link" onClick={() => {
           timeline.list.current?.focus({ preventScroll: true });
           timeline.locate(locationFailure.id);
-        }}>重新定位</button>
-        <button type="button" className="button-link" onClick={() => {
+        }}>重新定位</Button>
+        <Button type="button" variant="link" onClick={() => {
           timeline.list.current?.focus({ preventScroll: true });
           timeline.latest();
-        }}>回到最新消息</button>
+        }}>回到最新消息</Button>
       </div>}
       {readOnly && direct ? <div className="composer-notice">
         {direct.read_only ? <p role="status">关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。</p> :
           directCheck === "unavailable" ? <p role="alert">暂时无法核对关联项目，不能发送消息或打开附件。{" "}
-            <button type="button" className="button-link" onClick={onDirectChange}>重新核对关联项目</button>
+            <Button type="button" variant="link" onClick={onDirectChange}>重新核对关联项目</Button>
           </p> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
         {drafted && <details>
           <summary>查看未发送的草稿</summary>
@@ -1533,26 +1534,26 @@ export function Chat({
                   <Icon name="reply" size={16} />
                   <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} {replyPreview || "查看原消息"}</span>
                 </button>
-                {target && <button type="button" className="button-link" onClick={() => {
+                {target && <Button type="button" variant="link" onClick={() => {
                   storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
                   textarea.current?.focus();
-                }}>作为普通消息</button>}
-                <button type="button" className="icon-button" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
+                }}>作为普通消息</Button>}
+                <Button type="button" variant="icon" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
                   onClick={() => {
                     storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
                     textarea.current?.focus();
                   }}>
                   <Icon name="close" size={16} />
-                </button>
+                </Button>
               </div>}
               {target && (waitingForCard || questionChanged || expired || answeredHere) && <div className="mention-hint" role="status">
                 {answeredHere ? "原题已答复，草稿已保留。" : waitingForCard ? "原答复尚未确认，请在问题卡核对。" :
                   expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
-                {waitingForCard && sameQuestion && <button type="button" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</button>}
+                {waitingForCard && sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</Button>}
               </div>}
               <ReferenceList items={barTaskReferences} onOpenTask={onOpenTask} onRemove={removeReferenceItem} />
               {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
-                <button type="button" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>选择收件人</button>
+                <Button type="button" variant="link" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>选择收件人</Button>
               </div>}
               {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label="指定成员">
                 收件人{visibleRecipients.map(id =>
@@ -1564,14 +1565,14 @@ export function Chat({
               </div>}
               {checkFailed && !pending && <div className="button-row">
                 <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
-                <button type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</button>
+                <Button variant="secondary" type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</Button>
               </div>}
               {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">收件人{invalid.map(recipientName).join("、")}当前无法指定。</span>请移除或重新选择不可用的收件人。</p>}
               {retryAnswer && !writing && <div className="pending-message" role="status">
                 <strong>待确认的原答复</strong>
-                {sameQuestion && <button type="button" className="button-link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
+                {sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
                   {questionSummary(sameQuestion.question)}
-                </button>}
+                </Button>}
                 <p>{retryAnswer.text}</p>
                 <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
                   retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅发送原答复，保留新草稿。"}</span>
@@ -1642,15 +1643,15 @@ export function Chat({
                 <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
                   if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
                 }}>
-                  {direct ? <button type="button" className="icon-button composer-add-button" aria-label="添加附件"
-                    onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></button> :
-                  <button ref={fileButton} type="button" className="icon-button composer-add-button" aria-label="添加附件或引用文件、任务"
+                  {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label="添加附件"
+                    onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></Button> :
+                  <Button ref={fileButton} type="button" variant="icon" className="composer-add-button" aria-label="添加附件或引用文件、任务"
                     data-tip="附件" aria-haspopup="menu" aria-expanded={fileMenuOpen}
                     onKeyDown={event => {
                       if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
                     }} onClick={() => setFileMenuOpen(open => !open)}>
                     <Icon name="plus" size={18} />
-                  </button>}
+                  </Button>}
                   {fileMenuOpen && <div className="composer-file-popover">
                     <div role="menu" aria-label="文件操作" onKeyDown={event => handleMenuKey(event, () => {
                       setFileMenuOpen(false);
@@ -1679,15 +1680,15 @@ export function Chat({
                   if (input.files?.length) onUpload(input.files);
                   input.value = "";
                 }} />
-                {elsewhere ? <button type="button" key="resume" className="button-link composer-resume" disabled={editor.saving} onClick={editor.edit}>
+                {elsewhere ? <Button type="button" key="resume" variant="link" className="composer-resume" disabled={editor.saving} onClick={editor.edit}>
                   {retryAnswer ? "在此核对" : "在此作答"}
-                </button> : <button type="submit" key="submit" className="icon-button composer-send" disabled={!canSend} aria-label={actionLabel}
+                </Button> : <Button type="submit" key="submit" variant="icon" className="composer-send" disabled={!canSend} aria-label={actionLabel}
                   aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering || taskReply.selected ? undefined : "发送"}>
                   {pending || writing || answering || taskReply.selected ? actionLabel : <>
                     <span className="send-new-label" aria-hidden="true">发新消息</span>
                     <Icon name="up" size={16} />
                   </>}
-                </button>}
+                </Button>}
               </div>
             </div>
           </div>
@@ -1741,12 +1742,12 @@ function MessageActions({ feedback, onCopy, onReply, children }: {
 }) {
   return <>
     {feedback && <span role="status">{feedback}</span>}
-    {onReply && <button type="button" className="icon-button" onClick={onReply} aria-label="回复" data-tip="回复">
+    {onReply && <Button type="button" variant="icon" onClick={onReply} aria-label="回复" data-tip="回复">
       <Icon name="reply" size={16} />
-    </button>}
-    <button type="button" className="icon-button" onClick={onCopy} aria-label="复制消息" data-tip="复制">
+    </Button>}
+    <Button type="button" variant="icon" onClick={onCopy} aria-label="复制消息" data-tip="复制">
       <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
-    </button>
+    </Button>
     {children}
   </>;
 }
@@ -1788,8 +1789,8 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
     {canReroute && <RerouteMessage key={route.failure_id ?? endpoint} endpoint={endpoint} failureId={route.failure_id}
       memberNames={memberNames} onRerouted={onRerouted}
       members={members.filter(member => !member.task_id || member.task_id === message.task_id)} />}
-    {failed && onDeadLetters && <button type="button" className="message-decision" aria-haspopup="dialog"
-      onClick={event => onDeadLetters(event.currentTarget, message.id)}>查看死信</button>}
+    {failed && onDeadLetters && <Button type="button" variant="link" className="message-decision" aria-haspopup="dialog"
+      onClick={event => onDeadLetters(event.currentTarget, message.id)}>查看死信</Button>}
   </>;
 }
 
@@ -1846,10 +1847,10 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     }
   }
 
-  if (!open) return <button ref={trigger} type="button" className="message-decision" aria-expanded={false}
+  if (!open) return <Button ref={trigger} type="button" variant="link" className="message-decision" aria-expanded={false}
     onClick={() => { restore.current = true; setOpen(true); }}>
     {pending ? "核对原安排" : "重新安排"}
-  </button>;
+  </Button>;
   return <form className="ws-form message-reroute" aria-label="重新安排" onSubmit={reroute}>
     {busy ? <p role="status">正在发送安排…</p> : pending ? valid ? <div>
       <strong>安排结果待确认</strong>
@@ -1865,13 +1866,13 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     </>}
     {failure && <p role="alert">{failure}</p>}
     <div className="button-row">
-      <button type="button" className="button-secondary" disabled={busy} onClick={() => {
+      <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => {
         restore.current = true;
         setRecipient("");
         setOpen(false);
         setFailure("");
-      }}>取消</button>
-      {!busy && valid && <button ref={confirm} disabled={!pending && missing}>{pending ? "重试原安排" : "确认安排"}</button>}
+      }}>取消</Button>
+      {!busy && valid && <Button type="submit" variant="primary" size="sm" ref={confirm} disabled={!pending && missing}>{pending ? "重试原安排" : "确认安排"}</Button>}
     </div>
   </form>;
 }

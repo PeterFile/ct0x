@@ -6,6 +6,7 @@ import { ReconcileControls, ReconcileReceipt } from "../operations/runtime";
 import { runStates } from "../operations/tasks";
 import { useWrite } from "../operations/shared";
 import type { RecipientNames } from "./mentions";
+import { Button } from "../../ui/Button";
 import "./message-recovery.css";
 
 function RecoveryPanel({ attempt, name, refresh, onSettled }: {
@@ -61,7 +62,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
   if (!result.attempts) {
     append(source.id, <div key="retry" className="message-recovery-error" role="alert">
       <span>待核对运行读取失败：{result.error}</span>
-      <button type="button" className="button-link" onClick={() => { setResult(undefined); refresh(); }}>重试读取待核对运行</button>
+      <Button type="button" variant="link" onClick={() => { setResult(undefined); refresh(); }}>重试读取待核对运行</Button>
     </div>);
     return byMessage;
   }

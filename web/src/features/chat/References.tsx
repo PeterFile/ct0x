@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 import { Tabs } from "../../ui/Tabs";
@@ -54,11 +55,11 @@ export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
     <li key={refKey(item)} className="reference-linked">{linked.action}</li> : <li key={refKey(item)} data-kind={item.kind}>
     <Icon size={15} name={item.kind === "file" ? "file" : "tasks"} />
     {item.kind === "file" ? <FileReference item={item} items={items} /> : onOpenTask ?
-      <button type="button" onClick={() => onOpenTask(item.task_id)}>{label(item)}</button> :
+      <Button type="button" variant="link" onClick={() => onOpenTask(item.task_id)}>{label(item)}</Button> :
       <span>{label(item)}</span>}
-    {onRemove && <button type="button" className="icon-button" aria-label={"移除引用 " + label(item)} onClick={() => onRemove(item)}>
+    {onRemove && <Button type="button" variant="icon" aria-label={"移除引用 " + label(item)} onClick={() => onRemove(item)}>
       <Icon name="close" size={15} />
-    </button>}
+    </Button>}
   </li>)}</ul>;
 }
 
@@ -127,9 +128,9 @@ function TaskChoices({ path, names, selected, choose }: {
     <div className="reference-filter">
       <Input autoFocus type="search" aria-label={title} placeholder={activeOnly ? "按子区标题搜索" : "按任务标题搜索"}
         leadingIcon={<Icon name="search" size={16} />} value={search} onValueChange={setSearch} />
-      {!!matches?.length && <button type="button" className="button-link" aria-pressed={showIds} onClick={() => setShowIds(!showIds)}>
+      {!!matches?.length && <Button type="button" variant="link" aria-pressed={showIds} onClick={() => setShowIds(!showIds)}>
         {showIds ? "收起编号" : "显示编号"}
-      </button>}
+      </Button>}
     </div>
     <div className="reference-choices">
       {error ? <p role="alert">{activeOnly ? "活跃子区" : "历史任务"}读取失败：{error}
@@ -214,10 +215,10 @@ export function ReferencePicker(props: PickerProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const title = "引用文件或任务";
   return <>
-    <button ref={trigger} type="button" className={props.label ? "button-secondary" : "icon-button"} aria-label={title} data-tip={props.label ? undefined : "引用"}
+    <Button ref={trigger} type="button" variant={props.label ? "secondary" : "icon"} size="sm" aria-label={title} data-tip={props.label ? undefined : "引用"}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
-    </button>
+    </Button>
     {open && <ReferenceDialog key={key} {...props} trigger={trigger.current} onClose={() => setOpen(undefined)} returnFocus={() => {
       const button = trigger.current;
       if (button?.disabled) button.form?.querySelector<HTMLButtonElement>(".chat-references li:last-child button")?.focus();
@@ -289,7 +290,7 @@ export function SyncMessage({ path, names, message, close, returnFocus }: {
       {retryId && target?.id === retryId && target.title && <p>原子区为「{target.title}」</p>}
       {retryId ? <>
         <p>子区编号 <code>{retryId}</code></p>
-        <button type="button" onClick={() => submit({ id: retryId, title: target?.id === retryId ? target.title : undefined })}>重试原子区同步</button>
+        <Button variant="secondary" type="button" onClick={() => submit({ id: retryId, title: target?.id === retryId ? target.title : undefined })}>重试原子区同步</Button>
       </> : <p>未能识别原子区，请到「写入待确认」核对。</p>}
     </div> : <>
       <p className="sync-effect">点选活跃子区即把原话发给负责人</p>

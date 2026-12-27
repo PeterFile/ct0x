@@ -6,6 +6,7 @@ import { MemberWork } from "../members/MemberWork";
 import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
 import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { formatShortTime } from "../../ui/format";
 import { api, channelPath, errorText, request } from "../../api/client";
@@ -72,7 +73,7 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
       </summary>
       <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
         {tool.state === "failed" && <>。请先在运行日志中核对影响，再重试。
-          {onLog && <button type="button" className="button-link" onClick={onLog}>查看本轮日志</button>}
+          {onLog && <Button type="button" variant="link" onClick={onLog}>查看本轮日志</Button>}
         </>}
       </p>
     </details>;
@@ -188,7 +189,7 @@ function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry, on
     channelPath(data) === channelPath(message) && reply === message.id;
   const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
   if (!run && (error || data)) return <p role="alert">
-    无法核对本轮步骤。<button type="button" className="button-link" aria-label="重试读取追踪" onClick={onRetry}>重试</button>
+    无法核对本轮步骤。<Button type="button" variant="link" aria-label="重试读取追踪" onClick={onRetry}>重试</Button>
   </p>;
   return run ? <OpenTrace run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> : null;
 }
@@ -312,19 +313,19 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
         {identity}
         <LiveStep run={run} target={target} member={record} fresh={fresh} parallel={parallel} waiting={stopping === "waiting"} />
         {ongoing && <div className="live-actions">
-          <button type="button" aria-label={stopLabel} aria-description={target}
+          <Button type="button" variant="ghost" size="xs" aria-label={stopLabel} aria-description={target}
             aria-busy={stopping === "pending"} disabled={stopping === "pending" || !fresh}
             onClick={() => void stop(run)}>
             <Icon name="stop" size={15} /><span className="live-action-full">{stopLabel}</span>
             <span className="live-action-short">{stopping === "pending" ? "请求中…" : "停止"}</span>
-          </button>
+          </Button>
           {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
-            <button type="button" className="live-steer" aria-label={`补充到${target}的当前回复`}
+            <Button type="button" variant="ghost" size="xs" className="live-steer" aria-label={`补充到${target}的当前回复`}
               disabled={!steerEnabled || stopping === "pending"}
               onClick={() => onSteer(run)}>
               <span className="live-action-full">补充到{target}的当前回复</span>
               <span className="live-action-short">补充本轮</span>
-            </button>}
+            </Button>}
         </div>}
         {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
       </div>;
@@ -374,9 +375,9 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
           <span className="live-status" role="status">{stopped ? <StoppedReply run={run} path={path} /> : result.label}</span>
           {result.reason && <span className="live-reason">{result.reason}</span>}
           {run.state === "unknown" && record && work && !work.readOnly &&
-            <button type="button" className="button-link live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
+            <Button type="button" variant="link" className="live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
               核对原运行
-            </button>}
+            </Button>}
         </div>}
       </div>
     </article>;

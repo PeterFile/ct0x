@@ -8,7 +8,7 @@
   font-size: 13px;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
-  --chart-resize: 580ms cubic-bezier(.25, .68, .37, 1);
+  --chart-resize: 580ms cubic-bezier(.32, .78, .3, .98);
 }
 .ui-chart-heading {
   display: flex;
@@ -124,6 +124,9 @@
   transform: translateX(calc(-100% - 6px));
 }
 .ui-chart[data-forecast=true] .ui-chart-current { transform: translateX(calc(-50% - 3px)); }
+.ui-chart[data-reduce] :is(.ui-chart-grid, .ui-chart-series, .ui-chart-dot, .ui-chart-current, .ui-chart-extrema > span) {
+  transition: none;
+}
 .ui-chart[data-forecast=false]:not([data-reduce]) :is(.ui-chart-grid, .ui-chart-series) {
   transition: transform var(--chart-resize);
 }

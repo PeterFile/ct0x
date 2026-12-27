@@ -106,6 +106,7 @@ it("紧凑通知展开时首条在前，连续关闭时保持退场宽度和末�
   expect(second).toHaveAttribute("inert");
   expect(getComputedStyle(second).position).toBe("relative");
   expect(getComputedStyle(first).maxWidth).toBe("none");
+  expect(getComputedStyle(first).insetInline).toBe("auto");
 });
 
 it.each(["never", "always"] as const)("加载完成后原地切换图标，减少动画偏好为 %s", async reducedMotion => {
