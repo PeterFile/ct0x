@@ -3,6 +3,7 @@ import { candidatePath, validCandidates, type BotMemory, type CandidatePage, typ
   type MemorySource, type PendingCandidate } from "../../api/botMemory";
 import { useQuery } from "../../api/queries";
 import { Button } from "../../ui/Button";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import type { Scopes } from "./MemoryScopes";
@@ -77,14 +78,19 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
     browse(next);
   }
   return <>
-    <div role="group" aria-label="记忆与审核记录" className="button-row memory-views">
-      <button type="button" aria-pressed={!view} onClick={() => browse()}>记忆条目</button>
-      {(["pending", "approved", "rejected"] as const).map(status =>
-        <button type="button" key={status} aria-pressed={view?.status === status} ref={view?.status === status ? active : undefined}
-          onClick={() => view?.status === status && !view.before ? retry() : browse({ status })}>
-          {labels[status]}{status === "pending" && page && <> <span>{page.pending_count}</span></>}
-        </button>)}
-    </div>
+    <SegmentedControl<"entries" | CandidateQuery["status"]> label="记忆与审核记录" className="memory-views"
+      value={view?.status ?? "entries"} activeRef={view && active}
+      items={[
+        { value: "entries", label: "记忆条目" },
+        { value: "pending", label: <>{labels.pending} {page && <span className="memory-count">{page.pending_count}</span>}</> },
+        { value: "approved", label: labels.approved },
+        { value: "rejected", label: labels.rejected },
+      ]}
+      onChange={status => {
+        if (status === "entries") browse();
+        else if (view?.status === status && !view.before) retry();
+        else browse({ status });
+      }} />
     <CandidateStatus candidates={candidates} />
     {view && page && <>
       {view.status === "pending" && <p className="document-purpose">

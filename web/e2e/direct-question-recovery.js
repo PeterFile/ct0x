@@ -14,9 +14,14 @@ async page => {
     if (!ok) throw Error(name + " 操作被遮挡或横向溢出");
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(/^私聊 校对变更/, page.locator("#project-list")).click();
+  const chat = button(/^私聊 校对变更/, page.locator("#project-list"));
+  const unread = chat.getByText(/^未读 /);
+  await unread.waitFor();
+  await chat.click();
+  await unread.waitFor({ state: "hidden" });
   const allow = button("仅允许本次");
   await page.getByText("git diff --stat", { exact: true }).waitFor();
+  await allow.click({ trial: true });
   await capture("permission-1440", allow);
   let writes = 0;
   await page.route("**/me/decisions/*/answer", async route => {

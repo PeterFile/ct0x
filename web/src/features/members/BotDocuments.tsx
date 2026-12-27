@@ -6,6 +6,7 @@ import { useSettingsExit } from "../../shell/settingsExit";
 import { Button } from "../../ui/Button";
 import { PageHeader } from "../../ui/PageHeader";
 import { Tabs } from "../../ui/Tabs";
+import { Textarea } from "../../ui/Textarea";
 import { MemoryEntries } from "./MemoryEntries";
 import { DocumentHistory, DocumentVersion } from "./DocumentHistory";
 import { useBotDocuments } from "./useBotDocuments";
@@ -157,18 +158,12 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
             {disk.conflict && "可在版本历史中查看冲突副本。"}
           </p>}
           <div className="document-editors">
-            {conflict && <label className="ws-field">
-              <span>磁盘内容</span>
-              <textarea rows={10} readOnly value={disk.content} placeholder={disk.missing ? "文件已删除" : "空文件"} />
-            </label>}
-            <label className="ws-field">
-              <span>{name} 内容</span>
-              <textarea ref={editor} rows={10} spellCheck={false} autoComplete="off" value={content.replace(/\r\n?/g, "\n")}
-                placeholder="在此编辑 Markdown 原文" readOnly={!!pending} aria-invalid={tooLarge || undefined}
-                onChange={event => edit(event.currentTarget.value)} />
-            </label>
+            {conflict && <Textarea label="磁盘内容" rows={10} autoGrow={false} readOnly value={disk.content}
+              placeholder={disk.missing ? "文件已删除" : "空文件"} />}
+            <Textarea ref={editor} label={name + " 内容"} rows={10} autoGrow={false} spellCheck={false} autoComplete="off"
+              value={content.replace(/\r\n?/g, "\n")} placeholder="在此编辑 Markdown 原文" readOnly={!!pending}
+              error={tooLarge && "文档不能超过 64 KiB，请缩短内容。"} onValueChange={edit} />
           </div>
-          {tooLarge && <p role="alert">文档不能超过 64 KiB，请缩短内容。</p>}
           {!busy && (result?.kind === "error" || result?.kind === "pending") &&
             <p role="alert">{result.message}{pending && " 原请求仅在本次编辑期间保留。"}</p>}
           <div className="button-row document-actions">

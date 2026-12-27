@@ -18,7 +18,7 @@ async function open(handle: (path: string, init: RequestInit) => Response | Prom
     path.startsWith("/api/v1/bots?") ? Response.json({ items: [bot] }) : handle(path, init));
   render(<Bots providers={[]} revision={0} templateRevision={0} onMutation={vi.fn()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Bot 文档" }));
-  return screen.findByLabelText("USER.md 内容");
+  return screen.findByLabelText<HTMLTextAreaElement>("USER.md 内容");
 }
 
 afterEach(() => {
@@ -80,6 +80,7 @@ it("未确认写入只留在内存，切换文件后仍可原样重试，保留�
   edit("保密偏好  \n第二行\n");
   click("保存文档");
   await screen.findByText("重试原请求");
+  expect(screen.getByLabelText("USER.md 内容")).toHaveAttribute("readonly");
   select("SOUL.md");
   await screen.findByText("另一份文档");
   select("USER.md");
@@ -113,18 +114,31 @@ it("自动核对更新干净的文档，保留正在编辑的草稿，再次变�
   await act(async () => { vi.advanceTimersByTime(1500); });
   await waitFor(() => expect(editor).toHaveValue("磁盘来信"));
   edit("本地改动");
+  editor.focus();
+  editor.setSelectionRange(2, 4);
   disk = { ...disk, revision: "r3", content: "磁盘再次改动" };
   fireEvent.focus(window);
-  expect(await screen.findByLabelText("磁盘内容")).toHaveValue("磁盘再次改动");
+  const comparison = await screen.findByLabelText<HTMLTextAreaElement>("磁盘内容");
+  expect(comparison).toHaveValue("磁盘再次改动");
+  expect(comparison).toHaveAttribute("readonly");
+  expect(comparison.rows).toBe(10);
+  expect(editor.rows).toBe(10);
+  expect(editor).toHaveFocus();
+  expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe("改动");
   expect(editor).toHaveValue("本地改动");
   edit("对照合并");
+  editor.setSelectionRange(0, 2);
   click("保存合并结果");
+  expect(editor).toBeDisabled();
+  expect(comparison).toBeDisabled();
   expect(writes).toEqual([]);
   disk = { ...disk, revision: "r4", content: "最后改动" };
   fireEvent.focus(window);
   await waitFor(() => expect(screen.getByLabelText("磁盘内容")).toHaveValue("最后改动"));
   expect(screen.queryByRole("button", { name: "确认合并" })).toBeNull();
   click("继续编辑");
+  await waitFor(() => expect(editor).toHaveFocus());
+  expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe("对照");
   expect(editor).toHaveValue("对照合并");
   click("保存合并结果");
   expect(button("确认合并")).toHaveAttribute("data-variant", "primary");
@@ -205,9 +219,12 @@ it("保存期间忽略迟到的旧读取和重复点击，长文档按 UTF-8 字
   });
   fireEvent.focus(window);
   edit("中".repeat(22000));
+  expect(editor).toBeInvalid();
+  expect(editor).toHaveAccessibleDescription("文档不能超过 64 KiB，请缩短内容。");
   expect(button("保存文档")).toBeDisabled();
   expect(screen.getByRole("alert")).toHaveTextContent("64 KiB");
   edit("");
+  expect(editor).toBeValid();
   click("保存文档");
   click("保存文档");
   await act(async () => { finishSave(Response.json({ ...initial, revision: "r2", origin: "editor", content: "" })); });

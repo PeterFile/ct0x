@@ -584,3 +584,81 @@ it("手动重新读取同一版本仍会请求文件差异，失败时不能合�
   await screen.findByText("原始差异");
   expect(button("选择合回方式")).toBeEnabled();
 });
+
+const originalID = secondTree.id;
+const copied = { attempt_id: attempt.id, repository_id: "b", previous_tree_id: originalID, tree_id: "synced/1",
+  target_commit: "b".repeat(40), revision: "first-sync", status: "current", worktree: attempt.worktree };
+const nextCopy = { ...copied, previous_tree_id: copied.tree_id, tree_id: "synced/2", revision: "next-sync", target_commit: "c".repeat(40) };
+const copyEndpoint = "/api/v1/projects/p/attempts/synced%2F1";
+
+it("第二仓当前副本单独释放，历史副本和原稿仅可审阅、导出和清理", async () => {
+  const owner = { ...pair, worktree_syncs: [{ ...copied, status: "superseded" }, nextCopy] };
+  const target = "/api/v1/projects/p/attempts/synced%2F2/release-worktree";
+  const { writes } = await openList(url => {
+    if (url === attempts) return { items: [owner] };
+    if (url === target) return { ...owner, worktree_syncs: [owner.worktree_syncs[0], { ...nextCopy, worktree: released.worktree }] };
+    if (url.endsWith("/worktree")) return { ...preview, sync_preview: true };
+    if (url.includes("/worktree/file?")) return { patch: "保留草稿", partial: true };
+  }, false, ["p", "b"]);
+  const current = within(await screen.findByRole("article", { name: /网页仓.*当前副本/ }));
+  fireEvent.click(current.getByRole("button", { name: "安全释放工作树" }));
+  click("确认安全释放");
+  expect(await current.findByText("网页仓 · 当前副本 · 已释放")).toBeVisible();
+  expect(current.queryByText("查看本轮变更")).toBeNull();
+  for (const [name, url] of [[/网页仓.*原始副本/, secondEndpoint], [/网页仓.*历史副本/, copyEndpoint]] as const) {
+    const row = within(screen.getByRole("article", { name }));
+    expect(await row.findByRole("button", { name: "安全释放工作树" })).toBeEnabled();
+    fireEvent.click(row.getByRole("button", { name: "查看本轮变更" }));
+    await screen.findByText("保留草稿");
+    expect(screen.queryByText("选择合回方式")).toBeNull();
+    expect(screen.queryByText("预览同步")).toBeNull();
+    click("补丁");
+    expect(screen.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", url + "/worktree/patch?revision=rev1");
+    click("关闭审阅");
+  }
+  expect(writes()).toMatchObject([[target, { worktreeOwner: { id: attempt.id, repository_id: "b" } }]]);
+});
+
+it("待确认的副本只阻止所属仓库的写入，清理后才恢复上一个已确认副本", async () => {
+  let pending = { ...nextCopy, status: "pending", revision: "" };
+  const { refresh } = await openList(url => {
+    if (url === attempts) return { items: [{ ...pair, worktree_syncs: [copied, pending] }] };
+    if (url.endsWith("/worktree")) return { ...preview, sync_preview: true, revision: url.startsWith(copyEndpoint) ? copied.revision : preview.revision };
+    if (url.includes("/worktree/file?")) return { patch: "保存的改动", partial: true };
+  }, false, ["p", "b"]);
+  const unconfirmed = within(await screen.findByRole("article", { name: /网页仓.*待确认副本/ }));
+  expect(unconfirmed.getByRole("button", { name: /丢弃工作树/ })).toBeEnabled();
+  expect(unconfirmed.queryByRole("button", { name: "查看本轮变更" })).toBeNull();
+  expect(unconfirmed.queryByRole("button", { name: "GitHub 发布" })).toBeNull();
+  expect(within(screen.getByRole("article", { name: /网页仓.*原始副本/ })).getByRole("button", { name: "查看本轮变更" })).toBeEnabled();
+  const current = within(screen.getByRole("article", { name: /网页仓.*当前副本/ }));
+  fireEvent.click(current.getByRole("button", { name: "查看本轮变更" }));
+  await screen.findByText("保存的改动");
+  expect(screen.queryByText("选择合回方式")).toBeNull();
+  expect(screen.queryByText("预览同步")).toBeNull();
+  click("关闭审阅");
+  fireEvent.click(within(screen.getByRole("article", { name: /接口仓/ })).getByRole("button", { name: "查看本轮变更" }));
+  await screen.findByText("保存的改动");
+  expect(button("选择合回方式")).toBeEnabled();
+  click("关闭审阅");
+  pending = { ...pending, worktree: released.worktree };
+  refresh();
+  await unconfirmed.findByText(/已释放/);
+  fireEvent.click(current.getByRole("button", { name: "查看本轮变更" }));
+  await screen.findByText("保存的改动");
+  expect(button("选择合回方式")).toBeEnabled();
+});
+
+it.each([
+  [{ ...copied, attempt_id: "foreign" }],
+  [{ ...copied, repository_id: "p" }],
+  [{ ...copied, tree_id: firstTree.id }],
+  [{ ...copied, previous_tree_id: firstTree.id }],
+  [copied, nextCopy],
+  [{ ...copied, status: "pending" }],
+  [{ ...copied, status: "superseded" }],
+])("同步清单归属、版本或状态不一致时禁止操作 %#", async (...worktree_syncs) => {
+  await openList(url => url === attempts ? { items: [{ ...pair, worktree_syncs }] } : undefined, false, ["p", "b"]);
+  await screen.findByText("执行记录与当前任务不符。");
+  expect(screen.queryByText("查看本轮变更")).toBeNull();
+});

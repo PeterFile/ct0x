@@ -6,6 +6,7 @@ import { Avatar, Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
+import { PageHeader } from "../../ui/PageHeader";
 import { BotDocuments } from "./BotDocuments";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
@@ -118,16 +119,15 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
       <p role="alert">{label}已变更或不可用。请保留所需内容，返回列表后重新选择。</p>);
 
   return <div className="workspace-page ws-stack profiles bot-library">
-    <header className="page-heading">
-      <h1><Icon name="bots" size={20} />Bot 管理</h1>
-      {!editor && <>
-        <Input type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型" value={query} onValueChange={setQuery} />
+    <PageHeader rowClassName="page-heading profile-list-heading" title={<h1><Icon name="bots" size={20} />Bot 管理</h1>}
+      actions={!editor && <>
+        <Input className="bot-search" type="search" aria-label="搜索 Bot" placeholder="搜索名称、角色或模型"
+          value={query} onValueChange={setQuery} />
         <Button type="button" variant="secondary" ref={copy} onClick={() => setEditor({ kind: "copy" })}>从模板创建</Button>
         <Button type="button" ref={create} variant="primary" onClick={() => setEditor({ kind: "blank" })}>
           <Icon name="plus" size={16} />新建 Bot
         </Button>
-      </>}
-    </header>
+      </>} />
     {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} revision={revision} close={close} /> :
       copying && !source ? <div className="ws-stack" onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -135,10 +135,8 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
       event.stopPropagation();
       close();
     }}>
-      <div className="page-heading">
-        <h2>从模板创建</h2>
-        <Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>
-      </div>
+      <PageHeader rowClassName="page-heading" title={<h2>从模板创建</h2>}
+        actions={<Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>} />
       <BotChoices template items={templates} providers={providers} loading={readingTemplates} error={profiles.error}
         retry={retry} onChoose={item => setEditor({ kind: "copy", source: item })} />
     </div> : editor ? <ProfileEditor kind="bot" record={editing} template={source} providers={providers}

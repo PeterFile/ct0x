@@ -23,13 +23,44 @@ it("第一次点击只暂选，跨月预览不提交，第二次点击才回传�
   fireEvent.pointerEnter(button("2026-11-23"));
   expect(button("2026-11-23")).toHaveAttribute("aria-pressed", "false");
   click("下个月");
+  expect(button("2026-12-01")).toHaveAttribute("data-span", "preview");
+  expect(button("2026-12-16")).toHaveAttribute("data-span", "preview");
+  expect(button("2026-12-16")).toHaveAttribute("aria-pressed", "false");
+  expect(button("2026-12-17")).not.toHaveAttribute("data-span");
   fireEvent.pointerEnter(button("2026-12-23"));
+  expect(button("2026-12-23")).toHaveAttribute("data-span", "preview");
   expect(change).not.toHaveBeenCalled();
   click("2026-12-23");
   expect(change.mock.calls).toEqual([[{ from: "2026-11-16", to: "2026-12-23" }]]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(button("档期")).toHaveFocus();
   expect(button("档期")).toHaveAttribute("aria-expanded", "false");
+});
+
+it.each(["月份按钮", "键盘"])("%s翻月时按可用日期预览，遇到日期边界后仍可取消", input => {
+  const change = vi.fn();
+  render(<DateRangePicker mode="range" label="档期" value={period} onChange={change}
+    min="2026-10-20" max="2026-12-21" isDateDisabled={day => day === "2026-11-20"} />);
+  click("档期");
+  click("2026-11-16");
+  if (input === "键盘") fireEvent.keyDown(button("2026-11-16"), { key: "PageUp" });
+  else click("上个月");
+  expect(button("上个月")).toBeDisabled();
+  expect(button("2026-10-19")).not.toHaveAttribute("data-span");
+  expect(button("2026-10-20")).toHaveAttribute("data-span", "preview");
+  const nextMonth = (date: string) => input === "键盘"
+    ? fireEvent.keyDown(button(date), { key: "PageDown" }) : click("下个月");
+  nextMonth("2026-10-20");
+  expect(button("2026-11-20")).toBeDisabled();
+  expect(button("2026-11-21")).toHaveAttribute("tabindex", "0");
+  expect(button("2026-11-21")).toHaveAttribute("data-span", "preview");
+  nextMonth("2026-11-21");
+  expect(button("2026-12-21")).toHaveAttribute("data-span", "preview");
+  expect(button("下个月")).toBeDisabled();
+  fireEvent.keyDown(button("2026-12-21"), { key: "Escape" });
+  expect(button("档期")).toHaveFocus();
+  expect(button("档期")).toHaveAccessibleDescription("11月23日 – 11月30日");
+  expect(change).not.toHaveBeenCalled();
 });
 
 it("可倒序选取、选同一天，取消临时范围后再次打开仍以外部值为准", () => {
