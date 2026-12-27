@@ -17,13 +17,17 @@ import (
 
 const nodeBehaviorResourceKey = "workspace:100:200"
 
+type nodeReconcileProbeKey struct{}
+
 type nodeBehaviorProvider struct {
 	testProvider
-	inspections atomic.Int32
+	reconcileInspections atomic.Int32
 }
 
 func (p *nodeBehaviorProvider) Inspect(ctx context.Context, providerID string, process domain.ProcessIdentity) (domain.ProcessState, error) {
-	p.inspections.Add(1)
+	if ctx.Value(nodeReconcileProbeKey{}) == true {
+		p.reconcileInspections.Add(1)
+	}
 	return p.testProvider.Inspect(ctx, providerID, process)
 }
 
@@ -261,11 +265,13 @@ func TestExecutionNodesIsolateClaimsAndReconcileOnOwningTransport(t *testing.T) 
 	}
 
 	in := domain.ReconcileInput{Process: process, Mode: domain.ReconcileNoWriteOps}
-	if _, err := s.ReconcileAttempt(ctx, idA.ProjectID, idA.AttemptID, in, key("node-a-still-running")); !errors.Is(err, domain.PreconditionFailed) {
-		t.Fatalf("reconciliation accepted node B's absent process for node A: %v", err)
+	reconcileCtx := context.WithValue(ctx, nodeReconcileProbeKey{}, true)
+	_, err = s.ReconcileAttempt(reconcileCtx, idA.ProjectID, idA.AttemptID, in, key("node-a-still-running"))
+	if gotA, gotB := providerA.reconcileInspections.Load(), providerB.reconcileInspections.Load(); gotA != 1 || gotB != 0 {
+		t.Fatalf("手动对账的 Inspect 次数为 A=%d B=%d，预期 A=1 B=0", gotA, gotB)
 	}
-	if providerA.inspections.Load() == 0 || providerB.inspections.Load() != 0 {
-		t.Fatalf("wrong transport inspected: A=%d B=%d", providerA.inspections.Load(), providerB.inspections.Load())
+	if !errors.Is(err, domain.PreconditionFailed) {
+		t.Fatalf("reconciliation accepted node B's absent process for node A: %v", err)
 	}
 	assertNodeBehaviorClaim(t, a, idA, nodeA)
 	assertNodeBehaviorClaim(t, b, idB, nodeB)

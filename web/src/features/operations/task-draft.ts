@@ -28,7 +28,7 @@ export type CollaborationDraft = {
 
 export function hasTaskContent(draft?: TaskDraft) {
   return !!draft && !!(draft.title || draft.description || draft.assignee_member_id || draft.depends_on?.length ||
-    draft.kind === "coding" || draft.source || draft.preview);
+    draft.repository_ids?.length || draft.kind === "coding" || draft.source || draft.preview);
 }
 
 function createTaskDrafts() {

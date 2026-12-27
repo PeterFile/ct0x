@@ -105,7 +105,33 @@ func reconcileStaleDecisions(tx domain.Transaction, events *[]domain.Event) erro
 	return nil
 }
 
+func bindNativePermission(q domain.DecisionQuestion, in *domain.AnswerInput) error {
+	if !q.Permission {
+		if in.Permission != "" {
+			return domain.Invalid
+		}
+		return nil
+	}
+	if q.Action != domain.NativeReply || in.ChatSource != nil || in.Text != "" || in.OptionIndex != nil || len(in.Answers) != 0 ||
+		in.MemberID != "" || in.Permanent || (in.Permission != domain.AllowOnce && in.Permission != domain.DenyOnce) {
+		return domain.Invalid
+	}
+	for i, opt := range q.Options {
+		if opt.Effect == string(in.Permission) {
+			in.OptionIndex = &i
+			return nil
+		}
+	}
+	return domain.Invalid
+}
+
 func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.AnswerInput, m domain.Mutation) (domain.Decision, error) {
+	if strings.HasPrefix(string(id), domain.DirectQuestionPrefix) {
+		return s.answerDirectQuestion(ctx, id, in, m)
+	}
+	if in.DirectSource != nil {
+		return domain.Decision{}, domain.Invalid
+	}
 	return mutate(ctx, s, "answer_decision", domain.LocalUser, id, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Decision, error) {
 		d, err := tx.Decision(id)
 		if err != nil {
@@ -117,22 +143,8 @@ func (s *Service) AnswerDecision(ctx context.Context, id domain.ID, in domain.An
 		if d.Version != in.Version || (d.Status != domain.DecisionOpen && d.Status != domain.DecisionAnswered) {
 			return d, domain.PreconditionFailed
 		}
-		if d.Question.Permission {
-			if d.Question.Action != domain.NativeReply || in.ChatSource != nil || in.Text != "" || in.OptionIndex != nil || len(in.Answers) != 0 || in.MemberID != "" || in.Permanent ||
-				(in.Permission != domain.AllowOnce && in.Permission != domain.DenyOnce) {
-				return d, domain.Invalid
-			}
-			for i, opt := range d.Question.Options {
-				if opt.Effect == string(in.Permission) {
-					in.OptionIndex = &i
-					break
-				}
-			}
-			if in.OptionIndex == nil {
-				return d, domain.Invalid
-			}
-		} else if in.Permission != "" {
-			return d, domain.Invalid
+		if err := bindNativePermission(d.Question, &in); err != nil {
+			return d, err
 		}
 		quote := domain.Message{ID: d.SourceMessageID}
 		if in.ChatSource != nil {

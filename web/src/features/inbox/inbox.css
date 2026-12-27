@@ -187,13 +187,13 @@
 }
 .inbox-expand:hover:not(:disabled) { background: var(--color-hover-strong); }
 .inbox-expand:focus-visible { outline-offset: -2px; }
-.inbox-expand[aria-expanded] > svg {
+.inbox-expand[aria-expanded] > svg:first-child {
   color: var(--color-muted);
   flex: none;
   transform: rotate(-90deg);
   transition: transform var(--motion-fast) var(--motion-ease);
 }
-.inbox-expand[aria-expanded=true] > svg { transform: none; }
+.inbox-expand[aria-expanded=true] > svg:first-child { transform: none; }
 .inbox-expand strong {
   font-size: var(--text-small);
   font-weight: var(--weight-medium);

@@ -18,9 +18,9 @@ import (
 
 type workspaceChangesStub struct {
 	domain.Service
-	bus   *coordination.Events
-	get   func(domain.ID) (domain.WorkspaceChanges, error)
-	file  func(domain.ID, string, domain.ID) (domain.WorkspaceFileContent, error)
+	bus  *coordination.Events
+	get  func(domain.ID) (domain.WorkspaceChanges, error)
+	file func(domain.ID, string, domain.ID) (domain.WorkspaceFileContent, error)
 }
 
 func (s workspaceChangesStub) Events() domain.EventBus { return s.bus }

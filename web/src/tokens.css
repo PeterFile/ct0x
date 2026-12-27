@@ -177,7 +177,6 @@
   --shadow-modal: 0 24px 64px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 9%);
   --backdrop-scrim: rgb(4 4 6 / 74%);
   --backdrop-light: rgb(4 4 6 / 28%);
-  --backdrop-blur: blur(4px);
   --opacity-disabled: 0.5;
   --motion-fast: 120ms;
   --motion-duration: 160ms;
@@ -207,4 +206,45 @@
     --motion-changes-expand: 0ms;
     --motion-changes-collapse: 0ms;
   }
+}
+
+.ui-kit {
+  --bg: #1a1a1a;
+  --surface: #292929;
+  --raised: #333333;
+  --muted: var(--raised);
+  --subtle: #242424;
+  --fg: #ededed;
+  --fg-muted: #aeaeb3;
+  --fg-subtle: #9b9b9f;
+  --inverse: #e9e9ec;
+  --inverse-fg: #0a0a0a;
+  --border-soft: rgb(255 255 255 / 12%);
+  --border: rgb(255 255 255 / 20%);
+  --track: #3b3b3b;
+  --track-strong: #484848;
+  --series-1: #4c8dff;
+  --select: #216ef4;
+  --select-text: #82adfd;
+  --select-soft: rgb(33 110 244 / 18%);
+  --danger: #f06464;
+  --danger-text: #ff8585;
+  --danger-soft: rgb(240 100 100 / 16%);
+  --success: #a0efc0;
+  --success-text: #a0efc0;
+  --success-soft: rgb(160 239 192 / 13%);
+  --warning: #f0b232;
+  --warning-text: #ffce6b;
+  --warning-soft: rgb(240 178 50 / 15%);
+  --grad-primary: linear-gradient(#f5f5f7, #e9e9ec 50%, #d8d8db);
+  --shadow-btn-primary: inset 0 1px 0 rgb(255 255 255 / 90%), inset 0 -1px 1px rgb(0 0 0 / 15%);
+  --shadow-btn-secondary: 0 1px 2px rgb(0 0 0 / 6%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 8%);
+  --shadow-control: 0 0 0 1px rgb(255 255 255 / 5%);
+  --shadow-hairline: 0 0 0 1px var(--border-soft);
+  --shadow-overlay: var(--overlay-shadow);
+}
+
+.ui-kit.ui-field {
+  --surface: #1f1f1f;
 }

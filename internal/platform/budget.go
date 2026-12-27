@@ -64,7 +64,7 @@ func checkBudget(r domain.Reader, c domain.BudgetConfig) error {
 }
 
 func (s *Service) SaveBudgets(ctx context.Context, c domain.BudgetConfig, m domain.Mutation) (domain.BudgetReport, error) {
-	_, err := mutate(ctx, s, "save_budgets", domain.LocalUser, "", m, func(tx domain.Transaction, _ *[]domain.Event) (struct{}, error) {
+	_, err := mutate(ctx, s, "save_budgets", domain.LocalUser, "", m, func(tx domain.Transaction, events *[]domain.Event) (struct{}, error) {
 		current, err := tx.BudgetConfig()
 		if err != nil {
 			return struct{}{}, err
@@ -84,6 +84,7 @@ func (s *Service) SaveBudgets(ctx context.Context, c domain.BudgetConfig, m doma
 		if err := tx.SaveBudgetConfig(c); err != nil {
 			return struct{}{}, err
 		}
+		emit(events, domain.EventProvider, domain.Scope{}, "")
 		return struct{}{}, nil
 	})
 	if err != nil {

@@ -2,8 +2,10 @@ import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
 import { confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
+import { releasedWorktree, type WorktreeOwner } from "./worktrees";
+import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
-  AgentProfile, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
@@ -19,12 +21,16 @@ export type RequestOptions = {
   skillCommit?: string;
   experienceChannel?: string;
   worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
+  answerOrigin?: DirectAnswerOrigin;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
+  answerOrigin?: DirectAnswerOrigin;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
+  worktreeOwner?: WorktreeOwner;
 };
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -51,7 +57,7 @@ export function errorText(error: unknown) {
 }
 
 export const api = "/api/v1";
-export const getAnswerPath = (id: string) => `${api}/me/decisions/${encodeURIComponent(id)}/answer`;
+export { getAnswerPath } from "./answers";
 export const projectPath = (id: string) => `${api}/projects/${encodeURIComponent(id)}`;
 export const channelPath = (scope: Scope) => `${projectPath(scope.project_id)}/channels/${encodeURIComponent(scope.channel_id ?? "")}`;
 export const streamKey = (path: string, subareaId?: string) => subareaId ? path + "/subareas/" + encodeURIComponent(subareaId) : path;
@@ -245,15 +251,15 @@ function checkAttemptReceipt(write: Write, result: unknown) {
     }
     return;
   }
-  const action = write.path.match(/^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/(worktree\/discard|release-worktree|cancel)$/)?.[1];
-  if (!action) return;
-  const matches = !!attempt?.id && !!attempt.project_id &&
-    projectPath(attempt.project_id) + "/attempts/" + encodeURIComponent(attempt.id) + "/" + action === write.path;
+  const match = write.path.match(/^(\/api\/v1\/projects\/[^/]+)\/attempts\/([^/]+)\/(worktree\/discard|release-worktree|cancel)$/);
+  if (!match) return;
+  const [, project, tree, action] = match;
+  const matches = !!attempt?.id && !!attempt.project_id && projectPath(attempt.project_id) === project;
   if (action === "cancel") {
-    if (!matches || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
+    if (!matches || encodeURIComponent(attempt.id) !== tree || (attempt.state !== "cancel_requested" && attempt.state !== "aborted")) {
       throw new ApiError(0, { code: "unavailable", message: "未取得本轮取消回执，请在「写入待确认」核对原请求。" });
     }
-  } else if (!matches || attempt.worktree?.state !== "released") {
+  } else if (!matches || !releasedWorktree(attempt, decodeURIComponent(tree), write.worktreeOwner)) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
   }
 }
@@ -506,14 +512,20 @@ function checkCompactionReceipt(write: Write, result: unknown) {
   }
 }
 
-function checkSubareaReceipt(write: Write, result: unknown) {
-  if (write.method !== "POST" || !/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/subareas$/.test(write.path)) return;
+function checkTaskCreationReceipt(write: Write, result: unknown) {
+  const target = write.path.match(/^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/(subareas|tasks)$/)?.[1];
+  if (write.method !== "POST" || !target) return;
   const task = result as Task | undefined;
   const body = write.body as TaskInput | undefined;
-  if (!task?.id || !body?.title || channelPath(task) + "/subareas" !== write.path || task.title !== body.title ||
+  const ids = body?.repository_ids;
+  const received = task?.repository_ids;
+  const sameRepositories = ids === undefined ? received === undefined :
+    Array.isArray(ids) && ids.length > 0 && new Set(ids).size === ids.length && Array.isArray(received) &&
+    ids.length === received.length && ids.every((id, index) => !!id && id === received[index]);
+  if (!task?.id || !body?.title || channelPath(task) + "/" + target !== write.path || task.title !== body.title || !sameRepositories ||
       !sameDependencies(task.depends_on, body.depends_on) ||
-      (body.assignee_member_id && task.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
-    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道和任务目标。" });
+      (body.assignee_member_id && task.assignee_member_id !== body.assignee_member_id)) {
+    throw new ApiError(0, { code: "unavailable", message: "创建回执与原请求不符，请核对频道、任务目标和仓库。" });
   }
 }
 
@@ -531,14 +543,25 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const previous = key ? pendingWrites().find(item => item.key === key)
     : publication ? undefined : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
+      previous.answerOrigin && options.answerOrigin && !sameDirectOrigin(previous.answerOrigin, options.answerOrigin) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
+      previous.worktreeOwner && options.worktreeOwner && JSON.stringify(previous.worktreeOwner) !== JSON.stringify(options.worktreeOwner) ||
       previous.skillCommit && options.skillCommit && previous.skillCommit !== options.skillCommit ||
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
   const direct = path.startsWith(directChatsPath);
+  const answer = method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) ? write.body as AnswerInput : undefined;
+  if (answer?.direct_source !== undefined && !validDirectAnswer(answer)) {
+    throw new ApiError(400, { code: "invalid", message: "私聊答复的范围或内容无效，请核对原请求。" });
+  }
+  if (answer?.direct_source && options.answerOrigin && !previous) {
+    const { project_id, bot_id, author_turn_id } = options.answerOrigin;
+    write.answerOrigin = { project_id, bot_id, author_turn_id };
+  }
   if (direct && !validDirectWrite(write)) throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
@@ -553,6 +576,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   if (active) return active as Promise<T>;
   record(write);
   const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+    if (answer && (answer.direct_source || previous) &&
+        (!confirmedAnswer(path, answer, value) || write.answerOrigin && !sameDirectOrigin(value, write.answerOrigin))) {
+      throw new ApiError(0, { code: "unavailable", message: "服务尚未确认作答，请到收件箱核对回执。" });
+    }
     if (direct && !confirmedDirectWrite(write, value)) {
       throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
     }
@@ -566,7 +593,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkMessageReceipt(write, value);
     checkDeadLetterReceipt(write, value);
     checkWorkInputReceipt(write, value);
-    checkSubareaReceipt(write, value);
+    checkTaskCreationReceipt(write, value);
     checkTaskStopReceipt(write, value);
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
         !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
@@ -588,8 +615,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     record(write, true);
     return value;
   }, error => {
-    if (error instanceof ApiError && error.status >= 400 && error.status < 500) record(write, true);
-    else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (!previous || !answer?.direct_source) record(write, true);
+    } else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
   }).finally(() => inFlight.delete(write.key));
   inFlight.set(write.key, result);

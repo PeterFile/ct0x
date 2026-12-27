@@ -457,6 +457,7 @@ export type TaskKind = "general" | "coding";
 
 export interface TaskInput {
   title: string;
+  repository_ids?: ID[];
   depends_on?: ID[];
   description?: string;
   requirement?: string;
@@ -614,7 +615,7 @@ export interface DecisionQuestion {
   requested_task?: TaskInput;
 }
 
-export interface Decision extends Scope {
+interface DecisionFields extends Scope {
   subarea_id?: ID;
   author_name?: string;
   id: ID;
@@ -627,7 +628,6 @@ export interface Decision extends Scope {
   authority_generation?: number;
   owner_member_id?: ID;
   kind: DecisionKind;
-  relay: "task_owner" | "origin_channel";
   status: "open" | "answered" | "withdrawn";
   source_message_id: ID;
   author_member_id: ID;
@@ -647,10 +647,22 @@ export interface Decision extends Scope {
   withdrawn_at?: Timestamp;
 }
 
+export type DirectDecision = DecisionFields & {
+  relay: "direct_chat";
+  direct_chat_id: ID;
+  direct_chat_title: string;
+  bot_id: ID;
+  author_turn_id: ID;
+  native_reply_state?: "sending" | "received" | "resumed";
+};
+
+export type Decision = DirectDecision | (DecisionFields & { relay: "task_owner" | "origin_channel" });
+
 export interface AnswerInput {
   permission?: "allow_once" | "deny_once";
   answers?: QuestionAnswer[];
   chat_source?: Scope & { message_id: ID; subarea_id?: ID };
+  direct_source?: { direct_chat_id: ID; message_id: ID };
   version: number;
   text?: string;
   option_index?: number;
@@ -710,6 +722,13 @@ export interface SessionContext extends Page<CompactionRecord> {
 
 export interface Worktree {
   state: "active" | "released";
+}
+
+export interface RepositoryWorktree {
+  id: ID;
+  repository_id: ID;
+  name: string;
+  worktree: Worktree | null;
 }
 
 export interface WorktreePreview {
@@ -775,7 +794,16 @@ export interface WorktreeDiffFile {
 
 export type ChangeAttribution = "observed" | "isolated" | "conflict";
 
-export interface FileChange extends WorktreeDiffFile {
+export interface WorktreeChange {
+  base_commit?: string;
+  revision?: string;
+  worktree_state?: Worktree["state"];
+  application?: "confirmed" | "applied" | "unapplied";
+  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
+  branch?: string;
+}
+
+export interface FileChange extends WorktreeDiffFile, WorktreeChange {
   tree_id?: ID;
   repository_id?: ID;
   repository_name?: string;
@@ -787,7 +815,7 @@ export interface FileChange extends WorktreeDiffFile {
   partial?: boolean;
 }
 
-export interface RunChanges extends Scope {
+export interface RunChanges extends Scope, WorktreeChange {
   run_id: ID;
   channel_name?: string;
   task_title?: string;
@@ -801,12 +829,6 @@ export interface RunChanges extends Scope {
   created_at: Timestamp;
   source: "worktree" | "native";
   attribution?: ChangeAttribution;
-  base_commit?: string;
-  revision?: string;
-  worktree_state?: "active" | "released";
-  application?: "confirmed" | "applied" | "unapplied";
-  continuation?: { attempt_id: ID; application: "confirmed" | "applied"; branch: string };
-  branch?: string;
   files: FileChange[];
   partial?: boolean;
 }
@@ -903,6 +925,7 @@ export interface Attempt {
   turn_id?: ID;
   state: RunState;
   worktree?: Worktree;
+  repository_worktrees?: RepositoryWorktree[];
   cancel_requested_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -1371,6 +1394,7 @@ export type REST = {
   "GET /api/v1/direct-chats/{chat}/messages": Query<PageQuery & Pick<HistoryQuery, "message_id" | "after_sequence">, Page<Message>>;
   "POST /api/v1/direct-chats/{chat}/messages": Command<Pick<MessageInput, "content" | "attachment_ids" | "reply_to_message_id">, MessageResult>;
   "GET /api/v1/direct-chats/{chat}/activity": Response<DirectActivity>;
+  "GET /api/v1/direct-chats/{chat}/decisions": Paged<Decision>;
   "POST /api/v1/direct-chats/{chat}/reconcile": Command<{ turn_id: ID }, DirectReconciliation>;
   "POST /api/v1/direct-chats/{chat}/read": Command<{ through_message_id: ID }, DirectChat>;
   "POST /api/v1/direct-chats/{chat}/attachments": Command<Blob, Attachment> & { query: { name: string } };
