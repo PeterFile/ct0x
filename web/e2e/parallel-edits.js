@@ -29,9 +29,10 @@ async page => {
   const dialog = page.getByRole("dialog", { name: "审阅工作树变更" });
   const preview = async (title, text) => {
     await button(page, title + " 已完成").click();
-    await page.getByRole("button", { name: "任务管理" }).click();
-    await page.getByText("执行记录与工作树", { exact: true }).click();
-    await button(page, "查看本轮变更").click();
+    await button(page.getByRole("region", { name: "任务详情" }), "更多任务操作").click();
+    await page.getByRole("menuitem", { name: "工作树", exact: true }).click();
+    const trees = page.getByRole("dialog", { name: "任务工作树", exact: true });
+    await button(trees, "查看本轮变更").click();
     await dialog.getByText(title, { exact: true }).waitFor();
     const diff = dialog.getByRole("region", { name: "文件差异" });
     await diff.getByText("原始标题", { exact: true }).waitFor();
@@ -48,6 +49,7 @@ async page => {
   await confirm.click();
   await dialog.getByText(/^已合回 .+。$/).waitFor();
   await button(dialog, "关闭审阅").click();
+  await button(page, "关闭任务工作树").click();
   await button(page, "返回任务列表").click();
   await preview("修改标题乙", "乙方文案");
   await dialog.getByRole("navigation", { name: "冲突文件" }).getByText("note.txt").click();
