@@ -19,6 +19,7 @@ import (
 )
 
 var (
+	publicationWithdrawn      = domain.Problem{Code: domain.Conflict, Message: "自动发布请求已撤销。"}
 	publicationChanged        = domain.Problem{Code: domain.Conflict, Message: "任务、仓库或发布版本已变化，请刷新后重新确认"}
 	publicationNotReady       = domain.Problem{Code: domain.PreconditionFailed, Message: "请先确认任务已完成，工作树已封存且没有待核对的合回"}
 	publicationRequiresPush   = domain.Problem{Code: domain.PreconditionFailed, Message: "请先推送本次任务的提交并核对远端分支"}
@@ -36,7 +37,10 @@ type publicationPlan struct {
 	publishedHeadTreeID domain.ID
 }
 
-type publicationGrant func(domain.Reader, domain.WorktreePublication) error
+type publicationGrant struct {
+	pin   func(context.Context, domain.WorktreePublication) error
+	check func(domain.Reader, domain.WorktreePublication) error
+}
 
 func isPublicationWrite(action domain.PublicationAction) bool {
 	return action == domain.PublicationPush || action == domain.PublicationCreate || action == domain.PublicationMerge
@@ -292,7 +296,7 @@ func (s *Service) PublishWorktree(ctx context.Context, project, attempt domain.I
 	return s.publishWorktree(ctx, project, attempt, in, m, nil)
 }
 
-func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.ID, in domain.PublicationInput, m domain.Mutation, grant publicationGrant) (domain.PublicationView, error) {
+func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.ID, in domain.PublicationInput, m domain.Mutation, grant *publicationGrant) (domain.PublicationView, error) {
 	var out domain.PublicationView
 	write := isPublicationWrite(in.Action)
 	if !write && in.Action != domain.PublicationImport && in.Action != domain.PublicationRefresh {
@@ -309,6 +313,9 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 	}
 	idem := domain.IdempotencyRecord{Operation: "publish_worktree:" + string(attempt), ActorID: domain.LocalUser, ScopeID: project,
 		Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: now()}
+	if grant != nil {
+		idem.Operation = "prompt_" + idem.Operation
+	}
 	if !validIdempotency(idem) {
 		return out, domain.Invalid
 	}
@@ -332,17 +339,25 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 	}
 	defer plan.git.Close()
 	p := plan.publication
+	unconfirmed := p.Status == "pending" || p.Status == "uncertain"
 	if prior != nil {
 		if p.Status != "pending" || p.Action != in.Action || prior.RecordID != publicationOperation(p) {
 			return out, publicationChanged
 		}
 		idem = *prior
+	} else if unconfirmed && (grant != nil || write && in.Action != p.Action) {
+		return out, domain.Problem{Code: domain.PreconditionFailed, Message: "上次发布的远端结果尚未确认，请先刷新 GitHub 状态"}
 	} else if grant != nil {
 		if plan.retargeted || plan.publishedHeadTreeID != "" {
 			return out, domain.Forbidden
 		}
 		p.Action = in.Action
-		if err := s.read(ctx, func(r domain.Reader) error { return grant(r, p) }); err != nil {
+		if grant.pin != nil {
+			if err := grant.pin(ctx, p); err != nil {
+				return out, err
+			}
+		}
+		if err := s.read(ctx, func(r domain.Reader) error { return grant.check(r, p) }); err != nil {
 			return out, err
 		}
 	} else if write {
@@ -359,18 +374,22 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 	remote, remoteErr := readGitHub(ctx, plan.git, p, in.Action == domain.PublicationImport)
 	var comments []githubReview
 	if remoteErr != nil {
-		p = failedPublication(p, remoteErr, prior != nil || p.Status == "pending" || p.Status == "uncertain")
+		p = failedPublication(p, remoteErr, unconfirmed)
 	} else {
-		message, done := publicationCheck(ctx, plan.git, in.Action, p, remote)
+		check := in.Action
+		if unconfirmed {
+			check = p.Action
+		}
+		message, done := publicationCheck(ctx, plan.git, check, p, remote)
 		switch {
+		case unconfirmed && (!isPublicationWrite(check) || !done):
+			p = failedPublication(remote.publication, workspacefs.ErrPublicationRemote, true)
 		case message != "":
 			p = failedPublication(remote.publication, errors.New(message), false)
 		case done:
 			p = remote.publication
 			p.Status, p.Message = "succeeded", ""
 			comments = remote.comments
-		case prior != nil:
-			p = failedPublication(remote.publication, workspacefs.ErrPublicationRemote, true)
 		default:
 			p, err = s.writePublication(ctx, plan, remote, in.Action, grant, &idem)
 			if err != nil {
@@ -378,17 +397,22 @@ func (s *Service) publishWorktree(ctx context.Context, project, attempt domain.I
 			}
 		}
 	}
-	p.Action = in.Action
+	if p.Status != "uncertain" {
+		p.Action = in.Action
+	}
 	p.PreflightOnly = p.Status == "failed" && idem.RecordID == "" && !errors.Is(remoteErr, errGitHubBinding) &&
 		(plan.publication.Version == 0 || plan.publication.PreflightOnly)
 	if p.Status == "succeeded" && p.RemoteHead == p.Head {
 		p.PublishedHead = p.Head
 		p.PublishedTree = nil
 	}
-	return s.savePublicationResult(ctx, p, comments, idem)
+	if grant != nil && errors.Is(ctx.Err(), context.Canceled) && p.Status != "succeeded" {
+		return out, ctx.Err()
+	}
+	return s.savePublicationResult(ctx, p, in.Action, comments, idem)
 }
 
-func (s *Service) writePublication(ctx context.Context, plan publicationPlan, remote githubSnapshot, action domain.PublicationAction, grant publicationGrant, idem *domain.IdempotencyRecord) (domain.WorktreePublication, error) {
+func (s *Service) writePublication(ctx context.Context, plan publicationPlan, remote githubSnapshot, action domain.PublicationAction, grant *publicationGrant, idem *domain.IdempotencyRecord) (domain.WorktreePublication, error) {
 	p := remote.publication
 	if plan.git.CheckOrigin(ctx) != nil {
 		return p, publicationChanged
@@ -412,27 +436,33 @@ func (s *Service) writePublication(ctx context.Context, plan publicationPlan, re
 		}
 		return authorizePublication(r, p, plan.state, grant)
 	}); err != nil {
+		if errors.Is(err, publicationWithdrawn) {
+			return failedPublication(p, publicationWithdrawn, false), nil
+		}
 		return failedPublication(p, publicationChanged, false), nil
 	}
-	writeErr := remote.write(ctx, plan.git, action)
+	if err := remote.write(ctx, plan.git, action); errors.Is(err, workspacefs.ErrWorktreeReviewChanged) {
+		return failedPublication(p, publicationChanged, false), nil
+	}
 	observed, err := readGitHub(ctx, plan.git, p, false)
 	if err != nil {
 		return failedPublication(p, err, true), nil
 	}
 	p = observed.publication
 	if _, verified := publicationCheck(ctx, plan.git, action, plan.publication, observed); !verified {
-		return failedPublication(p, workspacefs.ErrPublicationRemote, writeErr == nil), nil
+		return failedPublication(p, workspacefs.ErrPublicationRemote, true), nil
 	}
 	p.Status, p.Message = "succeeded", ""
 	return p, nil
 }
 
-func (s *Service) savePublicationResult(ctx context.Context, p domain.WorktreePublication, comments []githubReview, idem domain.IdempotencyRecord) (domain.PublicationView, error) {
+func (s *Service) savePublicationResult(ctx context.Context, p domain.WorktreePublication, action domain.PublicationAction, comments []githubReview, idem domain.IdempotencyRecord) (domain.PublicationView, error) {
 	var out domain.PublicationView
 	var err error
 	p.Version++
 	p.UpdatedAt = now()
 	out.WorktreePublication = p
+	out.Action = action
 	finish, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	err = s.update(finish, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -473,7 +503,7 @@ func publicationOperation(p domain.WorktreePublication) domain.ID {
 	return domain.ID(hash(string(raw)))
 }
 
-func authorizePublication(r domain.Reader, p domain.WorktreePublication, state worktreeReviewState, grant publicationGrant) error {
+func authorizePublication(r domain.Reader, p domain.WorktreePublication, state worktreeReviewState, grant *publicationGrant) error {
 	current, err := readWorktreeReview(r, p.ProjectID, state.treeID)
 	if err != nil || current.attempt.ID != state.attempt.ID || current.treeID != state.treeID || current.root != state.root || current.seal != state.seal ||
 		current.application.State != state.application.State || current.application.Commit != state.application.Commit {
@@ -490,12 +520,12 @@ func authorizePublication(r domain.Reader, p domain.WorktreePublication, state w
 		}
 	}
 	if grant != nil {
-		return grant(r, p)
+		return grant.check(r, p)
 	}
 	return nil
 }
 
-func (s *Service) reservePublication(ctx context.Context, p domain.WorktreePublication, state worktreeReviewState, grant publicationGrant, idem domain.IdempotencyRecord) error {
+func (s *Service) reservePublication(ctx context.Context, p domain.WorktreePublication, state worktreeReviewState, grant *publicationGrant, idem domain.IdempotencyRecord) error {
 	return s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if err := authorizePublication(tx, p, state, grant); err != nil {
 			return err

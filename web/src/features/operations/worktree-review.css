@@ -6,6 +6,9 @@
   overflow: hidden;
   background: var(--color-panel);
   color: var(--color-text);
+}
+.worktree-review,
+.workspace-file-diff {
   --diff-background-color: var(--color-canvas);
   --diff-text-color: var(--color-text);
   --diff-font-family: var(--font-mono);
@@ -283,7 +286,7 @@
   align-items: end;
   gap: 10px 16px;
 }
-.worktree-confirmation label {
+.worktree-confirmation > label {
   display: grid;
   gap: 6px;
   font-size: var(--text-meta);
@@ -296,15 +299,16 @@
   color: var(--color-text);
   letter-spacing: normal;
 }
-.worktree-confirmation label > span::after { content: " *" / ""; color: var(--color-danger); }
+.worktree-confirmation .ui-field > label::after { content: " *" / ""; color: var(--color-danger); }
 .worktree-confirmation :is(label, input, textarea, select) { min-width: 0; width: 100%; }
-.worktree-confirmation > div { display: grid; gap: 4px; padding-block: 6px; }
+.worktree-confirmation > div:not(.ui-field) { display: grid; gap: 4px; padding-block: 6px; }
 .worktree-commit-message { grid-column: 1 / -1; }
+.worktree-commit-message textarea { resize: vertical; }
 @media (max-width: 31rem) {
   .worktree-confirmation { grid-template-columns: minmax(0, 1fr); }
   .worktree-review-header { padding: 10px 12px; }
   .worktree-review-footer .worktree-commit-message textarea { min-height: 3rem; }
-  .worktree-confirmation > div { padding-block: 0; }
+  .worktree-confirmation > div:not(.ui-field) { padding-block: 0; }
 }
 
 .worktree-review-task .worktree-review-header {

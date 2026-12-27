@@ -81,6 +81,9 @@ it("返回、卸载与跨项目切换不串用文字、消息和收起后的关�
   expect(screen.getByText("关联任务与报告", { selector: "summary" })).toHaveTextContent(report.report);
   const form = new FormData(screen.getByLabelText("问题").closest("form")!);
   expect([form.get("task_id"), form.get("report_id")]).toEqual([task.id, report.id]);
+  expect(form.getAll("problem")).toEqual(["  引用次序  "]);
+  expect(form.getAll("decision")).toEqual([body.decision + "  "]);
+  expect(form.getAll("conditions")).toEqual(["  " + body.conditions + "\n"]);
   click("丢弃草稿");
   expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
   click("继续编辑");
@@ -104,6 +107,11 @@ it("未提交时拦截全空白和合成输入，等待时只提交一次且迟�
   expect(field).toBeInvalid();
   click("保存项目经验");
   change("问题", body.problem);
+  const decision = screen.getByLabelText<HTMLTextAreaElement>("确认的结论");
+  change("确认的结论", "  \n ");
+  expect(decision.validationMessage).toBe("请填写确认的结论。");
+  change("确认的结论", body.decision);
+  expect(decision).toBeValid();
   fireEvent.compositionStart(field);
   fireEvent.submit(field.closest("form")!);
   fireEvent.compositionEnd(field);

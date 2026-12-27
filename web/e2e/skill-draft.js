@@ -15,10 +15,24 @@ async page => {
   await button("项目技能").click();
   await button("新建技能草稿").click();
   const save = button("保存频道技能草稿");
+  const outlines = () => Promise.all([name, text].map(field => field.evaluate(async el => {
+    const frame = el.parentElement;
+    await Promise.all(frame.getAnimations().map(animation => animation.finished));
+    return getComputedStyle(frame).boxShadow;
+  })));
+  const initial = await outlines();
   await save.click();
   if (!await name.evaluate(n => n === document.activeElement) || posts.length) throw Error("空草稿已提交");
+  await name.fill("   ");
+  await save.click();
+  await save.focus();
+  const invalid = await outlines();
+  if (posts.length || invalid.some((edge, i) => edge === initial[i])) throw Error("技能名称或正文的校验提示在失焦后消失");
   await name.fill("  source-check ");
   await text.fill(content);
+  await save.focus();
+  const corrected = await outlines();
+  if (corrected.some((edge, i) => edge !== initial[i])) throw Error("修改技能名称和正文后仍显示校验错误");
   await page.getByRole("heading", { name: /新建技能草稿.*尚未保存/ }).waitFor();
   await page.screenshot({ path: "skill-editor.png" });
   await button("返回技能列表").click();

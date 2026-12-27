@@ -6,6 +6,8 @@ import { Dialog } from "../../ui/Dialog";
 import { ExperienceMessages } from "./ExperienceMessages";
 import type { useExperienceDraft } from "./experience-draft";
 import { Form, Submit } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
+import { Textarea } from "../../ui/Textarea";
 import { failure, type PanelContext, type Write } from "./shared";
 import "./experience-editor.css";
 
@@ -37,6 +39,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
   function field(name: "problem" | "decision" | "component" | "applicable_version" | "conditions", label: string, rows?: number) {
     const required = name !== "conditions";
     const props = {
+      label: <span>{label}{required && <span className="ws-required" aria-hidden="true"> *</span>}</span>,
       name, required, value: draft[name] ?? "", "aria-label": label,
       ref: (element: HTMLInputElement | HTMLTextAreaElement | null) => {
         if (element) element.setCustomValidity(required && element.value && !element.value.trim() ? "请填写" + label + "。" : "");
@@ -48,9 +51,7 @@ export function ExperienceEditor({ context, scope, path, write, editor, onSaved,
         edit({ [name]: event.currentTarget.value });
       },
     };
-    return <label><span>{label}{required && <span className="ws-required" aria-hidden="true"> *</span>}</span>
-      {rows ? <textarea {...props} rows={rows} autoFocus={!required && !draft.conditions} /> : <input {...props} />}
-    </label>;
+    return rows ? <Textarea {...props} rows={rows} autoGrow={false} autoFocus={!required && !draft.conditions} /> : <Input {...props} />;
   }
   return <div className="experience-editor">
     <Form readOnly={!!context.readOnly || busy} onSubmit={async () => {

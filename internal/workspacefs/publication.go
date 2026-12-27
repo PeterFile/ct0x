@@ -146,6 +146,10 @@ func githubOrigin(value string) (string, error) {
 	return "", ErrPublicationOrigin
 }
 
+func (g *PublicationGit) SourceBranch(ctx context.Context) (string, error) {
+	return worktreeBranch(g.LocalContext(ctx), g.repo.source)
+}
+
 func (g *PublicationGit) CheckOrigin(ctx context.Context) error {
 	actual, err := readWorktreeMergeRepository(g.LocalContext(ctx), g.repo.source)
 	if err != nil || actual != g.repo {

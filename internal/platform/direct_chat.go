@@ -215,7 +215,26 @@ func bindDirectFiles(tx domain.Transaction, msg domain.Message, ids []domain.ID)
 }
 
 func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain.DirectMessageInput, m domain.Mutation) (domain.MessageResult, error) {
-	return mutateDirect(ctx, s, id, "send_direct_message", m, func(tx domain.Transaction, events *[]domain.Event, c domain.DirectChat) (domain.MessageResult, error) {
+	var c domain.DirectChat
+	var admission directAdmission
+	turn := newID()
+	admit := func(r domain.Reader) error {
+		var err error
+		admission, err = s.directAdmission(ctx, r, c, turn, len(in.AttachmentIDs) > 0)
+		if err != nil {
+			return err
+		}
+		_, err = directBudget(r, c.ProjectID, admission.route, now())
+		return err
+	}
+	return guardedMutation(ctx, s, "send_direct_message", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		c, err = s.directChat(tx, id)
+		if err == nil && c.Branch != nil && c.Branch.Worktree != nil {
+			return admit(tx)
+		}
+		return err
+	}, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
 		out := domain.MessageResult{Deliveries: []domain.Delivery{}}
 		if err := validateMessageInput(domain.MessageInput{Content: in.Content, AttachmentIDs: in.AttachmentIDs}); err != nil {
 			return out, err
@@ -244,10 +263,10 @@ func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain
 		if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
 			return out, err
 		}
-		turn := newID()
-		admission, err := s.directAdmission(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
-		if err != nil {
-			return out, err
+		if c.Branch == nil || c.Branch.Worktree == nil {
+			if err := admit(tx); err != nil {
+				return out, err
+			}
 		}
 		files, err := tx.DirectMessageFiles(id, msg.ID)
 		if err != nil {
@@ -255,9 +274,6 @@ func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain
 		}
 		packet := directInput(admission.bot, admission.project, msg, files)
 		if _, err := packet.base(tx, c, 0); err != nil {
-			return out, err
-		}
-		if _, err := directBudget(tx, c.ProjectID, admission.route, msg.CreatedAt); err != nil {
 			return out, err
 		}
 		if err := tx.EnqueueDirectTurn(turn, msg); err != nil {

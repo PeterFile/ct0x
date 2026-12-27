@@ -204,6 +204,9 @@ func confirmWorkInput(tx domain.Transaction, events *[]domain.Event, a access, i
 	if err := tx.ConsumeWorkInput(a.turn.Scope, id, a.turn.ID, a.attempt.ID, at); err != nil {
 		return out, err
 	}
+	if err := acceptPublicationInput(tx, a.turn.Scope, out.SourceMessageID, a.turn.ID); err != nil {
+		return out, err
+	}
 	out.Status = "consumed"
 	emit(events, domain.EventTask, a.turn.Scope, a.task.ID)
 	return out, nil

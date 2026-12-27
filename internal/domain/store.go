@@ -313,6 +313,11 @@ type Reader interface {
 	InterruptedWorktreeSource(Attempt) (ID, error)
 	WorktreeContinuationMatches(Wakeup, Attempt) (bool, error)
 	WorktreeApplication(ID, ID) (WorktreeApplication, error)
+	PublicationRequest(Scope, ID) (PublicationRequest, error)
+	ActivePublicationRequest(Scope, ID) (PublicationRequest, error)
+	ReadyPublicationRequests(ID) ([]PublicationRequest, error)
+	PublicationTreeChanged(ID, ID, string) (bool, error)
+	PublicationWorkInput(PublicationRequest) (WorkInput, error)
 	WorktreePublication(Scope, ID, string) (WorktreePublication, error)
 	ContinuationPublications(Scope, ID) ([]WorktreePublication, error)
 	WorktreeDiscard(ID, ID) (WorktreeDiscardRecord, error)
@@ -417,6 +422,7 @@ type Transaction interface {
 	SaveExecutorSwitch(TaskExecutorSwitch, ExecutorSwitchStatus) error
 	SaveTurnRoute(ID, ExecutionRoute) error
 	InsertRunChanges(RunChanges) error
+	SavePublicationRequest(PublicationRequest) error
 	SaveWorktreePublication(WorktreePublication) error
 	InsertWorktreeSync(WorktreeSyncRecord) error
 	BindWorktreeSync(ID, ID, string) error

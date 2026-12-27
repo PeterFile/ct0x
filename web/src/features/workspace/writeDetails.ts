@@ -102,6 +102,9 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   if (branch) {
     action = "创建分支";
     scope = "包含原消息　" + branch.source.message_id;
+    if (branch.worktree) {
+      scope += "\n独立代码工作树　仓库 " + branch.worktree.repository_id + "\n基准提交　" + branch.worktree.base_commit;
+    }
     evidence = ["所选 Bot　" + branch.bot_id, branch.model && [branch.model.provider_id, branch.model.model, branch.model.thinking_level]
       .filter(Boolean).join(" · ")].filter(Boolean).join("\n");
     if (chat?.read_only || projectId && context.projects && !project) {

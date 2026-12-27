@@ -155,6 +155,11 @@ it("两仓同名文件按仓名和记录键打开，基线、合入和释放状�
   expect(dialog.getByText("api-base")).toBeVisible();
   expect(dialog.getByRole("region", { name: "文件差异" })).toHaveTextContent(/续办工作树合入待核对.*api-next/);
   expect(dialog.getByRole("region", { name: "文件差异" })).not.toHaveTextContent(/已合入|已释放/);
+  expect(current).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "打开项目变更" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "本次变更" })).toBeNull());
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(current).toHaveBeenCalledWith(pair, pair.files[0]);
 });
 
 it("保留已知增删和真实零行，区分行数未知、补丁截断、冲突副本与二进制", () => {

@@ -189,6 +189,26 @@ func (diff WorktreeDiff) File(key string, offset int64, expected string) (domain
 	return page, nil
 }
 
+func (diff WorktreeDiff) FileContent(name string) (content string, binary, truncated bool, err error) {
+	if !ValidWorkspaceFilePath(name) {
+		return "", false, false, ErrPath
+	}
+	raw, err := worktreeGitResult(diff.command("--literal-pathspecs", "ls-tree", "-lz", "--full-tree", diff.tree, "--", name))
+	if err != nil {
+		return "", false, false, err
+	}
+	entry, err := parsePinnedVerificationEntry([]byte(strings.TrimSuffix(raw, "\x00")), len(diff.tree))
+	if err != nil || entry.path != name || entry.mode == "120000" {
+		return "", false, false, ErrPath
+	}
+	out := gitOutput{limit: maxWorkspaceFileBytes + 1}
+	if err := runWorktreeGit(diff.command("cat-file", "blob", entry.oid), &out); err != nil {
+		return "", false, false, err
+	}
+	content, binary, truncated = workspaceFileText(out.buffer.Bytes())
+	return content, binary, truncated, nil
+}
+
 func (diff WorktreeDiff) WritePatch(out io.Writer) error {
 	return runWorktreeGit(diff.patchCommand([]string{"--binary"}), out)
 }
