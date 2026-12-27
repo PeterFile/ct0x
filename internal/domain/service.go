@@ -204,6 +204,7 @@ type Service interface {
 	WorkspaceFile(context.Context, ID, string, ID) (WorkspaceFileContent, error)
 	WorktreeReview(context.Context, ID, ID, WorktreeReviewQuery) (WorktreeReview, error)
 	WorktreeThreeWay(context.Context, ID, ID, string) (WorktreeMergePlan, error)
+	SyncWorktree(context.Context, ID, ID, WorktreeSyncInput, Mutation) (WorktreeSyncResult, error)
 	WorktreeThreeWayDiff(context.Context, ID, ID, string, string, string, int64, string) (WorktreeDiffPage, error)
 	WorktreeDiscardPreview(context.Context, ID, ID) (WorktreeDiscardPreview, error)
 	DiscardWorktree(context.Context, ID, ID, WorktreeDiscardInput, Mutation) (Attempt, error)

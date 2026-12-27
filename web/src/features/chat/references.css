@@ -125,29 +125,7 @@
   padding: 10px 16px 16px;
   overflow-wrap: anywhere;
 }
-.reference-picker .reference-tabs {
-  gap: var(--space-3);
-  border-bottom: var(--border-rule);
-}
-.reference-picker .reference-tabs button {
-  min-height: 32px;
-  padding: 0 4px;
-  border-radius: 0;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--color-secondary);
-  font-size: var(--text-compact);
-}
-.reference-picker .reference-tabs button:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  color: var(--color-heading);
-}
-.reference-picker .reference-tabs button[aria-selected=true] {
-  border-bottom-color: var(--color-accent);
-  color: var(--color-heading);
-}
-.reference-picker .reference-tabs button:focus-visible { background: var(--color-hover-strong); }
+.reference-picker .reference-tabs { gap: 10px; }
 .reference-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

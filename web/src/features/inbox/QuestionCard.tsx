@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef } from "react";
 import type { AnswerInput, Decision, DecisionQuestion, QuestionAnswer, Scope } from "../../api/types";
 import { api, query } from "../../api/client";
 import { useCatalog } from "../../api/queries";
+import { Button } from "../../ui/Button";
 import { formatDateTime } from "../../ui/format";
 import { Textarea } from "../../ui/Textarea";
 import { inlineDecisionKind, questionTitle } from "./inboxData";
@@ -92,12 +93,12 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
         <p>确认只对这一次操作有效。普通消息不会批准操作。</p>
         {busy ? <p role="status">正在发送确认…</p> : pending ? <div className="decision-retry">
           <p role="status">{retry ? (pending.permission === "allow_once" ? "已选「仅允许本次」，" : "已选「拒绝本次」，") : "无法核实原选择，"}尚未收到确认回执。</p>
-          {retry && <button type="button" className="primary" onClick={() => submit(pending)}>
+          {retry && <Button type="button" variant="primary" onClick={() => submit(pending)}>
             {pending.permission === "allow_once" ? "重试仅允许本次" : "重试拒绝本次"}
-          </button>}
+          </Button>}
         </div> : <div className="question-actions">
-          <button type="button" className="button-secondary" onClick={() => submit({ version, permission: "deny_once" })}>拒绝本次</button>
-          <button type="button" className="primary" onClick={() => submit({ version, permission: "allow_once" })}>仅允许本次</button>
+          <Button type="button" variant="secondary" onClick={() => submit({ version, permission: "deny_once" })}>拒绝本次</Button>
+          <Button type="button" variant="primary" onClick={() => submit({ version, permission: "allow_once" })}>仅允许本次</Button>
         </div>}
       </>}
     </section>;
@@ -179,14 +180,14 @@ export function QuestionCard({ decision, inline, waitingLabel, draft = restoreQu
         </label>)}
         <Textarea className="answer-note" label={answer?.text && "其他答案或补充"} aria-label="自定义或补充"
           placeholder="其他答案或补充" autoGrow={false} rows={1} value={answer?.text ?? ""} onValueChange={text => setAnswer({ text })} />
-        {!multiple && !!ids.length && <button type="button" className="button-link question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</button>}
+        {!multiple && !!ids.length && <Button type="button" variant="link" className="question-link" onClick={() => setAnswer({ option_ids: [] })}>清除选择</Button>}
       </fieldset>}
       <div className="question-actions">
-        {items.length > 0 && <button type="button" className="button-link question-link"
-          onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "改为整题回复"}</button>}
-        {!direct && draft.index > 0 && <button type="button" className="button-secondary" onClick={() => move(draft.index - 1)}>上一题</button>}
+        {items.length > 0 && <Button type="button" variant="link" className="question-link"
+          onClick={() => update({ ...draft, direct: !direct })}>{direct ? "逐题作答" : "改为整题回复"}</Button>}
+        {!direct && draft.index > 0 && <Button type="button" variant="secondary" onClick={() => move(draft.index - 1)}>上一题</Button>}
         {items.length > 1 && (last || direct) && <small>一次发送全部 {items.length} 题</small>}
-        <button disabled={disabled} className="primary">{!direct && !last ? "下一题" : "确认答复"}</button>
+        <Button type="submit" disabled={disabled} variant="primary">{!direct && !last ? "下一题" : "确认答复"}</Button>
       </div>
     </>}
   </form>;

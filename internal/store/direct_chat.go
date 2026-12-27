@@ -103,8 +103,9 @@ const directChatSelect = `SELECT c.id,c.workspace_id,c.owner_id,c.node_id,c.bot_
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id ORDER BY sequence DESC LIMIT 1),''),
 	COALESCE((SELECT id FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat'
 		AND sequence>c.read_sequence ORDER BY sequence LIMIT 1),''),
-	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence)
-	FROM direct_chats c` + directChatVisibility
+	(SELECT count(*) FROM direct_messages WHERE chat_id=c.id AND source_kind<>'local_user_chat' AND sequence>c.read_sequence),
+	br.branch_json,COALESCE(br.parent_generation,0)
+	FROM direct_chats c LEFT JOIN direct_branches br ON br.chat_id=c.id` + directChatVisibility
 
 const directChatVisibility = ` JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c.workspace_id
 	JOIN execution_nodes n ON n.id=c.node_id AND n.is_default=1
@@ -116,7 +117,7 @@ const directChatVisibility = ` JOIN bots b ON b.id=c.bot_id AND b.workspace_id=c
 func scanDirectChat(row scanner) (c domain.DirectChat, err error) {
 	err = row.Scan(&c.ID, &c.WorkspaceID, &c.OwnerID, &c.NodeID, &c.BotID, &c.BotName, jsonInto(&c.BotAvatar),
 		&c.ProjectID, &c.ProjectName, &c.ReadOnly, &c.Title, jsonInto(&c.Session), when(&c.CreatedAt), when(&c.UpdatedAt),
-		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread)
+		&c.ThroughMessageID, &c.LastMessageID, &c.FirstUnreadMessageID, &c.Unread, jsonInto(&c.Branch), &c.ParentGeneration)
 	return
 }
 
@@ -146,13 +147,14 @@ func (r repository) MarkDirectRead(id domain.ID, sequence int64) error {
 }
 
 const directMessageSelect = `SELECT m.id,m.chat_id,COALESCE(c.project_id,''),m.sequence,m.sender_id,m.source_kind,
-	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,'')
+	m.content,m.created_at,COALESCE(q.id,''),COALESCE(substr(q.content,1,240),''),COALESCE(q.source_kind,''),COALESCE(i.author,'')
 	FROM direct_messages m JOIN direct_chats c ON m.chat_id=c.id
+	LEFT JOIN direct_inherited_messages i ON i.chat_id=m.chat_id AND i.message_id=m.id
 	LEFT JOIN direct_messages q ON q.chat_id=m.chat_id AND q.id=m.reply_to`
 
 func scanDirectMessage(row scanner) (m domain.Message, err error) {
 	err = row.Scan(&m.ID, &m.DirectChatID, &m.ProjectID, &m.Sequence, &m.SenderID, &m.SourceKind, &m.Content, when(&m.CreatedAt),
-		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind)
+		&m.ReplyToMessageID, &m.QuoteExcerpt, &m.QuotedSourceKind, &m.InheritedAuthor)
 	return
 }
 
@@ -165,6 +167,9 @@ func (r repository) InsertDirectMessage(m domain.Message) (domain.Message, error
 		VALUES(?,?,?,?,?,?,?) RETURNING sequence`, m.ID, m.DirectChatID, m.SenderID, m.SourceKind, m.Content, nullZero(m.ReplyToMessageID), stamp(m.CreatedAt)).Scan(&m.Sequence)
 	if err != nil {
 		return m, dbError(err)
+	}
+	if m.InheritedAuthor != "" {
+		return m, r.exec(`INSERT INTO direct_inherited_messages(chat_id,message_id,author) VALUES(?,?,?)`, m.DirectChatID, m.ID, m.InheritedAuthor)
 	}
 	return m, r.change(`UPDATE direct_chats SET updated_at=? WHERE id=?`, domain.NotFound, stamp(m.CreatedAt), m.DirectChatID)
 }

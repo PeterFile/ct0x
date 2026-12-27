@@ -373,8 +373,8 @@ func (merged WorktreeMergeDiff) checkSource() error {
 	return err
 }
 
-func (merged WorktreeMergeDiff) Promote() error {
-	if len(merged.result.Conflicts) != 0 || merged.result.Unchanged {
+func (merged WorktreeMergeDiff) checkClean() error {
+	if len(merged.result.Conflicts) != 0 {
 		return ErrWorktreeReviewChanged
 	}
 	if err := merged.checkSource(); err != nil {
@@ -386,6 +386,16 @@ func (merged WorktreeMergeDiff) Promote() error {
 	}
 	if dirty || merged.result.Dirty {
 		return ErrWorktreeDirty
+	}
+	return nil
+}
+
+func (merged WorktreeMergeDiff) Promote() error {
+	if merged.result.Unchanged {
+		return ErrWorktreeReviewChanged
+	}
+	if err := merged.checkClean(); err != nil {
+		return err
 	}
 	source := func(args ...string) *exec.Cmd {
 		return pinnedVerificationGit(merged.ctx, merged.repository.source, args...)

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Toast } from "../../ui/Toast";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
 import type { TaskDrafts } from "./task-draft";
 import type { TaskProject } from "./TaskRepositoryField";
@@ -169,9 +170,19 @@ type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
   Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "confirmReceipt">;
 
+type WriteStatus = {
+  id: string;
+  path: string;
+  target?: string;
+  text: string;
+  variant: "loading" | "success" | "error";
+  hidden?: boolean;
+};
+
 export function useWrite(request: ApiRequest, refresh: () => void) {
   const inFlight = useRef(false);
-  const [status, setStatus] = useState<{ path?: string; target?: string; pending?: boolean; text?: string; error?: boolean }>({});
+  const sequence = useRef(0);
+  const [status, setStatus] = useState<WriteStatus>();
   async function send<T>(
     path: string,
     method: Exclude<CommandOptions["method"], undefined | "GET">,
@@ -183,8 +194,8 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     inFlight.current = true;
     const notice = typeof success === "object" ? success : undefined;
     const receipt = typeof success === "object" ? success.receipt : success;
-    const target = notice?.target;
-    setStatus({ path, target, pending: true, text: notice && notice.action + "，等待回执…" });
+    const operation = { id: String(++sequence.current), path, target: notice?.target };
+    setStatus({ ...operation, variant: "loading", text: notice ? notice.action + "，等待回执…" : "正在等待服务端回执…" });
     try {
       const result = await request<T>(path, {
         method, body,
@@ -195,14 +206,14 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
         ...(notice?.worktreeOwner && { worktreeOwner: notice.worktreeOwner }),
         ...(notice?.confirmReceipt && { confirmReceipt: notice.confirmReceipt }),
       });
-      setStatus({ path, target, text: typeof receipt === "function" ? receipt(result) : receipt });
+      setStatus({ ...operation, variant: "success", text: typeof receipt === "function" ? receipt(result) : receipt });
       refresh();
       return result;
     } catch (error) {
       const reason = errorText(error);
       const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
       const text = notice ? notice.action + " " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
-      setStatus({ path, target, error: true, text });
+      setStatus({ ...operation, variant: "error", text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
     } finally {
@@ -210,14 +221,17 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     }
   }
   function dismiss() {
-    if (!inFlight.current) setStatus({});
+    if (!inFlight.current) setStatus(undefined);
   }
-  const confirmed = !!status.text && !status.pending && !status.error;
-  return { send, dismiss, path: status.path, busy: !!status.pending, confirmed, feedback: status.pending || status.text ?
-    <p className="ui-callout" data-tone={status.pending ? undefined : status.error ? "danger" : "success"} role={status.error ? "alert" : "status"}>
-      {status.target && <span className="ops-write-target">{status.target}</span>}
-      {status.text ?? "正在等待服务端回执…"}
-    </p> : null };
+  const confirmed = !!status?.text && status.variant === "success";
+  const feedback = status?.text ? <Toast key={status.id} className="ops-write"
+    items={status.hidden ? [] : [{
+      id: status.id, variant: status.variant,
+      title: <>{status.target && <span className="ops-write-target">{status.target}</span>}{status.text}</>,
+      dismissible: confirmed, duration: confirmed ? 6000 : undefined,
+    }]}
+    onDismiss={id => setStatus(current => current?.id === id ? { ...current, hidden: true } : current)} /> : null;
+  return { send, dismiss, path: status?.path, busy: status?.variant === "loading", confirmed, feedback };
 }
 
 export type Write = ReturnType<typeof useWrite>;

@@ -46,11 +46,17 @@
 .inbox-popover::backdrop { background: var(--backdrop-light); backdrop-filter: none; }
 .inbox-panel {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: min(662px, calc(var(--viewport-height, 100dvh) - 64px));
 }
-.inbox-panel:has(> .ws-decision-notice) { grid-template-rows: auto auto auto minmax(0, 1fr); }
-.inbox-panel > .ws-decision-notice { grid-area: auto; }
+.inbox-panel > .inbox-tabs {
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0;
+  min-height: 0;
+}
+.inbox-tabs:has(> .ws-decision-notice) { grid-template-rows: auto auto minmax(0, 1fr); }
+.inbox-tabs > .ws-decision-notice { grid-area: auto; }
 .ws-decision-notice [role=alert] { color: var(--color-heading); }
 .inbox-panel > header, .inbox-panel h1, .inbox-all, .inbox-project h2, .inbox-message header, .inbox-day {
   display: flex;
@@ -80,39 +86,8 @@
   font-size: var(--text-compact);
   border-radius: var(--radius-sm);
 }
-.inbox-tabs { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: var(--border-rule); }
-.inbox-tabs button {
-  position: relative;
-  padding: 0 4px;
-  min-height: 40px;
-  height: 40px;
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  color: var(--color-muted);
-}
-.inbox-tabs button:hover:not(:disabled) { background: var(--color-hover); color: var(--color-heading); }
-.inbox-tabs button[aria-selected=true] {
-  background: transparent;
-  color: var(--color-heading);
-}
-.inbox-tabs button[aria-selected=true]::after {
-  content: "";
-  position: absolute;
-  inset: auto 12px 0;
-  height: 2px;
-  background: var(--color-indicator);
-  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
-}
-.inbox-tabs button:focus-visible, .inbox-tabs button[aria-selected=true]:focus-visible {
-  outline: none;
-  background: var(--color-hover-strong);
-}
-.inbox-tabs span { font-size: var(--text-meta); margin-left: 4px; color: var(--color-muted); }
-.inbox-tabs button[aria-selected=true] span { color: var(--color-accent); }
+.inbox-tabs > .ui-tabs-strip { margin-inline: var(--space-1); }
+.inbox-tabs [role=tab] { min-height: 40px; }
 .inbox-scroll {
   overflow: auto;
   overscroll-behavior: contain;
@@ -319,8 +294,6 @@
   .inbox-panel > header .icon-button { width: 34px; height: 34px; min-height: 34px; }
   .inbox-mark, .inbox-expand { min-height: 40px; }
   .inbox-scroll { padding: 0 10px 10px; }
-  .inbox-tabs button[aria-selected=true]::after { inset: auto 8px 0; }
-  .inbox-tabs span { margin-left: 3px; }
   .inbox-detail { padding-inline: 8px; }
   .inbox-message { gap: 8px; padding-inline: 0; }
   .inbox-jump { min-height: 32px; }

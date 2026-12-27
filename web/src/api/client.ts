@@ -1,6 +1,6 @@
 import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
-import { confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
+import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
 import { releasedWorktree, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
@@ -23,12 +23,14 @@ export type RequestOptions = {
   worktreeBranch?: string;
   worktreeOwner?: WorktreeOwner;
   answerOrigin?: DirectAnswerOrigin;
+  branchProject?: string;
   confirmReceipt?: (value: unknown) => boolean;
 };
 export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<T>;
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
   answerOrigin?: DirectAnswerOrigin;
+  branchProject?: string;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
   worktreeOwner?: WorktreeOwner;
 };
@@ -543,6 +545,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const previous = key ? pendingWrites().find(item => item.key === key)
     : publication ? undefined : pendingWrites().find(item => item.path === path && item.method === method && JSON.stringify(item.body) === JSON.stringify(body));
   if (previous && (previous.path !== path || previous.method !== method || JSON.stringify(previous.body) !== JSON.stringify(body) ||
+      path === branchesPath && previous.branchProject !== options.branchProject ||
       previous.answerOrigin && options.answerOrigin && !sameDirectOrigin(previous.answerOrigin, options.answerOrigin) ||
       previous.experienceChannel && options.experienceChannel && previous.experienceChannel !== options.experienceChannel ||
       previous.worktreeBranch && options.worktreeBranch && previous.worktreeBranch !== options.worktreeBranch ||
@@ -553,6 +556,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
   if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
+  if (path === branchesPath && !previous) write.branchProject = options.branchProject;
   const direct = path.startsWith(directChatsPath);
   const answer = method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) ? write.body as AnswerInput : undefined;
   if (answer?.direct_source !== undefined && !validDirectAnswer(answer)) {
@@ -616,7 +620,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     return value;
   }, error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
-      if (!previous || !answer?.direct_source) record(write, true);
+      if (!previous || !answer?.direct_source && path !== branchesPath) record(write, true);
     } else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
   }).finally(() => inFlight.delete(write.key));

@@ -351,13 +351,14 @@ type ReplySteps struct {
 }
 
 type Message struct {
-	DirectChatID ID                 `json:"direct_chat_id,omitempty"`
-	References   []MessageReference `json:"references,omitempty"`
-	SubareaEntry bool               `json:"subarea_entry,omitempty"`
-	Background   bool               `json:"-"`
-	SubareaID    ID                 `json:"subarea_id,omitempty"`
-	ID           ID                 `json:"id"`
-	Sequence     int64              `json:"sequence"`
+	InheritedAuthor string             `json:"inherited_author,omitempty"`
+	DirectChatID    ID                 `json:"direct_chat_id,omitempty"`
+	References      []MessageReference `json:"references,omitempty"`
+	SubareaEntry    bool               `json:"subarea_entry,omitempty"`
+	Background      bool               `json:"-"`
+	SubareaID       ID                 `json:"subarea_id,omitempty"`
+	ID              ID                 `json:"id"`
+	Sequence        int64              `json:"sequence"`
 	Scope
 	SenderID           ID                   `json:"sender_id"`
 	SourceKind         SourceKind           `json:"source_kind"`

@@ -63,9 +63,20 @@ func (s *Service) DirectChats(ctx context.Context, q domain.PageQuery) (domain.P
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.DirectChat], error) { return r.DirectChats(q) })
 }
 
+func validDirectTitle(title string) bool {
+	return utf8.ValidString(title) && utf8.RuneCountInString(title) <= 120 && strings.IndexFunc(title, unicode.IsControl) < 0
+}
+
+func newDirectChat(in domain.DirectChatInput, target directTarget) domain.DirectChat {
+	at := now()
+	return domain.DirectChat{DirectChatInput: in, ID: newID(), BotName: target.bot.Name, BotAvatar: target.bot.Avatar,
+		ProjectName: target.project.Name, OwnerID: domain.LocalUser, WorkspaceID: target.bot.WorkspaceID, NodeID: target.node.ID,
+		CreatedAt: at, UpdatedAt: at, Session: domain.DirectSession{ID: newID(), Generation: 1}}
+}
+
 func (s *Service) CreateDirectChat(ctx context.Context, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
 	in.Title = strings.TrimSpace(in.Title)
-	if in.BotID == "" || !utf8.ValidString(in.Title) || utf8.RuneCountInString(in.Title) > 120 || strings.IndexFunc(in.Title, unicode.IsControl) >= 0 {
+	if in.BotID == "" || !validDirectTitle(in.Title) {
 		return domain.DirectChat{}, domain.Invalid
 	}
 	var target directTarget
@@ -77,10 +88,7 @@ func (s *Service) CreateDirectChat(ctx context.Context, in domain.DirectChatInpu
 		if in.Title == "" {
 			in.Title = target.bot.Name
 		}
-		at := now()
-		chat := domain.DirectChat{DirectChatInput: in, ID: newID(), BotName: target.bot.Name, BotAvatar: target.bot.Avatar,
-			ProjectName: target.project.Name, OwnerID: domain.LocalUser, WorkspaceID: target.bot.WorkspaceID, NodeID: target.node.ID,
-			CreatedAt: at, UpdatedAt: at, Session: domain.DirectSession{ID: newID(), Generation: 1}}
+		chat := newDirectChat(in, target)
 		emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
 		return chat, tx.InsertDirectChat(chat)
 	})
@@ -245,7 +253,8 @@ func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain
 		if err != nil {
 			return out, err
 		}
-		if _, err := directInput(admission.bot, admission.project, msg, files).encode(); err != nil {
+		packet := directInput(admission.bot, admission.project, msg, files)
+		if _, err := packet.base(tx, c, 0); err != nil {
 			return out, err
 		}
 		if _, err := directBudget(tx, c.ProjectID, admission.route, msg.CreatedAt); err != nil {

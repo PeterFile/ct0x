@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -57,10 +58,10 @@ export function useDecisionExpiry(deadline: number) {
 
 function DecisionTime({ value }: { value: string }) {
   const [expanded, setExpanded] = useState(false);
-  return <button type="button" className="button-link decision-time" aria-expanded={expanded}
+  return <Button type="button" variant="link" className="decision-time" aria-expanded={expanded}
     aria-label={`创建于 ${formatDateTime(value)}`} onClick={() => setExpanded(!expanded)}>
     <time dateTime={value}>{expanded ? formatDateTime(value) : formatShortDateTime(value)}</time>
-  </button>;
+  </Button>;
 }
 
 export function pendingDecisionAnswer(decision: Decision, writes: Write[]) {
@@ -272,11 +273,11 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
     {privateChat ? <span>{origin}</span> : list ? <span>{location}</span> :
       inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
-    {onOriginal && <button type="button" className="button-link" onClick={onOriginal}>查看原提问</button>}
+    {onOriginal && <Button type="button" variant="link" onClick={onOriginal}>查看原提问</Button>}
     {onOrigin && (!onOriginal || !answered || receipt.answer_message_id && receipt.answer_message_id !== decision.source_message_id) &&
-      <button type="button" className="button-link" onClick={() => onOrigin(receipt)}>
+      <Button type="button" variant="link" onClick={() => onOrigin(receipt)}>
       {answered ? receiptLink : answerLink}
-    </button>}
+    </Button>}
   </header>;
   const Card = inline ? "section" : "article";
   if (!editor.active && receipt.status === "open" && !expired && !invalid) {
@@ -300,10 +301,10 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         <span className="decision-compact-state">{state}</span>
       </div>
       {(!chooseTitle || locate) && <div className="decision-compact-actions">
-        {locate && <button type="button" className="button-link" onClick={editor.locate}>定位原题</button>}
-        {!chooseTitle && <button type="button" className="button-link" disabled={busy} onClick={edit}>
+        {locate && <Button type="button" variant="link" onClick={editor.locate}>定位原题</Button>}
+        {!chooseTitle && <Button type="button" variant="link" disabled={busy} onClick={edit}>
           {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
-        </button>}
+        </Button>}
       </div>}
       {failure && <p role="alert">{failure}</p>}
     </Card>;
@@ -386,11 +387,11 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         {handover && (draft.option !== "" || draft.member) && !canAnswer && !transfer?.stale &&
           <p role="alert">请重新核对接手人和当前选项。</p>}
         <div className="button-row">
-          {(selectedOption || (owner && draft.option !== "") || (handover && (draft.member || draft.option !== ""))) && <button type="button" className="button-link decision-clear"
-            onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</button>}
+          {(selectedOption || (owner && draft.option !== "") || (handover && (draft.member || draft.option !== ""))) && <Button type="button" variant="link" className="decision-clear"
+            onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</Button>}
           {selectedOption?.effect === "cancel" && handover
-            ? <button className="danger-solid" disabled={!canAnswer}>确认取消任务</button>
-            : <button className="primary" disabled={!canAnswer}>确认答复</button>}
+            ? <Button type="submit" variant="destructive" disabled={!canAnswer}>确认取消任务</Button>
+            : <Button type="submit" variant="primary" disabled={!canAnswer}>确认答复</Button>}
         </div>
       </form>)}
       {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
@@ -440,7 +441,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
       <Data {...receipts} label="频道答复回执">
         {mismatch && <div role="alert" className="button-row">
           <span>有回执与当前频道或答复状态不符，已隐藏。</span>
-          <button type="button" className="button-link" disabled={receipts.loading} onClick={receipts.retry}>重新读取频道答复回执</button>
+          <Button type="button" variant="link" disabled={receipts.loading} onClick={receipts.retry}>重新读取频道答复回执</Button>
         </div>}
         {!mismatch && !items?.length && <p className="muted">{receipts.before || receipts.data?.next_cursor ? "本页没有已答回执" : "暂无已答回执"}</p>}
         {items?.map(item => <DecisionCard key={item.id + ":" + item.version} decision={item} members={members} collapsed
@@ -589,6 +590,9 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     return () => window.clearTimeout(timer);
   }, [result]);
   const totals = { unread: summary.unread, mentions: summary.mentions, pending: count, answered: 0 };
+  const categories = (Object.keys(tabs) as InboxTab[]).map(value => ({
+    value, label: tabs[value], count: totals[value] || undefined,
+  }));
 
   useLayoutEffect(() => {
     const node = dialog.current!;
@@ -633,10 +637,10 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         <h1>收件箱</h1>
         {tab === "unread" && summary.unread > 0 && !failure && !directError && <button type="button" className="inbox-all" disabled={write.busy}
           onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</button>}
-        <button type="button" className="icon-button" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></button>
+        <Button type="button" variant="icon" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></Button>
       </header>
-      <Tabs focusPanel label="收件箱分类" labels={tabs} counts={totals} value={tab} feedback={feedback}
-        className="inbox-tabs" panelClassName="inbox-scroll" onChange={value => {
+      <Tabs label="收件箱分类" items={categories} value={tab} feedback={feedback} size="sm" layout="stretch" activationMode="manual"
+        className="inbox-tabs" panelClassName="inbox-scroll" onValueChange={value => {
           if (value !== tab) clearTarget();
           setTab(value);
         }}>
@@ -660,7 +664,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           </div>)}
         </section>}
         {!messages && directError && <p role="alert">私聊读取失败，暂时无法核对私聊问题。{" "}
-          <button type="button" className="button-link" onClick={onRefresh}>重新读取私聊</button></p>}
+          <Button type="button" variant="link" onClick={onRefresh}>重新读取私聊</Button></p>}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
           retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
           {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
