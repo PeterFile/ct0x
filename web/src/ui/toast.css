@@ -39,6 +39,7 @@
   align-items: flex-start;
   gap: 12px;
 }
+.toast-symbol { display: flex; }
 .toast-icon, .toast-spinner { color: var(--fg-muted); }
 .toast-card[data-variant="success"] .toast-icon { color: var(--success); }
 .toast-card[data-variant="warning"] .toast-icon { color: var(--warning); }
@@ -88,8 +89,7 @@
 }
 .toast-stack:focus-visible, .toast-stack button:focus-visible { outline: 2px solid var(--select-text); }
 .toast-stack[data-compact] .toast-card {
-  width: max-content;
-  max-width: 100%;
+  width: fit-content;
   padding: 10px 10px 10px 16px;
   border-radius: 24px;
 }

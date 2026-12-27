@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "rea
 import { Icon } from "../Icon";
 import { Button } from "./Button";
 import { Input } from "./Input";
+import { Select as UiSelect } from "./Select";
 import { Textarea } from "./Textarea";
 
 export type SelectOption = readonly [id: string, title: string];
@@ -82,12 +83,12 @@ export function Select({ label, name, options, initial, placeholder, required, s
   selected?: string;
   onChange?: (value: string) => void;
 }) {
-  return <label>{label}<select name={name} required={required} value={selected}
+  return <label>{label}<UiSelect name={name} required={required} value={selected}
     defaultValue={selected === undefined ? initial ?? (placeholder ? "" : undefined) : undefined}
     onChange={onChange && (event => onChange(event.currentTarget.value))}>
     {placeholder && <option value="">{placeholder}</option>}
     {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
-  </select></label>;
+  </UiSelect></label>;
 }
 
 export function Check({ name, label, initial, required }: {
