@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { moveButtonFocus } from "./Tabs";
-import { fastSpring, useReduce } from "./useReduce";
+import { useReduce } from "./useReduce";
 import "./segmented-control.css";
 
 export type SegmentedControlProps<T extends string | number> = {
@@ -23,7 +23,8 @@ export function SegmentedControl<T extends string | number>({
     {items.map(item => <button key={item.value} type="button" disabled={item.disabled}
       aria-pressed={value === item.value} onClick={() => onChange(item.value)}>
       {value === item.value && <motion.span className="ui-segment-mark" aria-hidden
-        layoutId={reduce ? undefined : id} transition={fastSpring} style={{ borderRadius: 999 }} />}
+        layoutId={reduce ? undefined : id} layoutDependency={value}
+        transition={{ type: "spring", stiffness: 480, damping: 44 }} style={{ borderRadius: 999 }} />}
       {item.icon && <span className="ui-segment-icon" aria-hidden>{item.icon}</span>}
       <span className="ui-segment-label">{item.label}</span>
     </button>)}
