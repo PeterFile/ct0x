@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { PageHeader } from "../../ui/PageHeader";
 import type { Scope } from "../../api/types";
 import { type PanelContext, ResourceScope, useWrite } from "./shared";
@@ -53,8 +54,8 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
         <h2>{pageName}</h2>
         {context.terminalLocation && <span className="muted">{context.terminalLocation}</span>}
       </>}
-      actions={onClose && <button type="button" className="icon-button" onClick={onClose} aria-label={close}
-        aria-description={resource ? pageName : undefined}><Icon name="close" /></button>}>
+      actions={onClose && <Button type="button" variant="icon" onClick={onClose} aria-label={close}
+        aria-description={resource ? pageName : undefined}><Icon name="close" /></Button>}>
       {section !== "reconcile" && section !== "providers" &&
         (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}
     </PageHeader>

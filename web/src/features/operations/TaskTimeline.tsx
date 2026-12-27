@@ -3,6 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
 import { formatDateTime, formatShortTime } from "../../ui/format";
 import { recipientNames } from "../chat/mentions";
 import { MemberProfileTrigger } from "../members/MemberAvatar";
@@ -648,9 +649,9 @@ function TimeButton({ at }: { at: string }) {
   const stamp = when ? formatDateTime(at) : "";
   const short = when ? formatShortTime(at) : "";
   if (!stamp) return <small className="task-event-time-missing">时间未检测</small>;
-  return <button type="button" className="task-event-time" aria-label={`发生于 ${stamp}`} data-tip={stamp} data-tip-on-click>
+  return <Button type="button" variant="link" className="task-event-time" aria-label={`发生于 ${stamp}`} data-tip={stamp} data-tip-on-click>
     <time dateTime={at}>{short}</time>
-  </button>;
+  </Button>;
 }
 
 function TriggerRow({ entry, roster, names }: {
@@ -769,24 +770,24 @@ function CardRow({ entry, roster, names }: {
         {entry.body}
       </p>
       {hasActions && <div className="task-timeline-card-actions">
-        {toggleable && <button type="button" className="button-link task-event-action" aria-expanded={expanded}
+        {toggleable && <Button type="button" variant="link" className="task-event-action" aria-expanded={expanded}
           aria-describedby={description} onClick={() => setExpanded(current => !current)}>
           {expanded ? "收起" : entry.report ? "查看报告" : "展开全文"}
-        </button>}
+        </Button>}
         {entry.reconcilable && reconcileRun && openRun && <>
-          <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={reconcileRun}>
+          <Button type="button" variant="link" className="task-event-action" aria-describedby={description} onClick={reconcileRun}>
             核对
-          </button>
-          <button type="button" className="button-link task-event-action" aria-describedby={description} onClick={openRun}>
+          </Button>
+          <Button type="button" variant="link" className="task-event-action" aria-describedby={description} onClick={openRun}>
             查看记录
-          </button>
+          </Button>
         </>}
-        {entry.failed && openRun && <button type="button" className="button-link task-event-action"
-          aria-describedby={description} onClick={openRun}>查看失败详情</button>}
-        {showAbnormalRecord && openRun && <button type="button" className="button-link task-event-action"
-          aria-describedby={description} onClick={openRun}>查看记录</button>}
-        {entry.report && expanded && openRun && <button type="button" className="button-link task-event-action"
-          aria-describedby={description} onClick={openRun}>查看记录</button>}
+        {entry.failed && openRun && <Button type="button" variant="link" className="task-event-action"
+          aria-describedby={description} onClick={openRun}>查看失败详情</Button>}
+        {showAbnormalRecord && openRun && <Button type="button" variant="link" className="task-event-action"
+          aria-describedby={description} onClick={openRun}>查看记录</Button>}
+        {entry.report && expanded && openRun && <Button type="button" variant="link" className="task-event-action"
+          aria-describedby={description} onClick={openRun}>查看记录</Button>}
       </div>}
     </div>
   </li>;
@@ -824,9 +825,9 @@ export function TaskTimeline({ activity, context }: Props) {
     <div className="task-timeline-header">
       <h4 className="task-activity-heading">活动 <span>{entries.length}</span></h4>
     </div>
-    {hasMore && <button type="button" className="button-link task-timeline-more" onClick={loadMore}>
+    {hasMore && <Button type="button" variant="link" className="task-timeline-more" onClick={loadMore}>
       查看更早的活动
-    </button>}
+    </Button>}
     {groups.map(group => <div key={group.dateKey} className="task-timeline-day">
       <div className="task-timeline-date" role="heading" aria-level={5}>
         <span>{group.label}</span>
