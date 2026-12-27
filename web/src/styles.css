@@ -128,62 +128,6 @@ svg { flex: none; vertical-align: middle; }
 }
 :where(select, option, [role=menu], [role=menuitem], [role=option]) { font-family: var(--font-ui); }
 :where(select):enabled { cursor: pointer; }
-@supports (appearance: base-select) {
-  select:not([multiple], [size]), select:not([multiple], [size])::picker(select) { appearance: base-select; }
-  select:not([multiple], [size]) {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    overflow-wrap: anywhere;
-  }
-  .icon-button select { overflow: hidden; }
-  select:not([multiple], [size])::picker-icon {
-    color: var(--color-muted);
-    flex: none;
-    transition: transform var(--motion-fast) var(--motion-ease);
-  }
-  select:not([multiple], [size]):open::picker-icon { transform: rotate(180deg); }
-  select:not([multiple], [size])::picker(select) {
-    max-width: calc(100vw - 24px);
-    max-height: min(20rem, 51dvh);
-    padding: 6px;
-    margin-block: 4px;
-    margin-inline-end: var(--space-2);
-    color: var(--color-text);
-    background: var(--color-floating);
-    border: var(--border-strong);
-    border-radius: var(--radius-overlay);
-    box-shadow: var(--overlay-shadow);
-    overflow: auto;
-  }
-  select:not([multiple], [size]) option {
-    min-height: 2.125rem;
-    padding: 6px 10px;
-    border-radius: var(--radius-sm);
-    font: var(--text-small)/1.4 var(--font-ui);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  select:not([multiple], [size]) option:checked {
-    background: var(--color-selected);
-    color: var(--color-heading);
-  }
-  select:not([multiple], [size]) option:enabled:hover { background: var(--color-hover-strong); }
-  select:not([multiple], [size]) option:enabled:focus-visible {
-    background: var(--color-selected-strong);
-    color: var(--color-heading);
-  }
-  select:not([multiple], [size]) option:focus-visible { outline-offset: -2px; }
-  select:not([multiple], [size]) option:disabled { color: var(--color-secondary); cursor: not-allowed; }
-  select:not([multiple], [size]) optgroup {
-    color: var(--color-muted);
-    font-size: var(--text-meta);
-    font-weight: var(--weight-semibold);
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  select:not([multiple], [size]) optgroup option { color: var(--color-text); font-weight: var(--weight-normal); }
-}
 input::placeholder, textarea::placeholder { color: var(--color-placeholder); opacity: 1; }
 textarea { resize: vertical; }
 textarea[rows="1"] { resize: none; }
