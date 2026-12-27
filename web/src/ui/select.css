@@ -26,6 +26,22 @@ select.ui-select.ui-field:is(:user-invalid, [aria-invalid=true]) {
 select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
 
 @supports (appearance: base-select) {
+  select:where(.ui-select):not([multiple], [size]) {
+    display: flex;
+    overflow-wrap: anywhere;
+  }
+  select:where(.ui-select):not([multiple], [size])::picker-icon {
+    color: var(--color-muted);
+    flex: none;
+  }
+  select:where(.ui-select):not([multiple], [size]) optgroup {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  select:where(.ui-select):not([multiple], [size]) option:enabled:focus-visible {
+    background: var(--color-selected-strong);
+    color: var(--color-heading);
+  }
   select.ui-select:not([multiple], [size]) {
     appearance: base-select;
     align-items: center;
