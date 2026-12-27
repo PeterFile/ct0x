@@ -4,6 +4,7 @@ import { quotasPath, type QuotaReport, type QuotaWindow } from "../../api/quotas
 import { useQuery } from "../../api/queries";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import {
   formatRemainingPercent,
@@ -245,9 +246,10 @@ export function QuotaShortcut({
       </button>
 
       {!state.error && refreshableEntries.length > 0 && (
-        <button
+        <Button
           type="button"
-          className="icon-button quota-bar-refresh quota-refresh-button"
+          variant="icon"
+          className="quota-bar-refresh quota-refresh-button"
           aria-label="刷新额度"
           data-tip="刷新"
           disabled={refreshingAll}
@@ -255,7 +257,7 @@ export function QuotaShortcut({
           onClick={() => void refreshEntries(refreshableEntries)}
         >
           <Icon name="refresh" size={15} />
-        </button>
+        </Button>
       )}
 
       {popoverOpen && (

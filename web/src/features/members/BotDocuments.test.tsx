@@ -39,6 +39,7 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
   expect(screen.getByText(initial.path)).toBeVisible();
   click("复制路径");
   expect(writeText).toHaveBeenCalledWith(initial.path);
+  expect(await screen.findByText("已复制路径")).toBeVisible();
   edit("用户草稿");
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
   select("MEMORY.md");
@@ -53,6 +54,7 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
   click("返回 Bot 列表");
   expect(screen.getByRole("alert")).toHaveTextContent(/USER.md.*MEMORY.md/);
   expect(button("继续编辑")).toHaveFocus();
+  expect(button("放弃修改")).toHaveAttribute("data-variant", "destructive");
   click("继续编辑");
   select("MEMORY.md");
   expect(screen.getByLabelText("MEMORY.md 内容")).toHaveValue("记忆草稿");
@@ -139,6 +141,7 @@ it("自动核对更新干净的文档，保留正在编辑的草稿，再次变�
   expect(editor.value.slice(editor.selectionStart, editor.selectionEnd)).toBe("对照");
   expect(editor).toHaveValue("对照合并");
   click("保存合并结果");
+  expect(button("确认合并")).toHaveAttribute("data-variant", "primary");
   click("确认合并");
   await screen.findByText("文档已保存");
   expect(writes).toEqual([{ base_revision: "r4", content: "对照合并", resolve_conflict: true }]);
