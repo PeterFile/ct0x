@@ -2,7 +2,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { spring, useReduce } from "./useReduce";
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive";
+export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "destructive" | "link" | "icon";
 export type ButtonSize = "xs" | "sm" | "md" | "lg" | "xl";
 export type ButtonShape = "pill" | "rounded";
 
@@ -27,6 +27,8 @@ const SIZES: Record<ButtonSize, { box: string; round: string; icon: string; key:
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
+  link: "button-link",
+  icon: "icon-button",
   primary:
     "bg-button text-inverse-fg shadow-button-primary before:bg-inverse-fg active:before:opacity-[0.14]",
   secondary: "bg-surface text-fg shadow-button-secondary dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 before:bg-fg active:before:opacity-[0.08]",
@@ -71,6 +73,9 @@ export function Button({
   const reduce = useReduce();
   const s = SIZES[size];
   const hasLabel = children !== undefined && children !== null && children !== false && children !== "";
+  const compact = variant === "link" || variant === "icon";
+  const plain = compact && !loading && !leadingIcon && !trailingIcon && !shortcut?.length;
+  const layout = compact ? "" : `isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round}`;
   const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5 };
   const shown = { opacity: 1, scale: 1 };
 
@@ -79,7 +84,7 @@ export function Button({
       {...rest}
       type={type}
       disabled={disabled}
-      aria-busy={loading || undefined}
+      aria-busy={loading || rest["aria-busy"]}
       data-loading={loading || undefined}
       onClick={(e) => {
         if (loading) return e.preventDefault();
@@ -87,7 +92,7 @@ export function Button({
       }}
       whileTap={reduce ? undefined : { scale: disabled || loading ? 1 : 0.97 }}
       transition={spring}
-      className={`ui-kit relative isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round} ${VARIANTS[variant]} ${className}`}
+      className={`ui-kit relative ${layout} ${VARIANTS[variant]} ${className}`}
     >
       {leadingIcon && (
         <span className={`grid shrink-0 place-items-center [&>*]:[grid-area:1/1] ${s.icon}`}>
@@ -103,7 +108,7 @@ export function Button({
           </AnimatePresence>
         </span>
       )}
-      {(hasLabel || trailingIcon || (shortcut && shortcut.length > 0)) && (
+      {plain ? children : (hasLabel || trailingIcon || (shortcut && shortcut.length > 0)) && (
         <motion.span
           className="inline-flex items-center gap-[inherit]"
           initial={false}
