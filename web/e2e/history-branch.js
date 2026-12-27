@@ -138,12 +138,19 @@ async entry => {
     await create.waitFor({ state: "hidden" });
     if (!await trigger.evaluate(node => document.activeElement === node)) throw Error("取消创建后未恢复消息操作的焦点");
     const channel = await branch(main, "频道复核", 109, { bot: "林星" });
-    await checkContent(["第105笔对账记录", "频道选中季度汇总", "handlers[0](42)", "rows[1](record)"], ["频道改用月报"]);
+    await checkContent(["第105笔对账记录", "频道选中季度汇总", "handlers[0](42)", "handlers?.[0](/ok/.test(s))", "rows[1](record)", "处理器[0](/ok/.test(s))", "账单预览"], ["频道改用月报", "thumbnail.png", "original.png"]);
+    if (await inherited.locator('a[href*="/private/"], img[src*="/private/"]').count()) throw Error("本地缩略图或原图地址仍能访问");
     const inline = inherited.locator("p code").filter({ hasText: "handlers[0](42)" });
     const snippet = inherited.locator("pre code").filter({ hasText: "rows[1](record)" });
     await inline.waitFor();
     await snippet.scrollIntoViewIfNeeded();
-    await capture("code", snippet);
+    await capture("code", inherited.locator("pre").filter({ hasText: "rows[1](record)" }));
+    const readable = await snippet.evaluate(node => {
+      const parts = Array.from(node.getClientRects()).filter(part => part.width && part.height);
+      return parts.length > 0 && parts.every(part =>
+        node.contains(document.elementFromPoint(part.left + part.width / 2, part.top + part.height / 2)));
+    });
+    if (!readable) throw Error("继承的代码行被遮挡");
     await older();
     if (await inherited.count() !== 109) throw Error("长分支翻页后出现重复或缺失");
     await checkContent(["频道初版先看总额", "复核春季账单的日期和金额"], ["后台预算更新", "子区先看开票日", "子区后补汇率"]);

@@ -110,39 +110,108 @@ func (s *Service) CreateBranch(ctx context.Context, in domain.BranchInput, m dom
 	})
 }
 
-var branchInternalLink = regexp.MustCompile(`(?i)(?:https?://[^/\s]+)?/api/v1/[^\s)\]>"']+|file://[^\s)\]>"']+`)
-var branchLocalLink = regexp.MustCompile(`(?i)!?\[[^\]\r\n]*\]\([ \t]*<?(?:/|file://|https?://[^/\s]+/api/v1/)`)
+var branchInternalLink = regexp.MustCompile(`(?i)(?:https?://[^/\s\x60]+)?/api/v1/[^\s)\]>"'\x60]+|file://[^\s)\]>"'\x60]+`)
+var branchLocalLink = regexp.MustCompile(`(?i)^\([ \t]*<?(?:/|file://|https?://[^/\s]+/api/v1/)`)
+var branchFence = regexp.MustCompile(`(?m)^ {0,3}(\x60{3,}|~{3,}).*$`)
+var branchTicks = regexp.MustCompile(`\x60+|\n[ \t\r]*\n`)
+
+func branchCodeEnds(content string) map[int]int {
+	ends := make(map[int]int)
+	inline := func(start, end int) {
+		runs := branchTicks.FindAllStringIndex(content[start:end], -1)
+		next := make(map[int]int)
+		for i := len(runs) - 1; i >= 0; i-- {
+			left, right := start+runs[i][0], start+runs[i][1]
+			if content[left] == '\n' {
+				clear(next)
+				continue
+			}
+			if close := next[right-left]; close != 0 {
+				ends[left] = close
+			}
+			next[right-left] = right
+		}
+	}
+	start, fence := 0, ""
+	for _, match := range branchFence.FindAllStringSubmatchIndex(content, -1) {
+		mark, info := content[match[2]:match[3]], content[match[3]:match[1]]
+		if fence == "" {
+			if mark[0] == '`' && strings.Contains(info, "`") {
+				continue
+			}
+			inline(start, match[0])
+			start, fence = match[0], mark
+			ends[start] = len(content)
+		} else if strings.HasPrefix(mark, fence) && strings.TrimSpace(info) == "" {
+			ends[start] = match[1]
+			start, fence = match[1], ""
+		}
+	}
+	if fence == "" {
+		inline(start, len(content))
+	}
+	return ends
+}
 
 func branchLinkLabels(content string) string {
-	var out strings.Builder
-	from := 0
-	for _, match := range branchLocalLink.FindAllStringIndex(content, -1) {
-		start := match[0]
-		if start < from {
-			continue
-		}
-		if content[start] == '!' {
-			start++
-		}
-		label, end, ok := parseMarkdownLink(content, start)
-		if !ok {
-			continue
-		}
-		target := content[start+len(label)+3 : end-1]
-		if start > 0 && isASCIIWordByte(content[start-1]) && !branchInternalLink.MatchString(target) {
-			continue
-		}
-		out.WriteString(content[from:match[0]])
-		out.WriteString(label)
-		if strings.Contains(target, "/attachments/") {
-			out.WriteString("（附件未带入）")
-		}
-		from = end
-	}
-	if from == 0 {
+	if !strings.Contains(content, "](") {
 		return content
 	}
-	out.WriteString(content[from:])
+	code := branchCodeEnds(content)
+	remove := make(map[int]int)
+	var labels []int
+	lastClose := strings.LastIndexByte(content, ')')
+	for i := 0; i < lastClose; i++ {
+		if end := code[i]; end != 0 {
+			i = end - 1
+			continue
+		}
+		switch content[i] {
+		case '\\':
+			i++
+			continue
+		case '[':
+			labels = append(labels, i)
+			continue
+		case ']':
+			if len(labels) == 0 {
+				continue
+			}
+		default:
+			continue
+		}
+		start := labels[len(labels)-1]
+		labels = labels[:len(labels)-1]
+		if !branchLocalLink.MatchString(content[i+1:]) {
+			continue
+		}
+		label, end, ok := parseMarkdownLink(content, start)
+		if !ok || start+len(label)+1 != i {
+			continue
+		}
+		labelStart := start + 1
+		if start > 0 && content[start-1] == '!' {
+			start--
+		}
+		remove[start], remove[i] = labelStart, end
+		i = end - 1
+	}
+	if len(remove) == 0 {
+		return content
+	}
+	var out strings.Builder
+	out.Grow(len(content))
+	for i := 0; i < len(content); {
+		if end := remove[i]; end != 0 {
+			if content[i] == ']' && strings.Contains(content[i:end], "/attachments/") {
+				out.WriteString("（附件未带入）")
+			}
+			i = end
+			continue
+		}
+		out.WriteByte(content[i])
+		i++
+	}
 	return out.String()
 }
 

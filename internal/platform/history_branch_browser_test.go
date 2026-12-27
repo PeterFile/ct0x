@@ -14,6 +14,8 @@ import (
 	"agentworkspace/internal/domain"
 )
 
+const historyBranchPreview = "[![账单预览](/private/thumbnail.png)](/private/original.png)"
+
 func historyBranchStreams(t *testing.T, f fixture) ([]domain.Message, []domain.Message) {
 	t.Helper()
 	owner := f.member(t, "吴桐", domain.Permanent)
@@ -42,7 +44,7 @@ func historyBranchStreams(t *testing.T, f fixture) ([]domain.Message, []domain.M
 	for i := 1; i <= 104; i++ {
 		main = append(main, domain.Message{Content: fmt.Sprintf("第%03d笔对账记录", i)})
 	}
-	main = append(main, domain.Message{Content: "第105笔对账记录 `handlers[0](42)`\n\n```js\nconst line = rows[1](record)\n```"}, domain.Message{Content: "频道选中季度汇总"})
+	main = append(main, domain.Message{Content: "第105笔对账记录 `handlers[0](42)` 和 `handlers?.[0](/ok/.test(s))`\n\n```js\nconst line = rows[1](record)\nconst hit = 处理器[0](/ok/.test(s))\n```\n\n" + historyBranchPreview}, domain.Message{Content: "频道选中季度汇总"})
 	if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
 		var err error
 		insert := func(m domain.Message) domain.Message {
@@ -267,7 +269,7 @@ func checkHistoryBranchInput(t *testing.T, chat domain.DirectChat, prefix, copie
 		len(input.Messages) != 1 || input.Messages[0].Content != "继续"+chat.Title || input.Messages[0].DirectChatID != chat.ID {
 		t.Fatalf("%s 首轮没有分开交付继承资料与新输入，或携带旧文件 %v", chat.Title, err)
 	}
-	for _, marker := range []string{"后台预算更新", "其他子区的折扣", "子区后补汇率", "频道改用月报", "首问迟到的汇总", "第二问的答复", "另一私聊的税率", "private-ledger", "拒绝本次", "原表私有数据", "/attachments/"} {
+	for _, marker := range []string{"后台预算更新", "其他子区的折扣", "子区后补汇率", "频道改用月报", "首问迟到的汇总", "第二问的答复", "另一私聊的税率", "private-ledger", "拒绝本次", "原表私有数据", "/attachments/", "thumbnail.png", "original.png"} {
 		if strings.Contains(run.Prompt, marker) {
 			t.Fatalf("%s 首轮出现不属于选点的资料 %s", chat.Title, marker)
 		}
@@ -285,7 +287,7 @@ func checkHistoryBranchInput(t *testing.T, chat domain.DirectChat, prefix, copie
 			if !strings.Contains(m.Content, "核对原表第一列") || !strings.Contains(m.Content, "原表.csv") || strings.Contains(m.Content, "/api/") {
 				t.Fatal("继承附件未保留正文和显示名，或包含旧下载地址")
 			}
-		} else if m.Content != src.Content {
+		} else if m.Content != strings.ReplaceAll(src.Content, historyBranchPreview, "账单预览") {
 			t.Fatalf("%s 第 %d 条内容或顺序不一致", chat.Title, i+1)
 		}
 		if sent.ID != m.ID || sent.Content != m.Content || sent.InheritedAuthor != m.InheritedAuthor || sent.ReplyToMessageID != m.ReplyToMessageID || sent.DirectChatID != chat.ID {

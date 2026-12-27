@@ -328,3 +328,47 @@ func TestChatBranchKeepsCodeInMessagesQuotesAndPrompt(t *testing.T) {
 		src = domain.BranchSource{DirectChatID: chat.ID, MessageID: items[0].ID}
 	}
 }
+
+func TestChatBranchRespectsMarkdownCodeRanges(t *testing.T) {
+	f := newDirectFixture(t, true, nil)
+	bot := f.documentBot(t, "代码助手")
+	parent := f.directChat(t, bot, "", "正则示例")
+	const code = "行内 `handlers?.[0](/ok/.test(s))` 和 ``[0](/ok/.test(`s`))``\n" +
+		"```js\nconst hit = 处理器[0](/ok/.test(s))\n```\n" +
+		"  ~~~~js\n[0](/ok/.test(s))\n~~~\n处理器[1](/ok/.exec(s))\n  ~~~~"
+	first := f.directSend(t, parent.ID, code)
+	nextRun(t, f.p)
+	f.directState(t, parent.ID, domain.RunSucceeded)
+	const public = "[公开说明](https://example.org/guide) ![图片](https://example.org/img.png)"
+	const local = "[本地报告[1]](/private/project/report(1).md) ![截图[2]](</private/project/a b.png>) [![缩略图](/private/thumb.png)](/private/full.png)"
+	const bare = "`file:///private/source.md` 和 `/api/v1/old-task`"
+	unclosed := strings.Repeat("[", 12000)
+	text := public + "\n" + local + "\n" + bare + "\n" + unclosed + "[末尾](/private/end.md)"
+	want := public + "\n本地报告[1] 截图[2] 缩略图\n`原链接未带入` 和 `原链接未带入`\n" + unclosed + "末尾"
+	quoted, err := f.s.SendDirectMessage(f.ctx, parent.ID, domain.DirectMessageInput{ReplyToMessageID: first.ID, Content: text}, key("quote-ranges"))
+	if err != nil || quoted.Message.QuoteExcerpt != code {
+		t.Fatal("原始代码或引用不完整", err)
+	}
+	nextRun(t, f.p)
+	f.directState(t, parent.ID, domain.RunSucceeded)
+	src := domain.BranchSource{DirectChatID: parent.ID, MessageID: quoted.Message.ID}
+	for _, title := range []string{"正则分支", "正则再分支"} {
+		chat := createChatBranch(t, f, bot, src, title)
+		items := inheritedMessages(t, f, chat)
+		if len(items) != 3 || items[0].ReplyToMessageID != items[2].ID {
+			t.Fatal("代码引用丢失")
+		}
+		if items[2].Content != code || items[0].QuoteExcerpt != code {
+			t.Errorf("%s的代码或引用失真，实际正文 %q", title, items[2].Content)
+		}
+		if items[0].Content != want {
+			t.Errorf("%s没有保留公开文字或完整移除嵌套本地链接，本机地址残留 %t", title, strings.Contains(items[0].Content, "/private/"))
+		}
+		req, body := branchRun(t, f, chat, "核对正则表达式")
+		if len(body.Inherited) != 3 || body.Inherited[0].Content != code || body.Inherited[2].QuoteExcerpt != code ||
+			body.Inherited[2].Content != want || strings.Contains(req.Prompt, "/private/") || strings.Contains(req.Prompt, "/api/v1/") {
+			t.Errorf("%s交给模型的代码或本地链接处理不正确", title)
+		}
+		src = domain.BranchSource{DirectChatID: chat.ID, MessageID: items[0].ID}
+	}
+}
