@@ -7,6 +7,7 @@ import type { Decision, DirectActivity as Activity, DirectChat, DirectReconcilia
 import { Avatar, MemberName } from "../../Avatar";
 import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
+import { Button } from "../../ui/Button";
 import { MessageContent, type PreviewReference } from "./MessageContent";
 
 const statuses = {
@@ -47,10 +48,10 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
   }
 
   return <div className="live-progress">
-    <button ref={trigger} type="button" className="button-link live-review" disabled={!fresh} onClick={() => {
+    <Button ref={trigger} type="button" variant="link" className="live-review" disabled={!fresh} onClick={() => {
       dialog.current?.showModal();
       cancel.current?.focus();
-    }}>核对私聊执行</button>
+    }}>核对私聊执行</Button>
     {createPortal(<dialog className="ui-dialog" ref={dialog} aria-label="核对私聊执行" onCancel={event => {
       event.preventDefault();
       if (!busy) close();
@@ -63,8 +64,8 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
         {failure && <p role="alert">{failure}</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <button ref={cancel} type="button" className="button-secondary" disabled={busy} onClick={close}>取消</button>
-        <button type="button" className="danger" disabled={busy || !fresh} onClick={confirm}>{busy ? "正在核对…" : "确认标记为失败"}</button>
+        <Button ref={cancel} type="button" variant="secondary" disabled={busy} onClick={close}>取消</Button>
+        <Button type="button" variant="destructive" disabled={busy || !fresh} onClick={confirm}>{busy ? "正在核对…" : "确认标记为失败"}</Button>
       </footer>
     </dialog>, document.body)}
   </div>;
@@ -106,7 +107,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   if (!visible || !error && !confirmed && !showRun) return null;
   return <section className="live-activity" aria-label="当前运行">
     {confirmed && <p role="status" className="history-state">已将本轮标记为失败，未重发原消息。</p>}
-    {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <button type="button" className="button-link" onClick={poll}>重新读取</button></p>}
+    {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <Button type="button" variant="link" onClick={poll}>重新读取</Button></p>}
     {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
       <div>
         <header>

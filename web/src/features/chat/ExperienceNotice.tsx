@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Button } from "../../ui/Button";
 import type { Message } from "../../api/types";
 
 export type ExperiencePage = { id: string; keyword: string; before?: string };
@@ -31,7 +32,7 @@ export function verifiedShare(message: Message, item?: ExperienceShare) {
 export function ExperienceNotice({ item, open }: { item: ExperienceShare; open: (page: ExperiencePage) => void }) {
   return <div className="experience-notice">
     <p>项目经验「{item.problem}」已排队发给{item.recipient}</p>
-    <button type="button" className="button-link" onClick={() => open(item)}>查看经验</button>
+    <Button type="button" variant="link" onClick={() => open(item)}>查看经验</Button>
     <details className="notice-details">
       <summary>查看原请求</summary>
       <p>{item.message.content}</p>

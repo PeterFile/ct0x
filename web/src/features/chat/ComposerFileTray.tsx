@@ -6,6 +6,7 @@ import { attachmentText, draftAttachmentIDs, type Draft } from "./draft";
 import { plainMessageExcerpt, type PreviewReference } from "./MessageContent";
 import type { ChatUpload } from "./uploads";
 import { FileTypeIcon, fileBaseName } from "./FileTypeIcon";
+import { Button } from "../../ui/Button";
 import "./composer-file-tray.css";
 
 type FileReference = Extract<MessageReference, { kind: "file" }>;
@@ -87,14 +88,14 @@ function AttachmentPill({
           <span className="composer-file-name">{name}</span>
         </span>
       )}
-      <button
+      <Button
         type="button"
-        className="icon-button composer-file-remove"
+        variant="icon" className="composer-file-remove"
         aria-label={`移除附件 ${name}`}
         onClick={onRemove}
       >
         <Icon name="close" size={14} />
-      </button>
+      </Button>
     </li>
   );
 }
@@ -114,14 +115,14 @@ function FileReferencePill({
         <FileTypeIcon name={name} size={18} />
         <span className="composer-file-name">{name}</span>
       </span>
-      <button
+      <Button
         type="button"
-        className="icon-button composer-file-remove"
+        variant="icon" className="composer-file-remove"
         aria-label={`移除引用 ${fullLabel}`}
         onClick={onRemove}
       >
         <Icon name="close" size={14} />
-      </button>
+      </Button>
     </li>
   );
 }
@@ -190,22 +191,22 @@ export function ComposerFileTray({
               {entry.error ? (
                 <span className="composer-upload-actions">
                   <span role="alert">{entry.error} 暂不能发新消息。</span>
-                  <button
+                  <Button
                     type="button"
-                    className="button-link"
+                    variant="link"
                     aria-description={entry.file.name}
                     onClick={() => onRetryUpload(entry)}
                   >
                     重试上传
-                  </button>
-                  <button
+                  </Button>
+                  <Button
                     type="button"
-                    className="button-link"
+                    variant="link"
                     aria-label={`移除此项 ${entry.file.name}`}
                     onClick={() => onRemoveUpload(entry.key)}
                   >
                     移除此项
-                  </button>
+                  </Button>
                 </span>
               ) : (
                 <span className="composer-upload-status" role="status">上传中… 暂不能发新消息。</span>
