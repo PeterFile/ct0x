@@ -6,6 +6,7 @@ import { useCatalog } from "../../api/queries";
 import type { Attempt, Task, WorktreeDiscardInput } from "../../api/types";
 import { matchesOwner, releasedWorktree, worktreeCopies, worktreeOwner, type WorktreeCopy } from "../../api/worktrees";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { Data } from "../../ui/ReadState";
 import { openDialogStep } from "../../ui/dialogStep";
 import { formatDateTime } from "../../ui/format";
@@ -145,10 +146,10 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     </div>
     <p>{byline}{copy && base && <> · 基线 <code>{base.slice(0, 10)}</code></>} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
     {active && tree.copy === "pending" && <p role="status">同步尚未确认。请在「写入待确认」重试原请求，或核对后清理此副本。</p>}
-    <details><summary>执行标识</summary>
+    <Disclosure label="执行标识">
       <div>执行 <code>{attempt.id}</code></div>
       {tree.repository_id && <><div>仓库 <code>{tree.repository_id}</code></div><div>工作树 <code>{tree.id}</code></div></>}
-    </details>
+    </Disclosure>
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && tree.copy !== "pending" && <Button type="button" variant="secondary" disabled={write.busy || stale}

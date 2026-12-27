@@ -76,17 +76,18 @@
   .account-heading { gap: var(--space-2); }
   .account-row { margin-inline-start: 0; }
   .account-fields { grid-template-columns: minmax(0, 1fr) auto; }
-  .account-fields label:first-child { grid-column: 1 / -1; }
+  .account-fields > :first-child { grid-column: 1 / -1; }
   .account-editor .account-remove { margin-inline-start: 0; }
 }
 
 .account-assignments { font-size: var(--text-meta); overflow-wrap: anywhere; }
-.account-assignments summary { cursor: pointer; }
-.account-assignments div { padding: 4px 0 0 14px; }
+.account-assignment { padding: 4px 0 0 14px; }
 @media (pointer: coarse) {
+  .account-assignments .button-link,
   .ops[data-section="accounts"] .ops-body :is(button, summary, select, input:not([type="checkbox"])):where(:not(.ui-kit *)) {
     min-height: 44px;
     min-width: 44px;
   }
+  .account-editor .ui-field > div,
   .ops[data-section="accounts"] .ops-body label:has(input[type="checkbox"]) { min-height: 44px; }
 }

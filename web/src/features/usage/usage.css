@@ -62,6 +62,9 @@
 .usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
 .usage .ranking-identifiers {
   width: 36px;
+  border-radius: var(--radius-control);
+  letter-spacing: normal;
+  line-height: var(--leading-tight);
   min-height: var(--control-height-sm);
   padding: 0;
   font-size: var(--text-meta);

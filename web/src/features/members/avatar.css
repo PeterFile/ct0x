@@ -301,8 +301,12 @@
   border-top: var(--border-rule);
   flex-wrap: nowrap;
 }
-:is(.profile-mention-button, .profile-agent-button) {
+.work-tools > button {
   display: flex;
+  flex: none;
+  height: auto;
+  line-height: var(--leading-tight);
+  letter-spacing: normal;
   align-items: center;
   justify-content: flex-start;
   width: 100%;
@@ -319,9 +323,8 @@
   overflow-wrap: anywhere;
   font-weight: var(--weight-normal);
 }
-.work-tools button { flex: none; }
 .work-tools svg, .profile-more-menu svg { color: var(--color-muted); flex: none; }
-:is(.profile-mention-button, .profile-agent-button):is(:hover, :focus-visible):not(:disabled) {
+.work-tools > button:is(:hover, :focus-visible):not(:disabled) {
   background: var(--color-hover);
   color: var(--color-heading);
 }

@@ -177,8 +177,8 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
   return <section className="usage-ranking" aria-label="用量排行">
     <div>
       <h3>Token 排行</h3>
-      {hasID && <button type="button" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
-        onClick={() => setShowIDs(current => !current)}>ID</button>}
+      {hasID && <Button type="button" variant="ghost" size="xs" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
+        onClick={() => setShowIDs(current => !current)}>ID</Button>}
       <Select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}
         options={dimensions.map(value => ({ value, label: labels[value] }))} />
     </div>

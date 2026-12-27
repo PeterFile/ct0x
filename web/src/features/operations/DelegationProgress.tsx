@@ -1,4 +1,5 @@
 import type { Member, TaskDetails, WorkDelegation } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { recipientNames } from "../chat/mentions";
 
 const states = {
@@ -39,10 +40,9 @@ export function DelegationProgress({ task, members, items }: {
       return <li key={item.id} data-state={item.state}>
         <span>{name(item.delegate_member_id) || "协作成员"} <strong>{label}</strong></span>
         {reason && <span>{reason}</span>}
-        {!!item.artifacts?.length && <details>
-          <summary>已交回 {item.artifacts.length} 个文件</summary>
+        {!!item.artifacts?.length && <Disclosure label={`已交回 ${item.artifacts.length} 个文件`}>
           {item.artifacts.map(file => <div key={file.path}>{file.path}</div>)}
-        </details>}
+        </Disclosure>}
       </li>;
     })}
   </ul>;

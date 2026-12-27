@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { PickList, TimeHint } from "../../ui/RecordDisplay";
@@ -163,11 +164,10 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
         <Activity log={log} hideState={repeated} />
       </span>}
     </div>
-    {!!(log.usage?.calls || log.usage?.aggregates) && <details>
-      <summary>运行用量与费用<CostLimits totals={log.usage} /></summary>
+    {!!(log.usage?.calls || log.usage?.aggregates) && <Disclosure label={<>运行用量与费用<CostLimits totals={log.usage} /></>}>
       {!!log.incomplete_usage_runs && <p>{log.incomplete_usage_runs} 轮用量不完整，仅统计已记录的消耗。</p>}
       <UsageSummary totals={log.usage} showTotal={false} />
-    </details>}
+    </Disclosure>}
     {log.rounds > 1 && <details open={open}>
       <summary ref={trigger} onClick={event => {
         event.preventDefault();

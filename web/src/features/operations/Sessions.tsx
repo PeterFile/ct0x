@@ -3,6 +3,7 @@ import { Avatar } from "../../Avatar";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
+import { Disclosure } from "../../ui/Accordion";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
@@ -156,10 +157,9 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
     {(error || mismatch) && <Button variant="secondary" type="button" onClick={retry} disabled={loading}>重试读取用量</Button>}
     {verified && <>
       <p className="session-note">含运行与压缩用量</p>
-      <details>
-        <summary>用量构成与费用<CostLimits totals={data.totals} /></summary>
+      <Disclosure label={<>用量构成与费用<CostLimits totals={data.totals} /></>}>
         <UsageSummary totals={data.totals} showTotal={false} />
-      </details>
+      </Disclosure>
     </>}
     {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>用量明细 {count(total)} 条</summary>

@@ -5,6 +5,7 @@ import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Switch } from "../../ui/Switch";
+import { Textarea } from "../../ui/Textarea";
 import { AccountField } from "./AccountField";
 import { BotChoices, BotPortrait, CatalogStatus } from "./Bots";
 import { ModelFields } from "./ModelFields";
@@ -148,12 +149,13 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
         <fieldset disabled={locked}>
           <Switch className="bot-override" label="覆盖角色" checked={role} disabled={locked}
             onCheckedChange={next => { setRole(next); change(); }} />
-          {role ? <label className="ws-field"><span>频道角色<span className="ws-required" aria-hidden="true"> *</span></span>
-            <textarea name="role" rows={3} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
-              onChange={event => setDraft({ ...draft, role: event.target.value })}
-              aria-invalid={invalid || undefined} aria-describedby={invalid ? roleError : undefined} />
+          {role ? <>
+            <Textarea label={<>频道角色<span className="ws-required" aria-hidden="true"> *</span></>}
+              name="role" rows={3} autoGrow={false} aria-label="频道角色" aria-required="true" value={draft.role ?? bot.role}
+              onValueChange={role => setDraft({ ...draft, role })}
+              validation={invalid ? "error" : "none"} aria-describedby={invalid ? roleError : undefined} />
             {invalid && <span id={roleError} className="people-error" role="alert">请输入频道角色，或取消覆盖。</span>}
-          </label> : <p className="bot-default-role">{bot.role}</p>}
+          </> : <p className="bot-default-role">{bot.role}</p>}
           <Switch className="bot-override" label="覆盖模型" checked={model} disabled={locked}
             onCheckedChange={next => { setModel(next); change(); }} />
           {model ? <ModelFields providers={providers} initial={draft.model ?? bot} withAccount={false}

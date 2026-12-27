@@ -175,7 +175,15 @@ it("按成员设置选模顺序，提交时保留其他成员的策略和预算"
   enter("添加候选模型", "small");
   enter("添加候选模型", "pro");
   expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
-  fireEvent.click(screen.getAllByRole("button", { name: "标记为订阅内" })[1]);
+  const [small, pro] = screen.getAllByRole("button", { name: "标记为订阅内", pressed: false });
+  fireEvent.click(pro);
+  expect(small).toHaveAttribute("aria-pressed", "false");
+  expect(screen.getByRole("button", { name: "改用计价", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeEnabled();
+  press("改用计价");
+  expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
+  fireEvent.click(pro);
+  expect(request).not.toHaveBeenCalledWith(budgetsPath, expect.objectContaining({ method: "PUT" }));
   press("上移 pro");
   press("保存选模策略");
   await screen.findByText("选模策略已保存，下一轮生效。");
@@ -210,6 +218,22 @@ it("备用服务商使用独立候选集，隐藏及其他服务商的模型不�
   enter("添加候选模型", "standard");
   expect(screen.queryByRole("button", { name: "标记为订阅内" })).toBeNull();
   expect(screen.getByRole("button", { name: "保存选模策略" })).toBeDisabled();
+});
+
+it("修改价格的服务商后清空原模型并按新候选提交", async () => {
+  await open(async path => path.endsWith("providers") ? [
+    { id: "first", models: [{ id: "m1" }] }, { id: "second", models: [{ id: "m2" }] },
+  ] : report);
+  press("添加价格");
+  await screen.findByRole("option", { name: "first" });
+  enter("服务商", "first");
+  enter("模型 ID", "m1");
+  enter("服务商", "second");
+  const model = screen.getByLabelText<HTMLInputElement>("模型 ID");
+  expect(model).toHaveValue("");
+  expect(Array.from(model.list!.options, item => item.value)).toEqual(["m2"]);
+  enter("模型 ID", "m2");
+  expect(new FormData(model.form!).getAll("model")).toEqual(["m2"]);
 });
 
 it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", async () => {

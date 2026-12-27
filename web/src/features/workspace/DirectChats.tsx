@@ -7,6 +7,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Select } from "../../ui/Select";
+import { Input } from "../../ui/Input";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
 import { Button } from "../../ui/Button";
@@ -165,9 +166,8 @@ export function NewDirectChat({ list, projects, branch, close }: {
           <strong>{bot.name}</strong>
           <Button type="button" variant="link" onClick={() => setBotId("")} disabled={locked}>更换 Bot</Button>
         </div>
-        <label><span className="ws-field-label">{name}名称</span>
-          <input autoFocus value={title} disabled={locked} placeholder={suggestion} onChange={event => setTitle(event.target.value)} />
-        </label>
+        <Input label={<span className="ws-field-label">{name}名称</span>}
+          autoFocus value={title} disabled={locked} placeholder={suggestion} onValueChange={setTitle} />
         {branch && <BranchWorktreeField state={worktree} disabled={locked} onChange={() => setFailure("")}
           reload={sourceProject && !list.projects ? list.refreshProjects : providers.error ? refresh : undefined} />}
         {branch ? <fieldset className="ws-field branch-model" disabled={locked}>

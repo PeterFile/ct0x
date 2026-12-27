@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
+import { Input } from "../../ui/Input";
 import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
@@ -39,10 +40,10 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
   const labels = targetLabels(targets.data?.items?.map(item => item.id) ?? []);
   const label = { project: "项目", member: "成员", task: "任务" }[scope];
   return <>
-    <label>搜索{label}<input type="search" value={search} onChange={e => {
-      setSearch(e.target.value);
+    <Input label={"搜索" + label} type="search" value={search} onValueChange={value => {
+      setSearch(value);
       setSelected("");
-    }} placeholder="按名称查找" /></label>
+    }} placeholder="按名称查找" />
     <Data {...targets} label={label}>
       <label>选择{label}
         <Select required name="target_id" value={labels.has(selected) ? selected : ""} onChange={event => setSelected(event.target.value)}>
@@ -85,7 +86,7 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
             <option key={p.id} value={p.id}>{p.display_name || p.id}</option>)}
         </Select></label>
       </Data>
-      <label>模型 ID<input key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" /></label>
+      <Input label="模型 ID" key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" />
       <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
     </>}
     <NumberInput label="输入单价（美元 / 百万 Token）" {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} />

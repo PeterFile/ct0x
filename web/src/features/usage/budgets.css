@@ -43,6 +43,8 @@
   padding: 4px 8px;
   font-size: var(--text-compact);
 }
+.budget-row button[aria-pressed] { background: var(--color-control); color: var(--color-heading); }
+.budget-row button[aria-pressed=true] { background: var(--color-selected); }
 .budgets p { font-size: var(--text-compact); margin: 0; }
 .budget-row > div:first-child {
   flex: 1 1 22rem;
@@ -90,7 +92,6 @@
   gap: 6px;
   font-size: var(--text-compact);
 }
-.budget-editor > label input { width: 100%; min-height: 32px; height: 32px; }
 .budget-editor .button-row { justify-content: flex-end; }
 .budget-editor + p { margin-top: 12px; }
 .budget-wide { grid-column: 1 / -1; }
@@ -104,7 +105,8 @@
   .budget-toggle strong { order: 1; flex-basis: 100%; }
 }
 @media (pointer: coarse) {
-  .ops[data-section="usage"] .budgets :is(button, input, select):where(:not(.ui-number-input *)) {
+  .ops[data-section="usage"] .budgets :is(button, input, select):where(:not(.ui-field *)),
+  .budget-editor .ui-field:not(.ui-number-input) > div {
     min-width: 44px;
     min-height: 44px;
   }

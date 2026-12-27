@@ -41,7 +41,7 @@
   overflow: auto;
   color: var(--color-text);
 }
-.memory-entries .ws-field textarea { line-height: var(--leading-chat); }
+.memory-entries .ui-field textarea { line-height: var(--leading-chat); resize: vertical; }
 .memory-entries input[type=datetime-local] { font-variant-numeric: tabular-nums; }
 @container (max-width: 30rem) {
   .memory-scopes { grid-template-columns: minmax(0, 1fr); }
@@ -66,7 +66,7 @@
   width: fit-content;
   padding-block: var(--space-2);
 }
-.memory-source > div {
+.memory-source .ws-stack {
   gap: var(--space-2);
   font-size: var(--text-compact);
   color: var(--color-secondary);

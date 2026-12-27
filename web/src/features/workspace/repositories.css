@@ -21,7 +21,7 @@
 .repository-dialog .ui-dialog-footer { justify-content: space-between; flex-wrap: wrap; }
 .repository-dialog .ws-form { grid-template-columns: minmax(0, 1fr); }
 .repository-dialog :is(small, code) { color: var(--color-secondary); }
-.repository-dialog :is(code, pre, .repository-path) { font-family: var(--font-mono); }
+.repository-dialog :is(code, pre, .repository-path input) { font-family: var(--font-mono); }
 .repository-dialog code {
   white-space: pre-wrap;
   font-size: var(--text-meta);

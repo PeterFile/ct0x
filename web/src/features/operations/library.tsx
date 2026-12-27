@@ -8,6 +8,7 @@ import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
 import { Button } from "../../ui/Button";
+import { Disclosure } from "../../ui/Accordion";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Select } from "../../ui/Select";
@@ -79,10 +80,9 @@ export function Skills({ context, write }: ViewProps) {
           </>} empty={keyword ? "本页没有匹配的技能。" : "本页暂无可见的技能。"} />
       </Data>
       {skills.controls}
-      {!context.scope?.channel_id && <details className="skill-help">
-        <summary>在哪里新建草稿</summary>
+      {!context.scope?.channel_id && <Disclosure className="skill-help" label="在哪里新建草稿">
         <p>进入频道，在频道侧栏打开「项目技能」，再选「新建技能草稿」。</p>
-      </details>}
+      </Disclosure>}
     </>}>
       {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
         selected ? <Data {...detail} label="技能快照" data={skill} error={error}>{skill && <>

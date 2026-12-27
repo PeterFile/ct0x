@@ -1,5 +1,6 @@
 import { importKind, localWatch } from "../../api/skills";
 import type { SkillLocation, SkillSnapshot } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Facts, TechnicalFacts } from "../../ui/RecordDisplay";
 import "./skill-record.css";
@@ -41,7 +42,7 @@ export function SkillContents({ skill, preview }: { skill: SkillSnapshot; previe
       ["兼容环境", skill.compatibility], ["工具", skill.tools?.join("，")],
       ["资源", skill.resources?.join("，") || (preview ? "无" : undefined)],
     ]} />
-    {preview && body ? <details><summary>查看技能正文</summary>{body}</details> : body}
+    {preview && body ? <Disclosure label="查看技能正文">{body}</Disclosure> : body}
     <TechnicalFacts rows={[
       ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
       ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],

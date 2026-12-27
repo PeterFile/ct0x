@@ -98,9 +98,9 @@ function Choices({ member, provider, source, configured, report, context, onClos
                 : "请先设置模型价格"}</p>
             </div>
             <div className="button-row">
-              {allowsSubscription && <button type="button" aria-pressed={!!row.subscription}
+              {allowsSubscription && <Button type="button" variant="secondary" size="xs" aria-pressed={!!row.subscription}
                 onClick={() => setOptions(options.map(o => o === row ? { ...o, subscription: !o.subscription } : o))}>
-                {row.subscription ? "改用计价" : "标记为订阅内"}</button>}
+                {row.subscription ? "改用计价" : "标记为订阅内"}</Button>}
               {index > 0 && <Button type="button" variant="secondary" size="xs" aria-label={"上移 " + row.model} onClick={() => {
                 const next = [...options];
                 next.splice(index, 1);

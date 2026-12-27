@@ -10,6 +10,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { Input } from "../../ui/Input";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
@@ -447,20 +448,15 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           </Button>}
         </header>
         <div className="ui-dialog-body ws-form" inert={discard}>
-          <label>
-            <span className="ws-field-label">{form === "channel" ? "频道名称" : "项目名称"}<span className="ws-required" aria-hidden="true">*</span></span>
-            <input name="name" ref={nameField} required autoFocus disabled={busy}
-              aria-invalid={invalidName || undefined} aria-describedby={invalidName ? nameErrorId : undefined}
-              onInvalid={event => { event.preventDefault(); requireName(); }}
-              onChange={() => setInvalidName(false)}
-              placeholder={form === "channel" ? "例如：架构评审" : "例如：核心平台"} />
-          </label>
+          <Input name="name" ref={nameField} required autoFocus disabled={busy}
+            label={<span className="ws-field-label">{form === "channel" ? "频道名称" : "项目名称"}<span className="ws-required" aria-hidden="true">*</span></span>}
+            validation={invalidName ? "error" : "none"} aria-describedby={invalidName ? nameErrorId : undefined}
+            onInvalid={event => { event.preventDefault(); requireName(); }}
+            onChange={() => setInvalidName(false)}
+            placeholder={form === "channel" ? "例如：架构评审" : "例如：核心平台"} />
           {invalidName && <p className="tree-field-error" role="alert" id={nameErrorId}>请输入名称。</p>}
           {form === "folder" && <DirectoryField label="本机目录路径" path={rootPath} disabled={busy} onSelect={setRootPath} />}
-          <label>
-            <span className="ws-field-label">简介（可选）</span>
-            <input name="description" disabled={busy} />
-          </label>
+          <Input label={<span className="ws-field-label">简介（可选）</span>} name="description" disabled={busy} />
           {failure && <p role="alert">{failure}</p>}
         </div>
         <footer className="ui-dialog-footer">
