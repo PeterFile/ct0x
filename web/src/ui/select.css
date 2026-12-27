@@ -51,6 +51,11 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  select.ui-select selectedcontent > option:checked {
+    display: contents;
+    white-space: inherit;
+    overflow-wrap: inherit;
+  }
   select.ui-select:not([multiple], [size])::picker-icon {
     content: "";
     position: static;
@@ -164,7 +169,7 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     height: 16px;
   }
   .ui-select-icon > svg { width: 100%; height: 100%; }
-  .ui-select option .ui-select-label[data-description]::after {
+  .ui-select > :is(option, optgroup) .ui-select-label[data-description]::after {
     content: attr(data-description) / "";
     display: block;
     color: var(--fg-muted);
