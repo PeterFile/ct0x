@@ -94,6 +94,7 @@
   border-radius: 24px;
 }
 .toast-stack[data-compact] .toast-card[data-behind] { width: 100%; }
+.toast-stack[data-compact] > .toast-card[inert]:not([data-behind]) { inset-inline: auto !important; }
 .toast-stack[data-compact] .toast-row {
   min-height: 28px;
   align-items: center;
