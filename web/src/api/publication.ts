@@ -24,6 +24,8 @@ export interface Publication extends Scope {
   head: string;
   title: string;
   published_head?: string;
+  published_head_tree_id?: string;
+  tree?: string;
   remote_head?: string;
   remote_base?: string;
   pull_request?: number;
@@ -63,8 +65,8 @@ export function validPublication(value: unknown, attempt: Attempt): value is Pub
     present(p.attempt_id) && count(p.task_revision) && present(p.revision) && present(p.repository_key) && present(p.repository) &&
     /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(p.repository) && !/\/\.{1,2}$/.test(p.repository) &&
     present(p.base) && present(p.branch) && p.branch !== p.base && present(p.title) && commit(p.head) &&
-    [p.parent, p.remote_head, p.remote_base, p.published_head].every(item => item === undefined || commit(item)) &&
-    [p.repository_id, p.ci, p.review, p.merge_state, p.merge_method, p.message].every(item => item === undefined || present(item)) &&
+    [p.parent, p.remote_head, p.remote_base, p.published_head, p.tree].every(item => item === undefined || commit(item)) &&
+    [p.repository_id, p.published_head_tree_id, p.ci, p.review, p.merge_state, p.merge_method, p.message].every(item => item === undefined || present(item)) &&
     (p.pull_request === undefined ? !p.pr_state : count(p.pull_request) && p.pull_request > 0 &&
       (p.pr_state === "OPEN" || p.pr_state === "MERGED" || p.pr_state === "CLOSED")) &&
     count(p.unresolved) && count(p.imported) && count(p.version) && typeof p.can_merge === "boolean" &&
@@ -80,9 +82,14 @@ function sameTarget(p: Publication, target: Publication) {
 
 export function remoteAction(p: Publication, treeID: string): RemoteAction | undefined {
   if (p.status === "pending" || p.status === "uncertain" || p.pr_state === "MERGED" || p.pr_state === "CLOSED") return;
-  if (p.attempt_id !== treeID) return p.published_head === p.head && p.remote_head === p.head ? "push" : undefined;
-  if (!p.published_head && !p.remote_head && !p.pull_request) return "push";
-  if (p.status === "failed" && p.parent && p.head !== p.parent && p.remote_head === p.parent && p.published_head === p.parent) return "push";
+  if (p.published_head_tree_id) {
+    if (p.published_head_tree_id !== treeID || p.attempt_id === treeID || !p.repository_id || !p.parent ||
+        p.branch !== "worktree/" + p.task_id || !p.version) return;
+  } else {
+    if (p.attempt_id !== treeID) return p.published_head === p.head && p.remote_head === p.head ? "push" : undefined;
+    if (!p.published_head && !p.remote_head && !p.pull_request) return "push";
+    if (p.status === "failed" && p.parent && p.head !== p.parent && p.remote_head === p.parent && p.published_head === p.parent) return "push";
+  }
   if (p.head !== p.published_head || p.head !== p.remote_head || p.status !== "succeeded") return;
   if (!p.pull_request) return "create";
   if (p.can_merge && p.pr_state === "OPEN" && p.merge_state === "CLEAN" && p.remote_base &&
@@ -92,13 +99,16 @@ export function remoteAction(p: Publication, treeID: string): RemoteAction | und
 
 export function matchesPreview(value: unknown, action: RemoteAction, target: Publication, attempt: Attempt, treeID: string): value is PublicationPreview {
   const nextRound = target.attempt_id !== treeID && action === "push";
+  const synced = target.published_head_tree_id === treeID;
   return validPublication(value, attempt) && "preview" in value && value.preview === action &&
-    "confirmation" in value && present(value.confirmation) && value.attempt_id === treeID && value.task_revision === attempt.task_revision &&
+    "confirmation" in value && present(value.confirmation) && value.attempt_id === (synced ? target.attempt_id : treeID) &&
+    value.task_revision === attempt.task_revision && value.published_head_tree_id === target.published_head_tree_id &&
+    (!synced || value.task_revision === target.task_revision && value.title === target.title && value.tree === target.tree) &&
     sameTarget(value, target) && value.version === target.version && value.pull_request === target.pull_request &&
     value.remote_base === target.remote_base && value.remote_head === target.remote_head && value.published_head === target.published_head &&
     (action !== "merge" || value.merge_method === target.merge_method) &&
     value.pr_state === target.pr_state &&
-    (nextRound ? (!value.parent || value.parent === target.head) && value.status !== "pending" && value.status !== "uncertain" :
+    (nextRound ? (!value.parent || value.parent === target.head) && value.head !== target.head && value.status !== "pending" && value.status !== "uncertain" :
       value.revision === target.revision && value.head === target.head && value.parent === target.parent && remoteAction(value, treeID) === action);
 }
 
@@ -106,6 +116,8 @@ export function matchesPublicationReceipt(value: unknown, action: PublicationAct
   if (!validPublication(value, attempt) || value.action !== action || !sameTarget(value, target) ||
       value.attempt_id !== target.attempt_id || value.task_revision !== target.task_revision || value.revision !== target.revision ||
       value.head !== target.head || value.parent !== target.parent || value.version <= target.version || value.status === "ready" ||
+      target.published_head_tree_id && (value.tree !== target.tree || value.title !== target.title ||
+        value.published_head_tree_id && value.published_head_tree_id !== target.published_head_tree_id) ||
       (target.pull_request && value.pull_request !== target.pull_request)) return false;
   if (value.status !== "succeeded") return true;
   if (action === "merge") return value.pr_state === "MERGED";

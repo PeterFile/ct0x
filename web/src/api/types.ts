@@ -744,6 +744,7 @@ export interface SessionContext extends Page<CompactionRecord> {
 
 export interface Worktree {
   state: "active" | "released";
+  base_commit?: string;
 }
 
 export interface RepositoryWorktree {
@@ -753,7 +754,24 @@ export interface RepositoryWorktree {
   worktree: Worktree | null;
 }
 
+export type WorktreeSyncInput = { revision: string; merge_version: string };
+
+export interface WorktreeSyncResult {
+  attempt_id: ID;
+  repository_id: ID;
+  previous_tree_id: ID;
+  tree_id: ID;
+  target_commit: string;
+  revision: string;
+}
+
+export interface WorktreeSync extends WorktreeSyncResult {
+  worktree: Worktree;
+  status: "current" | "superseded" | "pending";
+}
+
 export interface WorktreePreview {
+  sync_preview?: boolean;
   branch: string;
   revision: string;
   files: WorktreeDiffFile[] | null;
@@ -775,6 +793,8 @@ export interface WorktreeThreeWayPath {
 }
 
 export interface WorktreeThreeWayPlan {
+  sync_allowed?: boolean;
+  sync_reason?: string;
   version: string;
   base_commit: string;
   target_commit: string;
@@ -938,6 +958,7 @@ export interface Attempt {
   state: RunState;
   worktree?: Worktree;
   repository_worktrees?: RepositoryWorktree[];
+  worktree_syncs?: WorktreeSync[];
   cancel_requested_at?: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
@@ -1480,6 +1501,7 @@ export type REST = {
   & Record<`GET ${AttemptPath}/worktree/three-way/diff`, Query<{ revision: string; version: string; file: string; cursor?: string }, WorktreeDiffPage>>
   & Record<`GET ${AttemptPath}/worktree/discard`, Response<WorktreeDiscardPreview>>
   & Record<`POST ${AttemptPath}/worktree/discard`, Command<WorktreeDiscardInput, Attempt>>
+  & Record<`POST ${AttemptPath}/worktree/sync`, Command<WorktreeSyncInput, WorktreeSyncResult>>
   & Record<`POST ${AttemptPath}/release-worktree`, Command<null, Attempt>>
   & Record<`POST ${AttemptPath}/apply-worktree`, Command<WorktreeApplyInput, WorktreeApplyResult>>
   & Record<`POST ${AttemptPath}/cancel`, Command<null, Attempt>>

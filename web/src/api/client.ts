@@ -2,14 +2,14 @@ import { isPublicationAction } from "./publication";
 import { matchesImport, matchesSkillImport } from "./skills";
 import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
-import { releasedWorktree, type WorktreeOwner } from "./worktrees";
+import { matchesOwner, matchesSyncReceipt, releasedWorktree, validSyncRequest, worktreeCopies, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
   AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -70,6 +70,18 @@ export function query(path: string, values: object) {
   }
   const string = params.toString();
   return string ? `${path}${path.includes("?") ? "&" : "?"}${string}` : path;
+}
+
+export async function readPages<T>(path: string, signal?: AbortSignal, load: ApiRequest = request): Promise<T[]> {
+  const items: T[] = [];
+  let before = "";
+  do {
+    const page = await load<Page<T>>(query(path, { limit: 100, before }), { signal });
+    items.push(...(page.items ?? []));
+    if (before === page.next_cursor) break;
+    before = page.next_cursor;
+  } while (before && !signal?.aborted);
+  return items;
 }
 
 function isPrivateWrite(path: string, method?: string) {
@@ -264,6 +276,26 @@ function checkAttemptReceipt(write: Write, result: unknown) {
   } else if (!matches || !releasedWorktree(attempt, decodeURIComponent(tree), write.worktreeOwner)) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
   }
+}
+
+async function readSyncHistory(owner: WorktreeOwner, signal?: AbortSignal) {
+  const path = channelPath(owner) + "/tasks/" + encodeURIComponent(owner.task_id) + "/attempts";
+  const attempts = await readPages<Attempt>(path, signal);
+  const attempt = attempts.find(item => matchesOwner(item, owner));
+  return attempt && worktreeCopies(attempt)?.filter(item => item.sync?.previous_tree_id === owner.sync?.previous_tree_id &&
+    item.repository_id === owner.repository_id && item.sync?.target_commit === owner.sync?.target_commit);
+}
+
+async function checkSyncReceipt(owner: WorktreeOwner, body: unknown, result: unknown, replay: boolean, signal?: AbortSignal) {
+  if (body && typeof body === "object" && "revision" in body && typeof body.revision === "string" &&
+      matchesSyncReceipt(result, owner, body.revision)) {
+    const history = await readSyncHistory(owner, signal).catch(() => {
+      throw new ApiError(0, { code: "unavailable", message: "无法读取同步后的工作树，请到「写入待确认」核对原请求。" });
+    });
+    if (history?.some(item => item.id === result.tree_id && item.sync?.revision === result.revision &&
+        (item.copy === "current" || replay && item.copy === "superseded"))) return;
+  }
+  throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「写入待确认」核对原请求。" });
 }
 
 function checkApplyReceipt(write: Write, result: unknown) {
@@ -556,6 +588,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
   if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
+  const sync = method === "POST" && path.endsWith("/worktree/sync");
+  if (sync && (!validSyncRequest(write.worktreeOwner, body, path) || pendingWrites().some(item => item.path === path && item.key !== write.key))) {
+    throw new ApiError(409, { code: "conflict", message: "同步请求与原工作树不符，请先核对原请求。" });
+  }
   if (path === branchesPath && !previous) write.branchProject = options.branchProject;
   const direct = path.startsWith(directChatsPath);
   const answer = method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) ? write.body as AnswerInput : undefined;
@@ -579,7 +615,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
   record(write);
-  const result = fetchJSON<T>(path, { ...write, signal }).then(value => {
+  const result = fetchJSON<T>(path, { ...write, signal }).then(async value => {
     if (answer && (answer.direct_source || previous) &&
         (!confirmedAnswer(path, answer, value) || write.answerOrigin && !sameDirectOrigin(value, write.answerOrigin))) {
       throw new ApiError(0, { code: "unavailable", message: "服务尚未确认作答，请到收件箱核对回执。" });
@@ -613,13 +649,18 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
       checkReconcileReceipt(path, write.body as ReconcileInput, value);
     }
     checkAttemptReceipt(write, value);
+    if (sync && write.worktreeOwner) await checkSyncReceipt(write.worktreeOwner, body, value, !!previous, signal);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
     }
     record(write, true);
     return value;
-  }, error => {
+  }, async error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+      if (sync && write.worktreeOwner) {
+        const history = await readSyncHistory(write.worktreeOwner, signal).catch(() => undefined);
+        if (!history || history.some(item => item.copy === "pending" && item.worktree?.state === "active")) throw error;
+      }
       if (!previous || !answer?.direct_source && path !== branchesPath) record(write, true);
     } else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
