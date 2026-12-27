@@ -54,8 +54,11 @@ func darwinUserReadTrees() []string {
 	return out
 }
 
-func darwinBaseWriteTrees() []string {
-	candidates := []string{"/private/tmp", "/tmp", os.TempDir()}
+func darwinBaseWriteTrees(includeTemp bool) []string {
+	var candidates []string
+	if includeTemp {
+		candidates = []string{"/private/tmp", "/tmp", os.TempDir()}
+	}
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		candidates = append(candidates,
 			filepath.Join(home, "Library/Application Support/Google/Chrome/Crashpad"),
@@ -160,7 +163,7 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 	}
 	readFiles = append(readFiles, ancestorLiterals(readTrees, readFiles, spec.projectWorkPaths, spec.readOnlyRoots, spec.writableRoots)...)
 
-	baseWriteTrees := darwinBaseWriteTrees()
+	baseWriteTrees := darwinBaseWriteTrees(len(spec.worktreeMarkers) == 0)
 
 	var preDataWriteTrees, postDataWriteTrees []string
 	if !projectInsideData {
@@ -274,9 +277,32 @@ func buildDarwinBoundaryProfile(spec normalizedBoundary, policyPath string) stri
 	return b.String()
 }
 
+func darwinWorktreeTempDir(spec normalizedBoundary, policyDir string) (string, error) {
+	run := canonicalBoundaryRoot(policyDir)
+	if isolatedBroadDir(run) {
+		return "", domain.Forbidden
+	}
+	for _, root := range spec.writableRoots {
+		dir := canonicalBoundaryRoot(root)
+		if !boundaryPathContains(run, dir) || boundaryContainedByAny(dir, spec.readOnlyRoots) ||
+			boundaryContainedByAny(dir, spec.protectedHomes) && !spec.grantedInsideData(dir) {
+			continue
+		}
+		return os.MkdirTemp(dir, "tmp-")
+	}
+	return "", domain.Forbidden
+}
+
 func applyOSBoundary(cmd *exec.Cmd, spec normalizedBoundary, policyDir string) (boundaryResult, error) {
 	if !offlineSandboxAvailable() {
 		return boundaryResult{Enforcement: domain.BoundaryUnavailable, Reason: "找不到 macOS Seatbelt 启动器"}, nil
+	}
+	if len(spec.worktreeMarkers) > 0 {
+		tmp, err := darwinWorktreeTempDir(spec, policyDir)
+		if err != nil {
+			return boundaryResult{}, err
+		}
+		cmd.Env = setEnvValue(cmd.Environ(), "TMPDIR", tmp)
 	}
 	var origArgs []string
 	if len(cmd.Args) > 1 {

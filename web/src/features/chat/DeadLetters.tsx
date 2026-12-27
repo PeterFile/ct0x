@@ -5,6 +5,7 @@ import { channelPath, query, readJournal, request } from "../../api/client";
 import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
@@ -43,8 +44,8 @@ function Original({ text }: { text: string }) {
   const excerpt = text.slice(0, 200).split("\n", 4).join("\n");
   return <p className="dead-letter-original">
     {expanded || text === excerpt ? text : excerpt + "…"}
-    {text !== excerpt && <button type="button" className="button-link" aria-expanded={expanded}
-      onClick={() => setExpanded(!expanded)}>{expanded ? "收起原文" : "展开原文"}</button>}
+    {text !== excerpt && <Button type="button" variant="link" aria-expanded={expanded}
+      onClick={() => setExpanded(!expanded)}>{expanded ? "收起原文" : "展开原文"}</Button>}
   </p>;
 }
 
@@ -73,8 +74,8 @@ function Reassign({ letter, names, members, disabled, cancel, submit }: {
     {selected.length >= 64 && <p>一次最多改派给 64 位成员。</p>}
     {missing && <p role="alert">所选成员已不可用，请取消后重新选择。</p>}
     <div className="button-row">
-      <button type="button" className="button-secondary" onClick={cancel}>取消改派</button>
-      <button type="button" className="primary" disabled={!selected.length || missing} onClick={() => submit(selected)}>改派并重放</button>
+      <Button type="button" variant="secondary" onClick={cancel}>取消改派</Button>
+      <Button type="button" variant="primary" disabled={!selected.length || missing} onClick={() => submit(selected)}>改派并重放</Button>
     </div>
   </fieldset>;
 }
@@ -179,7 +180,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
     <header className="ui-dialog-header">
       <h2>死信中心</h2>
       <span>{channelName && "#" + channelName}</span>
-      <button type="button" className="icon-button" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></button>
+      <Button type="button" variant="icon" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></Button>
     </header>
     <div className="ui-dialog-body">
       <FilterBar label="筛选死信" searchLabel="搜索死信" placeholder="搜索原文或失败原因" searchRef={search} disabled={write.busy}
@@ -200,10 +201,10 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
           stage: stageOptions.find(item => item.value === filters.stage?.[0])?.value,
           recipient_member_id: filters.recipient_member_id?.[0],
         })} />
-      {filter.message_id && <p>仅显示这一条消息的记录。<button type="button" className="button-link" disabled={write.busy}
-        onClick={() => change({ state: "open" })}>查看全频道</button></p>}
-      {error && <p role="alert">死信读取失败。{error} <button type="button" className="button-link" disabled={loading}
-        onClick={() => setRefresh(n => n + 1)}>重新读取</button></p>}
+      {filter.message_id && <p>仅显示这一条消息的记录。<Button type="button" variant="link" disabled={write.busy}
+        onClick={() => change({ state: "open" })}>查看全频道</Button></p>}
+      {error && <p role="alert">死信读取失败。{error} <Button type="button" variant="link" disabled={loading}
+        onClick={() => setRefresh(n => n + 1)}>重新读取</Button></p>}
       {loading && <p role="status">{page.data ? "正在刷新死信…" : "正在读取死信…"}</p>}
       {!wrongScope && items.map(letter => {
         const { message, turn_id: turn } = letter;
@@ -230,16 +231,16 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
             </ol>
           </details>
           <div className="dead-letter-actions">
-            <button type="button" className="button-link" onClick={() => { onClose(); onLocate(message); }}>定位原消息</button>
+            <Button type="button" variant="link" onClick={() => { onClose(); onLocate(message); }}>定位原消息</Button>
             {actionable && <>
-              {turn && review && work && <button type="button" onClick={() => { onClose(); work.onRun(review, turn, "reconcile"); }}>核对原运行</button>}
-              {canReplay(letter) && <button type="button" disabled={disabled || editingCurrent} onClick={() => void resolve("replay", [letter])}>重放</button>}
-              {canReassign(letter) && <button type="button" disabled={disabled}
+              {turn && review && work && <Button type="button" variant="secondary" size="sm" onClick={() => { onClose(); work.onRun(review, turn, "reconcile"); }}>核对原运行</Button>}
+              {canReplay(letter) && <Button type="button" variant="secondary" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("replay", [letter])}>重放</Button>}
+              {canReassign(letter) && <Button type="button" variant="secondary" size="sm" disabled={disabled}
                 aria-expanded={editing === letter.id} onClick={event => {
                   editTrigger.current = event.currentTarget;
                   setEditing(editing === letter.id ? "" : letter.id);
-                }}>改派</button>}
-              <button type="button" className="button-ghost" disabled={disabled || editingCurrent} onClick={() => void resolve("archive", [letter])}>归档</button>
+                }}>改派</Button>}
+              <Button type="button" variant="ghost" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("archive", [letter])}>归档</Button>
             </>}
           </div>
           {editingCurrent && editing === letter.id &&
@@ -258,10 +259,10 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       {!readOnly && !!open.length && !wrongScope && <div className="dead-letter-actions">
         <label><input type="checkbox" disabled={disabled} checked={batch.length === open.length}
           onChange={event => setSelected(event.target.checked ? open.map(item => item.id) : [])} />全选本页{batch.length ? `（${batch.length}）` : ""}</label>
-        <button type="button" className="button-ghost" disabled={disabled || editingCurrent || !batch.length}
-          onClick={() => void resolve("archive", batch)}>批量归档</button>
-        <button type="button" className="primary" disabled={disabled || editingCurrent || !batch.length || !batch.every(canReplay)}
-          onClick={() => void resolve("replay", batch)}>批量重放</button>
+        <Button type="button" variant="ghost" size="sm" disabled={disabled || editingCurrent || !batch.length}
+          onClick={() => void resolve("archive", batch)}>批量归档</Button>
+        <Button type="button" variant="primary" size="sm" disabled={disabled || editingCurrent || !batch.length || !batch.every(canReplay)}
+          onClick={() => void resolve("replay", batch)}>批量重放</Button>
       </div>}
       {readOnly ? "频道已归档，仅供查看。" : batch.some(letter => !canReplay(letter))
         ? "已选记录中有无法直接重放的消息，请先取消勾选。" : "归档会保留原消息和历史。重放后可在原消息处核对接收情况。"}

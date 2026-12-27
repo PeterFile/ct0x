@@ -19,7 +19,9 @@
   font-weight: var(--weight-semibold);
   color: var(--color-muted);
 }
-.channel-todos > .channel-todos-toggle > svg {
+.channel-todos-toggle:focus-visible { outline: 2px solid var(--select); outline-offset: -2px; }
+.channel-todos-toggle > span { flex: 1; min-width: 0; }
+.channel-todos > .channel-todos-toggle svg {
   color: currentColor;
   transform: rotate(-90deg);
   transition:
@@ -30,14 +32,14 @@
   background: transparent;
   color: var(--color-heading);
 }
-.channel-todos > .channel-todos-toggle[aria-expanded=true] > svg {
+.channel-todos > .channel-todos-toggle[aria-expanded=true] svg {
   transform: rotate(0deg);
 }
 .channel-todos > .channel-todos-toggle:hover:not(:disabled) {
   background: var(--color-hover);
   color: var(--color-heading);
 }
-.channel-todos > .channel-todos-toggle:hover:not(:disabled) > svg {
+.channel-todos > .channel-todos-toggle:hover:not(:disabled) svg {
   color: var(--color-heading);
 }
 .channel-todos-title {

@@ -203,10 +203,16 @@ describe("design tokens and base cascade", () => {
   });
 
   it("distinguishes the current option from keyboard focus in native pickers", () => {
-    const source = readFileSync(resolve(root, "styles.css"), "utf8").replace(/^  /gm, "");
-    const option = "select:not([multiple], [size]) option";
-    expect(extractCssBlock(source, option + ":checked")).toContain("var(--color-selected)");
-    expect(extractCssBlock(source, option + ":enabled:focus-visible")).toContain("var(--color-selected-strong)");
+    const source = readFileSync(resolve(root, "ui/select.css"), "utf8").replace(/^  /gm, "");
+    const option = "select.ui-select:not([multiple], [size]) option";
+    const focus = "select:where(.ui-select):not([multiple], [size]) option:enabled:focus-visible";
+    const checked = option + ":checked";
+    expect(stylesSource).not.toContain("::picker(select)");
+    expect(extractCssBlock(source, option + ":enabled:not(:checked):hover")).toContain("background: var(--color-hover)");
+    expect(extractCssBlock(source, checked)).toContain("background: var(--color-code-bg)");
+    expect(extractCssBlock(source, focus)).toContain("background: var(--color-selected-strong)");
+    expect(source.indexOf(checked)).toBeGreaterThan(source.indexOf(focus));
+    expect(extractCssBlock(source, option + ":enabled:focus-visible")).toContain("outline: 2px solid var(--select-text)");
     expect(extractCssBlock(source, option)).toContain("overflow-wrap: anywhere");
   });
 

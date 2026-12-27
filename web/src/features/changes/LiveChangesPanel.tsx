@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   DiffPreview,
   FileChange,
@@ -9,6 +9,7 @@ import type {
   WorktreeDiffPage,
 } from "../../api/types";
 import { Icon, type IconName } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { id, query, type ApiRequest, type PanelContext } from "../operations/shared";
 import { DiffStat, SignedCounts, splitFilePath } from "./DiffStat";
@@ -147,9 +148,9 @@ function RowPreview({
   return <div className="live-changes-preview-body">
     <div className="live-changes-preview-bar">
       <span className="live-changes-preview-label">{label}</span>
-      <button
+      <Button
         type="button"
-        className="live-changes-open-btn"
+        variant="secondary" size="xs" className="live-changes-open-btn"
         tabIndex={expanded ? 0 : -1}
         onClick={event => {
           event.stopPropagation();
@@ -157,7 +158,7 @@ function RowPreview({
         }}
       >
         打开文件
-      </button>
+      </Button>
     </div>
     {currentFetch?.loading ? <p className="live-changes-preview-note" role="status">正在读取变更片段…</p> :
       currentFetch?.error ? <p className="live-changes-preview-note" role="alert">{currentFetch.error}</p> :
@@ -199,7 +200,7 @@ function LiveChangeRow({
   animate: boolean;
   entering: boolean;
   expanded: boolean;
-  rowRef?: (node: HTMLLIElement | null) => void;
+  rowRef?: RefObject<HTMLLIElement | null>;
   request: ApiRequest;
   onToggle: () => void;
   onOpenFile: (button: HTMLButtonElement) => void;
@@ -300,14 +301,13 @@ export function LiveChangesView({
   const [historicalMode, setHistoricalMode] = useState(false);
   const [openFile, setOpenFile] = useState<WorkspaceFileChange>();
   const openTrigger = useRef<HTMLButtonElement | null>(null);
-  const rowNodes = useRef(new Map<string, HTMLLIElement>());
+  const selectedRow = useRef<HTMLLIElement>(null);
   const handledTicket = useRef<number | undefined>(undefined);
 
   const history = useMemo(() => focusedRun?.project_id === projectId ? runToWorkspaceChanges(focusedRun) : undefined, [focusedRun, projectId]);
 
   useEffect(() => {
     if (!focusTicket || handledTicket.current === focusTicket || (loading && !data)) return;
-    handledTicket.current = focusTicket;
     function match(files: WorkspaceFileChange[] = []) {
       if (!focusedFileKey && !focusedFilePath) return undefined;
       const matches = files.filter(file =>
@@ -321,16 +321,17 @@ export function LiveChangesView({
       (current.run_id === previous.run_id || (!current.run_id && previous.source === "native"));
     const showHistory = Boolean(history && !sameFile);
     const target = showHistory ? previous : current;
-    setHistoricalMode(showHistory);
-    setSelectedKey(target?.key);
-    if (target) {
-      requestAnimationFrame(() => {
-        const row = rowNodes.current.get(target.key);
-        row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
-        row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-      });
+    if (historicalMode !== showHistory || selectedKey !== target?.key) {
+      setHistoricalMode(showHistory);
+      setSelectedKey(target?.key);
+      return;
     }
-  }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey]);
+    const row = selectedRow.current;
+    if (target && !row) return;
+    handledTicket.current = focusTicket;
+    row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey, historicalMode, selectedKey]);
 
   useEffect(() => {
     if (!history) setHistoricalMode(false);
@@ -361,11 +362,11 @@ export function LiveChangesView({
   return <section className="live-changes" aria-label="实时变更列表">
     {historicalMode && focusedRun && <div className="live-changes-banner" role="status">
       <span>正在查看聊天历史轮次的变更</span>
-      <button type="button" className="button-link" onClick={() => {
+      <Button type="button" variant="link" onClick={() => {
         setHistoricalMode(false);
         setSelectedKey(undefined);
         onClearFocus?.();
-      }}>返回当前变更</button>
+      }}>返回当前变更</Button>
     </div>}
 
     <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label="变更">
@@ -404,10 +405,7 @@ export function LiveChangesView({
               animate={shouldAnimateTotals}
               entering={!historicalMode && enteringKeys.has(file.key)}
               expanded={selectedKey === file.key}
-              rowRef={node => {
-                if (node) rowNodes.current.set(file.key, node);
-                else rowNodes.current.delete(file.key);
-              }}
+              rowRef={selectedKey === file.key ? selectedRow : undefined}
               request={request}
               onToggle={() => setSelectedKey(current => current === file.key ? undefined : file.key)}
               onOpenFile={button => {

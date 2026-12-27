@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { ConnectionModelSelect, connectionModelRef } from "../ConnectionModelSelect";
+import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { id, type Write } from "./shared";
@@ -89,17 +90,17 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       </p>
       <div className="connection-actions">
         <span id={effectId}>{effect}</span>
-        <button type="submit" className="primary" disabled={blocked}
+        <Button type="submit" variant="primary" shape="rounded" disabled={blocked}
           aria-describedby={risk ? effectId + " " + riskId : effectId}>
           {setup ? `保存 ${name} 配置` : `检测并连接 ${name}`}
-        </button>
+        </Button>
       </div>
       {unchecked && !changed && (!notice || write.confirmed) ?
         <p className="connection-limit" role="status">{name} 模型选择已保存，检测尚未完成。</p> : notice}
       {saved && <div className="connection-actions connection-reset">
         <span id={resetId}>立即生效，清除指定模型</span>
-        <button type="button" className="button-secondary" disabled={write.busy}
-          aria-describedby={localDefault ? resetId + " " + riskId : resetId} onClick={() => void connect()}>恢复自动选择</button>
+        <Button type="button" variant="secondary" disabled={write.busy}
+          aria-describedby={localDefault ? resetId + " " + riskId : resetId} onClick={() => void connect()}>恢复自动选择</Button>
       </div>}
     </Form>
   </div>;

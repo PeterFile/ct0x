@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, query } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
+import { Button } from "../../ui/Button";
 import type { Page, RunTarget, Scope, Task } from "../../api/types";
 import { Select } from "../../ui/Select";
 
@@ -62,7 +63,7 @@ export function RunDestination({ destination, targets, area, member, tasks, name
   if (!area && !member) return null;
   if (targets.failed) return <div className="button-row composer-notice">
     <span role="alert">暂时无法核对当前运行，草稿已保留。</span>
-    <button type="button" className="button-link" disabled={targets.loading} onClick={targets.retry}>重新核对运行</button>
+    <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对运行</Button>
   </div>;
   if (targets.loading && !options.length) return <div className="composer-arranging" role="status">正在核对当前运行…</div>;
   if (!options.length && !ended) return null;
@@ -76,8 +77,8 @@ export function RunDestination({ destination, targets, area, member, tasks, name
       <option value="">{area ? "子区消息" : "普通聊天"}</option>
     </Select>
     {selected && (steerable && plain ?
-      <button className="button-link" type="button" aria-description="将这条消息发给当前运行，不等本轮结束"
-        disabled={disabled} onClick={() => onSteer(selected.turn_id)}>立即插话</button> :
+      <Button variant="link" type="button" aria-description="将这条消息发给当前运行，不等本轮结束"
+        disabled={disabled} onClick={() => onSteer(selected.turn_id)}>立即插话</Button> :
       <span>{steerable ? "仅纯文本可插话" : "本轮暂不支持插话"}</span>)}
   </div>;
 }

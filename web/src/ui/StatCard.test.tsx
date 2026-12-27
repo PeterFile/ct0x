@@ -20,6 +20,25 @@ it("小图可用键盘查看本期和上期，退出后恢复当前值", () => {
   read("Escape", "周三，1,200，上期 955");
 });
 
+it("键盘和指针预览长日期区间时保留完整点名和上期读数", () => {
+  const labels = ["2026-12-23 至 2026-12-30", "2026-12-23 至 2026-12-31"];
+  render(<StatCard label="请求量" value={49917} data={[20954, 28963]} previous={[18320775, 81320801]} labels={labels} />);
+  const reader = screen.getByRole("slider", { name: "请求量，逐点查看" });
+  const check = (name: string, current: string, previous: string) => {
+    expect(screen.getByText(name)).toBeInTheDocument();
+    expect(screen.getByText(previous)).toBeInTheDocument();
+    expect(reader).toHaveAttribute("aria-valuetext", `${name}，${current}，上期 ${previous}`);
+  };
+  fireEvent.keyDown(reader, { key: "Home" });
+  check(labels[0], "20,954", "18,320,775");
+  fireEvent.keyDown(reader, { key: "End" });
+  check(labels[1], "28,963", "81,320,801");
+  fireEvent.pointerDown(reader, { clientX: 0 });
+  check(labels[0], "20,954", "18,320,775");
+  fireEvent.pointerMove(reader, { clientX: 300 });
+  check(labels[1], "28,963", "81,320,801");
+});
+
 it("指针预览只读取真实数据，缩短序列与移除对比后不再读出旧值", () => {
   const { rerender } = render(<StatCard label="费用" value={9} data={[2, 9]} previous={[0, 3, 6]} />);
   const reader = screen.getByRole("slider");

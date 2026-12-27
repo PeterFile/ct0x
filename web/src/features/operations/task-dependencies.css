@@ -21,7 +21,7 @@
 .task-graph-dialog .ui-dialog-body > :not(.dependency-layout) { margin: var(--space-4); }
 .task-graph-dialog :is(h3, h4, p) { margin: 0; overflow-wrap: anywhere; }
 .task-graph-dialog .ui-dialog-footer { flex-wrap: wrap; }
-.task-graph-dialog .ui-dialog-footer span { margin-inline-end: auto; }
+.task-graph-dialog .ui-dialog-footer > span { margin-inline-end: auto; }
 .dependency-layout {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(18rem, 2fr);
@@ -92,7 +92,7 @@
   .dependency-branch { padding: var(--space-3); }
   .dependency-map { min-height: 0; max-height: 36dvh; }
   .dependency-editor { border-inline-start: 0; border-top: var(--border-rule); }
-  .task-graph-dialog .ui-dialog-footer span { flex-basis: 100%; }
+  .task-graph-dialog .ui-dialog-footer > span { flex-basis: 100%; }
 }
 @media (forced-colors: active) {
   .dependency-canvas button[aria-pressed=true] { outline: 2px solid Highlight; }
