@@ -38,9 +38,10 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   </section>;
 }
 
-export default function ChangesDialog({ trigger, run, initialKey, onLocate, onClose }: ChangeProps & {
+export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSelectFile, onClose }: ChangeProps & {
   trigger: RefObject<HTMLButtonElement | null>;
   initialKey?: string;
+  onSelectFile?: (run: RunChanges, file: FileChange) => void;
   onClose: () => void;
 }) {
   const { counts, source, label } = changeOverview(run);
@@ -112,6 +113,10 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onCl
         <RecordedDiff key={JSON.stringify([run.run_id, run.revision, current.key])} run={run} file={current} />
       </div>
       <footer ref={details} className="changes-origin">
+        {onSelectFile && <button type="button" className="button-secondary" onClick={() => {
+          onClose();
+          onSelectFile(run, current);
+        }}>打开项目变更</button>}
         {onLocate && run.trigger_message_id && <button type="button" className="button-secondary" onClick={() => {
           dialog.current?.close();
           onLocate(run.trigger_message_id);

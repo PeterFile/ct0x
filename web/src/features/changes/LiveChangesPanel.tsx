@@ -325,7 +325,9 @@ export function LiveChangesView({
     setSelectedKey(target?.key);
     if (target) {
       requestAnimationFrame(() => {
-        rowNodes.current.get(target.key)?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+        const row = rowNodes.current.get(target.key);
+        row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
+        row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
       });
     }
   }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey]);
