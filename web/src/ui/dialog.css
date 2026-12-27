@@ -24,7 +24,7 @@
 .ui-layer[data-tone="danger"] { width: min(400px, calc(100vw - 32px)); }
 
 .ui-layer.ui-drawer {
-  --layer-in: 360ms;
+  --layer-in: 380ms;
   --layer-out: 200ms;
   --layer-from: translateX(calc(100% + 8px));
   --layer-gap: 20px;
@@ -33,14 +33,17 @@
   width: min(360px, calc(100vw - 16px));
   height: calc(100dvh - 16px);
   border-radius: 20px;
+  opacity: 1;
+  transition-timing-function: cubic-bezier(.25, 0, .5, .9);
 }
 
 .ui-dialog.ui-layer[open] {
   opacity: 1;
   transform: none;
   transition-duration: var(--layer-in);
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease;
 }
+.ui-dialog.ui-drawer[open] { transition-delay: 25ms, 0s, 0s, 0s; }
 .ui-layer:not([open]), .ui-layer:not([open])::backdrop { pointer-events: none; }
 .ui-dialog.ui-layer::backdrop {
   background: var(--backdrop-scrim);
@@ -49,9 +52,14 @@
   transition: opacity 160ms ease, display 160ms allow-discrete, overlay 160ms allow-discrete;
 }
 .ui-dialog.ui-layer[open]::backdrop { opacity: 0.66; }
+.ui-dialog.ui-drawer::backdrop {
+  transition-duration: 150ms;
+  transition-timing-function: linear;
+}
 .ui-dialog.ui-drawer[open]::backdrop { opacity: 0.9; }
 @starting-style {
   .ui-dialog.ui-layer[open] { opacity: 0; transform: var(--layer-from); }
+  .ui-dialog.ui-drawer[open] { opacity: 1; }
   .ui-dialog.ui-layer[open]::backdrop { opacity: 0; }
 }
 .ui-dialog.ui-layer:is([data-reduce], [data-suspended]),

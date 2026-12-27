@@ -115,6 +115,28 @@ it("Select 仅渲染原生下拉框并支持占位项与受控变更", () => {
   expect(onChange).toHaveBeenCalledExactlyOnceWith("coding");
 });
 
+it("Select 拦截必填占位项，只提交所选值，重置后恢复初始值", () => {
+  const submit = vi.fn();
+  render(<Form onSubmit={data => submit([...data.entries()])}>
+    <Select label="来源" name="source" placeholder="请选择来源" options={[["message", "消息"]]} required />
+    <Select label="终端程序" name="provider" initial="local" options={[["remote", "远程"], ["local", "本机"]]} />
+    <Submit label="保存" busy={false} />
+  </Form>);
+  const source = screen.getByRole("combobox", { name: "来源" });
+  const provider = screen.getByRole("combobox", { name: "终端程序" });
+  const save = screen.getByRole("button", { name: "保存" });
+  expect(source).toBeInvalid();
+  fireEvent.click(save);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(source, { target: { value: "message" } });
+  fireEvent.change(provider, { target: { value: "remote" } });
+  fireEvent.click(save);
+  expect(submit).toHaveBeenCalledExactlyOnceWith([["source", "message"], ["provider", "remote"]]);
+  save.closest("form")!.reset();
+  expect(source).toHaveDisplayValue("请选择来源");
+  expect(provider).toHaveValue("local");
+});
+
 it("Submit 禁用时保留操作名称，恢复后按原生表单值提交", () => {
   const submit = vi.fn();
   const form = (busy: boolean) => <Form onSubmit={data => submit(data.get("name"))}>

@@ -18,6 +18,16 @@ async page => {
   const select = dialog.getByRole("combobox", { name: "切换追踪轮次" });
   await select.waitFor();
   await select.selectOption("");
+  const customSelect = await page.evaluate(() => CSS.supports("appearance", "base-select"));
+  if (customSelect) {
+    await select.press("Space");
+    await page.keyboard.press("End");
+    if (!await select.evaluate(el => el.querySelector("option:focus-visible")?.value)) throw Error("键盘未移至成员轮次");
+    await page.keyboard.press("Escape");
+    if (!await dialog.isVisible() || await select.inputValue() !== "" || !await select.evaluate(el => el === document.activeElement)) {
+      throw Error("取消选择时切换了追踪轮次、关闭了追踪或丢失焦点");
+    }
+  }
   const graph = await (await traced).json();
   const failed = graph.runs.find(run => run.state === "failed");
   const question = graph.links.find(link => link.kind === "question");
@@ -72,6 +82,15 @@ async page => {
   }
   await button(dialog, "清空步骤搜索").click();
   await page.setViewportSize({ width: 390, height: 844 });
+  if (customSelect) {
+    const speed = dialog.getByRole("combobox", { name: "回放速度" });
+    await speed.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    if (await speed.inputValue() !== "10" || !await speed.evaluate(el => el === document.activeElement)) {
+      throw Error("窄屏回放调速后未选中 10 倍速或丢失焦点");
+    }
+  }
   const slider = dialog.getByRole("slider", { name: "回放位置" });
   if (Number(await slider.getAttribute("max")) !== elapsed) throw Error("回放范围与真实全程耗时不符");
   await slider.press("Home");

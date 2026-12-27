@@ -7,6 +7,7 @@ import { SkillRecord, skillLabel, skillSource, skillWarnings } from "./SkillReco
 import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
+import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Select } from "../../ui/Select";
@@ -61,8 +62,8 @@ export function Skills({ context, write }: ViewProps) {
   return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
     toolbar={<>
       {context.scope && <ResourceScope context={context} />}
-      <button type="button" className={context.scope || selected === importView ? "button-secondary" : "primary"}
-        disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>导入技能</button>
+      <Button type="button" variant={context.scope || selected === importView ? "secondary" : "primary"}
+        disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>导入技能</Button>
     </>} showCreateLabel createDisabled={context.readOnly}
     createStatus={status}
     selected={selected} onSelect={setSelected} list={<>
@@ -315,10 +316,10 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
           !recipients.length && <p role="status">{empty}</p>}
       <Submit label="发送此经验" busy={write.busy || !!context.loadingMembers || !recipient} primary />
     </Form>
-    {notice && context.onMessageJump && <button type="button" className="button-link"
+    {notice && context.onMessageJump && <Button type="button" variant="link"
       aria-label={"查看投递给" + notice.person + "的通知"}
       onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id: notice.id })}>
       查看投递通知
-    </button>}
+    </Button>}
   </details>;
 }

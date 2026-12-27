@@ -355,10 +355,22 @@ it("过期响应不覆盖新筛选，日期范围错误阻止请求，失败后�
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({ ...report, totals: { ...totals, calls: 0, aggregates: 0 }, items: [] });
   openUsage(load);
-  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-12-02" } });
-  fireEvent.change(screen.getByLabelText("结束日期"), { target: { value: "2026-12-01" } });
+  const from = screen.getByLabelText("开始日期");
+  const to = screen.getByLabelText("结束日期");
+  expect(from).toHaveAttribute("type", "date");
+  expect(to).toHaveAttribute("type", "date");
+  fireEvent.change(from, { target: { value: "2026-12-02" } });
+  fireEvent.change(to, { target: { value: "2026-12-01" } });
+  const form = screen.getByRole("form", { name: "自选日期" }) as HTMLFormElement;
+  expect(Object.fromEntries(new FormData(form))).toEqual({ from: "2026-12-02", to: "2026-12-01" });
   press("查询");
   expect(screen.getByRole("alert")).toHaveTextContent("开始日期不能晚于结束日期");
+  expect(from).toBeInvalid();
+  expect(to).toBeInvalid();
+  fireEvent.change(to, { target: { value: "2026-12-02" } });
+  expect(from).toBeValid();
+  expect(to).toBeValid();
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(load).toHaveBeenCalledTimes(1);
   press("全部日期");
   await screen.findByText("重试");

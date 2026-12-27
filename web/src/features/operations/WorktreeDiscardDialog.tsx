@@ -1,5 +1,6 @@
 import { useLayoutEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
@@ -33,9 +34,9 @@ export default function WorktreeDiscardDialog(props: Props) {
     }} onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) close(); }}>
     <header className="ui-dialog-header">
       <h2 id={title}>丢弃工作树</h2>
-      <button type="button" className="icon-button" disabled={write.busy} aria-label="关闭丢弃确认" onClick={close}>
+      <Button type="button" variant="icon" disabled={write.busy} aria-label="关闭丢弃确认" onClick={close}>
         <Icon name="close" size={16} />
-      </button>
+      </Button>
     </header>
     <DiscardConfirmation key={JSON.stringify([read, props.context.revision, props.attempt.updated_at])} {...props} onRead={() => setRead(value => value + 1)} />
   </dialog>, document.body);
@@ -107,10 +108,10 @@ function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onDisca
       </p>}
       {write.busy && <p role="status">正在等待丢弃回执，收到回执前不能关闭。</p>}
       <div className="button-row">
-        <button type="button" className="button-secondary" onClick={onClose} disabled={write.busy}>取消</button>
-        {reread && <button type="button" className="button-link" onClick={onRead} disabled={write.busy}>重新读取范围</button>}
-        {data && <button type="button" className="danger-solid" disabled={!confirmed || write.busy}
-          onClick={() => void discard()}>确认丢弃本轮工作树</button>}
+        <Button type="button" variant="secondary" className="worktree-discard-cancel" onClick={onClose} disabled={write.busy}>取消</Button>
+        {reread && <Button type="button" variant="link" onClick={onRead} disabled={write.busy}>重新读取范围</Button>}
+        {data && <Button type="button" variant="destructive" disabled={!confirmed || write.busy}
+          onClick={() => void discard()}>确认丢弃本轮工作树</Button>}
       </div>
     </footer>
   </>;

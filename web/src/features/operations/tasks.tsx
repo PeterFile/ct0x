@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncEx
 import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
+import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
@@ -226,9 +227,9 @@ export function Tasks({ context, write }: ViewProps) {
             onContextMenu={task && (event => openTaskContextMenu(task, event))}
             onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
           <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 ${info}`}>{content}</div>}
-          {task && <button type="button" className="task-row-menu icon-button" aria-label={`任务操作 ${task.title}`}
+          {task && <Button type="button" variant="icon" className="task-row-menu" aria-label={`任务操作 ${task.title}`}
             data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
-            onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></button>}
+            onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></Button>}
         </li>;
       })}
     </ul>;
@@ -254,8 +255,8 @@ export function Tasks({ context, write }: ViewProps) {
         }}
         trailing={keyword && <>
           <span className="task-filter-scope" aria-hidden="true">本页</span>
-          <button type="button" className="icon-button" aria-label="清空筛选"
-            onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></button>
+          <Button type="button" variant="icon" aria-label="清空筛选"
+            onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
         </>} />
     } list={<>
       {context.readOnly && <p className="muted">已归档，任务只读。</p>}
@@ -286,8 +287,8 @@ export function Tasks({ context, write }: ViewProps) {
             }}>{label}{!open && !!questions && <span>{context.decisionSummary}</span>}</summary>
             {questions}
             {!!items.length && taskRows(items.slice(0, limit))}
-            {items.length > limit && <button type="button" className="button-link task-show-more"
-              onClick={() => setShowClosed(true)}>再显示 {items.length - limit} 项</button>}
+            {items.length > limit && <Button type="button" variant="link" className="task-show-more"
+              onClick={() => setShowClosed(true)}>再显示 {items.length - limit} 项</Button>}
           </details>
         </section>;
       })}
@@ -410,12 +411,12 @@ function RetrySwitch({ task, path, write, refreshing, reload }: Omit<TaskProps, 
     </AlertBanner>
     {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原重试请求。</p>}
     <div className="button-row">
-      <button type="button" className="button-secondary" aria-describedby={description}
+      <Button type="button" variant="secondary" aria-describedby={description}
         disabled={refreshing || write.busy || unknown} onClick={() => {
           if (pending()) return;
           void write.send<Attempt>(endpoint, "POST", body, "已请求重试切换，请查看任务活动。",
             error => { if (failure(error).status === 409) reload(); });
-        }}>重试切换</button>
+        }}>重试切换</Button>
     </div>
   </section>;
 }
@@ -481,7 +482,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       <TaskRequirements task={task} />
       {delegations.error && <div className="button-row" role="alert">
         <span>委派进度读取失败</span>
-        <button type="button" className="button-link" onClick={() => refreshDelegations(value => value + 1)}>重新读取委派</button>
+        <Button type="button" variant="link" onClick={() => refreshDelegations(value => value + 1)}>重新读取委派</Button>
       </div>}
       {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />

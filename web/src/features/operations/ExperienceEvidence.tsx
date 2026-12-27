@@ -3,6 +3,7 @@ import { memoryPath, validMemory, type BotMemory } from "../../api/botMemory";
 import { activeMemory } from "../../api/memoryPromotion";
 import type { ProjectExperience, Scope, WorkReport } from "../../api/types";
 import { memberLabels } from "../../memberLabels";
+import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import { channelPath, id, useRead, type PanelContext } from "./shared";
@@ -63,9 +64,9 @@ export function ExperienceEvidence({ item, context, scope }: SourceProps & { ite
   const original = memory?.system_receipt ? "系统确认记录" : "原始消息";
   function sourceMessage(label: string, message_id?: string) {
     if (!message_id || !context.onMessageJump) return;
-    return <button type="button" className="button-link" onClick={() => context.onMessageJump?.({ ...scope, message_id })}>
+    return <Button type="button" variant="link" onClick={() => context.onMessageJump?.({ ...scope, message_id })}>
       {label}
-    </button>;
+    </Button>;
   }
   return <>
     <div className="experience-evidence">

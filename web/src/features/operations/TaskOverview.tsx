@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
 import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Icon } from "../../Icon";
@@ -50,9 +51,9 @@ function Requirement({ label, text }: { label: string; text: string }) {
     <span className="task-requirements-label">{label}</span>
     <div className="task-requirements-content">
       <span ref={ref} className="ops-prose" data-expanded={expanded}>{text}</span>
-      {clipped && <button type="button" className="button-link" aria-expanded={expanded} onClick={toggle}>
+      {clipped && <Button type="button" variant="link" aria-expanded={expanded} onClick={toggle}>
         {expanded ? "收起" : "展开"}{label}全文
-      </button>}
+      </Button>}
     </div>
   </section>;
 }
@@ -141,23 +142,23 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
     <div className="task-overview">
       <div className="task-activity-title">
         <Title key={task.title} title={task.title} />
-        {showLatest && <button type="button" className="button-link" onClick={showLatest}>
+        {showLatest && <Button type="button" variant="link" onClick={showLatest}>
           最新活动<Icon name="down" size={14} />
-        </button>}
-        {hasMore && <button ref={more} type="button" className="icon-button task-more-trigger"
+        </Button>}
+        {hasMore && <Button ref={more} type="button" variant="icon" className="task-more-trigger"
           aria-label="更多任务操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
           onClick={toggleMenu}>
           <Icon name="more" size={16} />
-        </button>}
+        </Button>}
       </div>
       <div className="task-byline">
         <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
           {taskStatusLabel(task)}
         </Badge>
         {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
-        {created && <button type="button" className="button-link task-created" aria-label={created} data-tip={created} data-tip-on-click>
+        {created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
           <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
-        </button>}
+        </Button>}
       </div>
       <TaskParticipants activity={activity} context={context} task={task} />
       {dependencies}

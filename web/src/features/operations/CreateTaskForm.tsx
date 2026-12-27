@@ -131,10 +131,10 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。使用当前草稿将另建子区。"}可在「写入待确认」中核对。
     </p>}
     <div className="button-row task-create-actions">
-      {hasTaskContent(draft) && <button ref={discardTrigger} type="button" className="button-ghost" disabled={write.busy} onClick={() => {
+      {hasTaskContent(draft) && <Button ref={discardTrigger} type="button" variant="ghost" className="task-discard-trigger" disabled={write.busy} onClick={() => {
         discard.current?.showModal();
         keep.current?.focus();
-      }}>丢弃草稿</button>}
+      }}>丢弃草稿</Button>}
       {!draft.title.trim() && <small>请填写任务目标</small>}
       <Submit busy={write.busy || !canSubmit} label={(same && !write.busy ? "重试" : "") + (waiting ? "创建并等待前置" : "创建并开始")} primary />
     </div>

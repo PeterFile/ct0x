@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   DiffPreview,
   FileChange,
@@ -191,7 +191,7 @@ function LiveChangeRow({
   animate: boolean;
   entering: boolean;
   expanded: boolean;
-  rowRef?: (node: HTMLLIElement | null) => void;
+  rowRef?: RefObject<HTMLLIElement | null>;
   request: ApiRequest;
   onToggle: () => void;
   onOpenFile: (button: HTMLButtonElement) => void;
@@ -291,14 +291,13 @@ export function LiveChangesView({
   const [historicalMode, setHistoricalMode] = useState(false);
   const [openFile, setOpenFile] = useState<WorkspaceFileChange>();
   const openTrigger = useRef<HTMLButtonElement | null>(null);
-  const rowNodes = useRef(new Map<string, HTMLLIElement>());
+  const selectedRow = useRef<HTMLLIElement>(null);
   const handledTicket = useRef<number | undefined>(undefined);
 
   const history = useMemo(() => focusedRun?.project_id === projectId ? runToWorkspaceChanges(focusedRun) : undefined, [focusedRun, projectId]);
 
   useEffect(() => {
     if (!focusTicket || handledTicket.current === focusTicket || (loading && !data)) return;
-    handledTicket.current = focusTicket;
     function match(files: WorkspaceFileChange[] = []) {
       if (!focusedFileKey && !focusedFilePath) return undefined;
       const matches = files.filter(file =>
@@ -312,16 +311,17 @@ export function LiveChangesView({
       (current.run_id === previous.run_id || (!current.run_id && previous.source === "native"));
     const showHistory = Boolean(history && !sameFile);
     const target = showHistory ? previous : current;
-    setHistoricalMode(showHistory);
-    setSelectedKey(target?.key);
-    if (target) {
-      requestAnimationFrame(() => {
-        const row = rowNodes.current.get(target.key);
-        row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
-        row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
-      });
+    if (historicalMode !== showHistory || selectedKey !== target?.key) {
+      setHistoricalMode(showHistory);
+      setSelectedKey(target?.key);
+      return;
     }
-  }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey]);
+    const row = selectedRow.current;
+    if (target && !row) return;
+    handledTicket.current = focusTicket;
+    row?.querySelector<HTMLButtonElement>(".live-changes-row")?.focus({ preventScroll: true });
+    row?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [focusTicket, loading, data, history, focusedFilePath, focusedFileKey, historicalMode, selectedKey]);
 
   useEffect(() => {
     if (!history) setHistoricalMode(false);
@@ -395,10 +395,7 @@ export function LiveChangesView({
               animate={shouldAnimateTotals}
               entering={!historicalMode && enteringKeys.has(file.key)}
               expanded={selectedKey === file.key}
-              rowRef={node => {
-                if (node) rowNodes.current.set(file.key, node);
-                else rowNodes.current.delete(file.key);
-              }}
+              rowRef={selectedKey === file.key ? selectedRow : undefined}
               request={request}
               onToggle={() => setSelectedKey(current => current === file.key ? undefined : file.key)}
               onOpenFile={button => {

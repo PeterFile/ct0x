@@ -83,3 +83,33 @@ it("PickList 渲染空态与选中态，RecordView 在进入和退出详情时�
   fireEvent.click(screen.getByRole("button", { name: "第一项" }));
   expect(pick).toHaveBeenCalledWith({ id: "a", title: "第一项" });
 });
+
+it.each([true, false])("退出新建时回焦到原入口，入口禁用后回到搜索，不提交外层表单，显示文字=%s", showCreateLabel => {
+  const select = vi.fn();
+  const submit = vi.fn();
+  const view = (selected?: null, disabled = false) => <form onSubmit={event => { event.preventDefault(); submit(); }}>
+    <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel="新建技能" selected={selected}
+      toolbar={<input type="search" aria-label="搜索技能" />} showCreateLabel={showCreateLabel}
+      createDisabled={disabled} onSelect={select} list={null}>
+      <p>草稿</p>
+    </RecordView>
+  </form>;
+  const { rerender } = render(view());
+  const create = screen.getByRole("button", { name: "新建技能" });
+  if (!showCreateLabel) expect(create).toHaveAttribute("data-tip", "新建");
+  fireEvent.click(create);
+  expect(select).toHaveBeenCalledExactlyOnceWith(null);
+  rerender(view(null));
+  expect(screen.getByRole("region", { name: "技能详情" })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "退出新建" }));
+  expect(select).toHaveBeenLastCalledWith(undefined);
+  rerender(view());
+  expect(create).toHaveFocus();
+  fireEvent.click(create);
+  rerender(view(null, true));
+  expect(create).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "返回技能列表" }));
+  rerender(view(undefined, true));
+  expect(screen.getByRole("searchbox", { name: "搜索技能" })).toHaveFocus();
+  expect(submit).not.toHaveBeenCalled();
+});

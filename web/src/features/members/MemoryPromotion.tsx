@@ -4,6 +4,7 @@ import { ApiError, errorText } from "../../api/client";
 import { activeMemory, confirmPromotion, previewPromotion, type PromotionFields,
   type PromotionPreview, type PromotionSource } from "../../api/memoryPromotion";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
+import { Select } from "../../ui/Select";
 import { useMemoryScopes, type Scopes } from "./MemoryScopes";
 import "./memory-promotion.css";
 
@@ -47,22 +48,22 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
     <p className="document-purpose">只有下列字段会收录到所选频道，供后续对话参考。请先删去私密内容，原记忆不变。</p>
     <div className="memory-scopes">
       <label className="ws-field">目标项目
-        <select value={project_id} disabled={!!source.project_id || scopes.projectsLocked}
+        <Select value={project_id} disabled={!!source.project_id || scopes.projectsLocked}
           onChange={event => edit({ ...draft, project_id: event.currentTarget.value, channel_id: "" })}>
           <option value="">选择项目</option>
           {project_id && !projects.has(project_id) && <option disabled value={project_id}>{project_id}</option>}
           {[...projects].filter(([id]) => !source.project_id || source.project_id === id)
             .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
+        </Select>
       </label>
       <label className="ws-field">目标频道
-        <select value={channel_id} disabled={!!source.channel_id || loading || !!error || !channels}
+        <Select value={channel_id} disabled={!!source.channel_id || loading || !!error || !channels}
           onChange={event => edit({ ...draft, channel_id: event.currentTarget.value })}>
           <option value="">{project_id ? "选择频道" : "先选择项目"}</option>
           {channel_id && !channels?.has(channel_id) && <option disabled value={channel_id}>{channel_id}</option>}
           {channels && [...channels].filter(([id]) => !source.channel_id || source.channel_id === id)
             .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-        </select>
+        </Select>
       </label>
     </div>
     {loading && <p role="status">正在读取项目和频道…</p>}

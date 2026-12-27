@@ -7,12 +7,14 @@ import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon, type IconName } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
 import { statusTone, timestamp, type StatusTone } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Facts, RecordView, TechnicalFacts } from "../../ui/RecordDisplay";
+import { Select } from "../../ui/Select";
 import type {
   AgentRun, Attempt, DiscoveredAgent, NativeReconcileReview, ProcessIdentity,
   ProviderBinary, ProviderInstallations, ProviderStatus, ReconcileInput, ReconcileResult, UnknownAttempt,
@@ -251,9 +253,9 @@ export function Providers({ context, write }: ViewProps) {
     ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
   ] as const).map(([source, result]) => result.error && <div key={source} className="ops-provider-error" role="alert">
     <span>{source}加载失败：{result.error}</span>
-    <button type="button" className="button-link" disabled={result.loading} onClick={result.retry}>
+    <Button type="button" variant="link" disabled={result.loading} onClick={result.retry}>
       {result.loading ? "正在读取…" : "重新读取" + source}
-    </button>
+    </Button>
   </div>);
 
   if (picked) {
@@ -290,18 +292,18 @@ export function Providers({ context, write }: ViewProps) {
           event.preventDefault();
           setKeyword("");
         }} />
-      <button type="button" className="button-secondary" disabled={write.busy} onClick={() =>
+      <Button type="button" variant="secondary" disabled={write.busy} onClick={() =>
         void write.send("/api/v1/providers/reprobe", "POST", null, {
           target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
-        })}>重新检测本机服务商</button>
+        })}>重新检测本机服务商</Button>
     </div>
     {write.feedback}
     {anyLoaded && trimmed && <p role="status" className="ops-provider-results muted">
       显示 {visibleCount} 项，共 {allRows.length} 项
-      <button type="button" className="button-link" onClick={() => {
+      <Button type="button" variant="link" onClick={() => {
         setKeyword("");
         indexRef.current?.querySelector("input")?.focus();
-      }}>清除筛选</button>
+      }}>清除筛选</Button>
     </p>}
     {warnings}
     {!anyLoaded ? !statuses.error && !installations.error && <p role="status">正在读取…</p> :
@@ -435,7 +437,7 @@ export function Runs({ context, write }: ViewProps) {
     list={<>
       {!selected && <h3 className="sr-only">运行列表</h3>}
       <label><span>按成员筛选<small>{scope}</small></span>
-        <select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
+        <Select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
           const member = event.target.value;
           changingFilter.current = true;
           if (!context.scope?.channel_id) linkRunMember(member);
@@ -444,7 +446,7 @@ export function Runs({ context, write }: ViewProps) {
         }}>
           <option value="">全部成员</option>
           {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
-        </select>
+        </Select>
       </label>
       <Data {...runs} label="运行列表" data={page} error={wrongPage ? "记录与当前筛选范围不符。" : runs.error}>
         {page && (page.items.length ? <SessionDirectory items={page.items} members={memberLabels} selected={listed?.id ?? selected?.id}
@@ -502,10 +504,10 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
   const accepted = cancellation?.id === execution.id && cancellation.project_id === run.project_id ? cancellation : undefined;
   return <>
     <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
-      {(local || related || tracing) && <button type="button" className="trace-open" ref={entry}
+      {(local || related || tracing) && <Button type="button" variant="ghost" size="sm" className="trace-open" ref={entry}
         aria-haspopup="dialog" aria-expanded={tracing} aria-busy={loadingTrace || undefined} onClick={() => setRequested(!tracing)}>
         <Icon name="runs" size={16} />{tracing ? "收起追踪" : "查看追踪"}
-      </button>}
+      </Button>}
     </RunSummary>
     {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
       <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</span> :
@@ -585,10 +587,10 @@ export function Reconcile({ context, write }: ViewProps) {
 
 function ProcessStart({ value }: { value: string }) {
   const [raw, setRaw] = useState(false);
-  return <button type="button" className="button-link process-start" aria-expanded={raw}
+  return <Button type="button" variant="link" className="process-start" aria-expanded={raw}
     onClick={() => setRaw(!raw)}>
     {raw ? value : timestamp(value, value)}
-  </button>;
+  </Button>;
 }
 
 type ReviewEvidence = { process: ProcessIdentity; review: NativeReconcileReview; version: number };
@@ -660,8 +662,8 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
       {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
       <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
       <div className="button-row">
-        <button type="button" className="button-secondary" aria-description="返回后需重新核验进程"
-          disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</button>
+        <Button type="button" variant="secondary" aria-description="返回后需重新核验进程"
+          disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</Button>
         <Submit label="确认二级对账" busy={write.busy} primary />
       </div>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>

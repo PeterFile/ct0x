@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AgentRun, Message } from "../../api/types";
 import { measuredRun, type MeasuredRun, type RunTrace } from "../trace/models";
+import { Button } from "../../ui/Button";
 import { id, type PanelContext } from "./shared";
 
 type Props = { run: AgentRun; context: PanelContext; measurement?: MeasuredRun };
@@ -52,10 +53,10 @@ export function RunMessageLinks({ run, context, measurement }: Props) {
   }
 
   return <div className="ops-actions run-message-links" role="group" aria-label="本轮消息">
-    {targets.trigger && <button type="button" className="button-ghost" disabled={!!state} onClick={() => void locate("trigger")}>定位触发消息</button>}
-    {targets.reply && <button type="button" className="button-ghost" disabled={!!state} onClick={() => void locate("reply")}>
+    {targets.trigger && <Button type="button" variant="ghost" size="sm" disabled={!!state} onClick={() => void locate("trigger")}>定位触发消息</Button>}
+    {targets.reply && <Button type="button" variant="ghost" size="sm" disabled={!!state} onClick={() => void locate("reply")}>
       {run.reply ? "定位成员回复" : "定位最近发言"}
-    </button>}
+    </Button>}
     {state && <span role="status">正在核对来源…</span>}
   </div>;
 }

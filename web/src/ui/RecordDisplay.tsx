@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../Icon";
+import { Button } from "./Button";
 import { EmptyState } from "./EmptyState";
 import { Accordion } from "./Accordion";
 import { formatDateTime, formatShortDateTime } from "./format";
@@ -58,19 +59,19 @@ export function TimeHint({
   if (!valid) {
     if (fallbackAsText) return <span>{empty}</span>;
     const text = Number.isFinite(time) ? empty : invalid;
-    return <button type="button" className={className ? `button-link ${className}` : "button-link"}
+    return <Button type="button" variant="link" className={className}
       aria-label={label ? `${label} ${text}` : text} aria-description={at} data-tip={at} data-tip-on-click>
       {text}
-    </button>;
+    </Button>;
   }
   const clock = !!sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
   const full = formatDateTime(at);
   const display = short ? formatShortDateTime(at) : clock ? clockTime.format(date) : full;
   const tip = short || clock ? `${full} ${at}` : at;
-  return <button type="button" className={className ? `button-link ${className}` : "button-link"}
+  return <Button type="button" variant="link" className={className}
     aria-label={label ? `${label} ${full}` : full} aria-description={tip} data-tip={tip} data-tip-on-click>
     <time dateTime={at}>{display}</time>
-  </button>;
+  </Button>;
 }
 
 export function RecordView({ listLabel, toolbar, detailLabel, createLabel, createStatus, showCreateLabel, createDisabled, selected, onSelect, list, children }: {
@@ -103,11 +104,11 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       }}>
       {(toolbar !== false || createLabel) && <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <button ref={create} type="button" className="icon-button" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <Button ref={create} type="button" variant="icon" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
-        </button> : <button ref={create} type="button" className={selected === null ? "button-secondary" : "primary"} disabled={createDisabled} onClick={() => onSelect(null)}>
+        </Button> : <Button ref={create} type="button" variant={selected === null ? "secondary" : "primary"} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
-        </button>)}
+        </Button>)}
       </div>}
       {list}
     </section>
@@ -115,9 +116,9 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       <button type="button" className="ops-return" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={16} /> 返回{listLabel}
       </button>
-      <button type="button" className="ops-collapse button-ghost" onClick={() => onSelect(undefined)}>
+      <Button type="button" variant="ghost" className="ops-collapse" onClick={() => onSelect(undefined)}>
         <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
-      </button>
+      </Button>
       {selected === null && <h3>{createLabel}{createStatus && <small> {createStatus}</small>}</h3>}
       {children}
     </section>}
