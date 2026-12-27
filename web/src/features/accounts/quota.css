@@ -395,7 +395,7 @@
 .quota-provider-summary[data-tone="warning"] .quota-summary-pct { color: var(--color-warning); }
 .quota-provider-summary[data-tone="danger"] .quota-summary-pct { color: var(--color-danger); }
 
-.quota-provider-action {
+.quota-provider-compact .quota-provider-action {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -408,11 +408,11 @@
   font-size: var(--text-meta);
   font-weight: var(--weight-normal);
 }
-.quota-provider-action:hover:not(:disabled) {
+.quota-provider-compact .quota-provider-action:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }
-.quota-provider-action[data-tone="warning"] {
+.quota-provider-compact .quota-provider-action[data-tone="warning"] {
   color: var(--color-warning);
 }
 

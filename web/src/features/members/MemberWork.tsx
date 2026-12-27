@@ -1,5 +1,6 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../../ui/Button";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, MemberName, useIdentity } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -42,9 +43,9 @@ function WorkTime({ at }: { at: string }) {
   if (!(date.getUTCFullYear() > 1)) return <small>时间未知</small>;
   const year = date.getFullYear();
   const stamp = formatDateTime(at) + " " + at;
-  return <button type="button" className="work-time" aria-label={"记录于 " + stamp} data-tip={stamp} data-tip-on-click>
+  return <Button type="button" variant="link" className="work-time" aria-label={"记录于 " + stamp} data-tip={stamp} data-tip-on-click>
     <time dateTime={at}>{year !== new Date().getFullYear() && year + "/"}{formatShortDateTime(at)}</time>
-  </button>;
+  </Button>;
 }
 
 function workStatus(item: MemberWorkItem, memberId: string, activity: ReturnType<typeof useMemberActivity>) {
@@ -85,8 +86,8 @@ function WorkRows({ rows, member, context, close }: {
             <small aria-hidden="true">{status}</small>
             <WorkTime at={item.created_at} />
           </div>
-          {item.kind === "turn" && <button type="button" aria-label={"用量 " + subject}
-            onClick={() => open(item, "usage")}>用量</button>}
+          {item.kind === "turn" && <Button type="button" variant="link" aria-label={"用量 " + subject}
+            onClick={() => open(item, "usage")}>用量</Button>}
         </div>;
       })}
     </div>;
@@ -130,9 +131,9 @@ function ProfileAvatarButton({ id, name, children }: { id: string; name: string;
       onClick={event => { if (event.target === event.currentTarget) close(); }}>
       <header className="ui-dialog-header">
         <h2>更换头像 <span>{name}</span></h2>
-        <button type="button" className="icon-button" aria-label="关闭头像编辑器" onClick={close}>
+        <Button type="button" variant="icon" aria-label="关闭头像编辑器" onClick={close}>
           <Icon name="close" />
-        </button>
+        </Button>
       </header>
       <AvatarEditor id={id} onClose={close} />
     </dialog>, document.body)}
@@ -372,8 +373,8 @@ function WorkRole({ role }: { role: string }) {
   }, [expanded, role]);
   return <div className="member-work-role" data-expanded={expanded}>
     <p ref={text}>{role}</p>
-    {clipped && <button type="button" className="button-link" aria-expanded={expanded}
-      onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</button>}
+    {clipped && <Button type="button" variant="link" aria-expanded={expanded}
+      onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</Button>}
   </div>;
 }
 
@@ -413,9 +414,9 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
       <div className="member-work-summary-meta">
         <span className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>当前 {statusText}</span>
         {member.role && member.role !== identity.suffix && <WorkRole role={member.role} />}
-        {context && <button type="button" className="button-link member-work-runs" onClick={() => context.onRuns(member)}>
+        {context && <Button type="button" variant="link" className="member-work-runs" onClick={() => context.onRuns(member)}>
           <Icon name="runs" size={14} />按此成员查看运行日志
-        </button>}
+        </Button>}
       </div>
     </div>
     {context && <>
@@ -436,8 +437,8 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
           <CursorPagination aria-label="工作记录分页"
             first={before ? { label: "回到最新", onClick: () => setBefore("") } : undefined}
             next={more ? { label: "查看更早记录", onClick: () => setBefore(more) } : undefined} />
-          {error && !loading && <button type="button" className="button-secondary"
-            onClick={() => setRetry(value => value + 1)}>重试读取工作记录</button>}
+          {error && !loading && <Button type="button" variant="secondary"
+            onClick={() => setRetry(value => value + 1)}>重试读取工作记录</Button>}
         </div>}
       </div>
     </>}

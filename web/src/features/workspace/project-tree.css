@@ -322,7 +322,7 @@
 }
 .tree-archive-controls .button-link { padding-inline: 0; color: var(--color-secondary); }
 .tree-archive-controls .button-link:hover { color: var(--color-heading); }
-.tree-settings-footer > .button-ghost:only-child { margin-inline-start: auto; }
+.tree-settings-footer > button[data-compact]:only-child { margin-inline-start: auto; }
 .tree-modal .ui-dialog-header h2 span {
   display: block;
   max-height: 4.5em;

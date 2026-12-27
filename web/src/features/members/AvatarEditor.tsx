@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "../../Avatar";
 
@@ -39,8 +40,8 @@ export function IdentityFields({ name, draft, automatic, onChange, onReset, busy
     {open && <div className="avatar-editor">
       <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
       <div className="button-row">
-        <button type="button" disabled={busy} onClick={onReset}>恢复默认头像</button>
-        <button type="button" disabled={busy} className="button-secondary" onClick={collapse}>收起头像选项</button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onReset}>恢复默认头像</Button>
+        <Button type="button" disabled={busy} variant="secondary" onClick={collapse}>收起头像选项</Button>
       </div>
     </div>}
   </div>;
@@ -99,9 +100,9 @@ export function AvatarEditor({ id, onClose }: { id: string; onClose: () => void 
     <AvatarOptions draft={draft} onChange={setDraft} />
     {error && <p role="alert">{error}</p>}
     <div className="button-row">
-      <button type="button" onClick={() => setDraft(defaultAppearance(id))}>恢复默认</button>
-      <button type="button" className="button-secondary" onClick={onClose}>取消</button>
-      <button type="submit" className="primary">保存头像</button>
+      <Button type="button" variant="ghost" onClick={() => setDraft(defaultAppearance(id))}>恢复默认</Button>
+      <Button type="button" variant="secondary" onClick={onClose}>取消</Button>
+      <Button type="submit" variant="primary">保存头像</Button>
     </div>
   </form>;
 }

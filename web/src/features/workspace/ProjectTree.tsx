@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
+import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
@@ -279,10 +280,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {unread > 0 && <small className="inbox-unread">未读 {unread}</small>}
           {count > 0 && <small className="notification-count">待答 {count}</small>}
         </button>
-        <button type="button" className="icon-button channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="设置"
+        <Button type="button" variant="icon" className="channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="设置"
           onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
           <Icon name="settings" size={16} />
-        </button>
+        </Button>
       </div>
       {child && <button type="button" className="tree-subarea" aria-current="page" onClick={child.onSelect}
         aria-label={`子区 ${child.title}`}><span>{child.title}</span></button>}
@@ -320,19 +321,19 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {!!unread && !allSourcesShown && <small className="inbox-unread">未读 {unread}</small>}
         </button>
         {active && <div className="tree-project-actions">
-          {!archived && !firstChannel && <button type="button" className="icon-button" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={() => show("channel")}>
+          {!archived && !firstChannel && <Button type="button" variant="icon" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={() => show("channel")}>
             <Icon name="plus" size={15} />
-          </button>}
-          <button type="button" className="icon-button" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="设置"
+          </Button>}
+          <Button type="button" variant="icon" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="设置"
             onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>
             <Icon name="settings" size={15} />
-          </button>
+          </Button>
         </div>}
       </div>
       {active && <div className="tree-project-children">
         {!channels && !error && <p role="status">正在读取频道…</p>}
         {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
-        {firstChannel && <button type="button" className="empty-create" onClick={() => show("channel")}>创建第一个频道</button>}
+        {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={() => show("channel")}>创建第一个频道</Button>}
         {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannelsOpen}
           onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)}>
           <summary>已归档频道<Icon name="down" size={13} /></summary>
@@ -353,8 +354,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       <div className="sidebar-header">
         <h1 tabIndex={0}>{workspace ?? "协作工作台"}</h1>
         {!emptyProjects && <div className="sidebar-header-actions">
-          <button type="button" className="icon-button" aria-label="新建项目" data-tip="新项目" onClick={() => show("project")}><Icon name="plus" size={16} /></button>
-          <button type="button" className="icon-button" aria-label="打开已有文件夹" data-tip="文件夹" onClick={() => show("folder")}><Icon name="folder" size={16} /></button>
+          <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={() => show("project")}><Icon name="plus" size={16} /></Button>
+          <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={() => show("folder")}><Icon name="folder" size={16} /></Button>
         </div>}
       </div>
       {notifications}
@@ -441,9 +442,9 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       {form && <form className="tree-modal-form" key={form} onSubmit={create}>
         <header className="ui-dialog-header">
           <h2 id="tree-title">{modalTitle}</h2>
-          {!discard && <button type="button" className="icon-button tree-create-close" disabled={busy} aria-label="关闭弹窗" onClick={closeModal}>
+          {!discard && <Button type="button" variant="icon" className="tree-create-close" disabled={busy} aria-label="关闭弹窗" onClick={closeModal}>
             <Icon name="close" size={16} /><span>取消</span>
-          </button>}
+          </Button>}
         </header>
         <div className="ui-dialog-body ws-form" inert={discard}>
           <label>
@@ -465,9 +466,9 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         <footer className="ui-dialog-footer">
           {discard ? <div className="tree-discard">
             <p role="alert">关闭会放弃本次填写的内容。</p>
-            <button type="button" className="button-secondary" autoFocus onClick={() => setDiscard(false)}>继续填写</button>
-            <button type="button" className="danger" onClick={() => show(null)}>放弃填写</button>
-          </div> : <button type="submit" className="primary" disabled={busy || (form === "folder" && !rootPath)}>{busy ? "正在创建…" : "创建"}</button>}
+            <Button type="button" variant="secondary" autoFocus onClick={() => setDiscard(false)}>继续填写</Button>
+            <Button type="button" variant="destructive" onClick={() => show(null)}>放弃填写</Button>
+          </div> : <Button type="submit" variant="primary" disabled={busy || (form === "folder" && !rootPath)}>{busy ? "正在创建…" : "创建"}</Button>}
         </footer>
       </form>}
     </dialog>, document.body)}

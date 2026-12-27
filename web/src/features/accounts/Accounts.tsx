@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ProviderStatus } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
@@ -36,8 +37,8 @@ function Login({ account, hint, check, busy }: { account: ProviderAccount; hint?
     <p>在运行工作台的电脑上打开终端，执行以下命令{hint && "，" + hint}。完成登录后再检查凭据。</p>
     <code>{account.login_command}</code>
     <div className="button-row">
-      <button type="button" onClick={copy}><Icon name="copy" size={14} />复制命令</button>
-      <button type="button" className="primary" disabled={busy} onClick={() => { setNotice(""); check(); }}>已登录，检查凭据</button>
+      <Button type="button" variant="secondary" onClick={copy}><Icon name="copy" size={14} />复制命令</Button>
+      <Button type="button" variant="primary" disabled={busy} onClick={() => { setNotice(""); check(); }}>已登录，检查凭据</Button>
       {notice && <small role="status">{notice}</small>}
     </div>
   </div>;
@@ -98,11 +99,11 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
       {supportsAccounts && <RoutingSettings context={context} accounts={accounts} providers={providers} write={write} view={routing} change={setRouting} />}
       <div className="account-heading account-list-heading">
         <span>账号列表{accounts.length > 0 && ` ${accounts.length}`}</span>
-        <button type="button" className="button-link" disabled={busy} onClick={() => {
+        <Button type="button" variant="link" disabled={busy} onClick={() => {
           if (panel?.kind === "login") select({ kind: "login", account: panel.account });
           result.retry();
           catalog.retry();
-        }}>刷新列表</button>
+        }}>刷新列表</Button>
       </div>
       {!groups.size && <p>当前服务商均未提供账号管理或额度查询。</p>}
     </Data>
@@ -120,18 +121,18 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             <small>{spec ? `${group.length} 个账号 默认使用${group.find(a => a.default)?.label ?? "本机登录配置"}` :
               driver?.capabilities.quota ? "仅支持查询本机额度" : "未取得服务商的账号配置，仅显示已保存的账号"}</small>
           </div>
-          {spec && <button type="button" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
+          {spec && <Button type="button" variant="secondary" aria-label={"添加 " + name + " 账号"} aria-expanded={adding} disabled={busy}
             onClick={() => select(adding ? undefined : { kind: "add", provider })}>
             <Icon name="plus" size={14} />添加账号
-          </button>}
+          </Button>}
         </header>
         {driver?.capabilities.quota && <AccountUsage provider={driver} write={write} />}
         {adding && <div className="account-editor">
           <Form onSubmit={data => add(provider, String(data.get("label")).trim())}>
             <label>账号别名<input name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" /></label>
             <div className="button-row">
-              <button type="submit" className="primary" disabled={busy}>添加并查看登录命令</button>
-              <button type="button" disabled={busy} onClick={() => select()}>取消</button>
+              <Button type="submit" variant="primary" disabled={busy}>添加并查看登录命令</Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => select()}>取消</Button>
             </div>
           </Form>
         </div>}
@@ -148,12 +149,12 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                 {warning && <small className="account-warning" role="status">{warning}</small>}
               </div>
               {spec && <div className="button-row">
-                <button type="button" disabled={busy} aria-expanded={mode === "login"}
+                <Button type="button" variant="ghost" size="sm" disabled={busy} aria-expanded={mode === "login"}
                   onClick={() => select(mode === "login" ? undefined : { kind: "login", account: account.id })}>
                   {account.auth_present ? "重新登录" : "登录"}
-                </button>
-                <button type="button" disabled={busy} aria-expanded={manage}
-                  onClick={() => select(manage ? undefined : { kind: "manage", account: account.id })}>管理</button>
+                </Button>
+                <Button type="button" variant="ghost" size="sm" disabled={busy} aria-expanded={manage}
+                  onClick={() => select(manage ? undefined : { kind: "manage", account: account.id })}>管理</Button>
               </div>}
             </div>
             {spec && driver?.capabilities.quota && <AccountUsage provider={driver} account={account} write={write} />}
@@ -166,22 +167,22 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
                   <label>备用顺序<Select name="priority" defaultValue={account.priority}>
                     {group.map(({ priority }) => <option key={priority} value={priority}>第 {priority} 位</option>)}
                   </Select></label>
-                  <button type="submit" className="primary" disabled={busy}>保存</button>
+                  <Button type="submit" variant="primary" disabled={busy}>保存</Button>
                 </div>
               </Form>
               <div className="button-row">
-                <button type="button" disabled={busy || (!account.default && (account.paused || !account.auth_present))}
+                <Button type="button" variant="secondary" disabled={busy || (!account.default && (account.paused || !account.auth_present))}
                   onClick={() => update(account, { default: !account.default }, account.default ? "已恢复本机默认配置。" : "已设为默认账号。")}>
                   {account.default ? "恢复本机默认" : "设为默认"}
-                </button>
-                <button type="button" disabled={busy}
+                </Button>
+                <Button type="button" variant="secondary" disabled={busy}
                   onClick={() => update(account, { paused: !account.paused }, account.paused ? "已恢复使用。" : "已暂停账号。")}>
                   {account.paused ? "恢复使用" : "暂停使用"}
-                </button>
-                <button type="button" disabled={busy} className="danger" onClick={event => {
+                </Button>
+                <Button type="button" disabled={busy} variant="destructive" className="account-remove" onClick={event => {
                   removal.current = event.currentTarget;
                   select({ kind: "remove", account: account.id });
-                }}>移除账号</button>
+                }}>移除账号</Button>
               </div>
               {account.default && <small>暂停默认账号后，将恢复本机默认配置。</small>}
               {!account.auth_present && !account.default && <small>登录并检查凭据后可设为默认账号。</small>}
@@ -197,19 +198,19 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
               {account.assignments?.some(item => item.fixed) &&
                 <small className="account-warning">请先切换固定使用此账号的成员和模板。</small>}
               <div className="button-row">
-                <button type="button" disabled={busy} className="danger-solid" onClick={() => remove(account)}>确认移除</button>
-                <button type="button" autoFocus disabled={busy} onClick={() => select({ kind: "manage", account: account.id })}>取消</button>
+                <Button type="button" disabled={busy} variant="destructive" onClick={() => remove(account)}>确认移除</Button>
+                <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={() => select({ kind: "manage", account: account.id })}>取消</Button>
               </div>
             </div>}
             {!!account.assignments?.length && <details className="account-assignments">
               <summary>{assignmentsLabel(account.assignments)}</summary>
               {account.assignments.map(item => <div key={item.kind + item.owner_id}>
                 {item.kind === "profile" ? "模板" : item.channel} {item.name} {item.fixed ? "固定使用" : "跟随默认"}
-                {spec && item.kind === "member" && <button type="button" className="button-link" disabled={busy || !!routing?.draft}
+                {spec && item.kind === "member" && <Button type="button" variant="link" disabled={busy || !!routing?.draft}
                   aria-label={`设置${item.name}的自动切换`} onClick={() => {
                     setRouting({ owner: item.owner_id });
                     document.getElementById("routing-toggle")?.focus();
-                  }}>自动切换</button>}
+                  }}>自动切换</Button>}
               </div>)}
             </details>}
           </article>;

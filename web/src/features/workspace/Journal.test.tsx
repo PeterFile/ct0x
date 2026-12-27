@@ -276,7 +276,7 @@ it("停止整项任务按项目、频道、任务和原原因核对，错回执�
   render(<Journal onRetry={retry} />);
   expect(screen.getByText(/重试可能撤销当前委托/)).toBeVisible();
   const submit = screen.getByRole("button", { name: "重试原请求" });
-  expect(submit).toHaveClass("danger");
+  expect(submit).toHaveAttribute("data-variant", "destructive");
   fireEvent.click(submit);
   expect(await screen.findByText("已收到停止任务请求的回执。")).toBeVisible();
   expect(retry).toHaveBeenCalledExactlyOnceWith(write, receipt);

@@ -3,6 +3,7 @@ import { documentPath, validVersions, type BotDocument } from "../../api/botDocu
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Page } from "../../api/types";
+import { Button } from "../../ui/Button";
 import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 
@@ -94,7 +95,7 @@ export function DocumentHistory({ bot, disk, disabled, restore }: {
   const version = items.find(item => item.revision === selected);
   return <section className="document-history ws-stack" aria-label="版本历史">
     {error ? <div role="alert">历史读取失败，{error}
-      <button type="button" className="button-link" onClick={retry}>重试读取历史</button>
+      <Button type="button" variant="link" onClick={retry}>重试读取历史</Button>
     </div> : !result.data ? <p role="status">正在读取版本历史…</p> : !items.length ?
       <p>暂无历史版本</p> : <div className="document-versions">
         {items.map(item => <button type="button" key={item.revision} aria-label={"查看版本 " + item.revision}
@@ -109,7 +110,7 @@ export function DocumentHistory({ bot, disk, disabled, restore }: {
     {version && !error && <>
       <VersionDiff disk={disk} version={version} />
       {version.revision !== disk.revision && <div className="button-row">
-        <button type="button" disabled={disabled} onClick={() => restore(version)}>恢复此版本</button>
+        <Button type="button" variant="secondary" disabled={disabled} onClick={() => restore(version)}>恢复此版本</Button>
       </div>}
     </>}
   </section>;

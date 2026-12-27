@@ -3,6 +3,7 @@ import { documentNames, type BotDocument, type DocumentKind } from "../../api/bo
 import type { Bot } from "../../api/types";
 import { Icon } from "../../Icon";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { Button } from "../../ui/Button";
 import { PageHeader } from "../../ui/PageHeader";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
@@ -35,7 +36,7 @@ function DocumentLocation({ path }: { path: string }) {
   }
   return <div className="document-location">
     <code>{path}</code>
-    <button type="button" className="icon-button" aria-label="复制路径" onClick={copy}><Icon name="copy" size={15} /></button>
+    <Button type="button" variant="icon" aria-label="复制路径" onClick={copy}><Icon name="copy" size={15} /></Button>
     {notice && <span role="status">{notice}</span>}
   </div>;
 }
@@ -114,25 +115,25 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
     {confirmation && <div className="template-exit">
       <p role="alert">{warning}</p>
       <div className="button-row">
-        <button type="button" ref={cancel} className="button-secondary" onClick={continueEditing}>继续编辑</button>
-        {!changed && <button type="button" className={confirmation.kind === "merge" ? "primary" : "danger"}
-          disabled={confirmation.kind !== "exit" && locked} onClick={confirm}>{actions[confirmation.kind]}</button>}
+        <Button type="button" ref={cancel} variant="secondary" onClick={continueEditing}>继续编辑</Button>
+        {!changed && <Button type="button" variant={confirmation.kind === "merge" ? "primary" : "destructive"}
+          disabled={confirmation.kind !== "exit" && locked} onClick={confirm}>{actions[confirmation.kind]}</Button>}
       </div>
     </div>}
     <fieldset className="ws-stack" disabled={busy || !!confirmation} aria-busy={busy}>
       <PageHeader rowClassName="page-heading" title={<h2>{bot.name}的文档</h2>}
-        actions={<button type="button" className="button-secondary" autoFocus onClick={() => leave(close)}>返回 Bot 列表</button>} />
+        actions={<Button type="button" variant="secondary" autoFocus onClick={() => leave(close)}>返回 Bot 列表</Button>} />
       <Tabs label="文档" items={documents} value={kind} className="document-tabs" panelClassName="ws-stack"
         activationMode="manual" focusPanel={false} onValueChange={next => { select(next); setHistory(false); }}>
         {kind === "memory" && <PageHeader rowClassName="page-heading" title={<h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>}
-          actions={<button type="button" className="button-secondary" ref={memoryButton}
+          actions={<Button type="button" variant="secondary" ref={memoryButton}
             disabled={!!draft || !!pending || !!memory?.draft || !!memory?.preview || memory?.result?.kind === "pending" || !!conflict}
-            onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</button>} />}
+            onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</Button>} />}
         {!memory && <p className="document-purpose">{purposes[kind]}可直接修改磁盘文件，界面会自动同步。适用内容会发送到 Bot 所在的执行主机和所选模型，请勿填写密钥。
           {kind === "memory" && (draft || pending || conflict) && "请先完成原文编辑，再管理记忆。"}
         </p>}
         {readError && <div role="alert">{readError}
-          <button type="button" className="button-link" onClick={reload}>重新读取文档</button>
+          <Button type="button" variant="link" onClick={reload}>重新读取文档</Button>
         </div>}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
           preview={previewMemory}
@@ -146,8 +147,8 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
           </p>}
           <div className="page-heading">
             <DocumentVersion file={disk} />
-            <button type="button" ref={historyButton} className="button-link" aria-expanded={history}
-              onClick={() => setHistory(value => !value)}><Icon name="journal" size={14} />版本历史</button>
+            <Button type="button" ref={historyButton} variant="link" aria-expanded={history}
+              onClick={() => setHistory(value => !value)}><Icon name="journal" size={14} />版本历史</Button>
           </div>
           {history && <DocumentHistory key={disk.revision} bot={bot.id} disk={disk} disabled={locked}
             restore={target => setConfirmation({ kind: "restore", target, revision: disk.revision })} />}
@@ -167,14 +168,14 @@ export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id"
             <p role="alert">{result.message}{pending && " 原请求仅在本次编辑期间保留。"}</p>}
           <div className="button-row document-actions">
             <span role="status">{busy ? "正在保存…" : result?.kind === "saved" ? result.message : ""}</span>
-            {pending ? <button type="button" className="primary" onClick={() => save("retry")}>重试原请求</button> :
+            {pending ? <Button type="button" variant="primary" onClick={() => save("retry")}>重试原请求</Button> :
               conflict ? <>
-                <button type="button" className="button-secondary" disabled={locked}
-                  onClick={() => setConfirmation({ kind: "disk", revision: disk.revision })}>使用磁盘内容</button>
-                <button type="button" className="primary" disabled={locked || !draft || tooLarge}
-                  onClick={() => setConfirmation({ kind: "merge", revision: disk.revision })}>保存合并结果</button>
-              </> : <button type="button" className="primary" disabled={locked || !draft || tooLarge}
-                onClick={() => save("edit")}>保存文档</button>}
+                <Button type="button" variant="secondary" disabled={locked}
+                  onClick={() => setConfirmation({ kind: "disk", revision: disk.revision })}>使用磁盘内容</Button>
+                <Button type="button" variant="primary" disabled={locked || !draft || tooLarge}
+                  onClick={() => setConfirmation({ kind: "merge", revision: disk.revision })}>保存合并结果</Button>
+              </> : <Button type="button" variant="primary" disabled={locked || !draft || tooLarge}
+                onClick={() => save("edit")}>保存文档</Button>}
           </div>
         </>}
       </Tabs>
