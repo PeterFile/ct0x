@@ -1,8 +1,10 @@
 package publication
 
 import (
-	"agentworkspace/internal/domain"
+	"strings"
 	"testing"
+
+	"agentworkspace/internal/domain"
 )
 
 func TestPromptPublicationInstructions(t *testing.T) {
@@ -325,6 +327,48 @@ func TestPublicationNamedWithdrawal(t *testing.T) {
 	for _, text := range []string{"「不要推送」", "他说「不要推送」", "例子：不要推送「web」。", "请把「不要推送」翻译成英文", "引用：别给「网页仓」建 PR。", "不要合并 PR。", "不要重复「请推送」"} {
 		if got := Message(domain.Scope{}, domain.MessageInput{Content: text}); got.Requested() {
 			t.Errorf("%s: %+v", text, got)
+		}
+	}
+}
+
+func TestPublicationNamedWithdrawalMirrorsGrant(t *testing.T) {
+	for _, name := range []string{"web", "agent-workspace-platform-v2", "engineering-workspace-integrations", strings.Repeat("a", 100)} {
+		command := "给「" + name + "」创建 PR"
+		for _, text := range []string{command, "取消" + command, "不要" + command + " 了", "别推送「" + name + "」了", "取消对「" + name + "」的自动发布"} {
+			want := Instruction{Revoke: true, Repository: name}
+			if text == command {
+				want = Instruction{Action: domain.PublicationCreate, Repository: name}
+			}
+			for _, got := range []Instruction{
+				Message(domain.Scope{}, domain.MessageInput{Content: text}),
+				Input(domain.WorkInput{Content: text}),
+				Task(domain.TaskInput{Title: text}),
+			} {
+				if got != want {
+					t.Errorf("%q: got %+v, want %+v", text, got, want)
+				}
+			}
+		}
+	}
+}
+
+func TestPublicationLiteralContent(t *testing.T) {
+	for _, preamble := range []string{
+		"添加这句文字", "增加一行内容", "添加这段内容", "添加以下内容", "添加这句原话",
+		"修改 README 添加一行", "新增一行", "修改标题成", "Add the following line", "Add this sentence",
+	} {
+		for _, line := range []string{"给「web」建 PR", "请推送", "别给「web」建 PR", "「给 web 建 PR」"} {
+			text := preamble + "\n" + line
+			for _, got := range []Instruction{
+				Message(domain.Scope{}, domain.MessageInput{Content: text}),
+				Input(domain.WorkInput{Content: preamble, Constraint: line}),
+				Task(domain.TaskInput{Title: "修改 README", Requirement: text}),
+				Task(domain.TaskInput{Title: "修改 README", Description: preamble, Requirement: line}),
+			} {
+				if got.Requested() {
+					t.Errorf("literal content %q issued a command: %+v", text, got)
+				}
+			}
 		}
 	}
 }
