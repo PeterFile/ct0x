@@ -22,6 +22,7 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   const refresh = vi.fn();
   const props = { providers: [], onMutation: refresh };
   const { rerender } = render(<Profiles {...props} />);
+  expect(screen.getByRole("heading", { level: 1, name: "预设模板" })).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("正在读取预设模板");
   rerender(<Profiles {...props} error="服务未响应" />);
   expect(screen.getByRole("alert")).toHaveTextContent("服务未响应");
@@ -41,6 +42,7 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   expect(expand).toHaveAttribute("aria-expanded", "true");
   rerender(<Profiles {...props} profiles={[]} />);
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/个模板$/)).toBeNull();
   expect(screen.getByText("暂无预设模板")).toBeVisible();
   expect(screen.getAllByRole("button", { name: "新建模板" })).toHaveLength(1);
 });

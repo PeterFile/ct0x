@@ -10,6 +10,7 @@ import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
+import { PageHeader } from "../../ui/PageHeader";
 import { Textarea } from "../../ui/Textarea";
 import { ProfileSummary } from "./ProfileSummary";
 import { ProfileEditor, SkillInput } from "./ProfileEditor";
@@ -604,11 +605,11 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   }
 
   return <div className="workspace-page ws-stack profiles">
-    <header className="page-heading">
-      <h1><Icon name="profiles" size={20} />预设模板</h1>
-      {!editor && !!shown?.length && <span className="profile-count">{shown.length} 个模板</span>}
-      {!editor && <button ref={create} className="primary" disabled={busy} onClick={() => open("create")}><Icon name="plus" size={16} /> 新建模板</button>}
-    </header>
+    <PageHeader rowClassName="page-heading profile-list-heading" title={<h1><Icon name="profiles" size={20} />预设模板</h1>}
+      badge={!editor && !!shown?.length && <span className="profile-count">{shown.length} 个模板</span>}
+      actions={!editor && <button type="button" ref={create} className="primary" disabled={busy} onClick={() => open("create")}>
+        <Icon name="plus" size={16} /> 新建模板
+      </button>} />
     {error && <div role="alert" className="profiles-error">
       <span>模板读取失败：{error}{profiles && " 当前列表可能未更新。"}</span>
       <button type="button" className="button-link" disabled={updating || busy}
