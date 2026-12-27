@@ -547,6 +547,9 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, directChatsPath, "", http.StatusCreated, func(q request, in domain.DirectChatInput, m domain.Mutation) (domain.DirectChat, error) {
 			return s.CreateDirectChat(q.ctx, in, m)
 		})),
+		localAccountRoute(change(http.MethodPost, directChatsPath+"/branches", "", http.StatusCreated, func(q request, in domain.BranchInput, m domain.Mutation) (domain.DirectChat, error) {
+			return s.CreateBranch(q.ctx, in, m)
+		})),
 		localAccountRoute(read(directChatPath+"/decisions", pageFields, func(q request) (domain.Page[domain.Decision], error) {
 			return s.DirectDecisions(q.ctx, q.id("chat"), q.page)
 		})),

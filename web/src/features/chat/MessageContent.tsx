@@ -136,7 +136,8 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
-export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names, discussion }: {
+export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names, discussion, staticLinks }: {
+  staticLinks?: boolean;
   discussion?: boolean;
   recipients?: readonly string[];
   names?: RecipientNames;
@@ -147,9 +148,10 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
   const plugins = discussion && /^## 方案[ \t]*\r?\n/.test(content) ? planPlugins : rehypePlugins;
   return <div className="chat-markdown">
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...plugins, highlightMentions(recipients, names)] : plugins} skipHtml
-      urlTransform={(url, key) => previewURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
+      urlTransform={(url, key) => staticLinks ? "" : previewURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
       components={{
         a: ({ href, children }) => {
+          if (staticLinks) return <span>{children}</span>;
           const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";

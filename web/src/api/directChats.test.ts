@@ -70,3 +70,73 @@ it("核对回执只接受原私聊原轮次的失败记录，错配或缺失时�
   expect(pendingWrites()).toEqual([]);
   expect(new Set(vi.mocked(fetch).mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key")))).toEqual(new Set([pending.key]));
 });
+
+it("只用锚点和分支配置创建会话，来源、配置或继承读位不符时沿用原请求重试", async () => {
+  const target = path + "/branches";
+  const source = { project_id: "p", channel_id: "c", subarea_id: "a", message_id: "delivery-gap:turn" };
+  const model = { provider_id: "local", model: "local-v2", thinking_level: "high" };
+  const body = { source, bot_id: "bot", title: "讨论的分支", model };
+  const branch = { source, source_title: "讨论", message_count: 2, anchor_message_id: "copy", model };
+  const receipt = { id: "new", project_id: "p", title: body.title, bot_id: "bot", branch, unread: 0,
+    through_message_id: "copy", last_message_id: "copy" };
+  for (const invalid of [null, {}, { bot_id: "other" }, { project_id: "other" }, { read_only: true }, { title: "其他" },
+    { unread: 1 }, { first_unread_message_id: "copy" }, { through_message_id: "other" }, { last_message_id: "other" },
+    { branch: null }, ...[{ source_title: "" }, { message_count: 0 }, { anchor_message_id: "other" },
+      { model: null }, { model: { ...model, model: "other" } }, { model: { ...model, thinking_level: "low" } },
+      { model: { ...model, provider_id: "other" } }, ...[{ message_id: "other" }, { project_id: "other" },
+        { channel_id: "other" }, { subarea_id: undefined }, { direct_chat_id: "d" }].map(change => ({ source: { ...source, ...change } })),
+    ].map(change => ({ branch: { ...branch, ...change } }))]) {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json(invalid && Object.keys(invalid).length ? { ...receipt, ...invalid } : invalid));
+    await expect(request(target, { ...post, body })).rejects.toThrow(/回执/);
+    expect(pendingWrites()).toEqual([{ ...post, path: target, body, key: expect.any(String) }]);
+  }
+  const [saved] = pendingWrites();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(receipt));
+  await expect(request(target, saved)).resolves.toEqual(receipt);
+  expect(pendingWrites()).toEqual([]);
+  for (const [url, init] of vi.mocked(fetch).mock.calls) {
+    expect(url).toBe(target);
+    expect(new Headers(init?.headers).get("Idempotency-Key")).toBe(saved.key);
+    expect(JSON.parse(String(init?.body))).toEqual(body);
+  }
+});
+
+it("私聊分支回执须属于原项目，不能指向原私聊或把原消息当成副本", async () => {
+  const target = path + "/branches";
+  const source = { direct_chat_id: "d", message_id: "m" };
+  const body = { source, bot_id: "bot", title: "分支" };
+  const branch = { source, source_title: "原私聊", message_count: 1, anchor_message_id: "copy" };
+  const receipt = { id: "new", project_id: "p", title: body.title, bot_id: "bot", branch, unread: 0,
+    through_message_id: "copy", last_message_id: "copy" };
+  for (const change of [{ id: "d" }, { project_id: undefined }, { project_id: "other" },
+    { branch: { ...branch, model: { provider_id: "unexpected" } } },
+    { branch: { ...branch, source: { ...source, direct_chat_id: "other" } } },
+    { branch: { ...branch, anchor_message_id: "m" }, through_message_id: "m", last_message_id: "m" }]) {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...receipt, ...change }));
+    await expect(request(target, { ...post, body, branchProject: "p" })).rejects.toThrow(/回执/);
+  }
+  const [saved] = pendingWrites();
+  await expect(request(target, { ...post, body, branchProject: "" })).rejects.toThrow(/原写入/);
+  expect(pendingWrites()).toEqual([saved]);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(receipt));
+  await expect(request(target, saved)).resolves.toEqual(receipt);
+  expect(pendingWrites()).toEqual([]);
+});
+
+it.each([
+  { source: { message_id: "m" } },
+  { source: { channel_id: "c", message_id: "m" } },
+  { source: { direct_chat_id: "d", project_id: "", message_id: "m" } },
+  { source: { direct_chat_id: "d", subarea_id: "s", message_id: "m" } },
+  { source: { direct_chat_id: "d", message_id: "m", sequence: 1 } },
+  { source: { project_id: "p", channel_id: "c", message_id: "" } },
+  { source: { project_id: "p", channel_id: "../c", message_id: "m" } },
+  { model: { provider_id: "", model: "unknown" } },
+  { model: { provider_id: "local", account_id: "x" } },
+  { source: null }, { model: null }, { content: "伪造原文" }, { project_id: "p" },
+])("拒绝重放夹带字段或来源不明的分支写入 %#", async change => {
+  const body = { source: { direct_chat_id: "d", message_id: "m" }, bot_id: "bot", ...change };
+  await expect(request(path + "/branches", { ...post, body })).rejects.toThrow(/私聊/);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(pendingWrites()).toEqual([]);
+});
