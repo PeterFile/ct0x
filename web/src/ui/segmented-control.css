@@ -1,19 +1,22 @@
 .ui-segments {
+  --segment-height: 28px;
+  --segment-padding: 4px;
+  isolation: isolate;
   display: flex;
   align-items: stretch;
   min-width: 0;
   max-width: 100%;
-  padding: 4px;
+  padding: var(--segment-padding);
   gap: 2px;
   background: var(--surface);
   border-radius: var(--radius-pill);
 }
-.ui-segments[data-compact] { display: inline-flex; }
+.ui-segments[data-compact] { display: inline-flex; --segment-height: 24px; }
 .ui-segments > button {
   position: relative;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 28px;
+  min-height: var(--segment-height);
   gap: 6px;
   padding: 0 6px;
   border: 0;
@@ -27,14 +30,15 @@
 .ui-segments[data-compact] > button {
   flex: 0 1 auto;
   padding-inline: 10px;
-  min-height: 24px;
   font-size: var(--text-compact);
 }
 .ui-segments > button:is([aria-pressed=true], :enabled:hover, :focus-visible) { color: var(--fg); }
 .ui-segments > button:focus-visible { outline: 2px solid var(--select); }
+.ui-segments > button[aria-pressed=true]:focus-visible { background-color: transparent; }
 .ui-segment-mark {
   position: absolute;
   inset: 0;
+  z-index: -1;
   pointer-events: none;
   background: var(--track-strong);
   box-shadow: var(--shadow-btn-secondary);
@@ -63,7 +67,7 @@
   text-overflow: ellipsis;
 }
 @media (pointer: coarse) {
-  .ui-segments > button, .ui-segments[data-compact] > button { min-height: 44px; }
+  .ui-segments, .ui-segments[data-compact] { --segment-height: 44px; }
 }
 @media (forced-colors: active) {
   .ui-segments > button[aria-pressed=true] { border: 2px solid Highlight; }

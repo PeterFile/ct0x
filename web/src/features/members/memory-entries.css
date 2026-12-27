@@ -43,7 +43,10 @@
 @container (max-width: 30rem) {
   .memory-scopes { grid-template-columns: minmax(0, 1fr); }
 }
-.memory-views { flex-wrap: wrap; }
+.ui-segments.memory-views {
+  flex-wrap: wrap;
+  border-radius: calc(var(--segment-height) / 2 + var(--segment-padding));
+}
 .ui-segments.memory-views > button { min-width: max-content; }
 @container (max-width: 18rem) {
   .ui-segments.memory-views { border-radius: var(--radius-overlay); }
