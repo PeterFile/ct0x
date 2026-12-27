@@ -143,10 +143,10 @@ function ProfileAvatarButton({ id, name, children }: { id: string; name: string;
 function ProfileValue({ label, value }: { label: string; value: string }) {
   const [expanded, setExpanded] = useState(false);
   if (value.length <= 18) return <span>{label} <code>{value}</code></span>;
-  return <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded}
+  return <Button type="button" variant="link" role="menuitem" tabIndex={-1} aria-expanded={expanded}
     aria-label={label + " " + value} onClick={() => setExpanded(current => !current)}>
     {label}<code>{value}</code><Icon name="down" size={13} />
-  </button>;
+  </Button>;
 }
 
 function ProfileRole({ role }: { role: string }) {
@@ -156,17 +156,17 @@ function ProfileRole({ role }: { role: string }) {
   const long = first.length > 36 || first !== role;
   return <div className="profile-role">
     <p>{!long || expanded ? role : first.length > 36 ? Array.from(first).slice(0, 36).join("") + "…" : first}</p>
-    {long && <button type="button" className="button-link" role="menuitem" tabIndex={-1}
-      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</button>}
+    {long && <Button type="button" variant="link" role="menuitem" tabIndex={-1}
+      aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{expanded ? "收起角色" : "完整角色"}</Button>}
   </div>;
 }
 
 function ProfileSkills({ skills }: { skills: string[] }) {
   const [expanded, setExpanded] = useState(false);
   return <div className="profile-skills">
-    <button type="button" role="menuitem" tabIndex={-1} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+    <Button type="button" variant="link" role="menuitem" tabIndex={-1} aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
       技能 {skills.length}<Icon name="down" size={13} />
-    </button>
+    </Button>
     {expanded && <ul aria-label="技能">{skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
   </div>;
 }
@@ -249,8 +249,8 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
   return <>
     <div className="profile-header" role="presentation">
       <div className="profile-header-actions" role="presentation">
-        {context && <button ref={moreButton} type="button" role="menuitem" tabIndex={-1}
-          className="icon-button" aria-label="更多操作" data-tip="更多"
+        {context && <Button ref={moreButton} type="button" role="menuitem" tabIndex={-1}
+          variant="icon" aria-label="更多操作" data-tip="更多"
           aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen(value => !value)}
           onKeyDown={event => {
             if (event.key === "Escape" && moreOpen) {
@@ -260,11 +260,11 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
             }
           }}>
           <Icon name="more" size={16} />
-        </button>}
-        <button type="button" role="menuitem" tabIndex={-1}
-          className="icon-button work-close" aria-label="关闭成员资料" onClick={close}>
+        </Button>}
+        <Button type="button" role="menuitem" tabIndex={-1}
+          variant="icon" className="work-close" aria-label="关闭成员资料" onClick={close}>
           <Icon name="close" size={16} />
-        </button>
+        </Button>
       </div>
       <div className="profile-avatar-wrap">
         {canEdit && !member.bot_id ? <ProfileAvatarButton key={member.id} id={member.id}
@@ -296,17 +296,17 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       {skills.length > 0 && <ProfileSkills skills={skills} />}
     </div>
     {(recipient || canEdit) && <div className="work-tools" role="group" aria-label="成员快捷操作">
-      {canEdit && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
+      {canEdit && <Button type="button" variant="ghost" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="profile-agent-button"
         onClick={() => choose(() => context.onEdit?.(member.id))}>
         <Icon name="settings" size={16} />Agent 设置
-      </button>}
-      {canEdit && botId && context.onDocuments && <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
+      </Button>}
+      {canEdit && botId && context.onDocuments && <Button type="button" variant="ghost" role="menuitem" tabIndex={-1} aria-haspopup="dialog"
         className="profile-agent-button" onClick={() => choose(() => context.onDocuments?.({ id: botId, name }))}>
         <Icon name="file" size={16} />Bot 文档
-      </button>}
-      {recipient && <button type="button" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
+      </Button>}
+      {recipient && <Button type="button" variant="ghost" role="menuitem" tabIndex={-1} className="profile-mention-button" onClick={() => choose(onRecipient)}>
         <Icon name="at" size={16} />{recipientTarget ? `设为「${recipientTarget}」的收件人` : "设为消息接收者"}
-      </button>}
+      </Button>}
     </div>}
     {context && moreOpen && createPortal(<div ref={moreMenu} className="member-popup profile-more-menu"
       data-member-popup-sub="true" role="menu" aria-label={`${name}${identity.suffix ? " " + identity.suffix : ""}的更多操作`}

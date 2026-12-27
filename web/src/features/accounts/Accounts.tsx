@@ -4,6 +4,7 @@ import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accou
 import type { ProviderStatus } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
+import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { ProviderIcon } from "../operations/ProviderIcon";
@@ -129,7 +130,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
         {driver?.capabilities.quota && <AccountUsage provider={driver} write={write} />}
         {adding && <div className="account-editor">
           <Form onSubmit={data => add(provider, String(data.get("label")).trim())}>
-            <label>账号别名<input name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" /></label>
+            <Input label="账号别名" name="label" autoFocus required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" placeholder="例如：工作账号" />
             <div className="button-row">
               <Button type="submit" variant="primary" disabled={busy}>添加并查看登录命令</Button>
               <Button type="button" variant="secondary" disabled={busy} onClick={() => select()}>取消</Button>
@@ -163,7 +164,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
             {manage && <div className="account-editor" key={account.revision} hidden={mode === "remove"}>
               <Form onSubmit={data => update(account, { label: String(data.get("label")).trim(), priority: Number(data.get("priority")) }, "已保存账号设置。")}>
                 <div className="account-fields">
-                  <label>账号别名<input name="label" defaultValue={account.label} required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" /></label>
+                  <Input label="账号别名" name="label" defaultValue={account.label} required pattern="(?=.*\S).{1,64}" title="请输入 1 至 64 个字符" />
                   <label>备用顺序<Select name="priority" defaultValue={account.priority}>
                     {group.map(({ priority }) => <option key={priority} value={priority}>第 {priority} 位</option>)}
                   </Select></label>

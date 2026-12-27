@@ -1039,9 +1039,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     channels.revision === channelRevision && !channel);
   const treeVisible = layout === "full" || (mobile && visiblePane === "list");
   const previous = origins.at(-1);
-  const inboxBack = previous && !page && <button type="button" className="notification-button inbox-back" onClick={() => history.back()}>
+  const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
-  </button>;
+  </Button>;
   const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">

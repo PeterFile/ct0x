@@ -2,7 +2,7 @@ import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
 import { Button } from "../../ui/Button";
-import { Select } from "../../ui/FormControls";
+import { SelectField } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
 import { channelPath, usePage, type PanelContext } from "./shared";
 
@@ -95,7 +95,7 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
     {open && <div className="task-source-body">
       <Data {...page} label="频道原话">
         {messages.length ? <div className="ws-stack">
-          <Select label="本频道中你发过的消息" name="source" selected={source?.id ?? ""}
+          <SelectField label="本频道中你发过的消息" name="source" selected={source?.id ?? ""}
             onChange={preview => change({ preview, before: page.before })}
             options={messages.map(message => [message.id, `#${message.sequence} ${excerpt(message.content)}`])}
             placeholder="选择一条消息" />

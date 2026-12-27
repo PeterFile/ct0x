@@ -158,19 +158,26 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   expect(deleteDialog).toHaveTextContent("关联的私聊将保留为只读历史");
   expect(deleteDialog).toHaveTextContent("不再使用项目记忆和文件");
   expect(deleteDialog).toHaveTextContent("不能预览或下载");
-  const confirmInput = within(deleteDialog).getByRole("textbox", { name: "输入名称 核心平台 确认" });
+  const confirmInput = within(deleteDialog).getByRole<HTMLInputElement>("textbox", { name: "输入名称 核心平台 确认" });
   expect(confirmInput.tagName).toBe("INPUT");
   expect(confirmInput).toHaveAttribute("type", "text");
   expect(confirmInput).toHaveAttribute("name", "confirm_name");
   expect(confirmInput).toHaveFocus();
-  expect(confirmInput.closest("label")?.querySelectorAll(":scope > span.ws-field-label")).toHaveLength(1);
+  expect(confirmInput.labels).toHaveLength(1);
+  expect(confirmInput.labels![0].querySelectorAll(":scope > span.ws-field-label")).toHaveLength(1);
+  expect(confirmInput.labels![0]).toHaveTextContent("输入名称 核心平台 确认");
+  expect(confirmInput).toBeRequired();
   expect(footerLabels(deleteDialog)).toEqual(["返回设置", "确认永久删除"]);
 
   const confirmButton = within(deleteDialog).getByRole("button", { name: "确认永久删除" });
   expect(confirmButton).toBeDisabled();
   fireEvent.change(confirmInput, { target: { value: "核心平台 " } });
   expect(confirmButton).toBeDisabled();
+  expect(confirmInput).toHaveAccessibleDescription(/将永久删除.*请核对完整名称及首尾空格。/);
+  expect(confirmInput).toBeInvalid();
   fireEvent.change(confirmInput, { target: { value: "核心平台" } });
+  expect(confirmInput).toBeValid();
+  expect(new FormData(confirmInput.form!).getAll("confirm_name")).toEqual(["核心平台"]);
   expect(confirmButton).toBeEnabled();
 
   fireEvent.click(confirmButton);

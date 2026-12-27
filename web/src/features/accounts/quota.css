@@ -489,7 +489,7 @@
   padding: 4px 6px;
   border-top: var(--border-rule);
 }
-.quota-popover-link {
+.quota-popover-footer .quota-popover-link {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -507,7 +507,7 @@
 .quota-popover-link svg {
   color: var(--color-muted);
 }
-.quota-popover-link:hover:not(:disabled) {
+.quota-popover-footer .quota-popover-link:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }

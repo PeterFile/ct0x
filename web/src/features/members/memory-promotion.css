@@ -8,6 +8,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .memory-promotion .button-row { justify-content: flex-end; }
+.memory-promotion textarea { resize: vertical; }
 .memory-promotion code { white-space: normal; }
 .memory-promotion .technical-facts summary {
   padding-block: var(--space-2);
@@ -42,5 +43,5 @@
   color: var(--color-text);
 }
 @media (pointer: coarse) {
-  .memory-promotion :is(button, input, select, summary) { min-height: 44px; }
+  .memory-promotion :is(button, select, summary), .memory-promotion .ui-field > div { min-height: 44px; }
 }

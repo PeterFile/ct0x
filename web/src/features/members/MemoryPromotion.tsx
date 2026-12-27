@@ -1,12 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { BotMemory, MemoryItem } from "../../api/botMemory";
 import { ApiError, errorText } from "../../api/client";
 import { activeMemory, confirmPromotion, previewPromotion, type PromotionFields,
   type PromotionPreview, type PromotionSource } from "../../api/memoryPromotion";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { Select } from "../../ui/Select";
+import { Textarea } from "../../ui/Textarea";
 import { useMemoryScopes, type Scopes } from "./MemoryScopes";
 import "./memory-promotion.css";
 
@@ -36,13 +38,11 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
   source: MemoryItem; draft: PromotionFields; edit: (fields: PromotionFields) => void; scopes: Scopes; disabled: boolean;
 }) {
   function field(name: keyof typeof labels, rows?: number) {
-    const props = { name, "aria-label": labels[name], value: draft[name] ?? "", autoComplete: "off",
-      required: name !== "conditions", spellCheck: false,
-      onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-        edit({ ...draft, [name]: event.currentTarget.value }) };
-    return <label className="ws-field"><span>{labels[name]}{!props.required && "（选填）"}</span>
-      {rows ? <textarea rows={rows} {...props} /> : <input {...props} />}
-    </label>;
+    const required = name !== "conditions";
+    const props = { name, label: labels[name] + (required ? "" : "（选填）"), "aria-label": labels[name], required,
+      value: draft[name] ?? "", autoComplete: "off", spellCheck: false,
+      onValueChange: (value: string) => edit({ ...draft, [name]: value }) };
+    return rows ? <Textarea rows={rows} autoGrow={false} {...props} /> : <Input {...props} />;
   }
   const { projects, channels, loading, error } = scopes;
   const { project_id, channel_id } = draft;

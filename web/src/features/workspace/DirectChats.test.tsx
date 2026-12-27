@@ -292,6 +292,7 @@ it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送�
   const view = render(<App />);
   const first = await chooseBot();
   expect(first.getByRole("combobox", { name: "关联项目" })).toHaveValue("");
+  expect(first.getByRole("textbox", { name: "私聊名称" })).toHaveFocus();
   fireEvent.click(first.getByRole("button", { name: "开始私聊" }));
   await screen.findByRole("heading", { name: bot.name });
   expect(location.hash).toBe("#aw?direct=" + a);

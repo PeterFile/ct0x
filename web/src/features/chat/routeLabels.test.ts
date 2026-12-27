@@ -54,6 +54,14 @@ it("范围变化、不可用的收件人和已处理的补充不会被安排详�
     .toEqual({ text: "负责人已处理 部分指定成员不可用" });
 });
 
+it("负责人已接收的补充不把取消重复唤醒显示为投递停止", () => {
+  expect(resolved("任务已收到新的输入", { work_input_state: "received", queue_state: "suppressed" }).text)
+    .toBe("负责人已收到");
+  expect(resolved("任务已收到新的输入，部分指定成员当前不可用", { work_input_state: "processed", queue_state: "suppressed" }).text)
+    .toBe("负责人已处理 部分指定成员不可用");
+  expect(resolved("", { work_input_state: "queued", queue_state: "suppressed" }).text).toBe("有投递已停止");
+});
+
 it.each([
   ["请选择一位可接手的频道成员", "待答 请选择一位接手人"],
   ["请指名要接手的频道成员", "待答 请指名接手人"],

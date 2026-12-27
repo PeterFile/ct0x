@@ -62,6 +62,24 @@ it("资料卡保留完整长角色、配置和技能，收件人指向当前草�
   expect(mention).toHaveBeenCalledTimes(1);
 });
 
+it("Bot 资料卡可用方向键选择文档，打开后关闭菜单并归还焦点", () => {
+  const onDocuments = vi.fn();
+  render(<MemberWork value={{ ...work, onDocuments }}>
+    <MemberAvatar member={{ ...member, bot_id: "bot-1" }} onRecipient={vi.fn()} />
+  </MemberWork>);
+  const trigger = screen.getByRole("button", { name: "成员头像 小林" });
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = screen.getByRole("menu", { name: "小林" });
+  fireEvent.keyDown(menu, { key: "ArrowUp" });
+  const documents = within(menu).getByRole("menuitem", { name: "Bot 文档" });
+  expect(documents).toHaveFocus();
+  expect(documents).toHaveAttribute("aria-haspopup", "dialog");
+  fireEvent.click(documents);
+  expect(onDocuments).toHaveBeenCalledExactlyOnceWith({ id: "bot-1", name: "小林" });
+  expect(menu).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
 it("同名者已由职责区分时只显示一次，待答读取失败不能当作没有待答", () => {
   const profile = { ...member, role: "调研" };
   const other = { ...member, role: "复核", id: "other" };

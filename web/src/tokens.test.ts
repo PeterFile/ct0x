@@ -139,6 +139,18 @@ describe("design tokens and base cascade", () => {
     }
   });
 
+  it("keeps native submit styles separate from shared button variants", () => {
+    const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
+    const submit = ":where(.ops) button[type=submit]:where(:not(.ui-kit))";
+    const fallback = ".ops button[type=submit]:not(.ui-kit, .danger, .icon-button, .button-link)";
+
+    expect(stylesSource).not.toMatch(/^(?:button)?\.(?:primary|button-secondary|button-ghost|danger-solid|ui-card)(?![\w-])/m);
+    expect(extractCssBlock(stylesSource, submit)).toContain("background: var(--color-brand)");
+    expect(extractCssBlock(stylesSource, submit + ":hover:not(:disabled)")).toContain("background: var(--color-brand-hover)");
+    expect(extractCssBlock(operationsSource, fallback)).toContain("background: var(--color-control)");
+    expect(extractCssBlock(operationsSource, fallback + ":hover:not(:disabled)")).toContain("background: var(--color-control-hover)");
+  });
+
   it("scopes danger hover to buttons and excludes range inputs from text-field borders", () => {
     expect(stylesSource).not.toMatch(/^\.danger:hover/m);
     expect(stylesSource).toContain("button.danger:hover:not(:disabled)");

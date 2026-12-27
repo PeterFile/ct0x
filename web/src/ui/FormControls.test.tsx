@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { Check, Field, Form, optional, Search, Select, Submit, value } from "./FormControls";
+import { Check, Field, Form, optional, Search, SelectField, Submit, value } from "./FormControls";
 
 it("Form 阻止默认提交并尊重 readOnly，value 与 optional 修剪空白", () => {
   const submit = vi.fn();
@@ -96,30 +96,35 @@ it("Field 由原生校验阻止缺失项，保留字段修改并省略禁用值"
   expect(save).toHaveBeenCalledExactlyOnceWith([["name", "草稿"], ["description", " 一\n二 "]]);
 });
 
-it("Select 仅渲染原生下拉框并支持占位项与受控变更", () => {
+it("SelectField 仅渲染原生下拉框并支持占位项与受控变更", () => {
   const onChange = vi.fn();
-  render(
-    <Select
+  const field = (selected: string) => (
+    <SelectField
       label="任务类型"
       name="kind"
       placeholder="请选择类型"
-      selected=""
+      initial="general"
+      selected={selected}
       options={[["general", "通用"], ["coding", "编码"]]}
       onChange={onChange}
-    />,
+    />
   );
+  const { rerender } = render(field(""));
   const select = screen.getByRole("combobox", { name: "任务类型" });
   expect(select.tagName).toBe("SELECT");
   expect(within(select).getAllByRole("option").map(item => item.textContent)).toEqual(["请选择类型", "通用", "编码"]);
   fireEvent.change(select, { target: { value: "coding" } });
   expect(onChange).toHaveBeenCalledExactlyOnceWith("coding");
+  expect(select).toHaveDisplayValue("请选择类型");
+  rerender(field("coding"));
+  expect(select).toHaveDisplayValue("编码");
 });
 
-it("Select 拦截必填占位项，只提交所选值，重置后恢复初始值", () => {
+it("SelectField 拦截必填占位项，只提交所选值，重置后恢复初始值", () => {
   const submit = vi.fn();
   render(<Form onSubmit={data => submit([...data.entries()])}>
-    <Select label="来源" name="source" placeholder="请选择来源" options={[["message", "消息"]]} required />
-    <Select label="终端程序" name="provider" initial="local" options={[["remote", "远程"], ["local", "本机"]]} />
+    <SelectField label="来源" name="source" placeholder="请选择来源" options={[["message", "消息"]]} required />
+    <SelectField label="终端程序" name="provider" initial="local" options={[["remote", "远程"], ["local", "本机"]]} />
     <Submit label="保存" busy={false} />
   </Form>);
   const source = screen.getByRole("combobox", { name: "来源" });

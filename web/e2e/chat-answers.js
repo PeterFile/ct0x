@@ -39,7 +39,7 @@ async page => {
   await question.hover();
   await button(question, "回复").click();
   await button(page, "发送答复").waitFor();
-  const files = page.getByRole("list", { name: "随消息发送的附件" });
+  const files = page.getByRole("list", { name: "聊天框文件与附件", exact: true });
   await page.locator('input[type="file"]').setInputFiles({ name: "样本.txt", mimeType: "text/plain", buffer: Buffer.from("仅附件") });
   await button(files, "样本.txt").waitFor();
   await button(page, "发送").waitFor();

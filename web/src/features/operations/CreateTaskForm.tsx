@@ -4,7 +4,7 @@ import { Dialog } from "../../ui/Dialog";
 import { pendingWrites } from "../../api/client";
 import type { Task, TaskInput } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
-import { Select, Submit } from "../../ui/FormControls";
+import { SelectField, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
 import { PeoplePicker } from "./PeoplePicker";
@@ -111,7 +111,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       }}><span>说明、类型和负责人</span>{!draft.showOptions && summary && <small>{summary}</small>}</summary>
       <div className="task-create-options-body">
         <Textarea label="说明与约束" name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} />
-        <Select name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
+        <SelectField name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
         <small>{draft.repository_ids?.length ? "选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。" :
           "独立工作树用于分开编辑。文件和命令权限由 CLI 管理。"}</small>
