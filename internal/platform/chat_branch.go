@@ -70,7 +70,8 @@ func (s *Service) CreateBranch(ctx context.Context, in domain.BranchInput, m dom
 	}
 	var chat domain.DirectChat
 	var point branchPoint
-	return guardedMutation(ctx, s, "create_chat_branch", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
+	var admission directAdmission
+	result, err := guardedMutation(ctx, s, "create_chat_branch", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
 		var err error
 		point, err = s.branchPoint(tx, in.Source)
 		if err != nil {
@@ -86,7 +87,10 @@ func (s *Service) CreateBranch(ctx context.Context, in domain.BranchInput, m dom
 			input.Title = string(title[:min(len(title), 117)]) + "的分支"
 		}
 		branch := &domain.ChatBranch{Source: in.Source, SourceTitle: point.title, Model: in.Model}
-		admission, err := s.directAdmission(ctx, tx, domain.DirectChat{DirectChatInput: input, Branch: branch,
+		if in.Worktree != nil {
+			branch.Worktree = &domain.BranchWorktree{BranchWorktreeInput: *in.Worktree}
+		}
+		admission, err = s.directAdmission(ctx, tx, domain.DirectChat{DirectChatInput: input, Branch: branch,
 			WorkspaceID: workspace.ID, NodeID: s.defaultNode}, "", false)
 		if err != nil {
 			return err
@@ -102,12 +106,40 @@ func (s *Service) CreateBranch(ctx context.Context, in domain.BranchInput, m dom
 		if err := copyBranchMessages(tx, chat, point.through); err != nil {
 			return domain.DirectChat{}, err
 		}
+		if base := chat.Branch.Worktree; base != nil {
+			head, err := branchHead(ctx, admission.repository)
+			if err != nil {
+				return domain.DirectChat{}, err
+			}
+			if head != base.BaseCommit {
+				return domain.DirectChat{}, branchBaseChanged
+			}
+			base.RepositoryName = admission.repository.Name
+		}
 		if err := tx.InsertChatBranch(chat); err != nil {
 			return domain.DirectChat{}, err
 		}
 		emit(events, domain.EventDirectChat, domain.Scope{}, chat.ID)
 		return tx.DirectChat(chat.ID)
 	})
+	if err == nil && in.Worktree != nil && result.ID != chat.ID {
+		err = s.read(ctx, func(r domain.Reader) error {
+			current, err := s.directChat(r, result.ID)
+			if err != nil {
+				return err
+			}
+			if current.Branch == nil || current.Branch.Worktree == nil || current.Branch.Worktree.BranchWorktreeInput != *in.Worktree ||
+				current.Branch.Source != in.Source || current.ProjectID != point.projectID || current.BotID != in.BotID {
+				return domain.PreconditionFailed
+			}
+			_, err = s.directAdmission(ctx, r, current, "", false)
+			return err
+		})
+		if err != nil {
+			return domain.DirectChat{}, err
+		}
+	}
+	return result, err
 }
 
 var branchInternalLink = regexp.MustCompile(`(?i)(?:https?://[^/\s\x60]+)?/api/v1/[^\s)\]>"'\x60]+|file://[^\s)\]>"'\x60]+`)
