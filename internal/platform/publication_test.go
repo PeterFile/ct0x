@@ -2,6 +2,7 @@ package platform_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -594,4 +595,71 @@ func TestPublicationStaleReceipt(t *testing.T) {
 		}
 	}
 	f.expectWrites(t, "push create merge")
+}
+
+func TestPublicationLegacyReceipt(t *testing.T) {
+	for _, mode := range []string{"matching", "different-seal", "missing-receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newPublicationFixture(t)
+			push := f.preview(t, domain.PublicationPush)
+			f.remote(t, push)
+			f.perform(t, domain.PublicationPush, push.Confirmation, "push")
+			create := f.preview(t, domain.PublicationCreate)
+			f.write(t, "lose-receipt", "")
+			legacy := f.perform(t, domain.PublicationCreate, create.Confirmation, "create").WorktreePublication
+			if legacy.Action != domain.PublicationCreate || legacy.Status != "uncertain" || legacy.PullRequest != 0 {
+				t.Fatal("missing interrupted PR creation")
+			}
+			legacy.Action = domain.PublicationRefresh
+			if mode == "different-seal" {
+				legacy.Revision = strings.Repeat("a", 64)
+			}
+			if err := f.db.Update(f.ctx, func(tx domain.Transaction) error {
+				for _, id := range []string{"first-refresh", "last-refresh"} {
+					legacy.Version++
+					legacy.UpdatedAt = time.Now().UTC()
+					if err := tx.SaveWorktreePublication(legacy); err != nil {
+						return err
+					}
+					if mode == "missing-receipt" && id == "first-refresh" {
+						continue
+					}
+					m := key(id)
+					k := domain.IdempotencyRecord{Operation: "publish_worktree:" + string(legacy.AttemptID), ActorID: domain.LocalUser,
+						ScopeID: legacy.ProjectID, Key: m.Key, PayloadSHA256: m.PayloadSHA256, CreatedAt: legacy.UpdatedAt}
+					if _, err := tx.ReserveIdempotency(k); err != nil {
+						return err
+					}
+					raw, err := json.Marshal(domain.PublicationView{WorktreePublication: legacy})
+					if err != nil {
+						return err
+					}
+					k.Result = raw
+					if err := tx.CompleteIdempotency(k); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.restart(t, f.db)
+			f.write(t, "stale.json", publicationRepository(push, "", "", true))
+			if stale := f.perform(t, domain.PublicationRefresh, "", "stale"); stale.Status != "uncertain" || stale.PullRequest != 0 {
+				t.Fatal("branch alone confirmed a legacy PR creation")
+			}
+			if err := os.Remove(filepath.Join(f.commands, "fail")); err != nil {
+				t.Fatal(err)
+			}
+			want := "uncertain"
+			if mode == "matching" {
+				want = "succeeded"
+			}
+			got := f.perform(t, domain.PublicationRefresh, "", "observe")
+			if got.Status != want || got.PullRequest != 42 || got.PublishedHead != push.Head {
+				t.Errorf("legacy receipt after observing PR #%d: got %s, want %s", got.PullRequest, got.Status, want)
+			}
+			f.expectWrites(t, "push create")
+		})
+	}
 }
