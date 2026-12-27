@@ -5,6 +5,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDeleteReceipt, ScopeUpdate } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Select } from "../../ui/Select";
 import { deferredDialog } from "../../ui/deferredView";
 
 const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
@@ -53,7 +54,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   return <div className="tree-default">
     <label className="ws-field">
       <span className="ws-field-label">默认接话人</span>
-      <select name="default_chat_member_id" value={selected} aria-describedby={hint}
+      <Select name="default_chat_member_id" value={selected} aria-describedby={hint}
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
         {!ready ? <option disabled value={selected}>{error ? "接话人读取失败" : "正在读取接话人"}</option> : <>
           {!previous && <option value={current} disabled>{original}</option>}
@@ -61,7 +62,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
             <option value={selected} disabled>原选择不可用，请重新选择</option>}
           {eligible.map(member => <option key={member.id} value={member.id}>{memberLabel(member, eligible)}</option>)}
         </>}
-      </select>
+      </Select>
     </label>
     <small id={hint}>默认接话人同时管理频道。改选不改变任务负责人。</small>
     {ready && selected !== current && <small>改选前 {original}</small>}

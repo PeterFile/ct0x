@@ -3,6 +3,7 @@ import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accou
 import { errorText, request } from "../../api/client";
 import type { DriverSpec } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { Select } from "../../ui/Select";
 
 export function AccountField({ provider, owner, changed }: { provider?: DriverSpec; owner?: string; changed: boolean }) {
   const [choices, setChoices] = useState<ProviderAccount[]>();
@@ -39,12 +40,12 @@ export function AccountField({ provider, owner, changed }: { provider?: DriverSp
   const account = choices.find(account => account.id === selected);
   return <div className="member-account">
     <label>执行账号
-      <select name={changed || choice !== undefined ? "account" : undefined} value={selected} onChange={event => setChoice(event.target.value)}>
+      <Select name={changed || choice !== undefined ? "account" : undefined} value={selected} onChange={event => setChoice(event.target.value)}>
         <option value="">跟随默认账号 {primary?.label ?? "本机配置"}</option>
         {choices.map(item => <option key={item.id} value={item.id} disabled={item.paused || !item.auth_present}>
           固定使用 {item.label}{item.paused ? "（已暂停）" : item.auth_present ? "" : "（未登录）"}
         </option>)}
-      </select>
+      </Select>
     </label>
     {account && <input type="hidden" name="auth_revision" value={account.auth_revision} />}
     <small>{choices.length === 0 ? "请在工作区设置的“账号与额度”中添加账号。" :

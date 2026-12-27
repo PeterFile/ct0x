@@ -6,6 +6,7 @@ import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Select } from "../../ui/Select";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
 import { Button } from "../../ui/Button";
@@ -181,11 +182,11 @@ export function NewDirectChat({ list, projects, branch, close }: {
           </AgentDirectory>
           <small>更改只对本分支生效，不会修改 Bot 的默认设置。</small>
         </fieldset> : <label><span className="ws-field-label">关联项目</span>
-          <select value={projectId} disabled={busy} onChange={event => setProjectId(event.target.value)}>
+          <Select value={projectId} disabled={busy} onChange={event => setProjectId(event.target.value)}>
             <option value="">不关联项目</option>
             {projectId && !choices?.some(project => project.id === projectId) && <option value={projectId} disabled>项目已不可用</option>}
             {choices?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
+          </Select>
         </label>}
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
         {bots.error && <p role="alert">Bot 读取失败，{bots.error} <Button type="button" variant="link" onClick={refresh}>重新读取</Button></p>}

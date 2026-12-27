@@ -1,6 +1,7 @@
 import type { AnswerInput, Decision, DecisionOption, Member, Task } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { recipientNames } from "../chat/mentions";
+import { Select } from "../../ui/Select";
 
 export type HandoverDraft = { option: string; member: string; permanent: boolean };
 
@@ -92,12 +93,12 @@ export function HandoverChoices({ decision, members, info, loading, error, load,
     {error && <p role="alert">原频道成员读取失败　{error}</p>}
     {!members && decision.channel_id && !loading && (decision.author_member_id === "platform" || error) &&
       <Button type="button" variant="secondary" onClick={load}>{error ? "重新读取频道成员" : "从原频道选择成员"}</Button>}
-    {decision.author_member_id === "platform" && available && <label>改派给<select value={draft.member} onChange={event =>
+    {decision.author_member_id === "platform" && available && <label>改派给<Select value={draft.member} onChange={event =>
       update({ member: event.target.value, option: "", permanent: false })}>
       <option value="">选择成员</option>
       {missing && <option value={draft.member} disabled>原选择已不可用</option>}
       {available.map(member => <option key={member.id} value={member.id}>{names.get(member.id)?.recipient}</option>)}
-    </select></label>}
+    </Select></label>}
     {fixed && <label className="decision-option decision-permanent">
       <input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} />
       <span>转为固定成员<small>交接时将{names.get(chosenMember.id)?.recipient}转为频道固定成员，不再限定于当前任务。</small></span>

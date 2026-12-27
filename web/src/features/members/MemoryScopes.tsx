@@ -4,6 +4,7 @@ import { api, errorText, projectPath } from "../../api/client";
 import { readPages, useCatalog } from "../../api/queries";
 import type { Channel, Project } from "../../api/types";
 import type { MemoryDraft } from "./useBotDocuments";
+import { Select } from "../../ui/Select";
 
 function names(items: (Project | Channel)[]) {
   const seen = new Set<string>();
@@ -76,20 +77,20 @@ export function ScopeFields({ draft, edit, scopes }: {
   const { project_id, channel_id } = draft;
   return <div className="memory-scopes">
     <label className="ws-field">适用项目
-      <select value={project_id ?? ""} disabled={scopes.projectsLocked}
+      <Select value={project_id ?? ""} disabled={scopes.projectsLocked}
         onChange={event => edit({ ...draft, project_id: event.currentTarget.value || undefined, channel_id: undefined })}>
         <option value="">此 Bot 跨频道</option>
         {project_id && !projects.has(project_id) && <option disabled value={project_id}>{project_id}</option>}
         {[...projects].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
+      </Select>
     </label>
     <label className="ws-field">适用频道
-      <select value={channel_id ?? ""} disabled={!project_id || !channels || loading || !!error}
+      <Select value={channel_id ?? ""} disabled={!project_id || !channels || loading || !!error}
         onChange={event => edit({ ...draft, channel_id: event.currentTarget.value || undefined })}>
         <option value="">{project_id ? "项目内全部频道" : "先选择项目"}</option>
         {channel_id && !channels?.has(channel_id) && <option disabled value={channel_id}>{channel_id}</option>}
         {channels && [...channels].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
+      </Select>
     </label>
   </div>;
 }
