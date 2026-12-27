@@ -89,6 +89,8 @@ export function NewDirectChat({ list, projects, branch, close }: {
     providers.error ? "Agent 能力读取失败。" : worktreeUnavailable(agent);
   const worktree = useBranchWorktree(project, unavailable, list.projectRevision + providerRevision + revision);
   const blocked = busy || loading || !!bots.error || !!branch?.chat?.read_only || worktree.enabled && !worktree.base;
+  const recovery = pending && !busy && (!bot || blocked)
+    ? <p role="alert">分支创建结果待确认。请关闭窗口，到「写入待确认」核对原请求。</p> : null;
   const name = branch ? "分支" : "私聊";
   const description = branch && <p className="branch-description">
     复制「{branch.title}」中截至此处的历史，包含这条消息。创建时不会重发，附件只保留名称。
@@ -149,9 +151,9 @@ export function NewDirectChat({ list, projects, branch, close }: {
     </header>
     {!bot ? <div className="ui-dialog-body">
       {description}
-      <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
-        retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />
-      {!loading && !bots.error && !bots.data?.length && <button type="button" className="button-secondary"
+      {recovery ?? <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
+        retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />}
+      {!recovery && !loading && !bots.error && !bots.data?.length && <button type="button" className="button-secondary"
         onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
       <div className="ui-dialog-body ws-form">
@@ -186,7 +188,7 @@ export function NewDirectChat({ list, projects, branch, close }: {
         </label>}
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
         {bots.error && <p role="alert">Bot 读取失败，{bots.error} <button type="button" className="button-link" onClick={refresh}>重新读取</button></p>}
-        {failure && <p role="alert">{failure}</p>}
+        {recovery ?? (failure && <p role="alert">{failure}</p>)}
       </div>
       <footer className="ui-dialog-footer">
         <button type="submit" className="primary" disabled={blocked}>

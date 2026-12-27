@@ -11,6 +11,7 @@ import (
 var (
 	branchCommit          = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 	branchBaseChanged     = domain.Problem{Code: domain.PreconditionFailed, Message: "仓库或基准提交已变化，请重新预览后再创建分支"}
+	branchCheckoutFailed  = domain.Problem{Code: domain.PreconditionFailed, Message: "无法从固定提交创建独立工作树，原文件已保留。请检查仓库、Git 版本和私聊目录。"}
 	branchCheckoutChanged = domain.Problem{Code: domain.PreconditionFailed, Message: "无法核对分支工作树或 Git 元数据，已保留原文件并停止执行"}
 )
 
@@ -133,7 +134,7 @@ func (s *Service) prepareDirectWork(ctx context.Context, j *directJob) (string, 
 	}
 	checkout, err := workspacefs.CreateBranchWorktree(ctx, parent, j.repository, j.chat.Branch.Worktree.BaseCommit)
 	if err != nil {
-		return "", "", domain.Problem{Code: domain.PreconditionFailed, Message: "无法从固定提交创建独立工作树，请检查仓库、Git 版本和私聊目录，原文件已保留"}
+		return "", "", branchCheckoutFailed
 	}
 	err = s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		if err := check(tx); err != nil {

@@ -5,6 +5,7 @@ import { branchesPath } from "../../api/directChats";
 import type { DirectChat } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { BranchOrigin, NewDirectChat } from "./DirectChats";
+import { Journal } from "./Journal";
 
 stubDialogMethods();
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
@@ -203,6 +204,36 @@ it("代码分支错回执后锁定原请求，重试沿用仓库、提交、项�
     expect(JSON.parse(String(init.body))).toEqual(saved.body);
     expect(new Headers(init.headers).get("Idempotency-Key")).toBe(saved.key);
   }
+});
+
+it("断线后 Agent 刷新使基准失效，提示到写入待确认核对同一请求", async () => {
+  const { submit, list, props, rerender } = setup();
+  submit.mockRejectedValueOnce(Error("断线"));
+  await enable();
+  await screen.findByText(primaryPin.base_commit);
+  fireEvent.click(create());
+  expect(await screen.findByRole("button", { name: "重试原请求" })).toBeEnabled();
+  const [saved] = pendingWrites();
+  rerender(<NewDirectChat {...props} list={{ ...list, providerRevision: 1 }} />);
+  await screen.findByText(/原基准已失效/);
+  expect(screen.getByText(/到「写入待确认」核对原请求/)).toBeVisible();
+  expect(screen.queryByText(/可使用原请求重试/)).not.toBeInTheDocument();
+  expect(button("重试原请求")).toBeDisabled();
+  expect(button("重新核对基准")).toBeDisabled();
+  expect(toggle()).toBeDisabled();
+  expect(button("关闭新建分支")).toBeEnabled();
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(pendingWrites()).toEqual([saved]);
+  const onRetry = vi.fn();
+  submit.mockResolvedValueOnce(Response.json({ ...result, branch: { ...branch, worktree: primaryBase } }));
+  rerender(<Journal onRetry={onRetry} projects={[project]} directChats={[chat]} />);
+  fireEvent.click(button("重试原请求"));
+  await waitFor(() => expect(onRetry).toHaveBeenCalledTimes(1));
+  expect(submit).toHaveBeenCalledTimes(2);
+  const [init] = submit.mock.calls[1];
+  expect(new Headers(init.headers).get("Idempotency-Key")).toBe(saved.key);
+  expect(JSON.parse(String(init.body))).toEqual(saved.body);
+  expect(pendingWrites()).toEqual([]);
 });
 
 it.each(["移除", "更换标识", "修改项目", "更换提交"])("断线时另一个窗口已%s原请求，弹窗不能重发", async operation => {

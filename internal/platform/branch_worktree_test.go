@@ -531,7 +531,10 @@ func TestBranchWorktreePreservesUnregisteredFiles(t *testing.T) {
 	f.reopen(t)
 	f.directState(t, c.ID, domain.RunFailed)
 	f.directSend(t, c.ID, "恢复中断的准备")
-	f.directState(t, c.ID, domain.RunFailed)
+	status := f.directState(t, c.ID, domain.RunFailed)
+	if !strings.Contains(status.Reason, "工作树") || !strings.Contains(status.Reason, "保留") || strings.Contains(status.Reason, checkout) {
+		t.Fatalf("未说明检出失败并保留文件，或泄露了本机路径 %q", status.Reason)
+	}
 	select {
 	case <-f.p.runs:
 		t.Fatal("未确认归属的工作树仍交给驱动")

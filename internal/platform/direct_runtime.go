@@ -167,6 +167,9 @@ func directResult(t domain.DirectTurn, j directJob, p directPlan, proof ordinary
 	if r.State == domain.RunNotStarted && t.AcceptedAt == nil && r.AcceptedAt == nil && r.Usage == nil && r.FirstCallUsage == nil &&
 		r.Accounting == nil && len(r.UsageCalls) == 0 && len(r.Tools) == 0 && !r.ToolsCropped && len(r.Phases) == 0 && !r.PhasesCropped &&
 		(stoppedBeforeLaunch(t.Turn) && (r.Process.PID == 0 || proof.absent && proof.process == r.Process) || ordinaryKernelTerminal(t.Turn, proof, &r)) {
+		if p.req.CWD == "" && runErr == branchCheckoutFailed {
+			return domain.RunNotStarted, branchCheckoutFailed.Message
+		}
 		return domain.RunNotStarted, "私聊未启动，请核对执行环境、账号和 Bot 设置"
 	}
 	if !proof.absent || proof.process != t.Process || t.Process != r.Process || r.BoundaryEnforcement != domain.BoundaryEnforced ||
