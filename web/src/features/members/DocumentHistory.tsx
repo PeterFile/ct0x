@@ -4,6 +4,7 @@ import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Page } from "../../api/types";
 import { timestamp } from "../../ui/format";
+import { CursorPagination } from "../../ui/Pagination";
 
 export const documentSources = { initial: "初始文档", disk: "磁盘编辑", editor: "界面编辑", restore: "历史恢复", conflict: "冲突副本" };
 
@@ -102,10 +103,9 @@ export function DocumentHistory({ bot, disk, disabled, restore }: {
           {disk.revision === item.revision && <span>当前</span>}
         </button>)}
       </div>}
-    {(before || more) && <div className="button-row">
-      {before && <button type="button" className="button-link" onClick={() => setBefore("")}>回到最新版本</button>}
-      {more && more !== before && <button type="button" className="button-link" onClick={() => setBefore(more)}>查看更早版本</button>}
-    </div>}
+    <CursorPagination aria-label="版本历史分页"
+      first={before ? { label: "回到最新版本", onClick: () => setBefore("") } : undefined}
+      next={more && more !== before ? { label: "查看更早版本", onClick: () => setBefore(more) } : undefined} />
     {version && !error && <>
       <VersionDiff disk={disk} version={version} />
       {version.revision !== disk.revision && <div className="button-row">
