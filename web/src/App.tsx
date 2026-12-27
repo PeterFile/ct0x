@@ -45,7 +45,7 @@ import { Journal } from "./features/workspace/Journal";
 import { objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { ProjectTree } from "./features/workspace/ProjectTree";
-import { DirectHeader, directTitles } from "./features/workspace/DirectChats";
+import { DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
@@ -945,11 +945,16 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? sidebarPage : undefined;
   const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
+  const directNavigation: DirectList = {
+    chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
+    open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); },
+  };
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
     const visible = !inbox && !page && (!mobile || (pane === "chat" && !panel));
     if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
+      branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
       messageRevision={directMessageRevision} activityFresh={status === "live"}
       decisionsByMessage={directQuestions.pending} answersByMessage={directQuestions.history} onAnswer={refreshDecisions}
@@ -961,6 +966,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onRetryUpload={entry => void chatUploads.retry(entry)} onRemoveUpload={chatUploads.remove}
       onOpenTask={openTask} onDecision={reopenDecision} onSent={refreshDirect} />;
     return <Chat key={`${areaLocation}:${restoredChat}`} path={path} subareaId={areaId} onLocate={locateMessage}
+      branchList={directNavigation}
       onDeadLetters={(trigger, messageId) => setDeadLetters({ path, trigger, messageId })}
       experienceShares={!areaId && !scopeArchived ? shares.items : undefined}
       onOpenExperience={({ id, keyword, before }) => {
@@ -1034,8 +1040,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
-      direct={{ chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
-        open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); } }}
+      direct={directNavigation}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
@@ -1051,7 +1056,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}
         decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
-        onRefreshQuestions={refreshQuestions} questionRevision={decisionRevision + directRevision}
+        onRefreshQuestions={() => { invalidate("project"); refreshQuestions(); }} questionRevision={decisionRevision + directRevision}
         inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
     notice={<>
       {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
