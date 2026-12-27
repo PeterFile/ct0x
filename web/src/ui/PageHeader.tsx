@@ -16,9 +16,10 @@ export function PageHeader({
   title, breadcrumb, badge, metadata, actions, tabs, children, className = "",
   rowClassName = "flex min-w-0 flex-wrap items-start justify-between gap-3",
 }: PageHeaderProps) {
-  const heading = typeof title === "string" ? <h1 className="text-2xl leading-7 font-semibold text-fg">{title}</h1> : title;
+  const heading = typeof title === "string" ? <h1 className="text-2xl leading-7 font-bold tracking-normal text-fg">{title}</h1> : title;
+  const inset = breadcrumb || tabs ? "px-2.5 pt-2" : "";
   return (
-    <header className={`ui-kit min-w-0 ${className}`}>
+    <header className={`ui-kit min-w-0 ${inset} ${className}`}>
       {breadcrumb && <div className="-mx-1.5 -mt-1 mb-2.5">{breadcrumb}</div>}
       <div className={rowClassName}>
         {badge || badge === 0 || metadata || metadata === 0 ? (
