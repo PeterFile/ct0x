@@ -70,6 +70,8 @@ func TestPromptPublicationInstructions(t *testing.T) {
 		{"Do not merge. Please open a pull request.", domain.PublicationCreate, ""},
 		{"Please push the changes and open a PR", domain.PublicationCreate, ""},
 		{"Fix API, then push.", domain.PublicationPush, ""},
+		{"修复第一行报错，完成后推送", domain.PublicationPush, ""},
+		{"Add the line chart, then push.", domain.PublicationPush, ""},
 		{"Open a PR for this task.", domain.PublicationCreate, ""},
 		{"If the checks pass, open a PR.", "", ""},
 		{"don't merge, push and open a PR", domain.PublicationCreate, ""},
@@ -324,7 +326,7 @@ func TestPublicationNamedWithdrawal(t *testing.T) {
 			t.Errorf("%s: %+v", text, got)
 		}
 	}
-	for _, text := range []string{"「不要推送」", "他说「不要推送」", "例子：不要推送「web」。", "请把「不要推送」翻译成英文", "引用：别给「网页仓」建 PR。", "不要合并 PR。", "不要重复「请推送」"} {
+	for _, text := range []string{"「不要推送」", "他说「不要推送」", "例子：不要推送「web」。", "请把「不要推送」翻译成英文", "引用：别给「网页仓」建 PR。", "不要合并 PR。", "不要重复「请推送」", "不要合并 PR 了", "取消「给 web 建 PR」"} {
 		if got := Message(domain.Scope{}, domain.MessageInput{Content: text}); got.Requested() {
 			t.Errorf("%s: %+v", text, got)
 		}
@@ -348,6 +350,24 @@ func TestPublicationNamedWithdrawalMirrorsGrant(t *testing.T) {
 					t.Errorf("%q: got %+v, want %+v", text, got, want)
 				}
 			}
+		}
+	}
+}
+
+func TestPublicationWithdrawalScope(t *testing.T) {
+	name := strings.Repeat("a", 256)
+	for _, tc := range []struct {
+		text string
+		want Instruction
+	}{
+		{"给「" + name + "」建 PR", Instruction{}},
+		{"取消给「" + name + "」建 PR", Instruction{Revoke: true, Repository: name}},
+		{"不要给 " + name + " 仓库建 PR 了", Instruction{Revoke: true, Repository: name}},
+		{"别给「web」和「" + name + "」建 PR", Instruction{Revoke: true, AmbiguousRepository: true}},
+		{"修复后不要给「web」建 PR", Instruction{Revoke: true, Work: true, Repository: "web"}},
+	} {
+		if got := Message(domain.Scope{}, domain.MessageInput{Content: tc.text}); got != tc.want {
+			t.Errorf("%q: got %+v, want %+v", tc.text, got, tc.want)
 		}
 	}
 }
