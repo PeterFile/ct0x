@@ -95,3 +95,21 @@ it("禁用标签时无法编辑或移除，且不参与提交", () => {
   expect(screen.queryByRole("button")).toBeNull();
   expect(new FormData(field.closest("form")!).has("skills")).toBe(false);
 });
+
+it("移除标签后，按住回车不会触发新焦点的操作，重新按键仍然生效", () => {
+  const save = vi.fn();
+  const editor = render(<ChipInput label="技能" defaultValue={["写作"]} validate={null} />);
+  render(<button onKeyDown={save}>保存</button>);
+  const remove = screen.getByRole("button", { name: "移除 写作" });
+  const next = screen.getByRole("button", { name: "保存" });
+  fireEvent.keyDown(remove, { key: "Enter" });
+  fireEvent.click(remove);
+  editor.unmount();
+  next.focus();
+  expect(fireEvent.keyDown(next, { key: "Enter", repeat: true })).toBe(false);
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.keyDown(next, { key: "Enter", repeat: true, isComposing: true });
+  fireEvent.keyDown(next, { key: "Enter", repeat: true, keyCode: 229 });
+  fireEvent.keyDown(next, { key: "Enter" });
+  expect(save).toHaveBeenCalledTimes(3);
+});
