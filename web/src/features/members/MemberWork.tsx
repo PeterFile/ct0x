@@ -1,5 +1,8 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, MemberName, useIdentity } from "../../Avatar";
@@ -273,7 +276,7 @@ export function WorkMenu({ member, recipientTarget, onRecipient, close }: { memb
       <div className="profile-heading" role="presentation">
         <div className="profile-name-row" role="presentation">
           <MemberName id={member.id} distinguish>{name}</MemberName>
-          {isAdmin && <span className="profile-admin-badge">管理员</span>}
+          {isAdmin && <Badge size="sm">管理员</Badge>}
         </div>
         <small className="work-status" data-tone={member.status === "left" ? "neutral" : tone}>{statusText}</small>
       </div>
@@ -430,8 +433,9 @@ export function MemberWorkPanel({ member, onClose }: { member: Member; onClose: 
       <div className="member-work-records" ref={records} tabIndex={-1} role="region"
         aria-label={before ? "较早工作记录" : "最近工作记录"}>
         {loading ? <p role="status">正在读取工作记录…</p> : error ?
-          <p role="alert">工作记录读取失败：{error}</p> : !rows.length ?
-            <p role="status">{before ? "没有更早的记录" : "暂无工作记录"}</p> :
+          <AlertBanner size="sm" variant="danger" announce={false}
+            title={<span role="alert">工作记录读取失败：{error}</span>} /> : !rows.length ?
+            <EmptyState compact variant="no-results" title={before ? "没有更早的记录" : "暂无工作记录"} /> :
             <WorkRows rows={rows} member={member} context={context} close={onClose} />}
         {(before || more || (error && !loading)) && <div className="member-work-pages">
           <CursorPagination aria-label="工作记录分页"

@@ -249,9 +249,10 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     <div className="picker-layout">
       <Input className="picker-search" ref={search} type="search" leadingIcon={<Icon name="search" size={16} />}
         placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型" value={query} onValueChange={setQuery} />
-      {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
-        <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
-        <Button type="button" variant="link" onClick={directory.retry}>重试</Button>
+      {directory.error && !directory.loading && <div className="picker-failure" data-empty={unavailable}>
+        <AlertBanner variant="danger" size="sm" className="w-full"
+          title={<>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</>}
+          action={{ label: "重试", onClick: directory.retry }} />
       </div>}
       {unavailable ? directory.loading && <p role="status">正在读取 Agent 目录…</p> : agent ? <div className="picker-columns">
         <div className="picker-column picker-agents" role="group" aria-label="Agent">

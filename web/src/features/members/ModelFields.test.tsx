@@ -77,7 +77,15 @@ it("目录未到、读取失败和搜索无匹配保留不同原因及查询，�
   expect(button("应用选择")).toBeDisabled();
   fireEvent.click(button("重试"));
   expect(retry).toHaveBeenCalledOnce();
+  rerender(view(false, "更新失败", [base]));
+  expect(screen.getByRole("alert")).toHaveTextContent("更新失败 当前显示上次读取的目录。");
+  expect(search()).toHaveValue("local");
+  expect(button("本机助手")).toBeEnabled();
+  fireEvent.click(button("重试"));
+  expect(retry).toHaveBeenCalledTimes(2);
+  expect(fields()).toEqual(original);
   rerender(view(false, undefined, [base]));
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(search()).toHaveValue("local");
   fireEvent.change(search(), { target: { value: "missing" } });
   expect(screen.getByRole("status")).toHaveTextContent("没有匹配");

@@ -2,6 +2,8 @@ import { useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } fro
 import { memoryContent, type CandidateQuery, type MemoryAction, type MemoryCandidate,
   type MemoryFields, type MemoryItem, type PendingCandidate } from "../../api/botMemory";
 import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { useDialogEntry } from "../../ui/Dialog";
 import { formatDateTime, timestamp } from "../../ui/format";
@@ -230,9 +232,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
     if (choice) dismiss();
     else stop();
   }}>
-    {readError && <div role="alert">{readError}
-      <Button type="button" variant="link" onClick={reload}>重新读取记忆</Button>
-    </div>}
+    {readError && <AlertBanner size="sm" variant="danger" title={readError}
+      action={{ label: "重新读取记忆", onClick: reload }} />}
     {!disk && !readError && <p role="status">正在读取记忆…</p>}
     {disk && <>
       {disk.conflict && <p role="alert" className="document-conflict">
@@ -240,9 +241,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
         请返回「编辑原文」核对磁盘内容和成对的条目标记。
       </p>}
       {scopes.loading && <p role="status">正在读取项目和频道…</p>}
-      {scopes.error && <div role="alert">项目或频道读取失败，{scopes.error}
-        <Button type="button" variant="link" onClick={scopes.retry}>重新读取范围</Button>
-      </div>}
+      {scopes.error && <AlertBanner size="sm" variant="danger" title={`项目或频道读取失败，${scopes.error}`}
+        action={{ label: "重新读取范围", onClick: scopes.retry }} />}
       {choice && <div className="template-exit">
         <div role="alert" className={!changed && choice.action === "approve" ? "memory-approval" : undefined}>
           {changed ? "文档已变更，请重新核对。" :
@@ -348,7 +348,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
               <Button type="button" variant="primary" ref={add} disabled={locked} onClick={() => start()}>新增记忆</Button>
             </div>
           </div>
-          {!disk.items.length && !disk.conflict && <p className="document-purpose">暂无记忆，可新增条目或直接编辑原文。</p>}
+          {!disk.items.length && !disk.conflict && <EmptyState compact announce={false}
+            title="暂无记忆，可新增条目或直接编辑原文。" />}
           {page.controls && <div className="memory-organization-actions">{page.controls}</div>}
           {page.visible.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (page.start + index + 1)}
             ref={index === 0 ? page.first : undefined} key={item.id}>

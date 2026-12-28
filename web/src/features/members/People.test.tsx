@@ -419,6 +419,29 @@ it("模板读取与空状态分开，失败可以重读，始终保留空白创�
   expect(screen.queryByText("更换模板")).toBeNull();
 });
 
+it("成员表单核对模板失败只重读目录，保留改过的姓名并禁止提交", () => {
+  const retry = vi.fn();
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const view = (error?: string) => <Members path={channel} members={[]} profiles={[template]} providers={[pi]}
+    catalog={{ loading: false, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(view());
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  pick(/林青/);
+  const input = screen.getByLabelText("名称");
+  fireEvent.change(input, { target: { value: "当前草稿" } });
+  rerender(view("目录暂不可用"));
+  expect(screen.getByRole("alert")).toHaveTextContent("模板核对失败，目录暂不可用");
+  expect(screen.getByRole("button", { name: "保存成员" })).toBeDisabled();
+  pick("重新读取模板");
+  expect(retry).toHaveBeenCalledOnce();
+  rerender(view());
+  expect(input).toHaveValue("当前草稿");
+  expect(screen.getByRole("button", { name: "保存成员" })).toBeEnabled();
+  expect(send).not.toHaveBeenCalled();
+});
+
 it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确认选择才重新预填", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
