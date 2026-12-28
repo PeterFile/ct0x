@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
@@ -133,10 +135,11 @@ function TaskChoices({ path, names, selected, choose }: {
       </Button>}
     </div>
     <div className="reference-choices">
-      {error ? <p role="alert">{activeOnly ? "活跃子区" : "历史任务"}读取失败：{error}
-        <br />{activeOnly ? "关闭后重新打开可重试。" : "切到项目文件再回来可重试。"}</p> :
+      {error ? <AlertBanner size="sm" variant="danger" title={<>{activeOnly ? "活跃子区" : "历史任务"}读取失败：{error}</>}>
+        {activeOnly ? "关闭后重新打开可重试。" : "切到项目文件再回来可重试。"}
+      </AlertBanner> :
         !matches ? <p role="status">{activeOnly ? "正在读取活跃子区…" : "正在读取历史任务…"}</p> :
-        !matches.length ? <p role="status">{activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"}</p> :
+        !matches.length ? <EmptyState compact variant="no-results" title={activeOnly ? "没有匹配的活跃子区" : "没有匹配的任务"} /> :
         matches.map(task => {
           const chosen = selected?.some(item => item.kind === "task" && item.task_id === task.id);
           const duplicate = (titles.get(task.title.trim().toLowerCase()) ?? 0) > 1;
@@ -180,7 +183,7 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
       leadingIcon={<Icon name="search" size={16} />} value={search} onValueChange={setSearch} />
     {term === search && !error && data?.partial && <p role="status">只列出了部分文件，请细化搜索。</p>}
     <div className="reference-choices">
-      {term !== search ? <p role="status">正在查找…</p> : error ? <p role="alert">文件查找失败：{error}</p> :
+      {term !== search ? <p role="status">正在查找…</p> : error ? <AlertBanner size="sm" variant="danger" title={<>文件查找失败：{error}</>} /> :
         !data ? <p role="status">正在查找…</p> : data.items.length ? data.items.map(item => {
           const chosen = selected?.some(ref => refKey(ref) === refKey(item));
           return <button type="button" key={refKey(item)} onClick={() => onSelect(item)} disabled={chosen}
@@ -188,7 +191,7 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
             {item.kind === "file" ? <span className="reference-title">{item.copy_name}<code>{item.path}</code></span> : label(item)}
             {chosen && <small>已引用</small>}
           </button>;
-        }) : <p role="status">没有匹配的文件</p>}
+        }) : <EmptyState compact variant="no-results" title="没有匹配的文件" />}
     </div>
   </>;
 }

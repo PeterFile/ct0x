@@ -887,15 +887,17 @@ button.message-decision:hover:not(:disabled) {
   color: var(--color-muted);
   font-size: var(--text-small);
 }
-.composer-notice {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+.composer-notice, .composer-feedback {
   max-height: min(32dvh, 18rem);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  gap: 6px;
   margin-bottom: 8px;
+}
+.composer-notice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   padding: 8px 12px;
   background: var(--color-surface);
   border: var(--border-rule);

@@ -6,6 +6,8 @@ import { channelPath, query, readJournal, request } from "../../api/client";
 import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Disclosure } from "../../ui/Accordion";
@@ -151,6 +153,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
   const [editing, setEditing] = useState("");
   const [issue, setIssue] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const firstPage = filter.state === "open" && !filter.q && !filter.stage && !filter.recipient_member_id && !cursors.length;
   const work = useContext(MemberWork);
   const endpoint = path + "/dead-letters";
   const url = query(endpoint, { ...filter, limit: 25, before: cursors.at(-1) });
@@ -239,8 +242,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
         })} />
       {filter.message_id && <p>仅显示这一条消息的记录。<Button type="button" variant="link" disabled={write.busy}
         onClick={() => change({ state: "open" })}>查看全频道</Button></p>}
-      {error && <p role="alert">死信读取失败。{error} <Button type="button" variant="link" disabled={loading}
-        onClick={() => setRefresh(n => n + 1)}>重新读取</Button></p>}
+      {error && <AlertBanner size="sm" variant="danger" title={<>死信读取失败。{error}</>} action={{ label: "重新读取", onClick: () => setRefresh(n => n + 1), disabled: loading }} />}
       {loading && <p role="status">{page.data ? "正在刷新死信…" : "正在读取死信…"}</p>}
       {!wrongScope && items.map(letter => {
         const { message, turn_id: turn } = letter;
@@ -283,8 +285,8 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
               submit={targets => void resolve("replay", [letter], targets)} />}
         </article>;
       })}
-      {!error && !loading && !items.length && <p>{filter.state === "open" && !filter.q && !filter.stage && !filter.recipient_member_id && !cursors.length ?
-        "暂无待处理的死信" : "没有匹配的死信"}</p>}
+      {!error && !loading && !items.length && <EmptyState compact announce={false} variant={firstPage ? "first-use" : "no-results"}
+        title={firstPage ? "暂无待处理的死信" : "没有匹配的死信"} />}
       {(!!cursors.length || !!next) && <CursorPagination aria-label="死信分页" disabled={write.busy}
         previous={{ disabled: !cursors.length, onClick: () => change(filter, cursors.slice(0, -1)) }}
         next={{ disabled: loading || !!error || !next, onClick: () => next && change(filter, [...cursors, next]) }} />}

@@ -173,7 +173,8 @@ it("提交立即搜索且不重复触发防抖，失败可重试同一页并保�
   const clear = screen.getByRole("button", { name: "清除搜索" });
   clear.focus();
   fireEvent.click(screen.getByRole("button", { name: "重试搜索" }));
-  await screen.findByText("没有匹配消息");
+  const empty = await screen.findByText("没有匹配消息");
+  expect(empty.closest('[role="status"]')).toBeVisible();
   expect(clear).toHaveFocus();
   expect(fetcher.mock.calls[1][0]).toBe(fetcher.mock.calls[0][0]);
   expect(screen.queryByRole("alert")).toBeNull();

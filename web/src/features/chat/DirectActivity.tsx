@@ -5,6 +5,8 @@ import { directPath, validId } from "../../api/directChats";
 import { useQuery } from "../../api/queries";
 import type { Decision, DirectActivity as Activity, DirectChat, DirectReconciliation, Message } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
+import { Toast } from "../../ui/Toast";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { directReconcileWarning } from "../workspace/writeDetails";
@@ -104,8 +106,10 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
   if (!visible || !error && !confirmed && !showRun) return null;
   return <section className="live-activity" aria-label="当前运行">
-    {confirmed && <p role="status" className="history-state">已将本轮标记为失败，未重发原消息。</p>}
-    {error && <p className="history-state" role="alert">私聊活动读取失败，{error} <Button type="button" variant="link" onClick={poll}>重新读取</Button></p>}
+    {confirmed && <Toast compact className="history-state" items={[{
+      id: confirmed, title: "已将本轮标记为失败，未重发原消息。", variant: "info", dismissible: false,
+    }]} onDismiss={() => setConfirmed("")} />}
+    {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>私聊活动读取失败，{error}</>} action={{ label: "重新读取", onClick: poll }} />}
     {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
       <div>
         <header>
