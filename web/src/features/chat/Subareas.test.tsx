@@ -603,6 +603,15 @@ it("整页栏、子区弹窗和右侧分栏顶栏提供视图切换与更多操�
   fireEvent.click(more);
   fireEvent.keyDown(screen.getByRole("menu", { name: "子区操作" }), { key: "Escape" });
   expect(more).toHaveFocus();
+  fireEvent.click(more);
+  expect(screen.getByRole("menu", { name: "子区操作" })).toBeVisible();
+  fireEvent.pointerDown(more);
+  fireEvent.click(more);
+  expect(screen.queryByRole("menu", { name: "子区操作" })).toBeNull();
+  fireEvent.click(more);
+  header.rerender(<SubareaSplitHeader task={{ ...running, id: "other-task" }}
+    context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
+  expect(screen.queryByRole("menu", { name: "子区操作" })).toBeNull();
   header.rerender(<SubareaSplitHeader task={{ ...running, status: "blocked", pause_state: "paused" }}
     context={{ ...context, view: "split" }} onDetails={onDetails} onClose={onClose} />);
   fireEvent.click(more);

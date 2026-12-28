@@ -14,6 +14,7 @@ import { MemberWork } from "./MemberWork";
 import { Badge } from "../../ui/Badge";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
+import { DropdownMenu } from "../../ui/DropdownMenu";
 import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
 import { Textarea } from "../../ui/Textarea";
@@ -320,10 +321,19 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   actions?: HTMLElement | null;
 }) {
   const [editor, setEditor, editorKey] = useDialogEntry<Editor | "bots">();
-  const [adding, setAdding] = useState<HTMLButtonElement>();
+  const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [prevAddPath, setPrevAddPath] = useState(path);
+  const addTrigger = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
   const target = members.find(item => item.id === menu?.id && item.status === "active");
   const readOnly = useContext(MemberWork)?.readOnly;
+  if (prevAddPath !== path) {
+    setPrevAddPath(path);
+    if (addMenuOpen) setAddMenuOpen(false);
+  }
+  if (readOnly && addMenuOpen) {
+    setAddMenuOpen(false);
+  }
   const actionTrigger = useRef<HTMLElement | null>(null);
   const [action, setAction] = useState<{ id: string; kind: "avatar" | "leave" }>();
   const [busy, setBusy] = useState(false);
@@ -336,6 +346,11 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     setAction(undefined);
     setEditor(value);
     if (!value) actionTrigger.current?.focus({ preventScroll: true });
+  }
+
+  function openFromAdd(value: "create" | "browse" | "bots") {
+    actionTrigger.current = addTrigger.current;
+    open(value);
   }
 
   function openAction(id: string, kind: "avatar" | "leave") {
@@ -386,7 +401,6 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       setFailure("");
     }
     if (readOnly) {
-      setAdding(undefined);
       setEditor(undefined);
     }
   }, [members, menu, target, action, readOnly]);
@@ -408,25 +422,31 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     </>;
   }
 
-  const anchor = adding?.getBoundingClientRect();
   const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
-  const add = <Button type="button" variant={empty ? "link" : "icon"} className={empty ? "member-add" : undefined}
-    data-tip={empty ? undefined : "添加"}
-    aria-label="添加成员" aria-description={blocked}
-    aria-haspopup="menu" aria-expanded={!!adding} disabled={busy || readOnly}
-    onClick={event => { actionTrigger.current = event.currentTarget; setAdding(adding ? undefined : event.currentTarget); }}>
-    <Icon name="invite" size={17} />{empty && "添加成员"}
-  </Button>;
+  const add = <DropdownMenu
+    portal
+    placement="bottom"
+    align={actionHost ? "end" : "start"}
+    width={200}
+    menuLabel="添加成员"
+    open={addMenuOpen}
+    onOpenChange={setAddMenuOpen}
+    disabled={busy || readOnly}
+    trigger={<Button ref={addTrigger} type="button" variant={empty ? "link" : "icon"} className={empty ? "member-add" : undefined}
+      data-tip={empty ? undefined : "添加"}
+      aria-label="添加成员" aria-description={blocked}>
+      <Icon name="invite" size={17} />{empty && "添加成员"}
+    </Button>}
+    groups={[{
+      items: [
+        { id: "blank", label: "从空白开始", opensDialog: true, icon: <Icon name="plus" size={16} />, onSelect: () => openFromAdd("create") },
+        { id: "templates", label: "浏览模板", opensDialog: true, icon: <Icon name="profiles" size={16} />, onSelect: () => openFromAdd("browse") },
+        { id: "bots", label: "选用已有 Bot", opensDialog: true, icon: <Icon name="bots" size={16} />, onSelect: () => openFromAdd("bots") },
+      ],
+    }]}
+  />;
   return <div className="member-directory">
     {actionHost ? createPortal(add, actionHost) : add}
-    {anchor && <ContextMenu anchor={adding} label="添加成员" x={anchor.left} y={anchor.bottom + 5} groups={[[
-      { id: "blank", label: "从空白开始", icon: "plus", onSelect: () => open("create") },
-      { id: "templates", label: "浏览模板", icon: "profiles", onSelect: () => open("browse") },
-      { id: "bots", label: "选用已有 Bot", icon: "bots", onSelect: () => open("bots") },
-    ]]} onClose={reason => {
-      setAdding(undefined);
-      if (reason !== "select") open();
-    }} />}
     {loading && <p role="status">正在读取频道成员…</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
     {error && <AlertBanner variant="danger" size="sm"

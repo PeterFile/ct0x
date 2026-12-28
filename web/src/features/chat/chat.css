@@ -1012,44 +1012,6 @@ button.message-decision:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
 }
-.composer-file-popover {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 8px);
-  z-index: var(--layer-popover);
-  display: grid;
-  gap: 2px;
-  width: min(192px, calc(100vw - 48px));
-  padding: 4px;
-  background: var(--color-floating);
-  border: var(--border-strong);
-  border-radius: var(--radius-control);
-  box-shadow: var(--overlay-shadow);
-}
-.composer-file-popover [role=menu] { display: grid; gap: 2px; }
-.composer-file-popover small { padding: 4px 8px; color: var(--color-muted); line-height: var(--leading-body); }
-.composer-file-popover button {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 8px;
-  width: 100%;
-  min-height: 30px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-normal);
-  text-align: left;
-}
-.composer-file-popover button svg { color: var(--color-muted); }
-.composer-file-popover button:hover:not(:disabled) {
-  background: var(--color-hover-strong);
-  color: var(--color-heading);
-}
-.composer-file-popover button:hover:not(:disabled) svg { color: var(--color-heading); }
 .composer-toolbar > .composer-send {
   width: auto;
   min-width: 34px;
@@ -1543,8 +1505,7 @@ button.message-decision:hover:not(:disabled) {
   .chat-attachments .remove-attachment,
   .chat-attachments .chat-preview-link,
   .chat-attachments .chat-preview-link:has(img),
-  .composer-file-wrap > .icon-button,
-  .composer-file-popover button,
+  .composer-file-wrap .composer-add-button,
   .upload-progress button { min-height: 36px; min-width: 36px; }
 }
 

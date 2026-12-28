@@ -5,7 +5,7 @@ import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../a
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { DialogSurface } from "../../ui/Dialog";
-import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { DropdownMenu, type DropdownMenuGroup } from "../../ui/DropdownMenu";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
@@ -294,43 +294,31 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
   task?: Task; context: SubareaContext; onDetails: (id: string) => void; onClose: () => void;
 }) {
   const write = useWrite(request, context.onRefresh);
-  const more = useRef<HTMLButtonElement>(null);
-  const closingMenu = useRef(false);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const action = task?.pause_state === "paused" ? "resume" : "pause";
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      closingMenu.current = !!more.current && event.target instanceof Node && more.current.contains(event.target) &&
-        more.current.getAttribute("aria-expanded") === "true";
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, []);
-  const groups: ContextMenuGroup[] = task ? [[
-    { id: "details", label: "查看任务详情", icon: "tasks", onSelect: () => onDetails(task.id) },
-    ...(canTogglePause(task, context) ? [{
-      id: action,
-      label: action === "resume" ? "继续工作" : "请求暂停",
-      icon: action === "resume" ? "resume" as const : "pause" as const,
-      disabled: write.busy,
-      onSelect: () => void write.send<Task>(
-        context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
-      ),
-    }] : []),
-  ]] : [];
-
-  function toggleMenu() {
-    if (closingMenu.current) {
-      closingMenu.current = false;
-      return;
-    }
-    if (menu) {
-      setMenu(null);
-      return;
-    }
-    const rect = more.current?.getBoundingClientRect();
-    setMenu(rect ? { x: rect.right, y: rect.bottom + 4 } : { x: 0, y: 0 });
+  const menuScope = `${context.path}\0${task?.id ?? ""}`;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [prevMenuScope, setPrevMenuScope] = useState(menuScope);
+  if (prevMenuScope !== menuScope) {
+    setPrevMenuScope(menuScope);
+    if (menuOpen) setMenuOpen(false);
   }
+  if (!task && menuOpen) {
+    setMenuOpen(false);
+  }
+  const action = task?.pause_state === "paused" ? "resume" : "pause";
+  const groups: DropdownMenuGroup[] = task ? [{
+    items: [
+      { id: "details", label: "查看任务详情", icon: <Icon name="tasks" size={16} />, onSelect: () => onDetails(task.id) },
+      ...(canTogglePause(task, context) ? [{
+        id: action,
+        label: action === "resume" ? "继续工作" : "请求暂停",
+        icon: <Icon name={action === "resume" ? "resume" : "pause"} size={16} />,
+        disabled: write.busy,
+        onSelect: () => void write.send<Task>(
+          context.path + "/tasks/" + encodeURIComponent(task.id) + "/" + action, "POST", {}, "",
+        ),
+      }] : []),
+    ],
+  }] : [];
 
   return <>
     <header className="im-subarea-split-header">
@@ -347,20 +335,24 @@ export function SubareaSplitHeader({ task, context, onDetails, onClose }: {
           onClick={() => context.onViewChange?.("full")}>
           <Icon name="expand" size={16} />
         </Button>}
-        {task && <Button ref={more} type="button" variant="icon"
-          aria-label="更多子区操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
-          onClick={toggleMenu}>
-          <Icon name="more" size={18} />
-        </Button>}
+        {task && <DropdownMenu
+          portal
+          placement="bottom"
+          align="end"
+          width={196}
+          menuLabel="子区操作"
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          trigger={<Button type="button" variant="icon" aria-label="更多子区操作" data-tip="更多">
+            <Icon name="more" size={18} />
+          </Button>}
+          groups={groups}
+        />}
         <Button type="button" variant="icon" aria-label="关闭子区" aria-keyshortcuts="Escape" onClick={onClose}>
           <Icon name="close" size={18} />
         </Button>
       </div>
     </header>
     {write.feedback && <div className="subarea-split-feedback">{write.feedback}</div>}
-    {menu && <ContextMenu x={menu.x} y={menu.y} label="子区操作" groups={groups} onClose={reason => {
-      setMenu(null);
-      if (reason === "escape") more.current?.focus({ preventScroll: true });
-    }} />}
   </>;
 }

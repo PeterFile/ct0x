@@ -6,7 +6,7 @@ import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
-import { handleMenuKey } from "../../ui/menuKeys";
+import { DropdownMenu } from "../../ui/DropdownMenu";
 import { ApiError, errorText, getAnswerPath, pendingWrites, query, readJournal, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { confirmedAnswer } from "../../api/answers";
 import type { BranchSource, DirectChat } from "../../api/types";
@@ -273,7 +273,16 @@ export function Chat({
   const messagesPath = `${path}/messages`;
   const [draft, setDraft] = useState(() => readLocal(draftKey, emptyDraft));
   const [failure, setFailure] = useState("");
+  const fileMenuScope = `${path}\0${subareaId ?? ""}`;
   const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [prevFileMenuScope, setPrevFileMenuScope] = useState(fileMenuScope);
+  if (prevFileMenuScope !== fileMenuScope) {
+    setPrevFileMenuScope(fileMenuScope);
+    if (fileMenuOpen) setFileMenuOpen(false);
+  }
+  if ((direct || readOnly) && fileMenuOpen) {
+    setFileMenuOpen(false);
+  }
   const [referenceOpen, setReferenceOpen, referenceKey] = useDialogEntry<true>();
   const [sync, setSync, syncKey] = useDialogEntry<{ path: string; message: Message }>();
   const [preview, setPreview, previewKey] = useDialogEntry<PreviewReference>();
@@ -392,8 +401,6 @@ export function Chat({
     };
   }, [draftKey, positions, composerHost, readOnly]);
   const fileInput = useRef<HTMLInputElement>(null);
-  const fileMenuWrap = useRef<HTMLDivElement>(null);
-  const fileButton = useRef<HTMLButtonElement>(null);
   const pickerId = useId();
   const referenceLimitId = useId();
   const handledMention = useRef(0);
@@ -627,20 +634,8 @@ export function Chat({
     setPicker(null);
     setTokens([]);
     setCompletion(null);
-    setFileMenuOpen(false);
     setReferenceOpen(undefined);
   }, [path, subareaId]);
-
-  useLayoutEffect(() => {
-    if (!fileMenuOpen) return;
-    fileMenuWrap.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
-    function onPointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && fileMenuWrap.current?.contains(event.target)) return;
-      setFileMenuOpen(false);
-    }
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [fileMenuOpen]);
 
   useEffect(() => {
     if (!policyAttempt && (picker?.kind === "at" || draft.recipients.length)) setPolicyAttempt(1);
@@ -1643,40 +1638,43 @@ export function Chat({
                 }}
               />
               <div className="composer-toolbar">
-                <div className="composer-file-wrap" ref={fileMenuWrap} onBlur={event => {
-                  if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setFileMenuOpen(false);
-                }}>
+                <div className="composer-file-wrap">
                   {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label="添加附件"
                     onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></Button> :
-                  <Button ref={fileButton} type="button" variant="icon" className="composer-add-button" aria-label="添加附件或引用文件、任务"
-                    data-tip="附件" aria-haspopup="menu" aria-expanded={fileMenuOpen}
-                    onKeyDown={event => {
-                      if (event.key === "ArrowDown") { event.preventDefault(); setFileMenuOpen(true); }
-                    }} onClick={() => setFileMenuOpen(open => !open)}>
-                    <Icon name="plus" size={18} />
-                  </Button>}
-                  {fileMenuOpen && <div className="composer-file-popover">
-                    <div role="menu" aria-label="文件操作" onKeyDown={event => handleMenuKey(event, () => {
-                      setFileMenuOpen(false);
-                      fileButton.current?.focus({ preventScroll: true });
-                    })}>
-                      <button type="button" role="menuitem" tabIndex={-1} onClick={() => {
-                        setFileMenuOpen(false);
-                        textarea.current?.focus();
-                        fileInput.current?.click();
-                      }}>
-                        <Icon name="plus" size={15} /><span>添加附件</span>
-                      </button>
-                      <button type="button" role="menuitem" tabIndex={-1} disabled={referencesFull}
-                        aria-describedby={referencesFull ? referenceLimitId : undefined} onClick={() => {
-                        setFileMenuOpen(false);
-                        setReferenceOpen(true);
-                      }}>
-                        <Icon name="file" size={15} /><span>引用文件或任务</span>
-                      </button>
-                    </div>
-                    {referencesFull && <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small>}
-                  </div>}
+                  <DropdownMenu
+                    portal
+                    placement="top"
+                    align="start"
+                    width={220}
+                    menuLabel="文件操作"
+                    open={fileMenuOpen}
+                    onOpenChange={setFileMenuOpen}
+                    trigger={<Button type="button" variant="icon" className="composer-add-button" aria-label="添加附件或引用文件、任务" data-tip="附件">
+                      <Icon name="plus" size={18} />
+                    </Button>}
+                    groups={[{
+                      items: [
+                        {
+                          id: "attach",
+                          label: "添加附件",
+                          icon: <Icon name="plus" size={15} />,
+                          onSelect: () => {
+                            textarea.current?.focus();
+                            fileInput.current?.click();
+                          },
+                        },
+                        {
+                          id: "reference",
+                          label: "引用文件或任务",
+                          icon: <Icon name="file" size={15} />,
+                          disabled: referencesFull,
+                          describedBy: referencesFull ? referenceLimitId : undefined,
+                          onSelect: () => setReferenceOpen(true),
+                        },
+                      ],
+                    }]}
+                    footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small> : undefined}
+                  />}
                 </div>
                 <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
                   const input = event.currentTarget;

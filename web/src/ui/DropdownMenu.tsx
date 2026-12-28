@@ -30,6 +30,7 @@ export type DropdownMenuItem = {
   id: string;
   label: string;
   description?: ReactNode;
+  describedBy?: string;
   icon?: ReactNode;
   shortcut?: string | readonly string[];
   badge?: ReactNode;
@@ -205,7 +206,13 @@ function DropdownMenuPanel({
   const activeDomId = activeItem ? itemDomIdMap.get(activeItem.id) : undefined;
 
   useLayoutEffect(() => {
-    if (!present) return;
+    if (!present) {
+      const panel = panelRef.current;
+      if (panel && document.activeElement instanceof HTMLElement && panel.contains(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      return;
+    }
     const focusTarget = searchable ? searchInputRef.current : panelRef.current;
     focusTarget?.focus({ preventScroll: true });
   }, [present, searchable]);
@@ -409,7 +416,7 @@ function DropdownMenuPanel({
   return (
     <motion.div
       ref={panelRef}
-      id={menuId}
+      id={present ? menuId : undefined}
       role="menu"
       aria-label={menuLabel}
       aria-activedescendant={activeDomId}
@@ -489,8 +496,9 @@ function DropdownMenuPanel({
                     const hasCount = item.count !== undefined;
                     const hasTrailing = hasBadge || hasCount || shortcutText.length > 0;
                     const hasDescription = item.description !== undefined && item.description !== null && item.description !== false;
-                    const itemDomId = itemDomIdMap.get(item.id);
+                    const itemDomId = present ? itemDomIdMap.get(item.id) : undefined;
                     const descId = hasDescription && itemDomId ? `${itemDomId}-desc` : undefined;
+                    const ariaDescribedBy = [descId, item.describedBy].filter(Boolean).join(" ") || undefined;
                     return (
                       <button
                         key={item.id}
@@ -499,7 +507,7 @@ function DropdownMenuPanel({
                         role={isCheckable ? "menuitemcheckbox" : "menuitem"}
                         aria-label={item.label}
                         aria-haspopup={item.opensDialog ? "dialog" : undefined}
-                        aria-describedby={descId}
+                        aria-describedby={ariaDescribedBy}
                         aria-checked={isCheckable ? item.checked : undefined}
                         disabled={item.disabled}
                         tabIndex={-1}

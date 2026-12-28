@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -725,4 +727,41 @@ it("无底部可聚焦控件时按 Tab 或 Shift+Tab 关闭菜单，有底部可
   search.focus();
   fireEvent.keyDown(search, { key: "Tab", shiftKey: true });
   expect(screen.queryByRole("menu")).toBeNull();
+});
+
+it("菜单项支持外链 describedBy 并在 dialog[open] 中通过 portal 挂载于弹层层级", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "dropdown-menu.css"), "utf8");
+  expect(css).toContain("z-index: var(--layer-popover);");
+  expect(css).not.toContain("z-index: 60;");
+
+  render(
+    <dialog open aria-label="外层对话框">
+      <DropdownMenu
+        portal
+        menuLabel="弹窗内操作"
+        trigger={<button type="button">打开菜单</button>}
+        groups={[{
+          items: [
+            { id: "normal", label: "普通项", description: "基础说明", describedBy: "external-limit" },
+            { id: "disabled", label: "禁用项", disabled: true, describedBy: "external-limit" },
+            { id: "modal", label: "打开子弹窗", opensDialog: true },
+          ],
+        }]}
+        footer={<small id="external-limit" role="status">达到上限，请先移除。</small>}
+      />
+    </dialog>,
+  );
+
+  const dialog = screen.getByRole("dialog", { name: "外层对话框" });
+  const trigger = within(dialog).getByRole("button", { name: "打开菜单" });
+  fireEvent.click(trigger);
+
+  const menu = within(dialog).getByRole("menu", { name: "弹窗内操作" });
+  expect(dialog.contains(menu)).toBe(true);
+  expect(within(menu).getByRole("menuitem", { name: "普通项" })).toHaveAccessibleDescription("基础说明 达到上限，请先移除。");
+  expect(within(menu).getByRole("menuitem", { name: "禁用项" })).toHaveAccessibleDescription("达到上限，请先移除。");
+
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "打开子弹窗" }));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(trigger).not.toHaveFocus();
 });

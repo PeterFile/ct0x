@@ -47,6 +47,7 @@
 | Dialog | [`Dialog`](Dialog.tsx) | [放弃任务草稿](../features/operations/CreateTaskForm.tsx) | 确认与编辑。受控模式使用 `open` 和 `onDismiss`，传入触发元素以便回焦。 | [测试](Dialog.test.tsx) |
 | Drawer | [`Drawer`](Drawer.tsx) | [编辑仓库](../features/workspace/RepositorySettings.tsx) | 侧边编辑面板，与对话框共用模态、忙碌和回焦行为。 | [测试](Dialog.test.tsx) |
 | HoverCard | [`HoverCard` / `HoverCardGroup`](HoverCard.tsx) | [消息实体预览](../features/chat/MessageHoverCards.tsx)、[消息正文](../features/chat/MessageContent.tsx)、[消息流](../features/chat/Chat.tsx) | 悬停或聚焦触发的只读预览卡，支持组内热切换、滚动出界关闭与拖拽选区抑制；短图标提示继续用 `data-tip`。 | [测试](HoverCard.test.tsx) |
+| DropdownMenu | [`DropdownMenu`](DropdownMenu.tsx) | [输入栏文件菜单](../features/chat/Chat.tsx)、[添加成员](../features/members/People.tsx)、[子区操作](../features/chat/Subareas.tsx)、[任务操作](../features/operations/TaskOverview.tsx) | 按钮触发的操作下拉菜单，支持 `portal` 避撞、分组、底部提示与 `describedBy` 读屏关联；右击与坐标避让菜单继续用 `ContextMenu`。 | [测试](DropdownMenu.test.tsx) |
 | Accordion | [`Accordion`](Accordion.tsx) | [技术详情](RecordDisplay.tsx) | 按稳定标识展开详情。`value` 控制当前项，`null` 表示全部收起。 | [测试](Accordion.test.tsx) |
 
 ## 维护与验证

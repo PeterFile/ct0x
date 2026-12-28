@@ -4,7 +4,7 @@
 }
 
 .ui-dropdown-panel {
-  z-index: 60;
+  z-index: var(--layer-popover);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;

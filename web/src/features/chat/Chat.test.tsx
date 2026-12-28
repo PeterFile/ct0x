@@ -2360,7 +2360,7 @@ it("两个编辑器的提及列表和当前候选各自关联", async () => {
 
 it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦点，点击外部关闭不抢回焦点", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(message)));
-  openChat();
+  const view = openChat();
   await screen.findByText(message.content);
   const trigger = screen.getByRole("button", { name: "添加附件或引用文件、任务" });
   const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
@@ -2373,21 +2373,24 @@ it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦�
   const menu = screen.getByRole("menu", { name: "文件操作" });
   const attach = within(menu).getByRole("menuitem", { name: "添加附件" });
   const reference = within(menu).getByRole("menuitem", { name: "引用文件或任务" });
-  expect(attach).toHaveFocus();
-  fireEvent.keyDown(attach, { key: "Escape", isComposing: true });
-  fireEvent.keyDown(attach, { key: "ArrowDown", keyCode: 229 });
-  expect(attach).toHaveFocus();
+  expect(menu).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
+  expect(attach).toHaveAttribute("data-active", "true");
+  fireEvent.keyDown(menu, { key: "Escape", isComposing: true });
+  fireEvent.keyDown(menu, { key: "ArrowDown", keyCode: 229 });
+  expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
 
   fireEvent.keyDown(menu, { key: "ArrowDown" });
-  expect(reference).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", reference.id);
+  expect(reference).toHaveAttribute("data-active", "true");
   fireEvent.keyDown(menu, { key: "ArrowDown" });
-  expect(attach).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
   fireEvent.keyDown(menu, { key: "ArrowUp" });
-  expect(reference).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", reference.id);
   fireEvent.keyDown(menu, { key: "Home" });
-  expect(attach).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
   fireEvent.keyDown(menu, { key: "End" });
-  expect(reference).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", reference.id);
 
   fireEvent.keyDown(menu, { key: "Escape" });
   expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
@@ -2395,7 +2398,13 @@ it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦�
   expect(trigger).toHaveFocus();
 
   fireEvent.click(trigger);
-  expect(screen.getByRole("menuitem", { name: "添加附件" })).toHaveFocus();
+  expect(screen.getByRole("menu", { name: "文件操作" })).toHaveFocus();
+  fireEvent.pointerDown(trigger);
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
+
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menu", { name: "文件操作" })).toHaveFocus();
   fireEvent.pointerDown(input);
   input.focus();
   fireEvent.click(input);
@@ -2403,6 +2412,11 @@ it("文件菜单支持方向键与首尾键导航，按 Esc 归还触发器焦�
   expect(trigger).toHaveAttribute("aria-expanded", "false");
   expect(trigger).not.toHaveFocus();
   expect(input).toHaveFocus();
+
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menu", { name: "文件操作" })).toBeVisible();
+  view.rerender(<Chat {...chat([]).props} path="/api/v1/projects/p1/channels/c2" />);
+  expect(screen.queryByRole("menu", { name: "文件操作" })).toBeNull();
 });
 
 it("引用满 16 项时禁用引用入口、方向键跳过禁用项并保留可读原因", async () => {
@@ -2419,16 +2433,18 @@ it("引用满 16 项时禁用引用入口、方向键跳过禁用项并保留可
   const menu = screen.getByRole("menu", { name: "文件操作" });
   const attach = within(menu).getByRole("menuitem", { name: "添加附件" });
   const reference = within(menu).getByRole("menuitem", { name: "引用文件或任务" });
+  expect(menu).toHaveFocus();
   expect(attach).toBeEnabled();
-  expect(attach).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
+  expect(attach).toHaveAttribute("data-active", "true");
   expect(reference).toBeDisabled();
   expect(reference).toHaveAccessibleDescription("文件和任务合计最多 16 项，请先移除一个来源。");
   expect(screen.getByRole("status", { name: "引用上限" })).toHaveTextContent("文件和任务合计最多 16 项，请先移除一个来源。");
 
   for (const key of ["ArrowDown", "ArrowUp", "End", "Home"]) {
     fireEvent.keyDown(menu, { key });
-    expect(attach).toHaveFocus();
-    expect(reference).not.toHaveFocus();
+    expect(menu).toHaveAttribute("aria-activedescendant", attach.id);
+    expect(reference).not.toHaveAttribute("data-active");
   }
 
   fireEvent.click(reference);
