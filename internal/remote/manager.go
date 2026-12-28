@@ -53,6 +53,7 @@ type host struct {
 type Manager struct {
 	mu       sync.Mutex
 	active   sync.WaitGroup
+	monitor  *time.Timer
 	network  network
 	file     string
 	state    registry
@@ -96,6 +97,9 @@ func open(dataDir string, business http.Handler, n network) *Manager {
 		go func() {
 			defer m.mu.Unlock()
 			m.problem = m.enable(name)
+			if m.problem == nil || m.problem == errNetwork {
+				m.watch()
+			}
 		}()
 	}
 	return m
@@ -129,11 +133,11 @@ func (m *Manager) store(item record) error {
 }
 
 func (m *Manager) enable(name string) error {
-	if m.host != nil {
-		if m.host.iface.Name == name {
-			return nil
-		}
+	if m.monitor != nil && name != m.state.Interface {
 		return errors.New("请先关闭远程访问，再切换网络接口")
+	}
+	if m.host != nil {
+		return nil
 	}
 	links, err := m.network.interfaces()
 	i := slices.IndexFunc(links, func(link lan.Interface) bool { return link.Name == name })
@@ -180,7 +184,45 @@ func (m *Manager) enable(name string) error {
 	return nil
 }
 
+func (m *Manager) watch() {
+	const interval = 2 * time.Second
+	if m.monitor != nil {
+		m.monitor.Reset(interval)
+		return
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(interval, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.monitor != timer {
+			return
+		}
+		if m.host != nil {
+			links, err := m.network.interfaces()
+			if err != nil || !slices.Contains(links, m.host.iface) {
+				m.unbind()
+			}
+		}
+		if m.host == nil {
+			m.problem = m.enable(m.state.Interface)
+			if m.problem != nil && m.problem != errNetwork {
+				return
+			}
+		}
+		timer.Reset(interval)
+	})
+	m.monitor = timer
+}
+
 func (m *Manager) stop() {
+	if m.monitor != nil {
+		m.monitor.Stop()
+		m.monitor = nil
+	}
+	m.unbind()
+}
+
+func (m *Manager) unbind() {
 	if m.invite != nil {
 		if p := m.invite.pending; p != nil {
 			p.peer.close()
@@ -233,11 +275,13 @@ type status struct {
 
 func (m *Manager) status() status {
 	links, err := m.network.interfaces()
-	s := status{Enabled: m.host != nil, Interface: m.state.Interface, Interfaces: links, Devices: []device{}}
+	s := status{Enabled: m.monitor != nil, Interface: m.state.Interface, Interfaces: links, Devices: []device{}}
 	if s.Interfaces == nil {
 		s.Interfaces = []lan.Interface{}
 	}
-	if m.problem != nil {
+	if m.problem == errNetwork && m.monitor != nil {
+		s.Error = "局域网访问已暂停，正在等待原网络接口恢复"
+	} else if m.problem != nil {
 		s.Error = m.problem.Error()
 	} else if err != nil {
 		s.Error = errNetwork.Error()
@@ -276,6 +320,7 @@ func (m *Manager) manage(c command) (any, error) {
 			return nil, err
 		}
 		m.problem = nil
+		m.watch()
 	case "disable":
 		m.stop()
 		if m.state.Interface != "" {

@@ -522,3 +522,80 @@ func TestRemoteCloseDrainsBusiness(t *testing.T) {
 		t.Fatal("未完成关闭")
 	}
 }
+
+func TestRemoteAddressChange(t *testing.T) {
+	f := setup(t)
+	var current atomic.Value
+	current.Store(lan.Interface{Name: "test", Address: "192.168.1.2"})
+	var probes atomic.Int64
+	f.Manager.network.interfaces = func() ([]lan.Interface, error) {
+		probes.Add(1)
+		return []lan.Interface{current.Load().(lan.Interface)}, nil
+	}
+	f.Manager.network.listen = func(iface lan.Interface, _ uint16) (net.Listener, error) {
+		if iface.Name != "test" {
+			t.Error("自动切换到了其他接口")
+		}
+		return f.network.listen(lan.Interface{Address: "127.0.0.1"}, 0)
+	}
+	f.enable()
+	h := phone(t)
+	cert := f.approve(h)
+	c := f.scan()
+	res, err := client(t, c.Root, c.Address, &cert).Get("https://" + serverName + "/stream")
+	if err != nil {
+		t.Fatal("无法建立旧连接")
+	}
+	defer res.Body.Close()
+	change := func(name, address string, ready bool) {
+		t.Helper()
+		current.Store(lan.Interface{Name: name, Address: address})
+		f.mu.Lock()
+		f.monitor.Reset(0)
+		f.mu.Unlock()
+		until := time.Now().Add(5 * time.Second)
+		for time.Now().Before(until) {
+			f.mu.Lock()
+			match := f.host == nil && !ready || f.host != nil && ready && f.host.iface.Address == address
+			f.mu.Unlock()
+			if match {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("未跟随已选接口的可用地址")
+	}
+	change("test", "192.168.1.3", true)
+	select {
+	case id := <-f.canceled:
+		if id != h.id {
+			t.Fatal("旧连接身份错误")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("旧连接未断开")
+	}
+	if f.snapshot().InvitationID != "" || f.active.Load() != 1 {
+		t.Fatal("旧邀请或发现未清理")
+	}
+	read(t, client(t, c.Root, f.host.api.Addr().String(), &cert), h.id)
+	change("other", "192.168.1.3", false)
+	s := f.snapshot()
+	if !s.Enabled || s.Error == "" || f.active.Load() != 0 {
+		t.Fatal("接口丢失后未暂停")
+	}
+	f.call(command{Action: "enable", Interface: "other"}, 409)
+	change("test", "192.168.1.4", true)
+	read(t, client(t, c.Root, f.host.api.Addr().String(), &cert), h.id)
+	change("other", "192.168.1.4", false)
+	f.call(command{Action: "disable"}, 204)
+	current.Store(lan.Interface{Name: "test", Address: "192.168.1.5"})
+	checks := probes.Load()
+	time.Sleep(2100 * time.Millisecond)
+	if probes.Load() != checks || f.active.Load() != 0 {
+		t.Fatal("关闭后仍在探测")
+	}
+	f.restart()
+	if f.snapshot().Enabled || f.active.Load() != 0 {
+		t.Fatal("关闭后重新开启了远程访问")
+	}
+}
