@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ApiError, errorText, request } from "../../api/client";
 import { confirmedSchedule, schedulesPath, type Schedule, type ScheduleInput, type ScheduleTarget } from "../../api/schedules";
 import type { Bot, DirectChat, Project } from "../../api/types";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
@@ -46,6 +47,8 @@ export function ScheduleEditor({ choices, close, created }: {
   const [pending, setPending] = useState<{ key: string; body: ScheduleInput }>();
   const [busy, setBusy] = useState(false);
   const [discard, setDiscard] = useState<() => void>();
+  const editor = useRef<HTMLElement>(null);
+  const readError = useId();
   const titleInput = useRef<HTMLInputElement>(null);
   const continueButton = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
@@ -115,7 +118,7 @@ export function ScheduleEditor({ choices, close, created }: {
     }
   }
 
-  return <section aria-label="新建计划" className="schedule-editor ws-stack" onKeyDown={event => {
+  return <section ref={editor} tabIndex={-1} aria-label="新建计划" className="schedule-editor ws-stack" onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
     leave(close);
@@ -149,7 +152,11 @@ export function ScheduleEditor({ choices, close, created }: {
         </Select></label>}
       </div>
       {channel.fields ?? <>
-        {unavailable ? <p role="alert">执行目标读取失败，{unavailable} <Button variant="link" onClick={choices.refresh}>重新读取</Button></p> :
+        {unavailable ? <AlertBanner size="sm" variant="danger" title={<span id={readError}>执行目标读取失败，{unavailable}</span>}
+          action={{ label: "重新读取", describedBy: readError, onClick: () => {
+            editor.current?.focus({ preventScroll: true });
+            choices.refresh();
+          } }} /> :
           loading ? <p role="status">正在读取执行目标…</p> :
           !bots?.length ? <p role="status">暂无 Bot，请先到「Bot 管理」新建。</p> : null}
         {kind === "direct_chat" && <>
