@@ -8,6 +8,7 @@ import type {
   WorkspaceFileChange,
   WorktreeDiffPage,
 } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
 import { Badge, type BadgeTone } from "../../ui/Badge";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon, type IconName } from "../../Icon";
@@ -170,7 +171,7 @@ function RowPreview({
             })}
           </tbody>
         </table>
-      </div> : <p className="live-changes-preview-note">暂无可显示的文本片段。</p>}
+      </div> : <EmptyState compact announce={false} variant="no-results" title="暂无可显示的文本片段。" />}
   </div>;
 }
 
@@ -351,14 +352,12 @@ export function LiveChangesView({
         : (files.length > 0 ? "已完成" : "");
 
   return <section className="live-changes" aria-label="实时变更列表">
-    {historicalMode && focusedRun && <div className="live-changes-banner" role="status">
-      <span>正在查看聊天历史轮次的变更</span>
-      <Button type="button" variant="link" onClick={() => {
+    {historicalMode && focusedRun && <AlertBanner size="sm" title="正在查看聊天历史轮次的变更"
+      action={{ label: "返回当前变更", onClick: () => {
         setHistoricalMode(false);
         setSelectedKey(undefined);
         onClearFocus?.();
-      }}>返回当前变更</Button>
-    </div>}
+      } }} />}
 
     <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label="变更">
       {effective && <>
@@ -377,7 +376,7 @@ export function LiveChangesView({
               <span className="live-changes-sep" aria-hidden="true">·</span>
               <SignedCounts additions={displayAdd} deletions={displayDel} />
             </> : effective.live ? <span>尚无文件变更</span> : <span>暂无文件变更</span>}
-            {effective.partial && <span className="live-changes-partial">部分记录</span>}
+            {effective.partial && <Badge size="sm" tone="warning">部分记录</Badge>}
           </p>
         </header>
 

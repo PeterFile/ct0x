@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { query } from "../../api/client";
 import type { WorktreeDiffFile, WorktreeDiffPage } from "../../api/types";
 import { Patch } from "../changes/Patch";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { useRead, type PanelContext } from "./shared";
 
@@ -48,10 +49,8 @@ export function useWorktreeFileDiff({ path, file, context, conflict }: Props) {
       <h3>{conflict && <span>冲突差异 · </span>}{file.path}</h3>
       {file.old_path && <p>原文件 <code>{file.old_path}</code></p>}
     </div>
-    {error && <div className="button-row worktree-review-pages" role="alert">
-      <span>{label}读取失败：{error}</span>
-      <Button type="button" variant="link" onClick={retry}>重试读取{label}</Button>
-    </div>}
+    {error && <AlertBanner size="sm" variant="danger" className="worktree-review-pages"
+      title={label + "读取失败：" + error} action={{ label: "重试读取" + label, onClick: retry }} />}
     {!data && !error && <p role="status">正在读取{label}…</p>}
     {data?.partial && <p className="muted">仅显示本段补丁原文。</p>}
     {data && <Patch data={data} />}

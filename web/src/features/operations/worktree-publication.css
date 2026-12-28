@@ -35,7 +35,10 @@
 }
 .worktree-publication time { font-variant-numeric: tabular-nums; }
 .worktree-publication a { color: var(--color-link); }
-.worktree-publication [role=alert] { color: var(--color-danger); }
+.worktree-publication [role=alert]:not(.ui-kit) { color: var(--color-danger); }
+@media (pointer: coarse) {
+  .worktree-publication .alert-action { min-height: 44px; }
+}
 .worktree-publication .ui-layer-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

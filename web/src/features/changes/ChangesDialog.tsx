@@ -5,6 +5,7 @@ import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
 import { openDialogStep } from "../../ui/dialogStep";
@@ -12,10 +13,8 @@ import { formatDateTime } from "../../ui/format";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { ChangeProjects } from "./ChangeProjects";
 import { changeOverview, knownLines, LineCounts, worktreeSource, type ChangeProps } from "./ChangeSummary";
-import { changeLabels, Patch } from "./Patch";
+import { changeLabels, changeTones, Patch } from "./Patch";
 import "../operations/worktree-review.css";
-
-const changeTones = { add: "success", delete: "danger", modify: "brand", rename: "warning", copy: "brand" } as const;
 
 function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   const [retry, setRetry] = useState(0);
@@ -36,7 +35,8 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
     {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
-      <p role="alert">{error} <Button variant="secondary" type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</Button></p>
+      <AlertBanner size="sm" variant="danger" title={error}
+        action={{ label: "重试读取差异", onClick: () => setRetry(n => n + 1) }} />
       : data ? <Patch data={file.partial && !data.partial ? { ...data, partial: true } : data} /> : <p role="status">正在读取差异…</p>}
   </section>;
 }

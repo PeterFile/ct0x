@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Badge } from "../../ui/Badge";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
-import { changeLabels } from "../changes/Patch";
+import { changeLabels, changeTones } from "../changes/Patch";
 import { ApiError, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
 import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeSyncInput, WorktreeSyncResult, WorktreeThreeWayPlan } from "../../api/types";
 import { matchesSyncReceipt, type WorktreeCopy, type WorktreeOwner } from "../../api/worktrees";
@@ -335,7 +337,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
               {conflicts.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selectedConflict} onClick={() => setChosenConflict(file.key)}>
                   <span>{file.path}</span>{" "}
-                  <small className="danger">{conflictLabels[file.type] ?? "冲突"}</small>
+                  <Badge size="sm" tone="danger">{conflictLabels[file.type] ?? "冲突"}</Badge>
                 </button>
               </li>)}
             </ul>
@@ -349,7 +351,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
               {files.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selected} onClick={() => setChosen(file.key)}>
                   <span>{file.path}</span>
-                  <small data-change={file.type}>{changeLabels[file.type]}</small>
+                  <Badge size="sm" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
                 </button>
               </li>)}
             </ul>
@@ -368,7 +370,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         </>}
         {!current && !preview.error && <p className="worktree-review-notice" role="status">正在读取工作树变更…</p>}
         {current && files.length === 0 && !preview.error && !reconcileNeeded && !applied &&
-          <p className="worktree-review-notice" role="status">当前页没有文件变更。</p>}
+          <EmptyState compact variant="no-results" className="worktree-review-notice" title="当前页没有文件变更。" />}
       </div>
       <footer className="worktree-review-footer">
         <div className="worktree-review-stage">

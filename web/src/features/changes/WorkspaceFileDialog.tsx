@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ChangeFilePage, WorkspaceFileChange, WorkspaceFileContent } from "../../api/types";
 import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { openDialogStep } from "../../ui/dialogStep";
@@ -119,10 +120,8 @@ export function WorkspaceFileDialog({
         </header>
         <div className="workspace-file-body" tabIndex={0}>
           {result.loading && <p className="workspace-file-state" role="status">正在读取文件…</p>}
-          {result.error && <div className="workspace-file-state" role="alert">
-            <span>{result.error}</span>
-            <Button type="button" variant="link" onClick={() => setAttempt(n => n + 1)}>重试</Button>
-          </div>}
+          {result.error && <AlertBanner size="sm" variant="danger" className="workspace-file-state" title={result.error}
+            action={{ label: "重试", onClick: () => setAttempt(n => n + 1) }} />}
           {!result.loading && !result.error && result.data && <>
             {unavailable && <p className="workspace-file-notice" role="status">
               {hasDiff ? "无法核对工作副本，仅显示已保存的差异。" : "无法核对工作副本，也没有已保存的差异。"}
