@@ -49,6 +49,26 @@ async function click(name: string) {
   fireEvent.click(button);
 }
 
+it("切换设置读取失败时允许重读，读到空名单才显示无可设置成员", async () => {
+  const routing = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({ items: [] });
+  const request = async (path: string) => {
+    if (path === accountsPath) return [primary];
+    if (path === "/api/v1/providers") return [accountDriver("codex", "Codex")];
+    if (path === routingPath) return routing();
+    throw new Error(path);
+  };
+  render(<OperationsPanel section="accounts" members={[]} revision={0} request={request as ApiRequest} />);
+  await click("选择成员");
+  expect(await screen.findByRole("alert")).toHaveTextContent("切换设置读取失败");
+  expect(screen.queryByText("暂无可设置的本机成员。")).toBeNull();
+  await click("重新读取切换设置");
+  const empty = await screen.findByText("暂无可设置的本机成员。");
+  expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
+  expect(screen.queryByRole("button", { name: "保存切换设置" })).toBeNull();
+  await click("收起");
+  expect(empty).not.toBeInTheDocument();
+});
+
 it("从账号成员名单设置备用顺序，排除主账号及无效账号，只保存显式选中的模型", async () => {
   const request = show();
   fireEvent.click(await screen.findByText("1 位成员使用此账号"));

@@ -7,7 +7,9 @@ import {
 } from "../../api/suggestions";
 import type { Channel, Member, Project } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { timestamp } from "../../ui/format";
@@ -88,7 +90,7 @@ function GrantForm({ project, channels, grants, report, revision, write, disable
       </Select></label>
     </div>
     {available && !available.length && <p>此项目没有可用频道，请先创建或恢复频道。</p>}
-    {members.error && <p role="alert">成员读取失败。{members.error}</p>}
+    {members.error && <AlertBanner size="sm" variant="danger" title={`成员读取失败。${members.error}`} />}
     {channel && !members.data && !members.error && <p role="status">正在读取频道成员…</p>}
     {channel && choices && !choices.length && <p>{reconfirm ?
       "此频道没有原 Bot，请更换频道或先在频道管理中加入原 Bot。" : "请先在频道管理中加入 Bot。"}</p>}
@@ -117,7 +119,8 @@ function History({ project, botName, revision }: Pick<Props, "project" | "botNam
     query(inspectionsPath, { project_id: project.id, limit: 10 }), undefined, false, "下一页", "回到第一页", "巡检分页");
   return <section aria-label="巡检记录">
     <h3>巡检记录</h3>
-    <Data {...page} label="巡检记录" empty={<p className="suggestion-empty">暂无巡检记录</p>}>
+    <Data {...page} label="巡检记录" empty={
+      <EmptyState compact align="center" variant="no-results" announce={false} title="暂无巡检记录" />}>
       {page.data?.items.some(run => run.project_id !== project.id) ? <p role="alert">收到其他项目的巡检记录，请刷新后再试。</p> :
         page.data?.items.map(run => <article className="suggestion-row" key={run.id}>
           <header className="suggestion-line">
@@ -171,7 +174,7 @@ export function Inspections({ project, channels, botName, revision, write, recon
       <p>此建议由「{botName(reconfirm.bot_id)}」最先提出。请在「{project.name}」中重新授权该 Bot，再手动巡检。只有再次发现同一问题后，才能返回建议采纳。</p>
       {current?.some(grant => grant.id === reconfirm.grant_id) && <p>请先撤销旧授权，再选择原 Bot 所在的频道和模型。</p>}
     </section>}
-    {budget.error && <p role="alert">预算读取失败。{budget.error}</p>}
+    {budget.error && <AlertBanner size="sm" variant="danger" title={`预算读取失败。${budget.error}`} />}
     {budget.loading && <p role="status">正在读取预算…</p>}
     <Data {...grants} label="巡检授权">
       {!!current?.length && <section aria-label="已授权的 Bot">

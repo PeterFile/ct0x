@@ -743,3 +743,19 @@ it("查看本轮日志立即关闭实时步骤并跳转，退场中重开不会�
   expect(screen.getByRole("dialog", { name: "导出开发的实时步骤" })).toBeVisible();
   expect(onRun).toHaveBeenCalledOnce();
 });
+
+it("流式生成阶段不启用消息正文 HoverCard", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const send = liveRun();
+  const { container } = render(
+    <LiveActivity
+      {...props}
+      activity={send(1, { text: "正在查阅 https://example.com/live 与 @导出开发 #待办", phase: "responding" })}
+    />,
+  );
+  expect(container.querySelector(".ui-hover-card-root")).toBeNull();
+  const link = screen.getByRole("link", { name: "https://example.com/live" });
+  fireEvent.pointerEnter(link, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

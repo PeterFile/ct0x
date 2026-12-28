@@ -6,6 +6,7 @@ import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
+import { EmptyState } from "../../ui/EmptyState";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
@@ -212,8 +213,10 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
         opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
-        !graph && (relations.error || response) ? <p role="alert" className="trace-empty">本轮追踪不可用，无法核对来源或查看权限。</p> :
-        linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
+        !graph && (relations.error || response) ? <EmptyState compact align="center" variant="error" className="trace-empty"
+          title="本轮追踪不可用，无法核对来源或查看权限。" /> :
+        linked.error || linked.data ? <EmptyState compact align="center" variant="error" className="trace-empty"
+          title="无法查看该轮步骤，请返回协作全程。" /> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
     </div>
   </dialog>;
@@ -544,8 +547,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           </li>;
         })}
       </ol>
-      {!rows.length ? <p className="trace-empty">本轮没有公开步骤</p> :
-        filter && !fullMatches.length ? <p className="trace-empty"><span>没有匹配的步骤</span>，清空搜索可查看全部。</p> : null}
+      {!rows.length ? <EmptyState compact align="center" variant="no-results" className="trace-empty"
+        announce={false} title="本轮没有公开步骤" /> :
+        filter && !fullMatches.length ? <EmptyState compact align="center" variant="no-results" className="trace-empty"
+          announce={false} title={<><span>没有匹配的步骤</span>，清空搜索可查看全部。</>} /> : null}
     </div>
     <footer className="trace-playback">
       <div className="trace-replay-controls" role="group" aria-label="时间轴回放" aria-describedby={replaySpan ? undefined : reason}>

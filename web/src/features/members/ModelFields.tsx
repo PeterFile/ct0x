@@ -7,7 +7,7 @@ import { ProviderIcon } from "../operations/ProviderIcon";
 import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 import { Icon } from "../../Icon";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
@@ -21,6 +21,7 @@ export const levels = new Map(Object.entries({
 }));
 
 type Selection = { agent: string; model: string; level: string };
+type PickerAnchor = { anchor: HTMLButtonElement; origin: DOMRect };
 type Agent = { id: string; name: string; detail?: string; models: ProviderModel[]; inherited?: string };
 
 function agentOptions(providers: ProviderStatus[], selection: Selection) {
@@ -69,22 +70,27 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
   const [value, setValue] = useState<Selection>({
     agent: initial?.provider_id ?? "", model: initial?.model ?? "", level: initial?.thinking_level ?? "",
   });
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [picker, setPicker, key] = useDialogEntry<PickerAnchor>();
+  const [expanded, setExpanded] = useState(false);
   const agents = agentOptions(providers, value);
   const selected = agents.find(agent => agent.id === value.agent);
   const label = value.agent ? describe(value, selected) : "选择 Agent（必选），模型和推理可沿用默认";
+  function open(anchor: HTMLButtonElement) {
+    setPicker({ anchor, origin: anchor.getBoundingClientRect() });
+    setExpanded(true);
+  }
+
   return <div className="model-field">
     <input type="hidden" name="provider" value={value.agent} />
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
-    <button ref={trigger} type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={open}
+    <button type="button" className="model-trigger" aria-haspopup="dialog" aria-expanded={expanded}
       aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
       aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label}
-      onClick={() => setOpen(true)} onKeyDown={event => {
+      onClick={event => open(event.currentTarget)} onKeyDown={event => {
         if (event.key === "ArrowDown" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
           event.preventDefault();
-          setOpen(true);
+          open(event.currentTarget);
         }
       }}>
       {value.agent ? <ProviderIcon identity={`agent:${value.agent}`} fallback="terminal" /> : <Icon name="cpu" size={18} />}
@@ -94,21 +100,20 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
     {withAccount && <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
       changed={!!initial?.provider_id && initial.provider_id !== value.agent} />}
-    {!open && localHTTP(providers, value, selected) && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
-    {open && trigger.current && createPortal(<ModelPicker anchor={trigger.current} providers={providers} initial={value} saved={initial}
-      onClose={next => {
-        if (next) {
-          setValue(next);
-          onApply?.(next);
-        }
-        setOpen(false);
+    {!expanded && localHTTP(providers, value, selected) && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
+    {picker && createPortal(<ModelPicker key={key} {...picker} providers={providers} initial={value} saved={initial}
+      onClose={() => setExpanded(false)} onExitComplete={() => setPicker(undefined)} onApply={next => {
+        setValue(next);
+        onApply?.(next);
       }} />, document.body)}
   </div>;
 }
 
-function ModelPicker({ anchor, initial, saved, providers, onClose }: {
-  anchor: HTMLButtonElement; initial: Selection; saved?: MemberInput; providers: ProviderStatus[]; onClose: (next?: Selection) => void;
+function ModelPicker({ anchor, origin, initial, saved, providers, onClose, onExitComplete, onApply }: PickerAnchor & {
+  initial: Selection; saved?: MemberInput; providers: ProviderStatus[];
+  onClose: () => void; onExitComplete: () => void; onApply: (next: Selection) => void;
 }) {
+  const dialog = useDialogExit(onExitComplete);
   const modal = useRef<HTMLDialogElement>(null);
   const directory = useContext(AgentDirectory);
   const unavailable = !providers.length && (directory.loading || !!directory.error);
@@ -148,10 +153,8 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
   const canApply = !!chosen && selected && !unavailable && !required;
 
   useLayoutEffect(() => {
+    if (!dialog.open) return;
     const node = modal.current!;
-    const origin = anchor.getBoundingClientRect();
-    const restore = openDialogStep(node, anchor);
-    search.current?.focus();
     node.querySelector<HTMLElement>('.picker-agents [aria-pressed=true]')?.scrollIntoView?.({ block: "nearest" });
     function position() {
       const rect = anchor.getClientRects().length ? anchor.getBoundingClientRect() : origin;
@@ -170,19 +173,13 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", position);
-      restore();
     };
-  }, [anchor]);
+  }, [anchor, origin, dialog.open]);
 
   useLayoutEffect(() => {
     if (!editing) return;
     modal.current?.querySelector<HTMLInputElement>(".picker-models input")?.scrollIntoView?.({ block: "nearest" });
   }, [editing]);
-
-  function close(value?: Selection) {
-    modal.current?.close();
-    onClose(value);
-  }
 
   function pickAgent(id: string) {
     if (id !== draft.agent) {
@@ -211,8 +208,7 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") {
       event.preventDefault();
-      event.stopPropagation();
-      close();
+      dialog.onDismiss();
       return;
     }
     if (event.target === search.current && event.key === "Enter") {
@@ -243,15 +239,15 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
     focus?.focus();
   }
 
-  return <dialog ref={modal} className="model-picker" aria-label="选择 Agent 和模型" onKeyDown={onKeyDown}
-    onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
-    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+  return <DialogSurface {...dialog} ref={modal} trigger={anchor} initialFocus={search} onClose={onClose}
+    className="model-picker" aria-label="选择 Agent 和模型" onKeyDown={onKeyDown}>
     <div className="picker-layout">
       <Input className="picker-search" ref={search} type="search" leadingIcon={<Icon name="search" size={16} />}
         placeholder="搜索所有 Agent 和模型…" aria-label="搜索所有 Agent 和模型" value={query} onValueChange={setQuery} />
-      {directory.error && !directory.loading && <div role="alert" className="picker-failure" data-empty={unavailable}>
-        <span>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</span>
-        <Button type="button" variant="link" onClick={directory.retry}>重试</Button>
+      {directory.error && !directory.loading && <div className="picker-failure" data-empty={unavailable}>
+        <AlertBanner variant="danger" size="sm" className="w-full"
+          title={<>Agent 目录读取失败。{directory.error}{providers.length > 0 && " 当前显示上次读取的目录。"}</>}
+          action={{ label: "重试", onClick: directory.retry }} />
       </div>}
       {unavailable ? directory.loading && <p role="status">正在读取 Agent 目录…</p> : agent ? <div className="picker-columns">
         <div className="picker-column picker-agents" role="group" aria-label="Agent">
@@ -312,9 +308,13 @@ function ModelPicker({ anchor, initial, saved, providers, onClose }: {
         <small aria-live="polite">{chosen && <span>{describe(next, chosen)}</span>}
           {required && <span>{required}</span>}
         </small>
-        <Button type="button" variant="ghost" onClick={() => close()}>取消</Button>
-        <Button type="button" variant="primary" disabled={!canApply} onClick={() => close(next)}>应用选择</Button>
+        <Button type="button" variant="ghost" onClick={dialog.onDismiss}>取消</Button>
+        <Button type="button" variant="primary" disabled={!canApply} onClick={() => {
+          if (!modal.current?.open) return;
+          onApply(next);
+          dialog.onDismiss();
+        }}>应用选择</Button>
       </footer>
     </div>
-  </dialog>;
+  </DialogSurface>;
 }

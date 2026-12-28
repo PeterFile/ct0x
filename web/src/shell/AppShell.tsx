@@ -5,6 +5,7 @@ import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { SettingsExit } from "./settingsExit";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { DialogSurface } from "../ui/Dialog";
 import "./shell.css";
@@ -186,7 +187,7 @@ export function AppShell({
         </Button>
         <QuotaShortcut onNavigate={onNavigate} />
         {status !== "live" && (listOnly || status === "connecting") &&
-          <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
+          <Badge size="sm" tone="warning" className="ws-connection-pill" data-status={status} role="status">{connection[status]}</Badge>}
       </div>
     </aside>
     {pageId && <DialogSurface open className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}

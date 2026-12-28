@@ -213,28 +213,15 @@
   overscroll-behavior: contain;
 }
 .quota-popover-error {
+  margin: 8px 10px 0;
+}
+.quota-refresh-issue {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  margin: 8px 10px 0;
-  padding: 6px 8px 6px 10px;
-  border-radius: var(--radius-control);
-  background: var(--color-danger-soft);
-  border: 1px solid var(--color-danger-border);
-  color: var(--color-danger);
-  font-size: var(--text-meta);
-}
-.quota-popover-error .icon-button {
-  width: 20px;
-  height: 20px;
-  color: var(--color-danger);
 }
 .quota-popover-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   padding: 14px;
   font-size: var(--text-compact);
   color: var(--color-secondary);
@@ -305,17 +292,22 @@
   font-weight: var(--weight-normal);
   text-align: left;
 }
-.quota-provider-row[data-expanded="true"] .quota-provider-toggle:has(+ .quota-provider-refresh-inline) .quota-provider-identity {
-  padding-inline-end: 26px;
+.quota-provider-row[data-expanded="true"] .quota-provider-identity {
+  flex-wrap: wrap;
+  row-gap: 0;
 }
-.quota-provider-row[data-expanded="true"] .quota-provider-toggle:has(+ .quota-provider-refresh-inline) .quota-provider-head-end {
-  gap: 28px;
+.quota-provider-row[data-expanded="true"] :is(.quota-provider-name, .quota-provider-meta) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.quota-provider-refresh-inline {
+.quota-provider-toggle:has(+ .quota-provider-refresh-inline) .quota-chevron {
+  margin-inline-start: 32px;
+}
+.quota-provider-head > .quota-provider-refresh-inline {
   position: absolute;
   inset-inline-end: 24px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset-block: 0;
+  margin-block: auto;
 }
 .quota-provider-toggle:hover:not(:disabled) {
   background: var(--color-hover);
@@ -352,10 +344,6 @@
   align-items: center;
   gap: 5px;
   flex: none;
-}
-.quota-stale-tag {
-  font-size: var(--text-micro);
-  color: var(--color-warning);
 }
 .quota-chevron {
   color: var(--color-muted);
@@ -432,6 +420,7 @@
 }
 .quota-window-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
@@ -439,6 +428,7 @@
 }
 .quota-window-left {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 5px;
   min-width: 0;
@@ -455,13 +445,9 @@
 .quota-window-label {
   font-size: var(--text-meta);
   color: var(--color-secondary);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .quota-recovered-tag {
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  color: var(--color-success);
-  white-space: nowrap;
   animation: quota-recovered-in 240ms var(--motion-ease);
 }
 .quota-window-reset {

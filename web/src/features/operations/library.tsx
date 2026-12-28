@@ -7,6 +7,7 @@ import { SkillRecord, skillLabel, skillSource, skillWarnings } from "./SkillReco
 import { ExperienceMessages } from "./ExperienceMessages";
 import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { EmptyState } from "../../ui/EmptyState";
@@ -142,7 +143,7 @@ export function Experiences({ context, write }: ViewProps) {
           <span>{record.problem}</span>
           {record.applicable_version && !(record.applicable_version === "未指定" && record.component === "项目" &&
             record.problem.startsWith("频道原话 · ")) && <small>{record.applicable_version}</small>}
-          {record.retired_at && <small className="experience-retired">已停用</small>}
+          {record.retired_at && <Badge className="experience-retired" size="sm" tone="warning">已停用</Badge>}
         </>} empty={empty} />}
       {experiences.controls}
       {!scope.channel_id && <p className="muted">打开来源频道后登记经验。</p>}
@@ -226,7 +227,8 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
         <SourceSelect name="report_id" label="任务报告" items={options} selected={report}
           onPick={item => { change({ task, report: item }); setCleared(false); }} describe={describe} />
         <Data {...reports} data={reportError ? undefined : reports.data} error={reportError} label="任务报告">
-          {!reports.loading && !options.length && <p>{report ? "此页没有任务报告，仍保留已选报告。" : "此页没有任务报告，可以只关联任务。"}</p>}
+          {!reports.loading && !options.length && <EmptyState compact announce={false} variant="no-results"
+            title={report ? "此页没有任务报告，仍保留已选报告。" : "此页没有任务报告，可以只关联任务。"} />}
         </Data>
         {reports.controls}
       </>}

@@ -2,7 +2,9 @@ import { useEffect, useReducer, type ReactNode, type RefObject } from "react";
 import { candidatePath, validCandidates, type BotMemory, type CandidatePage, type CandidateQuery,
   type MemorySource, type PendingCandidate } from "../../api/botMemory";
 import { useQuery } from "../../api/queries";
-import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
+import { EmptyState } from "../../ui/EmptyState";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Disclosure } from "../../ui/Accordion";
 import { timestamp } from "../../ui/format";
@@ -35,9 +37,8 @@ export function useCandidates(refresh: number, bot?: string, view?: CandidateQue
 export function CandidateStatus({ candidates }: { candidates: ReturnType<typeof useCandidates> }) {
   const { error, loading, retry } = candidates;
   if (loading) return <p role="status">正在读取记忆建议…</p>;
-  return error && <div role="alert">建议读取失败，{error}
-    <Button type="button" variant="link" onClick={retry}>重新读取建议</Button>
-  </div>;
+  return error && <AlertBanner size="sm" variant="danger" title={`建议读取失败，${error}`}
+    action={{ label: "重新读取建议", onClick: retry }} />;
 }
 
 export function SourceDetails({ source, scopes }: { source: MemorySource; scopes: Scopes }) {
@@ -82,7 +83,7 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
       value={view?.status ?? "entries"} activeRef={view && active}
       items={[
         { value: "entries", label: "记忆条目" },
-        { value: "pending", label: <>{labels.pending} {page && <span className="memory-count">{page.pending_count}</span>}</> },
+        { value: "pending", label: <>{labels.pending} {page && <Badge size="sm">{page.pending_count}</Badge>}</> },
         { value: "approved", label: labels.approved },
         { value: "rejected", label: labels.rejected },
       ]}
@@ -96,7 +97,8 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
       {view.status === "pending" && <p className="document-purpose">
         建议尚未生效。请核对原文与来源，批准后仅供此 Bot 参考，不会更改行为规则或权限。
       </p>}
-      {!page.items.length && !error && <p className="document-purpose">暂无{labels[view.status]}的建议</p>}
+      {!page.items.length && !error && <EmptyState compact announce={false} variant="no-results"
+        title={`暂无${labels[view.status]}的建议`} />}
       {page.items.map((item, index) => {
         const current = item.status === "approved" ?
           disk.items.find(entry => entry.source?.candidate_id === item.candidate_id && !entry.revoked) : undefined;

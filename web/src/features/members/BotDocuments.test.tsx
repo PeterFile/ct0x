@@ -173,6 +173,32 @@ it.each([409, 412])("过期写入 %i 后重读失败仍保留草稿，重试核�
   expect(button("保存文档")).toBeDisabled();
 });
 
+it("历史重试只读当前页，空页可返回最新版本且保留文档草稿", async () => {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const draft = await open((path, init) => {
+    if (init.method !== "GET") writes.push(path);
+    if (!path.startsWith(root + "user/versions?")) return Response.json(initial);
+    reads.push(path);
+    if (!path.includes("before=older")) return Response.json({ items: [initial], next_cursor: "older" });
+    return reads.length === 2 ? error(403) : Response.json({ items: [] });
+  });
+  edit("尚未保存的修改");
+  click("版本历史");
+  fireEvent.click(await screen.findByRole("button", { name: "查看更早版本" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("历史读取失败，文档暂不可用");
+  expect(screen.queryByText("暂无历史版本")).toBeNull();
+  click("重试读取历史");
+  const empty = await screen.findByText("暂无历史版本");
+  expect(empty.closest("[role=status]")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  click("回到最新版本");
+  expect(await screen.findByRole("button", { name: "查看版本 r1" })).toBeVisible();
+  expect(reads).toEqual([reads[0], reads[1], reads[1], reads[0]]);
+  expect(draft).toHaveValue("尚未保存的修改");
+  expect(writes).toEqual([]);
+});
+
 it("翻页对照冲突副本，确认恢复前保留草稿，恢复使用历史版本号和最新磁盘版本号", async () => {
   const writes: unknown[] = [];
   const recovered = { ...initial, revision: "r0", content: "旧内容\n", origin: "conflict" };

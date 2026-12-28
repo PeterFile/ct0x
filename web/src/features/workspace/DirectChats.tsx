@@ -1,4 +1,4 @@
-import { useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, errorText, pendingWrites, request } from "../../api/client";
 import { branchesPath, branchPin, directChatsPath, directPath, validBranchSource, validBranchWorktree, validId } from "../../api/directChats";
@@ -8,6 +8,7 @@ import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatIn
 import { Icon } from "../../Icon";
 import { Select } from "../../ui/Select";
 import { Input } from "../../ui/Input";
+import { AlertBanner } from "../../ui/Alert";
 import { BotChoices, BotPortrait } from "../members/Bots";
 import { AgentDirectory, levels, ModelFields } from "../members/ModelFields";
 import { Button } from "../../ui/Button";
@@ -62,6 +63,8 @@ export function NewDirectChat({ list, projects, branch, close }: {
   list: DirectList; projects?: Project[]; branch?: { source: BranchSource; title: string; chat?: DirectChat }; close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const botError = useId();
   const [retry, refresh] = useReducer(value => value + 1, 0);
   const revision = list.botRevision + retry;
   const bots = useCatalog<Bot>(api + "/bots", revision);
@@ -149,7 +152,7 @@ export function NewDirectChat({ list, projects, branch, close }: {
     onCancel={event => { event.preventDefault(); if (!busy) close(); }}
     onClick={event => { if (event.target === event.currentTarget && !busy) close(); }}>
     <header className="ui-dialog-header">
-      <h2>新建{name}</h2>
+      <h2 ref={heading} tabIndex={-1}>新建{name}</h2>
       <Button type="button" variant="icon" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></Button>
     </header>
     {!bot ? <div className="ui-dialog-body">
@@ -189,7 +192,11 @@ export function NewDirectChat({ list, projects, branch, close }: {
           </Select>
         </label>}
         {projectId && <small>可使用该项目的记忆，关联不会授予项目写入权限。永久删除项目后，私聊仅保留只读历史，不能再发送消息、使用项目记忆或打开文件。</small>}
-        {bots.error && <p role="alert">Bot 读取失败，{bots.error} <Button type="button" variant="link" onClick={refresh}>重新读取</Button></p>}
+        {bots.error && <AlertBanner size="sm" variant="danger" title={<span id={botError}>Bot 读取失败，{bots.error}</span>}
+          action={{ label: "重新读取", describedBy: botError, onClick: () => {
+            heading.current?.focus({ preventScroll: true });
+            refresh();
+          } }} />}
         {recovery ?? (failure && <p role="alert">{failure}</p>)}
       </div>
       <footer className="ui-dialog-footer">
@@ -202,13 +209,19 @@ export function NewDirectChat({ list, projects, branch, close }: {
 }
 
 export function DirectChats({ list, projects, drafts }: { list: DirectList; projects?: Project[]; drafts: Set<string> }) {
+  const region = useRef<HTMLElement>(null);
+  const listError = useId();
   const [creating, setCreating] = useState(false);
-  return <section className="direct-list" aria-label="私聊">
+  return <section ref={region} tabIndex={-1} className="direct-list" aria-label="私聊">
     <div className="tree-section-label">
       <span>私聊</span>
       <Button type="button" variant="icon" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></Button>
     </div>
-    {list.error && <p role="alert">私聊读取失败，{list.error} <Button type="button" variant="link" onClick={list.refresh}>重新读取私聊</Button></p>}
+    {list.error && <AlertBanner size="sm" variant="danger" title={<span id={listError}>私聊读取失败，{list.error}</span>}
+      action={{ label: "重新读取私聊", describedBy: listError, onClick: () => {
+        region.current?.focus({ preventScroll: true });
+        list.refresh();
+      } }} />}
     {!list.chats && !list.error && <p role="status">正在读取私聊…</p>}
     {list.chats?.map(chat => {
       const draft = drafts.has(directPath(chat.id));

@@ -55,9 +55,8 @@
   gap: 0;
   min-height: 0;
 }
-.inbox-tabs:has(> .ws-decision-notice) { grid-template-rows: auto auto minmax(0, 1fr); }
-.inbox-tabs > .ws-decision-notice { grid-area: auto; }
-.ws-decision-notice [role=alert] { color: var(--color-heading); }
+.inbox-tabs:has(> .ws-answer-issue) { grid-template-rows: auto auto minmax(0, 1fr); }
+.inbox-tabs > .ws-answer-issue { grid-area: auto; }
 .inbox-panel > header, .inbox-panel h1, .inbox-all, .inbox-project h2, .inbox-message header, .inbox-day {
   display: flex;
   align-items: center;
@@ -95,7 +94,7 @@
   scroll-padding-block: 74px 10px;
   padding: 0 14px 16px;
 }
-.inbox-scroll > p { padding: 8px 2px; font-size: var(--text-small); }
+.inbox-scroll > p, .inbox-sources .ui-inbox-triage-panel > p { padding: 8px 2px; font-size: var(--text-small); }
 .inbox-project + .inbox-project { margin-top: 10px; }
 .inbox-project h2 {
   position: sticky;
@@ -531,3 +530,24 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   .decision-receipt > summary { grid-template-columns: 14px minmax(0, 1fr) 14px; }
   .decision-receipt time { grid-column: 2; grid-row: 2; }
 }
+.inbox-panel .inbox-sources {
+  padding: 8px 0;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.inbox-sources .ui-inbox-triage-title {
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
+}
+.inbox-sources .ui-inbox-triage-tabs {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.inbox-sources .ui-inbox-triage-tab {
+  flex: 1 0 auto;
+  max-width: min(80%, 16rem);
+}
+.inbox-sources .ui-inbox-triage-viewport { overflow: visible; }
+.inbox-sources .ui-inbox-triage-panel { gap: 0; }

@@ -8,8 +8,10 @@ import {
 } from "../../api/suggestions";
 import type { Bot, Channel, Project } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { EmptyState } from "../../ui/EmptyState";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
@@ -161,7 +163,8 @@ function Review({ project, status, botName, channels, revision, write, onLocate,
     {accepted && <p className="suggestion-line suggestion-receipt" role="status">
       <strong>已采纳「{accepted.title}」</strong>{taskLink(accepted)}
     </p>}
-    <Data {...page} label="主动建议" empty={<p className="suggestion-empty">暂无{states[status]}的建议</p>}>
+    <Data {...page} label="主动建议" empty={
+      <EmptyState compact align="center" variant="no-results" announce={false} title={`暂无${states[status]}的建议`} />}>
       {wrongScope ? <p role="alert">收到其他项目或状态的建议，请刷新后再试。</p> : items.map(item => {
         const bot = botName(item.bot_id);
         const channel = channels?.find(channel => channel.id === item.channel_id && channel.project_id === item.project_id);
@@ -232,9 +235,9 @@ export function Suggestions({ trigger, projects, projectId, projectError, revisi
       </Button>
       <Button variant="icon" aria-label="刷新主动建议" disabled={write.busy} onClick={refreshReads}><Icon name="refresh" size={16} /></Button>
     </div>
-    {projectError && <p role="alert">项目读取失败。{projectError}</p>}
-    {bots.error && <p role="alert">Bot 名称读取失败。{bots.error}</p>}
-    {channels.error && <p role="alert">频道读取失败。{channels.error}</p>}
+    {projectError && <AlertBanner size="sm" variant="danger" title={`项目读取失败。${projectError}`} />}
+    {bots.error && <AlertBanner size="sm" variant="danger" title={`Bot 名称读取失败。${bots.error}`} />}
+    {channels.error && <AlertBanner size="sm" variant="danger" title={`频道读取失败。${channels.error}`} />}
     {!projects && !projectError && <p role="status">正在读取项目…</p>}
     {projects && !project && <p>{projects.length ? "请选择项目。" : "暂无项目。"}</p>}
     {project && <>

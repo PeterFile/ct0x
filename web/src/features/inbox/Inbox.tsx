@@ -6,6 +6,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { DialogSurface } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
+import { InboxTriage } from "../../ui/InboxTriage";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -631,11 +632,78 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     setResult("saved");
   }
 
+  const [source, setSource] = useState("all");
+  const sources = tab === "unread" && !loading && !failure && !directError
+    ? Array.from(sections, ([project, section]) => ({ id: "project-" + project, label: section.name, count: section.count }))
+    : [];
+  if (sources.length && direct.length) {
+    sources.unshift({ id: "direct", label: "私聊", count: direct.reduce((sum, chat) => sum + chat.unread, 0) });
+  }
+  const selectedSource = sources.length > 1 && sources.some(group => group.id === source) ? source : "all";
+  if (source !== selectedSource) setSource(selectedSource);
+  const visibleSections = Array.from(sections).filter(([project]) => selectedSource === "all" || selectedSource === "project-" + project);
+  const content = <>
+    {messages && (write.busy ? <p role="status">正在标为已读　{mark}</p> : result && <>
+      {write.feedback}
+      {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
+    </>)}
+    {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={"私聊未读消息读取失败，" + directError} />}
+    {direct.length > 0 && (selectedSource === "all" || selectedSource === "direct") && <section className="inbox-project" aria-label="私聊">
+      <h2><strong>私聊</strong></h2>
+      {direct.map(chat => <div className="inbox-row" key={chat.id}>
+        <button type="button" className="inbox-expand" aria-label={`私聊 ${chat.title}`}
+          aria-description={`${chat.bot_name}，${chat.unread} 条未读`}
+          onClick={() => onDirect?.(chat.id, chat.first_unread_message_id ?? chat.last_message_id!)}>
+          <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
+          <strong>{chat.title}</strong>
+          <span className="inbox-count">{chat.unread}</span>
+        </button>
+        <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
+          onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</Button>
+      </div>)}
+    </section>}
+    {!messages && directError && <AlertBanner size="sm" variant="danger" title="私聊读取失败，暂时无法核对私聊问题。"
+      action={onRefresh ? { label: "重新读取私聊", onClick: onRefresh } : undefined} />}
+    <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
+      retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
+      {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
+      {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
+        <EmptyState compact announce={false} variant="no-results" align="center" className="inbox-empty"
+          title={tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]} />}
+      {!failure && visibleSections.map(([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
+        <h2>
+          <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
+            {project === directChatsPath ? <Icon name="thread" size={15} /> : marks.get(project)?.text ?? section.name.slice(0, 2)}
+          </span>
+          <strong tabIndex={0}>{section.name}</strong>
+          {section.waiting > 0 ? <span>可答 {section.count} 答复待确认 {section.waiting}</span> :
+            sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" && "本页 "}{section.count}</span>}
+        </h2>
+        {Array.from(section.rows, ([path, row]) => {
+          const channel = summary.byPath.get(path);
+          const selected = row.decisions.some(item => answerDraftKey(item) === target);
+          return <ChannelRow key={path} row={row} tab={tab} busy={write.busy}
+            expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
+            onMark={tab === "unread" && channel ? () => void markRead(channel) : undefined}>
+            {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
+              decisions={items} onDecision={decision => { setTarget(answerDraftKey(decision)); setTab("pending"); }} /> :
+              <InboxDecisions row={row} summary={summary} target={target} reminder={reminder} onChoose={clearTarget}
+                onAnswer={(receipt, issue) => {
+                  if (receipt?.status === "answered" && answerDraftKey(receipt) === target) clearTarget();
+                  onAnswer(receipt, issue);
+                }} onJump={onJump} onOrigin={onOrigin} onDirect={onDirect} directChecking={directChecking || !!directError} />}
+          </ChannelRow>;
+        })}
+      </section>)}
+      {tab === "answered" && receipts.controls}
+    </Data>
+  </>;
+
   return <DialogSurface open ref={dialog} trigger={prior} className="inbox-popover" aria-label="收件箱" onDismiss={onClose}>
     <div className="inbox-panel">
       <header>
         <h1>收件箱</h1>
-        {tab === "unread" && summary.unread > 0 && !failure && !directError && <Button type="button" variant="ghost" size="xs" className="inbox-all" disabled={write.busy}
+        {tab === "unread" && selectedSource === "all" && summary.unread > 0 && !failure && !directError && <Button type="button" variant="ghost" size="xs" className="inbox-all" disabled={write.busy}
           onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</Button>}
         <Button type="button" variant="icon" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></Button>
       </header>
@@ -644,60 +712,9 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           if (value !== tab) clearTarget();
           setTab(value);
         }}>
-        {messages && (write.busy ? <p role="status">正在标为已读　{mark}</p> : result && <>
-          {write.feedback}
-          {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
-        </>)}
-        {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={"私聊未读消息读取失败，" + directError} />}
-        {direct.length > 0 && <section className="inbox-project" aria-label="私聊">
-          <h2><strong>私聊</strong></h2>
-          {direct.map(chat => <div className="inbox-row" key={chat.id}>
-            <button type="button" className="inbox-expand" aria-label={`私聊 ${chat.title}`}
-              aria-description={`${chat.bot_name}，${chat.unread} 条未读`}
-              onClick={() => onDirect?.(chat.id, chat.first_unread_message_id ?? chat.last_message_id!)}>
-              <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
-              <strong>{chat.title}</strong>
-              <span className="inbox-count">{chat.unread}</span>
-            </button>
-            <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
-              onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</Button>
-          </div>)}
-        </section>}
-        {!messages && directError && <AlertBanner size="sm" variant="danger" title="私聊读取失败，暂时无法核对私聊问题。"
-          action={onRefresh ? { label: "重新读取私聊", onClick: onRefresh } : undefined} />}
-        <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
-          retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
-          {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
-          {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
-            <EmptyState compact announce={false} variant="no-results" align="center" className="inbox-empty"
-              title={tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]} />}
-          {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
-            <h2>
-              <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
-                {project === directChatsPath ? <Icon name="thread" size={15} /> : marks.get(project)?.text ?? section.name.slice(0, 2)}
-              </span>
-              <strong tabIndex={0}>{section.name}</strong>
-              {section.waiting > 0 ? <span>可答 {section.count} 答复待确认 {section.waiting}</span> :
-                sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" && "本页 "}{section.count}</span>}
-            </h2>
-            {Array.from(section.rows, ([path, row]) => {
-              const channel = summary.byPath.get(path);
-              const selected = row.decisions.some(item => answerDraftKey(item) === target);
-              return <ChannelRow key={path} row={row} tab={tab} busy={write.busy}
-                expanded={selected || (!messages && (decisions?.length ?? 0) <= 2) || (sections.size === 1 && section.rows.size === 1)}
-                onMark={tab === "unread" && channel ? () => void markRead(channel) : undefined}>
-                {messages ? <InboxMessages scope={row.origin} mentions={tab === "mentions"} revision={messageRevision} onJump={onJump}
-                  decisions={items} onDecision={decision => { setTarget(answerDraftKey(decision)); setTab("pending"); }} /> :
-                  <InboxDecisions row={row} summary={summary} target={target} reminder={reminder} onChoose={clearTarget}
-                    onAnswer={(receipt, issue) => {
-                      if (receipt?.status === "answered" && answerDraftKey(receipt) === target) clearTarget();
-                      onAnswer(receipt, issue);
-                    }} onJump={onJump} onOrigin={onOrigin} onDirect={onDirect} directChecking={directChecking || !!directError} />}
-              </ChannelRow>;
-            })}
-          </section>)}
-          {tab === "answered" && receipts.controls}
-        </Data>
+        {tab === "unread" ?
+          <InboxTriage title="未读来源" groups={sources} activeCategory={selectedSource} onCategoryChange={setSource}
+            className="inbox-sources">{content}</InboxTriage> : content}
       </Tabs>
     </div>
   </DialogSurface>;

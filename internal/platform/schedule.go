@@ -34,9 +34,23 @@ func (s *Service) Schedule(ctx context.Context, id domain.ID) (domain.Schedule, 
 	return view(ctx, s, func(r domain.Reader) (domain.Schedule, error) { return r.Schedule(id) })
 }
 
+func channelScheduleKind(kind string) bool {
+	switch kind {
+	case "channel", "new_channel", "subarea", "new_subarea":
+		return true
+	}
+	return false
+}
+
 func (s *Service) resolveScheduleTarget(r domain.Reader, in *domain.ScheduleInput) (domain.DirectChat, error) {
 	t := &in.Target
 	var chat domain.DirectChat
+	if channelScheduleKind(t.Kind) {
+		return chat, s.resolveScheduledChannel(r, in, false)
+	}
+	if t.ChannelID != "" || t.MemberID != "" || t.TaskID != "" || t.AssignmentID != "" {
+		return chat, domain.Invalid
+	}
 	if t.Kind == "memory" {
 		if !t.AllowDuplicateRemoval || t.Content != "" || t.ProjectID != "" || t.DirectChatID != "" || t.BotID == "" {
 			return chat, domain.Problem{Code: domain.Invalid, Message: "请指定 Bot 并明确允许自动移出完全重复的记忆"}
@@ -82,7 +96,10 @@ func (s *Service) resolveScheduleTarget(r domain.Reader, in *domain.ScheduleInpu
 	return chat, nil
 }
 
-func (s *Service) checkScheduleAdmission(ctx context.Context, r domain.Reader, chat domain.DirectChat) error {
+func (s *Service) checkScheduleAdmission(ctx context.Context, r domain.Reader, in *domain.ScheduleInput, chat domain.DirectChat) error {
+	if channelScheduleKind(in.Target.Kind) {
+		return s.resolveScheduledChannel(r, in, true)
+	}
 	if chat.ID == "" {
 		return nil
 	}
@@ -101,7 +118,7 @@ func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m
 		chat, err = s.resolveScheduleTarget(tx, &in)
 		return err
 	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
-		if err := s.checkScheduleAdmission(ctx, tx, chat); err != nil {
+		if err := s.checkScheduleAdmission(ctx, tx, &in, chat); err != nil {
 			return "", err
 		}
 		at := now()
@@ -152,11 +169,14 @@ func (s *Service) ChangeSchedule(ctx context.Context, id domain.ID, in domain.Sc
 			if p.ActiveRunID != "" {
 				return "", domain.Problem{Code: domain.Conflict, Message: "请先核对上一轮的运行结果"}
 			}
+			if p.Target.Kind == "subarea" && p.Target.AssignmentID == "" {
+				return "", scheduleChanged
+			}
 			chat, err := s.resolveScheduleTarget(tx, &p.ScheduleInput)
 			if err != nil {
 				return "", err
 			}
-			if err := s.checkScheduleAdmission(ctx, tx, chat); err != nil {
+			if err := s.checkScheduleAdmission(ctx, tx, &p.ScheduleInput, chat); err != nil {
 				return "", err
 			}
 			clock, err := newScheduleClock(p.Rule, time.Time{})

@@ -13,6 +13,7 @@ import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
 import { Badge } from "../../ui/Badge";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
 import { Textarea } from "../../ui/Textarea";
@@ -52,7 +53,7 @@ type TemplateCatalog = { loading: boolean; error?: string; retry: () => void };
 type EditorProps = {
   path: string; profiles: AgentProfile[]; providers: ProviderStatus[];
   catalog?: TemplateCatalog;
-  onClose: () => void; onMutation: () => void;
+  trigger?: HTMLElement | null; onClose: () => void; onMutation: () => void;
 };
 
 export function MemberEditor({ initial, members = [], botRevision = 0, ...props }: EditorProps & {
@@ -65,7 +66,8 @@ export function MemberEditor({ initial, members = [], botRevision = 0, ...props 
   return <MemberForm {...props} initial={initial} />;
 }
 
-function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMutation }: EditorProps & { initial: Editor }) {
+function MemberForm({ initial, path, profiles, providers, catalog, trigger, onClose, onMutation }: EditorProps & { initial: Editor }) {
+  const { onDismiss: close, ...layer } = useDialogExit(onClose);
   const [editor, setEditor] = useState<Editor | "avatar-error">(initial);
   const [avatar, setAvatar] = useState<Appearance>();
   const modal = useRef<HTMLDialogElement>(null);
@@ -89,8 +91,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
   const replacing = browsing && !!selected;
   useLayoutEffect(() => {
     const dialog = modal.current;
-    if (!dialog) return;
-    if (!dialog.open) dialog.showModal();
+    if (!dialog?.open) return;
     if (returning.current) {
       returning.current = false;
       back.current?.focus();
@@ -136,11 +137,6 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
     setGeneration(previous => previous + 1);
     setSearch("");
     setEditor("create");
-  }
-
-  function close() {
-    modal.current?.close();
-    onClose();
   }
 
   function leave() {
@@ -200,9 +196,8 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
     groups.get(key)!.push(item);
   }
 
-  return <dialog className="ui-dialog bot-dialog" ref={modal} aria-label={title}
-    onCancel={event => {
-      event.preventDefault();
+  return <DialogSurface {...layer} className="ui-dialog bot-dialog" ref={modal} aria-label={title}
+    trigger={trigger} busy={busy} dismissOnBackdrop={false} onDismiss={() => {
       const open = !browsing && !leaving && !pending && form.current?.querySelector<HTMLButtonElement>(".bot-avatar[aria-expanded=true]");
       if (open) { open.click(); open.focus(); }
       else leave();
@@ -235,9 +230,9 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
           </button>)}
         </div>)}
         {catalog?.loading ? <p role="status">正在读取模板…</p> :
-          catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
-            <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
-          </div> : !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
+          catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板读取失败，${catalog.error}`}
+            action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
+          !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
             title={term ? "没有匹配的模板" : "暂无可用模板"} />}
       </div>
       <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</Button>
@@ -266,9 +261,9 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
       void save(body);
     }}>
       {selected && unavailable && (catalog?.loading ? <p role="status">正在核对模板…</p> :
-        catalog?.error ? <div role="alert">模板核对失败，{catalog.error}
-          <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
-        </div> : <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
+        catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板核对失败，${catalog.error}`}
+          action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
+        <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
       <fieldset disabled={busy || !!pending || leaving} aria-label="成员资料">
         <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
           automatic={!editing && !avatar} onChange={setAvatar} busy={busy} invalid={invalid.name}
@@ -290,7 +285,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
         <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable}>{busy ? "正在保存…" : pending ? "原样重试" : "保存成员"}</Button>
       </div>}
     </form>}
-  </dialog>;
+  </DialogSurface>;
 }
 
 function RosterText({ text, name }: { text: string; name?: boolean }) {
@@ -324,7 +319,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   onMention: (id: string) => void; onMutation: () => void;
   actions?: HTMLElement | null;
 }) {
-  const [editor, setEditor] = useState<Editor | "bots" | null>(null);
+  const [editor, setEditor, editorKey] = useDialogEntry<Editor | "bots">();
   const [adding, setAdding] = useState<HTMLButtonElement>();
   const [menu, setMenu] = useState<{ id: string; x: number; y: number }>();
   const target = members.find(item => item.id === menu?.id && item.status === "active");
@@ -336,7 +331,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   const formerHeading = useRef<HTMLHeadingElement>(null);
   const [headingVisible, setHeadingVisible] = useState(false);
   const removing = useRef(false);
-  function open(value: typeof editor) {
+  function open(value?: typeof editor) {
     setFailure("");
     setAction(undefined);
     setEditor(value);
@@ -361,7 +356,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     setFailure("");
     try {
       await fn();
-      open(null);
+      open();
       onMutation();
     } catch (error) { setFailure(errorText(error)); }
     finally {
@@ -392,7 +387,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     }
     if (readOnly) {
       setAdding(undefined);
-      setEditor(null);
+      setEditor(undefined);
     }
   }, [members, menu, target, action, readOnly]);
 
@@ -430,7 +425,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       { id: "bots", label: "选用已有 Bot", icon: "bots", onSelect: () => open("bots") },
     ]]} onClose={reason => {
       setAdding(undefined);
-      if (reason !== "select") open(null);
+      if (reason !== "select") open();
     }} />}
     {loading && <p role="status">正在读取频道成员…</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
@@ -439,9 +434,9 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       action={onRetry && { label: "重新读取成员", onClick: onRetry }} />}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
-      <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers} catalog={catalog}
+      <MemberEditor key={editorKey} trigger={actionTrigger.current} initial={editor} path={path} profiles={profiles} providers={providers} catalog={catalog}
         members={active} botRevision={botRevision}
-        onMutation={onMutation} onClose={() => open(null)} />}
+        onMutation={onMutation} onClose={() => setEditor(undefined)} />}
     {menu && target && !readOnly && !busy && !action && <ContextMenu anchor={actionTrigger.current} x={menu.x} y={menu.y}
       heading={labels.get(target.id)?.recipient} label={(target.name || "成员") + " 快捷操作"} groups={[
       target.task_id ? [] : [{ id: "mention", label: "提及", hint: "加入主聊天窗草稿", icon: "at", onSelect: () => onMention(target.id) }],

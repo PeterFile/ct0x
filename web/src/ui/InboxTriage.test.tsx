@@ -133,6 +133,24 @@ it("渲染头部、状态徽标、分类标签页、分组条目和底部进度�
   expect(screen.getByRole("button", { name: "确认 4 项" })).toBeEnabled();
 });
 
+it("已有业务分组只提供筛选，使用各组消息数，保留调用方的行和操作", () => {
+  const change = vi.fn();
+  const open = vi.fn();
+  render(<InboxTriage title="来源" groups={[{ id: "a", label: "项目", count: 7 }, { id: "b", label: "私聊", count: 2 }]}
+    activeCategory="a" onCategoryChange={change}>
+    <button type="button" onClick={open}>查看原文</button>
+  </InboxTriage>);
+  expect(screen.getByRole("tab", { name: /全部.*9/ })).toBeVisible();
+  expect(screen.getByRole("tab", { name: /项目.*7/ })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "查看原文" }));
+  expect(open).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole("tab", { name: /私聊.*2/ }));
+  expect(change).toHaveBeenCalledExactlyOnceWith("b");
+  expect(screen.getByRole("tab", { name: /项目.*7/ })).toHaveAttribute("aria-selected", "true");
+});
+
 it("全部视图按分类分组并跳过空分组，单分类视图隐藏冗余分组标题并支持方向键切换", () => {
   const partialItems = sampleItems.filter(item => item.categoryId !== "archive");
   render(<InboxTriage title="分类视图" categories={categories} items={partialItems} />);

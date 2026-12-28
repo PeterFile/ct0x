@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
 import type { AgentProfile, Member, ProviderStatus } from "../../api/types";
@@ -6,7 +6,7 @@ import { providerStatus } from "../../test/provider";
 import { accountDriver } from "../../test/accountDriver";
 import { MemberWork } from "./MemberWork";
 import { Members, Profiles } from "./People";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
@@ -207,6 +207,45 @@ const pickerTrigger = () => screen.getByRole("button", { name: /^选择 Agent/ }
 const pickerSearch = () => screen.getByRole("searchbox", { name: "搜索所有 Agent 和模型" });
 const pick = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const choose = (name: string) => fireEvent.click(screen.getByRole("radio", { name }));
+
+it("成员编辑忽略遮罩和输入法取消，逐层收起头像和离开确认，退场时可重开同一成员", async () => {
+  const member = { project_id: "p", channel_id: "c", id: "a", name: "林青", provider_id: "pi",
+    status: "active", join_kind: "manual", created_at } as const;
+  render(<Members path={channel} members={[member]} profiles={[]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "设置 林青 的 Agent" });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "编辑成员" });
+  const cancel = () => fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  const name = screen.getByLabelText("名称");
+  fireEvent.pointerDown(dialog);
+  fireEvent.click(dialog, { detail: 1 });
+  fireEvent.compositionStart(name);
+  expect(cancel()).toBe(false);
+  expect(name).toHaveFocus();
+  fireEvent.compositionEnd(name);
+  fireEvent.change(name, { target: { value: "草稿" } });
+  pick("选择头像");
+  cancel();
+  expect(screen.getByRole("button", { name: "选择头像" })).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "继续编辑" })).toBeNull();
+  cancel();
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  cancel();
+  expect(screen.getByRole("button", { name: "关闭" })).toHaveFocus();
+  expect(name).toHaveValue("草稿");
+  const finish = holdDialogExit(dialog);
+  cancel();
+  pick("放弃修改");
+  expect(dialog).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  const fresh = screen.getByLabelText("名称");
+  expect(fresh).toHaveValue("林青");
+  fireEvent.change(fresh, { target: { value: "重新编辑" } });
+  await act(async () => finish());
+  expect(fresh).toHaveValue("重新编辑");
+  expect(fresh).toHaveFocus();
+});
 
 it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色和选择", async () => {
   const save = vi.fn(memberReceipt);
@@ -417,6 +456,29 @@ it("模板读取与空状态分开，失败可以重读，始终保留空白创�
   pick("从空白开始");
   expect(screen.getByLabelText("名称")).toHaveValue("");
   expect(screen.queryByText("更换模板")).toBeNull();
+});
+
+it("成员表单核对模板失败只重读目录，保留改过的姓名并禁止提交", () => {
+  const retry = vi.fn();
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const view = (error?: string) => <Members path={channel} members={[]} profiles={[template]} providers={[pi]}
+    catalog={{ loading: false, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
+  const { rerender } = render(view());
+  pick("添加成员");
+  fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
+  pick(/林青/);
+  const input = screen.getByLabelText("名称");
+  fireEvent.change(input, { target: { value: "当前草稿" } });
+  rerender(view("目录暂不可用"));
+  expect(screen.getByRole("alert")).toHaveTextContent("模板核对失败，目录暂不可用");
+  expect(screen.getByRole("button", { name: "保存成员" })).toBeDisabled();
+  pick("重新读取模板");
+  expect(retry).toHaveBeenCalledOnce();
+  rerender(view());
+  expect(input).toHaveValue("当前草稿");
+  expect(screen.getByRole("button", { name: "保存成员" })).toBeEnabled();
+  expect(send).not.toHaveBeenCalled();
 });
 
 it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确认选择才重新预填", () => {

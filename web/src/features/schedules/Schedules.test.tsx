@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
-import type { Schedule, ScheduleRun } from "../../api/schedules";
+import { confirmedSchedule, scheduleSource, type Schedule, type ScheduleRun } from "../../api/schedules";
 import type { DirectChat } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
 import { DeadLetters } from "../chat/DeadLetters";
@@ -13,7 +13,8 @@ stubDialogMethods();
 const base = "/api/v1/schedules";
 const failures = "/api/v1/schedule-failures";
 const stamp = "2039-07-08T04:05:06Z";
-const bots = [{ id: "lin", name: "林星", role: "校对" }, { id: "xia", name: "夏荷", role: "美术" }];
+const bots = [{ id: "lin", name: "林星", role: "校对", workspace_id: "aw" }, { id: "xia", name: "夏荷", role: "美术", workspace_id: "aw" }];
+const project = { id: "p", name: "星河项目", workspace_id: "aw", node_id: "local", created_at: stamp };
 const original: DirectChat = {
   id: "weekly", title: "周报讨论", bot_id: "lin", bot_name: "林星", unread: 0, bot_avatar: { shape: "star", tint: "blue" },
   created_at: stamp, updated_at: stamp,
@@ -35,7 +36,7 @@ const click = (name: string) => fireEvent.click(button(name));
 const findButton = (name: string) => screen.findByRole("button", { name });
 
 function mount(handle: (path: string, init: RequestInit, params: URLSearchParams) => Response | Promise<Response>) {
-  const openChat = vi.fn();
+  const openSource = vi.fn();
   const openMemory = vi.fn();
   const attempts: { path: string; body: unknown; key: string | null }[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
@@ -48,12 +49,12 @@ function mount(handle: (path: string, init: RequestInit, params: URLSearchParams
   });
   function View() {
     const [selected, onSelect] = useState<string>();
-    return <Schedules selected={selected} onSelect={onSelect} openChat={openChat} openMemory={openMemory}
+    return <Schedules selected={selected} onSelect={onSelect} openSource={openSource} openMemory={openMemory}
       chats={[original, { ...original, id: "retired", title: "只读讨论", read_only: true },
         { ...original, id: "other", bot_id: "xia", title: "另一个 Bot 的讨论" }]}
-      projects={[]} botRevision={0} refresh={vi.fn()} />;
+      projects={[project, { ...project, id: "archived", name: "已归档项目", archived_at: stamp }]} botRevision={0} refresh={vi.fn()} />;
   }
-  return { ...render(<View />), openChat, openMemory, attempts };
+  return { ...render(<View />), openSource, openMemory, attempts };
 }
 
 afterEach(() => {
@@ -204,14 +205,14 @@ it("手动执行遇到丢失回执，阻止重新发起，待确认列表沿用�
 
 it("计划刷新失败保留选择和历史，分页校验所属计划及回复，不显示私聊正文", async () => {
   let offline = false;
-  const { openChat } = mount((path, _init, params) => {
+  const { openSource } = mount((path, _init, params) => {
     if (offline) return failure("临时不可用");
     if (path === base) return page([plan]);
     return params.has("before") ? page([{ ...run, schedule_id: "other" }]) : page([run], "next");
   });
   fireEvent.click(await findButton(plan.title));
   fireEvent.click(await findButton("查看回复"));
-  expect(openChat).toHaveBeenCalledWith("weekly", "reply");
+  expect(openSource).toHaveBeenCalledWith({ direct_chat_id: "weekly", message_id: "reply" });
   expect(screen.queryByText(/核对星河项目/)).toBeNull();
   fireEvent.click(screen.getByText("查看计划消息"));
   expect(screen.getByText("核对星河项目的每列总数")).toBeInTheDocument();
@@ -234,10 +235,10 @@ it("计划刷新失败保留选择和历史，分页校验所属计划及回复�
 
 it("未确认运行只允许定位原私聊，切换状态后才能再次执行", async () => {
   let state = "unknown";
-  const { openChat, attempts } = mount(path => path === base ? page([plan]) : page([{ ...run, state }]));
+  const { openSource, attempts } = mount(path => path === base ? page([plan]) : page([{ ...run, state }]));
   fireEvent.click(await findButton(plan.title));
   fireEvent.click(await findButton("查看私聊"));
-  expect(openChat).toHaveBeenCalledWith("weekly", "reply");
+  expect(openSource).toHaveBeenCalledWith({ direct_chat_id: "weekly", message_id: "reply" });
   expect(button("立即执行")).toBeDisabled();
   click("立即执行");
   expect(attempts).toHaveLength(0);
@@ -323,4 +324,247 @@ it("死信中心切换工作区定时工作与频道消息，保留同一个弹�
   click("定时工作");
   fireEvent.click(await findButton("查看计划"));
   expect(onPlan).toHaveBeenCalledWith(plan.id);
+});
+
+const scope = { project_id: "p", channel_id: "c" };
+const channel = { id: "c", project_id: "p", name: "汇总", default_chat_member_id: "summer" };
+const member = { ...scope, id: "summer", name: "夏青", role: "协作", status: "active" };
+const reviewer = { ...member, id: "reviewer", name: "白露" };
+const area = { ...scope, id: "task", revision: 1, title: "核查订单", assignee_member_id: reviewer.id, status: "waiting_dependencies" };
+const mandate = { ...scope, id: "mandate", task_id: area.id, task_revision: 1, assignee_member_id: reviewer.id, status: "active" };
+const assignment = { ...scope, id: "assignment", task_id: area.id, mandate_id: mandate.id, member_id: reviewer.id, status: "active" };
+const channelPlan: Schedule = { ...plan, target: { kind: "channel", ...scope, member_id: reviewer.id, content: "核查总数" } };
+const result = { ...scope, member_id: reviewer.id, message_id: "sent", delivery_id: "delivery" };
+const delivered: ScheduleRun = {
+  ...run, direct_chat_id: undefined, message_id: undefined, channel_result: { ...result, turn_id: "turn", reply_message_id: "reply" },
+};
+
+function directory(path: string) {
+  if (path.endsWith("/preview")) return Response.json({ times: [stamp] });
+  if (path.endsWith("/channels")) return page([
+    channel, { ...channel, id: "archived", name: "归档频道", archived_at: stamp },
+    { ...channel, id: "foreign", name: "其他项目的频道", project_id: "foreign" },
+  ]);
+  if (path.endsWith("/channels/c")) return Response.json(channel);
+  if (path.endsWith("/members")) return page([
+    member, reviewer, { ...member, id: "past", name: "前任", status: "left" },
+    { ...member, id: "other", name: "其他频道成员", channel_id: "other" },
+    { ...member, id: "limited", name: "指定任务成员", task_id: "other" },
+  ]);
+  if (path.endsWith("/tasks")) return page([
+    area, { ...area, id: "paused", title: "暂停任务", pause_state: "paused" },
+    { ...area, id: "completed", title: "已结束任务", status: "completed" },
+    { ...area, id: "other", title: "其他项目的任务", project_id: "other" },
+    { ...area, id: "left", title: "负责人已退出", assignee_member_id: "past" },
+  ]);
+  if (path.endsWith("/tasks/task")) return Response.json({ ...area, mandate, assignment });
+  return page([]);
+}
+
+async function chooseChannel(kind: string) {
+  field("执行内容", kind);
+  field("执行项目", project.id);
+  if (kind === "new_channel") return;
+  await screen.findByRole("option", { name: channel.name });
+  field("频道", channel.id);
+}
+
+it("频道收件人按选择保留草稿，刷新失败不改派，重读后只向选定成员创建计划", async () => {
+  let offline = false;
+  let saved: Schedule | undefined;
+  const { attempts } = mount((path, init) => {
+    if (path.endsWith("/members") && offline) return failure("成员读取中断");
+    if (path === base && init.method === "POST") {
+      const input = JSON.parse(String(init.body));
+      saved = { ...plan, ...input, target: { ...input.target, bot_id: "" } };
+      return Response.json(saved);
+    }
+    return path === base ? page(saved ? [saved] : []) : directory(path);
+  });
+  await screen.findByText(/暂无计划/);
+  click("新建计划");
+  field("计划名称", plan.title);
+  field("执行 Bot", "lin");
+  field("私聊消息", "私聊草稿");
+  await chooseChannel("channel");
+  await screen.findByText(/只发送给「夏青」/);
+  expect(screen.queryByLabelText("执行 Bot")).toBeNull();
+  expect(screen.queryByRole("option", { name: /已归档项目|归档频道|其他项目的频道|前任|其他频道成员|指定任务成员/ })).toBeNull();
+  field("频道消息", "夏青的草稿");
+  field("收件人", reviewer.id);
+  expect(screen.getByLabelText("频道消息")).toHaveValue("");
+  field("频道消息", "[清单](/api/v1/projects/p/channels/c/attachments/file/content)");
+  expect(screen.getByRole("alert")).toHaveTextContent(/不能复用附件链接/);
+  expect(button("创建计划")).toBeDisabled();
+  field("频道消息", " 核查总数 ");
+  field("执行内容", "new_direct_chat");
+  expect(screen.getByLabelText("私聊消息")).toHaveValue("私聊草稿");
+  field("执行内容", "channel");
+  expect(screen.getByLabelText("收件人")).toHaveValue(reviewer.id);
+  field("收件人", member.id);
+  expect(screen.getByLabelText("频道消息")).toHaveValue("夏青的草稿");
+  field("收件人", reviewer.id);
+  offline = true;
+  click("刷新执行目标");
+  await screen.findByText(/成员读取中断/);
+  expect(button("创建计划")).toBeDisabled();
+  expect(screen.getByLabelText("频道消息")).toHaveValue(" 核查总数 ");
+  offline = false;
+  click("重新读取");
+  await waitFor(() => expect(button("创建计划")).toBeEnabled());
+  click("创建计划");
+  await screen.findByText(/#汇总.*收件人「白露」/);
+  expect(button(plan.title)).toHaveFocus();
+  const sent = attempts.filter(item => item.path === base);
+  expect(sent).toHaveLength(1);
+  expect(sent[0].body).toMatchObject({ target: channelPlan.target });
+  expect(Object.keys((sent[0].body as Schedule).target).sort()).toEqual(["channel_id", "content", "kind", "member_id", "project_id"]);
+  expect(JSON.stringify(localStorage)).not.toMatch(/私聊草稿|夏青的草稿|核查总数/);
+});
+
+it("已有子区显示等待前置的真实状态，过滤不可追加的任务，拒绝替换原分派的回执", async () => {
+  let saved: Schedule | undefined;
+  let attempt = 0;
+  const { attempts } = mount((path, init) => {
+    if (path !== base) return directory(path);
+    if (init.method === "GET") return page(saved ? [saved] : []);
+    const input = JSON.parse(String(init.body));
+    saved = { ...plan, ...input, target: { ...input.target, bot_id: "", assignment_id: assignment.id } };
+    return Response.json(++attempt === 1 ? { ...saved, target: { ...input.target, assignment_id: "replaced" } } : saved);
+  });
+  await screen.findByText(/暂无计划/);
+  click("新建计划");
+  field("计划名称", plan.title);
+  await chooseChannel("subarea");
+  await screen.findByRole("option", { name: "核查订单 · 等待前置" });
+  expect(screen.queryByRole("option", { name: /暂停任务|已结束任务|其他项目的任务|负责人已退出/ })).toBeNull();
+  field("任务子区", area.id);
+  await screen.findByText(/追加给当前负责人「白露」.*前置任务完成后才能执行/);
+  expect(screen.queryByLabelText("任务负责人")).toBeNull();
+  field("追加内容", "核对日期");
+  click("创建计划");
+  await findButton("重试原请求");
+  expect(screen.getByLabelText("任务子区")).toBeDisabled();
+  expect(pendingWrites()).toHaveLength(0);
+  click("重试原请求");
+  await screen.findByText(/核查订单.*负责人「白露」/);
+  const sent = attempts.filter(item => item.path === base);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toEqual(sent[1]);
+  expect((sent[0].body as Schedule).target).toEqual({
+    kind: "subarea", ...scope, task_id: area.id, member_id: reviewer.id, assignment_id: assignment.id, content: "核对日期",
+  });
+});
+
+it("刷新发现原任务授权变更或待重试的执行器切换，必须重新选择", async () => {
+  let detail = { ...area, assignment, mandate, retry_executor_switch: false };
+  mount(path => path.endsWith("/tasks/task") ? Response.json(detail) : directory(path));
+  await screen.findByText(/暂无计划/);
+  click("新建计划");
+  field("计划名称", plan.title);
+  await chooseChannel("subarea");
+  await screen.findByRole("option", { name: /核查订单/ });
+  field("任务子区", area.id);
+  await screen.findByText(/追加给当前负责人/);
+  field("追加内容", "核查重复项");
+  detail = { ...detail, assignment: { ...assignment, id: "replacement" } };
+  click("刷新执行目标");
+  await screen.findByText(/任务或负责人授权已变化/);
+  expect(screen.getByLabelText("追加内容")).toHaveValue("核查重复项");
+  expect(button("创建计划")).toBeDisabled();
+  expect(screen.getByLabelText("任务子区")).toHaveValue("");
+  field("任务子区", area.id);
+  await waitFor(() => expect(button("创建计划")).toBeEnabled());
+  detail = { ...detail, status: "failed", retry_executor_switch: true };
+  click("刷新执行目标");
+  await screen.findByText(/该任务有待重试的执行器切换/);
+  expect(button("创建计划")).toBeDisabled();
+});
+
+it.each(["new_channel", "new_subarea"])("%s 新建位置明确告知执行后果，只传所选身份与项目", async kind => {
+  const { attempts } = mount((path, init) => {
+    if (path !== base || init.method !== "POST") return directory(path);
+    return Response.json({ error: { message: "执行资格已变化" } }, { status: 412 });
+  });
+  await screen.findByText(/暂无计划/);
+  click("新建计划");
+  field("计划名称", plan.title);
+  await chooseChannel(kind);
+  if (kind === "new_channel") {
+    expect(screen.getByText(/每次执行都会在所选项目新建频道/)).toBeVisible();
+    field("执行 Bot", "lin");
+    field("频道消息", "核对每月总数");
+  } else {
+    await screen.findByRole("option", { name: /白露/ });
+    field("任务负责人", reviewer.id);
+    expect(screen.getByText(/每次执行都会新建任务子区.*白露.*开始执行/)).toBeVisible();
+    field("任务内容", "核对每月总数");
+  }
+  click("创建计划");
+  await screen.findByText("执行资格已变化");
+  const body = attempts.find(item => item.path === base)?.body as Schedule;
+  expect(body.target).toEqual({ kind, project_id: project.id, content: "核对每月总数",
+    ...(kind === "new_channel" ? { bot_id: "lin" } : { channel_id: channel.id, member_id: reviewer.id }) });
+  expect(button("创建计划")).toBeEnabled();
+});
+
+it("提交提示不冒充执行状态，已完成的频道跳到回复，未确认的子区跳到原消息", async () => {
+  const pending = { ...delivered, id: "pending", schedule_id: "subarea", state: "unknown", channel_result: { ...result, task_id: area.id } };
+  const other = { ...channelPlan, id: "subarea", title: "子区", target: {
+    ...channelPlan.target, kind: "subarea", task_id: area.id, assignment_id: assignment.id,
+  } };
+  let submitted = false;
+  const { openSource } = mount((path, init) => {
+    if (path === base) return page([channelPlan, other]);
+    if (path.endsWith("/subarea/runs")) return page([pending]);
+    if (path.endsWith("/runs")) {
+      if (init.method === "GET") return page(submitted ? [delivered] : []);
+      submitted = true;
+      return Response.json({ ...delivered, state: "running", channel_result: result });
+    }
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await screen.findByText("暂无执行记录");
+  click("立即执行");
+  await findButton("查看回复");
+  expect(screen.getByText(/已提交执行请求/)).toBeVisible();
+  expect(screen.queryByText(/执行中/)).toBeNull();
+  click("查看回复");
+  expect(openSource).toHaveBeenCalledWith({ ...scope, message_id: "reply" });
+  click("子区");
+  fireEvent.click(await findButton("查看原消息"));
+  expect(openSource).toHaveBeenLastCalledWith({ ...scope, subarea_id: area.id, message_id: "sent" });
+  expect(button("立即执行")).toBeDisabled();
+});
+
+it("频道历史隐藏跨位置、缺少投递证据或混入私聊信息的回跳", async () => {
+  const { openSource } = mount(path => {
+    if (path === base) return page([channelPlan]);
+    if (path.endsWith("/runs")) return page([
+      { ...delivered, direct_chat_id: "dm" },
+      ...[{ project_id: "elsewhere" }, { channel_id: "elsewhere" }, { member_id: "other" }, { task_id: area.id },
+        { delivery_id: "" }, { reply_message_id: "invalid/id" }].map((fields, i) =>
+        ({ ...delivered, id: "run-" + (i + 2), channel_result: { ...result, ...fields } })),
+    ]);
+    return directory(path);
+  });
+  fireEvent.click(await findButton(plan.title));
+  await waitFor(() => expect(screen.getAllByText(/消息位置与计划不符/)).toHaveLength(7));
+  expect(screen.queryByRole("button", { name: /查看回复|查看原消息/ })).toBeNull();
+  expect(openSource).not.toHaveBeenCalled();
+});
+
+it("频道创建回执逐项核对权限，计划结果只允许匹配的子区或新位置", () => {
+  for (const patch of [{ member_id: "other" }, { channel_id: "other" }, { project_id: "other" }, { task_id: area.id },
+    { assignment_id: "assignment" }, { bot_id: "lin" }, { direct_chat_id: "weekly" }, { allow_duplicate_removal: true }, { grant_id: "grant" }]) {
+    expect(confirmedSchedule(channelPlan, { ...channelPlan, target: { ...channelPlan.target, ...patch } } as Schedule)).toBe(false);
+  }
+  const subarea = { kind: "subarea", ...scope, member_id: reviewer.id, task_id: area.id, assignment_id: assignment.id, content: "检查" } as const;
+  expect(scheduleSource(subarea, { ...delivered, channel_result: { ...result, task_id: "other" } })).toBeUndefined();
+  const fresh = { kind: "new_subarea", ...scope, member_id: reviewer.id, content: "检查" } as const;
+  expect(scheduleSource(fresh, delivered)).toBeUndefined();
+  expect(scheduleSource(fresh, { ...delivered, channel_result: { ...result, task_id: "fresh" } })).toEqual({
+    ...scope, subarea_id: "fresh", message_id: "sent",
+  });
 });
