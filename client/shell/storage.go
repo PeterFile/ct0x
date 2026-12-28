@@ -82,7 +82,7 @@ func (s *storage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		next[update.Key] = *value
 	}
-	if persist(s.filename, next) != nil {
+	if SaveJSON(s.filename, next) != nil {
 		http.Error(w, "客户端记录保存失败", http.StatusInternalServerError)
 		return
 	}
@@ -90,7 +90,7 @@ func (s *storage) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func persist(filename string, values map[string]string) error {
+func SaveJSON(filename string, values any) error {
 	dir := filepath.Dir(filename)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

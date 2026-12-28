@@ -19,10 +19,11 @@ import (
 const ServerName = "ct0x.internal"
 
 type Profile struct {
-	Root        *x509.Certificate
-	Device      tls.Certificate
-	DialContext func(context.Context, string, string) (net.Conn, error)
-	DataDir     string
+	Root           *x509.Certificate
+	Device         tls.Certificate
+	DialContext    func(context.Context, string, string) (net.Conn, error)
+	DialTLSContext func(context.Context, *tls.Config) (net.Conn, error)
+	DataDir        string
 }
 
 type upstream struct {
@@ -32,7 +33,7 @@ type upstream struct {
 func connect(p *Profile, state *storage) (*upstream, error) {
 	invalid := errors.New("配对身份无效，请重新配对")
 	key, ok := p.Device.PrivateKey.(crypto.Signer)
-	if p.Root == nil || !p.Root.IsCA || !ok || len(p.Device.Certificate) == 0 || p.DialContext == nil || p.DataDir == "" {
+	if p.Root == nil || !p.Root.IsCA || !ok || len(p.Device.Certificate) == 0 || (p.DialContext == nil) == (p.DialTLSContext == nil) || p.DataDir == "" {
 		return nil, invalid
 	}
 	leaf, err := x509.ParseCertificate(p.Device.Certificate[0])
@@ -56,6 +57,11 @@ func connect(p *Profile, state *storage) (*upstream, error) {
 		DialContext:         p.DialContext,
 		TLSClientConfig:     &tls.Config{ServerName: ServerName, RootCAs: roots, Certificates: []tls.Certificate{p.Device}, MinVersion: tls.VersionTLS13},
 		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 90 * time.Second, IdleConnTimeout: 30 * time.Second,
+	}
+	if p.DialTLSContext != nil {
+		read.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return p.DialTLSContext(ctx, read.TLSClientConfig)
+		}
 	}
 	write := read.Clone()
 	write.DisableKeepAlives = true
