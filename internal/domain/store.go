@@ -205,6 +205,8 @@ type Reader interface {
 	RepositoryBindings(ExecutionNodeID) ([]ProjectRepository, error)
 	Channels(ID, PageQuery) (Page[Channel], error)
 	Channel(Scope) (Channel, error)
+	NextChannelDiscussion() (ChannelDiscussion, error)
+	ChannelNamingClaimed(ID) (bool, error)
 	ChannelByName(ID, string) (Channel, error)
 	Bots(PageQuery) (Page[Bot], error)
 	Bot(ID) (Bot, error)
@@ -398,6 +400,8 @@ type Transaction interface {
 	InsertChannel(Channel) error
 	QuickChannelName(ID) (string, error)
 	StartChannelNaming(ID) error
+	ClaimChannelNaming(ID) error
+	FailChannelNaming(ID) error
 	ClearChannelNaming(ID) error
 	SaveProjectMetadata(Project) error
 	SaveChannelMetadata(Channel) error

@@ -42,7 +42,7 @@ func (p *codexDriver) RunMachineModel(ctx context.Context, req MachineModelReque
 	switch req.Purpose {
 	case MachineModelRoute:
 		return p.routes.run(ctx, req, codexProtectedRoute(p.prepareProtectedModel))
-	case MachineModelSummary, MachineModelInspection:
+	case MachineModelSummary, MachineModelInspection, MachineModelNaming:
 		text, turn, err := executeProtectedModel(ctx, p.prepareProtectedModel, req)
 		return codexMachineModelResult(text, turn, err)
 	default:
@@ -108,7 +108,7 @@ func codexProtectedRoute(prepare func(context.Context) (routeLaunch, error)) pro
 }
 
 func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request MachineModelRequest) (text string, turn protectedModelTurn, err error) {
-	turn.account = request.Purpose == MachineModelSummary || request.Purpose == MachineModelInspection
+	turn.account = request.Purpose == MachineModelSummary || request.requiresBinding()
 	if err := ctx.Err(); err != nil {
 		return "", turn, err
 	}
@@ -119,8 +119,8 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 	defer func() {
 		launcher.release(!turn.exitUnverified)
 	}()
-	if request.Purpose == MachineModelInspection {
-		if !launcher.kernel || request.Model == "" || request.Bind == nil {
+	if request.requiresBinding() {
+		if !launcher.kernel || request.Purpose == MachineModelInspection && request.Model == "" || request.Bind == nil {
 			return "", turn, domain.Unavailable
 		}
 		turn.inspectionCurrent = launcher.current
@@ -199,7 +199,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 		"environments": []any{}, "baseInstructions": request.Instructions,
 		"developerInstructions": request.Developer,
 	}
-	if request.Purpose == MachineModelInspection {
+	if request.requiresBinding() && request.Model != "" {
 		start["model"] = request.Model
 	}
 	data, err := protocol.call("thread/start", start, nil)
@@ -222,7 +222,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
 		started.Model == "" || started.Model != strings.TrimSpace(started.Model) || strings.ContainsAny(started.Model, "\r\n\t\x00") ||
 		started.Thread.Model != started.Model || started.ModelProvider != "openai" ||
-		(request.Purpose == MachineModelInspection && started.Model != request.Model) ||
+		(request.requiresBinding() && request.Model != "" && started.Model != request.Model) ||
 		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
 		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess {
@@ -240,7 +240,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	if err := protocol.w.ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := request.recheckInspection(protocol.w, turn.inspectionCurrent); err != nil {
+	if err := request.recheckBinding(protocol.w, turn.inspectionCurrent); err != nil {
 		return "", err
 	}
 	turn.dispatched = true

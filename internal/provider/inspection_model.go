@@ -92,8 +92,9 @@ type inspectionRunner interface {
 	inspectionAvailable(model string) error
 }
 
-func (g *MachineModelGateway) inspectionDriver(providerID, model string) (inspectionRunner, error) {
-	if !utf8.ValidString(model) || model == "unknown" || len(modelChoices([]domain.ProviderModel{{ID: model}})) == 0 {
+func (g *MachineModelGateway) boundDriver(providerID, model string, purpose MachineModelPurpose) (inspectionRunner, error) {
+	useDefault := purpose == MachineModelNaming && model == ""
+	if !useDefault && (!utf8.ValidString(model) || model == "unknown" || len(modelChoices([]domain.ProviderModel{{ID: model}})) == 0) {
 		return nil, domain.Problem{Code: domain.Invalid, Message: "请为巡检指定有效的模型"}
 	}
 	unsupported := domain.Problem{Code: domain.Unavailable, Message: "所选服务商暂不支持受保护的项目巡检"}
@@ -112,7 +113,7 @@ func (g *MachineModelGateway) inspectionDriver(providerID, model string) (inspec
 }
 
 func (g *MachineModelGateway) InspectionAvailable(providerID, model string) error {
-	_, err := g.inspectionDriver(providerID, model)
+	_, err := g.boundDriver(providerID, model, MachineModelInspection)
 	return err
 }
 
@@ -132,7 +133,7 @@ func (p *codexDriver) inspectionAvailable(_ string) error {
 
 func (p *piDriver) inspectionAvailable(model string) error {
 	choice := p.piModelChoice()
-	if !choice.Valid() || model != choice.Provider+"/"+choice.Model {
+	if !choice.Valid() || model != "" && model != choice.Provider+"/"+choice.Model {
 		return piModelMismatch
 	}
 	binding, _ := p.observedExecutable()
@@ -157,15 +158,34 @@ func (g *MachineModelGateway) InspectProject(ctx context.Context, req domain.Ins
 	if sources == 0 || req.Bind == nil {
 		return result, domain.Problem{Code: domain.Invalid, Message: "巡检需要有效的资料、指定模型和授权核验"}
 	}
-	runner, err := g.inspectionDriver(req.ProviderID, req.Model)
+	reply, err := g.runBoundMachine(ctx, req.ProviderID, MachineModelRequest{
+		Purpose: MachineModelInspection, Model: req.Model, Prompt: req.Prompt, Bind: req.Bind,
+		Instructions: inspectionInstructions, Developer: inspectionDeveloper,
+		Schema: inspectionSchema(sources), MaxOutput: maxInspectionOutput,
+	})
+	result.Accounting = reply.Accounting
+	result.Dispatched = reply.Dispatched || reply.State == domain.CompactionRequested || reply.State == domain.CompactionCompleted || reply.Accounting != nil
+	if reply.Model == req.Model {
+		result.Model = reply.Model
+	}
 	if err != nil {
 		return result, err
+	}
+	result.Proposals, err = inspectionProposals(reply.Text, sources)
+	return result, err
+}
+
+func (g *MachineModelGateway) runBoundMachine(ctx context.Context, providerID string, req MachineModelRequest) (MachineModelReply, error) {
+	runner, err := g.boundDriver(providerID, req.Model, req.Purpose)
+	if err != nil {
+		return MachineModelReply{}, err
 	}
 
 	var process domain.ProcessIdentity
 	var bindErr error
 	rechecked := false
-	bind := func(event domain.ProviderEvent) error {
+	check := req.Bind
+	req.Bind = func(event domain.ProviderEvent) error {
 		if event.Process == nil || event.Process.PID <= 1 || event.Process.PID != event.Process.PGID ||
 			event.Process.BootID == "" || event.Process.StartedAt == "" ||
 			(process.PID != 0 && process != *event.Process) || bindErr != nil {
@@ -177,39 +197,29 @@ func (g *MachineModelGateway) InspectProject(ctx context.Context, req domain.Ins
 			bindErr = err
 			return err
 		}
-		event.Selection.ID = req.ProviderID
-		bindErr = req.Bind(event)
+		event.Selection.ID = providerID
+		bindErr = check(event)
 		return bindErr
 	}
-	reply, err := runner.RunMachineModel(ctx, MachineModelRequest{
-		Purpose: MachineModelInspection, Model: req.Model, Prompt: req.Prompt, Bind: bind,
-		Instructions: inspectionInstructions, Developer: inspectionDeveloper,
-		Schema: inspectionSchema(sources), MaxOutput: maxInspectionOutput,
-	})
-	result.Accounting = reply.Accounting
-	result.Dispatched = reply.Dispatched || reply.State == domain.CompactionRequested || reply.State == domain.CompactionCompleted || reply.Accounting != nil
-	if reply.Model == req.Model {
-		result.Model = reply.Model
-	}
+	reply, err := runner.RunMachineModel(ctx, req)
 	if ctx.Err() != nil {
-		return result, ctx.Err()
+		return reply, ctx.Err()
 	}
 	if bindErr != nil {
 		var reason domain.Problem
 		if errors.As(bindErr, &reason) {
-			return result, reason
+			return reply, reason
 		}
-		return result, domain.Problem{Code: domain.PreconditionFailed, Message: "巡检授权核验未通过，未发送项目资料"}
+		return reply, domain.Problem{Code: domain.PreconditionFailed, Message: "巡检授权核验未通过，未发送项目资料"}
 	}
-	if err != nil || !reply.Dispatched || reply.State != domain.CompactionCompleted || result.Model == "" || !rechecked || reply.Process != process {
-		return result, domain.Problem{Code: domain.Unavailable, Message: "指定模型未能完成受保护的巡检，请检查模型、账号和隔离环境"}
+	if err != nil || !reply.Dispatched || reply.State != domain.CompactionCompleted || reply.Model == "" || req.Model != "" && reply.Model != req.Model || !rechecked || reply.Process != process {
+		return reply, domain.Problem{Code: domain.Unavailable, Message: "指定模型未能完成受保护的巡检，请检查模型、账号和隔离环境"}
 	}
-	result.Proposals, err = inspectionProposals(reply.Text, sources)
-	return result, err
+	return reply, nil
 }
 
-func (r MachineModelRequest) recheckInspection(w *wire, current func() bool) error {
-	if r.Purpose != MachineModelInspection {
+func (r MachineModelRequest) recheckBinding(w *wire, current func() bool) error {
+	if !r.requiresBinding() {
 		return nil
 	}
 	if r.Bind == nil || current == nil || !current() {

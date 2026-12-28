@@ -101,8 +101,11 @@ func (p *piDriver) MachineModelPriority() int {
 func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest) (MachineModelReply, error) {
 	reply := MachineModelReply{State: domain.CompactionFailed}
 	choice := p.machinePiChoice()
-	if req.Purpose == MachineModelInspection {
+	if req.requiresBinding() {
 		choice = p.piModelChoice()
+		if req.Purpose == MachineModelNaming && req.Model == "" {
+			req.Model = choice.Provider + "/" + choice.Model
+		}
 		if !choice.Valid() || req.Model != choice.Provider+"/"+choice.Model || req.Bind == nil {
 			return reply, piModelMismatch
 		}
@@ -118,7 +121,7 @@ func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest)
 			err = errors.Join(err, routeproposal.ErrUnsupported)
 		}
 		return reply, err
-	case MachineModelSummary, MachineModelInspection:
+	case MachineModelSummary, MachineModelInspection, MachineModelNaming:
 		if err != nil {
 			return reply, err
 		}
@@ -202,7 +205,7 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	if err != nil {
 		return reply, err
 	}
-	if req.Purpose == MachineModelInspection && !launch.kernel {
+	if req.requiresBinding() && !launch.kernel {
 		launch.release(true)
 		return reply, domain.Unavailable
 	}
@@ -478,11 +481,11 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 		}
 	}
 	model := plan.model.Provider + "/" + plan.model.Model
-	if req.Purpose == MachineModelInspection {
+	if req.requiresBinding() {
 		if req.Model != model {
 			return reply, piModelMismatch
 		}
-		if err := req.recheckInspection(w, current); err != nil {
+		if err := req.recheckBinding(w, current); err != nil {
 			return reply, err
 		}
 	} else if !current() {
@@ -539,12 +542,12 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 				return reply, protocolError
 			}
 			terminal = &frame
-			if req.Purpose == MachineModelInspection {
+			if req.requiresBinding() {
 				defer func() { terminal.recordInspection(&reply, plan.model, accepted && settled) }()
 			}
 		case "message_end":
 			observed = true
-			if req.Purpose == MachineModelInspection {
+			if req.requiresBinding() {
 				var message piMachineMessage
 				if json.Unmarshal(frame.Message, &message) != nil {
 					return reply, protocolError

@@ -13,6 +13,7 @@ const (
 	MachineModelRoute      MachineModelPurpose = "route"
 	MachineModelSummary    MachineModelPurpose = "summary"
 	MachineModelInspection MachineModelPurpose = "inspection"
+	MachineModelNaming     MachineModelPurpose = "channel_naming"
 )
 
 type MachineModelRequest struct {
@@ -22,6 +23,10 @@ type MachineModelRequest struct {
 	Schema                          json.RawMessage
 	MaxOutput                       int
 	Bind                            func(domain.ProviderEvent) error
+}
+
+func (r MachineModelRequest) requiresBinding() bool {
+	return r.Purpose == MachineModelInspection || r.Purpose == MachineModelNaming
 }
 
 type MachineModelReply struct {
