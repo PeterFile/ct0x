@@ -27,12 +27,8 @@
 .write-receipt summary {
   width: fit-content;
   min-height: 24px;
-  cursor: pointer;
   font-size: var(--text-small);
   color: var(--color-secondary);
 }
 .write-receipt summary:is(:hover, :focus-visible) { color: var(--color-heading); }
 .write-receipt details p { font-size: var(--text-small); }
-@media (pointer: coarse) {
-  .write-receipt summary { min-height: 44px; padding-block: 10px; }
-}

@@ -6,6 +6,7 @@ import { api, channelPath, errorText, projectPath, readLocal, request } from "..
 import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
@@ -333,11 +334,11 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         {!channels && !error && <p role="status">正在读取频道…</p>}
         {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
         {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={() => show("channel")}>创建第一个频道</Button>}
-        {archivedChannels.length > 0 && <details className="tree-archive" open={archivedChannelsOpen}
-          onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)}>
-          <summary>已归档频道<Icon name="down" size={13} /></summary>
+        {archivedChannels.length > 0 && <Disclosure variant="plain" className="tree-archive" open={archivedChannelsOpen}
+          onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)} chevron={false}
+          label={<>已归档频道<Icon name="down" size={13} /></>}>
           {archivedChannels.map(renderChannel)}
-        </details>}
+        </Disclosure>}
       </div>}
     </div>;
   }
@@ -374,11 +375,11 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <div className="tree-section-label">项目</div>
           {activeProjects.map(renderProject)}
         </>}
-        {archivedProjects.length > 0 && <details className="archived-projects" open={archivedProjectsOpen}
-          onToggle={event => setArchivedProjectsOpen(event.currentTarget.open)}>
-          <summary><Icon name="down" size={13} />已归档项目</summary>
+        {archivedProjects.length > 0 && <Disclosure variant="plain" className="archived-projects" open={archivedProjectsOpen}
+          onToggle={event => setArchivedProjectsOpen(event.currentTarget.open)} chevron={false}
+          label={<><Icon name="down" size={13} />已归档项目</>}>
           {archivedProjects.map(renderProject)}
-        </details>}
+        </Disclosure>}
         {emptyProjects && <div className="empty-projects">
           <h2>创建第一个项目</h2>
           <Button type="button" variant="primary" onClick={() => show("project")}>创建空白项目</Button>

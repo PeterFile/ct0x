@@ -158,7 +158,7 @@
 }
 .tree-subarea span { display: block; }
 .tree-channel span, .tree-subarea span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tree-channel, .tree-archive summary, .archived-projects summary {
+.tree-channel, :is(.tree-archive, .archived-projects) > summary {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -182,7 +182,7 @@
 .tree-scope-row:not([data-selected=true]):is(:hover:not(:has(.channel-settings:hover)), [data-menu-open="true"]) {
   background-color: var(--color-message-hover);
 }
-.tree-archive summary, .archived-projects summary {
+:is(.tree-archive, .archived-projects) > summary {
   min-height: 26px;
   font-size: var(--text-meta);
   font-weight: var(--weight-semibold);
@@ -190,14 +190,13 @@
   color: var(--color-muted);
   padding: 4px 8px;
   gap: 4px;
-  cursor: pointer;
-  list-style: none;
 }
-.tree-archive summary::-webkit-details-marker,
-.archived-projects summary::-webkit-details-marker { display: none; }
-.tree-archive summary:hover, .archived-projects summary:hover { color: var(--color-heading); }
-.tree-archive summary svg, .archived-projects summary svg { transition: transform var(--motion-duration) var(--motion-ease); }
-.tree-archive:not([open]) summary svg, .archived-projects:not([open]) summary svg { transform: rotate(-90deg); }
+:is(.tree-archive, .archived-projects) > summary:hover { color: var(--color-heading); }
+:is(.tree-archive, .archived-projects) > summary svg { transition: transform var(--motion-duration) var(--motion-ease); }
+:is(.tree-archive, .archived-projects):not([open]) > summary svg { transform: rotate(-90deg); }
+@media (pointer: coarse) {
+  :is(.tree-archive, .archived-projects) > summary { min-height: 44px; }
+}
 .tree-channel {
   flex: 1;
   min-height: 28px;
