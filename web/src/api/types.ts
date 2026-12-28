@@ -1475,6 +1475,7 @@ export type REST = {
   "DELETE /api/v1/me/look-around/grants/{grant}": Command<null, import("./suggestions").InspectionGrant>;
   "POST /api/v1/me/look-around/grants/{grant}/inspect": Command<Record<string, never>, import("./suggestions").Inspection>;
   "GET /api/v1/me/look-around/inspections": Query<PageQuery & { project_id?: ID }, Page<import("./suggestions").Inspection>>;
+  "GET /api/v1/me/look-around/inspections/{run}": Response<import("./suggestions").InspectionReport>;
   "GET /api/v1/me/suggestions": Query<PageQuery & { project_id?: ID; status?: import("./suggestions").Suggestion["status"] }, Page<import("./suggestions").Suggestion>>;
   "GET /api/v1/me/suggestions/{suggestion}/source": Response<import("./suggestions").SuggestionSource>;
   "GET /api/v1/me/suggestions/{suggestion}/discoveries": Paged<import("./suggestions").SuggestionDiscovery>;

@@ -45,6 +45,32 @@ func (s *Service) suggestionAccess(r domain.Reader, item domain.Suggestion) (ins
 	return a, nil
 }
 
+func (s *Service) hideUnavailableSuggestions(r domain.Reader, items []domain.Suggestion) {
+	for i := range items {
+		item := &items[i]
+		if _, err := s.suggestionAccess(r, *item); err != nil {
+			item.Unavailable = inspectionReason(err) + "。请重新授权原 Bot 并再次巡检"
+			if item.Status == domain.SuggestionAccepted {
+				item.Unavailable = "原任务已保留。请在原项目的同一频道重新授权原 Bot 和模型，再查看采纳记录。"
+			}
+			item.Title = "原建议已不可访问"
+			item.Reason = ""
+			item.Evidence = domain.SuggestionEvidence{Kind: item.Evidence.Kind}
+			item.TaskID = ""
+		}
+	}
+}
+
+func (s *Service) InspectionReport(ctx context.Context, id domain.ID) (domain.InspectionReport, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.InspectionReport, error) {
+		out, err := r.InspectionReport(id, now())
+		if err == nil {
+			s.hideUnavailableSuggestions(r, out.Suggestions)
+		}
+		return out, err
+	})
+}
+
 func (s *Service) Suggestions(ctx context.Context, project domain.ID, status domain.SuggestionStatus, q domain.PageQuery) (domain.Page[domain.Suggestion], error) {
 	switch status {
 	case "", domain.SuggestionAccepted, domain.SuggestionPending, domain.SuggestionDeferred, domain.SuggestionIgnored:
@@ -53,23 +79,10 @@ func (s *Service) Suggestions(ctx context.Context, project domain.ID, status dom
 	}
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Suggestion], error) {
 		out, err := r.Suggestions(project, status, q, now())
-		if err != nil {
-			return out, err
+		if err == nil {
+			s.hideUnavailableSuggestions(r, out.Items)
 		}
-		for i := range out.Items {
-			item := &out.Items[i]
-			if _, err := s.suggestionAccess(r, *item); err != nil {
-				item.Unavailable = inspectionReason(err) + "。请重新授权原 Bot 并再次巡检"
-				if item.Status == domain.SuggestionAccepted {
-					item.Unavailable = "原任务已保留。请在原项目的同一频道重新授权原 Bot 和模型，再查看采纳记录。"
-				}
-				item.Title = "原建议已不可访问"
-				item.Reason = ""
-				item.Evidence = domain.SuggestionEvidence{Kind: item.Evidence.Kind}
-				item.TaskID = ""
-			}
-		}
-		return out, nil
+		return out, err
 	})
 }
 
@@ -204,7 +217,7 @@ func (s *Service) ReviewSuggestion(ctx context.Context, id domain.ID, in domain.
 	if id == "" || in.Version < 1 || (in.Action == "defer") != (in.Until != nil) {
 		return domain.Suggestion{}, domain.Invalid
 	}
-	update := s.inspectionUpdate
+	update := s.updateRecords
 	switch in.Action {
 	case "accept":
 		update = s.update
@@ -212,7 +225,7 @@ func (s *Service) ReviewSuggestion(ctx context.Context, id domain.ID, in domain.
 	default:
 		return domain.Suggestion{}, domain.Invalid
 	}
-	record := inspectionMutation("review_suggestion", id, m)
+	record := localMutation("review_suggestion", id, m)
 	_, err := commitWith(ctx, update, record, nil, func(tx domain.Transaction, events *[]domain.Event) (domain.ID, error) {
 		item, err := tx.Suggestion(id)
 		if err != nil {

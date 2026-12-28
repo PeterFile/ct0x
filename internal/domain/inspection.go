@@ -50,6 +50,11 @@ type Inspection struct {
 	Usage         *Usage          `json:"usage,omitempty"`
 }
 
+type InspectionReport struct {
+	Inspection  Inspection   `json:"inspection"`
+	Suggestions []Suggestion `json:"suggestions"`
+}
+
 type SuggestionEvidence struct {
 	Kind      string `json:"kind"`
 	ChannelID ID     `json:"channel_id,omitempty"`
@@ -126,6 +131,7 @@ type InspectionService interface {
 	RevokeInspection(context.Context, ID, Mutation) (InspectionGrant, error)
 	InspectProject(context.Context, ID, Mutation) (Inspection, error)
 	Inspections(context.Context, ID, PageQuery) (Page[Inspection], error)
+	InspectionReport(context.Context, ID) (InspectionReport, error)
 	Suggestions(context.Context, ID, SuggestionStatus, PageQuery) (Page[Suggestion], error)
 	SuggestionDiscoveries(context.Context, ID, PageQuery) (Page[SuggestionDiscovery], error)
 	SuggestionSource(context.Context, ID) (SuggestionSource, error)
@@ -141,8 +147,10 @@ type InspectionReader interface {
 	InspectionGrants() ([]InspectionGrant, error)
 	InspectionGrant(ID) (InspectionGrant, error)
 	ActiveInspectionGrant(ID, ID) (InspectionGrant, error)
+	InspectionCapacity(grant ID) (running, full bool, err error)
 	Inspection(ID) (Inspection, error)
 	Inspections(ID, PageQuery) (Page[Inspection], error)
+	InspectionReport(ID, time.Time) (InspectionReport, error)
 	InspectionExclusions(Project) ([]InspectionRoot, error)
 	InspectionSources(ID, *SuggestionEvidence) ([]SuggestionEvidence, bool, error)
 	Suggestion(ID) (Suggestion, error)
