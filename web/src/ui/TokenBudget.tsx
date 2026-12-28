@@ -454,7 +454,7 @@ function GroupedBudget({
   useIsoLayoutEffect(() => {
     if (!measureTarget || typeof ResizeObserver === "undefined") return;
     const sync = () => {
-      const next = Math.ceil(measureTarget.getBoundingClientRect().height || measureTarget.scrollHeight);
+      const next = measureTarget.offsetHeight || measureTarget.scrollHeight;
       if (next > 0) setMeasuredHeight((prev) => (prev === next ? prev : next));
     };
     sync();

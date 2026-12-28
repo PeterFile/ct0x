@@ -1,7 +1,7 @@
 .ui-token-budget {
   min-width: 0;
-  padding: 24px;
-  border-radius: 24px;
+  padding: 20px;
+  border-radius: 20px;
   background: var(--surface);
   border: 1px solid var(--color-rule);
   color: var(--fg);
@@ -78,7 +78,7 @@
   align-items: center;
   justify-content: center;
   min-height: 28px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
@@ -221,7 +221,7 @@
 
 .ui-token-budget-list-shell {
   position: relative;
-  margin-top: 16px;
+  margin-top: 14px;
   overflow: hidden;
 }
 
@@ -237,6 +237,8 @@
   flex-direction: column;
   gap: 16px;
 }
+
+.ui-token-budget-panel .ui-token-budget-list { gap: 12px; }
 
 .ui-token-budget-row {
   display: grid;
@@ -255,7 +257,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 5px;
 }
 
 .ui-token-budget-row-top {

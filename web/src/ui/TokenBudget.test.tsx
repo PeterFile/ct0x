@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MotionConfig } from "motion/react";
 import { expect, it, vi } from "vitest";
 import { TokenBudget, TokenDistribution, type TokenBudgetGroup } from "./TokenBudget";
@@ -27,6 +27,29 @@ const agentGroup: TokenBudgetGroup = {
     { id: "sales-agent", name: "线索跟进", detail: "销售", used: 1_800_000, limit: 4_000_000, color: "#9c6bff" },
   ],
 };
+
+it("分组列表按布局高度撑开，外层入场缩放不会裁掉最后一行", async () => {
+  vi.stubGlobal("ResizeObserver", class {
+    private notify: () => void;
+    constructor(notify: () => void) { this.notify = notify; }
+    observe(node: HTMLElement) {
+      if (node.getAttribute("role") !== "tabpanel") return;
+      Object.defineProperty(node, "offsetHeight", { value: 240 });
+      vi.spyOn(node, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 360, 230.4));
+      this.notify();
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  try {
+    render(<TokenBudget title="用量" totalLimit={50_000_000} groups={[teamGroup, agentGroup]} />);
+    const panel = screen.getByRole("tabpanel", { name: "团队" });
+    await waitFor(() => expect(panel.parentElement).toHaveStyle({ height: "240px" }));
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
 
 it("使用量摘要只呈现已知的构成和比率，零总数与未知项没有百分比或预警操作", () => {
   const parts = [{ name: "输入", value: 90 }, { name: "输出", value: 10 }, { name: "缓存写入" }];
