@@ -1,5 +1,6 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { deferredDialog } from "../../ui/deferredView";
+import { useDialogEntry } from "../../ui/Dialog";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
 import { knownLines } from "./ChangeSummary";
@@ -34,7 +35,7 @@ function summarizeRun(files: FileChange[]) {
 
 export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
   const [expanded, setExpanded] = useState(false);
-  const [dialogFile, setDialogFile] = useState<string>();
+  const [dialogFile, setDialogFile, dialogKey] = useDialogEntry<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const totals = useMemo(() => summarizeRun(run.files), [run.files]);
@@ -103,7 +104,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
         </div>
       </div>
     </section>
-    {dialogFile && <ChangesDialog trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
+    {dialogFile && <ChangesDialog key={dialogKey} trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
       onSelectFile={onSelectFile} onClose={() => setDialogFile(undefined)} />}
   </>;
 }

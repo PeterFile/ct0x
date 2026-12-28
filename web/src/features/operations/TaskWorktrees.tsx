@@ -164,7 +164,7 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
       repositories={repositories} tree={tree}
       attempt={attempt} task={task} identifier={title} context={context} write={write} stale={stale} pending={pending}
       trigger={action.trigger} onClose={close} />}
-    {active && action?.kind === "review" && <WorktreeReviewDialog endpoint={endpoint} taskTitle={taskTitle}
+    {active && action?.kind === "review" && <WorktreeReviewDialog key={actionKey} endpoint={endpoint} taskTitle={taskTitle}
       tree={tree} owner={worktreeOwner(attempt, tree)} onSyncFailure={refresh}
       identifier={title} running={running} context={{ ...context, readOnly: !tree.current || blocked || (!!pending && pending !== endpoint + "/apply-worktree") }}
       write={write} trigger={action.trigger} onClose={close} />}

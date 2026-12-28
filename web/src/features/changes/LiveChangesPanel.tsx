@@ -10,6 +10,7 @@ import type {
 } from "../../api/types";
 import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { useDialogEntry } from "../../ui/Dialog";
 import { Data } from "../../ui/ReadState";
 import { id, query, type ApiRequest, type PanelContext } from "../operations/shared";
 import { DiffStat, SignedCounts, splitFilePath } from "./DiffStat";
@@ -299,7 +300,7 @@ export function LiveChangesView({
 }) {
   const [selectedKey, setSelectedKey] = useState<string>();
   const [historicalMode, setHistoricalMode] = useState(false);
-  const [openFile, setOpenFile] = useState<WorkspaceFileChange>();
+  const [openFile, setOpenFile, fileKey] = useDialogEntry<WorkspaceFileChange>();
   const openTrigger = useRef<HTMLButtonElement | null>(null);
   const selectedRow = useRef<HTMLLIElement>(null);
   const handledTicket = useRef<number | undefined>(undefined);
@@ -421,7 +422,7 @@ export function LiveChangesView({
       </>}
     </Data>
 
-    {openFile && <WorkspaceFileDialog
+    {openFile && <WorkspaceFileDialog key={fileKey}
       projectId={projectId}
       file={openFile}
       request={request}

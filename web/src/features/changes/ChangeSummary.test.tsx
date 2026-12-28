@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Message, RunChanges } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { Chat } from "../chat/Chat";
 import { ChangeSummary } from "./ChangeSummary";
 import { ChatChanges } from "./ChatChanges";
@@ -232,6 +232,31 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(await screen.findByText("未完整保存的内容")).toBeVisible();
   fireEvent.click(within(dialog).getByRole("button", { name: "定位触发消息" }));
   expect(onLocate).toHaveBeenCalledWith("original");
+});
+
+it("变更退场时可重开，旧窗口不会再关闭新窗口或抢回定位焦点", async () => {
+  const locate = vi.fn();
+  render(<><ChangeSummary run={{ ...run, files: [run.files[2]] }} onLocate={locate} /><button>原消息</button></>);
+  const trigger = screen.getByRole("button", { name: /文件有变更/ });
+  fireEvent.click(trigger);
+  await act(() => vi.dynamicImportSettled());
+  const first = screen.getByRole("dialog", { name: "本次变更" });
+  const finish = holdDialogExit(first);
+  fireEvent.click(within(first).getByRole("button", { name: "关闭变更" }));
+  expect(first).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  const second = screen.getByRole("dialog", { name: "本次变更" });
+  const located = holdDialogExit(second);
+  fireEvent.click(within(second).getByRole("button", { name: "定位触发消息" }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith("original");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const target = screen.getByRole("button", { name: "原消息" });
+  target.focus();
+  await act(async () => located());
+  expect(target).toHaveFocus();
+  expect(second).not.toBeInTheDocument();
 });
 
 it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {

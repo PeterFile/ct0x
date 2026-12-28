@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useDialogEntry } from "../../ui/Dialog";
 import { deferredDialog } from "../../ui/deferredView";
 import type { FileChange, RunChanges, WorktreeChange } from "../../api/types";
 import { Icon } from "../../Icon";
@@ -80,7 +80,7 @@ export function changeOverview(run: RunChanges) {
 }
 
 export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { placement?: ChangePlacement }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen, key] = useDialogEntry<true>();
   const { ref, compact } = useChangeVisibility(run, placement);
   if (!run.files.length) return null;
   const { counts, source, label } = changeOverview(run);
@@ -95,6 +95,6 @@ export function ChangeSummary({ run, onLocate, placement }: ChangeProps & { plac
       </span>
       <Icon name="expand" size={14} />
     </button>
-    {open && <ChangesDialog trigger={ref} run={run} onLocate={onLocate} onClose={() => setOpen(false)} />}
+    {open && <ChangesDialog key={key} trigger={ref} run={run} onLocate={onLocate} onClose={() => setOpen(undefined)} />}
   </>;
 }

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunChanges, WorkspaceChanges } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import type { ApiRequest, PanelContext } from "../operations/shared";
 import { ProjectChanges } from "./ChangeHistory";
 import { ChatChanges } from "./ChatChanges";
@@ -202,6 +202,34 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     fireEvent.click(dialog.getByRole("button", { name: "关闭文件" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(openButtons[0]).toHaveFocus();
+  });
+
+  it("文件读取中从正文拖到遮罩不关闭，取消后重开同一路径忽略迟到的旧内容", async () => {
+    vi.stubGlobal("EventSource", MockEventSource);
+    let resolve!: (value: unknown) => void;
+    const request = vi.fn().mockResolvedValueOnce(settledWorkspace)
+      .mockImplementationOnce(() => new Promise(done => { resolve = done; }))
+      .mockResolvedValueOnce({ path: "src/cart/total.ts", content: "本次内容" });
+    render(<ProjectChanges context={panel(request)} />);
+    fireEvent.click(await screen.findByRole("button", { name: /total\.ts.*已编辑/ }));
+    const trigger = screen.getByRole("button", { name: "打开文件" });
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "查看文件 src/cart/total.ts" });
+    fireEvent.pointerDown(within(dialog).getByText("正在读取文件…"));
+    fireEvent.click(dialog, { detail: 1 });
+    expect(dialog).toBeVisible();
+    const finish = holdDialogExit(dialog);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(trigger).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+    fireEvent.click(trigger);
+    expect(await screen.findByText("本次内容")).toBeVisible();
+    await act(async () => {
+      resolve({ path: "src/cart/total.ts", content: "旧内容" });
+      finish();
+    });
+    expect(screen.getByRole("dialog")).toHaveTextContent("本次内容");
+    expect(screen.queryByText("旧内容")).toBeNull();
   });
 
   it("streams live editing shimmer, ticking updates, and discards previous turn UI on next turn for non-git projects", async () => {

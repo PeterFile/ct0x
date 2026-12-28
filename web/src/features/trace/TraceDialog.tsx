@@ -5,13 +5,13 @@ import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Select } from "../../ui/Select";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
-import { openDialogStep } from "../../ui/dialogStep";
 import { Input } from "../../ui/Input";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
@@ -98,7 +98,7 @@ export default function TracePortal(props: Props) {
 }
 
 export function TraceDialog({ trigger, run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
   const [query, setQuery] = useState("");
@@ -158,19 +158,10 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
     search.current?.focus();
   }
 
-  useEffect(() => openDialogStep(dialog.current!, trigger?.current), [trigger]);
-
-  return <dialog ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
-    onClose={event => {
-      if (event.target === event.currentTarget && !event.currentTarget.dataset.suspended && !event.currentTarget.open) onClose();
-    }} onKeyDown={event => {
+  return <DialogSurface {...dialog} trigger={trigger?.current} className="ui-dialog trace-dialog" aria-labelledby={title}
+    onKeyDown={event => {
       if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
-      if (event.key === "Escape") event.stopPropagation();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-        if (event.key === "Escape") event.preventDefault();
-        return;
-      }
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.key === "Escape" && event.target === search.current && query) {
         event.preventDefault();
         clearSearch();
@@ -208,7 +199,7 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           trailing={query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
             onClick={clearSearch}><Icon name="close" size={14} /></Button>} />
         <Button type="button" variant="icon" aria-label="关闭追踪"
-          onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></Button>
+          onClick={dialog.onDismiss}><Icon name="close" size={16} /></Button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
         opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
@@ -216,7 +207,7 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
         linked.error || linked.data ? <p role="alert" className="trace-empty">无法查看该轮步骤，请返回协作全程。</p> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
     </div>
-  </dialog>;
+  </DialogSurface>;
 }
 
 type BoardProps = {

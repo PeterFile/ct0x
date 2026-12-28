@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../ui/Button";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Icon } from "../../Icon";
 import { changeLabels } from "../changes/Patch";
 import { ApiError, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
@@ -37,6 +37,7 @@ type Preview = { stamp?: number; fileRefresh?: number; data?: WorktreePreview; e
 export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, tree, owner, onSyncFailure,
   running, context, write, trigger, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const layer = useDialogExit(onClose);
   const title = useId();
   const [preview, setPreview] = useState<Preview>({});
   const [refresh, setRefresh] = useState(0);
@@ -68,8 +69,6 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     setPreview({});
     setPage({ starts, pinned: pinned ?? preview.data?.revision });
   }
-
-  useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
 
   useEffect(() => {
     if (submittingSync) return;
@@ -240,7 +239,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       reload();
       onSyncFailure();
     });
-    if (result) onClose();
+    if (result) layer.onDismiss();
   }
 
   function failed(error: unknown, mode: "confirm" | "reconcile") {
@@ -302,14 +301,12 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
   }
 
-  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title}
-    onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) syncing ? back() : onClose(); }}
-    data-receipt={!!(applied || reconcileNeeded)}
-    onClick={event => { if (event.target === event.currentTarget && !write.busy) onClose(); }}
-    onKeyDown={event => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.preventDefault();
+  return createPortal(<DialogSurface {...layer} ref={dialog} trigger={trigger} busy={write.busy}
+    className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title} data-receipt={!!(applied || reconcileNeeded)}
+    onCancel={event => {
+      if (!syncing) return;
+      event.preventDefault();
+      back();
     }}>
     <div className="worktree-review-layout">
       <header className="ui-dialog-header worktree-review-header">
@@ -323,7 +320,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
             {reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{target || "目标分支"}</code>
           </p>}
         </div>
-        <Button type="button" variant="icon" aria-label="关闭审阅" disabled={write.busy} onClick={onClose}>
+        <Button type="button" variant="icon" aria-label="关闭审阅" disabled={write.busy} onClick={layer.onDismiss}>
           <Icon name="close" size={16} />
         </Button>
       </header>
@@ -431,5 +428,5 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         </div>
       </footer>
     </div>
-  </dialog>, document.body);
+  </DialogSurface>, document.body);
 }
