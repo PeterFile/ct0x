@@ -41,9 +41,11 @@ it.each([
   expect(panel.getByText(id, { selector: ".run-cancel code" }).parentElement).toHaveTextContent("小林 " + scope + " " + id);
   expect(panel.getByText(/实际结果以终态回执为准/)).toBeVisible();
   fireEvent.click(toggle);
+  expect(panel.getByText("确认请求取消")).not.toBeVisible();
   expect(calls).toHaveLength(0);
   fireEvent.click(toggle);
   const submit = panel.getByRole("button", { name: "确认请求取消" });
+  expect(submit).toBeVisible();
   fireEvent.click(submit);
   expect(submit).toBeDisabled();
   fireEvent.click(submit);

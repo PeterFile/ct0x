@@ -9,6 +9,7 @@
   padding-block: var(--space-2);
   font-size: var(--text-compact);
 }
+.run-cancel:not([open]) button[type=submit] { visibility: hidden; }
 .run-cancel code {
   background: transparent;
   border: 0;
