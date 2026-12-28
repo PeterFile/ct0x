@@ -209,7 +209,6 @@
   color: var(--color-heading);
   line-height: var(--leading-tight);
 }
-.profile-admin-badge { color: var(--color-muted); font-size: var(--text-meta); }
 .work-status {
   display: block;
   font-size: var(--text-compact);
@@ -346,11 +345,11 @@
   font-size: var(--text-small);
   overflow-wrap: anywhere;
 }
-.member-work-panel :is(small, time, [role=status]) {
+.member-work-panel :is(small, time, p[role=status]) {
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.member-work-panel :is([role=status], [role=alert]) {
+.member-work-panel p:is([role=status], [role=alert]) {
   padding: 8px;
   font-size: var(--text-compact);
 }
@@ -446,7 +445,8 @@
 .member-work-panel .work-group > strong { color: var(--color-muted); font-size: var(--text-meta); }
 .member-work-panel .work-questions small { color: var(--color-secondary); }
 .member-work-records:focus-visible > .work-group:first-child > strong,
-.member-work-records:focus-visible > p { background: var(--color-selected-strong); }
+.member-work-records:focus-visible > [role=status],
+.member-work-records:focus-visible [role=alert] { background: var(--color-selected-strong); }
 .work-entry {
   position: relative;
   display: flex;
