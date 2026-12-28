@@ -45,7 +45,7 @@ async page => {
     if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("只读历史横向溢出");
     await page.screenshot({ path: "read-only-" + width + ".png", animations: "disabled" });
   }
-  await button("返回私聊和项目列表").click();
+  await button("展开侧栏").click();
   await chat("未关联笔记").click();
   await composer.fill("只用公开资料");
   await composer.press("Enter");

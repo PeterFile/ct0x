@@ -14,7 +14,7 @@ export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
-  projects, header, chat, chatLabel, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
+  projects, projectsVisible, onDismissDrawer, header, chat, chatLabel, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
   onNavigate, onList, onChat, onUseChat, onCloseSubarea, settingsExit,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
@@ -22,13 +22,15 @@ export function AppShell({
   const localExit = useRef<((leave: () => void) => void) | null>(null);
   const exit = settingsExit ?? localExit;
   const narrow = layout === "single";
-  const listOnly = narrow && pane === "list";
-  const projectsVisible = (layout === "full" || listOnly);
+  const listOnly = narrow && projectsVisible;
+  const drawer = layout === "split" && projectsVisible;
+  const sidebarStatus = projectsVisible && (listOnly || drawer || status === "connecting");
   const contextVisible = !pageId && !listOnly && !!contextId;
   const subareaVisible = !pageId && !narrow && !listOnly && !!subarea;
   const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !listOnly && !(narrow && contextVisible);
-  const sectionId = pageId ? "workspace-page" : contextVisible ? "channel-context" : pane === "list" && projectsVisible ? "project-list" : "channel-chat";
+  const sectionId = pageId ? "workspace-page" : drawer ? "project-list" : contextVisible ? "channel-context" :
+    pane === "list" && projectsVisible ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
   const previous = useRef({ destination, listOnly });
   const origin = useRef<HTMLElement | null>(null);
@@ -161,7 +163,7 @@ export function AppShell({
   }}>跳到当前内容</a>;
 
   return <div ref={shell} className="ws-shell" data-layout={layout} data-workspace={!!pageId} data-context={contextVisible ? contextId : undefined}
-    data-subarea-split={subareaVisible || undefined}
+    data-subarea-split={subareaVisible || undefined} data-sidebar={drawer ? "drawer" : projectsVisible ? "open" : "hidden"}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
         event.target.closest(".channel-nav > button:not(.channel-search), .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
@@ -170,7 +172,10 @@ export function AppShell({
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.defaultPrevented || event.key !== "Escape") return;
       if (event.target instanceof Element && event.target.closest('dialog, [role="menu"], [role="listbox"], details[open] > summary, select')) return;
-      if (pageId || contextVisible) {
+      if (drawer && !pageId) {
+        event.preventDefault();
+        onDismissDrawer?.();
+      } else if (pageId || contextVisible) {
         returnToChat();
       } else if (subareaVisible && onCloseSubarea) {
         const insideSubarea = event.target instanceof Element && !!event.target.closest("#subarea-split");
@@ -179,6 +184,7 @@ export function AppShell({
       }
     }}>
     {!pageId && skip}
+    {drawer && <div className="ws-sidebar-dismiss" onClick={onDismissDrawer} />}
     <aside id="project-list" className="ws-sidebar" aria-hidden={!!pageId} aria-label="项目列表" tabIndex={-1} hidden={!projectsVisible}>
       {projects}
       <div className="ws-utility" role="navigation" aria-label="工作区工具">
@@ -186,7 +192,7 @@ export function AppShell({
           <Icon name="settings" size={15} />
         </Button>
         <QuotaShortcut onNavigate={onNavigate} />
-        {status !== "live" && (listOnly || status === "connecting") &&
+        {status !== "live" && sidebarStatus &&
           <Badge size="sm" tone="warning" className="ws-connection-pill" data-status={status} role="status">{connection[status]}</Badge>}
       </div>
     </aside>
@@ -238,12 +244,13 @@ export function AppShell({
         <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
       </section>
     </DialogSurface>}
-    <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
+    <main className="ws-main" aria-hidden={!!pageId || drawer} inert={drawer} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="channel-chat" className="im-chat" aria-label={chatLabel ?? "频道聊天"} tabIndex={-1} hidden={!chatVisible}
         onFocusCapture={event => { if (event.currentTarget !== event.target) onUseChat?.(); }}
         onClickCapture={event => { captureOrigin(event.target); onUseChat?.(); }}>
-        {status === "offline" && chatVisible && !pageId && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {status !== "live" && !sidebarStatus && chatVisible && !pageId &&
+          <p className="connection-warning" role="status">{connection[status]}</p>}
         {!projectsVisible && chatVisible && alerts}
         {chat}
       </section>
@@ -251,7 +258,7 @@ export function AppShell({
       {subareaVisible && subarea}
       {contextVisible && !narrow && <PaneDivider pane="context" />}
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
-        {status === "offline" && narrow && contextVisible && <p className="connection-warning" role="status">{connection.offline}</p>}
+        {status !== "live" && narrow && contextVisible && <p className="connection-warning" role="status">{connection[status]}</p>}
         {!projectsVisible && narrow && contextVisible && alerts}
         {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
       </aside>

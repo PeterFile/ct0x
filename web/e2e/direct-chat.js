@@ -99,7 +99,7 @@ async page => {
   await assertHidden(two);
   await capture("history", 900, composer);
   await capture("history", 390, composer);
-  await button("返回私聊和项目列表").click();
+  await button("展开侧栏").click();
   await row(b).click();
   await byText(two).first().waitFor();
   await assertDraft(local);

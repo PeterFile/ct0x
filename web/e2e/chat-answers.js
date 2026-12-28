@@ -64,7 +64,7 @@ async page => {
   await page.screenshot({ path: "quoted.png" });
   await button(page, "发送答复").click();
   await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();
-  await button(page, "项目").click();
+  await button(page, "展开侧栏").click();
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();
   await button(page, "群").click();
   await timeline.getByText("已按选择继续导出", { exact: true }).waitFor();
@@ -81,7 +81,7 @@ async page => {
   await page.screenshot({ path: "member-remaining.png" });
   await page.keyboard.press("Escape");
   await button(panel, "返回聊天").click();
-  await button(page, "项目").click();
+  await button(page, "展开侧栏").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });
   await inbox.getByRole("tab", { name: "已答回执", exact: true }).click();

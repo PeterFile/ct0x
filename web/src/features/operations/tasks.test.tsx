@@ -599,7 +599,7 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
   const request = vi.fn(async (path: string) => ({ items: path.endsWith("/tasks") ? [task] : [] }));
   const onChat = vi.fn();
   render(
-    <AppShell
+    <AppShell projectsVisible
       projects={<div>项目</div>}
       chat={<div>聊天</div>}
       context={<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />}

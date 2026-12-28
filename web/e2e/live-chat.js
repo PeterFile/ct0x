@@ -95,11 +95,11 @@ async (page, checkAvatarFrames) => {
   await page.waitForFunction(() => window.firstResize);
   const [viewport, documentWidth] = await page.evaluate(() => window.firstResize);
   if (documentWidth > viewport) throw new Error(`切到 ${viewport} 像素时页面宽度为 ${documentWidth} 像素`);
-  await page.getByRole("button", { name: "项目", exact: true }).waitFor();
+  await page.getByRole("button", { name: "展开侧栏", exact: true }).waitFor();
   if (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error("窄屏聊天页面溢出");
   await page.screenshot({ path: "live-mobile.png" });
   await input.fill("稍后补充的草稿");
-  await page.getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   await page.getByRole("button", { name: "工作区设置" }).click();
   await page.locator(".settings-switch").click();
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
@@ -330,7 +330,7 @@ async (page, checkAvatarFrames) => {
   await timeline.getByText("已收到明确发给我的消息", { exact: true }).waitFor();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   await page.getByRole("button", { name: "新建项目", exact: true }).click();
   await page.getByRole("textbox", { name: "项目名称", exact: true }).fill("浏览器新项目");
   await page.getByRole("button", { name: "创建", exact: true }).click();
@@ -414,7 +414,7 @@ async (page, checkAvatarFrames) => {
   await input.waitFor();
   if (await terminal.isVisible()) throw new Error("channel tools stayed open after navigation");
 
-  await page.getByRole("button", { name: "项目", exact: true }).click();
+  await page.getByRole("button", { name: "展开侧栏", exact: true }).click();
   await page.getByRole("button", { name: "工作区设置" }).click();
   await page.locator(".settings-switch").click();
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();

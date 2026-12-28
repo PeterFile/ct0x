@@ -393,11 +393,11 @@ it("窄屏选择真实项目后可返回列表，引用、发送失败和未确�
   fireEvent.click(button("发送"));
   await screen.findByRole("button", { name: "重试原消息" });
   type("新草稿");
-  fireEvent.click(button("返回私聊和项目列表"));
+  fireEvent.click(button("展开侧栏"));
   fireEvent.click(button("私聊 个人"));
   expect(input()).toHaveValue("");
   expect(screen.queryByRole("button", { name: "重试原消息" })).toBeNull();
-  fireEvent.click(button("返回私聊和项目列表"));
+  fireEvent.click(button("展开侧栏"));
   fireEvent.click(button("私聊 项目复核"));
   options.offline = false;
   fireEvent.click(button("重试原消息"));

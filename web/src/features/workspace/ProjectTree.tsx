@@ -22,6 +22,7 @@ import { DirectChats, type DirectList } from "./DirectChats";
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
   workspace?: string;
+  onCollapse?: () => void;
   decisions?: Decision[];
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
@@ -79,7 +80,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -353,11 +354,17 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   return <>
     <div className="sidebar-frame">
       <div className="sidebar-header">
+        <span className="workspace-logo" aria-hidden="true">ct0x</span>
         <h1 tabIndex={0}>{workspace ?? "协作工作台"}</h1>
-        {!emptyProjects && <div className="sidebar-header-actions">
-          <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
-          <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
-        </div>}
+        <div className="sidebar-header-actions">
+          {!emptyProjects && <>
+            <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
+            <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
+          </>}
+          {onCollapse && <button type="button" className="icon-button" aria-controls="project-list" aria-label="折叠侧栏" data-tip="折叠侧栏" onClick={onCollapse}>
+            <Icon name="panelLeftClose" size={16} />
+          </button>}
+        </div>
       </div>
       {notifications}
       <nav aria-label="项目与频道" className="project-tree channel-list">

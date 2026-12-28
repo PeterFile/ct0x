@@ -193,7 +193,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel | undefined>(initial.panel);
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
-  const [pane, setPane] = useState<"list" | "chat">(directId || selection.projectId || initial.panel ? "chat" : "list");
+  const [requestedPane, setPane] = useState<"list" | "chat" | undefined>(directId || selection.projectId || initial.panel ? undefined : "list");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const sidebarToggle = useRef<HTMLButtonElement>(null);
+  const focusSidebar = useRef(false);
   const [jump, setJump] = useState<Target | undefined>(() => initial.source && sourceTarget(initial.source, 1));
   const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement; report?: InspectionReference }>();
   const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
@@ -291,6 +295,32 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const showFullSubareaBar = Boolean(path && primarySubareaId);
   const showSplitSubarea = Boolean(mainShowsChannel && !page);
   const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
+  const treeFailed = Boolean(projects.error || channels.error);
+  const needsProject = mobile && !jump?.source && !directId && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0);
+  const pane = requestedPane ?? (needsProject ? "list" : "chat");
+  const treeVisible = layout === "full" ? !sidebarCollapsed : mobile ? pane === "list" : drawerOpen;
+
+  useLayoutEffect(() => {
+    if (layout !== "split" || page) setDrawerOpen(false);
+  }, [layout, page]);
+
+  useLayoutEffect(() => {
+    if (!focusSidebar.current) return;
+    focusSidebar.current = false;
+    const target = treeVisible ? document.getElementById("project-list") : sidebarToggle.current;
+    target?.focus({ preventScroll: true });
+  }, [treeVisible]);
+
+  function toggleSidebar() {
+    focusSidebar.current = true;
+    if (layout === "split") setDrawerOpen(!treeVisible);
+    else if (mobile) setPane(treeVisible ? "chat" : "list");
+    else {
+      setSidebarCollapsed(treeVisible);
+      if (treeVisible) setPane("chat");
+    }
+  }
+
   const inlineSearch = !mobile && !compactSearch && space !== "narrow";
   const tasks = useChannelTasks(path, revision("task", scope) + revision("turn", scope) + revision("decision", scope), status === "live");
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
@@ -446,6 +476,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function selectChat(next: Selection, nextPane: typeof pane, target?: Target) {
+    setDrawerOpen(false);
+    if (nextPane === "list" && !mobile) setSidebarCollapsed(false);
     writeLocal(selectionKey, next);
     setSelection(next);
     setPage(undefined);
@@ -466,6 +498,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [path, subareaId]);
 
   const openSubarea = useCallback((id?: string, origin?: string, notice?: string) => {
+    setDrawerOpen(false);
     const saved = noticeOrigin.current;
     noticeOrigin.current = id && notice ? { path, task: id, message: notice } : null;
     const next = { ...selection, subareaId: id };
@@ -511,10 +544,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function showWorkspace(next: typeof pane) {
-    if (next === "list" && capacity === "split" && showSplitSubarea) {
-      const updated = { ...selection, subareaId: undefined };
-      writeLocal(selectionKey, updated);
-      setSelection(updated);
+    if (next === "list") {
+      setSidebarCollapsed(false);
+      setDrawerOpen(mainShowsChannel && capacity === "split");
     }
     setPane(next);
     setPage(undefined);
@@ -861,6 +893,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, []);
   const sidebarOpen = sidebarPage !== undefined && (sidebarPanels as readonly string[]).includes(sidebarPage);
   function showSidebar(next: SidebarPanel) {
+    setDrawerOpen(false);
     setFocusedTask(undefined);
     setFocusedDecision(undefined);
     if (next !== "changes") setFocusedChange(undefined);
@@ -977,7 +1010,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const trimmedSearch = searchInput.trim();
   const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? sidebarPage : undefined;
-  const layoutSignal = `${layout}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
+  const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: !projects.error && projects.revision === projectRevision ? availableProjects : undefined,
@@ -1039,16 +1072,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onAnswer={refreshDecisions} onDecision={reopenDecision} onSent={sendResult} />;
   };
   const journalItem = globalItems.find(item => item.id === "journal");
-  const treeFailed = Boolean(projects.error || channels.error);
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
     {([["workspace", "工作区名称", workspace.error], ["project", "项目", projects.error], ["channel", "频道", channels.error]] as const)
       .map(([type, label, error]) => error && <AlertBanner key={type} size="sm" variant="danger"
         title={`${label}读取失败：${error}`} action={{ label: `重新读取${label}`, onClick: () => invalidate(type) }} />)}
   </div>;
-  const visiblePane = mobile && !jump?.source && !directId && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0) ? "list" : pane;
   const missingSource = source && !directId && !path && (treeFailed || projects.revision === projectRevision && !project ||
     channels.revision === channelRevision && !channel);
-  const treeVisible = layout === "full" || (mobile && visiblePane === "list");
   const previous = origins.at(-1);
   const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
@@ -1070,7 +1100,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
   </nav> : null;
-  const shell = <AppShell settingsExit={exit} pane={visiblePane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+  const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+    projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
     chatLabel={directId ? "私聊" : undefined}
     onUseChat={!mobile && location && pane === "list" ? () => setPane("chat") : undefined}
@@ -1078,7 +1109,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
-    projects={<ProjectTree manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
+    projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
       currentSubarea={subareaId && !page ? {
@@ -1128,7 +1159,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </section> : null)}
     </>}
     header={<header className="im-chat-header" ref={measure}>
-      {layout !== "full" && <Button type="button" variant="icon" aria-label={directId ? "返回私聊和项目列表" : "项目"} data-tip="返回" onClick={() => showWorkspace("list")}><Icon name="back" /></Button>}
+      {!treeVisible && <button ref={sidebarToggle} type="button" className="icon-button" aria-label="展开侧栏" data-tip="展开侧栏"
+        aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></button>}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name">
           <Icon name="hash" size={16} /><span>{channel.name}</span>

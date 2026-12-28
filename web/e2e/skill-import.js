@@ -68,7 +68,7 @@ async page => {
       await button("频道侧栏").click();
       await button("项目技能").click();
     } else {
-      if (width === 390) await button("项目").click();
+      if (width === 390) await button("展开侧栏").click();
       await button("工作区设置").click();
       if (width === 390) await button("服务商").click();
       await button("技能库").click();
