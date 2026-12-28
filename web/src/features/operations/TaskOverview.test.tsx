@@ -165,6 +165,21 @@ describe("TaskOverview", () => {
     expect(onStop).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();
 
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu", { name: "任务操作" })).toBeVisible();
+    rerender(
+      <TaskOverview
+        task={{ ...baseTask, id: "t2" }}
+        activity={activity}
+        context={{ members, request: vi.fn(), revision: 1 }}
+        moreActions={{
+          quote: { label: "在频道引用任务", onSelect: onQuote },
+          stop: { onSelect: onStop },
+        }}
+      />,
+    );
+    expect(screen.queryByRole("menu", { name: "任务操作" })).toBeNull();
+
     rerender(
       <TaskOverview
         task={baseTask}

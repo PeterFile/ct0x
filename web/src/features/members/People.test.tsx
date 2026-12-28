@@ -978,3 +978,40 @@ it("首读、失败、空名单和只有退出记录互不混淆，同名同职�
   expect(screen.getByRole("button", { name: /成员头像 小周 left-suffix/ })).toBeVisible();
   expect(screen.getByRole("button", { name: /查看成员 小周 right-suffix/ })).toBeVisible();
 });
+
+it("添加成员菜单兼容 actionHost 挂载、键盘打开回焦、再次点击关闭及切频道收起", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const member: Member = { project_id: "p", channel_id: "c", id: "m1", name: "林青", role: "开发", status: "active", join_kind: "manual", created_at };
+  const baseProps = { path: channel, providers: [], profiles: [], members: [member], actions: host, onMutation: vi.fn(), onMention: vi.fn() };
+  try {
+    const { rerender } = render(<Members {...baseProps} />);
+    const trigger = within(host).getByRole("button", { name: "添加成员" });
+    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    const menu = screen.getByRole("menu", { name: "添加成员" });
+    expect(menu).toHaveFocus();
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.pointerDown(trigger);
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
+
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent.keyDown(screen.getByRole("menu", { name: "添加成员" }), { key: "Enter" });
+    expect(screen.getByRole("dialog", { name: "添加成员" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    expect(trigger).toHaveFocus();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu", { name: "添加成员" })).toBeVisible();
+    rerender(<Members {...baseProps} path="/api/v1/projects/p/channels/c2" />);
+    expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
+  } finally {
+    host.remove();
+  }
+});
