@@ -62,12 +62,9 @@ func (s *Service) scheduledChannelTarget(r domain.Reader, t *domain.ScheduleTarg
 	var member domain.Member
 	var node *executionNode
 	if t.Kind == "new_channel" {
-		project, err := r.Project(t.ProjectID)
+		project, err := projectForNewChannel(r, t.ProjectID)
 		if err != nil {
 			return target, err
-		}
-		if project.ArchivedAt != nil {
-			return target, archivedScope
 		}
 		bot, err := r.Bot(t.BotID)
 		if err != nil {

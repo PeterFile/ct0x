@@ -58,8 +58,15 @@ type Project struct {
 	ProjectInput
 	NodeID           ExecutionNodeID `json:"node_id"`
 	CreatedAt        time.Time       `json:"created_at"`
+	Unassigned       bool            `json:"unassigned,omitempty"`
 	DefaultChannelID ID              `json:"default_channel_id,omitempty"`
 	ArchivedAt       *time.Time      `json:"archived_at,omitempty"`
+}
+
+type QuickChannelInput struct {
+	ProjectID ID     `json:"project_id,omitempty"`
+	RootPath  string `json:"root_path,omitempty"`
+	BotIDs    []ID   `json:"bot_ids,omitempty"`
 }
 
 type ChannelInput struct {
@@ -71,6 +78,7 @@ type Channel struct {
 	ID        ID `json:"id"`
 	ProjectID ID `json:"project_id"`
 	ChannelInput
+	LookupName          string     `json:"lookup_name,omitempty"`
 	DefaultChatMemberID ID         `json:"default_chat_member_id,omitempty"`
 	CreatedAt           time.Time  `json:"created_at"`
 	ArchivedAt          *time.Time `json:"archived_at,omitempty"`

@@ -92,7 +92,7 @@ func (s *Service) resolveScheduleTarget(r domain.Reader, in *domain.ScheduleInpu
 			return chat, domain.Invalid
 		}
 		input := domain.DirectChatInput{Title: in.Title, BotID: t.BotID, ProjectID: t.ProjectID}
-		target, err := s.directTarget(r, input)
+		target, err := s.newDirectTarget(r, input)
 		if err != nil {
 			return chat, err
 		}

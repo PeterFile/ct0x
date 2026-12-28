@@ -17,6 +17,26 @@ func (s *Service) CreateProject(ctx context.Context, in domain.ProjectInput, m d
 }
 
 func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNodeID, in domain.ProjectInput, m domain.Mutation) (domain.Project, error) {
+	project, err := s.prepareProject(target, in)
+	if err != nil {
+		return domain.Project{}, err
+	}
+	return mutate(ctx, s, "create_project", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
+		if err := insertProject(tx, events, &project); err != nil {
+			return project, err
+		}
+		if in.CreateDefaultChannel {
+			channel, err := s.insertChannel(tx, events, project.ID, domain.ChannelInput{Name: "日常"})
+			if err != nil {
+				return project, err
+			}
+			project.DefaultChannelID = channel.ID
+		}
+		return project, nil
+	})
+}
+
+func (s *Service) prepareProject(target domain.ExecutionNodeID, in domain.ProjectInput) (domain.Project, error) {
 	node, err := s.executionNode(target)
 	if err != nil {
 		return domain.Project{}, err
@@ -39,28 +59,23 @@ func (s *Service) createProjectOn(ctx context.Context, target domain.ExecutionNo
 		}
 		in.RootPath, rootKey = root.Path, root.ResourceKey
 	}
-	return mutate(ctx, s, "create_project", domain.LocalUser, "workspace", m, func(tx domain.Transaction, events *[]domain.Event) (domain.Project, error) {
-		workspace, err := tx.Workspace()
-		if err != nil {
-			return domain.Project{}, err
-		}
-		project := domain.Project{ID: newID(), WorkspaceID: workspace.ID, ProjectInput: in, RootResourceKey: rootKey, NodeID: node.ID, CreatedAt: now()}
-		if err := checkProjectBindings(tx, project); err != nil {
-			return project, err
-		}
-		if err := tx.InsertProject(project); err != nil {
-			return project, err
-		}
-		emit(events, domain.EventProject, domain.Scope{ProjectID: project.ID}, project.ID)
-		if in.CreateDefaultChannel {
-			channel, err := s.insertChannel(tx, events, project.ID, domain.ChannelInput{Name: "日常"})
-			if err != nil {
-				return project, err
-			}
-			project.DefaultChannelID = channel.ID
-		}
-		return project, nil
-	})
+	return domain.Project{ProjectInput: in, RootResourceKey: rootKey, NodeID: node.ID}, nil
+}
+
+func insertProject(tx domain.Transaction, events *[]domain.Event, project *domain.Project) error {
+	workspace, err := tx.Workspace()
+	if err != nil {
+		return err
+	}
+	project.ID, project.WorkspaceID, project.CreatedAt = newID(), workspace.ID, now()
+	if err := checkProjectBindings(tx, *project); err != nil {
+		return err
+	}
+	if err := tx.InsertProject(*project); err != nil {
+		return err
+	}
+	emit(events, domain.EventProject, domain.Scope{ProjectID: project.ID}, project.ID)
+	return nil
 }
 
 func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domain.ChannelInput, m domain.Mutation) (domain.Channel, error) {
@@ -68,7 +83,10 @@ func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domai
 	if in.Name == "" {
 		return domain.Channel{}, domain.Invalid
 	}
-	return mutateScope(ctx, s, "create_channel", domain.LocalUser, domain.Scope{ProjectID: project}, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+	return mutate(ctx, s, "create_channel", domain.LocalUser, project, m, func(tx domain.Transaction, events *[]domain.Event) (domain.Channel, error) {
+		if _, err := projectForNewChannel(tx, project); err != nil {
+			return domain.Channel{}, err
+		}
 		return s.insertChannel(tx, events, project, in)
 	})
 }

@@ -43,7 +43,7 @@ func (r repository) AccountAssignments() ([]domain.AccountAssignment, error) {
 		return
 	}, `WITH owners(id,kind,name,channel,provider_id) AS (
  SELECT m.id,'member',m.name,c.name,m.provider_id FROM channel_members m
- JOIN channels c ON m.channel_id=c.id AND m.project_id=c.project_id
+ JOIN channel_labels c ON m.channel_id=c.id AND m.project_id=c.project_id
  JOIN projects p ON p.id=m.project_id WHERE m.status='active' AND p.node_id=(SELECT id FROM execution_nodes WHERE is_default=1)
  UNION ALL
  SELECT id,'profile',name,'',provider_id FROM agent_profiles WHERE archived_at IS NULL

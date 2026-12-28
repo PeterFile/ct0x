@@ -47,8 +47,8 @@ func TestLegacyChannelAdministratorRequiresAnEligibleMember(t *testing.T) {
 		{`["B"]`, "active", "left", ""},
 		{"[]", "left", "active", "B"},
 	} {
-		row := f.db.writeDB.QueryRow(`WITH channels(id,project_id,name,description,created_at,archived_at,default_chat_member_id)
-   AS (VALUES('channel','project','日常','',?,NULL,'A')),
+		row := f.db.writeDB.QueryRow(`WITH channel_labels(id,project_id,name,lookup_name,description,created_at,archived_at,default_chat_member_id)
+   AS (VALUES('channel','project','日常','日常','',?,NULL,'A')),
    channel_policies(channel_id,project_id,coordinator_member_id,allowed_worker_ids_json,is_current)
    AS (VALUES('channel','project','B',?,1)),
    channel_members(id,project_id,channel_id,status,task_id)

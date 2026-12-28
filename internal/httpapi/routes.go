@@ -513,6 +513,9 @@ func restRoutes(s domain.Service) []Route {
 		decisionRoute(change(http.MethodPost, "/api/v1/me/decisions/{decision}/answer", "", http.StatusOK, func(q request, body decisionAnswerRequest, mutation domain.Mutation) (domain.Decision, error) {
 			return s.AnswerDecision(q.ctx, q.id("decision"), body.AnswerInput, mutation)
 		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/quick-channels", "", http.StatusCreated, func(q request, body domain.QuickChannelInput, mutation domain.Mutation) (domain.Channel, error) {
+			return s.CreateQuickChannel(q.ctx, body, mutation)
+		})),
 		change(http.MethodPost, projectPath+"/channels", "", http.StatusCreated, func(q request, body domain.ChannelInput, mutation domain.Mutation) (domain.Channel, error) {
 			return s.CreateChannel(q.ctx, q.id("project"), body, mutation)
 		}),

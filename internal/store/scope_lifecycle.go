@@ -11,7 +11,7 @@ func (r repository) SaveProjectMetadata(p domain.Project) error {
 
 func (r repository) SaveChannelMetadata(c domain.Channel) error {
 	return r.change(`UPDATE channels SET name=?, description=?, archived_at=?, default_chat_member_id=? WHERE project_id=? AND id=?`,
-		domain.NotFound, c.Name, c.Description, optionalTime(c.ArchivedAt), nullZero(c.DefaultChatMemberID), c.ProjectID, c.ID)
+		domain.NotFound, channelLookupName(c), c.Description, optionalTime(c.ArchivedAt), nullZero(c.DefaultChatMemberID), c.ProjectID, c.ID)
 }
 
 func (r repository) ScopeBusy(s domain.Scope) (bool, error) {

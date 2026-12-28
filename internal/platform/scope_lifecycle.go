@@ -166,6 +166,12 @@ func (s *Service) UpdateChannel(ctx context.Context, scope domain.Scope, in doma
 		if err != nil || action == "" {
 			return c, err
 		}
+		if before.Name != after.Name {
+			if err := tx.ClearChannelNaming(c.ID); err != nil {
+				return c, err
+			}
+			c.LookupName = ""
+		}
 		c.Name, c.Description, c.ArchivedAt = after.Name, after.Description, after.ArchivedAt
 		c.DefaultChatMemberID = after.DefaultChatMemberID
 		if err := tx.SaveChannelMetadata(c); err != nil {
