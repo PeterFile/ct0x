@@ -379,9 +379,15 @@ it("策略延迟和失败时不误判接话人，重试后只给出当前频道�
   expect(screen.queryByText("当前接话人不可用")).toBeNull();
   respond!(Response.json({ error: { message: "暂不可读" } }, { status: 403 }));
   expect(await screen.findByText("频道策略读取失败：暂不可读")).toBeVisible();
+  expect(control).toHaveDisplayValue("接话人读取失败");
+  expect(control).toHaveValue("a");
+  expect(control).toBeDisabled();
   expect(screen.queryByText("当前接话人不可用")).toBeNull();
   retry = true;
   fireEvent.click(screen.getByText("重新读取接话人"));
+  expect(control).toHaveDisplayValue("正在读取接话人");
+  expect(control).toHaveValue("a");
+  expect(screen.getByRole("group", { name: "接话人设置" })).toHaveFocus();
   expect(await screen.findByText("当前接话人不可用")).toBeDisabled();
   expect(control).toBeEnabled();
   expect(within(control).getAllByRole("option").map(option => option.getAttribute("value"))).toEqual(["a", "e"]);

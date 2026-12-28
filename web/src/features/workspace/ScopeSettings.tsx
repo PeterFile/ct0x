@@ -49,6 +49,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   const roster = available.revision === revision ? available : undefined;
   const rules = "revision" in policy && policy.revision === revision ? policy : undefined;
   const error = roster?.error || rules?.error;
+  const placeholder = error ? "接话人读取失败" : "正在读取接话人";
   const members = roster?.data;
   const ready = !error && members !== undefined && rules?.data !== undefined;
   const allowed = rules?.data?.allowed_worker_ids;
@@ -62,7 +63,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
       <span className="ws-field-label">默认接话人</span>
       <Select name="default_chat_member_id" value={selected} aria-describedby={hint}
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
-        {!ready ? <option disabled value={selected}>{error ? "接话人读取失败" : "正在读取接话人"}</option> : <>
+        {!ready ? <option key={placeholder} disabled value={selected}>{placeholder}</option> : <>
           {!previous && <option value={current} disabled>{original}</option>}
           {selected !== current && !eligible.some(member => member.id === selected) &&
             <option value={selected} disabled>原选择不可用，请重新选择</option>}
