@@ -27,7 +27,10 @@ it("读取附件失败保留错误，可在原处重读，取得完整文件前�
   const view = render(<FilePreview reference={reference} onClose={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("读取中断");
   expect(screen.queryByRole("link")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重新读取附件" }));
+  const retry = screen.getByRole("button", { name: "重新读取附件" });
+  expect(screen.getByRole("alert")).toContainElement(retry);
+  expect(retry).toHaveAttribute("type", "button");
+  fireEvent.click(retry);
   const download = await screen.findByRole("link", { name: "下载附件" });
   expect(download).toHaveAttribute("download", "访谈.md");
   expect(download.parentElement).toHaveTextContent("仅显示文件开头");

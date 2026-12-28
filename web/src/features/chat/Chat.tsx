@@ -3,6 +3,8 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
@@ -1205,17 +1207,15 @@ export function Chat({
     <Disclosure variant="plain" label="错误详情">{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
-    {direct && questionError && <div className="history-state button-row" role="alert">
-      <span>私聊问题读取失败，暂时无法核对答复。{questionError}</span>
-      <Button type="button" variant="link" onClick={onRefreshQuestions}>重新读取问题</Button>
-    </div>}
+    {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
+      title={<>私聊问题读取失败，暂时无法核对答复。{questionError}</>} action={{ label: "重新读取问题", onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
       <HoverCardGroup>
         <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
-          <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
+          <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? "本子区暂无历史消息" : "暂无历史消息"} />}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, share, files, decision, hasQuestionCard, linkedTask, notice, constraint, receipt, outgoing, time, stamp, quoted, excerpt }, interrupted) => {
@@ -1426,12 +1426,8 @@ export function Chat({
             revision={messageRevision + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
-        {changed.error && <div className="button-row history-state" role="alert">
-          <span>本页消息的文件变更读取失败</span>
-          <Button type="button" variant="link" disabled={changed.retrying} onClick={changed.retry}>
-            {changed.retrying ? "正在读取变更…" : "重试读取变更"}
-          </Button>
-        </div>}
+        {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title="本页消息的文件变更读取失败"
+          action={{ label: changed.retrying ? "正在读取变更…" : "重试读取变更", onClick: changed.retry, disabled: changed.retrying }} />}
         </div>
       </HoverCardGroup>
     </div>}
@@ -1470,9 +1466,7 @@ export function Chat({
       </div>}
       {readOnly && direct ? <div className="composer-notice">
         {direct.read_only ? <p role="status">关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。</p> :
-          directCheck === "unavailable" ? <p role="alert">暂时无法核对关联项目，不能发送消息或打开附件。{" "}
-            <Button type="button" variant="link" onClick={onDirectChange}>重新核对关联项目</Button>
-          </p> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
+          directCheck === "unavailable" ? <AlertBanner size="sm" variant="danger" title="暂时无法核对关联项目，不能发送消息或打开附件。" action={{ label: "重新核对关联项目", onClick: onDirectChange }} /> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
         {drafted && <Disclosure variant="plain" label="查看未发送的草稿">
           {draft.quote && <p>回复 {plainMessageExcerpt(draft.quote.content)}</p>}
           {draft.content && <p className="scope-confirm-name">{draft.content}</p>}

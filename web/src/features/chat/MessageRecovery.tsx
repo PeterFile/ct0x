@@ -6,7 +6,7 @@ import { ReconcileControls, ReconcileReceipt } from "../operations/runtime";
 import { runStates } from "../operations/tasks";
 import { useWrite } from "../operations/shared";
 import type { RecipientNames } from "./mentions";
-import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
 import "./message-recovery.css";
 
 function RecoveryPanel({ attempt, name, refresh, onSettled }: {
@@ -60,10 +60,8 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
   if (!source || result?.url !== url) return byMessage;
   const refresh = () => setRetry(n => n + 1);
   if (!result.attempts) {
-    append(source.id, <div key="retry" className="message-recovery-error" role="alert">
-      <span>待核对运行读取失败：{result.error}</span>
-      <Button type="button" variant="link" onClick={() => { setResult(undefined); refresh(); }}>重试读取待核对运行</Button>
-    </div>);
+    append(source.id, <AlertBanner key="retry" size="sm" variant="danger" title={<>待核对运行读取失败：{result.error}</>}
+      action={{ label: "重试读取待核对运行", onClick: () => { setResult(undefined); refresh(); } }} />);
     return byMessage;
   }
   const seen = new Set(receipts.keys());

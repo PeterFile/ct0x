@@ -118,18 +118,12 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
           <ModelFields providers={providers} initial={source.current_model} withAccount={false}
             onApply={({ agent, model, level }) => setTarget({ provider_id: agent, model: model || undefined, thinking_level: level || undefined })} />
         </AgentDirectory>
-        {directory.error && <div className="button-row">
-          <span role="alert">无法读取 Agent 目录，已保留选择。</span>
-          <Button type="button" variant="link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</Button>
-        </div>}
+        {directory.error && <AlertBanner size="sm" variant="danger" title="无法读取 Agent 目录，已保留选择。" action={{ label: "重新读取目录", onClick: directory.retry, disabled: directory.loading }} />}
       </fieldset>}
     <AlertBanner id={warning} variant="warning" size="sm" announce={false}
       title={`${stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。`} />
     {write.feedback}
     {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
-    {targets.failed ? <div className="button-row">
-      <span role="alert">暂时无法核对当前运行，已保留选择。</span>
-      <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对切换</Button>
-    </div> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
+    {targets.failed ? <AlertBanner size="sm" variant="danger" title="暂时无法核对当前运行，已保留选择。" action={{ label: "重新核对切换", onClick: targets.retry, disabled: targets.loading }} /> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
   </Dialog>;
 }

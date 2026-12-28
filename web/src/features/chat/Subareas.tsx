@@ -3,6 +3,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { DialogSurface } from "../../ui/Dialog";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
@@ -229,14 +231,11 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
       <div className="ui-dialog-body">
         {creating ? <CreateSubarea context={inDialog} onBack={() => setCreating(false)} /> : <>
           {context.readOnly && <p className="muted">频道已归档，只能查看子区。</p>}
-          {context.questionError && <p role="alert">子区待答读取失败　{context.questionError}</p>}
+          {context.questionError && <AlertBanner size="sm" variant="danger" title={<>子区待答读取失败　{context.questionError}</>} />}
           {!!waiting && <p className="subarea-waiting">本频道子区共 {count} 项待答，其中 {waiting} 项待确认</p>}
-          {context.error && <div role="alert" className="button-row">
-            <span>{results?.length ? "子区更新失败，显示上次结果" : "子区读取失败"}：{context.error}</span>
-            <Button type="button" variant="link" onClick={onBrowse}>重新读取子区</Button>
-          </div>}
+          {context.error && <AlertBanner size="sm" variant="danger" title={<>{results?.length ? "子区更新失败，显示上次结果" : "子区读取失败"}：{context.error}</>} action={{ label: "重新读取子区", onClick: onBrowse }} />}
           {!results && !context.error && <p role="status">正在读取子区…</p>}
-          {results && !results.length && !context.error && <p className="muted">{keyword ? "没有匹配的子区" : "暂无子区"}</p>}
+          {results && !results.length && !context.error && <EmptyState compact announce={false} variant={keyword ? "no-results" : "first-use"} title={keyword ? "没有匹配的子区" : "暂无子区"} />}
           {groups.map(group => group.tasks?.length ? <section key={group.label} aria-label={group.label}>
             <h3>{group.label}子区　{group.tasks.length}
               {group.tasks.some(task => task.pause_state || ["failed", "dependency_failed", "stopped"].includes(task.status)) &&
