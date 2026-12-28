@@ -97,7 +97,10 @@ it("会话不符时隔离占用、采样、历史和用量，重读只请求本�
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10"]);
   fireEvent.click(within(meter).getByRole("button", { name: "重新读取会话上下文" }));
   expect(await within(meter).findByText("0%")).toBeVisible();
-  expect(within(meter).getByRole("meter")).toHaveAttribute("aria-valuetext", "0 / 100,000 Token，0%");
+  const empty = within(meter).getByRole("meter", { name: "上下文占用" });
+  expect(empty).toHaveAttribute("aria-valuenow", "0");
+  expect(empty).toHaveAttribute("aria-valuemax", "100000");
+  expect(empty).toHaveAttribute("aria-valuetext", "0 / 100,000 Token，0%");
   expect(within(meter).getByText("本轮峰值 0")).toBeVisible();
   expect(await screen.findByText("70")).toBeVisible();
   expect(request.mock.calls.map(([url]) => url)).toEqual([path, path + "/first/context?limit=10", path + "/first/context?limit=10", firstUsage, firstLogs]);
@@ -275,7 +278,11 @@ it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占�
   const props = { section: "sessions" as const, scope, members: [], request: request as ApiRequest };
   const { rerender } = render(<OperationsPanel {...props} revision={0} />);
   expect(await screen.findByText("42%")).toBeVisible();
-  expect(screen.getByRole("meter", { name: "上下文占用" })).toHaveAttribute("value", "42000");
+  const reading = screen.getByRole("meter", { name: "上下文占用" });
+  expect(reading).toHaveAttribute("aria-valuemin", "0");
+  expect(reading).toHaveAttribute("aria-valuenow", "42000");
+  expect(reading).toHaveAttribute("aria-valuemax", "100000");
+  expect(reading).toHaveAttribute("aria-valuetext", "42,000 / 100,000 Token，42%");
   expect(screen.getByText("本轮峰值 51,000")).toBeVisible();
   expect(screen.getByText("实测")).toBeVisible();
   expect(await screen.findByText("70")).toBeVisible();
