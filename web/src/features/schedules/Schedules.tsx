@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { api, channelPath, query, readJournal, request } from "../../api/client";
 import { validId } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
@@ -10,7 +10,9 @@ import type { InspectionGrant, InspectionReference } from "../../api/suggestions
 import type { Bot, BranchSource, Channel, Member, Page, Task } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { PageHeader } from "../../ui/PageHeader";
 import { CursorPagination } from "../../ui/Pagination";
@@ -61,7 +63,7 @@ function ChannelSummary({ target, revision }: {
   const inChannel = (item: Member | Task) => item.project_id === target.project_id && item.channel_id === target.channel_id;
   const member = recipientNames(members.data?.filter(inChannel) ?? []).get(target.member_id);
   const area = task.data && inChannel(task.data) && task.data.id === taskId && task.data;
-  if (error) return <p role="alert">读取原执行目标失败，请刷新计划。{error}</p>;
+  if (error) return <AlertBanner size="sm" variant="danger" title={`读取原执行目标失败，请刷新计划。${error}`} />;
   if (!path || taskId && !validId(taskId)) return <p role="alert">原执行目标无效。</p>;
   if (!channel.data || !members.data || taskId && !task.data) return <p role="status">正在读取原执行目标…</p>;
   return <p>{original ? "#" + original.name + (original.archived_at ? "（已归档）" : "") : "原频道暂不可用"}
@@ -79,6 +81,8 @@ export function Schedules({ selected, onSelect, openSource, openMemory, openInsp
     ...targets, bots: bots.data, botError: bots.error,
     refresh: () => { refreshTargets(); refreshBots(); },
   };
+  const list = useRef<HTMLDivElement>(null);
+  const botError = useId();
   const create = useRef<HTMLButtonElement>(null);
   const focused = useRef<HTMLButtonElement>(null);
   const pendingFocus = useRef<"plan" | "create" | undefined>(selected ? "plan" : undefined);
@@ -124,16 +128,20 @@ export function Schedules({ selected, onSelect, openSource, openMemory, openInsp
     initialInspection={typeof editing === "object" ? editing : undefined}
     close={() => { pendingFocus.current = "create"; setEditing(false); }} />;
 
-  return <div className="workspace-page ws-stack schedules">
+  return <div ref={list} tabIndex={-1} role="group" aria-label="计划与执行历史" className="workspace-page ws-stack schedules">
     <PageHeader rowClassName="page-heading" title={<h1>定时工作</h1>} actions={<>
       <Button variant="ghost" size="sm" aria-label="刷新计划" disabled={loading}
         onClick={() => { refresh(); choices.refresh(); }}><Icon name="refresh" size={15} />刷新</Button>
       <ScheduleDeadLetters onPlan={showPlan} />
       <Button variant="primary" ref={create} onClick={() => setEditing(true)}><Icon name="plus" size={15} />新建计划</Button>
     </>} />
-    {bots.error && <p role="alert">Bot 列表读取失败，{bots.error} <Button variant="link" onClick={refreshBots}>重新读取 Bot</Button></p>}
+    {bots.error && <AlertBanner size="sm" variant="danger" title={<span id={botError}>Bot 列表读取失败，{bots.error}</span>}
+      action={{ label: "重新读取 Bot", describedBy: botError, onClick: () => {
+        list.current?.focus({ preventScroll: true });
+        refreshBots();
+      } }} />}
     <Data label="计划" data={plans.data} loading={loading} error={plans.error} retry={refresh}
-      empty={<p className="muted">暂无计划。可安排私聊、频道消息、任务子区、记忆整理或只读巡检。</p>}>
+      empty={<EmptyState compact align="center" announce={false} title="暂无计划。可安排私聊、频道消息、任务子区、记忆整理或只读巡检。" />}>
       {selected && !loading && !plans.error && !plans.data?.some(plan => plan.id === selected) && <p role="alert">原计划暂不可用，请刷新计划。</p>}
       <div className="schedule-list">
         {plans.data?.map(plan => {
@@ -256,7 +264,8 @@ function Details({ plan, bot, target, targetRevision, disabled, revision, refres
     {unconfirmed && !write.busy && <p role="alert">操作尚未确认，请先到「写入待确认」核对原请求。</p>}
     {write.feedback}
     <h3>执行历史</h3>
-    <Data label="执行历史" data={page.data && items} error={error} loading={loading} retry={refresh} empty={<p className="muted">暂无执行记录</p>}>
+    <Data label="执行历史" data={page.data && items} error={error} loading={loading} retry={refresh}
+      empty={<EmptyState compact variant="no-results" announce={false} title="暂无执行记录" />}>
       {!wrong && items.map(run => {
         const report: InspectionReference | undefined = plan.target.kind === "inspection" && run.inspection_id ?
           { id: run.inspection_id, project_id: plan.target.project_id, bot_id: plan.target.bot_id, grant_id: plan.target.grant_id } : undefined;

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useReducer, useState } from "react";
+import { useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { errorText, request } from "../../api/client";
 import { schedulesPath, type ScheduleRule } from "../../api/schedules";
-import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { formatDateTime } from "../../ui/format";
@@ -53,6 +53,8 @@ export function buildRule(draft: RuleDraft): ScheduleRule | string {
 }
 
 function Preview({ rule }: { rule: ScheduleRule }) {
+  const preview = useRef<HTMLDivElement>(null);
+  const issue = useId();
   const [refresh, retry] = useReducer(n => n + 1, 0);
   const [times, setTimes] = useState<string[]>();
   const [error, setError] = useState("");
@@ -73,12 +75,18 @@ function Preview({ rule }: { rule: ScheduleRule }) {
     }, 250);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [rule, refresh]);
-  if (error) return <p role="alert">无法预览，{error} <Button variant="link" onClick={() => { setError(""); retry(); }}>重新预览</Button></p>;
-  return <div className="schedule-preview" role="status">
-    {times ? <>
-      <span>预计执行时间 · 本地 {localZone}</span>
-      <div>{times.map(at => <time key={at} dateTime={at}>{formatDateTime(at)}</time>)}</div>
-    </> : "正在预览执行时间…" }
+  return <div ref={preview} tabIndex={-1} role="group" aria-label="执行时间预览">
+    {error ? <AlertBanner size="sm" variant="danger" title={<span id={issue}>无法预览，{error}</span>}
+      action={{ label: "重新预览", describedBy: issue, onClick: () => {
+        preview.current?.focus({ preventScroll: true });
+        setError("");
+        retry();
+      } }} /> : <div className="schedule-preview" role="status">
+        {times ? <>
+          <span>预计执行时间 · 本地 {localZone}</span>
+          <div>{times.map(at => <time key={at} dateTime={at}>{formatDateTime(at)}</time>)}</div>
+        </> : "正在预览执行时间…"}
+      </div>}
   </div>;
 }
 

@@ -5,6 +5,7 @@ import { failuresPath, type ScheduleFailure } from "../../api/schedules";
 import type { Page } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { Data } from "../../ui/ReadState";
@@ -43,7 +44,8 @@ export function ScheduleFailures({ onPlan }: { onPlan: (id: string) => void }) {
         </Button>
       </div>
       <Data label="定时工作死信" data={page.data && items} loading={loading} error={error} retry={refresh}
-        empty={<p>{state === "open" ? "暂无待处理的定时工作死信" : "暂无已归档的定时工作死信"}</p>}>
+        empty={<EmptyState compact align="center" variant="no-results" announce={false}
+          title={state === "open" ? "暂无待处理的定时工作死信" : "暂无已归档的定时工作死信"} />}>
         {!wrong && items.map(({ schedule, run, archived_at }) => <article key={run.id} aria-label={schedule.title}>
           <header><strong>{schedule.title}</strong>{timestamp(run.finished_at ?? run.started_at)}</header>
           <p>{run.reason || "计划执行失败。"}</p>

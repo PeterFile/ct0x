@@ -102,8 +102,8 @@ button.schedule-summary[aria-expanded="true"] { background: var(--color-selected
   font-size: var(--text-compact);
   line-height: 1.5;
 }
-.schedule-target p { flex: 1 1 16rem; }
-.schedule-target [role="alert"] { color: var(--color-warning); }
+.schedule-target > :is(p, [role="alert"]) { flex: 1 1 16rem; }
+.schedule-target > p[role="alert"] { color: var(--color-warning); }
 .schedule-week {
   display: flex;
   gap: var(--space-1) var(--space-3);

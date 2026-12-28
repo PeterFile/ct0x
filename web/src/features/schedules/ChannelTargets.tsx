@@ -1,9 +1,10 @@
-import { useEffect, useReducer, useState } from "react";
+import { useEffect, useId, useReducer, useState } from "react";
 import { channelPath, projectPath } from "../../api/client";
 import { validId } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { ChannelScheduleTarget } from "../../api/schedules";
 import type { Channel, Member, Task, TaskDetails } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
@@ -52,6 +53,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   const [drafts, setDrafts] = useState<Partial<Record<Kind, Draft>>>({});
   const [messages, setMessages] = useState<Record<string, string>>({});
   const [revision, refresh] = useReducer(n => n + 1, 0);
+  const readError = useId();
   const draft = kind && drafts[kind];
   const { projectId = "", channelId = "", memberId = "", taskId = "", assignmentId, botId = "" } = draft ?? {};
   const projects = choices.projects?.filter(item => validId(item.id) && !item.archived_at);
@@ -146,7 +148,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
       </Select></label>}
     </div>}
     <div className="schedule-target">
-      {error ? <p role="alert">执行目标读取失败，{error}</p> :
+      {error ? <AlertBanner id={readError} size="sm" variant="warning" title={`执行目标读取失败，${error}`} /> :
         loading ? <p role="status">正在读取执行目标…</p> :
         !projects?.length ? <p role="status">暂无可用项目，请先创建项目。</p> :
         fresh && !bots?.length ? <p role="status">暂无 Bot，请先到「Bot 管理」新建。</p> :
@@ -161,7 +163,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
           负责人或授权变化后将停止投递。</p> :
         kind === "new_subarea" ? <p>每次执行都会新建任务子区，指派给{recipient ? "「" + recipient + "」" : "所选成员"}并开始执行。</p> :
         <p>{recipient ? "只发送给「" + recipient + "」，频道默认成员变化时不会改派。" : "选择一名频道成员接收消息。"}</p>}
-      <Button variant="link" size="sm" onClick={() => { refresh(); choices.refresh(); }}>
+      <Button variant="link" size="sm" aria-describedby={error ? readError : undefined} onClick={() => { refresh(); choices.refresh(); }}>
         {error ? "重新读取" : "刷新执行目标"}
       </Button>
     </div>
