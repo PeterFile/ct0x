@@ -3,6 +3,8 @@ import { documentPath, validVersions, type BotDocument } from "../../api/botDocu
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Page } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { timestamp } from "../../ui/format";
@@ -94,10 +96,10 @@ export function DocumentHistory({ bot, disk, disabled, restore }: {
   const more = valid && result.data?.next_cursor;
   const version = items.find(item => item.revision === selected);
   return <section className="document-history ws-stack" aria-label="版本历史">
-    {error ? <div role="alert">历史读取失败，{error}
-      <Button type="button" variant="link" onClick={retry}>重试读取历史</Button>
-    </div> : !result.data ? <p role="status">正在读取版本历史…</p> : !items.length ?
-      <p>暂无历史版本</p> : <div className="document-versions">
+    {error ? <AlertBanner size="sm" variant="danger" title={`历史读取失败，${error}`}
+      action={{ label: "重试读取历史", onClick: retry }} /> :
+      !result.data ? <p role="status">正在读取版本历史…</p> : !items.length ?
+      <EmptyState compact announce={false} variant="no-results" title="暂无历史版本" /> : <div className="document-versions">
         {items.map(item => <button type="button" key={item.revision} aria-label={"查看版本 " + item.revision}
           aria-pressed={version === item} onClick={() => setSelected(item.revision)}>
           <DocumentVersion file={item} />

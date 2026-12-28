@@ -102,7 +102,7 @@ func (s *Service) processSchedules(ctx context.Context) (time.Duration, error) {
 }
 
 func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
-	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+	return s.updateRecords(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		p, err := tx.Schedule(id)
 		if err != nil {
 			return err
@@ -122,6 +122,7 @@ func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
 		if next.IsZero() || next.Year() > 9999 {
 			p.NextAt, p.State = nil, domain.ScheduleCompleted
 		}
+		slot := "scheduled:" + last.Format(time.RFC3339Nano)
 		run := domain.ScheduleRun{ID: newID(), ScheduleID: p.ID, Version: p.Version, Trigger: "scheduled", State: domain.ScheduleRunning,
 			ScheduledAt: last, StartedAt: at, Missed: missed}
 		if p.ActiveRunID != "" {
@@ -130,6 +131,14 @@ func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
 				return err
 			}
 			if previous.Trigger == "scheduled" && awaitingScheduleDispatch(previous) {
+				if p.Target.Kind == "inspection" && previous.Version == p.Version {
+					previous.ScheduledAt = last
+					previous.Missed += missed + 1
+					if err := tx.CoalesceScheduledInspection(previous, slot); err != nil {
+						return err
+					}
+					return tx.UpdateSchedule(p)
+				}
 				if err := settleSchedule(tx, previous, domain.ScheduleSkipped, "已错过后续执行时间，仅补跑最近一次"); err != nil {
 					return err
 				}
@@ -137,7 +146,7 @@ func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
 				run.State, run.FinishedAt, run.Reason = domain.ScheduleSkipped, &at, "上一轮尚未结束，本次已跳过"
 			}
 		}
-		if err := tx.InsertScheduleRun(run, "scheduled:"+last.Format(time.RFC3339Nano)); err != nil {
+		if err := tx.InsertScheduleRun(run, slot); err != nil {
 			return err
 		}
 		return tx.UpdateSchedule(p)
@@ -145,7 +154,7 @@ func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
 }
 
 func awaitingScheduleDispatch(run domain.ScheduleRun) bool {
-	return run.State == domain.ScheduleRunning && run.TurnID == "" && run.ChannelResult == nil
+	return run.State == domain.ScheduleRunning && run.TurnID == "" && run.ChannelResult == nil && run.InspectionID == ""
 }
 
 func unsentSchedule(tx domain.Transaction, id domain.ID) (domain.ScheduleRun, domain.Schedule, error) {
@@ -177,7 +186,12 @@ func (s *Service) dispatchSchedule(ctx context.Context, run domain.ScheduleRun) 
 	if p.NextAt != nil && !p.NextAt.After(now()) {
 		return s.claimSchedule(ctx, p.ID)
 	}
-	if p.Target.Kind == "memory" {
+	if p.Target.Kind == "inspection" {
+		err = s.startScheduledInspection(ctx, run.ID)
+		if err == nil {
+			return nil
+		}
+	} else if p.Target.Kind == "memory" {
 		err = s.organizeScheduledMemory(ctx, p, run)
 	} else {
 		err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
@@ -224,15 +238,29 @@ func (s *Service) dispatchSchedule(ctx context.Context, run domain.ScheduleRun) 
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return s.update(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+	return s.updateRecords(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		x, current, check := unsentSchedule(tx, run.ID)
 		switch {
 		case errors.Is(check, domain.Conflict):
 			return nil
 		case errors.Is(check, scheduleChanged):
+			if current.Target.Kind == "inspection" {
+				g, lookup := tx.InspectionGrant(current.Target.GrantID)
+				if errors.Is(lookup, domain.NotFound) || g.RevokedAt != nil {
+					return settleSchedule(tx, x, domain.ScheduleSkipped, "原巡检授权已失效，未发起巡检")
+				}
+				if lookup != nil {
+					return lookup
+				}
+			}
 			return settleSchedule(tx, x, domain.ScheduleSkipped, "计划已更改，未执行旧请求")
 		case check != nil:
 			return check
+		case current.Target.Kind == "inspection":
+			if errors.Is(err, inspectionBusy) {
+				return settleSchedule(tx, x, domain.ScheduleSkipped, "已有巡检正在进行，本次已跳过")
+			}
+			return settleSchedule(tx, x, domain.ScheduleFailed, inspectionReason(err))
 		case err == nil:
 			return settleSchedule(tx, x, domain.ScheduleSucceeded, "没有需要移出的完全重复记忆")
 		case current.Target.Kind == "memory":

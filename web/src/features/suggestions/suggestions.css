@@ -42,6 +42,10 @@
   padding-block: var(--space-3);
   background: var(--color-panel);
 }
+.suggestion-toolbar > strong {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
 .suggestion-toolbar label {
   flex: 1;
   white-space: nowrap;
@@ -75,6 +79,7 @@
 .suggestions section + section, .suggestion-row + .suggestion-row { border-top: var(--border-rule); }
 .suggestions h3 { font-size: var(--text-small); }
 .suggestion-row {
+  overflow-wrap: anywhere;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-2);

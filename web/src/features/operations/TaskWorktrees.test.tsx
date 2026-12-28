@@ -107,6 +107,29 @@ it("归档只读仍可审阅，关闭时返回原轮次", async () => {
   expect(writes()).toEqual([]);
 });
 
+it("退场中重开审阅不会复用上次确认，也不会被旧回调关闭", async () => {
+  const { writes } = await openReview(() => undefined);
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  const first = screen.getByRole("dialog", { name: "审阅工作树变更" });
+  const message = within(first).getByRole("textbox", { name: "提交说明" });
+  fireEvent.compositionStart(message);
+  expect(fireEvent.keyDown(message, { key: "Escape" })).toBe(false);
+  fireEvent(first, new Event("cancel", { cancelable: true }));
+  expect(message).toBeVisible();
+  fireEvent.compositionEnd(message);
+  const finish = holdDialogExit(first);
+  fireEvent(first, new Event("cancel", { cancelable: true }));
+  expect(first).toBeInTheDocument();
+  expect(button("查看本轮变更")).toHaveFocus();
+  click("查看本轮变更");
+  await act(async () => finish());
+  expect(await screen.findByText("原始差异")).toBeVisible();
+  expect(button("选择合回方式")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "确认合回" })).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
 it("逐页审阅绑定原版本和文件，失效翻页不再允许合回", async () => {
   const { writes } = await openReview(url => {
     if (url === endpoint + "/worktree") return { ...preview, next_file: 1 };
@@ -120,6 +143,25 @@ it("逐页审阅绑定原版本和文件，失效翻页不再允许合回", asyn
   click("下一页文件");
   expect(await screen.findByRole("alert")).toHaveTextContent("版本已变化");
   expect(screen.queryByText("选择合回方式")).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
+it("工作树空页播报后保留上一页入口，不允许合回空页", async () => {
+  const pages: string[] = [];
+  const { writes } = await openReview(url => {
+    if (url.startsWith(endpoint + "/worktree?")) pages.push(url);
+    if (url === endpoint + "/worktree" || url === endpoint + "/worktree?revision=rev1") return { ...preview, next_file: 1 };
+    if (url === endpoint + "/worktree?start=1&revision=rev1") return { ...preview, files: [] };
+  });
+  await screen.findByText("原始差异");
+  click("下一页文件");
+  const review = within(screen.getByRole("dialog", { name: "审阅工作树变更" }));
+  await waitFor(() => expect(review.getByRole("status")).toHaveTextContent("当前页没有文件变更。"));
+  expect(review.queryByRole("button", { name: "选择合回方式" })).toBeNull();
+  click("上一页文件");
+  await review.findByText("原始差异");
+  expect(pages).toEqual([endpoint + "/worktree?start=1&revision=rev1", endpoint + "/worktree?revision=rev1"]);
+  expect(review.queryByText("当前页没有文件变更。")).toBeNull();
   expect(writes()).toEqual([]);
 });
 
@@ -160,6 +202,7 @@ it("三方冲突按计划版本读取，切换到新分支只提交本次确认"
   expect(mode).toHaveValue("new_branch");
   fireEvent.change(mode, { target: { value: "three_way" } });
   await screen.findByText("冲突片段");
+  expect(button(/报告\.txt.*内容冲突/)).toHaveAttribute("aria-pressed", "true");
   expect(button("确认合回")).toBeDisabled();
   expect(screen.getByRole("link", { name: "导出 .patch" })).toHaveAttribute("href", endpoint + "/worktree/patch?revision=rev1");
   fireEvent.change(mode, { target: { value: "new_branch" } });

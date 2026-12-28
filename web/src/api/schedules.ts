@@ -23,7 +23,8 @@ export type ChannelScheduleTarget = { project_id: string; content: string } & (
 export type ScheduleTarget = ChannelScheduleTarget
   | { kind: "direct_chat"; bot_id: string; direct_chat_id: string; project_id?: string; content: string }
   | { kind: "new_direct_chat"; bot_id: string; project_id?: string; content: string }
-  | { kind: "memory"; bot_id: string; allow_duplicate_removal: true };
+  | { kind: "memory"; bot_id: string; allow_duplicate_removal: true }
+  | { kind: "inspection"; bot_id: string; project_id: string; grant_id: string };
 
 export type ScheduleChannelResult = {
   project_id: string;
@@ -62,6 +63,7 @@ export type ScheduleRun = {
   message_id?: string;
   turn_id?: string;
   removed_count: number;
+  inspection_id?: string;
 };
 
 export type ScheduleFailure = { run: ScheduleRun; schedule: Schedule; archived_at?: string };
@@ -91,6 +93,9 @@ export function confirmedSchedule(input: ScheduleInput, saved: Schedule) {
   if (result?.kind !== target.kind || (result.bot_id ?? "") !== (target.bot_id ?? "")) return false;
   if (Object.keys(result).some(field => !Object.hasOwn(target, field) && field !== "bot_id" &&
       !(target.kind === "direct_chat" && field === "project_id"))) return false;
+  if (target.kind === "inspection") return result.kind === "inspection" && validId(result.grant_id) &&
+    result.grant_id === target.grant_id && result.project_id === target.project_id;
+  if (result.kind === "inspection") return false;
   if (target.kind === "memory") return result.kind === "memory" && result.allow_duplicate_removal === true;
   if (result.kind === "memory" || result.content !== target.content) return false;
   if (target.kind === "direct_chat") return result.kind === "direct_chat" && result.direct_chat_id === target.direct_chat_id &&
@@ -104,7 +109,7 @@ export function confirmedSchedule(input: ScheduleInput, saved: Schedule) {
 
 export function scheduleSource(target: ScheduleTarget, run: ScheduleRun): BranchSource | undefined {
   const result = run.channel_result;
-  if (target.kind === "memory") return;
+  if (target.kind === "memory" || target.kind === "inspection" || run.inspection_id !== undefined) return;
   if (target.kind === "direct_chat" || target.kind === "new_direct_chat") {
     if (result || target.kind === "direct_chat" && target.direct_chat_id !== run.direct_chat_id) return;
     const source = { direct_chat_id: run.direct_chat_id, message_id: run.message_id };
@@ -121,6 +126,12 @@ export function scheduleSource(target: ScheduleTarget, run: ScheduleRun): Branch
   if (result.reply_message_id === undefined) return source;
   const reply = { ...source, message_id: result.reply_message_id };
   if (validBranchSource(reply)) return reply;
+}
+
+export function matchesInspectionRun(target: ScheduleTarget, run: ScheduleRun) {
+  if (target.kind !== "inspection") return run.inspection_id === undefined;
+  return !run.direct_chat_id && !run.message_id && !run.turn_id && !("channel_result" in run) &&
+    (run.inspection_id === undefined ? run.state !== "succeeded" : validId(run.inspection_id));
 }
 
 export function confirmedScheduleAction({ path, body, method }: Write, value: unknown) {

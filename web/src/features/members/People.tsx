@@ -230,9 +230,9 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
           </button>)}
         </div>)}
         {catalog?.loading ? <p role="status">正在读取模板…</p> :
-          catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
-            <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
-          </div> : !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
+          catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板读取失败，${catalog.error}`}
+            action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
+          !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
             title={term ? "没有匹配的模板" : "暂无可用模板"} />}
       </div>
       <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</Button>
@@ -261,9 +261,9 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
       void save(body);
     }}>
       {selected && unavailable && (catalog?.loading ? <p role="status">正在核对模板…</p> :
-        catalog?.error ? <div role="alert">模板核对失败，{catalog.error}
-          <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
-        </div> : <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
+        catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板核对失败，${catalog.error}`}
+          action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
+        <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
       <fieldset disabled={busy || !!pending || leaving} aria-label="成员资料">
         <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
           automatic={!editing && !avatar} onChange={setAvatar} busy={busy} invalid={invalid.name}

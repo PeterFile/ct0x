@@ -17,6 +17,7 @@ type ScheduleRule struct {
 
 type ScheduleTarget struct {
 	Kind                  string `json:"kind"`
+	GrantID               ID     `json:"grant_id,omitempty"`
 	BotID                 ID     `json:"bot_id"`
 	ProjectID             ID     `json:"project_id,omitempty"`
 	DirectChatID          ID     `json:"direct_chat_id,omitempty"`
@@ -87,6 +88,7 @@ type ScheduleRun struct {
 	FinishedAt    *time.Time             `json:"finished_at,omitempty"`
 	Missed        int64                  `json:"missed"`
 	Reason        string                 `json:"reason,omitempty"`
+	InspectionID  ID                     `json:"inspection_id,omitempty"`
 	DirectChatID  ID                     `json:"direct_chat_id,omitempty"`
 	MessageID     ID                     `json:"message_id,omitempty"`
 	TurnID        ID                     `json:"turn_id,omitempty"`
@@ -141,6 +143,7 @@ type ScheduleReader interface {
 	ScheduleRuns(ID, PageQuery) (Page[ScheduleRun], error)
 	ScheduleRun(ID) (ScheduleRun, error)
 	ScheduledDirectTurn(ID) (ScheduleRun, error)
+	RunningScheduledInspections() ([]ScheduleRun, error)
 	ScheduleFailures(bool, PageQuery) (Page[ScheduleRun], error)
 	NextSchedule() (ID, time.Time, error)
 	PendingScheduleRuns() ([]ScheduleRun, error)
@@ -151,6 +154,7 @@ type ScheduleTransaction interface {
 	InsertSchedule(Schedule) error
 	UpdateSchedule(Schedule) error
 	InsertScheduleRun(ScheduleRun, string) error
+	CoalesceScheduledInspection(ScheduleRun, string) error
 	UpdateScheduleRun(ScheduleRun) error
 	BindScheduledDelivery(ID, ScheduleChannelResult) error
 }

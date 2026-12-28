@@ -524,10 +524,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     {!tracing && <RunFiles run={run} files={files} />}
     {tracing && (verified ?
       <OpenTrace trigger={direct ? timeline : entry} run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
-        memberLabel={memberLabel} onClose={() => {
-          setRequested(false);
-          (direct ? timeline : entry).current?.focus({ preventScroll: true });
-        }} /> : (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title="本轮追踪不可用，无法核对来源或查看权限。" /> : null)}
+        memberLabel={memberLabel} onClose={() => setRequested(false)} /> :
+      (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title="本轮追踪不可用，无法核对来源或查看权限。" /> : null)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],

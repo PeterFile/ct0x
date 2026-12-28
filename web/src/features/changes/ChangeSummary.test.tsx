@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision, Message, RunChanges } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { Chat } from "../chat/Chat";
 import { ChangeSummary } from "./ChangeSummary";
 import { ChatChanges } from "./ChatChanges";
@@ -234,6 +234,31 @@ it("原目录观察不声称全部归属成员，超限部分不冒充零行，�
   expect(onLocate).toHaveBeenCalledWith("original");
 });
 
+it("变更退场时可重开，旧窗口不会再关闭新窗口或抢回定位焦点", async () => {
+  const locate = vi.fn();
+  render(<><ChangeSummary run={{ ...run, files: [run.files[2]] }} onLocate={locate} /><button>原消息</button></>);
+  const trigger = screen.getByRole("button", { name: /文件有变更/ });
+  fireEvent.click(trigger);
+  await act(() => vi.dynamicImportSettled());
+  const first = screen.getByRole("dialog", { name: "本次变更" });
+  const finish = holdDialogExit(first);
+  fireEvent.click(within(first).getByRole("button", { name: "关闭变更" }));
+  expect(first).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  const second = screen.getByRole("dialog", { name: "本次变更" });
+  const located = holdDialogExit(second);
+  fireEvent.click(within(second).getByRole("button", { name: "定位触发消息" }));
+  expect(locate).toHaveBeenCalledExactlyOnceWith("original");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const target = screen.getByRole("button", { name: "原消息" });
+  target.focus();
+  await act(async () => located());
+  expect(target).toHaveFocus();
+  expect(second).not.toBeInTheDocument();
+});
+
 it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ patch: "diff --git a/note.txt b/note.txt\n--- a/note.txt\n+++ b/note.txt\n@@ -1 +1,2 @@\n-旧版本\n+保留的版本\n+下一行\n" }));
   render(<ChangeSummary run={{ ...run, source: "native", attribution: "conflict",
@@ -247,6 +272,26 @@ it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {
   expect(dialog.getByRole("button", { name: /note.txt.*副本.*有冲突/ })).toBeVisible();
   expect(dialog.getByRole("button", { name: /note.txt.*副本.*有冲突/ })).toHaveTextContent(/\+2\s*−1/);
   expect(await dialog.findByText("保留的版本")).toBeVisible();
+});
+
+it("读取差异失败只重试选中文件，成功空结果不重复播报", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: { code: "unavailable", message: "暂时无法读取差异" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ patch: "" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<ChangeSummary run={run} />);
+  fireEvent.click(screen.getByRole("button", { name: /文件有变更/ }));
+  await act(() => vi.dynamicImportSettled());
+  const diff = within(screen.getByRole("region", { name: "文件差异" }));
+  const alert = await diff.findByRole("alert");
+  expect(alert).toHaveTextContent("暂时无法读取差异");
+  fireEvent.click(within(alert).getByRole("button", { name: "重试读取差异" }));
+  await diff.findByText("此文件没有可显示的文本差异。");
+  expect(diff.queryByRole("alert")).toBeNull();
+  expect(diff.queryByRole("status")).toBeNull();
+  expect(fetch.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+    ["/api/v1/projects/a/changes/turn/file?key=a", "GET"],
+    ["/api/v1/projects/a/changes/turn/file?key=a", "GET"],
+  ]);
 });
 
 it("单文件按本轮口径读一次行数，旧路径和新路径并列，键盘能核对来源标识", async () => {

@@ -6,7 +6,7 @@ import { MemberActivity } from "../members/MemberActivity";
 import { HoverCardGroup } from "../../ui/HoverCard";
 import { recipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
@@ -27,7 +27,10 @@ it("读取附件失败保留错误，可在原处重读，取得完整文件前�
   const view = render(<FilePreview reference={reference} onClose={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("读取中断");
   expect(screen.queryByRole("link")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重新读取附件" }));
+  const retry = screen.getByRole("button", { name: "重新读取附件" });
+  expect(screen.getByRole("alert")).toContainElement(retry);
+  expect(retry).toHaveAttribute("type", "button");
+  fireEvent.click(retry);
   const download = await screen.findByRole("link", { name: "下载附件" });
   expect(download).toHaveAttribute("download", "访谈.md");
   expect(download.parentElement).toHaveTextContent("仅显示文件开头");
@@ -146,15 +149,13 @@ it("预览标题先获焦，关闭时中止读取，退场结束再释放下载�
   expect(screen.getByRole("heading", { name: reference.name })).toHaveFocus();
   const link = await screen.findByRole("link", { name: "下载附件" });
   const signal = fetch.mock.calls[0][1].signal;
-  let finish!: () => void;
-  const finished = new Promise<void>(resolve => { finish = resolve; });
-  Object.defineProperty(screen.getByRole("dialog"), "getAnimations", { value: () => [{ finished }] });
+  const finish = holdDialogExit(screen.getByRole("dialog"));
   fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
   expect(signal?.aborted).toBe(true);
   expect(link).toBeInTheDocument();
   expect(revokeObjectURL).not.toHaveBeenCalled();
-  finish();
-  await waitFor(() => expect(link).not.toBeInTheDocument());
+  await act(async () => { finish(); });
+  expect(link).not.toBeInTheDocument();
   expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
 });
 

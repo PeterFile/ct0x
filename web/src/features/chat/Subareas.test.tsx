@@ -140,6 +140,28 @@ it("顶栏子区入口只显示图标，不渲染状态标记或计数角标", (
   assertCleanTrigger();
 });
 
+it("子区待答和列表同时读取失败时分别告知，重读列表不触发提问或跳转", () => {
+  const onBrowse = vi.fn();
+  const onRefresh = vi.fn();
+  const onOpen = vi.fn();
+  render(<Subareas onBrowse={onBrowse} context={{
+    path, tasks: [], error: "无权读取", questionError: "暂不可用", readOnly: false,
+    members: [], questions: [], receipts: [], unread: new Map(), onAnswer: vi.fn(), onOpen, onRefresh,
+  }} />);
+  fireEvent.click(button("子区"));
+  const notices = screen.getAllByRole("alert");
+  expect(notices).toHaveLength(2);
+  expect(notices[0]).toHaveTextContent(/子区待答读取失败.*暂不可用/);
+  expect(notices[1]).toHaveTextContent(/子区读取失败.*无权读取/);
+  const retry = button("重新读取子区");
+  expect(notices[1]).toContainElement(retry);
+  expect(retry).toHaveAttribute("type", "button");
+  fireEvent.click(retry);
+  expect(onBrowse).toHaveBeenCalledTimes(2);
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(onRefresh).not.toHaveBeenCalled();
+});
+
 it("读取子区失败不误报为空，重试不触发其他数据刷新", () => {
   const onBrowse = vi.fn();
   const onRefresh = vi.fn();

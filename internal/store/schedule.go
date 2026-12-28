@@ -28,6 +28,11 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE INDEX IF NOT EXISTS schedule_order ON schedules(workspace_id,owner_id,created_at,id);
 CREATE INDEX IF NOT EXISTS schedule_due ON schedules(workspace_id,owner_id,next_at,id) WHERE state='active';
 CREATE INDEX IF NOT EXISTS schedule_project ON schedules(project_id);
+CREATE TRIGGER IF NOT EXISTS pause_inspection_schedules AFTER UPDATE OF revoked_at ON inspection_grants
+WHEN OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL BEGIN
+	UPDATE schedules SET state='paused',version=version+1,next_at=NULL,updated_at=NEW.revoked_at
+	WHERE project_id=NEW.project_id AND target_json->>'$.grant_id'=NEW.id AND state='active';
+END;
 CREATE TABLE IF NOT EXISTS schedule_runs (
 	id TEXT PRIMARY KEY,
 	schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
@@ -111,17 +116,19 @@ func (r repository) UpdateSchedule(s domain.Schedule) error {
 		s.Version, s.State, optionalTime(s.NextAt), optionalTime(s.LastSlot), s.ConsecutiveFailures, stamp(s.UpdatedAt), s.ID, defaultWorkspaceID, domain.LocalUser)
 }
 
-const scheduleRunSelect = `SELECT r.id,r.schedule_id,r.version,r.trigger_kind,r.state,r.scheduled_at,r.started_at,r.finished_at,
+const scheduleRunSelect = `SELECT r.id,r.schedule_id,r.version,r.trigger_kind,r.state,r.scheduled_at,r.started_at,r.finished_at,COALESCE(i.id,''),
 	r.missed,r.reason,COALESCE(r.direct_chat_id,''),COALESCE(r.message_id,''),COALESCE(r.turn_id,''),r.removed_count,r.dead_letter,r.archived_at,
 	(SELECT json_object('project_id',d.project_id,'channel_id',d.channel_id,'member_id',d.recipient_member_id,
 		'message_id',d.message_id,'delivery_id',d.id,'task_id',w.task_id,'turn_id',b.turn_id,'reply_message_id',t.reply_message_id)
 	FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id LEFT JOIN turns t ON t.id=b.turn_id
 	WHERE d.id=b.delivery_id)
 	FROM schedule_runs r CROSS JOIN schedules s ON s.id=r.schedule_id
-	LEFT JOIN scheduled_deliveries b ON b.run_id=r.id WHERE s.workspace_id=? AND s.owner_id=?`
+	LEFT JOIN scheduled_deliveries b ON b.run_id=r.id
+	LEFT JOIN inspections i ON i.id=r.id AND i.project_id=s.project_id AND i.grant_id=s.target_json->>'$.grant_id'
+	WHERE s.workspace_id=? AND s.owner_id=?`
 
 func scanScheduleRun(row scanner) (x domain.ScheduleRun, err error) {
-	err = row.Scan(&x.ID, &x.ScheduleID, &x.Version, &x.Trigger, &x.State, when(&x.ScheduledAt), when(&x.StartedAt), maybeWhen(&x.FinishedAt),
+	err = row.Scan(&x.ID, &x.ScheduleID, &x.Version, &x.Trigger, &x.State, when(&x.ScheduledAt), when(&x.StartedAt), maybeWhen(&x.FinishedAt), &x.InspectionID,
 		&x.Missed, &x.Reason, &x.DirectChatID, &x.MessageID, &x.TurnID, &x.RemovedCount, &x.DeadLetter, maybeWhen(&x.ArchivedAt), jsonInto(&x.ChannelResult))
 	return
 }
@@ -135,8 +142,15 @@ func (r repository) ScheduledDirectTurn(id domain.ID) (domain.ScheduleRun, error
 }
 
 func (r repository) PendingScheduleRuns() ([]domain.ScheduleRun, error) {
-	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL AND b.run_id IS NULL
+	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL AND b.run_id IS NULL AND i.id IS NULL
+		AND (r.version<>s.version OR s.target_json->>'$.grant_id' IS NULL OR NOT `+inspectionSlotsFull+`
+			OR s.target_json->>'$.grant_id' IN (`+inspectingGrants+`))
 		ORDER BY r.started_at,r.id LIMIT 16`, defaultWorkspaceID, domain.LocalUser)
+}
+
+func (r repository) RunningScheduledInspections() ([]domain.ScheduleRun, error) {
+	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL AND i.id IS NOT NULL`,
+		defaultWorkspaceID, domain.LocalUser)
 }
 
 func scheduleRunCursor(run domain.ScheduleRun) []string { return timeKey(run.StartedAt, run.ID) }
@@ -155,6 +169,14 @@ func (r repository) InsertScheduleRun(run domain.ScheduleRun, slot string) error
 	return r.exec(`INSERT INTO schedule_runs(id,schedule_id,version,slot,trigger_kind,state,scheduled_at,started_at,finished_at,
 		missed,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.ScheduleID, run.Version, slot, run.Trigger, run.State,
 		stamp(run.ScheduledAt), stamp(run.StartedAt), optionalTime(run.FinishedAt), run.Missed, run.Reason)
+}
+
+func (r repository) CoalesceScheduledInspection(run domain.ScheduleRun, slot string) error {
+	return r.change(`UPDATE schedule_runs SET slot=?,scheduled_at=?,missed=?
+		WHERE id=? AND schedule_id=? AND version=? AND state='running' AND trigger_kind='scheduled'
+		AND NOT EXISTS(SELECT 1 FROM inspections i WHERE i.id=schedule_runs.id)
+		AND EXISTS(SELECT 1 FROM schedules s WHERE s.id=schedule_runs.schedule_id AND s.target_json->>'$.kind'='inspection')`,
+		domain.PreconditionFailed, slot, stamp(run.ScheduledAt), run.Missed, run.ID, run.ScheduleID, run.Version)
 }
 
 func (r repository) UpdateScheduleRun(run domain.ScheduleRun) error {

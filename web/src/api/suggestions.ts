@@ -1,4 +1,5 @@
 import type { Write } from "./client";
+import { validId } from "./directChats";
 
 export const grantsPath = "/api/v1/me/look-around/grants";
 export const inspectionsPath = "/api/v1/me/look-around/inspections";
@@ -81,11 +82,22 @@ export type Suggestion = InspectionTarget & {
   unavailable?: string;
 };
 
+export type InspectionReference = Pick<Inspection, "id" | "project_id" | "grant_id" | "bot_id">;
+export type InspectionReport = { inspection: Inspection; suggestions: Suggestion[] };
+
+export function matchesInspectionReport(expected: InspectionReference, report: InspectionReport) {
+  const { inspection, suggestions } = report;
+  return inspection?.id === expected.id && inspection.project_id === expected.project_id &&
+    inspection.grant_id === expected.grant_id && inspection.bot_id === expected.bot_id &&
+    Array.isArray(suggestions) && suggestions.every(item => validId(item?.id) && item.project_id === expected.project_id) &&
+    new Set(suggestions.map(item => item.id)).size === suggestions.length;
+}
+
 export function inspectionTarget({ project_id, channel_id, member_id, bot_id, provider_id, model }: InspectionTarget) {
   return { project_id, channel_id, member_id, bot_id, provider_id, model };
 }
 
-function sameInspectionTarget(a: InspectionTarget, b?: InspectionTarget) {
+export function sameInspectionTarget(a: InspectionTarget, b?: InspectionTarget) {
   return !!a?.project_id && a.project_id === b?.project_id && a.channel_id === b.channel_id && a.member_id === b.member_id &&
     a.bot_id === b.bot_id && a.provider_id === b.provider_id && a.model === b.model;
 }

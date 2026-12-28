@@ -53,13 +53,6 @@
   .ui-segments.memory-views { border-radius: var(--radius-overlay); }
   .ui-segments.memory-views > button { flex-basis: 6rem; }
 }
-.memory-count {
-  font-size: var(--text-meta);
-  font-variant-numeric: tabular-nums;
-  padding: 0 var(--space-1);
-  background: var(--color-selected-strong);
-  border-radius: var(--radius-control);
-}
 .memory-source { min-width: 0; }
 .memory-source summary {
   color: var(--color-secondary);

@@ -8,6 +8,7 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
+import { AlertBanner } from "../../ui/Alert";
 import type { FileContent, Member, MessageReference, Task } from "../../api/types";
 import { highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
@@ -289,13 +290,10 @@ export function FilePreview({ reference, onClose }: {
       {preview.cropped && <span className="muted">仅显示文件开头</span>}
       <a href={preview.url} download={reference.name}>下载附件</a>
     </>}>
-    {error && <div className="button-row">
-      <p role="alert">附件读取失败　{error}</p>
-      <Button type="button" variant="link" onClick={() => {
+    {error && <AlertBanner size="sm" variant="danger" title={<>附件读取失败　{error}</>} action={{ label: "重新读取附件", onClick: () => {
         setError("");
         setAttempt(n => n + 1);
-      }}>重新读取附件</Button>
-    </div>}
+      } }} />}
     {!error && !preview && <p role="status">正在读取附件…</p>}
     {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}
     {preview?.text !== undefined && <pre tabIndex={0}>{preview.text || "空文件"}</pre>}

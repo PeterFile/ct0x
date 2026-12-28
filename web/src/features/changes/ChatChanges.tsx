@@ -1,7 +1,9 @@
 import { useId, useMemo, useRef, useState } from "react";
 import { deferredDialog } from "../../ui/deferredView";
+import { useDialogEntry } from "../../ui/Dialog";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Badge } from "../../ui/Badge";
 import { knownLines } from "./ChangeSummary";
 import { DiffStat, SignedCounts } from "./DiffStat";
 import "./changes.css";
@@ -34,7 +36,7 @@ function summarizeRun(files: FileChange[]) {
 
 export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
   const [expanded, setExpanded] = useState(false);
-  const [dialogFile, setDialogFile] = useState<string>();
+  const [dialogFile, setDialogFile, dialogKey] = useDialogEntry<string>();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listId = useId();
   const totals = useMemo(() => summarizeRun(run.files), [run.files]);
@@ -63,11 +65,11 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
           <Icon name="fileCode" size={16} className="chat-changes-icon" />
           <span className="chat-changes-title">变更文件</span>
           <span className="chat-changes-count">{run.files.length}</span>
-          {run.partial && <span className="chat-changes-partial">部分记录</span>}
+          {run.partial && <Badge size="sm" tone="warning">部分记录</Badge>}
         </span>
         <span className="chat-changes-summary">
           {totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
-            totals.unknown ? <span className="chat-changes-tag">行数未知</span> : null}
+            totals.unknown ? <Badge size="sm">行数未知</Badge> : null}
           <Icon name="down" size={14} className="chat-changes-chevron" />
         </span>
       </button>
@@ -90,11 +92,11 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
                     {file.path}
                   </span>
                   <span className="chat-changes-metrics">
-                    {file.binary ? <span className="chat-changes-tag">二进制</span> :
+                    {file.binary ? <Badge size="sm">二进制</Badge> :
                       knownLines(file) ? <>
                         <SignedCounts additions={file.additions} deletions={file.deletions} />
                         <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
-                      </> : <span className="chat-changes-tag">行数未知</span>}
+                      </> : <Badge size="sm">行数未知</Badge>}
                   </span>
                 </button>
               </li>;
@@ -103,7 +105,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
         </div>
       </div>
     </section>
-    {dialogFile && <ChangesDialog trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
+    {dialogFile && <ChangesDialog key={dialogKey} trigger={triggerRef} run={run} initialKey={dialogFile} onLocate={onLocate}
       onSelectFile={onSelectFile} onClose={() => setDialogFile(undefined)} />}
   </>;
 }

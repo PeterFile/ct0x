@@ -48,14 +48,17 @@ const syncedOwner = { ...paired, worktree_syncs: [{ attempt_id: attempt.id, repo
   target_commit: head, revision: "synced-seal", status: "current", worktree: { state: "active" } }] };
 
 async function show(snapshot: Publication, preview: object = {}, readOnly = false, second = false,
-  copy?: "当前副本" | "原始副本", changed = false) {
+  copy?: "当前副本" | "原始副本", changed: boolean | (() => boolean) = false) {
   const endpoint = copy === "当前副本" ? syncedPath + "/publication" : second ? secondPath : path;
   const request = vi.fn(async (url: string, options?: Parameters<ApiRequest>[1]) => {
     if (url === taskPath) return second ? { ...task, repository_ids: ["p", "web"] } : task;
     if (url === taskPath + "2") return { ...task, id: "t2", title: "另一任务" };
     if (url === taskPath + "/attempts?limit=100") return { items: [copy ? syncedOwner : second ? paired : attempt] };
-    if (url === syncedPath + "?revision=synced-seal") return { branch: "main", revision: "synced-seal",
-      files: changed ? [{ key: "doc", path: "报告.txt", type: "modify" }] : [], apply_allowed: changed, applied: false };
+    if (url === syncedPath + "?revision=synced-seal") {
+      const hasChanges = typeof changed === "function" ? changed() : changed;
+      return { branch: "main", revision: "synced-seal",
+        files: hasChanges ? [{ key: "doc", path: "报告.txt", type: "modify" }] : [], apply_allowed: hasChanges, applied: false };
+    }
     if (url === endpoint && options?.method === "POST") return apiRequest(url, options);
     if (url === endpoint) return snapshot;
     if (url.startsWith(endpoint + "?action=")) return { ...snapshot, preview: url.split("=")[1], confirmation: "temporary-grant", ...preview };
@@ -358,6 +361,19 @@ it("已被同步替代的原稿不能再次发布或合并", async () => {
   expect(await find("刷新 GitHub 状态")).toBeEnabled();
   expect(screen.queryByText("合并 PR")).toBeNull();
   expect(screen.queryByText("推送分支")).toBeNull();
+});
+
+it("核对同步变更失败时只重试读取，不触发发布", async () => {
+  const changed = vi.fn().mockImplementationOnce(() => { throw { status: 503, problem: { message: "无法读取当前副本" } }; })
+    .mockReturnValue(true);
+  const { writes } = await show({ ...previousPR, published_head_tree_id: undefined }, {}, false, true, "当前副本", changed);
+  const alert = await publication().findByRole("alert");
+  expect(alert).toHaveTextContent("无法读取当前副本");
+  expect(publication().queryByRole("button", { name: "推送分支" })).toBeNull();
+  fireEvent.click(within(alert).getByRole("button", { name: "重试读取变更" }));
+  expect(await find("推送分支")).toBeEnabled();
+  expect(changed).toHaveBeenCalledTimes(2);
+  expect(writes()).toEqual([]);
 });
 
 it("同步后还有新差异时，仅允许预览以原任务分支头为父提交的推送", async () => {

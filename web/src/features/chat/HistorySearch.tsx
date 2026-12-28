@@ -4,6 +4,8 @@ import { Icon } from "../../Icon";
 import { query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { Decision, Member, Message, Page, Task } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { CursorPagination } from "../../ui/Pagination";
@@ -336,10 +338,9 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
-      {error && <div className="button-row">
-        <p role="alert">{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</p>
-        <Button type="button" variant="link" disabled={refreshing} onClick={retry}>{refreshing ? "正在重试…" : "重试搜索"}</Button>
-      </div>}
+      {error && <AlertBanner size="sm" variant="danger"
+        title={<>{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</>}
+        action={{ label: refreshing ? "正在重试…" : "重试搜索", onClick: retry, disabled: refreshing }} />}
       {search === undefined && !embedded && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
       {data && <>
         {data.items?.length ? <>
@@ -368,7 +369,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
               </span>
             </button>;
           })}
-        </> : !embedded && <p className="history-empty" role="status">{empty}</p>}
+        </> : !embedded && <EmptyState compact variant="no-results" className="px-2" title={empty} />}
         {page && <CursorPagination aria-label="搜索结果分页"
           previous={before ? { onClick: () => show({ ...page, cursors: page.cursors.slice(0, -1) }) } : undefined}
           next={data.next_cursor ? { onClick: () => show({ ...page, cursors: [...page.cursors, data.next_cursor] }) } : undefined} />}
