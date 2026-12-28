@@ -182,6 +182,7 @@ type Reader interface {
 	SteerReader
 	RootBudgetReader
 	BudgetReader
+	InspectionReader
 	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
 	QuotaSettings() (QuotaSettings, error)
@@ -374,6 +375,7 @@ type Transaction interface {
 	SteerTransaction
 	RootBudgetTransaction
 	BudgetTransaction
+	InspectionTransaction
 	InsertExecutionNode(ExecutionNodeID) error
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error

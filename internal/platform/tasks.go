@@ -119,7 +119,11 @@ func admitTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, i
 	if err != nil {
 		return t, err
 	}
-	_, a, err := assignAuthorized(tx, notice.Scope, t, in.AssigneeMemberID, p, auth)
+	return admitCreatedTask(tx, events, p, t, notice, auth)
+}
+
+func admitCreatedTask(tx domain.Transaction, events *[]domain.Event, p domain.Policy, t domain.Task, notice domain.Message, auth admissionAuthority) (domain.Task, error) {
+	_, a, err := assignAuthorized(tx, notice.Scope, t, t.AssigneeMemberID, p, auth)
 	if err != nil {
 		return t, err
 	}
