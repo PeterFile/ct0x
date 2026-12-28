@@ -68,7 +68,13 @@ func openRunReceiptEvents(t *testing.T, f fixture, cursor string) (*bufio.Scanne
 	}
 	server.Config.Handler = api.Handler
 	server.Start()
-	query := url.Values{"project_id": {string(f.scope.ProjectID)}, "channel_id": {string(f.scope.ChannelID)}}
+	query := url.Values{}
+	if f.scope.ProjectID != "" {
+		query.Set("project_id", string(f.scope.ProjectID))
+	}
+	if f.scope.ChannelID != "" {
+		query.Set("channel_id", string(f.scope.ChannelID))
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), launchTestTimeout)
 	t.Cleanup(cancel)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/events?"+query.Encode(), nil)
