@@ -5,8 +5,10 @@ import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
-import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
+import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { DialogSurface, useDialogEntry } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
@@ -112,7 +114,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const current = projects?.find(item => item.id === projectId);
   const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project }>();
   const { form, channelProject } = creation ?? {};
-  const [createTrigger, setCreateTrigger] = useState<HTMLButtonElement>();
+  const [createTrigger, setCreateTrigger] = useState<HTMLElement>();
   const [settings, setSettings, settingsKey] = useDialogEntry<Settings>();
   const [rootPath, setRootPath] = useState("");
   const nameField = useRef<HTMLInputElement>(null);
@@ -202,7 +204,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     setChannelMenu(null);
   }
 
-  function show(next: NonNullable<typeof form>, trigger: HTMLButtonElement) {
+  function show(next: NonNullable<typeof form>, trigger: HTMLElement) {
     clearMenu();
     setInvalidName(false);
     setDiscard(false);
@@ -361,14 +363,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         {alerts}
         {direct && <DirectChats list={direct} projects={projects} drafts={chatDrafts} />}
         {!projects && !error && <p role="status">正在读取项目…</p>}
-        {notice && <p role="status" className="ui-callout tree-notice">
-          <span>{notice}</span>
-          <Button type="button" variant="icon" aria-label="关闭删除结果" onClick={() => setNotice("")}><Icon name="close" size={14} /></Button>
-        </p>}
-        {menuError && <p role="alert" className="ui-callout tree-notice" data-tone="danger">
-          <span>{menuError}</span>
-          <Button type="button" variant="icon" aria-label="关闭错误提示" onClick={() => setMenuError("")}><Icon name="close" size={14} /></Button>
-        </p>}
+        {notice && <AlertBanner className="tree-notice" size="sm" title={notice} icon={false}
+          dismissible dismissLabel="关闭删除结果" onOpenChange={() => setNotice("")} />}
+        {menuError && <AlertBanner className="tree-notice" size="sm" variant="danger" title={menuError} icon={false}
+          dismissible dismissLabel="关闭错误提示" onOpenChange={() => setMenuError("")} />}
         {activeProjects.length > 0 && <>
           <div className="tree-section-label">项目</div>
           {activeProjects.map(renderProject)}
@@ -378,11 +376,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <summary><Icon name="down" size={13} />已归档项目</summary>
           {archivedProjects.map(renderProject)}
         </details>}
-        {emptyProjects && <div className="empty-projects">
-          <h2>创建第一个项目</h2>
-          <Button type="button" variant="primary" onClick={event => show("project", event.currentTarget)}>创建空白项目</Button>
-          <Button type="button" variant="secondary" onClick={event => show("folder", event.currentTarget)}>从文件夹创建</Button>
-        </div>}
+        {emptyProjects && <EmptyState className="empty-projects" size="sm" headingAs="h2" announce={false}
+          title="创建第一个项目"
+          primaryAction={{ label: "创建空白项目", onClick: event => show("project", event.currentTarget) }}
+          secondaryAction={{ label: "从文件夹创建", onClick: event => show("folder", event.currentTarget) }} />}
       </nav>
     </div>
     {channelMenu && <ContextMenu

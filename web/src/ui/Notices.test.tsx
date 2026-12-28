@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { AlertBanner } from "./Alert";
@@ -16,6 +18,34 @@ it("受控提醒保留操作与关闭请求，交由调用方确定可见状态"
   expect(screen.getByRole("alert")).toHaveTextContent("载入失败网络不可用");
 });
 
+it.each(["按钮", "链接"])("提醒操作%s禁用时变淡且不可触发，恢复后可以重试", kind => {
+  const styles = readFileSync(resolve(import.meta.dirname, "notices.css"), "utf8");
+  const retry = vi.fn();
+  const href = kind === "链接" ? "#retry" : undefined;
+  const banner = (disabled: boolean) => <>
+    <style>{styles}</style>
+    <AlertBanner title="载入失败" action={{ label: "重试", onClick: retry, href, disabled }} />
+  </>;
+  const { rerender } = render(banner(true));
+  const action = screen.getByText("重试");
+  if (href) {
+    expect(action).toHaveAttribute("aria-disabled", "true");
+    expect(action).not.toHaveAttribute("href");
+  } else {
+    expect(action).toBeDisabled();
+  }
+  expect(action).toHaveStyle({ opacity: "var(--opacity-disabled)", cursor: "not-allowed", scale: "none" });
+  fireEvent.click(action);
+  expect(retry).not.toHaveBeenCalled();
+
+  rerender(banner(false));
+  const enabled = screen.getByRole(href ? "link" : "button", { name: "重试" });
+  if (href) expect(enabled).toHaveAttribute("href", href);
+  expect(enabled).not.toHaveStyle({ opacity: "var(--opacity-disabled)" });
+  fireEvent.click(enabled);
+  expect(retry).toHaveBeenCalledOnce();
+});
+
 it("空态支持不同标题级别和次要操作，加载中不重复提交", () => {
   const save = vi.fn();
   const panel = (loading: boolean) => <EmptyState variant="error" title="暂无结果" headingAs="h4"
@@ -28,6 +58,15 @@ it("空态支持不同标题级别和次要操作，加载中不重复提交", (
   rerender(panel(false));
   fireEvent.click(screen.getByRole("button", { name: "重试" }));
   expect(save).toHaveBeenCalledOnce();
+});
+
+it("状态切换的退场文字不会重复出现在按钮的可访问名称中", () => {
+  const row = (label: string) => <button type="button">文件 <Badge>{label}</Badge></button>;
+  const { rerender } = render(row("编辑中"));
+  expect(screen.getByRole("button")).toHaveAccessibleName("文件 编辑中");
+  rerender(row("已编辑"));
+  expect(screen.getByRole("button")).toHaveAccessibleName("文件 已编辑");
+  expect(screen.queryByRole("status")).toBeNull();
 });
 
 it("徽章只在启用播报时暴露实时状态，更新标签只播报最新值", () => {

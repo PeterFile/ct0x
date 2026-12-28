@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 import { createRef } from "react";
 import { expect, it, vi } from "vitest";
 import { Button } from "./Button";
@@ -37,6 +38,46 @@ it("加载时保留按钮名称并阻止重复提交，加载结束后恢复操�
   fireEvent.click(save);
   expect(click).toHaveBeenCalledOnce();
   expect(submit).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("减少动态效果时立即显示和撤下静态加载标记，带前置图标为 %s", leading => {
+  const view = (loading: boolean) => <MotionConfig reducedMotion="always">
+    <Button loading={loading} leadingIcon={leading && <span aria-hidden>✓</span>}>保存</Button>
+  </MotionConfig>;
+  const { rerender } = render(view(false));
+  const save = screen.getByRole("button", { name: "保存" });
+  save.focus();
+
+  rerender(view(true));
+  expect(save).toHaveAccessibleName("保存");
+  expect(save).toHaveAttribute("aria-busy", "true");
+  const spinner = save.querySelector("svg");
+  expect(spinner).toBeVisible();
+  expect(spinner).toHaveStyle({ animation: "none" });
+  expect(screen.getByText(leading ? "✓" : "保存")).not.toBeVisible();
+  if (leading) expect(screen.getByText("保存")).toBeVisible();
+
+  rerender(view(false));
+  expect(spinner).not.toBeInTheDocument();
+  expect(screen.getByText(leading ? "✓" : "保存")).toBeVisible();
+  expect(save).toHaveFocus();
+});
+
+it("加载结束时开启减少动态效果，立即恢复文字并保留按钮焦点", () => {
+  const view = (loading: boolean, reduce: boolean) => <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+    <Button loading={loading}>保存</Button>
+  </MotionConfig>;
+  const { rerender } = render(view(true, false));
+  const save = screen.getByRole("button", { name: "保存", busy: true });
+  save.focus();
+  const spinner = save.querySelector("svg");
+  rerender(view(false, false));
+  expect(spinner).toBeInTheDocument();
+
+  rerender(view(false, true));
+  expect(spinner).not.toBeInTheDocument();
+  expect(screen.getByText("保存")).toBeVisible();
+  expect(save).toHaveFocus();
 });
 
 it("行内操作和关闭按钮保留焦点、忙碌状态与原生表单行为", () => {

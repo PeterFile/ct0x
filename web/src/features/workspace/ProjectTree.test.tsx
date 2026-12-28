@@ -28,9 +28,20 @@ function footerLabels(dialog: HTMLElement) {
   return within(footer as HTMLElement).getAllByRole("button").map(button => button.textContent);
 }
 
+it.each(["创建空白项目", "从文件夹创建"])("取消%s后焦点回到空态中实际触发的操作", label => {
+  render(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  const origin = screen.getByRole("button", { name: label });
+  fireEvent.click(origin);
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toHaveAttribute("open");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(origin).toHaveFocus();
+});
+
 it("只在成功读到空集合时合并创建入口，归档或读取失败保留原入口", () => {
   const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
   const view = render(<ProjectTree {...actions} projects={[]} />);
+  expect(screen.getByRole("heading", { name: "创建第一个项目", level: 2 })).toBeVisible();
   expect(screen.getByRole("button", { name: "创建空白项目" })).toBeVisible();
   expect(screen.getByRole("button", { name: "从文件夹创建" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "新建项目" })).toBeNull();
@@ -361,8 +372,13 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   expect(alert).toHaveAttribute("data-tone", "danger");
   expect(alert).toHaveTextContent("频道正在执行任务，暂无法归档。");
   expect(alert).toHaveTextContent("归档频道「发布值守」失败");
-  fireEvent.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
+  const dismiss = within(alert).getByRole("button", { name: "关闭错误提示" });
+  const project = screen.getByRole("button", { name: "核心平台" });
+  Object.defineProperty(project, "getClientRects", { value: () => [project.getBoundingClientRect()] });
+  dismiss.focus();
+  fireEvent.click(dismiss);
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(project).toHaveFocus();
 
   fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
   fireEvent.click(screen.getByRole("menuitem", { name: "删除频道" }));

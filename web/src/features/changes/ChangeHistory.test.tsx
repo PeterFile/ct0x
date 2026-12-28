@@ -255,6 +255,8 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
       } satisfies WorkspaceChanges);
     });
 
+    expect(row).toHaveAccessibleName(/app\.ts.*已编辑/);
+    expect(row).not.toHaveAccessibleName(/编辑中/);
     expect(await screen.findByText("已完成")).toBeVisible();
     expect(container.querySelectorAll(".live-changes-shimmer")).toHaveLength(0);
 

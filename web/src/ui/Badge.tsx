@@ -1,5 +1,5 @@
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Zap } from "lucide-react";
 import { fastSpring, spring, useReduce } from "./useReduce";
 
@@ -57,6 +57,22 @@ const SIZES: Record<BadgeSize, { box: string; dot: number; icon: string }> = {
   lg: { box: "h-6 gap-1.5 px-2.5 text-[13px] leading-5", dot: 8, icon: "[&_svg]:size-4" },
 };
 
+function BadgeLabel({ children, live, reduce, ref, "data-tone": status }: Pick<BadgeProps, "children" | "live" | "ref" | "data-tone"> & { reduce: boolean }) {
+  const present = useIsPresent();
+  return <motion.span
+    ref={ref}
+    data-tone={status}
+    layout={reduce ? false : "position"}
+    aria-hidden={!present || live || undefined}
+    initial={{ opacity: 0, y: reduce ? 0 : 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, y: reduce ? 0 : -8 }}
+    transition={spring}
+  >
+    {children}
+  </motion.span>;
+}
+
 export function Badge({
   "data-tone": status, tone = status === "brand" ? "accent" : status ?? "neutral",
   variant = "soft", size = "md", dot = false, icon, live = false, children, className = "", style, ...rest
@@ -73,7 +89,7 @@ export function Badge({
       layout={reduce ? false : "size"}
       transition={spring}
       style={{ ...TONES[tone], borderRadius: 9999, ...style }}
-      className={`ui-kit relative inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full font-medium transition-[background-color,color,box-shadow] duration-200 ${s.box} ${VARIANTS[variant]} ${className}`}
+      className={`ui-kit ui-badge relative inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full font-medium tabular-nums transition-[background-color,color,box-shadow] duration-200 ${s.box} ${VARIANTS[variant]} ${className}`}
     >
       {lead ? (
         <span className={`grid shrink-0 place-items-center ${s.icon}`}>{lead}</span>
@@ -94,18 +110,7 @@ export function Badge({
         </motion.svg>
       ) : null}
       {rest.role === "status" && !live ? children : <AnimatePresence mode="popLayout" initial={false}>
-        <motion.span
-          key={labelKey}
-          data-tone={status}
-          layout={reduce ? false : "position"}
-          aria-hidden={live || undefined}
-          initial={{ opacity: 0, y: reduce ? 0 : 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: reduce ? 0 : -8 }}
-          transition={spring}
-        >
-          {children}
-        </motion.span>
+        <BadgeLabel key={labelKey} data-tone={status} reduce={reduce} live={live}>{children}</BadgeLabel>
       </AnimatePresence>}
       {live && (
         <span className="sr-only" role="status" aria-live="polite">

@@ -1,10 +1,12 @@
-import { useLayoutEffect, useReducer, useRef, useState } from "react";
+import { useId, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { api } from "../../api/client";
 import { useCatalog } from "../../api/queries";
 import type { AgentProfile, Bot, ProviderStatus } from "../../api/types";
 import { Avatar, Portrait, storedAppearance } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
 import { BotDocuments } from "./BotDocuments";
@@ -25,11 +27,12 @@ export function BotPortrait({ bot, size = 32 }: { bot: Pick<Bot, "id" | "avatar"
 export function CatalogStatus({ label, error, loading, retry }: {
   label: string; error?: string; loading: boolean; retry: () => void;
 }) {
+  const reasonId = useId();
   if (loading) return <p role="status">正在读取{label}…</p>;
   if (!error) return null;
-  return <div className="profiles-error" role="alert">{label}读取失败，{error}
-    <Button type="button" variant="link" onClick={retry}>重新读取{label}</Button>
-  </div>;
+  return <AlertBanner variant="danger" size="sm"
+    title={<span id={reasonId}>{label}读取失败，{error}</span>}
+    action={{ label: "重新读取" + label, onClick: retry, describedBy: reasonId }} />;
 }
 
 export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onChoose, joined, template, loading, error, retry }: {
@@ -39,6 +42,7 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
   const [query, setQuery] = useState("");
   const options = matching(items, providers, query);
   const label = template ? "模板" : " Bot";
+  const filtering = !!query.trim();
   return <div className="bot-templates">
     <Input type="search" autoFocus aria-label={"搜索" + label} placeholder="搜索名称、角色、Agent 或模型" value={query}
       onValueChange={setQuery}
@@ -50,8 +54,8 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
       }} />
     <div className="template-results">
       <CatalogStatus label={label} error={error} loading={loading} retry={retry} />
-      {!loading && !error && !options.length && <p role="status">{query.trim() ? "没有匹配的" + label :
-        template ? "暂无可用模板" : "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"}</p>}
+      {!loading && !error && !options.length && <EmptyState compact variant={filtering ? "no-results" : "first-use"}
+        title={filtering ? "没有匹配的" + label : template ? "暂无可用模板" : "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"} />}
       <div role="group" aria-label={label + "列表"}>
         {options.map(item => {
           const active = joined?.has(item.id);
@@ -89,6 +93,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
   const profiles = useCatalog<AgentProfile>(copying ? api + "/agent-profiles" : "", templateRevision + refresh);
   const templates = profiles.data?.filter(item => !item.archived_at);
   const options = matching(bots.data, providers, query);
+  const filtering = !!query.trim();
   const loading = bots.revision !== revision + refresh;
   const readingTemplates = profiles.revision !== templateRevision + refresh;
   const create = useRef<HTMLButtonElement>(null);
@@ -142,10 +147,10 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
     </div> : editor ? <ProfileEditor kind="bot" record={editing} template={source} providers={providers}
       blocked={blocked} close={close} saved={() => { close(); setQuery(""); onMutation(); }} /> : <>
       <CatalogStatus label=" Bot" error={bots.error} loading={loading} retry={retry} />
-      {!loading && !bots.error && !options.length && <div className="people-empty">
-        <p>{query.trim() ? "没有匹配的 Bot" : "暂无 Bot"}</p>
-        {!query.trim() && <span>在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。</span>}
-      </div>}
+      {!loading && !bots.error && !options.length && <EmptyState announce={false} align="start" size="sm" headingAs="p"
+        variant={filtering ? "no-results" : "first-use"} compact={filtering}
+        title={filtering ? "没有匹配的 Bot" : "暂无 Bot"}
+        description={!filtering && "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。"} />}
       {!!options.length && <div className="profile-list">
         <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>默认 Agent、模型与推理级别</span></div>
         {options.map(bot => <article className="profile-row" key={bot.id} aria-label={bot.name}>
