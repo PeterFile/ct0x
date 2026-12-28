@@ -44,11 +44,28 @@
 | Badge | [`Badge`](Badge.tsx) | [任务状态](../features/operations/TaskOverview.tsx) | 标出状态。确需读屏播报的变化再启用 `live`。 | [测试](Notices.test.tsx) |
 | EmptyState | [`EmptyState`](EmptyState.tsx) | [读取空态](ReadState.tsx) | 用标题说明当前结果，按需提供主操作与次操作。 | [测试](Notices.test.tsx) |
 | Toast | [`Toast`](Toast.tsx) | [写入回执](../features/operations/shared.tsx) | 短时反馈按 `id` 更新。同一操作从进行中变为完成时沿用原标识。 | [测试](Toast.test.tsx) |
-| Dialog | [`Dialog`](Dialog.tsx) | [放弃任务草稿](../features/operations/CreateTaskForm.tsx) | 确认与编辑。受控模式使用 `open` 和 `onDismiss`，传入触发元素以便回焦。 | [测试](Dialog.test.tsx) |
+| Dialog | [`Dialog`](Dialog.tsx)、[`DialogSurface`](Dialog.tsx) | [放弃任务草稿](../features/operations/CreateTaskForm.tsx) | 确认和编辑用 `Dialog`，自定义内部布局用 `DialogSurface`。受控时传入 `open`、`onDismiss` 和回焦所需的触发元素。 | [测试](Dialog.test.tsx) |
 | Drawer | [`Drawer`](Drawer.tsx) | [编辑仓库](../features/workspace/RepositorySettings.tsx) | 侧边编辑面板，与对话框共用模态、忙碌和回焦行为。 | [测试](Dialog.test.tsx) |
-| HoverCard | [`HoverCard` / `HoverCardGroup`](HoverCard.tsx) | [消息实体预览](../features/chat/MessageHoverCards.tsx)、[消息正文](../features/chat/MessageContent.tsx)、[消息流](../features/chat/Chat.tsx) | 悬停或聚焦触发的只读预览卡，支持组内热切换、滚动出界关闭与拖拽选区抑制；短图标提示继续用 `data-tip`。 | [测试](HoverCard.test.tsx) |
-| DropdownMenu | [`DropdownMenu`](DropdownMenu.tsx) | [输入栏文件菜单](../features/chat/Chat.tsx)、[添加成员](../features/members/People.tsx)、[子区操作](../features/chat/Subareas.tsx)、[任务操作](../features/operations/TaskOverview.tsx) | 按钮触发的操作下拉菜单，支持 `portal` 避撞、分组、底部提示与 `describedBy` 读屏关联；右击与坐标避让菜单继续用 `ContextMenu`。 | [测试](DropdownMenu.test.tsx) |
-| Accordion | [`Accordion`](Accordion.tsx) | [技术详情](RecordDisplay.tsx) | 按稳定标识展开详情。`value` 控制当前项，`null` 表示全部收起。 | [测试](Accordion.test.tsx) |
+| Popover | [`Popover`](Popover.tsx) | [任务参与成员](../features/operations/TaskParticipants.tsx) | 通过按钮打开补充信息或小表单。内部菜单用 `isNestedOverlay` 区分，按 Esc 先关闭最上层。 | [测试](Popover.test.tsx) |
+| HoverCard | [`HoverCard` / `HoverCardGroup`](HoverCard.tsx) | [消息实体预览](../features/chat/MessageHoverCards.tsx)、[消息正文](../features/chat/MessageContent.tsx)、[消息流](../features/chat/Chat.tsx)、[变更预览](../features/changes/ChatChanges.tsx) | 悬停或聚焦触发的只读预览卡，支持组内快速切换。触发元素滚出视口时关闭，拖动选择文字时不弹出。简短图标提示用 `data-tip`。 | [测试](HoverCard.test.tsx) |
+| DropdownMenu | [`DropdownMenu`](DropdownMenu.tsx) | [输入栏文件菜单](../features/chat/Chat.tsx)、[添加成员](../features/members/People.tsx)、[子区操作](../features/chat/Subareas.tsx)、[任务操作](../features/operations/TaskOverview.tsx) | 用按钮打开操作菜单，可分组并用 `describedBy` 关联说明。需要按右击位置打开时使用 `ContextMenu`。 | [测试](DropdownMenu.test.tsx) |
+| Accordion | [`Accordion`](Accordion.tsx)、[`Disclosure`](Accordion.tsx) | [技术详情](RecordDisplay.tsx) | 单个折叠区用 `Disclosure`。多项互斥时用 `Accordion`，`value` 指定展开项，`null` 表示全部收起。 | [测试](Accordion.test.tsx) |
+
+## 任务与记忆
+
+| 组件 | 导出与实现 | 调用 | 选用要点 | 验证 |
+| --- | --- | --- | --- | --- |
+| AgentTodos | [`AgentTodos`](AgentTodos.tsx) | [频道待办](../features/operations/tasks.tsx) | 在频道任务列表中用 `compact` 显示待办，关联任务可点击查看详情，独立待办只显示完成状态。 | [测试](AgentTodos.test.tsx) |
+| MemoryList | [`MemoryList`](MemoryList.tsx) | [成员记忆](../features/members/MemoryEntries.tsx) | 显示记忆条目、搜索和分页。由页面按权限提供编辑和撤销操作，筛选时重置页码。 | [测试](MemoryList.test.tsx) |
+| WorkflowStudio | [`WorkflowStudio`](WorkflowStudio.tsx) | [任务依赖](../features/operations/TaskDependencyMap.tsx) | 用箭头从前置任务指向下游任务。进度按已完成的直接前置任务数计算，页面负责权限和保存。 | [测试](WorkflowStudio.test.tsx) |
+
+## 用量与收件箱
+
+| 组件 | 导出与实现 | 调用 | 选用要点 | 验证 |
+| --- | --- | --- | --- | --- |
+| TokenBudget | [`TokenBudget`](TokenBudget.tsx)、[`TokenDistribution`](TokenBudget.tsx) | [侧栏会话消耗](../features/operations/Sessions.tsx) | 窗口占用按当前上下文与窗口上限计算。累计消耗用 `TokenDistribution` 展示回执构成，缺少回执时显示空态。 | [测试](TokenBudget.test.tsx) |
+| SpendBreakdown | [`SpendBreakdown`](SpendBreakdown.tsx) | [预算支出](../features/usage/Budgets.tsx) | 分别显示实际费用、估算和预留。剩余额度和金额格式沿用页面传入的值。 | [测试](SpendBreakdown.test.tsx) |
+| InboxTriage | [`InboxTriage`](InboxTriage.tsx) | [收件箱](../features/inbox/Inbox.tsx) | 按项目和私聊筛选未读消息。切换来源保留原有已读范围，已读状态以服务回执为准。 | [测试](InboxTriage.test.tsx) |
 
 ## 维护与验证
 
