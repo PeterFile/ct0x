@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MotionConfig } from "motion/react";
 import { expect, it, vi } from "vitest";
 import { Input } from "./Input";
@@ -69,4 +69,26 @@ it("减少动态效果时，键盘确认立即关闭建议，移除标签不残�
   expect(screen.queryByRole("button")).toBeNull();
   expect(change.mock.calls).toEqual([[["校对"]], [[]]]);
   expect(field).toHaveFocus();
+});
+
+it("按住步进按钮时禁用，恢复后保留单次步进的值和正常尺寸", async () => {
+  const view = (disabled: boolean) => <form aria-label="数量设置">
+    <NumberInput name="units" label="数量" defaultValue={3} disabled={disabled} />
+  </form>;
+  const { rerender } = render(view(false));
+  const form = screen.getByRole<HTMLFormElement>("form");
+  const minus = () => screen.getByRole("button", { name: "减少数量" });
+  const transform = () => getComputedStyle(minus()).transform || "none";
+  fireEvent.pointerDown(minus(), { pointerType: "mouse", button: 0 });
+  fireEvent.mouseDown(minus(), { button: 0 });
+  await waitFor(() => expect(transform()).not.toBe("none"));
+  rerender(view(true));
+  fireEvent.pointerUp(minus(), { pointerType: "mouse" });
+  expect(new FormData(form).has("units")).toBe(false);
+  expect(transform()).toBe("none");
+  rerender(view(false));
+  expect(new FormData(form).get("units")).toBe("2");
+  expect(transform()).toBe("none");
+  fireEvent.click(minus());
+  expect(new FormData(form).get("units")).toBe("1");
 });
