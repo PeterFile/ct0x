@@ -569,6 +569,36 @@ func restRoutes(s domain.Service) []Route {
 			return s.HandbackWork(q.ctx, q.scope, q.id("task"), body, mutation)
 		}),
 
+		localAccountRoute(read("/api/v1/schedules", pageFields, func(q request) (domain.Page[domain.Schedule], error) {
+			return s.Schedules(q.ctx, q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/schedules/preview", "", http.StatusOK, func(q request, in domain.ScheduleRule, _ domain.Mutation) (domain.SchedulePreview, error) {
+			return s.PreviewSchedule(q.ctx, in)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/schedules", "", http.StatusCreated, func(q request, in domain.ScheduleInput, m domain.Mutation) (domain.Schedule, error) {
+			return s.CreateSchedule(q.ctx, in, m)
+		})),
+		localAccountRoute(read("/api/v1/schedules/{schedule}", "", func(q request) (domain.Schedule, error) {
+			return s.Schedule(q.ctx, q.id("schedule"))
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/schedules/{schedule}/actions", "", http.StatusOK, func(q request, in domain.ScheduleAction, m domain.Mutation) (domain.Schedule, error) {
+			return s.ChangeSchedule(q.ctx, q.id("schedule"), in, m)
+		})),
+		localAccountRoute(read("/api/v1/schedules/{schedule}/runs", pageFields, func(q request) (domain.Page[domain.ScheduleRun], error) {
+			return s.ScheduleRuns(q.ctx, q.id("schedule"), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/schedules/{schedule}/runs", "", http.StatusOK, func(q request, in struct {
+			Version int64 `json:"version"`
+		}, m domain.Mutation) (domain.ScheduleRun, error) {
+			return s.RunSchedule(q.ctx, q.id("schedule"), in.Version, m)
+		})),
+		localAccountRoute(read("/api/v1/schedule-failures", pageFields+" state", func(q request) (domain.Page[domain.ScheduleFailure], error) {
+			return s.ScheduleFailures(q.ctx, q.query.Get("state"), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/schedule-failures/{run}/archive", "", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (domain.ScheduleFailure, error) {
+			return s.ArchiveScheduleFailure(q.ctx, q.id("run"), m)
+		})),
+
 		localAccountRoute(read(directChatsPath, pageFields, func(q request) (domain.Page[domain.DirectChat], error) {
 			return s.DirectChats(q.ctx, q.page)
 		})),

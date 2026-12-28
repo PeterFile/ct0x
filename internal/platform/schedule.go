@@ -1,0 +1,314 @@
+package platform
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+func (s *Service) PreviewSchedule(_ context.Context, rule domain.ScheduleRule) (domain.SchedulePreview, error) {
+	var result domain.SchedulePreview
+	at := now()
+	c, err := newScheduleClock(rule, at)
+	if err != nil {
+		return result, err
+	}
+	for range 3 {
+		at = c.next(at)
+		if at.IsZero() || at.Year() > 9999 {
+			break
+		}
+		result.Times = append(result.Times, at)
+	}
+	return result, nil
+}
+
+func (s *Service) Schedules(ctx context.Context, q domain.PageQuery) (domain.Page[domain.Schedule], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.Schedule], error) { return r.Schedules(q) })
+}
+
+func (s *Service) Schedule(ctx context.Context, id domain.ID) (domain.Schedule, error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Schedule, error) { return r.Schedule(id) })
+}
+
+func (s *Service) resolveScheduleTarget(r domain.Reader, in *domain.ScheduleInput) (domain.DirectChat, error) {
+	t := &in.Target
+	var chat domain.DirectChat
+	if t.Kind == "memory" {
+		if !t.AllowDuplicateRemoval || t.Content != "" || t.ProjectID != "" || t.DirectChatID != "" || t.BotID == "" {
+			return chat, domain.Problem{Code: domain.Invalid, Message: "请指定 Bot 并明确允许自动移出完全重复的记忆"}
+		}
+		_, err := r.Bot(t.BotID)
+		return chat, err
+	}
+	if t.BotID == "" || t.AllowDuplicateRemoval {
+		return chat, domain.Invalid
+	}
+	if err := validateMessageInput(domain.MessageInput{Content: t.Content}); err != nil {
+		return chat, err
+	}
+	if chatFileLink.MatchString(t.Content) {
+		return chat, domain.Problem{Code: domain.Invalid, Message: "定时私聊不能复用附件链接"}
+	}
+	switch t.Kind {
+	case "direct_chat":
+		if t.DirectChatID == "" {
+			return chat, domain.Invalid
+		}
+		current, err := s.directChat(r, t.DirectChatID)
+		if err != nil {
+			return chat, err
+		}
+		if current.BotID != t.BotID || t.ProjectID != "" && current.ProjectID != t.ProjectID {
+			return chat, domain.Forbidden
+		}
+		t.ProjectID, chat = current.ProjectID, current
+	case "new_direct_chat":
+		if t.DirectChatID != "" {
+			return chat, domain.Invalid
+		}
+		input := domain.DirectChatInput{Title: in.Title, BotID: t.BotID, ProjectID: t.ProjectID}
+		target, err := s.directTarget(r, input)
+		if err != nil {
+			return chat, err
+		}
+		chat = newDirectChat(input, target)
+	default:
+		return chat, domain.Invalid
+	}
+	return chat, nil
+}
+
+func (s *Service) checkScheduleAdmission(ctx context.Context, r domain.Reader, chat domain.DirectChat) error {
+	if chat.ID == "" {
+		return nil
+	}
+	_, err := s.admitDirectMessage(ctx, r, chat, newID(), false)
+	return err
+}
+
+func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m domain.Mutation) (domain.Schedule, error) {
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || !validDirectTitle(in.Title) {
+		return domain.Schedule{}, domain.Problem{Code: domain.Invalid, Message: "请填写不超过 120 字的计划名称"}
+	}
+	var chat domain.DirectChat
+	id, err := guardedMutation(ctx, s, "create_schedule", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
+		var err error
+		chat, err = s.resolveScheduleTarget(tx, &in)
+		return err
+	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+		if err := s.checkScheduleAdmission(ctx, tx, chat); err != nil {
+			return "", err
+		}
+		at := now()
+		c, err := newScheduleClock(in.Rule, at)
+		if err != nil {
+			return "", err
+		}
+		in.Rule = c.rule
+		next := c.next(at)
+		p := domain.Schedule{ScheduleInput: in, ID: newID(), Version: 1, State: domain.ScheduleActive, NextAt: &next, CreatedAt: at, UpdatedAt: at}
+		return p.ID, tx.InsertSchedule(p)
+	})
+	if err != nil {
+		return domain.Schedule{}, err
+	}
+	s.wakeSchedules()
+	return s.Schedule(ctx, id)
+}
+
+var scheduleChanged = domain.Problem{Code: domain.PreconditionFailed, Message: "计划已变化，请刷新后重试"}
+
+func (s *Service) ChangeSchedule(ctx context.Context, id domain.ID, in domain.ScheduleAction, m domain.Mutation) (domain.Schedule, error) {
+	var p domain.Schedule
+	_, err := guardedMutation(ctx, s, "change_schedule", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		p, err = tx.Schedule(id)
+		return err
+	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+		if p.Version != in.Version {
+			return "", scheduleChanged
+		}
+		if p.State == domain.ScheduleDisabled {
+			return "", domain.Conflict
+		}
+		at := now()
+		switch in.Action {
+		case "pause":
+			if p.State != domain.ScheduleActive {
+				return "", domain.Conflict
+			}
+			p.State, p.NextAt = domain.SchedulePaused, nil
+		case "disable":
+			p.State, p.NextAt = domain.ScheduleDisabled, nil
+		case "resume":
+			if p.State != domain.SchedulePaused && p.State != domain.ScheduleAutoPaused {
+				return "", domain.Conflict
+			}
+			if p.ActiveRunID != "" {
+				return "", domain.Problem{Code: domain.Conflict, Message: "请先核对上一轮的运行结果"}
+			}
+			chat, err := s.resolveScheduleTarget(tx, &p.ScheduleInput)
+			if err != nil {
+				return "", err
+			}
+			if err := s.checkScheduleAdmission(ctx, tx, chat); err != nil {
+				return "", err
+			}
+			clock, err := newScheduleClock(p.Rule, time.Time{})
+			if err != nil {
+				return "", err
+			}
+			boundary := at
+			if p.LastSlot != nil && p.LastSlot.After(boundary) {
+				boundary = *p.LastSlot
+			}
+			next := clock.next(boundary)
+			if next.IsZero() {
+				return "", domain.Problem{Code: domain.Conflict, Message: "单次计划的时间已过，可手动运行一次"}
+			}
+			p.NextAt, p.State, p.ConsecutiveFailures = &next, domain.ScheduleActive, 0
+		default:
+			return "", domain.Invalid
+		}
+		p.UpdatedAt = at
+		p.Version++
+		return id, tx.UpdateSchedule(p)
+	})
+	if err != nil {
+		return domain.Schedule{}, err
+	}
+	s.wakeSchedules()
+	return s.Schedule(ctx, id)
+}
+
+func (s *Service) RunSchedule(ctx context.Context, id domain.ID, version int64, m domain.Mutation) (domain.ScheduleRun, error) {
+	var p domain.Schedule
+	runID, err := guardedMutation(ctx, s, "run_schedule", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		p, err = tx.Schedule(id)
+		return err
+	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+		if version != p.Version {
+			return "", scheduleChanged
+		}
+		if p.State == domain.ScheduleDisabled || p.State == domain.ScheduleAutoPaused && p.Rule.Kind != "once" {
+			return "", domain.Problem{Code: domain.Conflict, Message: "计划已停用或自动暂停，无法直接运行"}
+		}
+		if p.ActiveRunID != "" {
+			return p.ActiveRunID, nil
+		}
+		at := now()
+		run := domain.ScheduleRun{ID: newID(), ScheduleID: id, Version: version, Trigger: "manual", State: domain.ScheduleRunning, ScheduledAt: at, StartedAt: at}
+		return run.ID, tx.InsertScheduleRun(run, "manual:"+hash(m.Key))
+	})
+	if err != nil {
+		return domain.ScheduleRun{}, err
+	}
+	s.wakeSchedules()
+	return view(ctx, s, func(r domain.Reader) (domain.ScheduleRun, error) {
+		run, err := r.ScheduleRun(runID)
+		if err != nil {
+			return run, err
+		}
+		return s.visibleScheduleRun(r, run)
+	})
+}
+
+func (s *Service) visibleScheduleRun(r domain.Reader, run domain.ScheduleRun) (domain.ScheduleRun, error) {
+	if run.DirectChatID != "" {
+		if _, err := s.readableDirectChat(r, run.DirectChatID); err != nil {
+			if !errors.Is(err, domain.Forbidden) && !errors.Is(err, domain.NotFound) {
+				return domain.ScheduleRun{}, err
+			}
+			run.DirectChatID, run.TurnID, run.MessageID = "", "", ""
+		}
+	}
+	return run, nil
+}
+
+func (s *Service) ScheduleRuns(ctx context.Context, id domain.ID, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ScheduleRun], error) {
+		if _, err := r.Schedule(id); err != nil {
+			return domain.Page[domain.ScheduleRun]{}, err
+		}
+		page, err := r.ScheduleRuns(id, q)
+		if err != nil {
+			return page, err
+		}
+		for i, run := range page.Items {
+			page.Items[i], err = s.visibleScheduleRun(r, run)
+			if err != nil {
+				return domain.Page[domain.ScheduleRun]{}, err
+			}
+		}
+		return page, nil
+	})
+}
+
+func (s *Service) scheduleFailure(r domain.Reader, run domain.ScheduleRun) (domain.ScheduleFailure, error) {
+	if !run.DeadLetter {
+		return domain.ScheduleFailure{}, domain.NotFound
+	}
+	p, err := r.Schedule(run.ScheduleID)
+	if err != nil {
+		return domain.ScheduleFailure{}, err
+	}
+	run, err = s.visibleScheduleRun(r, run)
+	return domain.ScheduleFailure{Run: run, Schedule: p, ArchivedAt: run.ArchivedAt}, err
+}
+
+func (s *Service) ScheduleFailures(ctx context.Context, state string, q domain.PageQuery) (domain.Page[domain.ScheduleFailure], error) {
+	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.ScheduleFailure], error) {
+		var page domain.Page[domain.ScheduleFailure]
+		if state != "" && state != "open" && state != "archived" {
+			return page, domain.Invalid
+		}
+		result, err := r.ScheduleFailures(state == "archived", q)
+		if err != nil {
+			return page, err
+		}
+		page.NextCursor = result.NextCursor
+		page.Items = make([]domain.ScheduleFailure, len(result.Items))
+		for i, x := range result.Items {
+			page.Items[i], err = s.scheduleFailure(r, x)
+			if err != nil {
+				return domain.Page[domain.ScheduleFailure]{}, err
+			}
+		}
+		return page, nil
+	})
+}
+
+func (s *Service) ArchiveScheduleFailure(ctx context.Context, id domain.ID, m domain.Mutation) (domain.ScheduleFailure, error) {
+	var x domain.ScheduleRun
+	_, err := guardedMutation(ctx, s, "archive_schedule_failure", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+		var err error
+		x, err = tx.ScheduleRun(id)
+		if err == nil && !x.DeadLetter {
+			return domain.NotFound
+		}
+		return err
+	}, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+		if x.ArchivedAt != nil {
+			return id, nil
+		}
+		at := now()
+		x.ArchivedAt = &at
+		return id, tx.UpdateScheduleRun(x)
+	})
+	if err != nil {
+		return domain.ScheduleFailure{}, err
+	}
+	return view(ctx, s, func(r domain.Reader) (domain.ScheduleFailure, error) {
+		run, err := r.ScheduleRun(id)
+		if err != nil {
+			return domain.ScheduleFailure{}, err
+		}
+		return s.scheduleFailure(r, run)
+	})
+}

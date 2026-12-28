@@ -77,13 +77,13 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
 }
 
 type Editor = { kind: "blank" } | { kind: "copy"; source?: AgentProfile } | { kind: "edit"; bot: Bot }
-  | { kind: "documents"; bot: Pick<Bot, "id" | "name"> };
+  | { kind: "documents"; bot: Pick<Bot, "id" | "name">; memory?: boolean };
 
-export function Bots({ providers, revision, templateRevision, onMutation, initialDocuments }: {
+export function Bots({ providers, revision, templateRevision, onMutation, initialDocuments, initialMemory }: {
   providers: ProviderStatus[]; revision: number; templateRevision: number; onMutation: () => void;
-  initialDocuments?: Pick<Bot, "id" | "name">;
+  initialDocuments?: Pick<Bot, "id" | "name">; initialMemory?: boolean;
 }) {
-  const [editor, setEditor] = useState<Editor | undefined>(initialDocuments && { kind: "documents", bot: initialDocuments });
+  const [editor, setEditor] = useState<Editor | undefined>(initialDocuments && { kind: "documents", bot: initialDocuments, memory: initialMemory });
   const [query, setQuery] = useState("");
   const [refresh, retry] = useReducer(n => n + 1, 0);
   const copying = editor?.kind === "copy";
@@ -133,7 +133,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
           <Icon name="plus" size={16} />新建 Bot
         </Button>
       </>} />
-    {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} revision={revision} close={close} /> :
+    {editor?.kind === "documents" ? <BotDocuments bot={editor.bot} initialMemory={editor.memory} revision={revision} close={close} /> :
       copying && !source ? <div className="ws-stack" onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       event.preventDefault();
