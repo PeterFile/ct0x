@@ -114,7 +114,13 @@ function setup(chats: DirectChat[] = [], withProject = false) {
     }
     reads.push(url);
     if (path === base + "/workspace") return Response.json({ id: "ws", name: "本机工作台" });
-    if (path === base + "/projects") return page(withProject ? [project, { ...project, id: "old", name: "旧项目", archived_at: "2026-12-26" }] : []);
+    if (path === base + "/conversations") return Response.json({
+      bots: [bot],
+      items: [...chats.map(chat => ({ direct_chat_id: chat.id, pinned: false })),
+        ...withProject ? [{ channel: { id: "c", project_id: project.id, name: "日常" }, pinned: false }] : []],
+    });
+    if (path === base + "/projects") return page(withProject ? [project, { ...project, id: "old", name: "旧项目", archived_at: "2026-12-26" },
+      { ...project, id: "blank", name: "未归属项目", unassigned: true }] : []);
     if (path.endsWith("/channels")) return page([{ id: "c", project_id: project.id, name: "日常" }]);
     if (path === base + "/bots") return options.botFailure ? Response.json({ error: { message: "目录不可用" } }, { status: 503 }) : page([bot]);
     if (path.startsWith(base + "/providers") || path === base + "/me/inbox") return Response.json([]);
@@ -370,6 +376,7 @@ it("窄屏选择真实项目后可返回列表，引用、发送失败和未确�
   render(<App />);
   const dialog = await chooseBot();
   expect(dialog.queryByRole("option", { name: "旧项目" })).toBeNull();
+  expect(dialog.queryByRole("option", { name: "未归属项目" })).toBeNull();
   fireEvent.change(dialog.getByRole("textbox", { name: "私聊名称" }), { target: { value: "项目复核" } });
   fireEvent.change(dialog.getByRole("combobox", { name: "关联项目" }), { target: { value: project.id } });
   expect(dialog.getByText(/永久删除项目后/)).toHaveTextContent(/只读历史/);
@@ -500,8 +507,8 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   fireEvent.click(channel);
   type("频道草稿");
   fireEvent.click(button("私聊 个人"));
-  expect(screen.queryByRole("button", { name: "日常" })).toBeNull();
-  expect(button("周报")).not.toHaveAttribute("aria-current");
+  expect(button("日常")).not.toHaveAttribute("aria-current");
+  expect(button("私聊 个人")).toHaveAttribute("aria-current", "page");
   type("私聊草稿");
   fireEvent.click(button("工作区设置"));
   const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
@@ -948,7 +955,7 @@ it("私聊和 Bot 更新失败后分别重读，保留旧列表和新建草稿�
   const previous = await screen.findByRole("button", { name: "私聊 旧会话" });
   options.unavailable = true;
   act(() => Events.change(a));
-  const list = screen.getByRole("region", { name: "私聊" });
+  const list = screen.getByRole("navigation", { name: "项目与频道" });
   expect(await within(list).findByRole("alert")).toHaveTextContent("私聊读取失败，暂不可用");
   expect(previous).toBeVisible();
   options.unavailable = false;

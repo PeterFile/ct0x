@@ -11,7 +11,7 @@ import type {
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
-  Bot, BotInput, BotMemberInput, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
+  Bot, BotInput, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
 
 export type RequestOptions = {
@@ -312,6 +312,23 @@ function checkApplyReceipt(write: Write, result: unknown) {
   if (receipt?.applied !== true || typeof receipt.branch !== "string" || !receipt.branch.trim() || (branch &&
     receipt.branch.replace(/^refs\/heads\//, "") !== branch.replace(/^refs\/heads\//, ""))) {
     throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
+  }
+}
+
+function checkConversationReceipt(write: Write, result: unknown) {
+  if (write.method === "POST" && /^\/api\/v1\/bots\/[^/]+\/primary-chat$/.test(write.path)) {
+    const chat = result as DirectChat | undefined;
+    if (!chat?.id || chat.branch || !chat.bot_id || write.path !== api + "/bots/" + encodeURIComponent(chat.bot_id) + "/primary-chat") {
+      throw new ApiError(0, { code: "unavailable", message: "主会话回执与原请求不符，请在「写入待确认」核对。" });
+    }
+  }
+  if (write.method === "PUT" && write.path === api + "/conversations/pin") {
+    const target = write.body as Record<string, unknown>;
+    const pin = result as Record<string, unknown> | undefined;
+    if (!pin || !target || typeof pin.pinned !== "boolean" ||
+        ["channel_id", "project_id", "direct_chat_id", "pinned"].some(key => pin[key] !== target[key])) {
+      throw new ApiError(0, { code: "unavailable", message: "置顶回执与原请求不符，请在「写入待确认」核对。" });
+    }
   }
 }
 
@@ -638,6 +655,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);
     checkBotReceipt(write, value);
+    checkConversationReceipt(write, value);
     if (!confirmedScheduleAction(write, value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与定时工作不符，请在「写入待确认」核对。" });
     }

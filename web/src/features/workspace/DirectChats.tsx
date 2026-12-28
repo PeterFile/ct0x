@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useReducer, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { api, ApiError, errorText, pendingWrites, request } from "../../api/client";
-import { branchesPath, branchPin, directChatsPath, directPath, validBranchSource, validBranchWorktree, validId } from "../../api/directChats";
+import { branchesPath, branchPin, directChatsPath, validBranchSource, validBranchWorktree, validId } from "../../api/directChats";
 import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
@@ -84,7 +84,7 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
   const [pendingKey, setPendingKey] = useState<string>();
   const pending = pendingKey !== undefined;
   const locked = busy || pending;
-  const choices = projects?.filter(project => !project.archived_at);
+  const choices = projects?.filter(project => !project.archived_at && !project.unassigned);
   const suggestion = branch ? Array.from(branch.title).slice(0, 117).join("") + "的分支" : bot ? defaultTitle(bot, list.chats ?? []) : "";
   const loading = bots.revision !== revision;
   const sourceProject = branch?.source.project_id ?? branch?.chat?.project_id;
@@ -211,40 +211,14 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
   </DialogSurface>, document.body);
 }
 
-export function DirectChats({ list, projects, drafts }: { list: DirectList; projects?: Project[]; drafts: Set<string> }) {
-  const region = useRef<HTMLElement>(null);
-  const listError = useId();
+export function NewDirectButton({ list, projects }: { list: DirectList; projects?: Project[] }) {
   const [trigger, setTrigger, key] = useDialogEntry<HTMLButtonElement>();
-  return <section ref={region} tabIndex={-1} className="direct-list" aria-label="私聊">
-    <div className="tree-section-label">
-      <span>私聊</span>
-      <Button type="button" variant="icon" aria-label="新建私聊" onClick={event => setTrigger(event.currentTarget)}><Icon name="plus" size={15} /></Button>
-    </div>
-    {list.error && <AlertBanner size="sm" variant="danger" title={<span id={listError}>私聊读取失败，{list.error}</span>}
-      action={{ label: "重新读取私聊", describedBy: listError, onClick: () => {
-        region.current?.focus({ preventScroll: true });
-        list.refresh();
-      } }} />}
-    {!list.chats && !list.error && <p role="status">正在读取私聊…</p>}
-    {list.chats?.map(chat => {
-      const draft = drafts.has(directPath(chat.id));
-      const selected = chat.id === list.current;
-      const description = [chat.bot_name, chat.project_name, chat.read_only && "只读", chat.unread && `${chat.unread} 条未读`, draft && "聊天草稿"].filter(Boolean).join("，");
-      return <div key={chat.id} className="tree-scope-row" data-selected={selected} data-unread={chat.unread > 0 || undefined}>
-        <button className="tree-channel" type="button" aria-label={`${chat.branch ? "分支" : "私聊"} ${chat.title}`} aria-description={description}
-          data-branch={!!chat.branch || undefined} aria-current={selected ? "page" : undefined} onClick={() => list.open(chat.id)}>
-          <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
-          <span>{chat.title}</span>
-          {chat.branch && <small>分支</small>}
-          {chat.read_only && <small>只读</small>}
-          {draft && <small className="channel-draft">草稿</small>}
-          {chat.unread > 0 && <small className="inbox-unread">未读 {chat.unread}</small>}
-        </button>
-      </div>;
-    })}
+  return <>
+    <Button type="button" variant="icon" aria-label="新建私聊" data-tip="私聊"
+      onClick={event => setTrigger(event.currentTarget)}><Icon name="plus" size={15} /></Button>
     {trigger && <NewDirectChat key={key} list={list} projects={projects}
       returnFocus={() => trigger.focus({ preventScroll: true })} close={() => setTrigger(undefined)} />}
-  </section>;
+  </>;
 }
 
 export function DirectHeader({ chat }: { chat?: DirectChat }) {

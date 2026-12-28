@@ -56,7 +56,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   const readError = useId();
   const draft = kind && drafts[kind];
   const { projectId = "", channelId = "", memberId = "", taskId = "", assignmentId, botId = "" } = draft ?? {};
-  const projects = choices.projects?.filter(item => validId(item.id) && !item.archived_at);
+  const projects = choices.projects?.filter(item => validId(item.id) && !item.archived_at && (kind !== "new_channel" || !item.unassigned));
   const project = projects?.find(item => item.id === projectId);
   const fresh = kind === "new_channel";
   const existingTask = kind === "subarea";

@@ -127,6 +127,12 @@ function setup(providers: unknown[] = []) {
     if (path === `${base}/me/quotas`) return response({ monitoring: true, threshold: 80, items: [], alerts: [] });
     if (path === `${base}/me/inbox`) return response([]);
     if (path === `${base}/direct-chats`) return page([]);
+    if (path === `${base}/conversations`) return response({
+      bots: [], items: projects.flatMap(project => ["告警", "规划"].map((name, i) => {
+        const id = "c" + (i + 1);
+        return { channel: { id, name, project_id: project.id, default_chat_member_id: channelDefaults.get(c(project.id, id)) }, pinned: false };
+      })),
+    });
     if (path === `${base}/me/run-targets`) return response({ items: targets });
     if (path === `${base}/projects`) return page(projects);
     if (path === `${base}/me/pending-decisions`) return page(items.filter(item => item.status === (url.searchParams.get("status") ?? "open") &&
@@ -168,9 +174,19 @@ function setup(providers: unknown[] = []) {
 }
 
 async function openChannel(project = "支付", channel = "告警") {
-  fireEvent.click(await within(screen.getByRole("navigation", { name: "项目与频道" })).findByRole("button", { name: project }));
-  fireEvent.click(await within(screen.getByRole("navigation", { name: "项目与频道" })).findByRole("button", { name: channel }));
+  const tree = within(screen.getByRole("navigation", { name: "项目与频道" }));
+  const entry = tree.queryByRole("button", { name: "项目" });
+  if (entry) fireEvent.click(entry);
+  const group = await tree.findByRole("region", { name: project });
+  const toggle = within(group).getByRole("button", { name: project });
+  if (toggle.getAttribute("aria-expanded") !== "true") fireEvent.click(toggle);
+  fireEvent.click(await within(group).findByRole("button", { name: channel }));
   return screen.findByRole("textbox", { name: "消息" });
+}
+
+function selectProject(name: string) {
+  fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+  fireEvent.click(screen.getByRole("option", { name: name + " 项目" }));
 }
 
 async function closeInbox() {
@@ -634,7 +650,7 @@ describe("原生工作台", () => {
     expect(writes[0].key).toBeTruthy();
     await waitFor(() => expect(screen.queryByRole("region", { name: "待确认的原消息" })).not.toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("另一条后续草稿");
-    fireEvent.click(screen.getByRole("button", { name: "规划" }));
+    await openChannel("支付", "规划");
     expect(await screen.findByRole("textbox", { name: "消息" })).toHaveValue("规划频道草稿");
   });
 
@@ -669,24 +685,25 @@ describe("原生工作台", () => {
     const input = await openChannel("支付", "规划");
     fireEvent.change(input, { target: { value: "准备修订计划" } });
     expect(screen.queryByText("文字频道")).toBeNull();
-    fireEvent.click(within(screen.getByRole("navigation", { name: "项目与频道" })).getByRole("button", { name: "折叠其他频道 支付" }));
-    expect(screen.getByRole("button", { name: "展开频道 支付" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "支付" }));
+    expect(screen.getByRole("button", { name: "支付" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "告警" })).toBeNull();
-    expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "结算" }));
+    expect(screen.queryByRole("button", { name: "规划" })).toBeNull();
+    expect(input).toBeVisible();
+    selectProject("结算");
     const settlement = await screen.findByPlaceholderText("给 #告警 发消息");
     expect(settlement).toHaveValue("");
     fireEvent.change(settlement, { target: { value: "核对结算金额" } });
-    fireEvent.click(screen.getByRole("button", { name: "支付" }));
+    selectProject("支付");
     const restored = await screen.findByPlaceholderText("给 #规划 发消息");
     expect(restored).toHaveValue("准备修订计划");
-    expect(screen.getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
+    expect(within(screen.getByRole("region", { name: "支付" })).getByRole("button", { name: "规划" })).toHaveAttribute("aria-current", "page");
     fireEvent.keyDown(restored, { key: "Enter" });
     await waitFor(() => expect(restored).toHaveValue(""));
     expect(writes).toMatchObject([{ path: c("p1", "c2") + "/messages", body: { content: "准备修订计划" } }]);
-    fireEvent.click(screen.getByRole("button", { name: "结算" }));
+    selectProject("结算");
     expect(await screen.findByPlaceholderText("给 #告警 发消息")).toHaveValue("核对结算金额");
-    fireEvent.click(screen.getByRole("button", { name: "支付" }));
+    selectProject("支付");
     expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("");
   });
 
@@ -699,12 +716,12 @@ describe("原生工作台", () => {
     const switchBack = new MutationObserver(() => {
       if (!screen.queryByPlaceholderText("给 #告警 发消息")) return;
       switchBack.disconnect();
-      fireEvent.click(payment);
+      selectProject("支付");
     });
     switchBack.observe(document.body, { childList: true, subtree: true });
     try {
       const settlement = screen.getByRole("button", { name: "结算" });
-      fireEvent.click(settlement);
+      selectProject("结算");
       expect(settlement).toHaveAttribute("aria-current", "page");
       expect(await screen.findByPlaceholderText("给 #规划 发消息")).toHaveValue("准备修订计划");
       expect(payment).toHaveAttribute("aria-current", "page");
@@ -938,6 +955,34 @@ describe("原生工作台", () => {
     await waitFor(() => expect(FakeSource.instances.at(-1)?.url).toBe(`${base}/events?after=cursor%2F2&activity_project_id=p1&activity_channel_id=c1`));
   });
 
+  it("其他项目新消息和置顶事件更新混排，不逐项目拉取频道或重置当前草稿", async () => {
+    const { reads } = setup();
+    const fallback = globalThis.fetch;
+    const here = { channel: { ...stamp, project_id: "p1", id: "c1", name: "告警" }, pinned: false };
+    const other = { channel: { ...stamp, project_id: "p2", id: "other", name: "复盘" }, pinned: false };
+    const items = [here, other];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url === base + "/conversations"
+      ? Promise.resolve(Response.json({ items, bots: [] })) : fallback(url, init));
+    render(<App />);
+    const recent = await screen.findByRole("region", { name: "最近会话" });
+    await within(recent).findByRole("button", { name: "告警" });
+    expect(recent).toHaveTextContent(/告警.*复盘/);
+    const field = await screen.findByRole("textbox", { name: "消息" });
+    fireEvent.change(field, { target: { value: "还在编辑" } });
+    const source = FakeSource.instances.at(-1)!;
+    const target = { project_id: "p2", channel_id: "other" };
+    items.reverse();
+    act(() => source.send("message", "outside", target));
+    await waitFor(() => expect(recent).toHaveTextContent(/复盘.*告警/));
+    other.pinned = true;
+    act(() => source.send("channel", "pinned", target));
+    const pinned = screen.getByRole("region", { name: "置顶" });
+    await within(pinned).findByRole("button", { name: "复盘" });
+    expect(within(recent).queryByRole("button", { name: "复盘" })).toBeNull();
+    expect(field).toHaveValue("还在编辑");
+    expect(reads.some(path => path.startsWith(p("p2") + "/channels"))).toBe(false);
+  });
+
   it("改选默认接话人时区分同名成员并保留一位管理员", async () => {
     const { writes, reads } = setup();
     render(<App />);
@@ -1110,7 +1155,7 @@ describe("原生工作台", () => {
     fireEvent.click(trigger);
     await waitFor(() => expect(pending).toHaveLength(3));
     fireEvent.click(screen.getByRole("button", { name: "关闭子区" }));
-    fireEvent.click(screen.getByRole("button", { name: "规划" }));
+    await openChannel("支付", "规划");
     await waitFor(() => expect(pending[2].signal.aborted).toBe(true));
     await act(async () => pending[2].release(page([task])));
     expect(trigger).not.toHaveAccessibleDescription("进行中");
@@ -1533,7 +1578,7 @@ describe("原生工作台", () => {
     await leaveDuringDebounce("跨频道词", async () => {
       const tree = within(screen.getByRole("navigation", { name: "项目与频道" }));
       await act(async () => { fireEvent.click(tree.getByRole("button", { name: "结算" })); });
-      await act(async () => { fireEvent.click(tree.getByRole("button", { name: "告警" })); });
+      await act(async () => { fireEvent.click(within(tree.getByRole("region", { name: "结算" })).getByRole("button", { name: "告警" })); });
       expect(screen.getByRole("textbox", { name: "消息" })).toBeVisible();
     });
     expect(searchbox()).toHaveValue("");
@@ -1615,6 +1660,7 @@ describe("原生工作台", () => {
     const { writes, reads, options } = setup();
     options.historyPaged = true;
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "项目" }));
     fireEvent.click(screen.getByRole("button", { name: /打开(?:已有)?文件夹/ }));
     fireEvent.change(screen.getByRole("textbox", { name: "项目名称" }), { target: { value: "调查" } });
     const browse = screen.getByRole("button", { name: "浏览本机目录" });
@@ -1835,6 +1881,7 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   projects[0].name = "北辰工作室";
   projects[1].name = "北辰创作室";
   const app = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "项目" }));
   for (const name of ["北辰工作室", "北辰创作室"]) {
     expect(await screen.findByRole("button", { name })).toHaveTextContent(name);
   }
@@ -1844,6 +1891,7 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   app.unmount();
   projects.reverse();
   render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "项目" }));
   expect(await screen.findByRole("button", { name: "北辰工作室" })).toHaveTextContent("北辰工作室");
   expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北辰创作室");
 });
@@ -2053,8 +2101,8 @@ it("按项目和频道标记待决及本地草稿，清空后及时移除", asyn
   expect(row("告警")).toHaveAccessibleDescription("2 项待决，聊天草稿");
   expect(row("规划")).toHaveAttribute("aria-current", "page");
   fireEvent.click(row("结算"));
-  await screen.findByRole("button", { name: "告警" });
-  expect(row("告警")).toHaveAccessibleDescription("1 项待决");
+  expect(within(screen.getByRole("region", { name: "结算" })).getByRole("button", { name: "告警" })).toHaveAccessibleDescription("1 项待决");
+  fireEvent.click(row("结算"));
   const restored = await openChannel();
   expect(restored).toHaveValue("核对草稿");
   fireEvent.change(restored, { target: { value: "   " } });
@@ -2271,6 +2319,7 @@ it("窄屏空工作区允许收起侧栏并返回新建入口", async () => {
     const fallback = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === base + "/projects" ? page([]) : fallback(url, init));
     render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "项目" }));
     const create = await screen.findByRole("button", { name: "创建空白项目" });
     fireEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
     expect(create).not.toBeVisible();

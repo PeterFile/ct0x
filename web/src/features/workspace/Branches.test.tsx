@@ -83,6 +83,7 @@ function setup() {
     }
     reads.push(location);
     if (path === base + "/workspace") return Response.json({ id: "ws", name: "工作区" });
+    if (path === base + "/conversations") return Response.json({ bots: [], items: chats.map(chat => ({ direct_chat_id: chat.id, pinned: false })) });
     if (path === base + "/projects") return page([{ id: scope.project_id, name: "出版", ...stamp }]);
     if (path.endsWith("/channels")) return page([{ id: state.missingChannel ? other : scope.channel_id, project_id: scope.project_id, name: "周报", ...stamp }]);
     if (path === channel + "/tasks") return page([task]);

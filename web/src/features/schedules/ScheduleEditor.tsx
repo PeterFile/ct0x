@@ -64,7 +64,7 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
   const bot = bots?.find(item => item.id === botId);
   const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only);
   const chat = chatChoices?.find(item => item.id === chatId);
-  const projectChoices = projects?.filter(item => !item.archived_at);
+  const projectChoices = projects?.filter(item => !item.archived_at && !item.unassigned);
   const unavailable = choices.botError || (kind === "direct_chat" ? choices.chatError : kind === "new_direct_chat" && choices.projectError);
   const loading = !bots || (kind === "direct_chat" ? !chats : kind === "new_direct_chat" && !projects);
   let target: ScheduleTarget | undefined = channel.target ?? inspection.target;

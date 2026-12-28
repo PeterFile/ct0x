@@ -82,6 +82,10 @@ async function start() {
     if (path === "/api/v1/projects/studio/repositories") return fixture.unavailable ? Response.json({}, { status: 503 }) : Response.json(fixture.repositories);
     if (path.endsWith("/channels")) return page([{ id: "chat", name: "产品讨论", project_id: path.split("/").at(-2) },
       { id: "design", name: "设计评审", project_id: path.split("/").at(-2) }]);
+    if (path.endsWith("/conversations")) return Response.json({ bots: [], items: [
+      { id: "chat", name: "产品讨论", project_id: "studio" }, { id: "design", name: "设计评审", project_id: "studio" },
+      { id: "chat", name: "产品讨论", project_id: "other" },
+    ].map(channel => ({ channel, pinned: false })) });
     if (path.endsWith("/providers")) return Response.json([]);
     if (path.endsWith("/members")) return page([member]);
     if (path.endsWith("/messages")) return page([message]);
@@ -143,13 +147,13 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(screen.getByLabelText("任务目标")).toHaveValue("");
   expect(taskPanel().scrollTop).toBe(0);
   change("任务目标", "另一份草稿");
+  click("项目", projects);
   click("小满", projects);
-  await within(projects).findByRole("button", { name: "产品讨论" });
-  click("产品讨论", projects);
+  click("产品讨论", within(projects).getByRole("region", { name: "小满" }));
+  await within(header).findByRole("heading", { name: "产品讨论" });
   click("频道侧栏", header);
   expect(screen.queryByLabelText("任务目标")).toBeNull();
-  click("北辰", projects);
-  fireEvent.click(await within(projects).findByRole("button", { name: "产品讨论" }));
+  click("产品讨论", within(projects).getByRole("region", { name: "北辰" }));
   await screen.findByText("请核对列顺序");
   expect(screen.getByLabelText("消息")).toHaveValue("聊天也保留");
   expect(within(chat).getByRole("button", { name: "取消引用" })).toBeVisible();
@@ -178,7 +182,8 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   member.status = "left";
   tasks.length = 0;
   click("设计评审");
-  click("产品讨论");
+  click("项目");
+  click("产品讨论", screen.getByRole("region", { name: "北辰" }));
   await screen.findByText("请核对列顺序");
   click("频道侧栏");
   expect(await screen.findByText(/负责成员已不可用/)).toBeVisible();
