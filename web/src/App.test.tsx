@@ -1737,8 +1737,15 @@ it("另一入口先答复后，过期答复被拒绝，即使原卡片已移除�
   expect(inbox.getByRole("article", { name: "结算 / 告警" })).toBeVisible();
   fireEvent.click(inbox.getByRole("tab", { name: "已答回执" }));
   expect(await inbox.findByText("答复已保存 排除周末")).toBeVisible();
-  fireEvent.click(inbox.getByRole("button", { name: "关闭答复提示" }));
-  expect(inbox.queryByRole("alert")).toBeNull();
+  await closeInbox();
+  expect(screen.getByRole("alert")).toHaveTextContent("本次答复未生效");
+  fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
+  const reopened = within(screen.getByRole("dialog", { name: "收件箱" }));
+  expect(reopened.getByRole("alert")).toHaveTextContent("本次答复未生效");
+  fireEvent.click(reopened.getByRole("button", { name: "关闭答复提示" }));
+  expect(reopened.queryByRole("alert")).toBeNull();
+  await closeInbox();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it("业务决定的已答回执重新加载后仍显示所选方案和相同备注", async () => {
@@ -1835,6 +1842,42 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   render(<App />);
   expect(await screen.findByRole("button", { name: "北辰工作室" })).toHaveTextContent("北辰工作室");
   expect(screen.getByRole("button", { name: "北辰创作室" })).toHaveTextContent("北辰创作室");
+});
+
+it.each([
+  ["项目", base + "/projects", "暂无项目"],
+  ["频道", p("p1") + "/channels", "此项目暂无频道"],
+])("读取%s时先显示加载状态，完成后才显示空结果", async (label, path, empty) => {
+  const { writes } = setup();
+  const fallback = globalThis.fetch;
+  let resolve!: (value: Response) => void;
+  const pending = new Promise<Response>(done => { resolve = done; });
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === path ? pending : fallback(url, init));
+  render(<App />);
+  const chat = within(screen.getByRole("region", { name: "频道聊天" }));
+  expect(await chat.findByText(`正在读取${label}…`)).toHaveAttribute("role", "status");
+  expect(chat.queryByText(empty)).toBeNull();
+  await act(async () => resolve(page([])));
+  expect(chat.getByRole("status")).toHaveTextContent(empty);
+  expect(chat.queryByRole("alert")).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it("连接提示随事件流连接消失，归档频道仍显示名称和只读状态", async () => {
+  const { writes } = setup();
+  const fallback = globalThis.fetch;
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === p("p1") + "/channels"
+    ? page([{ id: "c1", name: "归档记录", project_id: "p1", archived_at: now }]) : fallback(url, init));
+  render(<App />);
+  const tools = within(screen.getByRole("navigation", { name: "工作区工具" }));
+  expect(tools.getByText("正在连接")).toHaveAttribute("role", "status");
+  expect(await screen.findByRole("heading", { name: "归档记录" })).toBeVisible();
+  expect(screen.getByText("已归档")).toBeVisible();
+  expect(screen.getByText("此频道只读，恢复归档后可继续协作。")).toBeVisible();
+  act(() => FakeSource.instances.at(-1)!.onopen?.());
+  await waitFor(() => expect(tools.queryByText("正在连接")).toBeNull());
+  expect(screen.queryByRole("textbox", { name: "消息" })).toBeNull();
+  expect(writes).toHaveLength(0);
 });
 
 it("工作区名称和频道同时读取失败时各显示一次，分别重试不重置项目或发送内容", async () => {

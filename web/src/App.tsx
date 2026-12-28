@@ -12,7 +12,10 @@ import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
 import { Icon } from "./Icon";
+import { AlertBanner } from "./ui/Alert";
+import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
+import { EmptyState } from "./ui/EmptyState";
 import { Input } from "./ui/Input";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
@@ -946,10 +949,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onMessageJump={origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
       navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
 
-  const answerNotice = answerIssue && <section className="ws-decision-notice" data-error>
-    <p role="alert">{answerIssue}</p>
-    <Button type="button" variant="icon" aria-label="关闭答复提示" onClick={() => setAnswerIssue("")}><Icon name="close" size={15} /></Button>
-  </section>;
+  const answerNotice = answerIssue && <AlertBanner size="sm" variant="danger" className="ws-answer-issue"
+    title={<span className="ws-answer-message">{answerIssue}</span>}
+    dismissible dismissLabel="关闭答复提示" onOpenChange={() => setAnswerIssue("")} />;
   const subareas: SubareaContext = {
     channelName: channel?.name, taskProject,
     path, tasks: tasks.data, error: tasks.error, current: subareaId, members: members.data ?? emptyMembers,
@@ -1030,9 +1032,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const treeFailed = Boolean(projects.error || channels.error);
   const treeAlerts = (workspace.error || treeFailed) && <div className="tree-alerts">
     {([["workspace", "工作区名称", workspace.error], ["project", "项目", projects.error], ["channel", "频道", channels.error]] as const)
-      .map(([type, label, error]) => error && <p key={type} role="alert">{label}读取失败：{error}{" "}
-        <Button type="button" variant="link" onClick={() => invalidate(type)}>重新读取{label}</Button>
-      </p>)}
+      .map(([type, label, error]) => error && <AlertBanner key={type} size="sm" variant="danger"
+        title={`${label}读取失败：${error}`} action={{ label: `重新读取${label}`, onClick: () => invalidate(type) }} />)}
   </div>;
   const visiblePane = mobile && !jump?.source && !directId && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0) ? "list" : pane;
   const missingSource = source && !directId && !path && (treeFailed || projects.revision === projectRevision && !project ||
@@ -1107,7 +1108,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         {channel ? <h2 className="channel-name">
           <Icon name="hash" size={16} /><span>{channel.name}</span>
         </h2> : <h2>{project?.name ?? "项目"}</h2>}
-        {scopeArchived && <span className="archive-label">已归档</span>}
+        {scopeArchived && <Badge size="sm">已归档</Badge>}
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
@@ -1199,17 +1200,21 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     chat={<>
       {direct?.branch && <BranchOrigin chat={direct} chats={chats} blocked={!!directCheck || !!page || !!inbox} onReturn={returnToSource} />}
       {missingSource ? <div className="channel-empty">
-        <p role="alert">暂时无法打开原消息所在的频道。<Button type="button" variant="link"
-          onClick={() => invalidate("reset")}>重新定位</Button></p>
+        <EmptyState compact align="center" variant="error" title="暂时无法打开原消息所在的频道。"
+          primaryAction={{ label: "重新定位", onClick: () => invalidate("reset") }} />
       </div> : path || direct ? renderChat(primarySubareaId, true) : directId ? <div className="channel-empty">
-        {source && directReady ? <p role="alert">原消息所在的私聊已不可用。<Button type="button" variant="link"
-          onClick={refreshDirect}>重新定位</Button></p> :
-          directList.error ? <p role="alert">私聊读取失败，{directList.error} <Button type="button" variant="link" onClick={refreshDirect}>重新读取</Button></p> :
-          <p role="status">{directList.revision !== directRevision ? "正在读取私聊…" : "此私聊已不可用，请选择其他会话。"}</p>}
+        {source && directReady ?
+          <EmptyState compact align="center" variant="error" title="原消息所在的私聊已不可用。"
+            primaryAction={{ label: "重新定位", onClick: refreshDirect }} /> :
+          directList.error ?
+            <EmptyState compact align="center" variant="error" title={`私聊读取失败，${directList.error}`}
+              primaryAction={{ label: "重新读取", onClick: refreshDirect }} /> :
+            <p role="status">{directList.revision !== directRevision ? "正在读取私聊…" : "此私聊已不可用，请选择其他会话。"}</p>}
       </div> : !treeFailed &&
         <div className="channel-empty">
-          <p role="status">{project ? channels.data ? "此项目暂无频道" : "正在读取频道…" :
-            projects.data ? "暂无项目" : "正在读取项目…"}</p>
+          {(project ? channels.data : projects.data) ?
+            <EmptyState compact align="center" title={project ? "此项目暂无频道" : "暂无项目"} /> :
+            <p role="status">{project ? "正在读取频道…" : "正在读取项目…"}</p>}
         </div>}
     </>}
     subarea={showSplitSubarea && path && subareaId ? <aside id="subarea-split" className="im-subarea-split"
