@@ -17,11 +17,9 @@
   border-block-start: var(--border-rule);
 }
 .account-group :is(h3, h4) { margin-block-end: 3px; overflow-wrap: anywhere; }
-.account-group h4 span {
+.account-group h4 > .ui-badge {
   margin-inline-start: var(--space-2);
-  font-size: var(--text-meta);
-  font-weight: var(--weight-medium);
-  color: var(--color-accent);
+  vertical-align: middle;
 }
 .account-row { margin-inline-start: 38px; }
 .account-row .account-heading {

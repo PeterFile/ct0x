@@ -5,6 +5,7 @@ import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPol
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Select } from "../../ui/Select";
 import { formatDateTime } from "../../ui/format";
 import { Input } from "../../ui/Input";
@@ -88,7 +89,7 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
             {m.name} {m.project} / {m.channel}{m.auto_account || m.auto_provider ? " 已开启" : ""}
           </option>)}
         </Select>
-      </label> : <p>暂无可设置的本机成员。</p>}
+      </label> : <EmptyState compact announce={false} variant="no-results" title="暂无可设置的本机成员。" />}
       {!member && view.owner && <p role="alert">成员已不可用，请重新选择。</p>}
       {member && policy && <div className="account-editor">
         <div>
