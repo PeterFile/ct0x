@@ -257,22 +257,16 @@
     color var(--motion-fast) var(--motion-ease);
 }
 .ops :where(details:not(.decision-receipt, .channel-receipts) > summary):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *)::-webkit-details-marker { display: none; }
-.ops :where(details:not(.decision-receipt, .channel-receipts) > summary):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *)::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
-  margin-inline: auto 4px;
-  border-inline-end: 1.5px solid currentColor;
-  border-block-end: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform var(--motion-fast) var(--motion-ease);
+.ops :where(.ui-accordion:not(.ui-kit)) > summary > .ui-accordion-chevron {
+  width: 16px;
+  height: 16px;
+  margin-inline-start: auto;
 }
 .ops :where(details:not(.decision-receipt, .channel-receipts) > summary svg):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog) *) { color: var(--color-muted); }
 .ops :where(details:not(.decision-receipt, .channel-receipts) > summary.danger),
-.ops :where(details:not(.decision-receipt, .channel-receipts) > summary.danger svg) { color: var(--color-danger); }
-.ops :where(details:not(.decision-receipt, .channel-receipts)[open] > summary):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *)::after { transform: rotate(45deg); }
-.ops :where(details:not(.decision-receipt, .channel-receipts)[open] > :not(summary)):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) { margin-block-start: 10px; }
+.ops summary.danger > .ui-accordion-chevron { color: var(--color-danger); }
+.ops :where(details:not(.decision-receipt, .channel-receipts)[open] > :not(summary, .ui-accordion-content),
+  .ui-accordion:not(.ui-kit) > .ui-accordion-content > div > *):not(:is(.decision-card, .decision-receipt, .channel-receipts, .question-form, .question-card, .usage, .trace-dialog, .worktree-review, .worktree-discard) *) { margin-block-start: 10px; }
 .ops :where(details:not(.decision-receipt, .channel-receipts) > small):not(:is(.decision-card, .decision-receipt, .question-form, .question-card, .usage, .trace-dialog) *) { display: block; }
 .ops :where(.technical-facts > summary) { min-height: 30px; font-weight: var(--weight-normal); font-size: var(--text-compact); color: var(--color-muted); }
 .ops-disclosures > details > summary { min-height: 44px; font-size: var(--text-body); }
@@ -723,14 +717,11 @@
   background: var(--color-hover);
   color: var(--color-heading);
 }
-.ops .task-group > summary::after {
+.ops .task-group > summary > .ui-accordion-chevron {
   order: -1;
-  width: 6px;
-  height: 6px;
-  margin-inline: 3px 2px;
-  border-width: 1.5px;
+  margin-inline-start: 0;
 }
-.ops .task-group[open] > .ops-pick { gap: 0; margin-block-start: 2px; }
+.ops .task-group .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
   min-height: 30px;
   padding: 3px 8px;
@@ -1063,7 +1054,7 @@
   font-weight: var(--weight-medium);
 }
 .task-create-options > summary small { font-weight: var(--weight-normal); }
-.ops .task-create > details.task-create-options[open] > .task-create-options-body { margin-block-start: 6px; }
+.ops .task-create .task-create-options-body { margin-block-start: 6px; }
 .ops .task-create .task-source > summary {
   justify-content: flex-start;
   width: fit-content;
@@ -1075,7 +1066,7 @@
 }
 .ops .task-create .task-source > summary svg { color: var(--color-accent); }
 .ops .task-create .task-source > summary:hover { color: var(--color-heading); }
-.ops .task-create .task-source[open] > .task-source-body { margin-block: 6px 10px; }
+.ops .task-create .task-source-body { margin-block: 6px 10px; }
 .task-source-preview {
   padding-inline-start: 12px;
   border-inline-start: 2px solid var(--color-rule-strong);

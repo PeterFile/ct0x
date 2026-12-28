@@ -4,6 +4,7 @@ import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
@@ -276,19 +277,18 @@ export function Tasks({ context, write }: ViewProps) {
         const groupKey = q ? "filter:" + label : label;
         const open = !collapsed.has(groupKey);
         return <section key={label} aria-label={label}>
-          <details className="task-group" open={open} key={questions && context.focusedDecision || label}>
-            <summary onClick={event => {
-              event.preventDefault();
+          <Disclosure variant="plain" className="task-group" open={open} key={questions && context.focusedDecision || label}
+            onOpenChange={expanded => {
               const next = new Set(collapsed);
-              if (open) next.add(groupKey);
-              else next.delete(groupKey);
+              if (expanded) next.delete(groupKey);
+              else next.add(groupKey);
               setCollapsed(next);
-            }}>{label}{!open && !!questions && <span>{context.decisionSummary}</span>}</summary>
+            }} label={<>{label}{!open && !!questions && <span>{context.decisionSummary}</span>}</>}>
             {questions}
             {!!items.length && taskRows(items.slice(0, limit))}
             {items.length > limit && <Button type="button" variant="link" className="task-show-more"
               onClick={() => setShowClosed(true)}>再显示 {items.length - limit} 项</Button>}
-          </details>
+          </Disclosure>
         </section>;
       })}
       {empty && !q && <p className="ops-empty">本频道暂无任务或待办</p>}

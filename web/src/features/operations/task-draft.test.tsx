@@ -291,6 +291,27 @@ it.each([{ node_id: "remote" }, { project_id: "other" }])("不沿用其他节点
   expect(fixture.writes).toHaveLength(0);
 });
 
+it("收起任务说明保留选区和草稿，输入法组字和开关都不触发创建", async () => {
+  const { writes } = await start();
+  const toggle = screen.getByText("说明、类型和负责人");
+  const description = screen.getByLabelText<HTMLTextAreaElement>("说明与约束");
+  change("说明与约束", "只检查导出模块");
+  description.focus();
+  description.setSelectionRange(3, 5);
+  fireEvent.compositionStart(description);
+  fireEvent.submit(description.form!);
+  fireEvent.compositionEnd(description);
+  fireEvent.click(toggle);
+  expect(description).not.toBeVisible();
+  expect(screen.getByText("已填说明")).toBeVisible();
+  fireEvent.click(toggle);
+  const restored = screen.getByLabelText<HTMLTextAreaElement>("说明与约束");
+  expect(restored).toBeVisible();
+  expect(restored).toHaveValue("只检查导出模块");
+  expect([restored.selectionStart, restored.selectionEnd]).toEqual([3, 5]);
+  expect(writes).toHaveLength(0);
+});
+
 it("恢复可选项时无需选择上游任务", async () => {
   const fixture = await start();
   change("任务类型", "coding");
@@ -371,10 +392,13 @@ it("从频道原话填写时将简短摘要填入目标、完整原话写入空�
   }));
   render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   click("新建任务");
+  expect(request.mock.calls.some(([path]) => path.includes("/history?"))).toBe(false);
   fireEvent.click(screen.getByText("从频道原话填写"));
   const select = await screen.findByLabelText("本频道中你发过的消息");
+  expect(request.mock.calls.filter(([path]) => path.includes("/history?"))).toHaveLength(1);
   fireEvent.change(select, { target: { value: "m1" } });
   click("填入任务目标");
+  expect(screen.queryByLabelText("本频道中你发过的消息")).toBeNull();
   expect(screen.getByLabelText("任务目标")).toHaveFocus();
   expect(screen.getByLabelText("任务目标")).toHaveValue("请帮我修复旧版导出字段顺序问题");
   fireEvent.click(screen.getByText("说明、类型和负责人"));

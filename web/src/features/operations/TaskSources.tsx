@@ -1,6 +1,7 @@
 import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { SelectField } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
@@ -87,11 +88,9 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
   const source = messages.find(message => message.id === draft.preview);
   const updated = draft.title.trim() ? "替换已有目标" : "填入目标";
   const description = draft.description?.trim() ? "保留现有说明" : "同时将原文填入说明";
-  return <details className="task-source" open={open}>
-    <summary onClick={event => {
-      event.preventDefault();
-      change({ sourceOpen: !open, submitted: draft.submitted });
-    }}><Icon name="thread" size={14} /><span>从频道原话填写</span></summary>
+  return <Disclosure variant="plain" className="task-source" open={open}
+    onOpenChange={sourceOpen => change({ sourceOpen, submitted: draft.submitted })}
+    label={<><Icon name="thread" size={14} /><span>从频道原话填写</span></>}>
     {open && <div className="task-source-body">
       <Data {...page} label="频道原话">
         {messages.length ? <div className="ws-stack">
@@ -109,5 +108,5 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
       </Data>
       {page.controls}
     </div>}
-  </details>;
+  </Disclosure>;
 }

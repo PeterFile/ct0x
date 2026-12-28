@@ -3,6 +3,7 @@ import { memoryPath, validMemory, type BotMemory } from "../../api/botMemory";
 import { activeMemory } from "../../api/memoryPromotion";
 import type { ProjectExperience, Scope, WorkReport } from "../../api/types";
 import { memberLabels } from "../../memberLabels";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
@@ -18,17 +19,13 @@ function ExperienceMemory({ context, scope, source }: SourceProps & { source: No
   const item = valid && !data.conflict && data.items.find(entry => entry.id === source.source_memory_id &&
     entry.source_revision === source.source_revision && (!entry.project_id || entry.project_id === scope.project_id) &&
     (!entry.channel_id || entry.channel_id === scope.channel_id) && activeMemory(entry));
-  return <details className="experience-report" open={open}>
-    <summary onClick={event => {
-      event.preventDefault();
-      setOpen(previous => !previous);
-    }}>查看来源记忆</summary>
+  return <Disclosure variant="plain" className="experience-report" open={open} onOpenChange={setOpen} label="查看来源记忆">
     {open && <Data data={valid ? data : undefined} loading={loading} retry={retry} label="来源记忆"
       error={data && !valid ? "记忆与来源 Bot 不符或内容不完整。" : error}>
       {item ? <p className="ops-prose"><bdi>{item.content}</bdi></p> :
         <p>原记忆已变更或不可用。可在此 Bot 的「文档」中打开 MEMORY.md 的「版本历史」，按来源版本核对。</p>}
     </Data>}
-  </details>;
+  </Disclosure>;
 }
 
 function ExperienceReport({ context, scope, label, task, report }: SourceProps & {
@@ -43,11 +40,7 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
   const member = context.members.find(person => person.id === author);
   const name = author === "user" ? "你" : member ? [member.name || "未命名成员", memberLabels(context.members).get(member.id)?.suffix]
     .filter(Boolean).join(" ") : author ? "成员 " + author : "成员";
-  return <details className="experience-report" open={open}>
-    <summary onClick={event => {
-      event.preventDefault();
-      setOpen(previous => !previous);
-    }}>查看{label}</summary>
+  return <Disclosure variant="plain" className="experience-report" open={open} onOpenChange={setOpen} label={"查看" + label}>
     {open && <Data data={matches ? data : undefined} loading={loading} retry={retry} label={label}
       error={data && !matches ? "返回的报告与原任务或频道不符。" : error}>
       {matches && <>
@@ -55,7 +48,7 @@ function ExperienceReport({ context, scope, label, task, report }: SourceProps &
         <p className="ops-prose">{data.report}</p>
       </>}
     </Data>}
-  </details>;
+  </Disclosure>;
 }
 
 export function ExperienceEvidence({ item, context, scope }: SourceProps & { item: ProjectExperience }) {

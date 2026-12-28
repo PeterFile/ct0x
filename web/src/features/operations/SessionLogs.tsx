@@ -168,26 +168,22 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
       {!!log.incomplete_usage_runs && <p>{log.incomplete_usage_runs} 轮用量不完整，仅统计已记录的消耗。</p>}
       <UsageSummary totals={log.usage} showTotal={false} />
     </Disclosure>}
-    {log.rounds > 1 && <details open={open}>
-      <summary ref={trigger} onClick={event => {
-        event.preventDefault();
-        setOpen(current => !current);
-      }}>切换轮次{selected !== log.id && " 正在查看历史轮次"}</summary>
+    {log.rounds > 1 && <Disclosure variant="plain" open={open} onOpenChange={setOpen} summaryProps={{ ref: trigger }}
+      label={<>切换轮次{selected !== log.id && " 正在查看历史轮次"}</>}>
       {open && <RoundList {...props} onSelect={item => {
         props.onSelect?.(item);
         setOpen(false);
         trigger.current?.focus({ preventScroll: true });
       }} />}
-    </details>}
+    </Disclosure>}
   </div>;
 }
 
 function SidebarLog({ log, context }: LogProps) {
   const [open, setOpen] = useState(false);
-  return <details className="log-entry" open={open}>
-    <summary onClick={event => { event.preventDefault(); setOpen(current => !current); }}><SessionRow log={log} /></summary>
+  return <Disclosure variant="plain" className="log-entry" open={open} onOpenChange={setOpen} label={<SessionRow log={log} />}>
     {open && <RoundList context={context} log={log} />}
-  </details>;
+  </Disclosure>;
 }
 
 export function SidebarLogs({ context, sessionID, memberID }: { context: PanelContext; sessionID: string; memberID: string }) {

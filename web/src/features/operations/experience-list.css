@@ -53,10 +53,10 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.ops .experience-work > summary::after {
+.ops .experience-work > summary > .ui-accordion-chevron {
   position: absolute;
-  inset-inline-end: 6px;
-  top: 14px;
+  inset-inline-end: 4px;
+  top: 10px;
 }
 .experience-work summary small { font-size: var(--text-meta); color: var(--color-muted); }
 .experience-work summary > span {

@@ -160,11 +160,11 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
         <UsageSummary totals={data.totals} showTotal={false} />
       </Disclosure>
     </>}
-    {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-      <summary>用量明细 {count(total)} 条</summary>
+    {data && total > 0 && <Disclosure variant="plain" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}
+      label={`用量明细 ${count(total)} 条`}>
       {expanded && (mismatch ? <p className="session-note">请重新读取用量后再查看明细。</p> :
         <SessionRecords session={session} context={context} report={data} />)}
-    </details>}
+    </Disclosure>}
   </section>;
 }
 
@@ -222,15 +222,11 @@ function SessionDetail({ session, target, path, context, write }: {
           },
         )}>建立替代会话并继续</Button>
       </>}
-      {hasHistory && <details open={showHistory}>
-        <summary onClick={event => {
-          event.preventDefault();
-          setShowHistory(previous => !previous);
-        }}>压缩历史</summary>
+      {hasHistory && <Disclosure variant="plain" open={showHistory} onOpenChange={setShowHistory} label="压缩历史">
         {!!verified?.items.length && <ol>{verified.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>}
         {verified && !verified.items.length && !history.loading && <p className="session-note">本页没有压缩记录。</p>}
         {mismatch ? history.firstControl : history.controls}
-      </details>}
+      </Disclosure>}
     </section>
     <TechnicalFacts rows={[
       ["会话代次", session.generation], ["服务商 ID", session.provider_id], ["更新时间", <TimeHint at={session.updated_at} className="session-time" empty="时间未检测" fallbackAsText />],

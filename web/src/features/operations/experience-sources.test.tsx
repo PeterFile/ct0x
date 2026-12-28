@@ -334,11 +334,17 @@ it("只允许向来源频道的成员分享经验", async () => {
   render(<OperationsPanel section="experiences" scope={scope} taskChannelName="验收" members={[member]} revision={0}
     request={request as ApiRequest} onMessageJump={jump} onShare={remember} />);
   fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
-  fireEvent.click(screen.getByText("发送经验给成员", { selector: "summary" }));
+  const toggle = screen.getByText("发送经验给成员", { selector: "summary" });
+  fireEvent.click(toggle);
   expect(screen.queryByLabelText("接收频道")).toBeNull();
   expect(screen.getByText("#验收")).toBeVisible();
   await screen.findByRole("option", { name: "接手成员" });
   fireEvent.change(screen.getByLabelText("接收成员"), { target: { value: "worker" } });
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText("接收成员")).not.toBeVisible();
+  expect(request.mock.calls.some(([url]) => url === share)).toBe(false);
+  fireEvent.click(toggle);
+  expect(screen.getByLabelText("接收成员")).toHaveValue("worker");
   fireEvent.click(screen.getByRole("button", { name: "发送此经验" }));
   expect(await screen.findByText("所选经验已排队投递。")).toHaveTextContent("「导出问题」 #验收 → 接手成员");
   expect(request).toHaveBeenCalledWith(share, { method: "POST", body: { channel_id: "channel", recipient_member_id: "worker" } });

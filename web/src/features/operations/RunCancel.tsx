@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { AgentRun, Attempt, RunState } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { Form, Submit } from "../../ui/FormControls";
 import { id, projectPath, type PanelContext, type Write } from "./shared";
 import "./run-cancel.css";
@@ -48,13 +49,13 @@ export function RunCancel({ run, memberLabel, write, feedbackSlot, receipt, onCa
   }
 
   return <>
-    {allowed && <details className="run-cancel"><summary className="danger">取消运行</summary>
+    {allowed && <Disclosure variant="plain" className="run-cancel" summaryProps={{ className: "danger" }} label="取消运行">
       <Form onSubmit={submit}>
         <p>{member} {scope} <code>{execution.id}</code></p>
         <p>仅请求停止本轮执行，实际结果以终态回执为准。</p>
         <Submit label="确认请求取消" busy={write.busy || pending} tone="danger-solid" />
       </Form>
-    </details>}
+    </Disclosure>}
     {here && write.feedback && <div className="run-cancel-feedback" ref={feedbackSlot} />}
     {pending && !(here && write.feedback) &&
       <p role="status">本轮取消请求待确认，请在「写入待确认」核对原请求。</p>}

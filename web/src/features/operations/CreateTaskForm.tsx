@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { pendingWrites } from "../../api/client";
@@ -104,11 +105,9 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         <span>{waiting ? "前置任务全部完成后自动开始" : "创建后在子区开始工作"}</span>
       </div>
     </div>
-    <details className="task-create-options" open={!!draft.showOptions}>
-      <summary onClick={event => {
-        event.preventDefault();
-        change({ showOptions: !draft.showOptions, submitted: draft.submitted });
-      }}><span>说明、类型和负责人</span>{!draft.showOptions && summary && <small>{summary}</small>}</summary>
+    <Disclosure variant="plain" className="task-create-options" open={!!draft.showOptions}
+      onOpenChange={showOptions => change({ showOptions, submitted: draft.submitted })}
+      label={<><span>说明、类型和负责人</span>{!draft.showOptions && summary && <small>{summary}</small>}</>}>
       <div className="task-create-options-body">
         <Textarea label="说明与约束" name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} />
         <SelectField name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
@@ -119,7 +118,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
           options={missing ? [[assignee!, unavailable], ...members] : members}
           onChange={id => change({ assignee_member_id: id })} />
       </div>
-    </details>
+    </Disclosure>
     <TaskRepositoryField choices={repositories} disabled={write.busy} onChange={repository_ids =>
       change({ repository_ids, showOptions: draft.showOptions || (!!repository_ids && !assignee && !context.taskProject?.defaultMemberID) })} />
     <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
