@@ -102,6 +102,7 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		SummaryGateway: summaryGateway{model: provider.NewSummaryModel(models)},
 
 		InspectionModel: models,
+		ChannelNamer:    models,
 	}, db, adapter)
 	if err != nil {
 		return err

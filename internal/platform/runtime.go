@@ -142,6 +142,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	ctx, s.cancel = context.WithCancel(ctx)
 	s.runtime = ctx
+	if s.cfg.ChannelNamer != nil {
+		s.wg.Go(func() { s.nameChannels(ctx) })
+	}
 	s.wg.Go(func() {
 		if err := s.recoverMessageRoutes(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("普通消息路由恢复失败", "error", err)
@@ -1900,6 +1903,12 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			job.view.remove()
 		}
 		s.events.FinishLiveActivity(job.turn.ID, finalState, finalReason)
+		if s.cfg.ChannelNamer != nil && finalState == domain.RunSucceeded && job.turn.TaskID == "" && job.subareaID == "" {
+			select {
+			case s.namingWake <- struct{}{}:
+			default:
+			}
+		}
 		if job.liveChanges != nil {
 			s.finishLiveWorkspaceChanges(ctx, job, finalState, changes)
 		}

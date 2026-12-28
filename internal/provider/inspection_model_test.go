@@ -215,12 +215,20 @@ func TestInspectionCodexFixtureProcess(t *testing.T) {
 			reply(map[string]any{"account": map[string]string{"type": "chatgpt"}, "requiresOpenaiAuth": true})
 		case "thread/start":
 			var params map[string]json.RawMessage
-			if json.Unmarshal(f.Params, &params) != nil || string(params["model"]) != `"selected-model"` || string(params["ephemeral"]) != "true" ||
-				string(params["environments"]) != "[]" || string(params["cwd"]) != "\""+dir+"\"" || len(params) != 6 ||
-				bytes.Contains(f.Params, []byte("保存超时")) {
+			wantModel, fields, marker := `"selected-model"`, 6, "proposals"
+			if mode == "naming" {
+				wantModel, fields, marker = "", 5, "title"
+			}
+			if json.Unmarshal(f.Params, &params) != nil || string(params["model"]) != wantModel || string(params["ephemeral"]) != "true" ||
+				string(params["environments"]) != "[]" || string(params["cwd"]) != "\""+dir+"\"" || len(params) != fields ||
+				bytes.Contains(f.Params, []byte("保存超时")) || bytes.Contains(f.Params, []byte("核对清单")) {
 				t.Fatalf("unexpected thread request: %s", f.Params)
 			}
-			requireEnglishMachineInstructions(t, string(params["baseInstructions"]), "source", "proposals")
+			if mode == "naming" {
+				requireEnglishMachineInstructions(t, string(params["baseInstructions"]), "administrator", marker)
+			} else {
+				requireEnglishMachineInstructions(t, string(params["baseInstructions"]), "source", marker)
+			}
 			requireEnglishMachineInstructions(t, string(params["developerInstructions"]), "quoted", "permissions")
 			model := req.Model
 			if mode == "other_model" {
@@ -238,9 +246,13 @@ func TestInspectionCodexFixtureProcess(t *testing.T) {
 				Environments []string
 				OutputSchema json.RawMessage
 			}
+			prompt, schema, objects := inspectionPrompt, `"proposals"`, 2
+			if mode == "naming" {
+				prompt, schema, objects = `{"question":"核对清单","reply":"核对了三项"}`, `"title"`, 1
+			}
 			if json.Unmarshal(f.Params, &params) != nil || params.ThreadID != "inspection" || len(params.Input) != 1 || params.Input[0].Type != "text" ||
-				params.Input[0].Text != inspectionPrompt || params.Environments == nil || len(params.Environments) != 0 ||
-				!bytes.Contains(params.OutputSchema, []byte(`"proposals"`)) || bytes.Count(params.OutputSchema, []byte(`"additionalProperties":false`)) != 2 {
+				params.Input[0].Text != prompt || params.Environments == nil || len(params.Environments) != 0 ||
+				!bytes.Contains(params.OutputSchema, []byte(schema)) || bytes.Count(params.OutputSchema, []byte(`"additionalProperties":false`)) != objects {
 				t.Fatalf("unexpected inspection request: %s", f.Params)
 			}
 			if mode == "lost_before_ack" {
@@ -255,6 +267,9 @@ func TestInspectionCodexFixtureProcess(t *testing.T) {
 				emit(json.RawMessage(`{"method":"model/rerouted","params":{"threadId":"inspection","turnId":"one","toModel":"different"}}`))
 			}
 			item := map[string]string{"type": "agentMessage", "text": inspectionText}
+			if mode == "naming" {
+				item["text"] = `{"title":"清单核对"}`
+			}
 			if mode == "tool" {
 				item["type"] = "commandExecution"
 			}
