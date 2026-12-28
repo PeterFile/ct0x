@@ -30,8 +30,10 @@ async page => {
   await meter.getByText("13%", { exact: true }).waitFor();
   await meter.getByText("估算", { exact: true }).waitFor();
   const reading = meter.getByRole("meter", { name: "上下文占用" });
-  if (Number(await reading.getAttribute("value")) !== data.window.latest_tokens ||
-      Number(await reading.getAttribute("max")) !== data.window.window_tokens ||
+  if (await reading.getAttribute("aria-valuemin") !== "0" ||
+      await reading.getAttribute("aria-valuenow") !== String(data.window.latest_tokens) ||
+      await reading.getAttribute("aria-valuemax") !== String(data.window.window_tokens) ||
+      await reading.getAttribute("aria-valuetext") !== "13,000 / 100,000 Token，13%" ||
       await meter.locator("time").getAttribute("datetime") !== data.window.observed_at) {
     throw Error("窗口读数、上限或采样时间不符");
   }

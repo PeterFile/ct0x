@@ -154,7 +154,7 @@ it("记忆草稿和未确认请求跨标签保留，设置退出与刷新有保�
   expect(beforeUnload()).toBe(false);
   click("重试原请求");
   await screen.findByText(/记忆回执与原请求不符/);
-  click("重试原请求");
+  await act(async () => { click("重试原请求"); });
   await screen.findByText("记忆已保存");
   expect(button("新增记忆")).toHaveFocus();
   expect(writes).toHaveLength(3);

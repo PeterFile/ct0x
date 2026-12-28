@@ -33,11 +33,10 @@
   overflow-wrap: anywhere;
 }
 .directory-picker-path bdi { font-family: var(--font-mono); white-space: pre-wrap; }
-.directory-picker .ui-dialog-footer { flex-wrap: wrap; }
 .directory-reason { margin-inline-end: auto; }
 .directory-picker {
-  width: min(37rem, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
+  --dialog-width: min(37rem, calc(100vw - 32px));
+  --dialog-height: calc(100dvh - 32px);
 }
 .directory-picker-body {
   display: grid;
@@ -57,7 +56,8 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.directory-picker button:not(.icon-button, :where(.ui-kit button)) { min-block-size: var(--control-height); }
+.directory-picker-location > button:not(.ui-kit),
+.directory-picker-list button { min-block-size: var(--control-height); }
 .directory-picker-nav button:not(.icon-button) { min-block-size: var(--control-height-sm); padding-inline: 10px; }
 .directory-picker-list {
   max-block-size: min(16rem, 34dvh);
@@ -101,7 +101,6 @@
   border-inline-end: 1.5px solid currentColor;
   transform: rotate(45deg);
 }
-.directory-picker-empty { font-size: var(--text-small); padding-block: var(--space-2); }
 @media (width < 32rem) {
   .directory-reason { flex-basis: 100%; }
   .directory-field > .ui-field { grid-column: 1 / -1; }

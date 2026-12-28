@@ -1,6 +1,6 @@
 import {
-  useCallback, useId, useImperativeHandle, useLayoutEffect, useRef,
-  type ComponentProps, type MouseEvent, type ReactNode, type RefObject,
+  useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState,
+  type ComponentProps, type MouseEvent, type ReactNode, type Ref, type RefObject,
 } from "react";
 import { Info, Trash2, X } from "lucide-react";
 import { openDialogStep } from "./dialogStep";
@@ -19,17 +19,36 @@ type Control = {
   initialFocus?: never;
 };
 
-export type DialogProps = Omit<ComponentProps<"dialog">, "title" | "open"> & Control & {
+export type DialogSurfaceProps = Omit<ComponentProps<"dialog">, "title" | "open"> & Control & {
+  busy?: boolean;
+  dismissOnBackdrop?: boolean;
+  onExitComplete?: () => void;
+};
+
+export type DialogProps = DialogSurfaceProps & {
   title: ReactNode;
   description?: ReactNode;
   icon?: ReactNode;
   tone?: "default" | "danger";
   closeLabel?: string | false;
-  busy?: boolean;
+  headingRef?: Ref<HTMLHeadingElement>;
+  bodyRef?: Ref<HTMLDivElement>;
   bodyClassName?: string;
   footer?: ReactNode;
-  onExitComplete?: () => void;
 };
+
+export function useDialogEntry<T>() {
+  const [entry, setEntry] = useState<{ key: number; value: T }>();
+  const show = useCallback((value: T | undefined) => {
+    setEntry(previous => value === undefined ? undefined : { key: (previous?.key ?? 0) + 1, value });
+  }, []);
+  return [entry?.value, show, entry?.key] as const;
+}
+
+export function useDialogExit(onExitComplete: () => void) {
+  const [open, setOpen] = useState(true);
+  return { open, onDismiss: () => setOpen(false), onExitComplete };
+}
 
 function outside({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDialogElement>) {
   if (target !== currentTarget) return false;
@@ -37,91 +56,124 @@ function outside({ currentTarget, target, clientX, clientY }: MouseEvent<HTMLDia
   return clientX < left || clientX >= right || clientY < top || clientY >= bottom;
 }
 
-export function Dialog({
-  ref, open, onDismiss, trigger, initialFocus, title, description, icon, tone = "default", closeLabel = "关闭",
-  busy, className = "", bodyClassName = "", children, footer, onCancel, onClose, onExitComplete, onKeyDown,
+function dismiss(node: HTMLDialogElement, onDismiss?: () => void) {
+  if (!node.open || node.dataset.suspended) return;
+  if (onDismiss) onDismiss();
+  else node.close();
+}
+
+export function DialogSurface({
+  ref, open, onDismiss, trigger, initialFocus, busy, dismissOnBackdrop = true, className = "",
+  onCancel, onClose, onExitComplete, onKeyDown, onBeforeToggle, onCompositionStart, onCompositionEnd,
   onPointerDown, onClick, ...props
-}: DialogProps) {
+}: DialogSurfaceProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const restore = useRef<(() => void) | null>(null);
   const backdrop = useRef(false);
-  const headingId = useId();
-  const descriptionId = useId();
+  const composing = useRef(false);
+  const cycle = useRef(0);
   const reduce = useReduce();
   useImperativeHandle(ref, () => dialog.current!, []);
 
   const closeStep = useCallback(() => {
-    restore.current?.();
+    const finish = restore.current;
     restore.current = null;
+    finish?.();
   }, []);
 
   useLayoutEffect(() => closeStep, [closeStep]);
   useLayoutEffect(() => {
     if (!open) return closeStep();
     if (restore.current) return;
+    cycle.current++;
     restore.current = openDialogStep(dialog.current!, trigger);
     initialFocus?.current?.focus({ preventScroll: true });
   }, [open, trigger, initialFocus, closeStep]);
 
-  function dismiss() {
-    if (busy) return;
-    if (onDismiss) onDismiss();
-    else dialog.current?.close();
-  }
-
-  const DefaultIcon = tone === "danger" ? Trash2 : Info;
-  return <dialog ref={dialog} className={`ui-kit ui-dialog ui-layer ${className}`} data-tone={tone}
-    data-reduce={reduce || undefined} aria-busy={busy || undefined}
-    aria-labelledby={props["aria-label"] ? undefined : headingId}
-    aria-describedby={description ? descriptionId : undefined} {...props}
+  return <dialog ref={dialog} className={`ui-layer ${className}`}
+    data-reduce={reduce || undefined} aria-busy={busy || undefined} {...props}
+    onBeforeToggle={event => {
+      if (event.target === event.currentTarget && event.newState === "open") cycle.current++;
+      onBeforeToggle?.(event);
+    }}
+    onCompositionStart={event => {
+      if ((event.target as Element).closest("dialog") === event.currentTarget) composing.current = true;
+      onCompositionStart?.(event);
+    }}
+    onCompositionEnd={event => {
+      if ((event.target as Element).closest("dialog") === event.currentTarget) composing.current = false;
+      onCompositionEnd?.(event);
+    }}
     onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        if (event.defaultPrevented || (event.target as Element).closest("dialog") !== event.currentTarget) return;
+        if (busy || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return event.preventDefault();
+      }
       onKeyDown?.(event);
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (busy || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.preventDefault();
     }}
     onCancel={event => {
       event.stopPropagation();
-      if (event.target !== event.currentTarget) return;
-      if (busy) return event.preventDefault();
+      const node = event.currentTarget;
+      if (event.target !== node || !node.open || node.dataset.suspended) return;
+      if (busy || composing.current) return event.preventDefault();
       onCancel?.(event);
       if (onDismiss && !event.defaultPrevented) {
         event.preventDefault();
-        dismiss();
+        dismiss(node, onDismiss);
       }
     }}
     onClose={event => {
       event.stopPropagation();
       const node = event.currentTarget;
-      if (event.target !== node || node.open || node.dataset.suspended) return;
+      if (event.target !== node || node.open || node.dataset.suspended || (open && !restore.current)) return;
+      composing.current = false;
+      const exit = ++cycle.current;
+      closeStep();
       onClose?.(event);
-      if (!onExitComplete) return;
+      if (!onExitComplete || !node.isConnected || node.open || node.dataset.suspended) return;
       const transitions = node.getAnimations?.() ?? [];
+      if (!transitions.length) return onExitComplete();
       void Promise.allSettled(transitions.map(item => item.finished)).then(() => {
-        if (node.isConnected && !node.open && !node.dataset.suspended) onExitComplete();
+        if (cycle.current === exit && node.isConnected && !node.open && !node.dataset.suspended) onExitComplete();
       });
     }}
     onPointerDown={event => {
-      backdrop.current = outside(event);
       onPointerDown?.(event);
+      backdrop.current = !event.defaultPrevented && outside(event);
     }}
     onClick={event => {
+      const pressedOutside = backdrop.current;
+      backdrop.current = false;
       onClick?.(event);
       if (event.defaultPrevented || event.target !== event.currentTarget) return;
       event.stopPropagation();
-      if (outside(event) && (backdrop.current || !event.detail)) dismiss();
-    }}>
+      if (!busy && dismissOnBackdrop && (pressedOutside || !event.detail) && outside(event)) dismiss(event.currentTarget, onDismiss);
+    }} />;
+}
+
+export function Dialog({
+  title, description, icon, tone = "default", closeLabel = "关闭", className = "", headingRef,
+  bodyRef, bodyClassName = "", children, footer, ...props
+}: DialogProps) {
+  const headingId = useId();
+  const descriptionId = useId();
+  const DefaultIcon = tone === "danger" ? Trash2 : Info;
+  return <DialogSurface className={`ui-kit ui-dialog ui-layer-panel ${className}`} data-tone={tone}
+    aria-labelledby={props["aria-label"] ? undefined : headingId}
+    aria-describedby={description ? descriptionId : undefined} {...props}>
     <header className="ui-layer-header">
       {icon !== false && <span className="ui-layer-icon" aria-hidden>{icon ?? <DefaultIcon size={20} strokeWidth={1.5} />}</span>}
       <div>
-        <h2 id={headingId} tabIndex={-1}>{title}</h2>
+        <h2 ref={headingRef} id={headingId} tabIndex={-1}>{title}</h2>
         {description && <div className="ui-layer-description" id={descriptionId}>{description}</div>}
       </div>
-      {closeLabel && <button type="button" className="ui-layer-close" aria-label={closeLabel} disabled={busy} onClick={dismiss}>
+      {closeLabel && <button type="button" className="ui-layer-close" aria-label={closeLabel} disabled={props.busy}
+        onClick={event => dismiss(event.currentTarget.closest("dialog")!, props.onDismiss)}>
         <X size={20} strokeWidth={1.5} aria-hidden />
       </button>}
     </header>
-    {children != null && <div className={`ui-dialog-body ${bodyClassName}`}>{children}</div>}
+    {children != null && <div ref={bodyRef} className={`ui-dialog-body ${bodyClassName}`}>{children}</div>}
     {footer && <footer className="ui-layer-footer">{footer}</footer>}
-  </dialog>;
+  </DialogSurface>;
 }

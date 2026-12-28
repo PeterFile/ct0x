@@ -100,6 +100,8 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 	return r.exec(`WITH scoped_ids AS (
 		SELECT id FROM channels WHERE project_id=?1 AND (?2='' OR id=?2)
 		UNION ALL SELECT id FROM direct_chats WHERE project_id=?1 AND ?2=''
+		UNION ALL SELECT id FROM schedules WHERE project_id=?1 AND ?2=''
+		UNION ALL SELECT r.id FROM schedule_runs r JOIN schedules s ON r.schedule_id=s.id WHERE s.project_id=?1 AND ?2=''
 
 		UNION ALL SELECT id FROM turns WHERE `+purgeScope+`
 		UNION ALL SELECT id FROM decisions WHERE `+purgeScope+`
@@ -108,6 +110,7 @@ func (r repository) eraseScopeReplays(scope domain.Scope, receipt domain.ID) err
 	UPDATE idempotency_keys SET result_json='null',erased_by=?3
 	WHERE erased_by IS NULL AND instr(operation,'hard_delete_scope:')<>1 AND (
 		scope_id IN (SELECT id FROM scoped_ids)
+		OR (scope_id='workspace' AND operation='create_schedule' AND ?2='' AND json_extract(result_json,'$') IN (SELECT id FROM scoped_ids))
 		OR (scope_id='workspace' AND operation='create_project' AND ?2='' AND json_extract(result_json,'$.id')=?1)
 		OR (scope_id=?1 AND operation='create_channel' AND json_extract(result_json,'$.id')=?2)
 		OR (scope_id=?1 AND substr(operation,1,instr(operation,':')-1) IN

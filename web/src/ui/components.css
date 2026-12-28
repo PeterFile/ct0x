@@ -63,6 +63,15 @@
 
   @tailwind utilities source(none);
 
+  @media (prefers-reduced-motion: reduce) {
+    .transition-colors, .transition-opacity, .transition-shadow,
+    [class*="transition-["], [class~="before:transition-opacity"]::before {
+      transition: none;
+    }
+
+    :is(a, button)[class*="active:scale-"]:active { scale: none; }
+  }
+
   .ui-text-control:has(> :is(input, textarea):focus-visible) {
     @apply ring-2 ring-offset-2 ring-offset-[var(--bg)] ring-[var(--select)];
   }
@@ -74,8 +83,4 @@
 
 @keyframes ui-button-turn {
   to { transform: rotate(360deg); }
-}
-
-@keyframes ui-button-pulse {
-  50% { opacity: 0.4; animation-timing-function: ease-out; }
 }

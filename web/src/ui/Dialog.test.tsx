@@ -1,8 +1,8 @@
-import { createRef } from "react";
+import { createRef, StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../test/dialog";
-import { Dialog } from "./Dialog";
+import { Dialog, DialogSurface } from "./Dialog";
 import { Drawer } from "./Drawer";
 
 stubDialogMethods();
@@ -87,4 +87,139 @@ it("抽屉暂停父弹窗，返回时恢复触发器和两层的输入", async (
   expect(trigger.current).toHaveFocus();
   rerender(view(true));
   expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("界面");
+});
+
+it("禁用遮罩时保留取消键，组合输入和子控件消费的退出键不进入业务返回", () => {
+  const back = vi.fn();
+  const dismiss = vi.fn();
+  render(<Dialog open title="提升为项目经验" onDismiss={dismiss} dismissOnBackdrop={false}
+    onKeyDown={event => { if (event.key === "Escape") back(); }}>
+    <input aria-label="问题" />
+    <button onKeyDown={event => event.preventDefault()}>展开选择</button>
+  </Dialog>);
+  const dialog = screen.getByRole("dialog");
+  const input = screen.getByLabelText("问题");
+  fireEvent.pointerDown(dialog);
+  fireEvent.click(dialog, { detail: 1 });
+  fireEvent.keyDown(screen.getByText("展开选择"), { key: "Escape" });
+  fireEvent.compositionStart(input);
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(false);
+  fireEvent.compositionEnd(input);
+  fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+  expect(back).not.toHaveBeenCalled();
+  expect(dismiss).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(back).toHaveBeenCalledOnce();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it("重新打开后，先前退场结束不会清空本次编辑", async () => {
+  const exit = vi.fn();
+  const view = (open: boolean) => <Dialog title="仓库设置" open={open} onDismiss={vi.fn()} onExitComplete={exit} />;
+  const { rerender } = render(view(true));
+  const dialog = screen.getByRole("dialog");
+  let finishFirst!: () => void;
+  let finishLast!: () => void;
+  const first = new Promise<void>(resolve => { finishFirst = resolve; });
+  const last = new Promise<void>(resolve => { finishLast = resolve; });
+  Object.defineProperty(dialog, "getAnimations", { value: vi.fn()
+    .mockReturnValueOnce([{ finished: first }]).mockReturnValueOnce([{ finished: last }]) });
+  rerender(view(false));
+  rerender(view(true));
+  rerender(view(false));
+  finishFirst();
+  await Promise.allSettled([first]);
+  expect(exit).not.toHaveBeenCalled();
+  finishLast();
+  await waitFor(() => expect(exit).toHaveBeenCalledOnce());
+});
+
+it("自定义布局保留直接表单和原生关闭通知，暂停、嵌套和重开时不误报", () => {
+  const closed = vi.fn();
+  const exit = vi.fn();
+  const form = vi.fn();
+  const ref = createRef<HTMLDialogElement>();
+  render(<DialogSurface ref={ref} aria-label="选择" onClose={closed} onExitComplete={exit}>
+    <form onSubmit={event => { event.preventDefault(); form(); }}>
+      <button>提交</button>
+    </form>
+    <dialog aria-label="子项" />
+  </DialogSurface>);
+  const node = ref.current!;
+  node.showModal();
+  fireEvent.click(screen.getByText("提交"));
+  expect(form).toHaveBeenCalledOnce();
+  expect(screen.getByText("提交").closest("form")?.parentElement).toBe(node);
+  fireEvent(node.querySelector("dialog")!, new Event("close"));
+  node.dataset.suspended = "true";
+  node.close();
+  delete node.dataset.suspended;
+  node.showModal();
+  fireEvent(node, new Event("close"));
+  expect(closed).not.toHaveBeenCalled();
+  expect(exit).not.toHaveBeenCalled();
+  node.close();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(exit).toHaveBeenCalledOnce();
+});
+
+it("原生关闭受控子层时立即恢复父层，卸载后不再夺取焦点", () => {
+  const trigger = createRef<HTMLButtonElement>();
+  const child = createRef<HTMLDialogElement>();
+  const heading = createRef<HTMLHeadingElement>();
+  const body = createRef<HTMLDivElement>();
+  const dismiss = vi.fn();
+  const view = (show: boolean) => <>
+    <Dialog open title="列表" onDismiss={vi.fn()}>
+      <button ref={trigger}>编辑</button>
+      <input aria-label="检索" />
+    </Dialog>
+    {show && <Dialog open ref={child} trigger={trigger.current} title="编辑仓库" onDismiss={dismiss}
+      headingRef={heading} bodyRef={body} initialFocus={heading}><p>仓库名称</p></Dialog>}
+  </>;
+  const { rerender } = render(view(false));
+  rerender(view(true));
+  expect(heading.current).toHaveFocus();
+  expect(body.current).toContainElement(screen.getByText("仓库名称"));
+  child.current!.close();
+  expect(trigger.current).toHaveFocus();
+  expect(dismiss).not.toHaveBeenCalled();
+  const input = screen.getByLabelText("检索");
+  input.focus();
+  rerender(view(false));
+  expect(input).toHaveFocus();
+});
+
+it("父子层同时退出时不重新打开已经离开的父层", () => {
+  const origin = createRef<HTMLButtonElement>();
+  const trigger = createRef<HTMLButtonElement>();
+  const view = (list: boolean, editing: boolean) => <>
+    <button ref={origin}>设置</button>
+    <Dialog title="仓库" open={list} trigger={origin.current} onDismiss={vi.fn()}>
+      <button ref={trigger}>编辑</button>
+    </Dialog>
+    <Drawer title="编辑仓库" open={editing} trigger={trigger.current} onDismiss={vi.fn()} />
+  </>;
+  const { rerender } = render(view(false, false));
+  rerender(view(true, false));
+  rerender(view(true, true));
+  expect(screen.getByRole("dialog", { name: "编辑仓库" })).toBeVisible();
+  rerender(view(false, false));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(origin.current).toHaveFocus();
+});
+
+it("严格模式重新挂载时不会把挂载检查当成业务退出", () => {
+  const closed = vi.fn();
+  const exit = vi.fn();
+  const { rerender } = render(<StrictMode><Dialog open title="仓库" onDismiss={vi.fn()}
+    onClose={closed} onExitComplete={exit} /></StrictMode>);
+  expect(screen.getByRole("dialog", { name: "仓库" })).toBeVisible();
+  expect(closed).not.toHaveBeenCalled();
+  expect(exit).not.toHaveBeenCalled();
+  rerender(<StrictMode><Dialog open={false} title="仓库" onDismiss={vi.fn()} onClose={closed} onExitComplete={exit} /></StrictMode>);
+  expect(closed).toHaveBeenCalledOnce();
+  expect(exit).toHaveBeenCalledOnce();
 });

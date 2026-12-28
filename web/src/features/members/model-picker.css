@@ -150,7 +150,7 @@
   overflow-y: auto;
 }
 .picker-failure button { flex: none; }
-.picker-layout p { margin-top: 8px; }
+.picker-layout > [data-tone=warning] { margin-top: 8px; }
 .picker-layout [role=status] { margin: 0; height: var(--column-height); padding: 32px 8px; color: var(--color-secondary); text-align: center; }
 @media (width < 30rem) {
   .model-trigger > span small { display: block; margin-inline-start: 0; }
