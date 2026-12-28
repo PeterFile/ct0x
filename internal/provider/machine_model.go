@@ -10,12 +10,14 @@ import (
 type MachineModelPurpose string
 
 const (
-	MachineModelRoute   MachineModelPurpose = "route"
-	MachineModelSummary MachineModelPurpose = "summary"
+	MachineModelRoute      MachineModelPurpose = "route"
+	MachineModelSummary    MachineModelPurpose = "summary"
+	MachineModelInspection MachineModelPurpose = "inspection"
 )
 
 type MachineModelRequest struct {
 	Purpose                         MachineModelPurpose
+	Model                           string
 	Prompt, Instructions, Developer string
 	Schema                          json.RawMessage
 	MaxOutput                       int
