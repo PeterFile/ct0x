@@ -107,6 +107,29 @@ it("归档只读仍可审阅，关闭时返回原轮次", async () => {
   expect(writes()).toEqual([]);
 });
 
+it("退场中重开审阅不会复用上次确认，也不会被旧回调关闭", async () => {
+  const { writes } = await openReview(() => undefined);
+  await screen.findByText("原始差异");
+  click("选择合回方式");
+  const first = screen.getByRole("dialog", { name: "审阅工作树变更" });
+  const message = within(first).getByRole("textbox", { name: "提交说明" });
+  fireEvent.compositionStart(message);
+  expect(fireEvent.keyDown(message, { key: "Escape" })).toBe(false);
+  fireEvent(first, new Event("cancel", { cancelable: true }));
+  expect(message).toBeVisible();
+  fireEvent.compositionEnd(message);
+  const finish = holdDialogExit(first);
+  fireEvent(first, new Event("cancel", { cancelable: true }));
+  expect(first).toBeInTheDocument();
+  expect(button("查看本轮变更")).toHaveFocus();
+  click("查看本轮变更");
+  await act(async () => finish());
+  expect(await screen.findByText("原始差异")).toBeVisible();
+  expect(button("选择合回方式")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "确认合回" })).toBeNull();
+  expect(writes()).toEqual([]);
+});
+
 it("逐页审阅绑定原版本和文件，失效翻页不再允许合回", async () => {
   const { writes } = await openReview(url => {
     if (url === endpoint + "/worktree") return { ...preview, next_file: 1 };

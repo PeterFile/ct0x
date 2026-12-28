@@ -1,4 +1,4 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
@@ -156,14 +156,11 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
     </button>
     {waiting && <RecentTools steps={steps} />}
     {attempt > 0 && <ReplyTrace key={attempt} message={message} steps={steps} changes={changes} memberLabel={memberLabel}
-      onSettled={settle}
+      trigger={trigger} onSettled={settle}
       onRetry={() => {
         trigger.current?.focus({ preventScroll: true });
         setAttempt(value => value + 1);
-      }} onClose={() => {
-        close();
-        trigger.current?.focus({ preventScroll: true });
-      }} />}
+      }} onClose={close} />}
   </div>;
   return <div className={inline ? "message-footer" : "message-actions"}>
     {progress}
@@ -171,7 +168,8 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   </div>;
 }
 
-function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry, onSettled }: ReplyTraceProps & {
+function ReplyTrace({ message, steps, changes, memberLabel, trigger, onClose, onRetry, onSettled }: ReplyTraceProps & {
+  trigger: RefObject<HTMLButtonElement | null>;
   onClose: () => void; onRetry: () => void; onSettled: () => void;
 }) {
   const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(steps.turn_id)}`, 0);
@@ -189,7 +187,7 @@ function ReplyTrace({ message, steps, changes, memberLabel, onClose, onRetry, on
   if (!run && (error || data)) return <p role="alert">
     无法核对本轮步骤。<Button type="button" variant="link" aria-label="重试读取追踪" onClick={onRetry}>重试</Button>
   </p>;
-  return run ? <OpenTrace run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> : null;
+  return run ? <OpenTrace trigger={trigger} run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> : null;
 }
 
 function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {

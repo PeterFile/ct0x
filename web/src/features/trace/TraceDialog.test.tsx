@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from "../operations";
 import type { ApiRequest } from "../operations/shared";
 
@@ -103,6 +103,36 @@ it("只按实际回执展示精简步骤、搜索和最慢标记，移除工具�
   expect(trace.getAllByRole("listitem")).toHaveLength(6);
   fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("追踪先保护组合输入再清空搜索，关闭后不抢回用户移走的焦点", async () => {
+  const detail = await open({ receipt });
+  const entry = detail.getByRole("button", { name: "查看追踪" });
+  await showTrace(detail);
+  const dialog = screen.getByRole<HTMLDialogElement>("dialog", { name: "追踪" });
+  const input = within(dialog).getByRole("searchbox", { name: "搜索步骤" });
+  fireEvent.keyDown(dialog, { key: "f", ctrlKey: true });
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: "读取" } });
+  fireEvent.compositionStart(input);
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(false);
+  expect(input).toHaveValue("读取");
+  fireEvent.compositionEnd(input);
+  expect(fireEvent.keyDown(input, { key: "Escape" })).toBe(false);
+  expect(input).toHaveValue("");
+  expect(dialog).toBeVisible();
+  const finish = holdDialogExit(dialog);
+  expect(fireEvent(dialog, new Event("cancel", { cancelable: true }))).toBe(true);
+  expect(dialog).toBeVisible();
+  act(() => dialog.close());
+  expect(entry).toHaveFocus();
+  expect(dialog).toBeInTheDocument();
+  const filter = screen.getByLabelText("按成员筛选");
+  filter.focus();
+  await act(async () => finish());
+  expect(dialog).not.toBeInTheDocument();
+  expect(filter).toHaveFocus();
 });
 
 it("按语义展示思考摘要、命令详情、外部连接器与平台工具，平铺呈现不折叠重复命令", async () => {

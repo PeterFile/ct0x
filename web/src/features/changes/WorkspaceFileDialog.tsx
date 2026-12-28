@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ChangeFilePage, WorkspaceFileChange, WorkspaceFileContent } from "../../api/types";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { SegmentedControl } from "../../ui/SegmentedControl";
-import { openDialogStep } from "../../ui/dialogStep";
 import { id, query, type ApiRequest } from "../operations/shared";
 import { splitFilePath } from "./DiffStat";
 import { Patch } from "./Patch";
@@ -24,7 +24,7 @@ export function WorkspaceFileDialog({
   trigger?: RefObject<HTMLButtonElement | null>;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ data?: WorkspaceFileContent; error?: string; loading: boolean }>({ loading: true });
   const [tab, setTab] = useState<"content" | "diff">("content");
@@ -32,8 +32,6 @@ export function WorkspaceFileDialog({
   const repo = file.repository_name || file.repository_id;
   const repository = repo ? repo + " · " : "";
   const worktree = file.source === "worktree" || Boolean(file.tree_id || repo);
-
-  useEffect(() => openDialogStep(dialog.current!, trigger?.current ?? null), [trigger]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -93,12 +91,10 @@ export function WorkspaceFileDialog({
   const unavailable = worktree && result.data && !result.data.binary && !result.data.deleted && !hasContent;
 
   return createPortal(
-    <dialog
-      ref={dialog}
+    <DialogSurface {...dialog}
+      trigger={trigger?.current}
       className="ui-dialog workspace-file-dialog"
       aria-label={`查看文件 ${repository}${file.path}`}
-      onClose={onClose}
-      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
     >
       <div className="workspace-file-layout">
         <header className="ui-dialog-header workspace-file-header">
@@ -114,7 +110,7 @@ export function WorkspaceFileDialog({
               { value: "content", label: "文件内容" },
               { value: "diff", label: "完整差异" },
             ]} />}
-          <Button type="button" variant="icon" aria-label="关闭文件" onClick={() => dialog.current?.close()}>
+          <Button type="button" variant="icon" aria-label="关闭文件" onClick={dialog.onDismiss}>
             <Icon name="close" size={16} />
           </Button>
         </header>
@@ -147,7 +143,7 @@ export function WorkspaceFileDialog({
           </>}
         </div>
       </div>
-    </dialog>,
+    </DialogSurface>,
     document.body,
   );
 }

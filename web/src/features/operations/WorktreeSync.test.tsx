@@ -139,6 +139,20 @@ it("取消预览和任务刷新均撤销确认，不采用迟到的旧计划", a
   expect(writes).toEqual([]);
 });
 
+it("取消同步预览只返回审阅，遮罩再关闭审阅", async () => {
+  const { writes } = await openReview();
+  click("预览同步");
+  await find("确认同步");
+  const review = screen.getByRole("dialog", { name: "审阅工作树变更" });
+  fireEvent(review, new Event("cancel", { cancelable: true }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "预览同步" })).toHaveFocus());
+  fireEvent.pointerDown(review);
+  fireEvent.click(review, { detail: 1 });
+  expect(screen.getByRole("dialog", { name: "任务工作树" })).toBeVisible();
+  expect(screen.queryByRole("dialog", { name: "审阅工作树变更" })).toBeNull();
+  expect(writes).toEqual([]);
+});
+
 it("显示冲突片段、计划版本和禁止原因，不允许确认同步", async () => {
   const { writes, reads } = await openReview({ plan: { state: "conflict", sync_allowed: false, sync_reason: "原工作树已保留",
     paths: [{ key: "conflict", path: "报告.txt", type: "content" }] },
@@ -283,6 +297,12 @@ it.each([true, false])("在途同步收到任务更新时不重读原树，成�
   click("预览同步");
   fireEvent.click(await find("确认同步"));
   expect(finish).toBeDefined();
+  const pending = screen.getByRole("dialog", { name: "审阅工作树变更", busy: true });
+  expect(within(pending).getByRole("button", { name: "关闭审阅" })).toBeDisabled();
+  fireEvent(pending, new Event("cancel", { cancelable: true }));
+  fireEvent.pointerDown(pending);
+  fireEvent.click(pending, { detail: 1 });
+  expect(pending).toBeVisible();
   await act(async () => refresh());
   expect(oldReads()).toHaveLength(1);
   expect(writes).toHaveLength(1);
