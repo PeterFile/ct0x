@@ -39,15 +39,14 @@ const VARIANTS: Record<ButtonVariant, string> = {
     "bg-[color-mix(in_srgb,var(--danger)_85%,black)] text-white shadow-[0_0_0_1px_rgb(0_0_0/0.08)] before:bg-black active:before:opacity-[0.16] dark:bg-[color-mix(in_srgb,var(--danger)_72%,black)]",
 };
 
-function Spinner() {
-  const reduce = useReduce();
+function Spinner({ reduce }: { reduce: boolean }) {
   return (
     <svg
       viewBox="0 0 20 20"
       fill="none"
       aria-hidden
       className="size-5"
-      style={{ animation: reduce ? "ui-button-pulse 1.4s ease-in infinite" : "ui-button-turn 0.75s linear infinite" }}
+      style={{ animation: reduce ? "none" : "ui-button-turn 0.75s linear infinite" }}
     >
       <circle cx="10" cy="10" r="7.25" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
       <path d="M17.25 10A7.25 7.25 0 0 0 10 2.75" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -79,8 +78,24 @@ export function Button({
   const compact = variant === "link" || variant === "icon";
   const plain = compact && !loading && !leadingIcon && !trailingIcon && !shortcut?.length;
   const layout = compact ? "" : `isolate inline-flex shrink-0 select-none items-center justify-center whitespace-nowrap font-medium tracking-[-0.006em] outline-none transition-[box-shadow,color,opacity] before:pointer-events-none before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity before:duration-150 disabled:pointer-events-none disabled:opacity-[0.45] data-[loading]:pointer-events-none ${s.box} ${shape === "pill" ? "rounded-full" : s.round}`;
-  const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.5 };
+  const pop = { opacity: 0, scale: 0.5 };
   const shown = { opacity: 1, scale: 1 };
+  const Content = reduce ? "span" : motion.span;
+  const label = { opacity: loading && !leadingIcon ? 0 : 1 };
+  const iconProps = reduce ? { style: { opacity: loading ? 0 : 1 } } : { initial: false, animate: loading ? pop : shown, transition: spring };
+  const labelProps = reduce ? { style: label } : { initial: false, animate: label, transition: { duration: 0.15 } };
+  const slot = leadingIcon ? "grid place-items-center" : `absolute inset-0 grid place-items-center ${s.icon}`;
+  const spinner = reduce ? (
+    loading && <span className={slot}><Spinner reduce /></span>
+  ) : (
+    <AnimatePresence initial={!leadingIcon}>
+      {loading && (
+        <motion.span key="spinner" className={slot} initial={pop} animate={shown} exit={pop} transition={spring}>
+          <Spinner reduce={false} />
+        </motion.span>
+      )}
+    </AnimatePresence>
+  );
 
   return (
     <motion.button
@@ -95,31 +110,18 @@ export function Button({
         if (loading) return e.preventDefault();
         onClick?.(e);
       }}
-      whileTap={reduce ? undefined : { scale: disabled || loading ? 1 : 0.97 }}
-      transition={spring}
+      whileTap={{ scale: reduce || disabled || loading ? 1 : 0.97 }}
+      transition={reduce ? { duration: 0 } : spring}
       className={`ui-kit relative focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)] ${layout} ${VARIANTS[variant]} ${className}`}
     >
       {leadingIcon && (
         <span className={`grid shrink-0 place-items-center [&>*]:[grid-area:1/1] ${s.icon}`}>
-          <motion.span className="grid place-items-center" initial={false} animate={loading ? pop : shown} transition={spring}>
-            {leadingIcon}
-          </motion.span>
-          <AnimatePresence initial={false}>
-            {loading && (
-              <motion.span key="spinner" className="grid place-items-center" initial={pop} animate={shown} exit={pop} transition={spring}>
-                <Spinner />
-              </motion.span>
-            )}
-          </AnimatePresence>
+          <Content className="grid place-items-center" {...iconProps}>{leadingIcon}</Content>
+          {spinner}
         </span>
       )}
       {plain ? children : (hasLabel || trailingIcon || (shortcut && shortcut.length > 0)) && (
-        <motion.span
-          className="inline-flex items-center gap-[inherit]"
-          initial={false}
-          animate={{ opacity: loading && !leadingIcon ? 0 : 1 }}
-          transition={{ duration: 0.15 }}
-        >
+        <Content className="inline-flex items-center gap-[inherit]" {...labelProps}>
           {children}
           {trailingIcon && <span className={`grid shrink-0 place-items-center ${s.icon}`}>{trailingIcon}</span>}
           {shortcut && shortcut.length > 0 && (
@@ -134,15 +136,9 @@ export function Button({
               ))}
             </kbd>
           )}
-        </motion.span>
+        </Content>
       )}
-      <AnimatePresence>
-        {loading && !leadingIcon && (
-          <motion.span key="cover" className={`absolute inset-0 grid place-items-center ${s.icon}`} initial={pop} animate={shown} exit={pop} transition={spring}>
-            <Spinner />
-          </motion.span>
-        )}
-      </AnimatePresence>
+      {!leadingIcon && spinner}
     </motion.button>
   );
 }
