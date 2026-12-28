@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -61,7 +62,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       <header className="terminal-toolbar">
         <div>
           <h3><Icon name="terminal" size={18} /> {name(viewed)}</h3>
-          <Badge role="status" className="ui-badge terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</Badge>
+          <Badge role="status" className="terminal-state" data-state={viewed.state} data-tone={statusTone(viewed.state)}>{terminalStates[viewed.state]}{viewed.exit_code === undefined ? "" : ` 退出码 ${viewed.exit_code}`}</Badge>
           {viewed.reason && <p className="muted">{viewed.reason}</p>}
         </div>
         {!context.readOnly && <div className="button-row">
@@ -83,11 +84,12 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
                 select(run.id);
                 main.current?.scrollIntoView?.({ block: "start" });
               }}>
-              <span>{name(run)}</span><Badge className="ui-badge" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}</Badge>
+              <span>{name(run)}</span><Badge data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}</Badge>
               {timestamp(run.created_at)}
             </button></li>)}
           </ul>
-        </> : <p className="ops-empty"><Icon name="terminal" size={32} />本频道暂无终端运行。</p>}
+        </> : <EmptyState compact align="center" announce={false} icon={<Icon name="terminal" size={32} />}
+          title="本频道暂无终端运行。" />}
       </Data>
     </aside>
   </div>;

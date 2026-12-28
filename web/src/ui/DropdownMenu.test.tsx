@@ -269,12 +269,48 @@ it("键盘方向键、Home/End、Enter/Space 与 Escape 正常工作，且遵循
   expect(onFourth).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole("menu")).toBeNull();
 
-  fireEvent.click(trigger);
+  fireEvent.click(trigger, { detail: 1 });
   const thirdOpen = screen.getByRole("menu");
+  expect(thirdOpen).not.toHaveAttribute("aria-activedescendant");
   fireEvent.keyDown(thirdOpen, { key: "ArrowDown" });
   fireEvent.keyDown(thirdOpen, { key: "ArrowDown" });
   fireEvent.keyDown(thirdOpen, { key: "Enter" });
   expect(onThird).toHaveBeenCalledTimes(1);
+});
+
+it.each(["Enter", " "])("键盘打开后跳过禁用项，按 %j 直接执行首个可用项", key => {
+  const disabled = vi.fn();
+  const first = vi.fn();
+  const second = vi.fn();
+  render(<DropdownMenu trigger={<button type="button">操作</button>} groups={[{ items: [
+    { id: "locked", label: "锁定", disabled: true, onSelect: disabled },
+    { id: "view", label: "查看", onSelect: first },
+    { id: "edit", label: "编辑", onSelect: second },
+  ] }]} />);
+  const trigger = screen.getByRole("button", { name: "操作" });
+  fireEvent.click(trigger, { detail: 0 });
+  const menu = screen.getByRole("menu");
+  expect(menu).toHaveFocus();
+  expect(menu).toHaveAttribute("aria-activedescendant", screen.getByRole("menuitem", { name: "查看" }).id);
+  fireEvent.keyDown(menu, { key });
+  expect(first).toHaveBeenCalledOnce();
+  expect(disabled).not.toHaveBeenCalled();
+  expect(second).not.toHaveBeenCalled();
+  expect(trigger).toHaveFocus();
+
+  fireEvent.click(trigger, { detail: 0 });
+  const reopened = screen.getByRole("menu");
+  fireEvent.keyDown(reopened, { key: "ArrowDown" });
+  expect(reopened).toHaveAttribute("aria-activedescendant", screen.getByRole("menuitem", { name: "编辑" }).id);
+  fireEvent.keyDown(reopened, { key });
+  expect(second).toHaveBeenCalledOnce();
+
+  fireEvent.click(trigger, { detail: 0 });
+  const focused = screen.getByRole("menuitem", { name: "编辑" });
+  fireEvent.focus(focused);
+  fireEvent.keyDown(focused, { key });
+  expect(second).toHaveBeenCalledTimes(2);
+  expect(first).toHaveBeenCalledOnce();
 });
 
 it("searchable 支持实时过滤、空态展示、搜索框内键盘选择以及关闭后清空查询", () => {

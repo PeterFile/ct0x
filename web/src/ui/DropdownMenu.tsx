@@ -506,6 +506,7 @@ function DropdownMenuPanel({
                         data-active={isActive ? "true" : undefined}
                         data-tone={item.tone === "danger" ? "danger" : undefined}
                         className="ui-dropdown-item outline-none"
+                        onFocus={() => setActiveId(item.id)}
                         onPointerMove={() => {
                           if (!item.disabled && activeId !== item.id) setActiveId(item.id);
                         }}
@@ -657,7 +658,7 @@ export function DropdownMenu({
       }
       triggerProps.onClick?.(event);
       if (event.defaultPrevented) return;
-      setInitialEdge(null);
+      setInitialEdge(event.detail === 0 ? "first" : null);
       setOpen(!isOpen);
     },
     onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {

@@ -40,7 +40,6 @@
   color: var(--color-secondary);
   font-size: var(--text-meta);
 }
-.experience-editor .ops-fields > footer .ui-callout,
 .experience-editor .ops-fields > footer > p {
   max-height: 18dvh;
   overflow: auto;

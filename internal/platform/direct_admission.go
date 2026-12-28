@@ -162,7 +162,7 @@ func (s *Service) claimDirect(ctx context.Context, id domain.ID) (job directJob,
 				return err
 			}
 			t.State, t.Reason, t.UpdatedAt = domain.RunNotStarted, "私聊授权已失效", now()
-			return tx.UpdateDirectTurn(t, "")
+			return updateDirectOutcome(tx, t)
 		}
 		job.chat = c
 		job.files, err = tx.DirectMessageFiles(c.ID, t.MessageID)

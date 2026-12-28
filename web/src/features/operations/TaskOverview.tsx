@@ -113,7 +113,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         </Button>} />}
     </div>
     <div className="task-byline">
-      <Badge className="ui-badge" data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
+      <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
         {taskStatusLabel(task)}
       </Badge>
       {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
