@@ -2,6 +2,7 @@ import { useState } from "react";
 import { projectPath } from "../../api/client";
 import type { Project, ProjectRepository, TaskInput } from "../../api/types";
 import { useRead, type ApiRequest } from "./shared";
+import { Disclosure } from "../../ui/Accordion";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import "./task-dependency-field.css";
@@ -44,10 +45,8 @@ export function TaskRepositoryField({ choices, disabled, onChange }: {
     onChange(remaining.length ? remaining : undefined);
   }
   return <div className="task-repository-field">
-    <details className="task-dependency-field" open={open}>
-      <summary onClick={event => { event.preventDefault(); setOpen(!open); }}>
-        <span>工作仓库</span><small>{summary}</small>
-      </summary>
+    <Disclosure variant="plain" className="task-dependency-field" open={open} onOpenChange={setOpen}
+      label={<><span>工作仓库</span><small>{summary}</small></>}>
       {open && !!repositories.length && <fieldset aria-label="工作仓库" className="dependency-choices" disabled={disabled}>
         <small>勾选后仅使用所选仓库，每仓有独立工作树。先选的仓库是起始目录。</small>
         <div className="dependency-options">
@@ -64,7 +63,7 @@ export function TaskRepositoryField({ choices, disabled, onChange }: {
           })}
         </div>
       </fieldset>}
-    </details>
+    </Disclosure>
     {loading && <small role="status">正在核对仓库…</small>}
     {error && <AlertBanner size="sm" variant="danger" title={<>仓库读取失败，{error}</>}
       action={{ label: "重新读取仓库", onClick: retry, disabled: loading }} />}

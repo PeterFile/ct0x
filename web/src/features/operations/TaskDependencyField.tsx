@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { TaskGraph, TaskGraphNode } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
@@ -63,13 +64,10 @@ export function TaskDependencyField({ path, request, revision = 0, ...selection 
   const count = selection.selected.length;
   const [open, setOpen] = useState(count > 0);
   const graph = useRead<TaskGraph>({ request, revision }, open ? path + "/task-graph" : undefined, "retain");
-  return <details className="task-dependency-field" open={open}>
-    <summary onClick={event => { event.preventDefault(); setOpen(!open); }}>
-      <span>前置任务</span>
-      <small>{count ? `已选 ${count} 项` : "选填"}</small>
-    </summary>
+  return <Disclosure variant="plain" className="task-dependency-field" open={open} onOpenChange={setOpen}
+    label={<><span>前置任务</span><small>{count ? `已选 ${count} 项` : "选填"}</small></>}>
     {open && <Data {...graph} label="前置任务">
       {graph.data && <DependencyChoices {...selection} nodes={graph.data.nodes} disabled={selection.disabled || !!graph.error} />}
     </Data>}
-  </details>;
+  </Disclosure>;
 }

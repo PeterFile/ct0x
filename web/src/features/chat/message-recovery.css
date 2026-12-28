@@ -14,7 +14,7 @@
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.message-recovery .ops-reconcile-controls > section,
+.message-recovery .ops-reconcile-controls > .ui-accordion-content > div > section,
 .message-recovery > p + p { margin-top: 8px; }
 .message-recovery [role=alert] { color: var(--color-danger); }
 @media (pointer: coarse) {

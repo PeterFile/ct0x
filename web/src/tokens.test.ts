@@ -253,11 +253,18 @@ describe("design tokens and base cascade", () => {
     expect(extractCssBlock(operationsSource, ".ops .ops-index .channel-todos-toggle:hover:not(:disabled)")).toContain("color: var(--color-heading);");
     expect(extractCssBlock(operationsSource, ".ops .task-group > summary:hover")).toContain("color: var(--color-heading);");
 
-    const chevronBlock = extractCssBlock(operationsSource, ".ops .task-group > summary::after");
-    expect(chevronBlock).toContain("width: 6px;");
-    expect(chevronBlock).toContain("height: 6px;");
-    expect(chevronBlock).toContain("margin-inline: 3px 2px;");
-    expect(chevronBlock).toContain("border-width: 1.5px;");
+    const chevron = ".ops .task-group > summary > .ui-accordion-chevron";
+    const chevronBlock = extractCssBlock(operationsSource, chevron);
+    expect(chevronBlock).toContain("order: -1;");
+    expect(chevronBlock).toContain("width: 14px;");
+    expect(chevronBlock).toContain("height: 14px;");
+    expect(chevronBlock).toContain("margin-inline: 0;");
+    expect(chevronBlock).toContain("transform: rotate(-90deg);");
+    expect(extractCssBlock(operationsSource, ".ops .task-group[open] > summary > .ui-accordion-chevron")).toContain("transform: rotate(0deg);");
+    const stroke = extractCssBlock(operationsSource, chevron + " path");
+    expect(stroke).toContain("stroke-width: 1.5px;");
+    expect(stroke).toContain("vector-effect: non-scaling-stroke;");
+    expect(operationsSource).not.toContain(".task-group > summary::after");
 
     expect(operationsSource).not.toContain(".task-list-toolbar select");
   });

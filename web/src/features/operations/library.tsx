@@ -203,16 +203,15 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
     const limit = report?.id === item.id ? 24 : 120;
     return formatDateTime(item.created_at) + " " + text.slice(0, limit).join("") + (text.length > limit ? "…" : "");
   }
-  return <details className="experience-work" open={expanded}>
-    <summary onClick={event => {
-      event.preventDefault();
+  return <Disclosure variant="plain" className="experience-work" open={expanded}
+    onOpenChange={open => {
       setOpened(true);
-      setExpanded(current => !current);
-    }}>
+      setExpanded(open);
+    }} label={<>
       关联任务与报告<small>（选填）</small>
       {!expanded && task && <span>{task.title}{report && " " + describe(report)}</span>}
       {!expanded && unresolved && <span className="work-error">有未核实的关联</span>}
-    </summary>
+    </>}>
     {opened && <div className="experience-work-fields">
       <SourceSelect name="task_id" label="来源任务" items={choices} selected={task} describe={item => item.title}
         onPick={item => {
@@ -233,7 +232,7 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
         {reports.controls}
       </>}
     </div>}
-  </details>;
+  </Disclosure>;
 }
 
 type DetailProps = ViewProps & { item: ProjectExperience; path: string; origin: { keyword: string; before?: string } };
@@ -253,14 +252,13 @@ function RetireExperience({ item, path, scope, context, write }: ViewProps & { i
   const [orderError, setOrderError] = useState(false);
   const reference = item.confirmation_message_id ? "确认消息" : item.memory_source?.system_receipt ? "系统确认记录" : "原始消息";
   const subject = `「${item.problem}」（${item.applicable_version || "当前版本"}）`;
-  return <details className="experience-retire" open={expanded} onChangeCapture={event => {
-    if (event.target instanceof HTMLSelectElement && event.target.name === "retirement_message_id") setOrderError(false);
-  }}>
-    <summary className="danger" onClick={event => {
-      event.preventDefault();
+  return <Disclosure variant="plain" className="experience-retire" label="停用经验" summaryProps={{ className: "danger" }}
+    open={expanded} onOpenChange={open => {
       setOpened(true);
-      setExpanded(current => !current);
-    }}>停用经验</summary>
+      setExpanded(open);
+    }} onChangeCapture={event => {
+      if (event.target instanceof HTMLSelectElement && event.target.name === "retirement_message_id") setOrderError(false);
+    }}>
     {opened && <Form readOnly={!!context.readOnly || write.busy} onSubmit={data => {
       const body: RetireExperienceInput = {
         retirement_message_id: value(data, "retirement_message_id"), replacement_version: optional(data, "replacement_version"),
@@ -280,7 +278,7 @@ function RetireExperience({ item, path, scope, context, write }: ViewProps & { i
         <p className="experience-order">停用决定须晚于{reference}。</p>}
       <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
     </Form>}
-  </details>;
+  </Disclosure>;
 }
 
 function ShareExperience({ item, scope, path, context, write, origin }: DetailProps & { scope: Scope }) {
@@ -294,8 +292,7 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
   const recipient = personChoices({ people, options: recipients }).find(person => person.id === selected);
   const invalid = !!selected && !recipient;
   const empty = !local ? "请回到来源频道选择成员。" : "本频道暂无可接收经验的成员。";
-  return <details className="experience-share">
-    <summary>发送经验给成员</summary>
+  return <Disclosure variant="plain" className="experience-share" label="发送经验给成员">
     <Form readOnly={!!context.readOnly || write.busy} onSubmit={async data => {
       if (!recipient || context.loadingMembers || value(data, "recipient_member_id") !== recipient.id) return;
       setNotice(undefined);
@@ -323,5 +320,5 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
       onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id: notice.id })}>
       查看投递通知
     </Button>}
-  </details>;
+  </Disclosure>;
 }

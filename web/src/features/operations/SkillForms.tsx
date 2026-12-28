@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import type { SkillInput, SkillSnapshot } from "../../api/types";
 import type { useSkillDraft } from "./skill-draft";
+import { Disclosure } from "../../ui/Accordion";
 import { Check, Form, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
@@ -63,8 +64,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
 export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Props & { skill: SkillSnapshot; refreshing: boolean }) {
   const projectOnly = skill.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
   const archived = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
-  return <details className="skill-promotion">
-    <summary>提升为全局技能</summary>
+  return <Disclosure variant="plain" className="skill-promotion" label="提升为全局技能">
     <Form readOnly={archived || refreshing || write.busy || !skill.project_id} onSubmit={async data => {
       if (!data.has("confirm") || !skill.project_id || skill.content === undefined) return;
       const body: SkillInput = {
@@ -83,5 +83,5 @@ export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Pro
       <Check label={skill.resources?.length ? "确认允许在全局技能库复用此正文和资源" : "确认允许在全局技能库复用此正文"} name="confirm" required />
       <Submit label="确认提升" busy={write.busy} primary />
     </Form>
-  </details>;
+  </Disclosure>;
 }

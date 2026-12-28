@@ -272,8 +272,18 @@ it("从回执进入对账时展开原轮核验，不自动提交或打开追踪"
   const request = api({ ["GET " + logs + "?member_id=worker"]: page(detail), ["GET " + runPath + "/turn"]: detail });
   render(<OperationsPanel section="runs" revision={0} members={[]} request={request as ApiRequest}
     focusedRun={{ id: "turn", member: "worker", name: "数据成员", target: "reconcile" }} />);
-  expect(await screen.findByText("核对原运行")).toHaveFocus();
-  expect(screen.getByRole("button", { name: "一级对账 核验进程" })).toBeVisible();
+  const trigger = await screen.findByText("核对原运行");
+  expect(trigger).toHaveFocus();
+  const verify = screen.getByRole("button", { name: "一级对账 核验进程" });
+  expect(verify).toBeVisible();
+  fireEvent.click(screen.getByText("进程诊断"));
+  expect(screen.getByText("进程号 PID")).toBeVisible();
+  fireEvent.click(trigger);
+  expect(verify).not.toBeVisible();
+  expect(screen.getByText("进程号 PID")).not.toBeVisible();
+  fireEvent.click(trigger);
+  expect(verify).toBeVisible();
+  expect(screen.getByText("进程号 PID")).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
   expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
 });
@@ -301,6 +311,7 @@ it("同一会话只显示一个摘要，按需切换历史轮次并保留会话�
   fireEvent.click(await detail.findByRole("button", { name: /第一次导出/ }));
   expect(await detail.findByText("历史进度")).toBeVisible();
   expect(detail.getByText(/切换轮次.*正在查看历史轮次/)).toHaveFocus();
+  expect(detail.queryByText("第一次导出")).toBeNull();
   expect(detail.getByText("最近一轮")).toBeVisible();
   expect(detail.getByText("1,239 Token")).toBeVisible();
   expect(index.getAllByRole("button")).toHaveLength(1);

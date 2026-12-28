@@ -636,14 +636,14 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
     return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</span>;
   }
 
-  return <details className="ops-reconcile-controls" open={!!focusRef}><summary ref={focusRef}>
-    {inline ? <span className="reconcile-caption">{label}<small>核对不会重发原消息</small></span> :
-      label ?? <span className="reconcile-caption">
-        <span>{attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果"}</span>
-        <small className="reconcile-preview">{attempt.state === "cancel_requested" ?
-          "先核验进程，确认停止前保留执行锁" : "先核验进程，可能直接结算并释放执行锁"}</small>
-      </span>}
-  </summary><section>
+  const caption = inline ? <span className="reconcile-caption">{label}<small>核对不会重发原消息</small></span> :
+    label ?? <span className="reconcile-caption">
+      <span>{attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果"}</span>
+      <small className="reconcile-preview">{attempt.state === "cancel_requested" ?
+        "先核验进程，确认停止前保留执行锁" : "先核验进程，可能直接结算并释放执行锁"}</small>
+    </span>;
+  return <Disclosure variant="plain" className="ops-reconcile-controls" open={!!focusRef}
+    summaryProps={{ ref: focusRef }} label={caption}><section>
     <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。有原生执行变更时需再确认。{!inline && "原消息不会重发。"}</p>
     {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
     <Disclosure label="进程诊断"><Facts rows={[
@@ -667,5 +667,5 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
       <Submit label="一级对账 核验进程" busy={write.busy} primary />
     </Form>}
-  </section></details>;
+  </section></Disclosure>;
 }

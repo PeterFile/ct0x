@@ -146,6 +146,11 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   const search = list.getByRole("searchbox", { name: "筛选任务" });
   const reads = request.mock.calls.length;
   expect(list.queryByRole("button", { name: "清空筛选" })).toBeNull();
+  const running = list.getByText("进行中", { selector: "summary" });
+  expect(running.querySelectorAll("svg")).toHaveLength(1);
+  expect(running.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  fireEvent.click(running);
+  expect(row).not.toBeVisible();
   fireEvent.change(search, { target: { value: "林青" } });
   expect(list.getByText("修复导出排序")).toBeVisible();
   expect(list.queryByText("待你处理")).toBeNull();
@@ -153,6 +158,9 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(search).toHaveFocus();
   expect(search).toHaveValue("");
   expect(list.getByText("待你处理")).toBeVisible();
+  expect(list.getByText("修复导出排序")).not.toBeVisible();
+  fireEvent.click(list.getByText("进行中", { selector: "summary" }));
+  expect(list.getByText("修复导出排序")).toBeVisible();
   fireEvent.change(search, { target: { value: "无匹配" } });
   expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
   expect(list.getByRole("status")).toHaveTextContent(/^本页任务与待办无匹配$/);
