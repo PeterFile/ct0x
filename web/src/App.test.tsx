@@ -2109,6 +2109,8 @@ it("重新读取暂存记录时通知与设置计数同步，不影响待答", a
   expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
   localStorage.setItem(key, JSON.stringify(drafts));
   fireEvent.click(view.getByRole("button", { name: "重新读取" }));
+  const journal = within(view.getByRole("region", { name: "写入待确认" }));
+  expect(journal.getByRole("group", { name: "本浏览器的暂存记录" })).toHaveFocus();
   expect(view.getAllByRole("article")).toHaveLength(2);
   expect(count()).toHaveTextContent("2");
   expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");

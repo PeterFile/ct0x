@@ -121,6 +121,14 @@ button.schedule-summary[aria-expanded="true"] { background: var(--color-selected
   font-size: var(--text-meta);
   color: var(--color-secondary);
 }
+.schedule-inspection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-1);
+  font-size: var(--text-compact);
+  line-height: var(--leading-chat);
+}
+.schedule-inspection button { justify-self: start; }
 .schedule-preview {
   padding-block: var(--space-3);
   border-block: var(--border-rule);

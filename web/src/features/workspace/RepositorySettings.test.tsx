@@ -68,17 +68,24 @@ it("读取失败保留重试入口，脚本不可读时仍可撤销旧信任，�
   await open();
   expect(await screen.findByText(/无法读取/)).toBeVisible();
   expect(screen.queryByText("尚未添加仓库")).toBeNull();
+  expect(screen.getByRole("button", { name: "添加仓库" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "重新读取仓库" }));
-  fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
+  const row = await screen.findByRole("button", { name: "管理仓库 界面" });
+  expect(screen.getByRole("heading", { name: /项目仓库/ })).toHaveFocus();
+  fireEvent.click(row);
   expect(await screen.findByText(/无法读取/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "撤销信任" }));
   await waitFor(() => expect(screen.queryByRole("button", { name: "撤销信任" })).toBeNull());
   expect(trusted).toBe(false);
+  await waitFor(() => expect(screen.getByText("已撤销信任。").closest('[role="status"]')).toBeVisible());
   fireEvent.click(screen.getByRole("button", { name: "移除仓库" }));
+  expect(screen.queryByText("已撤销信任。")).toBeNull();
   expect(screen.getByText(/保留本机目录/)).toBeVisible();
   expect(removed).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "确认移除" }));
-  expect(await screen.findByText("尚未添加仓库")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("尚未添加仓库")).toBeVisible());
+  expect(screen.getByRole("status")).toHaveTextContent("已移除仓库，保留本机目录。");
+  expect(screen.queryByRole("button", { name: "关闭通知" })).toBeNull();
   expect(removed).toBe(true);
 });
 

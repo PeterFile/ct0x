@@ -68,6 +68,22 @@ it("复制登录命令失败后可重试，提示随结果更新且不会检查�
   expect(request).toHaveBeenCalledOnce();
 });
 
+it("没有账号或额度能力时仍可刷新列表，读到默认账号后显示标记", async () => {
+  const catalog = vi.fn().mockResolvedValueOnce([providerStatus]).mockResolvedValue([accountDriver("codex", "Codex")]);
+  const list = vi.fn().mockResolvedValueOnce([]).mockResolvedValue([{ ...account, default: true }]);
+  const request = async (path: string) => path === "/api/v1/providers" ? catalog() : list();
+  render(<OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />);
+  await act(() => vi.dynamicImportSettled());
+  const empty = await screen.findByText("当前服务商均未提供账号管理或额度查询。");
+  expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
+  expect(screen.queryByRole("button", { name: "选择成员" })).toBeNull();
+  await click("刷新列表");
+  const row = await screen.findByRole("article", { name: "工作账号" });
+  expect(within(row).getByRole("heading")).toHaveTextContent("默认");
+  expect(within(row).getByRole("button", { name: "管理" })).toBeEnabled();
+  expect(empty).not.toBeInTheDocument();
+});
+
 it("保留未登记和没有账号能力的历史账号，不提供登录、管理或新增入口", async () => {
   await show(async () => [{ ...account, provider_id: "retired" }, { ...account, id: "other", provider_id: "local", label: "历史" }]);
   for (const name of ["retired", "本机助手"]) {

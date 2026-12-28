@@ -193,6 +193,59 @@ it("分类键盘浏览不改变当前列表，确认后才读取一次已答回�
   expect(read).toHaveBeenCalledWith(expect.stringContaining("status=answered"), expect.anything());
 });
 
+it("按真实项目筛选未读，不提前取消息或提供批量确认，来源消失后回到全部", () => {
+  const read = vi.fn();
+  vi.stubGlobal("fetch", read);
+  const area = { ...first, subarea_id: "export", subarea_name: "导出", unread: 3, through_message_id: "d" };
+  const view = render(panel([first, area, other]));
+  const all = screen.getByRole("tab", { name: /全部.*5/ });
+  expect(all).toHaveAttribute("aria-selected", "true");
+  fireEvent.keyDown(all, { key: "ArrowRight", isComposing: true });
+  expect(all).toHaveAttribute("aria-selected", "true");
+  fireEvent.keyDown(all, { key: "ArrowRight" });
+  expect(screen.getByRole("tab", { name: /支付.*4/ })).toHaveFocus();
+  expect(button("支付 / 日常 / 导出")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "结算 / 日常" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "全部标为已读" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /确认此项|确认 .* 项/ })).toBeNull();
+  expect(screen.queryByRole("progressbar")).toBeNull();
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(read).not.toHaveBeenCalled();
+  view.rerender(panel([other, { ...other, project_id: "p3", project_name: "账本" }], 2));
+  expect(screen.getByRole("tab", { name: /全部.*2/ })).toHaveAttribute("aria-selected", "true");
+  expect(button("全部标为已读")).toBeEnabled();
+  expect(button("账本 / 日常")).toBeVisible();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it.each(["private", "other"])("私聊筛选沿用原消息边界，只接受当前私聊回执 %s", async id => {
+  const chat = { id: "private", title: "草稿", bot_id: "bot", bot_name: "助手", bot_avatar: { shape: "circle", tint: "blue" },
+    created_at: "", updated_at: "", unread: 2, first_unread_message_id: "start", last_message_id: "end" };
+  const onDirect = vi.fn();
+  const read = vi.fn(async () => Response.json({ ...chat, id, unread: 0, through_message_id: "end" }));
+  vi.stubGlobal("fetch", read);
+  render(<Inbox summary={summarizeInbox([first, other], [chat])} count={0} items={[]} waiting={new Set()} loading={false}
+    revision={0} messageRevision={1} onClose={vi.fn()} onJump={vi.fn()} onDirect={onDirect} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: /全部.*4/ })).toBeVisible();
+  fireEvent.click(screen.getByRole("tab", { name: /私聊.*2/ }));
+  expect(screen.queryByRole("button", { name: "支付 / 日常" })).toBeNull();
+  fireEvent.click(button("私聊 草稿"));
+  expect(onDirect).toHaveBeenCalledExactlyOnceWith("private", "start");
+  expect(read).not.toHaveBeenCalled();
+  fireEvent.click(button("标为已读 私聊 草稿"));
+  if (id === chat.id) {
+    expect(await screen.findByText("私聊 草稿 已标为已读")).toBeVisible();
+    expect(pendingWrites()).toEqual([]);
+  } else {
+    expect(await screen.findByRole("alert")).toHaveTextContent("私聊回执与原请求不符");
+    expect(screen.queryByText("私聊 草稿 已标为已读")).toBeNull();
+    expect(pendingWrites()).toMatchObject([{ path: "/api/v1/direct-chats/private/read", body: { through_message_id: "end" } }]);
+  }
+  expect(read).toHaveBeenCalledExactlyOnceWith("/api/v1/direct-chats/private/read", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ through_message_id: "end" }),
+  }));
+});
+
 it("同来源多题先列摘要，题名切换共享原稿，待确认单独标明", () => {
   const decision: Decision = { ...first, id: "d", kind: "decision", status: "open", version: 1, relay: "origin_channel",
     author_member_id: "m", source_message_id: "msg", created_at: "2026-12-01T00:00:00Z", question: { text: "是否纳入周末？" } };

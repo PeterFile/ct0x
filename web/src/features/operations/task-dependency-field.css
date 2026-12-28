@@ -60,10 +60,10 @@
   font: var(--text-meta)/1.4 var(--font-mono);
   color: var(--color-secondary);
 }
-.task-repository-field [role=alert] {
+.task-repository-field > [role=alert] { margin-block-start: var(--space-1); }
+.task-repository-field > small[role=alert] {
   display: flex;
   flex-wrap: wrap;
-  margin-block-start: var(--space-1);
   color: var(--color-danger);
   font-size: var(--text-meta);
 }

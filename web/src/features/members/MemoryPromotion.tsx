@@ -3,6 +3,7 @@ import type { BotMemory, MemoryItem } from "../../api/botMemory";
 import { ApiError, errorText } from "../../api/client";
 import { activeMemory, confirmPromotion, previewPromotion, type PromotionFields,
   type PromotionPreview, type PromotionSource } from "../../api/memoryPromotion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -70,8 +71,8 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
       </label>
     </div>
     {loading && <p role="status">正在读取项目和频道…</p>}
-    {(error || unavailable) && <p role="alert">{error || "原项目或频道已不可用。"}
-      <Button type="button" variant="link" onClick={scopes.retry}>重新读取范围</Button></p>}
+    {(error || unavailable) && <AlertBanner size="sm" variant="danger" title={error || "原项目或频道已不可用。"}
+      action={{ label: "重新读取范围", onClick: scopes.retry }} />}
     {field("problem")}
     {field("decision", 4)}
     <div className="memory-scopes">{field("component")}{field("applicable_version")}</div>
@@ -209,8 +210,8 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
           <>复用原始消息 <code>{preview.original_message_id}</code>，不会新增频道消息或唤醒成员。</>}</p>}
         {"error" in step && step.error && <p role="alert">{step.error}
           {pending ? "原请求仅在本次编辑期间保留。" : "草稿已保留，请核对后重新预览。"}</p>}
-        {!pending && !saving && (readError ? <p role="alert">{readError}
-          <Button type="button" variant="link" onClick={reload}>重新读取记忆</Button></p> :
+        {!pending && !saving && (readError ? <AlertBanner size="sm" variant="danger" title={readError}
+          action={{ label: "重新读取记忆", onClick: reload }} /> :
           stale && <div role="alert">记忆已变更，草稿已保留。{latest ? <>
             <bdi className="memory-text">最新记忆　{latest.content}</bdi>
             <Button type="button" variant="link" disabled={step.kind === "loading"} onClick={() => resume(latest)}>

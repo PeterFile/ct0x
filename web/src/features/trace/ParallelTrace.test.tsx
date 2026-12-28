@@ -106,6 +106,29 @@ it("变更跟随终态和选中轮次，日志与追踪复用摘要，忽略其�
   expect(screen.queryByRole("button", { name: summary })).toBeNull();
 });
 
+it("追踪进入本轮变更后暂停搜索快捷键，关闭子层回到原轮次", async () => {
+  panel(graph, id => id === peer.id ? { ...peer, has_changes: true } : { items: [{
+    ...scope, run_id: peer.id, member_id: peer.member_id, attempt_id: "", created_at: at(5), source: "native",
+    files: [{ key: "image", path: "图片.png", type: "add", binary: true }],
+  }] });
+  const trace = await openTrace();
+  const choice = trace.getByLabelText("切换追踪轮次");
+  fireEvent.change(choice, { target: { value: peer.id } });
+  const summary = await trace.findByRole("button", { name: /个文件有变更/ });
+  fireEvent.click(summary);
+  await act(() => vi.dynamicImportSettled());
+  const changes = screen.getByRole("dialog", { name: "本次变更" });
+  expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
+  const close = within(changes).getByRole("button", { name: "关闭变更" });
+  close.focus();
+  expect(fireEvent.keyDown(close, { key: "f", ctrlKey: true })).toBe(true);
+  expect(close).toHaveFocus();
+  fireEvent(changes, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("dialog", { name: "追踪" })).toBeVisible();
+  expect(summary).toHaveFocus();
+  expect(choice).toHaveDisplayValue("复核 第 2 轮");
+});
+
 it("仅凭真实关联打开全程，耗时不叠加并行轮次，单击成员行直达该轮步骤", async () => {
   const { request } = panel(graph, () => ({ ...peer, receipt: {
     state: "failed", finished_at: at(5), text: "内部正文",

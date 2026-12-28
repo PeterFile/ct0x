@@ -13,7 +13,7 @@
   padding-right: var(--space-1);
 }
 .direct-list .icon-button { width: 28px; height: 28px; }
-.direct-list p {
+.direct-list > p {
   margin: var(--space-1) var(--space-2);
   font-size: var(--text-meta);
   color: var(--color-secondary);

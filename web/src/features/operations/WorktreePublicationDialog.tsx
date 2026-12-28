@@ -7,6 +7,7 @@ import {
 } from "../../api/publication";
 import type { Attempt, Task, WorktreePreview } from "../../api/types";
 import type { WorktreeCopy } from "../../api/worktrees";
+import { AlertBanner } from "../../ui/Alert";
 import { Data } from "../../ui/ReadState";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -179,7 +180,7 @@ export default function WorktreePublicationDialog({ endpoint: worktreePath, tree
         {syncedHead ? <p role="status">当前副本已同步到已发布的提交，沿用原任务分支。PR 状态以 GitHub 为准。</p> :
           previousTree && <p role="status">以下是同一仓库其他工作树的发布记录，对应任务版本 {snapshot.task_revision}。</p>}
         {checkChanges && (changes.loading ? <p role="status">正在核对同步后的变更…</p> :
-          changes.error ? <p role="alert">{changes.error} <Button type="button" variant="link" onClick={changes.retry}>重试读取变更</Button></p> :
+          changes.error ? <AlertBanner size="sm" variant="danger" title={changes.error} action={{ label: "重试读取变更", onClick: changes.retry }} /> :
           !newChanges && <p>尚未核实当前副本的发布条件，请刷新 GitHub 状态。</p>)}
         <p role="status" className="publication-state">{snapshot.action && publicationActions[snapshot.action] + " · "}{stateLabels[snapshot.status]}</p>
         {snapshot.message && !feedback && <p role="alert">{snapshot.message}</p>}

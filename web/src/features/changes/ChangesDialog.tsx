@@ -5,17 +5,16 @@ import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { formatDateTime } from "../../ui/format";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { ChangeProjects } from "./ChangeProjects";
 import { changeOverview, knownLines, LineCounts, worktreeSource, type ChangeProps } from "./ChangeSummary";
-import { changeLabels, Patch } from "./Patch";
+import { changeLabels, changeTones, Patch } from "./Patch";
 import "../operations/worktree-review.css";
-
-const changeTones = { add: "success", delete: "danger", modify: "brand", rename: "warning", copy: "brand" } as const;
 
 function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
   const [retry, setRetry] = useState(0);
@@ -36,7 +35,8 @@ function RecordedDiff({ run, file }: { run: RunChanges; file: FileChange }) {
     {file.preexisting === undefined && <p className="muted">无法确认该文件在运行前是否已有改动。</p>}
     {(file.partial || data?.partial) && <p className="change-warning">差异记录不完整。</p>}
     {file.binary ? <p>二进制文件，无法显示文本差异。</p> : error ?
-      <p role="alert">{error} <Button variant="secondary" type="button" onClick={() => setRetry(n => n + 1)}>重试读取差异</Button></p>
+      <AlertBanner size="sm" variant="danger" title={error}
+        action={{ label: "重试读取差异", onClick: () => setRetry(n => n + 1) }} />
       : data ? <Patch data={file.partial && !data.partial ? { ...data, partial: true } : data} /> : <p role="status">正在读取差异…</p>}
   </section>;
 }
@@ -55,7 +55,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
   const context = useScrollableContent<HTMLDivElement>(run);
   const files = useScrollableContent<HTMLElement>(run);
   const details = useScrollableContent<HTMLElement>(run);
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const origin = useRef<HTMLParagraphElement>(null);
   const [visible, setVisible] = useState(false);
   const [selected, setSelected] = useState<string | undefined>(initialKey);
@@ -66,7 +66,6 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
   const sharedOrigin = visible && run.files.every(file => file.attribution && file.attribution !== "conflict");
   const date = new Date(run.created_at);
   const conflicts = run.files.some(file => file.attribution === "conflict");
-  useEffect(() => openDialogStep(dialog.current!, trigger.current), [trigger]);
   useEffect(() => {
     if (!origin.current || typeof IntersectionObserver === "undefined") return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -76,9 +75,8 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
     return () => observer.disconnect();
   }, []);
 
-  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-review changes-dialog" aria-label="本次变更"
-    data-single={single || undefined} onClose={onClose}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+  return createPortal(<DialogSurface {...dialog} trigger={trigger.current} className="ui-dialog worktree-review changes-dialog"
+    aria-label="本次变更" data-single={single || undefined}>
     <div className="worktree-review-layout">
       <header className="ui-dialog-header worktree-review-header">
         <div>
@@ -91,7 +89,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
             {run.partial && <p className="change-warning">记录不完整，仅显示已保留的变更。</p>}
           </div>
         </div>
-        <Button type="button" variant="icon" aria-label="关闭变更" onClick={() => dialog.current?.close()}>
+        <Button type="button" variant="icon" aria-label="关闭变更" onClick={dialog.onDismiss}>
           <Icon name="close" size={16} />
         </Button>
       </header>
@@ -117,11 +115,11 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
       </div>
       <footer ref={details} className="changes-origin">
         {onSelectFile && <Button type="button" variant="secondary" onClick={() => {
-          onClose();
+          dialog.onDismiss();
           onSelectFile(run, current);
         }}>打开项目变更</Button>}
         {onLocate && run.trigger_message_id && <Button type="button" variant="secondary" onClick={() => {
-          dialog.current?.close();
+          dialog.onDismiss();
           onLocate(run.trigger_message_id);
         }}>定位触发消息</Button>}
         <Disclosure variant="plain" className="changes-origin-details" label="查看来源标识">
@@ -136,5 +134,5 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
         </Disclosure>
       </footer>
     </div>
-  </dialog>, document.body);
+  </DialogSurface>, document.body);
 }

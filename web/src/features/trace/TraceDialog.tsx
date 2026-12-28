@@ -5,6 +5,8 @@ import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { DialogSurface } from "../../ui/Dialog";
+import { openDialogStep } from "../../ui/dialogStep";
 import { Select } from "../../ui/Select";
 import { EmptyState } from "../../ui/EmptyState";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
@@ -12,7 +14,6 @@ import { RunMessageLinks } from "../operations/RunMessageLinks";
 import { id, type PanelContext, useRead } from "../operations/shared";
 import { hasRelations, matchesRun, measuredRun, type RunTrace } from "./models";
 import { collaborationTrace, duration, projectReplayMetrics, runTrace, type TraceStepIcon } from "./trace";
-import { openDialogStep } from "../../ui/dialogStep";
 import { Input } from "../../ui/Input";
 import { TraceUsage } from "./TraceUsage";
 import "./trace.css";
@@ -100,6 +101,7 @@ export default function TracePortal(props: Props) {
 
 export function TraceDialog({ trigger, run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [closed, setClosed] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
   const [query, setQuery] = useState("");
@@ -159,19 +161,15 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
     search.current?.focus();
   }
 
-  useEffect(() => openDialogStep(dialog.current!, trigger?.current), [trigger]);
+  useEffect(() => {
+    if (!closed) return openDialogStep(dialog.current!, trigger?.current);
+  }, [closed, trigger]);
 
-  return <dialog ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}
-    onClose={event => {
-      if (event.target === event.currentTarget && !event.currentTarget.dataset.suspended && !event.currentTarget.open) onClose();
-    }} onKeyDown={event => {
+  return <DialogSurface ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
+    onClose={() => setClosed(true)} onExitComplete={onClose}
+    onKeyDown={event => {
       if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
-      if (event.key === "Escape") event.stopPropagation();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
-        if (event.key === "Escape") event.preventDefault();
-        return;
-      }
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (event.key === "Escape" && event.target === search.current && query) {
         event.preventDefault();
         clearSearch();
@@ -219,7 +217,7 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           title="无法查看该轮步骤，请返回协作全程。" /> :
           <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
     </div>
-  </dialog>;
+  </DialogSurface>;
 }
 
 type BoardProps = {

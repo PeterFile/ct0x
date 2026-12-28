@@ -14,15 +14,6 @@
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.message-recovery-error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 10px;
-  color: var(--color-danger);
-  font-size: var(--text-compact);
-  overflow-wrap: anywhere;
-}
 .message-recovery .ops-reconcile-controls > section,
 .message-recovery > p + p { margin-top: 8px; }
 .message-recovery [role=alert] { color: var(--color-danger); }

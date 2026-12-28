@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import type { BranchSource } from "./api/types";
+import type { InspectionGrant, InspectionReference } from "./api/suggestions";
 import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
 import { eventKey, useEvents } from "./api/events";
@@ -194,7 +195,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
   const [pane, setPane] = useState<"list" | "chat">(directId || selection.projectId || initial.panel ? "chat" : "list");
   const [jump, setJump] = useState<Target | undefined>(() => initial.source && sourceTarget(initial.source, 1));
-  const [suggestionTrigger, setSuggestionTrigger] = useState<HTMLButtonElement>();
+  const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement; report?: InspectionReference }>();
   const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
   const deadLetterButton = useRef<HTMLButtonElement>(null);
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
@@ -303,7 +304,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
-  const [selectedSchedule, selectSchedule] = useState<string>();
+  const [selectedSchedule, selectSchedule] = useState<string | InspectionGrant>();
   const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; memory?: boolean; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
@@ -417,6 +418,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
     setDocumentTarget(undefined);
   }, [documentTarget, page]);
+
+  useEffect(() => {
+    if (suggestions?.report && page !== "schedules") setSuggestions(undefined);
+  }, [page, suggestions]);
 
   useEffect(() => cancelSearch, []);
 
@@ -1054,7 +1059,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
-    <button type="button" className="notification-button" aria-haspopup="dialog" onClick={event => setSuggestionTrigger(event.currentTarget)}>
+    <button type="button" className="notification-button" aria-haspopup="dialog" onClick={event => setSuggestions({ trigger: event.currentTarget })}>
       <Icon name="brain" size={15} /><span className="inbox-trigger-label">主动建议</span>
     </button>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
@@ -1083,6 +1088,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+      openInspection={(report, trigger) => setSuggestions({ report, trigger })}
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
       refresh={() => { refreshDirect(); invalidate("project"); }}
@@ -1315,13 +1321,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
-        {suggestionTrigger && <Suggestions trigger={suggestionTrigger} projects={availableProjects}
+        {suggestions && <Suggestions {...suggestions} projects={availableProjects}
           projectError={projects.error} projectId={projectId || direct?.project_id}
           revision={projectRevision + revision("channel") + revision("member") + revision("bot")}
-          onRefresh={() => invalidate("project")} onClose={() => setSuggestionTrigger(undefined)}
+          onRefresh={() => invalidate("project")} onClose={() => setSuggestions(undefined)}
+          onSchedule={grant => {
+            setSuggestions(undefined);
+            selectSchedule(grant);
+            setPanel(undefined);
+            setPage("schedules");
+          }}
           onAccepted={() => { invalidate("task"); invalidate("message"); }}
           onLocate={({ project_id, channel_id, task_id, message_id }) => {
-            setSuggestionTrigger(undefined);
+            setSuggestions(undefined);
             navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
             if (task_id && !message_id) {
               setFocusedTask({ id: task_id, ticket: ++ticket.current });

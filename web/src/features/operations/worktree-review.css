@@ -88,8 +88,12 @@
 }
 .worktree-review-files ul button:hover:not(:disabled) { background: var(--color-hover); color: var(--color-heading); }
 .worktree-review-files ul button[aria-pressed=true] { background: var(--color-selected); color: var(--color-heading); }
-.worktree-review-files ul button span { font-family: var(--font-mono); font-size: var(--text-compact); overflow-wrap: anywhere; }
-.worktree-review-files ul button small { flex: none; }
+.worktree-review-files ul button > span:first-child {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-compact);
+  overflow-wrap: anywhere;
+}
 .worktree-review-file-pages {
   padding-top: var(--space-2);
   border-top: var(--border-rule);
@@ -101,12 +105,6 @@
   font-size: var(--text-meta);
   border-radius: var(--radius-sm);
 }
-.worktree-review-files [data-change=add]:not(.ui-badge) { color: var(--color-success); }
-.worktree-review-files [data-change=delete]:not(.ui-badge) { color: var(--color-danger); }
-.worktree-review-files [data-change=modify]:not(.ui-badge) { color: var(--color-accent); }
-.worktree-review-files [data-change=rename]:not(.ui-badge) { color: var(--color-warning); }
-.worktree-review-files [data-change=copy]:not(.ui-badge) { color: var(--color-link); }
-.worktree-review-files .ui-badge[data-change=copy] { color: var(--color-link); }
 .worktree-review-diff { align-self: stretch; overflow: auto; background: var(--color-canvas); min-inline-size: 0; }
 .worktree-review-diff h3 {
   position: sticky;
@@ -119,7 +117,7 @@
   font-family: var(--font-mono);
   font-size: var(--text-compact);
 }
-.worktree-review-diff > p, .worktree-review-notice { padding: var(--space-3) var(--space-4); }
+.worktree-review-diff > :is(p, .ui-kit), .worktree-review-notice { padding: var(--space-3) var(--space-4); }
 .worktree-review-diff .diff { min-inline-size: 100%; inline-size: max-content; font-size: var(--text-compact); }
 .worktree-review-diff .diff-gutter {
   color: var(--color-muted);
@@ -340,8 +338,7 @@
 .worktree-review-task .worktree-review-files :is(h3, p) { padding-inline: 8px; margin: 0; }
 .worktree-review-task .worktree-review-files p { font-size: var(--text-compact); color: var(--color-secondary); }
 .worktree-review-task .worktree-review-files li button { min-height: 32px; }
-.worktree-review-task .worktree-review-files li button small { max-width: 46%; }
-.worktree-review-task .worktree-review-files li button span { white-space: pre-wrap; }
+.worktree-review-task .worktree-review-files li button > span:first-child { white-space: pre-wrap; }
 .worktree-review-task .worktree-review-diff { min-height: 0; overscroll-behavior: contain; }
 .worktree-file-heading {
   position: sticky;
@@ -377,8 +374,12 @@
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
-.worktree-review-task .worktree-review-pages button { font-size: var(--text-compact); }
-.worktree-review-task [role=alert] { color: var(--color-danger); overflow-wrap: anywhere; }
+.worktree-review-task .worktree-review-pages.button-row button { font-size: var(--text-compact); }
+.worktree-review-task [role=alert]:not(.ui-kit) { color: var(--color-danger); overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .worktree-review-task .worktree-review-files li button,
+  .worktree-review-task .alert-action { min-height: 44px; }
+}
 @media (max-width: 46rem) {
   .worktree-review-task .worktree-review-header { padding: 8px 12px; }
   .worktree-review-task .worktree-review-files { padding-block: 6px; gap: 4px; max-block-size: 19dvh; }

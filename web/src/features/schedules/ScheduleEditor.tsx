@@ -1,6 +1,7 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, errorText, request } from "../../api/client";
 import { confirmedSchedule, schedulesPath, type Schedule, type ScheduleInput, type ScheduleTarget } from "../../api/schedules";
+import type { InspectionGrant } from "../../api/suggestions";
 import type { Bot, DirectChat, Project } from "../../api/types";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { AlertBanner } from "../../ui/Alert";
@@ -10,6 +11,7 @@ import { PageHeader } from "../../ui/PageHeader";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
 import { channelTargets, useChannelTarget } from "./ChannelTargets";
+import { useInspectionTarget } from "./InspectionTarget";
 import { buildRule, initialRule, RuleFields } from "./RuleFields";
 
 export type ScheduleChoices = {
@@ -27,13 +29,16 @@ const targets = [
   { value: "direct_chat", label: "发送到已有私聊" },
   ...channelTargets,
   { value: "memory", label: "整理记忆" },
+  { value: "inspection", label: "只读巡检" },
 ] as const;
 
-export function ScheduleEditor({ choices, close, created }: {
+export function ScheduleEditor({ choices, initialInspection, close, created }: {
+  initialInspection?: InspectionGrant;
   choices: ScheduleChoices; close: () => void; created: (plan: Schedule) => void;
 }) {
   const [title, setTitle] = useState("");
-  const [kind, setKind] = useState<ScheduleTarget["kind"]>("new_direct_chat");
+  const [kind, setKind] = useState<ScheduleTarget["kind"]>(initialInspection ? "inspection" : "new_direct_chat");
+  const inspection = useInspectionTarget(kind === "inspection", choices, initialInspection);
   const [botId, setBotId] = useState("");
   const [chatId, setChatId] = useState("");
   const [projectId, setProjectId] = useState("");
@@ -53,7 +58,8 @@ export function ScheduleEditor({ choices, close, created }: {
   const continueButton = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const locked = busy || !!pending || !!discard;
-  const dirty = !!(title || botId || chatId || projectId || Object.values(messages).some(Boolean) || channel.dirty || draft !== initialRule || authorized || pending);
+  const dirty = !!(title || botId || chatId || projectId || Object.values(messages).some(Boolean) ||
+    channel.dirty || inspection.dirty || draft !== initialRule || authorized || pending);
   const { bots, chats, projects } = choices;
   const bot = bots?.find(item => item.id === botId);
   const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only);
@@ -61,7 +67,7 @@ export function ScheduleEditor({ choices, close, created }: {
   const projectChoices = projects?.filter(item => !item.archived_at);
   const unavailable = choices.botError || (kind === "direct_chat" ? choices.chatError : kind === "new_direct_chat" && choices.projectError);
   const loading = !bots || (kind === "direct_chat" ? !chats : kind === "new_direct_chat" && !projects);
-  let target: ScheduleTarget | undefined = channel.target;
+  let target: ScheduleTarget | undefined = channel.target ?? inspection.target;
   if (bot && !loading && !unavailable) {
     if (kind === "memory" && authorized) target = { kind, bot_id: bot.id, allow_duplicate_removal: true };
     if (kind === "direct_chat" && chat && content.trim()) target = { kind, bot_id: bot.id, direct_chat_id: chat.id, content: content.trim() };
@@ -71,7 +77,7 @@ export function ScheduleEditor({ choices, close, created }: {
   }
   const valid = target && !!title.trim() && Array.from(title.trim()).length <= 120 && typeof rule !== "string";
 
-  useLayoutEffect(() => {
+  useEffect(() => {
     (discard ? continueButton : titleInput).current?.focus();
   }, [discard]);
 
@@ -141,7 +147,7 @@ export function ScheduleEditor({ choices, close, created }: {
           if (next) setKind(next.value);
           authorize(false);
         }} /></label>
-        {channel.projectField ?? <label>执行 Bot<Select value={botId} onChange={event => {
+        {channel.projectField ?? inspection.projectField ?? <label>执行 Bot<Select value={botId} onChange={event => {
           setBotId(event.target.value);
           setChatId("");
           authorize(false);
@@ -151,7 +157,7 @@ export function ScheduleEditor({ choices, close, created }: {
           {bots?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}
         </Select></label>}
       </div>
-      {channel.fields ?? <>
+      {channel.fields ?? inspection.fields ?? <>
         {unavailable ? <AlertBanner size="sm" variant="danger" title={<span id={readError}>执行目标读取失败，{unavailable}</span>}
           action={{ label: "重新读取", describedBy: readError, onClick: () => {
             editor.current?.focus({ preventScroll: true });

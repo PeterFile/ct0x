@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, query } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import type { Page, RunTarget, Scope, Task } from "../../api/types";
 import { Select } from "../../ui/Select";
@@ -61,10 +62,8 @@ export function RunDestination({ destination, targets, area, member, tasks, name
 }) {
   const { options, selected, steerable, ended, ambiguous } = destination;
   if (!area && !member) return null;
-  if (targets.failed) return <div className="button-row composer-notice">
-    <span role="alert">暂时无法核对当前运行，草稿已保留。</span>
-    <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对运行</Button>
-  </div>;
+  if (targets.failed) return <AlertBanner size="sm" variant="danger" className="composer-feedback"
+    title="暂时无法核对当前运行，草稿已保留。" action={{ label: "重新核对运行", onClick: targets.retry, disabled: targets.loading }} />;
   if (targets.loading && !options.length) return <div className="composer-arranging" role="status">正在核对当前运行…</div>;
   if (!options.length && !ended) return null;
   return <div className="run-destination" role="group" aria-label="运行中消息">

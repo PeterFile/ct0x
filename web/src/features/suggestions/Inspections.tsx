@@ -7,7 +7,9 @@ import {
 } from "../../api/suggestions";
 import type { Channel, Member, Project } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { timestamp } from "../../ui/format";
@@ -17,6 +19,7 @@ import { money } from "../usage/costs";
 
 type Props = {
   project: Project;
+  onSchedule?: (grant: InspectionGrant) => void;
   channels?: Channel[];
   reconfirm?: Pick<Suggestion, "bot_id" | "grant_id">;
   botName: (id: string) => string;
@@ -24,7 +27,7 @@ type Props = {
   write: ReturnType<typeof useWrite>;
 };
 
-function Budget({ target, report }: { target: InspectionTarget; report?: BudgetReport }) {
+export function Budget({ target, report }: { target: InspectionTarget; report?: BudgetReport }) {
   const limits = report?.limits.filter(item => item.scope === "workspace" ||
     item.scope === "project" && item.target_id === target.project_id ||
     item.scope === "member" && item.target_id === target.member_id);
@@ -88,7 +91,7 @@ function GrantForm({ project, channels, grants, report, revision, write, disable
       </Select></label>
     </div>
     {available && !available.length && <p>此项目没有可用频道，请先创建或恢复频道。</p>}
-    {members.error && <p role="alert">成员读取失败。{members.error}</p>}
+    {members.error && <AlertBanner size="sm" variant="danger" title={`成员读取失败。${members.error}`} />}
     {channel && !members.data && !members.error && <p role="status">正在读取频道成员…</p>}
     {channel && choices && !choices.length && <p>{reconfirm ?
       "此频道没有原 Bot，请更换频道或先在频道管理中加入原 Bot。" : "请先在频道管理中加入 Bot。"}</p>}
@@ -112,30 +115,35 @@ function Charge({ run }: { run: Inspection }) {
   return <>暂无费用记录</>;
 }
 
+export function InspectionSummary({ run, bot }: { run: Inspection; bot: string }) {
+  return <article className="suggestion-row">
+    <header className="suggestion-line">
+      <strong>{bot} · {runStates[run.state]}</strong>{timestamp(run.started_at)}
+    </header>
+    <p>发现 {run.found} 项 · 新增 {run.added} 项 · 检查 {run.source_count} 条线索、{run.files_read} 个文件</p>
+    {run.partial && <p className="suggestion-warning">仅检查了部分内容。</p>}
+    {run.error && <p role="alert">{run.error}</p>}
+    <p className="suggestion-cost">{run.provider_id} / {run.model} · <Charge run={run} />
+      {run.usage && <> · 输入 {run.usage.input_tokens}、输出 {run.usage.output_tokens} 词元</>}
+    </p>
+  </article>;
+}
+
 function History({ project, botName, revision }: Pick<Props, "project" | "botName" | "revision">) {
   const page = usePage<Inspection>({ request, revision, members: [] },
     query(inspectionsPath, { project_id: project.id, limit: 10 }), undefined, false, "下一页", "回到第一页", "巡检分页");
   return <section aria-label="巡检记录">
     <h3>巡检记录</h3>
-    <Data {...page} label="巡检记录" empty={<p className="suggestion-empty">暂无巡检记录</p>}>
+    <Data {...page} label="巡检记录" empty={
+      <EmptyState compact align="center" variant="no-results" announce={false} title="暂无巡检记录" />}>
       {page.data?.items.some(run => run.project_id !== project.id) ? <p role="alert">收到其他项目的巡检记录，请刷新后再试。</p> :
-        page.data?.items.map(run => <article className="suggestion-row" key={run.id}>
-          <header className="suggestion-line">
-            <strong>{botName(run.bot_id)} · {runStates[run.state]}</strong>{timestamp(run.started_at)}
-          </header>
-          {run.state === "succeeded" && <p>发现 {run.found} 项 · 新增 {run.added} 项 · 检查 {run.source_count} 条线索、{run.files_read} 个文件</p>}
-          {run.partial && <p className="suggestion-warning">仅检查了部分内容。</p>}
-          {run.error && <p role="alert">{run.error}</p>}
-          <p className="suggestion-cost">{run.provider_id} / {run.model} · <Charge run={run} />
-            {run.usage && <> · 输入 {run.usage.input_tokens}、输出 {run.usage.output_tokens} 词元</>}
-          </p>
-        </article>)}
+        page.data?.items.map(run => <InspectionSummary key={run.id} run={run} bot={botName(run.bot_id)} />)}
     </Data>
     {page.controls}
   </section>;
 }
 
-export function Inspections({ project, channels, botName, revision, write, reconfirm }: Props) {
+export function Inspections({ project, channels, botName, revision, write, reconfirm, onSchedule }: Props) {
   const [failed, setFailed] = useState<Inspection>();
   const context = { request, revision };
   const grants = useRead<InspectionGrant[]>(context, grantsPath, "retain");
@@ -171,7 +179,7 @@ export function Inspections({ project, channels, botName, revision, write, recon
       <p>此建议由「{botName(reconfirm.bot_id)}」最先提出。请在「{project.name}」中重新授权该 Bot，再手动巡检。只有再次发现同一问题后，才能返回建议采纳。</p>
       {current?.some(grant => grant.id === reconfirm.grant_id) && <p>请先撤销旧授权，再选择原 Bot 所在的频道和模型。</p>}
     </section>}
-    {budget.error && <p role="alert">预算读取失败。{budget.error}</p>}
+    {budget.error && <AlertBanner size="sm" variant="danger" title={`预算读取失败。${budget.error}`} />}
     {budget.loading && <p role="status">正在读取预算…</p>}
     <Data {...grants} label="巡检授权">
       {!!current?.length && <section aria-label="已授权的 Bot">
@@ -186,12 +194,15 @@ export function Inspections({ project, channels, botName, revision, write, recon
           {grant.unavailable && <p className="suggestion-warning">{grant.unavailable}</p>}
           <div className="suggestion-line suggestion-actions">
             <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void revoke(grant)}>撤销授权</Button>
+            {onSchedule && !reconfirm && !project.archived_at && !grant.unavailable &&
+              <Button size="sm" variant="secondary" disabled={disabled || budget.loading || !!budget.error}
+                onClick={() => onSchedule(grant)}>安排巡检</Button>}
             <Button size="sm" disabled={disabled || !!project.archived_at || !!grant.unavailable ||
               grant.id === reconfirm?.grant_id || budget.loading || !!budget.error}
               onClick={() => void inspect(grant)}>立即巡检</Button>
           </div>
         </article>)}
-        <p className="suggestion-note">巡检可能产生模型费用。撤销后，此授权下的建议将不能再采纳。</p>
+        <p className="suggestion-note">巡检可能产生模型费用。撤销授权会暂停关联的定时巡检，此授权下的建议将不能再采纳。</p>
       </section>}
       {form && current?.length ? <Disclosure key={current.length} variant="plain" label="授权其他 Bot">{form}</Disclosure> : form}
     </Data>

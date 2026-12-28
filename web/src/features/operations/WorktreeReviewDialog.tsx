@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import { Badge } from "../../ui/Badge";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Icon } from "../../Icon";
-import { changeLabels } from "../changes/Patch";
+import { changeLabels, changeTones } from "../changes/Patch";
 import { ApiError, errorText, pendingWrites, query, subscribeJournal } from "../../api/client";
 import type { WorktreeApplyInput, WorktreeApplyResult, WorktreePreview, WorktreeSyncInput, WorktreeSyncResult, WorktreeThreeWayPlan } from "../../api/types";
 import { matchesSyncReceipt, type WorktreeCopy, type WorktreeOwner } from "../../api/worktrees";
@@ -37,6 +39,7 @@ type Preview = { stamp?: number; fileRefresh?: number; data?: WorktreePreview; e
 export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, tree, owner, onSyncFailure,
   running, context, write, trigger, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const layer = useDialogExit(onClose);
   const title = useId();
   const [preview, setPreview] = useState<Preview>({});
   const [refresh, setRefresh] = useState(0);
@@ -68,8 +71,6 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     setPreview({});
     setPage({ starts, pinned: pinned ?? preview.data?.revision });
   }
-
-  useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
 
   useEffect(() => {
     if (submittingSync) return;
@@ -240,7 +241,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       reload();
       onSyncFailure();
     });
-    if (result) onClose();
+    if (result) layer.onDismiss();
   }
 
   function failed(error: unknown, mode: "confirm" | "reconcile") {
@@ -302,14 +303,12 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
   }
 
-  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title}
-    onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) syncing ? back() : onClose(); }}
-    data-receipt={!!(applied || reconcileNeeded)}
-    onClick={event => { if (event.target === event.currentTarget && !write.busy) onClose(); }}
-    onKeyDown={event => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.preventDefault();
+  return createPortal(<DialogSurface {...layer} ref={dialog} trigger={trigger} busy={write.busy}
+    className="ui-dialog worktree-review worktree-review-task" aria-labelledby={title} data-receipt={!!(applied || reconcileNeeded)}
+    onCancel={event => {
+      if (!syncing) return;
+      event.preventDefault();
+      back();
     }}>
     <div className="worktree-review-layout">
       <header className="ui-dialog-header worktree-review-header">
@@ -323,7 +322,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
             {reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{target || "目标分支"}</code>
           </p>}
         </div>
-        <Button type="button" variant="icon" aria-label="关闭审阅" disabled={write.busy} onClick={onClose}>
+        <Button type="button" variant="icon" aria-label="关闭审阅" disabled={write.busy} onClick={layer.onDismiss}>
           <Icon name="close" size={16} />
         </Button>
       </header>
@@ -335,7 +334,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
               {conflicts.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selectedConflict} onClick={() => setChosenConflict(file.key)}>
                   <span>{file.path}</span>{" "}
-                  <small className="danger">{conflictLabels[file.type] ?? "冲突"}</small>
+                  <Badge size="sm" tone="danger">{conflictLabels[file.type] ?? "冲突"}</Badge>
                 </button>
               </li>)}
             </ul>
@@ -349,7 +348,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
               {files.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selected} onClick={() => setChosen(file.key)}>
                   <span>{file.path}</span>
-                  <small data-change={file.type}>{changeLabels[file.type]}</small>
+                  <Badge size="sm" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
                 </button>
               </li>)}
             </ul>
@@ -368,7 +367,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         </>}
         {!current && !preview.error && <p className="worktree-review-notice" role="status">正在读取工作树变更…</p>}
         {current && files.length === 0 && !preview.error && !reconcileNeeded && !applied &&
-          <p className="worktree-review-notice" role="status">当前页没有文件变更。</p>}
+          <EmptyState compact variant="no-results" className="worktree-review-notice" title="当前页没有文件变更。" />}
       </div>
       <footer className="worktree-review-footer">
         <div className="worktree-review-stage">
@@ -431,5 +430,5 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         </div>
       </footer>
     </div>
-  </dialog>, document.body);
+  </DialogSurface>, document.body);
 }

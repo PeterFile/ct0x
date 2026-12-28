@@ -67,7 +67,7 @@ it("计划为空时单独重读 Bot，保留静默提示和列表焦点", async 
   const plans = vi.fn(() => page([]));
   let reads = 0;
   const { attempts } = mount(plans, () => ++reads === 1 ? failure("目录离线") : page(bots));
-  await screen.findByText("暂无计划。可安排私聊、频道消息、任务子区或记忆整理。");
+  await screen.findByText("暂无计划。可安排私聊、频道消息、任务子区、记忆整理或只读巡检。");
   const retry = await findButton("重新读取 Bot");
   expect(retry).toHaveAccessibleDescription("Bot 列表读取失败，目录离线");
   expect(screen.queryByRole("status")).toBeNull();

@@ -12,6 +12,7 @@ import (
 
 const inspectionGrantsPath = "/api/v1/me/look-around/grants"
 const inspectionPath = inspectionGrantsPath + "/{grant}/inspect"
+const inspectionsPath = "/api/v1/me/look-around/inspections"
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
@@ -113,8 +114,11 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(change(http.MethodPost, inspectionPath, "", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (domain.Inspection, error) {
 			return s.InspectProject(q.ctx, q.id("grant"), m)
 		})),
-		localAccountRoute(read("/api/v1/me/look-around/inspections", pageFields+" project_id", func(q request) (domain.Page[domain.Inspection], error) {
+		localAccountRoute(read(inspectionsPath, pageFields+" project_id", func(q request) (domain.Page[domain.Inspection], error) {
 			return s.Inspections(q.ctx, q.scope.ProjectID, q.page)
+		})),
+		localAccountRoute(read(inspectionsPath+"/{run}", "", func(q request) (domain.InspectionReport, error) {
+			return s.InspectionReport(q.ctx, q.id("run"))
 		})),
 		localAccountRoute(read("/api/v1/me/suggestions", pageFields+" project_id status", func(q request) (domain.Page[domain.Suggestion], error) {
 			return s.Suggestions(q.ctx, q.scope.ProjectID, domain.SuggestionStatus(q.query.Get("status")), q.page)

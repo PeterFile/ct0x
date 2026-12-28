@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS suggestion_discoveries (
 	PRIMARY KEY(suggestion_id,inspection_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS discovery_history ON suggestion_discoveries(suggestion_id,seen_at,inspection_id);
+CREATE INDEX IF NOT EXISTS inspection_discoveries ON suggestion_discoveries(inspection_id,suggestion_id);
 CREATE INDEX IF NOT EXISTS suggestion_history ON suggestions(last_seen_at,id);
 CREATE UNIQUE INDEX IF NOT EXISTS suggestion_task ON suggestions(item->>'$.task_id') WHERE item->>'$.task_id' IS NOT NULL;
 `
@@ -123,9 +124,17 @@ func (r repository) Inspections(project domain.ID, q domain.PageQuery) (domain.P
 	}, query, "i.started_at, i.id", args...)
 }
 
+const inspectingGrants = `SELECT grant_id FROM inspections WHERE result->>'$.state'='running'`
+const inspectionSlotsFull = `EXISTS(` + inspectingGrants + ` LIMIT 1 OFFSET 1)`
+
+func (r repository) InspectionCapacity(grant domain.ID) (running, full bool, err error) {
+	err = dbError(r.tx.QueryRowContext(r.ctx, `SELECT ? IN (`+inspectingGrants+`),`+inspectionSlotsFull, grant).Scan(&running, &full))
+	return
+}
+
 func (r repository) InsertInspection(in domain.Inspection) error {
 	return r.change(`INSERT INTO inspections(id,project_id,grant_id,started_at,result)
-		SELECT ?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM inspections WHERE result->>'$.state'='running' LIMIT 1 OFFSET 1)`, domain.Conflict, in.ID, in.ProjectID, in.GrantID, stamp(in.StartedAt), asJSON(in))
+		SELECT ?,?,?,?,? WHERE NOT `+inspectionSlotsFull, domain.Conflict, in.ID, in.ProjectID, in.GrantID, stamp(in.StartedAt), asJSON(in))
 }
 
 func (r repository) FinishInspection(in domain.Inspection, turn domain.Turn) error {
@@ -151,6 +160,31 @@ func scanSuggestion(row scanner) (s domain.Suggestion, err error) {
 	return
 }
 
+func scanSuggestionAt(at time.Time) decode[domain.Suggestion] {
+	return func(row scanner) (domain.Suggestion, error) {
+		s, err := scanSuggestion(row)
+		if s.Until != nil && !s.Until.After(at) {
+			s.Status, s.Until = domain.SuggestionPending, nil
+		}
+		return s, err
+	}
+}
+
+func (r repository) InspectionReport(id domain.ID, at time.Time) (domain.InspectionReport, error) {
+	in, err := r.Inspection(id)
+	if err != nil {
+		return domain.InspectionReport{}, err
+	}
+	items, err := readList(r, scanSuggestionAt(at), `SELECT s.item,s.root_key
+		FROM suggestion_discoveries d JOIN suggestions s ON s.id=d.suggestion_id
+		WHERE d.inspection_id=? AND s.project_id=? AND s.item->>'$.project_id'=s.project_id
+		ORDER BY d.suggestion_id DESC LIMIT 8`, id, in.ProjectID)
+	if err != nil {
+		return domain.InspectionReport{}, err
+	}
+	return domain.InspectionReport{Inspection: in, Suggestions: items}, nil
+}
+
 func (r repository) Suggestion(id domain.ID) (domain.Suggestion, error) {
 	return readOne(r, scanSuggestion, suggestionSelect+` AND s.id=?`, defaultWorkspaceID, id)
 }
@@ -161,15 +195,9 @@ func (r repository) Suggestions(project domain.ID, status domain.SuggestionStatu
 		query += ` AND CASE WHEN s.deferred_until<=? THEN 'pending' ELSE s.item->>'$.status' END=?`
 		args = append(args, stamp(at), status)
 	}
-	page, err := readPage(r, scanSuggestion, q, func(s domain.Suggestion) []string {
+	return readPage(r, scanSuggestionAt(at), q, func(s domain.Suggestion) []string {
 		return timeKey(s.LastSeenAt, s.ID)
 	}, query, "s.last_seen_at, s.id", args...)
-	for n, s := range page.Items {
-		if s.Until != nil && !s.Until.After(at) {
-			page.Items[n].Status, page.Items[n].Until = domain.SuggestionPending, nil
-		}
-	}
-	return page, err
 }
 
 func (r repository) SaveSuggestion(s domain.Suggestion) error {
