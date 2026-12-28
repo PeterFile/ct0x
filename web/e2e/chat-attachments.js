@@ -51,22 +51,26 @@ async entryPage => {
     const attach = menu.getByRole("menuitem", { name: "添加附件" });
     const reference = menu.getByRole("menuitem", { name: "引用文件或任务" });
     const focused = locator => locator.evaluate(node => node === document.activeElement);
+    const activeItem = locator => locator.evaluate(item => {
+      const menu = item.closest('[role="menu"]');
+      return menu === document.activeElement && item.id !== "" && menu.getAttribute("aria-activedescendant") === item.id;
+    });
     await menuTrigger.press("Space");
-    if (!await focused(attach)) throw new Error("空格打开文件菜单后没有定位到添加附件");
+    if (!await activeItem(attach)) throw new Error("空格打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("End");
-    if (!await focused(reference)) throw new Error("End 没有定位到引用入口");
+    if (!await activeItem(reference)) throw new Error("End 没有定位到引用入口");
     await page.keyboard.press("Home");
-    if (!await focused(attach)) throw new Error("Home 没有回到添加附件");
+    if (!await activeItem(attach)) throw new Error("Home 没有回到添加附件");
     await page.keyboard.press("Escape");
     if (!await focused(menuTrigger)) throw new Error("退出文件菜单后没有回到附件按钮");
     await menuTrigger.press("Enter");
-    if (!await focused(attach)) throw new Error("回车打开文件菜单后没有定位到添加附件");
+    if (!await activeItem(attach)) throw new Error("回车打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("Tab");
     if (await menu.count() || !await focused(page.getByRole("button", { name: "发送", exact: true }))) {
       throw new Error("Tab 没有退出菜单并移到发送按钮");
     }
     await menuTrigger.press("ArrowDown");
-    if (!await focused(attach)) throw new Error("向下键打开文件菜单后没有定位到添加附件");
+    if (!await activeItem(attach)) throw new Error("向下键打开文件菜单后没有定位到添加附件");
     await page.keyboard.press("Shift+Tab");
     if (await menu.count() || !await focused(input)) throw new Error("Shift+Tab 没有退出菜单并移到消息输入框");
     await input.focus();
