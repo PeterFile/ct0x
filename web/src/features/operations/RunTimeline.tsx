@@ -2,7 +2,10 @@ import { useId, useState, type ReactNode, type RefObject } from "react";
 import { Icon } from "../../Icon";
 import { publicTool } from "../../api/liveActivity";
 import type { AgentRun, RunActivity } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime, statusTone } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { Facts } from "../../ui/RecordDisplay";
@@ -135,7 +138,7 @@ function EventRow({ entry, showDay }: { entry: ReturnType<typeof timed>; showDay
         data-tip={entry.at} data-tip-on-click>
         <time dateTime={entry.at}>{showDay ? stamp.full : stamp.time}</time>
       </Button> : <span className="run-time">未记录时间</span>}
-      {entry.state && <span className="run-result" data-state={entry.stateKey} data-tone={statusTone(entry.stateKey)}>{entry.state}</span>}
+      {entry.state && <Badge className="run-result" size="sm" data-state={entry.stateKey} data-tone={statusTone(entry.stateKey)}>{entry.state}</Badge>}
       {entry.evidence ? <Button type="button" variant="link" className="run-evidence" aria-expanded={open} aria-controls={evidence}
         onClick={() => setOpen(previous => !previous)}>
         {entry.title}<Icon name="down" size={14} />
@@ -176,11 +179,9 @@ export function RunTimeline({ run, context, heading }: {
     {!!run.active_tools?.length && <p className="muted">操作状态截至上次读取。</p>}
     {cropped && <p className="run-cutoff">操作记录仅保留前 {tools?.length ?? 0} 项。</p>}
     {before && earlier.loading ? <p role="status">正在读取较早的成员发言…</p> :
-      before && earlier.error && <div role="alert" className="button-row">
-        <span>成员发言读取失败：{earlier.error}</span>
-        <Button type="button" variant="link" onClick={earlier.retry}>重新读取成员发言</Button>
-      </div>}
-    {before && page && !page.messages?.length && <p role="status">这一页没有成员发言。</p>}
+      before && earlier.error && <AlertBanner size="sm" variant="danger" title={`成员发言读取失败：${earlier.error}`}
+        action={{ label: "重新读取成员发言", onClick: earlier.retry }} />}
+    {before && page && !page.messages?.length && <EmptyState compact variant="no-results" title="这一页没有成员发言。" />}
     <ol aria-label="运行时间线" className="ops-timeline">
       {entries.map((entry, index) => <EventRow key={entry.id} entry={entry}
         showDay={index === 0 || entries[index - 1].stamp?.day !== entry.stamp?.day} />)}
