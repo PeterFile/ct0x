@@ -69,6 +69,15 @@ it("状态切换的退场文字不会重复出现在按钮的可访问名称中"
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+it("长徽章在容器内省略文字，按钮保留完整的状态名称", () => {
+  const label = "等待处理" + "文件变更".repeat(12);
+  render(<button type="button">任务 <Badge dot>{label}</Badge></button>);
+  const text = screen.getByText(label);
+  expect(text.closest(".ui-badge")).toHaveClass("max-w-full");
+  expect(text).toHaveClass("truncate");
+  expect(screen.getByRole("button")).toHaveAccessibleName("任务 " + label);
+});
+
 it("徽章只在启用播报时暴露实时状态，更新标签只播报最新值", () => {
   const { rerender } = render(<Badge tone="warning" dot>排队中</Badge>);
   expect(screen.queryByRole("status")).toBeNull();
