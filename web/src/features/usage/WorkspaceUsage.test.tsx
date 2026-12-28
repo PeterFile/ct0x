@@ -187,11 +187,19 @@ it("单项排行仅保留对象和数值，核对标识不查询，维度为空�
   expect(fullID).toHaveFocus();
   fireEvent.click(ids);
   expect(list.queryByText("abcdef012345")).toBeNull();
-  fireEvent.change(list.getByLabelText("排行维度"), { target: { value: "task" } });
-  expect(list.getByText("当前范围没有关联任务。")).toBeVisible();
-  expect(list.getByLabelText("排行维度")).toHaveValue("task");
+  const dimension = list.getByLabelText("排行维度");
+  dimension.focus();
+  fireEvent.change(dimension, { target: { value: "task" } });
+  await waitFor(() => expect(list.getByText("当前范围没有关联任务。")).toBeVisible());
+  expect(dimension).toHaveValue("task");
+  expect(dimension).toHaveFocus();
+  expect(list.queryByRole("status")).toBeNull();
+  expect(list.queryByRole("alert")).toBeNull();
   expect(list.queryByRole("button", { name: "显示完整标识" })).toBeNull();
   expect(screen.getByRole("region", { name: "用量明细" })).toBeVisible();
+  fireEvent.change(dimension, { target: { value: "member" } });
+  expect(list.queryByText("当前范围没有关联任务。")).toBeNull();
+  expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
   expect(load).toHaveBeenCalledTimes(1);
 });
 

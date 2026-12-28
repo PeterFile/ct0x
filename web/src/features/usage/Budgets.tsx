@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
@@ -116,7 +117,7 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</Button>}
         </div>
       </div>
-      {!report.limits.length && <p className="muted">尚未限制成员执行费用。</p>}
+      {!report.limits.length && <EmptyState compact announce={false} title="尚未限制成员执行费用。" />}
       {report.limits.map(row => <div className="budget-row" key={row.scope + row.target_id}>
         <div>
           <strong>{limitName(row, labels)}</strong>
@@ -142,7 +143,7 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
         <h3>模型价格</h3>
         {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</Button>}
       </div>
-      {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的付费模型需要价格才能执行。</p>}
+      {!report.rates.length && <EmptyState compact announce={false} title="尚未设置价格。受预算限制的付费模型需要价格才能执行。" />}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
         <div>
           <strong>{rateName(row)}</strong>
