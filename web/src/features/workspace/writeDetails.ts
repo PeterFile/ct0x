@@ -21,6 +21,7 @@ const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: 
 export const directReconcileWarning = "之前的操作可能已生效。系统核实进程已退出后，才会将本轮标记为失败，不会重发原消息。排队的消息可能继续执行，未确认的费用仍需核对。";
 export const projectChatWarning = "关联的私聊将保留为只读历史，不能再发送消息，也不再使用项目记忆和文件。附件仅显示名称，不能预览或下载。";
 const resources: Record<string, string> = {
+  pin: "会话置顶", "primary-chat": "Bot 主会话",
   quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
@@ -60,13 +61,14 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const skill = localWatch || ((segments[0] === "skills" || segments[0] === "skill-imports") && write.method === "POST");
   const direct = segments[0] === "direct-chats";
   const branch = write.path === branchesPath && validDirectWrite(write) ? write.body as BranchInput : undefined;
-  const chatId = branch ? branch.source.direct_chat_id : direct ? segments[1] : source?.direct_chat_id;
+  const pin = kind === "pin";
+  const chatId = pin ? field("direct_chat_id") : branch ? branch.source.direct_chat_id : direct ? segments[1] : source?.direct_chat_id;
   const chat = chatId ? context.directChats?.find(item => item.id === chatId) : undefined;
   const projectId = branch ? branch.source.project_id || write.branchProject :
-    direct || source ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
+    direct || source || pin ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
     write.inspectionTarget?.project_id || decision?.project_id || answer.chat_source?.project_id;
   const channelId = branch ? branch.source.channel_id : segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
-    kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
+    kind === "share" || kind === "project-experiences" || skill || pin ? field("channel_id") :
     write.inspectionTarget?.channel_id || decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
@@ -79,7 +81,8 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const tree = attempt && ["worktree", "apply-worktree", "release-worktree"].includes(segments[4]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
-    (direct || source) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
+    kind === "primary-chat" && "Bot " + decode(segments[1]),
+    (direct || source || pin && chatId) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
     (kind === "schedules" || kind === "schedule-failures") && decode(segments[1]),
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
@@ -105,7 +108,12 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (kind === "schedules") {
+  if (pin) {
+    action = input.pinned ? "置顶会话" : "取消置顶";
+    if (chatId && !chat || projectId && !project) unavailable = "暂时无法核对原会话，请重新读取后重试。";
+  } else if (kind === "primary-chat") {
+    action = "打开主会话";
+  } else if (kind === "schedules") {
     action = last === "runs" ? "立即执行" : field("action") === "pause" ? "暂停" :
       field("action") === "resume" ? "恢复" : "停用";
     danger = action === "停用" || action === "立即执行";

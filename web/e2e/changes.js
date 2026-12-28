@@ -8,7 +8,7 @@ async page => {
   });
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   await timeline.getByRole("button", { name: /请修改文件并发布结果/ }).click();
@@ -135,7 +135,7 @@ async page => {
   const touch = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
   try {
     await touch.goto(page.url());
-    await touch.getByRole("button", { name: "测试", exact: true }).tap();
+    await touch.getByRole("button", { name: "项目", exact: true }).tap();
     await touch.getByRole("button", { name: "群", exact: true }).tap();
     await touch.getByRole("region", { name: "消息时间线" }).getByRole("button", { name: /请修改文件并发布结果/ }).tap();
     await touch.setViewportSize({ width: 390, height: 844 });

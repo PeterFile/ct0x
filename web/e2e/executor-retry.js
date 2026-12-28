@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(15000);
   const button = (name, root = page) => root.getByRole("button", { name, exact: typeof name === "string" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("子区").click();
   await button(/请修改文件并发布结果/, page.getByRole("dialog", { name: "子区", exact: true })).click();

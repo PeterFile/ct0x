@@ -389,7 +389,9 @@ it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
     const { pathname, searchParams } = new URL(endpoint, "http://localhost");
     if (pathname === "/api/v1/me/inbox") return Response.json([]);
     if (pathname === "/api/v1/projects") return Response.json({ items: [{ id: "project", name: "导出项目" }] });
-    if (pathname === project + "/channels") return Response.json({ items: [{ id: "channel", name: "导出频道" }] });
+    const sourceChannel = { id: "channel", project_id: "project", name: "导出频道" };
+    if (pathname === project + "/channels") return Response.json({ items: [sourceChannel] });
+    if (pathname === "/api/v1/conversations") return Response.json({ bots: [], items: [{ channel: sourceChannel, pinned: false }] });
     if (pathname === path) return Response.json({ items: [item] });
     if (pathname === channel + "/history" && searchParams.get("message_id") === source.id) return Response.json({ items: [origin] });
     return Response.json(empty);
@@ -397,7 +399,8 @@ it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
   vi.stubGlobal("fetch", fetcher);
   try {
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "导出项目" }));
+    fireEvent.click(await screen.findByRole("button", { name: "项目" }));
+    expect(await screen.findByRole("button", { name: "导出项目" })).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(await screen.findByRole("button", { name: "导出频道" }));
     fireEvent.click(await screen.findByRole("button", { name: "频道侧栏" }));
     fireEvent.click(await screen.findByRole("button", { name: "项目经验" }));

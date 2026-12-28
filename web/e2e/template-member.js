@@ -20,7 +20,7 @@ async page => {
     }
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "工作区设置").click();
   const settings = page.getByRole("dialog", { name: "工作区设置" });

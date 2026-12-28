@@ -22,7 +22,7 @@ async page => {
   const back = () => button(area, "返回主频道").click();
   const open = () => timeline.getByRole("button", { name: /订单导出.*小李/ }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await create("订单导出", "小李");
   await checkArea("进行中");

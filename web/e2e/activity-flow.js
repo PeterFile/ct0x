@@ -1,7 +1,7 @@
 async (page, checkAvatarFrames) => {
   page.setDefaultTimeout(8000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "群", exact: true }).click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const timeline = page.getByRole("region", { name: "消息时间线" });

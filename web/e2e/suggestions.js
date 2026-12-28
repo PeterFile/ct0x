@@ -40,7 +40,7 @@ async page => {
   }
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await button(page, "测试").click();
+    await button(page, "项目").click();
     await button(page, "群").click();
     const chat = page.getByRole("textbox", { name: "消息", exact: true });
     await chat.fill("原频道尚未发送的检查清单");

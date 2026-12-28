@@ -1,9 +1,9 @@
 import "./project-tree.css";
 import { createPortal } from "react-dom";
-import { Fragment, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import { useLayoutEffect, useImperativeHandle, type ReactNode, type Ref, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
-import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
+import type { Channel, ChannelInput, BotConversation, ConversationIndex, Decision, DirectChat, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
@@ -16,8 +16,10 @@ import { Input } from "../../ui/Input";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
-import { directPath } from "../../api/directChats";
-import { DirectChats, type DirectList } from "./DirectChats";
+import { BotPortrait } from "../members/Bots";
+import { Tabs } from "../../ui/Tabs";
+import { ConversationGroup, ConversationSearch, conversationRows, type ConversationRow } from "./Conversations";
+import { NewDirectButton, type DirectList } from "./DirectChats";
 
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
@@ -30,7 +32,9 @@ type Props = {
   direct?: DirectList;
   onOpenMembers?: () => void;
   projects?: Project[];
-  channels?: Channel[];
+  conversations?: ConversationIndex;
+  conversationError?: string;
+  removedScopes?: ReadonlySet<string>;
   projectId?: string;
   channelId?: string;
   currentSubarea?: { title: string; onSelect: () => void };
@@ -80,16 +84,17 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, channels, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
     for (const item of decisions ?? []) {
-      if (item.project_id !== projectId || !item.channel_id) continue;
-      result.set(item.channel_id, (result.get(item.channel_id) ?? 0) + 1);
+      if (!item.channel_id) continue;
+      const key = channelPath({ project_id: item.project_id, channel_id: item.channel_id });
+      result.set(key, (result.get(key) ?? 0) + 1);
     }
     return result;
-  }, [decisions, projectId]);
+  }, [decisions]);
   const [draftRevision, refreshDrafts] = useReducer(n => n + 1, 0);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
@@ -104,18 +109,28 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
       window.removeEventListener(draftChanged, refreshDrafts);
     };
   }, []);
-  const chatDrafts = useMemo(() => {
-    const paths = [...(channels ?? []).map(channelLocation), ...(direct?.chats ?? []).map(chat => directPath(chat.id))];
-    return new Set(paths.filter(path => hasChatDraft(readLocal(draftStorageKey(path), emptyDraft))));
-  }, [channels, direct?.chats, draftRevision]);
-  const [folded, setFolded] = useState(false);
-  const [archivedChannelsOpen, setArchivedChannelsOpen] = useState(false);
+  const { active, grouped } = useMemo(() => conversationRows(conversations, projects, direct?.chats, removedScopes),
+    [conversations, projects, direct?.chats, removedScopes]);
+  const chatDrafts = useMemo(() => new Set(active.filter(row => hasChatDraft(readLocal(draftStorageKey(row.path), emptyDraft)))
+    .map(row => row.path)), [active, draftRevision]);
+  const [view, setView] = useState<"chats" | "bots" | "projects" | "all">("chats");
+  const [recentLimit, setRecentLimit] = useState(5);
+  const [collapsed, setCollapsed] = useState({ pinned: false, recent: false });
+  const [projectOpen, setProjectOpen] = useState<Record<string, boolean>>({});
+  const [archiveOpen, setArchiveOpen] = useState<Record<string, boolean>>({});
   const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
-  const emptyProjects = !error && projects?.length === 0;
+  const emptyProjects = !error && projects?.every(p => p.unassigned);
+  const nav = useRef<HTMLElement>(null);
+  const restoreFocus = useRef<string | null>(null);
+  const [savingPin, setSavingPin] = useState(false);
+  const [openingBot, setOpeningBot] = useState(false);
+  const bots = conversations?.bots ?? [];
+  const loading = !conversations || !projects || !!direct && !direct.chats;
+  const failed = conversationError || direct?.error || (error ? "部分项目或频道暂时无法读取" : undefined);
   const modal = useRef<HTMLDialogElement>(null);
   const current = projects?.find(item => item.id === projectId);
-  const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project }>();
-  const { form, channelProject } = creation ?? {};
+  const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project; origin?: string }>();
+  const { form, channelProject, origin } = creation ?? {};
   const [createTrigger, setCreateTrigger] = useState<HTMLElement>();
   const [settings, setSettings, settingsKey] = useDialogEntry<Settings>();
   const [rootPath, setRootPath] = useState("");
@@ -132,18 +147,25 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   useEffect(() => {
     setChannelMenu(null);
     setMenuError("");
-    setArchivedChannelsOpen(false);
   }, [projectId]);
 
+  const currentGroup = current?.unassigned ? "" : projectId;
+  const currentArchived = grouped.get(currentGroup ?? "")?.some(row => row.channel?.id === channelId && row.channel?.archived_at);
   useEffect(() => {
-    if (channels?.some(channel => channel.archived_at && channel.id === channelId)) {
-      setArchivedChannelsOpen(true);
+    if (currentGroup != null) {
+      setProjectOpen(previous => ({ ...previous, [currentGroup]: true }));
+      if (currentArchived) setArchiveOpen(previous => ({ ...previous, [currentGroup]: true }));
     }
-  }, [channels, channelId]);
-
-  useEffect(() => {
     if (current?.archived_at) setArchivedProjectsOpen(true);
-  }, [current?.archived_at]);
+  }, [currentGroup, channelId, currentArchived, current?.archived_at]);
+
+  useLayoutEffect(() => {
+    const selector = restoreFocus.current;
+    if (!selector) return;
+    restoreFocus.current = null;
+    const node = nav.current?.querySelector<HTMLElement>(selector) ?? nav.current?.querySelector<HTMLElement>('[role="tab"]');
+    node?.focus();
+  }, [view, recentLimit]);
 
   useEffect(() => {
     if (!discard && modal.current?.open) nameField.current?.focus();
@@ -176,13 +198,13 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     setBusy(true);
     try {
       if (form === "channel") {
-        if (!projectId || !current || current.archived_at || channelProject?.id !== projectId) {
+        if (origin !== projectId || !channelProject || !projects?.some(item => item.id === channelProject.id && !item.archived_at && !item.unassigned)) {
           return setFailure("原项目已变更或不可用，请关闭后重新选择项目。");
         }
         const body: ChannelInput = { name, description };
-        const channel = await request<Channel>(`${projectPath(projectId)}/channels`, { method: "POST", body });
+        const channel = await request<Channel>(`${projectPath(channelProject.id)}/channels`, { method: "POST", body });
         onMutation("channel");
-        onChannel(projectId, channel.id);
+        onChannel(channelProject.id, channel.id);
       } else {
         const root_path = form === "folder" ? rootPath : undefined;
         if (form === "folder" && !root_path) return setFailure("请选择本机目录。");
@@ -206,14 +228,14 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     setChannelMenu(null);
   }
 
-  function show(next: NonNullable<typeof form>, trigger: HTMLElement) {
+  function show(next: NonNullable<typeof form>, trigger: HTMLElement, project?: Project) {
     clearMenu();
     setInvalidName(false);
     setDiscard(false);
     setFailure("");
     setRootPath("");
     setSettings(undefined);
-    setCreation({ form: next, channelProject: next === "channel" ? current : undefined });
+    setCreation({ form: next, channelProject: project, origin: projectId });
     setCreateTrigger(trigger);
   }
 
@@ -242,113 +264,158 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     }
   }
 
-  function renderChannel(channel: Channel) {
-    const path = channelLocation(channel);
-    const count = counts.get(channel.id) ?? 0;
-    const unread = inbox?.channelUnread.get(path) ?? 0;
-    const chatDraft = chatDrafts.has(path);
-    const taskDraft = hasTaskDraft?.(path);
-    const archived = Boolean(current?.archived_at || channel.archived_at);
-    const description = [archived && "已归档", unread && `${unread} 条未读`, count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
-    const child = channel.id === channelId ? currentSubarea : undefined;
-    const selected = channel.id === channelId && !child;
-    function openMenu(trigger: HTMLElement | null, x: number, y: number) {
-      setMenuError("");
-      setChannelMenu({ channel, path, parentArchived: !!current?.archived_at, x, y, trigger });
+  function openRow(row: ConversationRow) {
+    if (row.channel) onChannel(row.channel.project_id, row.channel.id);
+    else direct?.open(row.chat.id);
+  }
+
+  async function openBot(bot: BotConversation) {
+    if (!direct || openingBot) return;
+    if (bot.primary_unavailable) return setMenuError("主会话所属项目暂不可用，请先检查项目状态。");
+    if (bot.primary_chat_id) return direct.open(bot.primary_chat_id);
+    setOpeningBot(true);
+    setMenuError("");
+    try {
+      const chat = await request<DirectChat>(`${api}/bots/${encodeURIComponent(bot.id)}/primary-chat`, { method: "POST", body: {} });
+      direct.refresh();
+      direct.open(chat.id);
+    } catch (error) {
+      setMenuError("打开主会话失败：" + errorText(error));
+    } finally {
+      setOpeningBot(false);
     }
-    return <Fragment key={channel.id}>
-      <div
-        className="tree-scope-row"
-        data-selected={selected}
-        data-pending={count > 0}
-        data-unread={unread > 0 || undefined}
-        data-menu-open={channelMenu?.channel.id === channel.id || undefined}
-        onContextMenu={event => {
+  }
+
+  async function togglePin(row: ConversationRow) {
+    if (savingPin) return;
+    setSavingPin(true);
+    setMenuError("");
+    const target = row.channel ? { project_id: row.channel.project_id, channel_id: row.channel.id } : { direct_chat_id: row.chat.id };
+    try {
+      await request(api + "/conversations/pin", { method: "PUT", body: { ...target, pinned: !row.pinned } });
+      if (row.channel) onMutation("channel");
+      else direct?.refresh();
+    } catch (error) {
+      setMenuError("更改置顶状态失败：" + errorText(error));
+    } finally {
+      setSavingPin(false);
+    }
+  }
+
+  function renderRow(row: ConversationRow) {
+    const { channel, project, chat, path, pinned } = row;
+    const name = channel ? channel.name : chat.title;
+    const count = counts.get(path) ?? 0;
+    const unread = chat ? chat.unread : inbox?.channelUnread.get(path) ?? 0;
+    const chatDraft = chatDrafts.has(path);
+    const taskDraft = !!channel && hasTaskDraft?.(path);
+    const archived = !!(project?.archived_at || channel?.archived_at);
+    const description = [chat?.bot_name, chat?.project_name || (view !== "projects" && project?.name), chat?.read_only && "只读",
+      archived && "已归档", unread && `${unread} 条未读`, count && `${count} 项待决`, chatDraft && "聊天草稿", taskDraft && "任务草稿"].filter(Boolean).join("，");
+    const selected = channel ? projectId === channel.project_id && channelId === channel.id : direct?.current === chat.id;
+    const child = channel && selected ? currentSubarea : undefined;
+    function openMenu(trigger: HTMLElement | null, x: number, y: number) {
+      if (!channel) return;
+      setMenuError("");
+      setChannelMenu({ channel, path, parentArchived: !!project?.archived_at, x, y, trigger });
+    }
+    return <div className="tree-entry" key={path}>
+      <div className="tree-scope-row" data-selected={selected && !child}
+        data-pending={count > 0} data-unread={unread > 0 || undefined} data-menu-open={channelMenu?.path === path || undefined}
+        onContextMenu={channel && (event => {
           event.preventDefault();
           openMenu(event.currentTarget.querySelector<HTMLElement>(".tree-channel"), event.clientX, event.clientY);
-        }}
-      >
-        <button type="button" className="tree-channel" aria-current={selected ? "page" : undefined}
-          aria-label={channel.name} aria-description={description || undefined}
+        })}>
+        <button type="button" className="tree-channel" aria-current={selected && !child ? "page" : undefined}
+          aria-label={chat ? `${chat.branch ? "分支" : "私聊"} ${name}` : name} aria-description={description || undefined}
+          data-branch={!!chat?.branch || undefined}
           onKeyDown={event => {
-            if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+            if (!channel || event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
             event.preventDefault();
             const rect = event.currentTarget.getBoundingClientRect();
             openMenu(event.currentTarget, rect.left + 16, rect.bottom);
           }}
-          onClick={() => onChannel(channel.project_id, channel.id)}>
-          {archived && <Icon name="archive" size={13} />}<span>{channel.name}</span>
+          onClick={() => openRow(row)}>
+          {chat ? <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={18} /> :
+            <Icon name={archived ? "archive" : "hash"} size={archived ? 13 : 15} />}
+          <span className="tree-title">{name}</span>
+          {chat?.branch && <small>分支</small>}
+          {chat?.read_only && <small>只读</small>}
           {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
           {unread > 0 && <small className="inbox-unread">未读 {unread}</small>}
           {count > 0 && <small className="notification-count">待答 {count}</small>}
         </button>
-        <Button type="button" variant="icon" className="channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="设置"
-          onClick={event => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at, trigger: event.currentTarget })}>
-          <Icon name="settings" size={16} />
-        </Button>
+        {!archived && <Button variant="icon" className="channel-settings" disabled={savingPin}
+          aria-label={`${pinned ? "取消置顶" : "置顶"} ${name}`} data-tip={pinned ? "取消" : "置顶"}
+          onClick={() => void togglePin(row)}><Icon name={pinned ? "pinOff" : "pin"} size={14} /></Button>}
+        {channel && <Button type="button" variant="icon" className="channel-settings" disabled={busy} aria-label={`管理频道 ${name}`} data-tip="设置"
+          onClick={event => manage({ type: "channel", target: channel, path, parentArchived: !!project.archived_at, trigger: event.currentTarget })}>
+          <Icon name="settings" size={15} />
+        </Button>}
       </div>
       {child && <button type="button" className="tree-subarea" aria-current="page" onClick={child.onSelect}
         aria-label={`子区 ${child.title}`}><span>{child.title}</span></button>}
-    </Fragment>;
-  }
-
-  function renderProject(project: Project) {
-    const active = project.id === projectId;
-    const expanded = active && !folded;
-    const unread = inbox?.projects.get(project.id);
-    const archived = Boolean(project.archived_at);
-    const firstChannel = expanded && !archived && !error && channels?.length === 0;
-    const allSourcesShown = expanded && channels && !error && inbox?.channels.every(source =>
-      source.project_id !== project.id || !source.unread || activeChannels.some(channel => channel.id === source.channel_id));
-    const toggle = !active ? "切换并展开项目" : expanded ? channelId ? "折叠其他频道" : "折叠频道" : "展开频道";
-    return <div key={project.id} className="tree-project" data-active={active || undefined}>
-      <div className="tree-project-row" data-active={active || undefined}>
-        <button type="button" className="tree-project-toggle" aria-label={`${toggle} ${project.name}`}
-          aria-expanded={expanded} onClick={() => {
-            if (active) setFolded(value => !value);
-            else { setFolded(false); onProject(project.id); }
-          }}>
-          {!expanded && <Icon name="down" size={10} className="tree-chevron" />}
-        </button>
-        <button type="button" className="tree-project-button" aria-label={project.name}
-          data-unread={!!unread || undefined}
-          aria-description={unread ? `${unread} 条未读` : undefined}
-          aria-current={active ? "page" : undefined}
-          onClick={() => {
-            setFolded(false);
-            onProject(project.id);
-          }}>
-          <Icon name={archived ? "archive" : "folder"} size={15} className="tree-project-icon" />
-          <span>{project.name}</span>
-          {!!unread && !allSourcesShown && <small className="inbox-unread">未读 {unread}</small>}
-        </button>
-        {active && <div className="tree-project-actions">
-          {!archived && !firstChannel && <Button type="button" variant="icon" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={event => show("channel", event.currentTarget)}>
-            <Icon name="plus" size={15} />
-          </Button>}
-          <Button type="button" variant="icon" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="设置"
-            onClick={event => manage({ type: "project", target: project, path: projectPath(project.id), trigger: event.currentTarget })}>
-            <Icon name="settings" size={15} />
-          </Button>
-        </div>}
-      </div>
-      {active && <div className="tree-project-children">
-        {!channels && !error && <p role="status">正在读取频道…</p>}
-        {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
-        {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={event => show("channel", event.currentTarget)}>创建第一个频道</Button>}
-        {archivedChannels.length > 0 && <Disclosure variant="plain" className="tree-archive" open={archivedChannelsOpen}
-          onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)} chevron={false}
-          label={<>已归档频道<Icon name="down" size={13} /></>}>
-          {archivedChannels.map(renderChannel)}
-        </Disclosure>}
-      </div>}
     </div>;
   }
 
-  const activeProjects = projects?.filter(project => !project.archived_at) ?? [];
-  const archivedProjects = projects?.filter(project => project.archived_at) ?? [];
-  const archivedChannels = channels?.filter(channel => channel.archived_at) ?? [];
-  const activeChannels = channels?.filter(channel => !channel.archived_at) ?? [];
+  function renderProject(project?: Project) {
+    const id = project?.id ?? "";
+    const label = project?.name ?? "未归属项目";
+    const selected = currentGroup === id;
+    const expanded = projectOpen[id] ?? selected;
+    const unread = inbox?.projects.get(id);
+    const rows = grouped.get(id) ?? [];
+    const channels = rows.filter(row => !row.channel?.archived_at);
+    const archived = rows.filter(row => row.channel?.archived_at);
+    const firstChannel = project && expanded && !project.archived_at && !failed && !!conversations && !rows.length;
+    const showCount = !expanded || !conversations || !!failed || inbox?.channels.some(source =>
+      source.project_id === id && !!source.unread && !channels.some(row => row.channel?.id === source.channel_id));
+    return <ConversationGroup key={id} label={label} icon={project?.archived_at ? "archive" : "folder"} expanded={expanded} current={selected}
+      count={unread} showCount={showCount} onToggle={() => setProjectOpen(previous => ({ ...previous, [id]: !expanded }))}
+      actions={project && <>
+        {!project.archived_at && !firstChannel && <Button type="button" variant="icon" aria-label={`在「${label}」中新建频道`} data-tip="新频道"
+          onClick={event => show("channel", event.currentTarget, project)}><Icon name="plus" size={15} /></Button>}
+        <Button type="button" variant="icon" disabled={busy} aria-label={`管理项目 ${label}`} data-tip="设置"
+          onClick={event => manage({ type: "project", target: project, path: projectPath(id), trigger: event.currentTarget })}>
+          <Icon name="settings" size={15} />
+        </Button>
+      </>}>
+      {channels.length > 0 && <div className="tree-guide">{channels.map(renderRow)}</div>}
+      {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={event => show("channel", event.currentTarget, project)}>创建第一个频道</Button>}
+      {archived.length > 0 && <Disclosure variant="plain" className="tree-archive" open={!!archiveOpen[id]}
+        onOpenChange={open => setArchiveOpen(previous => ({ ...previous, [id]: open }))} chevron={false}
+        label={<>已归档频道<Icon name="down" size={13} /></>}>
+        <div className="tree-guide">{archived.map(renderRow)}</div>
+      </Disclosure>}
+    </ConversationGroup>;
+  }
+
+  const activeProjects = projects?.filter(project => !project.archived_at && !project.unassigned) ?? [];
+  const archivedProjects = projects?.filter(project => project.archived_at && !project.unassigned) ?? [];
+  const pinned = active.filter(item => item.pinned);
+  const recent = active.filter(item => !item.pinned);
+  const drill = view === "projects" || view === "all";
+
+  function openDrill(target: "projects" | "all") {
+    restoreFocus.current = ".tree-back";
+    setView(target);
+  }
+
+  function renderGroup(kind: "pinned" | "recent", rows: ConversationRow[]) {
+    const more = kind === "recent" && recent.length > recentLimit;
+    const entries = kind === "recent" ? rows.slice(0, recentLimit) : rows;
+    return <ConversationGroup label={kind === "recent" ? "最近会话" : "置顶"} icon={kind === "recent" ? "journal" : "pin"}
+      expanded={!collapsed[kind]} onToggle={() => setCollapsed(previous => ({ ...previous, [kind]: !previous[kind] }))}>
+      {entries.length ? <div className="tree-guide">{entries.map(renderRow)}</div> : !loading && !failed &&
+        <EmptyState compact announce={false} className="tree-empty" title={kind === "recent" ? "暂无最近会话" : "暂无置顶会话"} />}
+      {more && <Button variant="link" className="tree-more" onClick={() => {
+        if (recentLimit === 10) return openDrill("all");
+        restoreFocus.current = ".tree-group:last-of-type .tree-entry:nth-child(6) .tree-channel";
+        setRecentLimit(10);
+      }}><Icon name={recentLimit === 5 ? "down" : "sessions"} size={14} />{recentLimit === 5 ? "展开" : "查看全部会话"}</Button>}
+    </ConversationGroup>;
+  }
+
   const modalTitle = form ? (form === "channel" ? `在「${channelProject?.name ?? "当前项目"}」中新建频道` : form === "folder" ? "从文件夹新建项目" : "新建空白项目")
     : "";
   return <>
@@ -356,38 +423,74 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
       <div className="sidebar-header">
         <span className="workspace-logo" aria-hidden="true">ct0x</span>
         <h1 tabIndex={0}>{workspace ?? "协作工作台"}</h1>
-        <div className="sidebar-header-actions">
-          {!emptyProjects && <>
-            <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
-            <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
-          </>}
-          {onCollapse && <button type="button" className="icon-button" aria-controls="project-list" aria-label="折叠侧栏" data-tip="折叠" onClick={onCollapse}>
-            <Icon name="panelLeftClose" size={16} />
-          </button>}
-        </div>
+        {onCollapse && <Button variant="icon" className="sidebar-toggle" aria-controls="project-list" aria-label="折叠侧栏" data-tip="折叠" onClick={onCollapse}>
+          <Icon name="panelLeftClose" size={16} />
+        </Button>}
       </div>
-      {notifications}
-      <nav aria-label="项目与频道" className="project-tree channel-list">
+      <nav className="ws-notifications" aria-label="工作区通知">
+        <ConversationSearch projects={projects} rows={active} bots={bots} error={failed} loading={loading}
+          onProject={id => {
+            if (view !== "projects") openDrill("projects");
+            setProjectOpen(previous => ({ ...previous, [id]: true }));
+            onProject(id);
+          }} onOpen={openRow} onBot={openBot} />
+        {notifications}
+      </nav>
+      <nav ref={nav} tabIndex={-1} aria-label="项目与频道" className="project-tree channel-list">
         {alerts}
-        {direct && <DirectChats list={direct} projects={projects} drafts={chatDrafts} />}
-        {!projects && !error && <p role="status">正在读取项目…</p>}
         {notice && <AlertBanner className="tree-notice" size="sm" title={notice} icon={false}
           dismissible dismissLabel="关闭删除结果" onOpenChange={() => setNotice("")} />}
         {menuError && <AlertBanner className="tree-notice" size="sm" variant="danger" title={menuError} icon={false}
           dismissible dismissLabel="关闭错误提示" onOpenChange={() => setMenuError("")} />}
-        {activeProjects.length > 0 && <>
-          <div className="tree-section-label">项目</div>
-          {activeProjects.map(renderProject)}
-        </>}
-        {archivedProjects.length > 0 && <Disclosure variant="plain" className="archived-projects" open={archivedProjectsOpen}
-          onToggle={event => setArchivedProjectsOpen(event.currentTarget.open)} chevron={false}
-          label={<><Icon name="down" size={13} />已归档项目</>}>
-          {archivedProjects.map(renderProject)}
-        </Disclosure>}
-        {emptyProjects && <EmptyState className="empty-projects" size="sm" headingAs="h2" announce={false}
-          title="创建第一个项目"
-          primaryAction={{ label: "创建空白项目", onClick: event => show("project", event.currentTarget) }}
-          secondaryAction={{ label: "从文件夹创建", onClick: event => show("folder", event.currentTarget) }} />}
+        {conversationError && <AlertBanner size="sm" variant="danger" title={`会话读取失败，${conversationError}`}
+          action={{ label: "重新读取会话", onClick: () => { nav.current?.focus(); onMutation("channel"); } }} />}
+        {direct?.error && <AlertBanner size="sm" variant="danger" title={`私聊读取失败，${direct.error}`}
+          action={{ label: "重新读取私聊", onClick: () => { nav.current?.focus(); direct.refresh(); } }} />}
+        {drill && <div className="tree-toolbar">
+          <Button variant="link" aria-label="返回会话" className="tree-back" onClick={() => {
+            restoreFocus.current = view === "projects" ? ".tree-projects-link" : ".tree-more";
+            setView("chats");
+          }}><Icon name="back" size={16} />{view === "projects" ? "项目" : "全部会话"}</Button>
+          {view === "projects" && !emptyProjects && <div className="sidebar-header-actions">
+            <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
+            <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
+          </div>}
+        </div>}
+        {loading && !failed && <p role="status">正在读取会话…</p>}
+        {view === "projects" ? <>
+          {activeProjects.map(project => renderProject(project))}
+          {grouped.has("") && renderProject()}
+          {archivedProjects.length > 0 && <Disclosure variant="plain" className="archived-projects" open={archivedProjectsOpen}
+            onOpenChange={setArchivedProjectsOpen} chevron={false}
+            label={<><Icon name="down" size={13} />已归档项目</>}>
+            {archivedProjects.map(project => renderProject(project))}
+          </Disclosure>}
+          {emptyProjects && <EmptyState className="empty-projects" size="sm" headingAs="h2" announce={false}
+            title="创建第一个项目"
+            primaryAction={{ label: "创建空白项目", onClick: event => show("project", event.currentTarget) }}
+            secondaryAction={{ label: "从文件夹创建", onClick: event => show("folder", event.currentTarget) }} />}
+        </> : view === "all" ? <>
+          {active.map(renderRow)}
+          {!failed && !loading && !active.length && <EmptyState compact announce={false} className="tree-empty" title="暂无会话" />}
+        </> : <Tabs<"chats" | "bots"> label="会话导航" className="tree-tabs" size="sm" focusPanel={false}
+          value={view} onValueChange={setView} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]}
+          feedback={direct && <NewDirectButton list={direct} projects={projects} />}>
+          {view === "chats" ? <>
+            {renderGroup("pinned", pinned)}
+            {renderGroup("recent", recent)}
+            <Button variant="link" className="tree-projects-link" onClick={() => openDrill("projects")}>
+              <Icon name="folder" size={16} />项目<Icon name="chevronRight" size={14} />
+            </Button>
+          </> : <>
+            {bots.map(bot => <Button variant="link" className="tree-bot" aria-label={bot.name} key={bot.id}
+              aria-current={bot.primary_chat_id && bot.primary_chat_id === direct?.current ? "page" : undefined}
+              aria-description={bot.primary_unavailable ? "主会话暂不可用" : bot.last_message}
+              disabled={openingBot} onClick={() => void openBot(bot)}>
+              <BotPortrait bot={bot} size={28} /><span>{bot.name}{bot.last_message && <small>{bot.last_message}</small>}</span>
+            </Button>)}
+            {!loading && !failed && !bots.length && <EmptyState compact announce={false} className="tree-empty" title="暂无 Bot" />}
+          </>}
+        </Tabs>}
       </nav>
     </div>
     {channelMenu && <ContextMenu

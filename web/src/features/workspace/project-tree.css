@@ -56,92 +56,121 @@
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
-.tree-section-label {
-  padding: 4px 8px 2px;
-  font-size: var(--text-meta);
-  font-weight: var(--weight-semibold);
-  letter-spacing: var(--tracking-meta);
-  color: var(--color-muted);
-}
-.tree-project {
-  margin-bottom: 6px;
-}
-.tree-project-row {
-  position: relative;
+.tree-toolbar, .tree-group-header, .tree-project-actions {
   display: flex;
   align-items: center;
-  gap: 0;
+}
+.tree-toolbar {
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.project-tree .tree-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+}
+.tree-tabs [role=tabpanel] { grid-column: 1 / -1; }
+.tree-tabs .ui-tabs-strip { grid-area: 1 / 1; justify-self: start; }
+.tree-tabs > .icon-button { grid-area: 1 / 2; justify-self: end; }
+.tree-tabs [role=tab] { min-width: 48px; }
+.tree-tabs button:focus-visible, .tree-group-header:focus-visible, .ws-shell .sidebar-toggle:focus-visible {
+  box-shadow: none;
+  outline: 1px solid var(--color-secondary);
+  outline-offset: -1px;
+}
+.project-tree :is(.tree-back, .tree-more, .tree-projects-link, .tree-bot) {
+  min-height: 2rem;
+  padding: 0 var(--space-2);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
+.tree-tabs .tree-bot[aria-current=page] {
+  color: var(--color-heading);
+  background: var(--color-selected);
+}
+.project-tree button.button-link:hover:not(:disabled), .tree-bot:hover {
+  background: var(--color-hover);
+  color: var(--color-heading);
+}
+.project-tree .tree-back { font-size: var(--text-small); color: var(--color-heading); }
+.tree-more, .tree-projects-link, .tree-bot {
+  justify-content: flex-start;
+  width: 100%;
+  gap: var(--space-2);
+}
+.project-tree .tree-more { padding-inline-start: calc(var(--space-4) + var(--space-2)); color: var(--color-muted); }
+.project-tree .tree-projects-link { font-size: var(--text-small); }
+.tree-projects-link svg:last-child { margin-inline-start: auto; }
+.tree-tabs .tree-bot { min-height: 48px; text-align: start; }
+.tree-bot > span:last-child, .tree-bot small, .tree-search [role=option] span, .tree-search [role=option] small {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tree-bot small, .tree-search small {
+  font-size: var(--text-meta);
+  font-weight: var(--weight-normal);
+  color: var(--color-muted);
+}
+.tree-bot small { margin-top: 2px; }
+.tree-group {
+  position: relative;
+  margin-block-end: var(--space-4);
+}
+.tree-group-header {
   border-radius: var(--radius-sm);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.tree-project-row:hover:not(:has(.tree-project-actions :hover)) {
+.tree-group-header:hover {
   background: var(--color-message-hover);
 }
-.tree-project-toggle {
-  width: 8px;
-  height: 28px;
-  min-height: 0;
-  margin-inline-start: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-muted);
-  flex: none;
-}
-.tree-project-toggle[aria-expanded="false"]:hover:not(:disabled) {
-  color: var(--color-heading);
-}
-.tree-project-toggle[aria-expanded="false"] .tree-chevron {
-  transform: rotate(-90deg);
-}
 .tree-project-button {
-  display: flex;
-  align-items: center;
   justify-content: flex-start;
-  gap: 6px;
-  flex: 1;
+  gap: var(--space-2);
+  min-height: 2rem;
   min-width: 0;
-  min-height: 28px;
-  padding: 0 6px 0 0;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-secondary);
   font-size: var(--text-small);
   font-weight: var(--weight-medium);
-  text-align: left;
 }
-.tree-project-button:hover:not(:disabled) {
-  color: var(--color-heading);
-}
-.tree-project-row[data-active="true"] .tree-project-button {
+.tree-project-button[aria-current="page"] {
   color: var(--color-heading);
 }
 .tree-project-button > span {
   flex: 1;
-  min-width: 0;
+  text-align: start;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.tree-project-icon {
-  color: var(--color-muted);
-  transition: color var(--motion-fast) var(--motion-ease);
+.tree-project-icon, .tree-chevron { flex: none; color: var(--color-muted); }
+.tree-chevron { transition: transform var(--motion-duration) var(--motion-ease); }
+.tree-project-button[aria-expanded=true] .tree-chevron { transform: rotate(180deg); }
+.tree-disclosure::details-content {
+  transition-duration: var(--motion-duration);
+  transition-timing-function: var(--motion-ease);
 }
-.tree-project-button:hover:not(:disabled) .tree-project-icon,
-.tree-project-row[data-active="true"] .tree-project-icon {
-  color: var(--color-secondary);
-}
+.tree-empty { padding: var(--space-1) 0 var(--space-1) var(--space-6); }
+.tree-search .tree-empty { padding: 0 var(--space-4) var(--space-4); }
+.tree-project { --tree-action: 24px; --tree-header: 2rem; }
+.tree-project:has(> .tree-project-actions) .tree-group-header > span { margin-inline-end: var(--tree-action); }
+.tree-project:has(> .tree-project-actions > button + button) .tree-group-header > span { margin-inline-end: calc(2 * var(--tree-action) + 1px); }
 .tree-project-actions {
-  display: flex;
-  align-items: center;
+  position: absolute;
+  inset: 0 calc(var(--space-2) + 14px + var(--space-1)) auto auto;
+  height: var(--tree-header);
   gap: 1px;
-  padding-inline-end: 4px;
-  flex: none;
 }
 .tree-project-actions .icon-button {
   width: 24px;
@@ -152,14 +181,71 @@
   background: var(--color-hover);
   color: var(--color-heading);
 }
-.tree-project-children {
-  padding: 2px 0 4px 20px;
+.tree-guide > .tree-entry {
+  position: relative;
+  padding-inline-start: var(--space-4);
 }
-.tree-project-children:empty {
-  display: none;
+.tree-guide > .tree-entry:not(:last-child)::before, .tree-guide > .tree-entry:last-child > .tree-scope-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  border-inline-start: 1px solid var(--color-spine);
+  pointer-events: none;
+}
+.tree-guide > .tree-entry:not(:last-child)::before {
+  left: calc(var(--space-2) + 1px);
+  bottom: 0;
+}
+.tree-guide > .tree-entry:last-child > .tree-scope-row::before {
+  left: calc(var(--space-2) + 1px - var(--space-4));
+  bottom: calc(50% - .5px);
+  width: 8px;
+  border-bottom: 1px solid var(--color-spine);
+  border-bottom-left-radius: 6px;
+}
+.tree-search { width: min(500px, calc(100vw - 32px)); }
+.tree-search > header, .tree-search [role=option] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tree-search > header { padding: var(--space-3); }
+.tree-search > header > :first-child { flex: 1; min-width: 0; }
+.tree-search [role=listbox] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-2);
+  max-height: 50dvh;
+}
+.tree-search [role=listbox]:not(:empty) { padding-bottom: var(--space-2); }
+.tree-search [role=option] {
+  width: 100%;
+  min-height: 36px;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font-size: var(--text-compact);
+  text-align: start;
+}
+.tree-search [role=option] span { flex: 1; }
+.tree-search [role=option] small { max-width: 40%; }
+.tree-search [role=option]:hover { background: var(--color-hover); }
+.tree-search [role=option][aria-selected=true] { background: var(--color-selected-strong); }
+.tree-search > p { padding: 0 var(--space-4) var(--space-4); font-size: var(--text-compact); }
+@media (forced-colors: active) {
+  .tree-search [aria-selected=true], .tree-tabs [aria-selected=true], .tree-scope-row[data-selected=true] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  .tree-guide { --color-spine: CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tree-chevron, .tree-disclosure::details-content { transition: none; }
 }
 .tree-subarea span { display: block; }
-.tree-channel span, .tree-subarea span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-channel > .tree-title, .tree-subarea span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-channel, :is(.tree-archive, .archived-projects) > summary {
   display: flex;
   align-items: center;
@@ -177,7 +263,6 @@
   position: relative;
   display: flex;
   border-radius: var(--radius-sm);
-  margin-block: 1px;
   align-items: center;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
@@ -201,8 +286,8 @@
 }
 .tree-channel {
   flex: 1;
-  min-height: 28px;
-  padding: 0 4px 0 10px;
+  min-height: 2rem;
+  padding: 0 4px 0 6px;
   gap: 6px;
   font-weight: var(--weight-normal);
   font-size: var(--text-compact);
@@ -237,7 +322,8 @@
   border-radius: 0 0 0 6px;
 }
 .tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
-.tree-channel span { flex: 1; }
+.tree-channel > .tree-title { flex: 1; }
+.tree-channel > :first-child { flex: none; }
 .tree-channel small:not(.inbox-unread, .notification-count) { flex: none; font-size: var(--text-meta); line-height: 17px; }
 .tree-channel :is(.inbox-unread, .notification-count),
 .tree-project-button .inbox-unread {
@@ -255,12 +341,12 @@
   text-align: center;
 }
 .tree-channel .notification-count { color: var(--color-warning); }
-.tree-scope-row:has(.channel-draft):has(.notification-count, .inbox-unread) .tree-channel {
+.tree-channel:not([data-branch]):has(small ~ small) {
   flex-wrap: wrap;
   row-gap: 0;
   padding-block: 3px;
 }
-.tree-scope-row:has(.channel-draft):has(.notification-count, .inbox-unread) .tree-channel > span { flex-basis: 50%; }
+.tree-channel:not([data-branch]):has(small ~ small) > .tree-title { flex-basis: calc(100% - 26px); }
 .channel-draft { color: var(--color-accent); font-weight: var(--weight-medium); }
 .tree-scope-row:is([data-pending=true], [data-unread="true"]) .tree-channel {
   color: var(--color-heading);
@@ -273,7 +359,6 @@
 .tree-scope-row .channel-settings {
   width: 24px;
   height: 24px;
-  margin-inline-end: 4px;
   border-radius: var(--radius-pill);
   transition:
     opacity var(--motion-fast) var(--motion-ease),
@@ -285,7 +370,7 @@
   color: var(--color-heading);
 }
 .tree-archive { margin-top: 8px; }
-.archived-projects { margin-top: 12px; padding-top: 8px; border-top: var(--border-rule); }
+.archived-projects { margin-top: var(--space-3); }
 .project-tree > p { font-size: var(--text-meta); margin: 10px 8px 2px; }
 .project-tree > .tree-notice { margin: 8px 0 4px; }
 .tree-modal { width: min(440px, calc(100vw - 24px)); }
@@ -353,15 +438,20 @@
   .tree-modal .tree-settings-footer { padding-block: 8px; gap: 4px; }
 }
 .empty-projects { margin-inline: auto; padding: 8px 4px; }
-.tree-project-children > [role=status] { padding: 6px 8px; color: var(--color-muted); font-size: var(--text-compact); }
 .empty-projects button { flex-basis: 100%; min-height: var(--control-height); }
 .empty-create { width: 100%; margin-top: 6px; min-height: var(--control-height); }
 @media (max-width: 56rem) {
-  .tree-project-toggle { width: 32px; height: 36px; }
-  .tree-project-children { padding-inline-start: 36px; }
   .tree-channel { min-height: 38px; font-size: var(--text-body); }
   .tree-project-button { min-height: 38px; }
+  .tree-project { --tree-action: 32px; --tree-header: 38px; }
   .tree-scope-row .channel-settings, .tree-project-actions .icon-button { width: 32px; height: 32px; }
+}
+@media (pointer: coarse) {
+  .tree-project { --tree-action: 36px; --tree-header: 44px; }
+  .tree-channel, .tree-project-button, .tree-tabs [role=tab], .project-tree .button-link, .tree-search [role=option] {
+    min-height: 44px;
+  }
+  .tree-scope-row .channel-settings, .tree-project-actions .icon-button, .tree-toolbar .icon-button, .tree-tabs > .icon-button { width: 36px; height: 40px; }
 }
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .tree-scope-row:not(:hover, :focus-within) .channel-settings {

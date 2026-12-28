@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(10000);
   const button = (root, name) => root.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   const main = page.locator(".message-subarea .subarea-open").first();
   await main.filter({ hasText: "进行中" }).waitFor();

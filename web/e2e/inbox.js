@@ -32,10 +32,13 @@ async page => {
   const draft = "核对完后再发这条";
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const status = name => page.getByRole("status", { name, exact: true });
+  const projectGroup = (root, project) => root.locator("#project-list").getByRole("region", { name: project, exact: true });
   async function select(root, project) {
     await root.setViewportSize({ width: 1440, height: 900 });
-    await button(root, project).click();
-    await button(root, project === settlement ? "验收" : "日常").click();
+    await button(root, "项目").click();
+    const toggle = button(root, project);
+    if (await toggle.getAttribute("aria-expanded") === "false") await toggle.click();
+    await button(projectGroup(root, project), project === settlement ? "验收" : "日常").click();
     await text(root.getByRole("region", { name: "消息时间线" }), question).waitFor();
   }
   async function checkReturn() {
@@ -49,7 +52,7 @@ async page => {
   for (const project of [payment, settlement]) {
     if (await button(page, project).getAttribute("aria-description") !== (project === settlement ? "5 条未读" : "6 条未读")) throw Error(project + "未读数量错误");
   }
-  if (await button(page, "验收").getAttribute("aria-description") !== "1 项待决") throw Error("已读频道的待决数量错误");
+  if (await button(projectGroup(page, settlement), "验收").getAttribute("aria-description") !== "1 项待决") throw Error("已读频道的待决数量错误");
   const source = timeline.getByRole("article").filter({ hasText: question });
   await source.hover();
   await button(source, "回复").click();
@@ -116,7 +119,7 @@ async page => {
   await text(located, question).waitFor();
   const messageId = await located.getAttribute("data-message");
   if (await button(page, payment).getAttribute("aria-current") !== "page" ||
-    await button(page, "数据分析").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的数据分析频道");
+    await button(projectGroup(page, payment), "数据分析").getAttribute("aria-current") !== "page") throw Error("原消息没有定位到支付团队的数据分析频道");
   await status("未读消息：10").waitFor();
   await trigger.click();
   await inbox.waitFor();

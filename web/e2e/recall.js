@@ -12,7 +12,7 @@ async page => {
     await area.getByRole("img", { name: "已完成", description: "负责人 " + owner, exact: true }).waitFor();
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await page.getByRole("textbox", { name: "消息", exact: true }).fill("明天去打球");
   await button(page, "发送").click();

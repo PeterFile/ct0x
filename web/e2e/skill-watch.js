@@ -29,7 +29,7 @@ async page => {
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const [project] = (await read("projects")).items;
   if (!project?.root_path) throw Error("缺少本地技能目录");

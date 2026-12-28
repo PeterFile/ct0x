@@ -16,7 +16,7 @@ async page => {
   };
   const select = async root => {
     await root.setViewportSize({ width: 1440, height: 900 });
-    await button(root, "测试").click();
+    await button(root, "项目").click();
     await button(root, "群").click();
     await enterArea(root);
   };

@@ -44,7 +44,7 @@ async page => {
     return result;
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("子区").click();
   await button(/修订周报导出/, dialog("子区")).click();

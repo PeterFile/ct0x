@@ -22,7 +22,7 @@ async page => {
     };
   });
   await page.reload();
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await page.waitForFunction(() => window.connected);
   const input = page.getByRole("textbox", { name: "消息", exact: true });

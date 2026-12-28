@@ -137,7 +137,7 @@ async page => {
   }
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await button(page, "测试").click();
+    await button(page, "项目").click();
     await button(page, "群").click();
     const draft = by(page, "textbox", "消息");
     await draft.fill("待确认的库存草稿");

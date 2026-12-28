@@ -105,7 +105,7 @@ async page => {
   };
 
   await size(1440);
-  await button("测试", page).click();
+  await button("项目", page).click();
   await button("群", page).click();
   const trigger = timeline.getByRole("article").filter({ hasText: "请核对两份周报资料。" });
   const messageID = await trigger.getAttribute("data-message");
@@ -188,7 +188,7 @@ async page => {
   observer.on("pageerror", error => errors.push(error.message));
   await observer.setViewportSize({ width: 1440, height: 900 });
   await observer.goto(new URL("/", page.url()).href);
-  await button("测试", observer).click();
+  await button("项目", observer).click();
   await button("群", observer).click();
   const second = by(observer, "dialog", "工作区设置");
   await button("工作区设置", observer).click();

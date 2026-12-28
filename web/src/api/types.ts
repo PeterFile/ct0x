@@ -41,6 +41,7 @@ export interface Project extends ProjectInput {
   node_id: string;
   created_at: Timestamp;
   default_channel_id?: ID;
+  unassigned?: boolean;
   archived_at?: Timestamp;
 }
 
@@ -150,6 +151,28 @@ export interface Bot extends BotInput {
   template_profile_id?: ID;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export type ConversationItem = {
+  pinned: boolean;
+  last_message_at?: Timestamp;
+} & (
+  | { channel: Channel; last_user_message_at?: Timestamp; direct_chat_id?: never }
+  | { direct_chat_id: ID; channel?: never }
+);
+
+export interface BotConversation {
+  id: ID;
+  name: string;
+  avatar: BotAvatar;
+  primary_chat_id?: ID;
+  primary_unavailable?: boolean;
+  last_message?: string;
+}
+
+export interface ConversationIndex {
+  items: ConversationItem[];
+  bots: BotConversation[];
 }
 
 export interface DirectChatInput {

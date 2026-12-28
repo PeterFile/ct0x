@@ -6,7 +6,7 @@ async page => {
     if (request.method() === "POST" && request.url().endsWith("/answer")) writes.push(request.postDataJSON());
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   const chat = page.getByRole("textbox", { name: "消息", exact: true });
   await chat.fill("普通消息留在草稿中");

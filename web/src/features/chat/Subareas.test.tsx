@@ -64,7 +64,9 @@ beforeEach(() => {
     reads.push(url);
     if (pathname.endsWith("/workspace")) return Response.json({ name: "工作区" });
     if (pathname.endsWith("/projects")) return page([{ id: "p", name: "测试" }]);
-    if (pathname.endsWith("/channels")) return page([{ ...scope, name: "编辑", id: "c" }, { ...scope, name: "讨论", id: "other" }]);
+    const channels = [{ ...scope, name: "编辑", id: "c" }, { ...scope, name: "讨论", id: "other" }];
+    if (pathname.endsWith("/channels")) return page(channels);
+    if (pathname.endsWith("/conversations")) return Response.json({ bots: [], items: channels.map(channel => ({ channel, pinned: false })) });
     if (pathname.endsWith("/members")) return page([{ ...scope, name: "小林", id: "m", status: "active" }]);
     if (pathname.endsWith("/tasks")) return page(tasks);
     if (pathname.endsWith("/task-graph")) return Response.json({ nodes: tasks.map(item => ({ ...item, depends_on: [], editable: false })) });

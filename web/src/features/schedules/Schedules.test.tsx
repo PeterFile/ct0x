@@ -53,7 +53,8 @@ function mount(handle: (path: string, init: RequestInit, params: URLSearchParams
     return <Schedules selected={selected} onSelect={onSelect} openSource={openSource} openMemory={openMemory}
       chats={[original, { ...original, id: "retired", title: "只读讨论", read_only: true },
         { ...original, id: "other", bot_id: "xia", title: "另一个 Bot 的讨论" }]}
-      projects={[project, { ...project, id: "archived", name: "已归档项目", archived_at: stamp }]} botRevision={0} refresh={vi.fn()} />;
+      projects={[project, { ...project, id: "archived", name: "已归档项目", archived_at: stamp },
+        { ...project, id: "blank", name: "未归属项目", unassigned: true }]} botRevision={0} refresh={vi.fn()} />;
   }
   return { ...render(<View />), openSource, openMemory, attempts };
 }
@@ -486,6 +487,7 @@ it("频道收件人按选择保留草稿，刷新失败不改派，重读后只�
   expect(button("创建计划")).toBeDisabled();
   field("频道消息", " 核查总数 ");
   field("执行内容", "new_direct_chat");
+  expect(screen.queryByRole("option", { name: "未归属项目" })).toBeNull();
   expect(screen.getByLabelText("私聊消息")).toHaveValue("私聊草稿");
   field("执行内容", "channel");
   expect(screen.getByLabelText("收件人")).toHaveValue(reviewer.id);
@@ -585,6 +587,7 @@ it.each(["new_channel", "new_subarea"])("%s 新建位置明确告知执行后果
   field("计划名称", plan.title);
   await chooseChannel(kind);
   if (kind === "new_channel") {
+    expect(screen.queryByRole("option", { name: "未归属项目" })).toBeNull();
     expect(screen.getByText(/每次执行都会在所选项目新建频道/)).toBeVisible();
     field("执行 Bot", "lin");
     field("频道消息", "核对每月总数");

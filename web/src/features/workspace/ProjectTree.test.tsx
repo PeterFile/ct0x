@@ -5,9 +5,20 @@ import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Channel, Project } from "../../api/types";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { summarizeInbox } from "../inbox/inboxData";
-import { ProjectTree, projectMarks } from "./ProjectTree";
+import type { ComponentProps, ReactElement } from "react";
+import { ProjectTree as Tree, projectMarks } from "./ProjectTree";
 
 beforeAll(stubDialogMethods);
+
+function ProjectTree({ channels = [], ...props }: ComponentProps<typeof Tree> & { channels?: Channel[] }) {
+  return <Tree {...props} conversations={{ bots: [], items: channels.map(channel => ({ channel, pinned: false })) }} />;
+}
+
+function renderProjects(node: ReactElement) {
+  const view = render(node);
+  fireEvent.click(screen.getByRole("button", { name: "项目" }));
+  return view;
+}
 
 const projects: Project[] = [
   { id: "p1", workspace_id: "w1", node_id: "n1", name: "核心平台", created_at: "2026-01-01T00:00:00Z" },
@@ -29,7 +40,7 @@ function footerLabels(dialog: HTMLElement) {
 }
 
 it.each(["创建空白项目", "从文件夹创建"])("取消%s后焦点回到空态中实际触发的操作", label => {
-  render(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  renderProjects(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   const origin = screen.getByRole("button", { name: label });
   fireEvent.click(origin);
   const dialog = screen.getByRole("dialog");
@@ -40,7 +51,7 @@ it.each(["创建空白项目", "从文件夹创建"])("取消%s后焦点回到�
 
 it("只在成功读到空集合时合并创建入口，归档或读取失败保留原入口", () => {
   const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
-  const view = render(<ProjectTree {...actions} projects={[]} />);
+  const view = renderProjects(<ProjectTree {...actions} projects={[]} />);
   expect(screen.getByRole("heading", { name: "创建第一个项目", level: 2 })).toBeVisible();
   expect(screen.getByRole("button", { name: "创建空白项目" })).toBeVisible();
   expect(screen.getByRole("button", { name: "从文件夹创建" })).toBeVisible();
@@ -50,7 +61,7 @@ it("只在成功读到空集合时合并创建入口，归档或读取失败保�
   expect(screen.queryByText("创建空白项目")).toBeNull();
   expect(screen.getByRole("button", { name: "新建项目" })).toBeVisible();
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} />);
-  expect(screen.queryByRole("button", { name: /新建频道/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: "在「核心平台」中新建频道" })).toBeNull();
   expect(screen.getByRole("button", { name: "创建第一个频道" })).toBeVisible();
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error alerts={<p role="alert">频道读取失败</p>} />);
   expect(screen.queryByText("创建第一个频道")).toBeNull();
@@ -61,7 +72,7 @@ it("选中归档频道会展开两级归档，单独收起频道不影响项目�
   const archived = { ...projects[0], archived_at: projects[0].created_at };
   const channel = { ...channels[0], archived_at: channels[0].created_at };
   const props = { projects: [archived, projects[1]], onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
-  const view = render(<ProjectTree {...props} projectId="p1" channels={[channel]} channelId="c1" />);
+  const view = renderProjects(<ProjectTree {...props} projectId="p1" channels={[channel]} channelId="c1" />);
   const row = screen.getByRole("button", { name: channel.name });
   const toggle = screen.getByText("已归档频道");
   expect(row).toBeVisible();
@@ -83,7 +94,7 @@ it("首个频道表单锁定原项目，失效时不改建其他项目", async (
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
   const props = { projects, channels: [], onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
-  const view = render(<ProjectTree {...props} projectId="p1" />);
+  const view = renderProjects(<ProjectTree {...props} projectId="p1" />);
   fireEvent.click(screen.getByText("创建第一个频道"));
   const modal = within(screen.getByRole("dialog", { name: "在「核心平台」中新建频道" }));
   const input = modal.getByRole("textbox", { name: "频道名称" });
@@ -98,9 +109,9 @@ it("首个频道表单锁定原项目，失效时不改建其他项目", async (
 it("新建表单仅有一处关闭，空白名称在原位重填，放弃前能继续编辑", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
-  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+  renderProjects(<ProjectTree projects={projects} projectId="p1" channels={channels}
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "折叠频道 核心平台" }));
+  fireEvent.click(screen.getByRole("button", { name: "核心平台" }));
   fireEvent.click(screen.getByRole("button", { name: "在「核心平台」中新建频道" }));
   const dialog = screen.getByRole("dialog", { name: "在「核心平台」中新建频道" });
   const form = within(dialog);
@@ -128,7 +139,7 @@ it("新建表单仅有一处关闭，空白名称在原位重填，放弃前能�
 });
 
 it("新建频道在组合输入与拖出时保留原稿，放弃后立即重开不会串用旧表单", async () => {
-  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+  renderProjects(<ProjectTree projects={projects} projectId="p1" channels={channels}
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   const trigger = screen.getByRole("button", { name: "在「核心平台」中新建频道" });
   fireEvent.click(trigger);
@@ -167,7 +178,7 @@ it("目录选择只暂停项目表单，返回恢复原稿与焦点，创建期�
   })).mockResolvedValueOnce(Response.json({ ...projects[0], default_channel_id: "c1" }));
   vi.stubGlobal("fetch", send);
   const onChannel = vi.fn();
-  render(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={onChannel} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  renderProjects(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={onChannel} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "从文件夹创建" }));
   const dialog = screen.getByRole("dialog");
   const field = screen.getByRole("textbox", { name: "项目名称" });
@@ -194,7 +205,7 @@ it("项目设置保存时拒绝重复提交和取消，失败后可继续编辑�
   let finishSave!: (response: Response) => void;
   const send = vi.fn(() => new Promise<Response>(resolve => { finishSave = resolve; }));
   vi.stubGlobal("fetch", send);
-  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+  renderProjects(<ProjectTree projects={projects} projectId="p1" channels={channels}
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   const trigger = screen.getByRole("button", { name: "管理项目 核心平台" });
   fireEvent.click(trigger);
@@ -229,16 +240,16 @@ it("项目设置保存时拒绝重复提交和取消，失败后可继续编辑�
 it("折叠后恢复项目未读合计，隐藏来源不从合计消失，频道菜单可用键盘退出", () => {
   const source = { project_id: "p1", project_name: "核心平台", channel_id: "c1", channel_name: "架构评审", unread: 2, mentions: 0, through_message_id: "m1" };
   const props = { projects, channels, projectId: "p1", channelId: "c1", onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
-  const view = render(<ProjectTree {...props} inbox={summarizeInbox([source])} />);
+  const view = renderProjects(<ProjectTree {...props} inbox={summarizeInbox([source])} />);
   const project = screen.getByRole("button", { name: "核心平台" });
   const channel = screen.getByRole("button", { name: "架构评审" });
   expect(project).not.toHaveTextContent("未读");
   expect(project).toHaveAccessibleDescription("2 条未读");
   expect(channel).toHaveTextContent("未读 2");
-  fireEvent.click(screen.getByRole("button", { name: "折叠其他频道 核心平台" }));
+  fireEvent.click(screen.getByRole("button", { name: "核心平台" }));
   expect(project).toHaveTextContent("未读 2");
-  expect(channel).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "展开频道 核心平台" }));
+  expect(channel).not.toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "核心平台" }));
   view.rerender(<ProjectTree {...props} inbox={summarizeInbox([source, { ...source, channel_id: "hidden", unread: 1 }])} />);
   expect(project).toHaveTextContent("未读 3");
   fireEvent.keyDown(channel, { key: "F10", shiftKey: true });
@@ -257,7 +268,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   const marks = projectMarks(projects);
   expect([...marks.values()].every(mark => mark.shape === 0)).toBe(true);
 
-  render(<ProjectTree
+  renderProjects(<ProjectTree
     projects={projects}
     channels={channels}
     projectId="p1"
@@ -269,6 +280,7 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
   />);
 
   expect(screen.getByRole("button", { name: "核心平台" })).toHaveAttribute("data-unread", "true");
+  expect(screen.getByRole("button", { name: "核心平台" })).toHaveAccessibleDescription("2 条未读");
   expect(screen.getByRole("button", { name: "架构评审" }).closest(".tree-scope-row")).toHaveAttribute("data-unread", "true");
 
   fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
@@ -346,7 +358,7 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
     { id: "c2", project_id: "p1", name: "旧版讨论", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
   ];
 
-  const { rerender } = render(<ProjectTree
+  const { rerender } = renderProjects(<ProjectTree
     projects={treeProjects}
     channels={treeChannels}
     projectId="p1"
@@ -452,7 +464,7 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
     .mockResolvedValueOnce(Response.json({ ...projects[0], archived_at: "2026-02-01T12:00:00Z" }));
   vi.stubGlobal("fetch", send);
   const change = vi.fn();
-  render(<ProjectTree projects={[{ ...projects[0], description: "原简介" }]} channels={channels} projectId="p1"
+  renderProjects(<ProjectTree projects={[{ ...projects[0], description: "原简介" }]} channels={channels} projectId="p1"
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={change} onDeleted={vi.fn()} />);
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   click("管理项目 核心平台");
@@ -493,7 +505,7 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
 it("频道设置放弃草稿后立即前往添加成员，退场结束不会重复跳转", async () => {
   const onOpenMembers = vi.fn();
   vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("/members") ? { items: [] } : {}));
-  render(<ProjectTree projects={projects} projectId="p1" channels={channels} channelId="c1" onOpenMembers={onOpenMembers}
+  renderProjects(<ProjectTree projects={projects} projectId="p1" channels={channels} channelId="c1" onOpenMembers={onOpenMembers}
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
   const dialog = screen.getByRole("dialog");
@@ -519,7 +531,7 @@ it("策略延迟和失败时不误判接话人，重试后只给出当前频道�
   const send = vi.fn((url: string) => url.endsWith("/policy") ?
     retry ? Response.json({ allowed_worker_ids: ["b", "c", "d", "e"] }) : policy : Response.json({ items: members }));
   vi.stubGlobal("fetch", send);
-  render(<ProjectTree projects={projects} channels={[{ ...channels[0], default_chat_member_id: "a" }]} projectId="p1"
+  renderProjects(<ProjectTree projects={projects} channels={[{ ...channels[0], default_chat_member_id: "a" }]} projectId="p1"
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
   const control = screen.getByLabelText("默认接话人");
@@ -553,7 +565,7 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   const send = vi.fn().mockResolvedValueOnce(Response.json({ scope: { project_id: "p1", channel_id: "wrong" }, audit_id: "x" }))
     .mockResolvedValueOnce(Response.json({ scope: { project_id: "p1", channel_id: "c1" }, audit_id: "y" }));
   vi.stubGlobal("fetch", send);
-  render(<ProjectTree projects={[{ ...projects[0], archived_at: "2026-03-01T12:00:00Z" }]} channels={channels} projectId="p1"
+  renderProjects(<ProjectTree projects={[{ ...projects[0], archived_at: "2026-03-01T12:00:00Z" }]} channels={channels} projectId="p1"
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={onDelete} />);
   fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
   expect(screen.getByText(/请先在项目设置中恢复项目/)).toBeVisible();
@@ -575,8 +587,8 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   expect(send.mock.calls[0][1].headers["Idempotency-Key"]).toBe(send.mock.calls[1][1].headers["Idempotency-Key"]);
 });
 
-it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬停与选中子区样式", () => {
-  render(<ProjectTree
+it("展开和折叠项目始终显示尾部箭头并区分悬停与选中子区样式", () => {
+  renderProjects(<ProjectTree
     projects={projects}
     channels={channels}
     projectId="p1"
@@ -588,25 +600,25 @@ it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬�
     onDeleted={vi.fn()}
   />);
 
-  const expandedToggle = screen.getByRole("button", { name: "折叠其他频道 核心平台" });
+  const expandedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(expandedToggle).toHaveAttribute("aria-expanded", "true");
   expect(expandedToggle).not.toHaveClass("icon-button");
-  expect(expandedToggle.querySelector("svg")).toBeNull();
+  expect(expandedToggle.lastElementChild).toHaveClass("tree-chevron");
 
-  const collapsedToggle = screen.getByRole("button", { name: "切换并展开项目 计费中心" });
+  const collapsedToggle = screen.getByRole("button", { name: "计费中心" });
   expect(collapsedToggle).toHaveAttribute("aria-expanded", "false");
   expect(collapsedToggle).not.toHaveClass("icon-button");
   expect(collapsedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
 
   fireEvent.click(expandedToggle);
-  const foldedToggle = screen.getByRole("button", { name: "展开频道 核心平台" });
+  const foldedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(foldedToggle).toHaveAttribute("aria-expanded", "false");
   expect(foldedToggle.querySelector("svg.tree-chevron")).not.toBeNull();
 
   fireEvent.click(foldedToggle);
-  const reopenedToggle = screen.getByRole("button", { name: "折叠其他频道 核心平台" });
+  const reopenedToggle = screen.getByRole("button", { name: "核心平台" });
   expect(reopenedToggle).toHaveAttribute("aria-expanded", "true");
-  expect(reopenedToggle.querySelector("svg")).toBeNull();
+  expect(reopenedToggle.lastElementChild).toHaveClass("tree-chevron");
 
   const subarea = screen.getByRole("button", { name: "子区 需求讨论" });
   expect(subarea).toHaveClass("tree-subarea");
@@ -621,9 +633,9 @@ it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬�
     return match![1];
   };
 
-  expect(rule(".tree-project-toggle")).toContain("background: transparent;");
+  expect(rule(".tree-project-button")).toContain("background: transparent;");
   expect(css).not.toMatch(/^\.tree-project-toggle\[aria-expanded="?true"?\]/m);
-  expect(rule(".tree-project-row:hover:not(:has(.tree-project-actions :hover))")).toContain("background: var(--color-message-hover);");
+  expect(rule(".tree-group-header:hover")).toContain("background: var(--color-message-hover);");
   expect(rule('.tree-scope-row:not([data-selected=true]):is(:hover:not(:has(.channel-settings:hover)), [data-menu-open="true"])')).toContain("background-color: var(--color-message-hover);");
   expect(rule(".tree-subarea")).toContain("background: var(--color-selected);");
   expect(rule(".tree-subarea")).toContain("color: var(--color-heading);");
@@ -634,7 +646,7 @@ it("展开项目不显示折叠箭头，折叠态显示展开指示并区分悬�
   expect(rule(".tree-scope-row .channel-settings:hover:not(:disabled)")).toContain("background: var(--color-hover);");
 });
 
-it("活跃频道不渲染井号图标，归档频道保留归档图标，且以缩进错位和文字层级替代竖线引导", () => {
+it("频道图标与引导线落在会话行，归档保留专用图标，子区跟随父频道", () => {
   const mixedProjects: Project[] = [
     ...projects,
     { id: "p3", workspace_id: "w1", node_id: "n1", name: "历史项目", created_at: "2026-01-03T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
@@ -643,7 +655,7 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
     { id: "c1", project_id: "p1", name: "架构评审", created_at: "2026-01-01T00:00:00Z" },
     { id: "c2", project_id: "p1", name: "旧版讨论", created_at: "2026-01-02T00:00:00Z", archived_at: "2026-02-01T00:00:00Z" },
   ];
-  const view = render(<ProjectTree
+  const view = renderProjects(<ProjectTree
     projects={mixedProjects}
     channels={mixedChannels}
     projectId="p1"
@@ -656,7 +668,7 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
   />);
 
   const activeChannel = screen.getByRole("button", { name: "架构评审" });
-  expect(activeChannel.querySelector("svg")).toBeNull();
+  expect(activeChannel.querySelector("svg")).toHaveAttribute("width", "15");
 
   const archivedChannel = screen.getByRole("button", { name: "旧版讨论" });
   const archivedIcon = archivedChannel.querySelector("svg");
@@ -665,7 +677,7 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
   expect(archivedIcon).toHaveAttribute("height", "13");
 
   const activeProject = screen.getByRole("button", { name: "核心平台" }).closest(".tree-project") as HTMLElement;
-  const children = activeProject.querySelector(".tree-project-children") as HTMLElement;
+  const children = activeProject.querySelector(".tree-guide") as HTMLElement;
   expect(children).not.toBeNull();
   expect(children.contains(activeChannel)).toBe(true);
   expect(children.contains(screen.getByRole("button", { name: "子区 需求讨论" }))).toBe(true);
@@ -692,14 +704,14 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
     return match![1];
   };
 
-  expect(rule(".tree-project")).toContain("margin-bottom: 6px;");
-  expect(rule(".tree-project-toggle")).toContain("width: 8px;");
+  expect(rule(".tree-group")).toContain("margin-block-end: var(--space-4);");
+  expect(rule(".tree-guide > .tree-entry:last-child > .tree-scope-row::before")).toContain("bottom: calc(50% - .5px);");
   expect(rule(".tree-project-button")).toContain("font-size: var(--text-small);");
-  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).toContain("color: var(--color-heading);");
-  expect(rule('.tree-project-row[data-active="true"] .tree-project-button')).not.toContain("font-weight:");
-  expect(rule(".tree-project-children")).toContain("padding: 2px 0 4px 20px;");
-  expect(rule(".tree-project-children")).not.toContain("border-inline-start");
-  expect(rule(".tree-project-children:empty")).toContain("display: none;");
+  expect(rule('.tree-project-button[aria-current="page"]')).toContain("color: var(--color-heading);");
+  expect(rule('.tree-project-button[aria-current="page"]')).not.toContain("font-weight:");
+  expect(rule(".tree-guide > .tree-entry")).toContain("padding-inline-start: var(--space-4);");
+  expect(rule(".tree-guide > .tree-entry:not(:last-child)::before")).toContain("bottom: 0;");
+  expect(rule(".tree-guide > .tree-entry:last-child > .tree-scope-row::before")).toContain("border-bottom-left-radius: 6px;");
   expect(rule(".tree-channel")).toContain("font-size: var(--text-compact);");
   expect(rule(".tree-channel")).toContain("font-weight: var(--weight-normal);");
   expect(css).not.toMatch(/\.tree-scope-row\[data-selected=true\] \.tree-channel\s*\{[^}]*font-weight:/);
@@ -714,7 +726,7 @@ it("接话人名单和策略一起失败只播报一次，重读后可从空名�
     .mockResolvedValueOnce(Response.json({ error: { message: "策略不可用" } }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ items: [] })).mockResolvedValueOnce(Response.json({ allowed_worker_ids: [] }));
   vi.stubGlobal("fetch", send);
-  render(<ProjectTree projects={projects} channels={channels} projectId="p1" channelId="c1" onOpenMembers={add}
+  renderProjects(<ProjectTree projects={projects} channels={channels} projectId="p1" channelId="c1" onOpenMembers={add}
     onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
   await screen.findByText("频道策略读取失败：策略不可用");

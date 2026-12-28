@@ -8,7 +8,7 @@ import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
 import { eventKey, useEvents } from "./api/events";
 import { useCatalog, useQuery } from "./api/queries";
-import type { AgentProfile, AnswerInput, Channel, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
+import type { AgentProfile, AnswerInput, Channel, ConversationIndex, Decision, DirectChat, EventType, ExperienceInput, FileChange, InboxChannel, Member, Message, MessageResult, Project, ProjectExperience, ProviderStatus, RunChanges, Scope, ScopeDeleteReceipt, SkillInput, Task, Workspace } from "./api/types";
 import { MemberIdentities } from "./Avatar";
 import { MemberActivity } from "./features/members/MemberActivity";
 import { MemberWork, MemberWorkPanel, MemberWorkTitle } from "./features/members/MemberWork";
@@ -250,6 +250,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const projectRevision = revision("project");
   const bindingRevision = projectRevision + Number(status === "live");
   const directRevision = revision("direct_chat") + bindingRevision + revision("bot");
+  const conversations = useQuery<ConversationIndex>(api + "/conversations", directRevision + revision("channel") + revision("message"));
   const directList = useCatalog<DirectChat>(directChatsPath, directRevision);
   const chats = useMemo(() => directList.data && directTitles(directList.data), [directList.data]);
   const direct = chats?.find(chat => chat.id === directId);
@@ -1083,7 +1084,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
   </Button>;
-  const notifications = !page ? <nav className="ws-notifications" aria-label="工作区通知">
+  const notifications = !page ? <>
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
@@ -1099,7 +1100,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <span className="inbox-trigger-label">{journalItem.label}</span>
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
-  </nav> : null;
+  </> : null;
   const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
@@ -1111,7 +1112,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation}
-      notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects} channels={availableChannels}
+      notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
+      conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
       currentSubarea={subareaId && !page ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
@@ -1159,8 +1161,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </section> : null)}
     </>}
     header={<header className="im-chat-header" ref={measure}>
-      {!treeVisible && <button ref={sidebarToggle} type="button" className="icon-button" aria-label="展开侧栏" data-tip="展开"
-        aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></button>}
+      {!treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
+        aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name">
           <Icon name="hash" size={16} /><span>{channel.name}</span>

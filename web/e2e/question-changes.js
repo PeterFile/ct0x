@@ -1,7 +1,7 @@
 async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const timeline = page.getByRole("region", { name: "消息时间线" });
   const questions = timeline.getByRole("article").filter({ hasText: "要保留周末的样本吗？" });

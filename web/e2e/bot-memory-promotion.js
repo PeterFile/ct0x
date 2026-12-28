@@ -42,7 +42,7 @@ async page => {
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   for (const [width, channel, report, reader] of [[1440, "群", "周报", "小周"], [390, "复审", "月报", "小月"]]) {
     await button(channel).click();
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });

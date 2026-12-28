@@ -17,7 +17,7 @@ async page => {
     if (url.pathname.includes("/changes/") && url.pathname.endsWith("/file")) patches++;
   });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   const projectRead = page.waitForResponse(response => {
     const url = new URL(response.url());
@@ -77,7 +77,7 @@ async page => {
   const other = await page.context().browser().newPage();
   try {
     await other.goto(page.url());
-    await button(other, "测试").click();
+    await button(other, "项目").click();
     await button(other, "文档").click();
     await button(other, "管理频道 文档").click();
     await button(other, "归档").click();
