@@ -61,6 +61,7 @@ function BadgeLabel({ children, live, reduce, ref, "data-tone": status }: Pick<B
   const present = useIsPresent();
   return <motion.span
     ref={ref}
+    className="truncate px-px -mx-px"
     data-tone={status}
     layout={reduce ? false : "position"}
     aria-hidden={!present || live || undefined}
@@ -89,7 +90,7 @@ export function Badge({
       layout={reduce ? false : "size"}
       transition={spring}
       style={{ ...TONES[tone], borderRadius: 9999, ...style }}
-      className={`ui-kit ui-badge relative inline-flex shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full font-medium tabular-nums transition-[background-color,color,box-shadow] duration-200 ${s.box} ${VARIANTS[variant]} ${className}`}
+      className={`ui-kit ui-badge relative inline-flex max-w-full shrink-0 items-center overflow-hidden whitespace-nowrap rounded-full font-medium tabular-nums transition-[background-color,color,box-shadow] duration-200 ${s.box} ${VARIANTS[variant]} ${className}`}
     >
       {lead ? (
         <span className={`grid shrink-0 place-items-center ${s.icon}`}>{lead}</span>
