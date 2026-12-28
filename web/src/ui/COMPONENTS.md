@@ -55,7 +55,7 @@
 
 | 组件 | 导出与实现 | 调用 | 选用要点 | 验证 |
 | --- | --- | --- | --- | --- |
-| AgentTodos | [`AgentTodos`](AgentTodos.tsx) | [频道待办](../features/operations/tasks.tsx) | 在频道任务列表中用 `compact` 显示待办，关联任务可点击查看详情，独立待办只显示完成状态。 | [测试](AgentTodos.test.tsx) |
+| AgentTodos | [`AgentTodos`](AgentTodos.tsx) | [频道待办](../features/operations/tasks.tsx) | 在频道任务列表中用 `compact` 显示待办，关联任务可点击查看详情，独立待办为只读行，标出完成状态。 | [测试](AgentTodos.test.tsx) |
 | MemoryList | [`MemoryList`](MemoryList.tsx) | [成员记忆](../features/members/MemoryEntries.tsx) | 显示记忆条目、搜索和分页。由页面按权限提供编辑和撤销操作，筛选时重置页码。 | [测试](MemoryList.test.tsx) |
 | WorkflowStudio | [`WorkflowStudio`](WorkflowStudio.tsx) | [任务依赖](../features/operations/TaskDependencyMap.tsx) | 用箭头从前置任务指向下游任务。进度按已完成的直接前置任务数计算，页面负责权限和保存。 | [测试](WorkflowStudio.test.tsx) |
 
