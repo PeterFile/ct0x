@@ -381,6 +381,8 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     });
     render(<ProjectChanges context={panel(request as ApiRequest)} />);
     fireEvent.click(await screen.findByRole("button", { name: /shared\.txt/ }));
+    const empty = screen.getByText("暂无可显示的文本片段。");
+    expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "打开文件" }));
     const dialog = within(await screen.findByRole("dialog"));
     expect(await dialog.findByRole("alert")).toBeVisible();
@@ -490,6 +492,8 @@ describe("ProjectChanges (LiveChangesPanel)", () => {
     })} />);
 
     expect(await screen.findByText("正在查看聊天历史轮次的变更")).toBeVisible();
+    expect(screen.getByRole("button", { name: "返回当前变更" }).closest('[role="status"]'))
+      .toHaveTextContent("正在查看聊天历史轮次的变更");
     expect(await screen.findByText("Saved in turn 1")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("button", { name: /old-note\.md/ })).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "返回当前变更" }));

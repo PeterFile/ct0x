@@ -401,9 +401,15 @@ it("策略延迟和失败时不误判接话人，重试后只给出当前频道�
   expect(screen.queryByText("当前接话人不可用")).toBeNull();
   respond!(Response.json({ error: { message: "暂不可读" } }, { status: 403 }));
   expect(await screen.findByText("频道策略读取失败：暂不可读")).toBeVisible();
+  expect(control).toHaveDisplayValue("接话人读取失败");
+  expect(control).toHaveValue("a");
+  expect(control).toBeDisabled();
   expect(screen.queryByText("当前接话人不可用")).toBeNull();
   retry = true;
   fireEvent.click(screen.getByText("重新读取接话人"));
+  expect(control).toHaveDisplayValue("正在读取接话人");
+  expect(control).toHaveValue("a");
+  expect(screen.getByRole("group", { name: "接话人设置" })).toHaveFocus();
   expect(await screen.findByText("当前接话人不可用")).toBeDisabled();
   expect(control).toBeEnabled();
   expect(within(control).getAllByRole("option").map(option => option.getAttribute("value"))).toEqual(["a", "e"]);
@@ -572,4 +578,27 @@ it("活跃频道不渲染井号图标，归档频道保留归档图标，且以�
   expect(rule(".tree-subarea")).toContain("margin: 2px 0 4px 22px;");
   expect(rule(".tree-subarea")).toContain("font-size: var(--text-meta);");
   expect(rule(".tree-subarea::before")).toContain("border: solid var(--color-field-stroke);");
+});
+
+it("接话人名单和策略一起失败只播报一次，重读后可从空名单前往添加成员", async () => {
+  const add = vi.fn();
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ error: { message: "名单不可用" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ error: { message: "策略不可用" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ items: [] })).mockResolvedValueOnce(Response.json({ allowed_worker_ids: [] }));
+  vi.stubGlobal("fetch", send);
+  render(<ProjectTree projects={projects} channels={channels} projectId="p1" channelId="c1" onOpenMembers={add}
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
+  await screen.findByText("频道策略读取失败：策略不可用");
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("成员读取失败：名单不可用");
+  expect(alert).toHaveTextContent("频道策略读取失败：策略不可用");
+  expect(screen.queryByText(/暂无可用接话人/)).toBeNull();
+  fireEvent.click(within(alert).getByRole("button", { name: "重新读取接话人" }));
+  await screen.findByText("暂无可用接话人。请添加成员或检查频道名单。");
+  expect(screen.getByRole("group", { name: "接话人设置" })).toHaveFocus();
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  expect(add).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledTimes(4);
 });

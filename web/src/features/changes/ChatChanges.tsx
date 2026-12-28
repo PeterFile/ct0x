@@ -3,6 +3,7 @@ import { HoverCard, HoverCardGroup } from "../../ui/HoverCard";
 import { deferredDialog } from "../../ui/deferredView";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Badge } from "../../ui/Badge";
 import { knownLines } from "./ChangeSummary";
 import { DiffStat, SignedCounts } from "./DiffStat";
 import "./changes.css";
@@ -64,11 +65,11 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
           <Icon name="fileCode" size={16} className="chat-changes-icon" />
           <span className="chat-changes-title">变更文件</span>
           <span className="chat-changes-count">{run.files.length}</span>
-          {run.partial && <span className="chat-changes-partial">部分记录</span>}
+          {run.partial && <Badge size="sm" tone="warning">部分记录</Badge>}
         </span>
         <span className="chat-changes-summary">
           {totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
-            totals.unknown ? <span className="chat-changes-tag">行数未知</span> : null}
+            totals.unknown ? <Badge size="sm">行数未知</Badge> : null}
           <Icon name="down" size={14} className="chat-changes-chevron" />
         </span>
       </button>
@@ -90,11 +91,11 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
                   {file.path}
                 </span>
                 <span className="chat-changes-metrics">
-                  {file.binary ? <span className="chat-changes-tag">二进制</span> :
+                  {file.binary ? <Badge size="sm">二进制</Badge> :
                     knownLines(file) ? <>
                       <SignedCounts additions={file.additions} deletions={file.deletions} />
                       <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
-                    </> : <span className="chat-changes-tag">行数未知</span>}
+                    </> : <Badge size="sm">行数未知</Badge>}
                 </span>
               </button>;
               return <li key={file.key} className="chat-changes-item">

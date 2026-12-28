@@ -429,6 +429,9 @@ it("答复核验与子区目录分别重读，保留普通聊天且不把失败�
   expect(within(confirmation).getByRole("option", { name: /确认继续/ })).toBeVisible();
   rejectAnswer(new Error("offline"));
   expect(await screen.findByText(/无法核验本人答复/)).toBeVisible();
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "重新读取消息位置" }).closest("[role=alert]")).toHaveTextContent("子区选项可能不全");
+  expect(screen.getByRole("button", { name: "重新核验本人答复" }).closest("[role=alert]")).toHaveTextContent("无法核验本人答复");
   expect(screen.queryByText(/此页没有可选/)).toBeNull();
   expect(original).toHaveValue(source.id);
   offline = false;
@@ -439,6 +442,7 @@ it("答复核验与子区目录分别重读，保留普通聊天且不把失败�
   await waitFor(() => expect(screen.queryByText(/子区选项可能不全/)).toBeNull());
   expect(request.mock.calls.filter(([endpoint]) => endpoint === receipts)).toHaveLength(2);
   expect(request.mock.calls.filter(([endpoint]) => endpoint === channel + "/history")).toHaveLength(1);
+  expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
 });
 
 it("过早的确认不能提交，改选同一条本人消息可用，后来核验失败不复用旧回执", async () => {

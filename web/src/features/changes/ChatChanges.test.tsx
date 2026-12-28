@@ -172,4 +172,15 @@ describe("ChatChanges", () => {
     expect(screen.getByRole("button", { name: /old\.ts.*→.*new\.ts/ })).toHaveTextContent("+0");
     expect(screen.getByRole("button", { name: /big\.txt/ })).toHaveTextContent("行数未知");
   });
+
+  it("未记录行数时摘要和选中文件均说明原因，不增加额外播报", () => {
+    render(<ChatChanges run={{ ...sampleRun, partial: true, files: [
+      { key: "partial", path: "拆分记录.txt", type: "modify", additions: 0, deletions: 0, partial: true },
+    ] }} />);
+    const toggle = screen.getByRole("button", { name: /变更文件.*部分记录.*行数未知/ });
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /拆分记录\.txt.*行数未知/ })).toBeEnabled();
+    expect(toggle).not.toHaveTextContent("+0");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
 });

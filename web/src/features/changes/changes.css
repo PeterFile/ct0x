@@ -70,6 +70,7 @@
 }
 .chat-changes-toggle {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
@@ -113,7 +114,9 @@
 .chat-changes-summary {
   flex: none;
   gap: 10px;
+  margin-inline-start: auto;
 }
+.chat-changes-heading { flex-wrap: wrap; }
 .chat-changes-icon {
   color: var(--color-muted);
   flex: none;
@@ -129,11 +132,6 @@
   font-size: var(--text-compact);
   font-weight: var(--weight-normal);
   font-variant-numeric: tabular-nums;
-}
-.chat-changes-partial {
-  color: var(--color-warning);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-normal);
 }
 .chat-changes-chevron {
   color: var(--color-muted);
@@ -275,11 +273,6 @@
 }
 .chat-changes-metrics .change-del {
   min-width: 2.5ch;
-}
-.chat-changes-tag {
-  font-size: var(--text-micro);
-  color: var(--color-muted);
-  white-space: nowrap;
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-changes-item,

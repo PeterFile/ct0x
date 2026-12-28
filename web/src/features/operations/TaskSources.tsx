@@ -1,6 +1,7 @@
 import type { TaskDraft } from "./task-draft";
 import { Icon } from "../../Icon";
 import type { Message, Scope } from "../../api/types";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { SelectField } from "../../ui/FormControls";
 import { Data } from "../../ui/ReadState";
@@ -105,7 +106,7 @@ export function TaskSourcePicker({ context, draft, change, onPick }: {
             <Button type="button" variant="secondary" disabled={!source || page.loading}
               onClick={() => source && onPick(source)}>填入任务目标</Button>
           </div>
-        </div> : <p className="muted">本页没有你发过的文字消息。</p>}
+        </div> : <EmptyState compact announce={false} variant="no-results" title="本页没有你发过的文字消息。" />}
       </Data>
       {page.controls}
     </div>}

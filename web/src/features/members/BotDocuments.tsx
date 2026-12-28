@@ -3,6 +3,7 @@ import { documentNames, type BotDocument, type DocumentKind } from "../../api/bo
 import type { Bot } from "../../api/types";
 import { Icon } from "../../Icon";
 import { useSettingsExit } from "../../shell/settingsExit";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { PageHeader } from "../../ui/PageHeader";
 import { Tabs } from "../../ui/Tabs";
@@ -134,9 +135,8 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
         {!memory && <p className="document-purpose">{purposes[kind]}可直接修改磁盘文件，界面会自动同步。适用内容会发送到 Bot 所在的执行主机和所选模型，请勿填写密钥。
           {kind === "memory" && (draft || pending || conflict) && "请先完成原文编辑，再管理记忆。"}
         </p>}
-        {readError && <div role="alert">{readError}
-          <Button type="button" variant="link" onClick={reload}>重新读取文档</Button>
-        </div>}
+        {readError && <AlertBanner size="sm" variant="danger" title={readError}
+          action={{ label: "重新读取文档", onClick: reload }} />}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
           preview={previewMemory}
           promotionExit={promotionExit}

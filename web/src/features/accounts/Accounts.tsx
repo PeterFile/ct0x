@@ -2,8 +2,10 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../Icon";
 import { accountSpec, accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ProviderStatus } from "../../api/types";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
+import { EmptyState } from "../../ui/EmptyState";
 import { Form } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
@@ -107,7 +109,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
           catalog.retry();
         }}>刷新列表</Button>
       </div>
-      {!groups.size && <p>当前服务商均未提供账号管理或额度查询。</p>}
+      {!groups.size && <EmptyState compact announce={false} variant="no-results" title="当前服务商均未提供账号管理或额度查询。" />}
     </Data>
     {[...groups].map(provider => {
       const driver = providers.find(p => p.id === provider);
@@ -145,7 +147,7 @@ export default function Accounts({ context, write }: { context: PanelContext; wr
           return <article key={account.id} className="account-row" aria-label={account.label}>
             <div className="account-heading">
               <div>
-                <h4>{account.label}{account.default && <span>默认</span>}</h4>
+                <h4>{account.label}{account.default && <Badge size="sm" tone="accent">默认</Badge>}</h4>
                 <small>{[!spec ? "仅供查看" : account.paused ? "已暂停" : warning ? "" :
                   account.auth_present ? "已检测到凭据" : "未检测到凭据", `顺序 ${account.priority}`].filter(Boolean).join(" ")}</small>
                 {warning && <small className="account-warning" role="status">{warning}</small>}

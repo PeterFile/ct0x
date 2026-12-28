@@ -356,6 +356,32 @@ it("summarizeTaskSourceTitle 提炼不超过 24 字的首个自然短句并正�
   expect(summarizeTaskSourceTitle("   \n  ")).toBe("");
 });
 
+it("前置任务和原话空页不额外播报，仍可翻页选原话，保留手写目标", async () => {
+  const scope = { project_id: "studio", channel_id: "chat" };
+  const request = vi.fn(async (path: string) => {
+    if (path.endsWith("/task-graph")) return { nodes: [] };
+    if (path.includes("/history?")) {
+      if (!path.includes("before=older")) return { items: [], next_cursor: "older" };
+      return { items: [{ ...scope, id: "m1", sequence: 5, sender_id: "user", source_kind: "local_user_chat", content: "核对原文" }] };
+    }
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  click("新建任务");
+  change("任务目标", goal);
+  fireEvent.click(screen.getByText("前置任务"));
+  fireEvent.click(screen.getByText("从频道原话填写"));
+  for (const text of ["本频道暂无其他任务", "本页没有你发过的文字消息。"]) {
+    const empty = await screen.findByText(text);
+    expect(empty).toBeVisible();
+    expect(empty.closest("[role=status], [role=alert]")).toBeNull();
+  }
+  click("下一页消息");
+  expect(await screen.findByRole("option", { name: /核对原文/ })).toBeVisible();
+  expect(screen.queryByText("本页没有你发过的文字消息。")).toBeNull();
+  expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
+});
+
 it("从频道原话填写时将简短摘要填入目标、完整原话写入空说明，且不覆盖已有说明", async () => {
   const scope = { project_id: "studio", channel_id: "chat" };
   const first = {

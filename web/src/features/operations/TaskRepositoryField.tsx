@@ -2,6 +2,7 @@ import { useState } from "react";
 import { projectPath } from "../../api/client";
 import type { Project, ProjectRepository, TaskInput } from "../../api/types";
 import { useRead, type ApiRequest } from "./shared";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import "./task-dependency-field.css";
 
@@ -65,10 +66,8 @@ export function TaskRepositoryField({ choices, disabled, onChange }: {
       </fieldset>}
     </details>
     {loading && <small role="status">正在核对仓库…</small>}
-    {error && <div className="button-row" role="alert">
-      <span>仓库读取失败，{error}</span>
-      <Button type="button" variant="link" onClick={retry} disabled={loading}>重新读取仓库</Button>
-    </div>}
+    {error && <AlertBanner size="sm" variant="danger" title={<>仓库读取失败，{error}</>}
+      action={{ label: "重新读取仓库", onClick: retry, disabled: loading }} />}
     {!loading && missing.map(id => <Button key={id} type="button" variant="link" disabled={disabled} onClick={() => remove(id)}>
       移除不可用的仓库 {id}
     </Button>)}
