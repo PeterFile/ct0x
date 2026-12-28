@@ -1085,9 +1085,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
       refresh={() => { refreshDirect(); invalidate("project"); }}
-      openChat={(direct_chat_id, message_id) => {
-        refreshDirect();
-        const target = { direct_chat_id, message_id };
+      openSource={target => {
+        if (target.direct_chat_id) refreshDirect();
+        else { invalidate("channel"); invalidate("task"); }
         selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
       }}
       openMemory={bot => { setDocumentTarget({ bot, memory: true, trigger: document.activeElement }); setPage("bots"); }} /> :

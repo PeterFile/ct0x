@@ -56,6 +56,16 @@ CREATE UNIQUE INDEX IF NOT EXISTS schedule_busy ON schedule_runs(schedule_id) WH
 CREATE INDEX IF NOT EXISTS schedule_pending ON schedule_runs(started_at,id) WHERE state='running' AND turn_id IS NULL;
 CREATE INDEX IF NOT EXISTS schedule_history ON schedule_runs(schedule_id,started_at,id);
 CREATE INDEX IF NOT EXISTS schedule_failures ON schedule_runs(started_at,id) WHERE dead_letter=1;
+CREATE TABLE IF NOT EXISTS scheduled_deliveries (
+	run_id TEXT PRIMARY KEY REFERENCES schedule_runs(id) ON DELETE CASCADE,
+	delivery_id TEXT NOT NULL UNIQUE REFERENCES deliveries(id),
+	turn_id TEXT REFERENCES turns(id)
+) STRICT, WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS pause_channel_schedules AFTER UPDATE OF archived_at ON channels
+WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL BEGIN
+	UPDATE schedules SET state='paused',version=version+1,next_at=NULL,updated_at=NEW.archived_at
+	WHERE project_id=NEW.project_id AND target_json->>'$.channel_id'=NEW.id AND state='active';
+END;
 CREATE TRIGGER IF NOT EXISTS pause_project_schedules AFTER UPDATE OF archived_at ON projects
 WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL BEGIN
 	UPDATE schedules SET state='paused',version=version+1,next_at=NULL,updated_at=NEW.archived_at
@@ -102,12 +112,17 @@ func (r repository) UpdateSchedule(s domain.Schedule) error {
 }
 
 const scheduleRunSelect = `SELECT r.id,r.schedule_id,r.version,r.trigger_kind,r.state,r.scheduled_at,r.started_at,r.finished_at,
-	r.missed,r.reason,COALESCE(r.direct_chat_id,''),COALESCE(r.message_id,''),COALESCE(r.turn_id,''),r.removed_count,r.dead_letter,r.archived_at
-	FROM schedule_runs r CROSS JOIN schedules s ON s.id=r.schedule_id WHERE s.workspace_id=? AND s.owner_id=?`
+	r.missed,r.reason,COALESCE(r.direct_chat_id,''),COALESCE(r.message_id,''),COALESCE(r.turn_id,''),r.removed_count,r.dead_letter,r.archived_at,
+	(SELECT json_object('project_id',d.project_id,'channel_id',d.channel_id,'member_id',d.recipient_member_id,
+		'message_id',d.message_id,'delivery_id',d.id,'task_id',w.task_id,'turn_id',b.turn_id,'reply_message_id',t.reply_message_id)
+	FROM deliveries d JOIN wakeups w ON w.delivery_id=d.id LEFT JOIN turns t ON t.id=b.turn_id
+	WHERE d.id=b.delivery_id)
+	FROM schedule_runs r CROSS JOIN schedules s ON s.id=r.schedule_id
+	LEFT JOIN scheduled_deliveries b ON b.run_id=r.id WHERE s.workspace_id=? AND s.owner_id=?`
 
 func scanScheduleRun(row scanner) (x domain.ScheduleRun, err error) {
 	err = row.Scan(&x.ID, &x.ScheduleID, &x.Version, &x.Trigger, &x.State, when(&x.ScheduledAt), when(&x.StartedAt), maybeWhen(&x.FinishedAt),
-		&x.Missed, &x.Reason, &x.DirectChatID, &x.MessageID, &x.TurnID, &x.RemovedCount, &x.DeadLetter, maybeWhen(&x.ArchivedAt))
+		&x.Missed, &x.Reason, &x.DirectChatID, &x.MessageID, &x.TurnID, &x.RemovedCount, &x.DeadLetter, maybeWhen(&x.ArchivedAt), jsonInto(&x.ChannelResult))
 	return
 }
 
@@ -120,7 +135,7 @@ func (r repository) ScheduledDirectTurn(id domain.ID) (domain.ScheduleRun, error
 }
 
 func (r repository) PendingScheduleRuns() ([]domain.ScheduleRun, error) {
-	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL
+	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL AND b.run_id IS NULL
 		ORDER BY r.started_at,r.id LIMIT 16`, defaultWorkspaceID, domain.LocalUser)
 }
 
@@ -143,8 +158,40 @@ func (r repository) InsertScheduleRun(run domain.ScheduleRun, slot string) error
 }
 
 func (r repository) UpdateScheduleRun(run domain.ScheduleRun) error {
+	if c := run.ChannelResult; c != nil && c.TurnID != "" {
+		if err := r.change(`UPDATE scheduled_deliveries SET turn_id=?
+			WHERE run_id=? AND delivery_id=? AND (turn_id IS NULL OR turn_id=?)`, domain.PreconditionFailed,
+			c.TurnID, run.ID, c.DeliveryID, c.TurnID); err != nil {
+			return err
+		}
+	}
 	return r.change(`UPDATE schedule_runs SET state=?,finished_at=?,reason=?,direct_chat_id=?,message_id=?,turn_id=?,
 		removed_count=?,dead_letter=?,archived_at=? WHERE id=? AND schedule_id=? AND version=?`, domain.PreconditionFailed,
 		run.State, optionalTime(run.FinishedAt), run.Reason, nullZero(run.DirectChatID), nullZero(run.MessageID),
 		nullZero(run.TurnID), run.RemovedCount, run.DeadLetter, optionalTime(run.ArchivedAt), run.ID, run.ScheduleID, run.Version)
+}
+
+func (r repository) BindScheduledDelivery(id domain.ID, c domain.ScheduleChannelResult) error {
+	return r.change(`INSERT INTO scheduled_deliveries(run_id,delivery_id)
+		SELECT r.id,d.id FROM schedule_runs r JOIN schedules s ON s.id=r.schedule_id
+		JOIN deliveries d ON d.project_id=s.project_id JOIN wakeups w ON w.delivery_id=d.id
+		WHERE r.id=? AND r.state='running' AND r.turn_id IS NULL AND s.version=r.version
+		AND d.project_id=? AND d.channel_id=? AND d.message_id=? AND d.recipient_member_id=?
+		AND COALESCE(w.task_id,'')=? AND d.task_input=(s.target_json->>'$.kind'='subarea')
+		AND (?='' OR d.id=?)`, domain.PreconditionFailed,
+		id, c.ProjectID, c.ChannelID, c.MessageID, c.MemberID, c.TaskID, c.DeliveryID, c.DeliveryID)
+}
+
+func (r repository) ScheduledDeliveries(id domain.ID) ([]domain.ScheduledDelivery, error) {
+	query, args := optionalFilter(`SELECT r.id,r.state,d.project_id,d.channel_id,d.id,d.state,w.state,COALESCE(b.turn_id,''),COALESCE(i.consumed_turn_id,'')
+		FROM schedule_runs r CROSS JOIN scheduled_deliveries b ON b.run_id=r.id
+		JOIN deliveries d ON d.id=b.delivery_id JOIN wakeups w ON w.delivery_id=d.id
+		LEFT JOIN task_work_inputs i ON d.task_input=1 AND i.source_id=d.message_id AND i.task_id=w.task_id
+		JOIN schedules s ON s.id=r.schedule_id
+		WHERE r.state IN ('running','unknown') AND s.workspace_id=? AND s.owner_id=?`,
+		"r.id", id, []any{defaultWorkspaceID, domain.LocalUser})
+	return readList(r, func(row scanner) (d domain.ScheduledDelivery, err error) {
+		err = row.Scan(&d.RunID, &d.RunState, &d.ProjectID, &d.ChannelID, &d.DeliveryID, &d.DeliveryState, &d.WakeupState, &d.BoundTurnID, &d.ConsumedTurnID)
+		return
+	}, query, args...)
 }
