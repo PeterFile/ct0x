@@ -175,6 +175,7 @@ type Store interface {
 
 type Reader interface {
 	DirectChatReader
+	ScheduleReader
 	DocumentReader
 	MemoryReader
 	RoutingReader
@@ -366,6 +367,7 @@ type Reader interface {
 
 type Transaction interface {
 	DirectChatTransaction
+	ScheduleTransaction
 	DocumentTransaction
 	MemoryTransaction
 	RoutingTransaction

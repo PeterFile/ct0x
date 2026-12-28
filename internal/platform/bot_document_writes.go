@@ -36,6 +36,12 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 	payload, err := json.Marshal(in)
 	if action != nil {
 		operation = "apply_memory_action"
+		if action.ScheduleRunID != "" {
+			if string(action.ScheduleRunID) != m.Key || action.Action != "organize" {
+				return current, domain.Invalid
+			}
+			operation = scheduledMemoryOperation
+		}
 		payload, err = json.Marshal(action)
 	}
 	if err != nil {
@@ -82,6 +88,11 @@ func (d botDocument) save(ctx context.Context, current domain.BotDocument, in do
 		if action != nil {
 			if err := planMemoryWrite(tx, current, *action, &write); err != nil {
 				return err
+			}
+			if operation == scheduledMemoryOperation {
+				if err := beginScheduledMemory(tx, current.BotID, *action); err != nil {
+					return err
+				}
 			}
 		} else if in.Content != nil {
 			write.Content = *in.Content
@@ -182,6 +193,11 @@ func (d botDocument) finish(ctx context.Context, write domain.DocumentWrite) (do
 		write.Request.Result, _ = json.Marshal(documentReceipt{Revision: current.Revision, Conflict: conflict})
 		if err := tx.CompleteIdempotency(write.Request); err != nil {
 			return err
+		}
+		if write.Request.Operation == scheduledMemoryOperation {
+			if err := finishScheduledMemory(tx, write, conflict); err != nil {
+				return err
+			}
 		}
 		return tx.FinishDocumentWrite(d.key, write.Request.RecordID)
 	})
