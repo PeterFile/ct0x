@@ -84,6 +84,7 @@ const failedDeliveries = `SELECT 'wake:'||w.id||':'||w.updated_at,d.message_id,
 		OR (w.state='claimed' AND t.state='unknown'))
 	AND (d.task_input=0 OR COALESCE(` + workInputState + `,'') NOT IN ('received','processed'))
 	AND (w.reason IN ('message','independent_reply','discussion_invitation','discussion_reply','task_input')
+		OR (w.reason='authorized_work' AND EXISTS(SELECT 1 FROM scheduled_deliveries b WHERE b.delivery_id=d.id))
 		OR w.reason GLOB 'delegate_reply:?*' OR w.reason GLOB 'discussion_invitation:?*')`
 
 const failedSteers = `SELECT 'steer:'||s.message_id||':'||s.state,s.message_id,
@@ -104,7 +105,10 @@ const deadLetterSelect = `WITH failures(id,message_id,stage,reason,failed_at,rec
 SELECT f.id,f.stage,f.reason,f.failed_at,f.recipients,f.delivery_id,f.turn_id,f.wakeup_id,f.state,f.targets,` + messageColumns + `
 	FROM letters f JOIN messages m ON m.id=f.message_id
 	WHERE m.project_id=?1 AND m.channel_id=?2 AND m.background=0
-	AND (m.source_kind='member' OR (m.source_kind='local_user_chat' AND m.sender_id='user'))`
+	AND (m.source_kind='member' OR (m.source_kind='local_user_chat' AND m.sender_id='user')
+		OR (m.source_kind='platform' AND m.sender_id='platform' AND EXISTS(
+			SELECT 1 FROM scheduled_deliveries b JOIN deliveries d ON d.id=b.delivery_id
+			WHERE b.delivery_id=f.delivery_id AND d.message_id=m.id)))`
 
 func scanDeadLetter(row scanner) (d domain.DeadLetterRecord, err error) {
 	d.Message, err = scanMessageFields(row, []any{&d.ID, &d.Stage, &d.Reason, when(&d.FailedAt), jsonInto(&d.RecipientMemberIDs),

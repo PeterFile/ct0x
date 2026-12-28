@@ -38,6 +38,7 @@ export type DropdownMenuItem = {
   disabled?: boolean;
   checked?: boolean;
   closeOnSelect?: boolean;
+  opensDialog?: boolean;
   keywords?: readonly string[];
   onSelect?: () => void;
   onCheckedChange?: (checked: boolean) => void;
@@ -226,10 +227,13 @@ function DropdownMenuPanel({
       const rootRect = root.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
-      const panelWidth = panel.offsetWidth || width;
-      const panelHeight = panel.offsetHeight;
-      const spaceBelow = vh - triggerRect.bottom - menuGap - viewportMargin;
-      const spaceAbove = triggerRect.top - menuGap - viewportMargin;
+      const scaleX = !portal && rootRect.width && root.offsetWidth ? rootRect.width / root.offsetWidth : 1;
+      const scaleY = !portal && rootRect.height && root.offsetHeight ? rootRect.height / root.offsetHeight : 1;
+      const panelWidth = (panel.offsetWidth || width) * scaleX;
+      const panelHeight = panel.offsetHeight * scaleY;
+      const gap = menuGap * scaleY;
+      const spaceBelow = vh - triggerRect.bottom - gap - viewportMargin;
+      const spaceAbove = triggerRect.top - gap - viewportMargin;
 
       let side: DropdownMenuPlacement = placement;
       if (avoidCollisions) {
@@ -241,14 +245,13 @@ function DropdownMenuPanel({
       }
 
       const available = side === "bottom" ? spaceBelow : spaceAbove;
-      const maxHeight = avoidCollisions
-        ? Math.max(120, Math.min(vh - viewportMargin * 2, available > 0 ? available : vh - viewportMargin * 2))
-        : Math.max(120, vh - viewportMargin * 2);
-
-      const effectiveHeight = Math.min(panelHeight, maxHeight);
+      const viewportHeight = vh - viewportMargin * 2;
+      const room = avoidCollisions && available > 0 ? Math.min(viewportHeight, available) : viewportHeight;
+      const maxHeight = Math.max(120, room / scaleY);
+      const effectiveHeight = Math.min(panelHeight, maxHeight * scaleY);
       let vpTop = side === "bottom"
-        ? triggerRect.bottom + menuGap
-        : triggerRect.top - effectiveHeight - menuGap;
+        ? triggerRect.bottom + gap
+        : triggerRect.top - effectiveHeight - gap;
       let vpLeft = align === "start"
         ? triggerRect.left
         : align === "center"
@@ -260,13 +263,8 @@ function DropdownMenuPanel({
         vpTop = Math.max(viewportMargin, Math.min(vpTop, Math.max(viewportMargin, vh - effectiveHeight - viewportMargin)));
       }
 
-      let left = vpLeft;
-      let top = vpTop;
-      if (!portal) {
-        const scale = rootRect.width && root.offsetWidth ? rootRect.width / root.offsetWidth : 1;
-        left = (vpLeft - rootRect.left) / scale;
-        top = (vpTop - rootRect.top) / scale;
-      }
+      const left = portal ? vpLeft : (vpLeft - rootRect.left) / scaleX;
+      const top = portal ? vpTop : (vpTop - rootRect.top) / scaleY;
 
       setPos(prev =>
         prev.ready &&
@@ -316,7 +314,11 @@ function DropdownMenuPanel({
     if (item.disabled) return;
     const isCheckable = item.checked !== undefined;
     const shouldClose = item.closeOnSelect ?? !isCheckable;
-    if (shouldClose) onCloseRef.current(true);
+    if (shouldClose) {
+      const focused = document.activeElement;
+      if (item.opensDialog && focused instanceof HTMLElement && panelRef.current?.contains(focused)) focused.blur();
+      onCloseRef.current(!item.opensDialog);
+    }
     if (isCheckable) item.onCheckedChange?.(!item.checked);
     item.onSelect?.();
   }, []);
@@ -496,6 +498,7 @@ function DropdownMenuPanel({
                         type="button"
                         role={isCheckable ? "menuitemcheckbox" : "menuitem"}
                         aria-label={item.label}
+                        aria-haspopup={item.opensDialog ? "dialog" : undefined}
                         aria-describedby={descId}
                         aria-checked={isCheckable ? item.checked : undefined}
                         disabled={item.disabled}
@@ -503,6 +506,7 @@ function DropdownMenuPanel({
                         data-active={isActive ? "true" : undefined}
                         data-tone={item.tone === "danger" ? "danger" : undefined}
                         className="ui-dropdown-item outline-none"
+                        onFocus={() => setActiveId(item.id)}
                         onPointerMove={() => {
                           if (!item.disabled && activeId !== item.id) setActiveId(item.id);
                         }}
@@ -654,7 +658,7 @@ export function DropdownMenu({
       }
       triggerProps.onClick?.(event);
       if (event.defaultPrevented) return;
-      setInitialEdge(null);
+      setInitialEdge(event.detail === 0 ? "first" : null);
       setOpen(!isOpen);
     },
     onKeyDown: (event: ReactKeyboardEvent<HTMLElement>) => {
@@ -682,10 +686,9 @@ export function DropdownMenu({
   const triggerElement = cloneElement(trigger as ReactElement<Record<string, unknown>>, clonedProps);
 
   const presence = (
-    <AnimatePresence>
+    <AnimatePresence key={session}>
       {isOpen && (
         <DropdownMenuPanel
-          key={session}
           menuId={menuId}
           menuLabel={menuLabel}
           groups={groups}

@@ -20,6 +20,10 @@ type ScheduleTarget struct {
 	BotID                 ID     `json:"bot_id"`
 	ProjectID             ID     `json:"project_id,omitempty"`
 	DirectChatID          ID     `json:"direct_chat_id,omitempty"`
+	ChannelID             ID     `json:"channel_id,omitempty"`
+	MemberID              ID     `json:"member_id,omitempty"`
+	TaskID                ID     `json:"task_id,omitempty"`
+	AssignmentID          ID     `json:"assignment_id,omitempty"`
 	Content               string `json:"content,omitempty"`
 	AllowDuplicateRemoval bool   `json:"allow_duplicate_removal,omitempty"`
 }
@@ -73,22 +77,44 @@ const (
 )
 
 type ScheduleRun struct {
-	ID           ID               `json:"id"`
-	ScheduleID   ID               `json:"schedule_id"`
-	Version      int64            `json:"version"`
-	Trigger      string           `json:"trigger"`
-	State        ScheduleRunState `json:"state"`
-	ScheduledAt  time.Time        `json:"scheduled_at"`
-	StartedAt    time.Time        `json:"started_at"`
-	FinishedAt   *time.Time       `json:"finished_at,omitempty"`
-	Missed       int64            `json:"missed"`
-	Reason       string           `json:"reason,omitempty"`
-	DirectChatID ID               `json:"direct_chat_id,omitempty"`
-	MessageID    ID               `json:"message_id,omitempty"`
-	TurnID       ID               `json:"turn_id,omitempty"`
-	RemovedCount int              `json:"removed_count"`
-	DeadLetter   bool             `json:"-"`
-	ArchivedAt   *time.Time       `json:"-"`
+	ID            ID                     `json:"id"`
+	ScheduleID    ID                     `json:"schedule_id"`
+	Version       int64                  `json:"version"`
+	Trigger       string                 `json:"trigger"`
+	State         ScheduleRunState       `json:"state"`
+	ScheduledAt   time.Time              `json:"scheduled_at"`
+	StartedAt     time.Time              `json:"started_at"`
+	FinishedAt    *time.Time             `json:"finished_at,omitempty"`
+	Missed        int64                  `json:"missed"`
+	Reason        string                 `json:"reason,omitempty"`
+	DirectChatID  ID                     `json:"direct_chat_id,omitempty"`
+	MessageID     ID                     `json:"message_id,omitempty"`
+	TurnID        ID                     `json:"turn_id,omitempty"`
+	ChannelResult *ScheduleChannelResult `json:"channel_result,omitempty"`
+	RemovedCount  int                    `json:"removed_count"`
+	DeadLetter    bool                   `json:"-"`
+	ArchivedAt    *time.Time             `json:"-"`
+}
+
+type ScheduleChannelResult struct {
+	Scope
+	MemberID       ID `json:"member_id"`
+	MessageID      ID `json:"message_id"`
+	DeliveryID     ID `json:"delivery_id"`
+	TaskID         ID `json:"task_id,omitempty"`
+	TurnID         ID `json:"turn_id,omitempty"`
+	ReplyMessageID ID `json:"reply_message_id,omitempty"`
+}
+
+type ScheduledDelivery struct {
+	Scope
+	RunID          ID
+	RunState       ScheduleRunState
+	DeliveryID     ID
+	DeliveryState  DeliveryState
+	WakeupState    WakeupState
+	BoundTurnID    ID
+	ConsumedTurnID ID
 }
 
 type ScheduleFailure struct {
@@ -118,6 +144,7 @@ type ScheduleReader interface {
 	ScheduleFailures(bool, PageQuery) (Page[ScheduleRun], error)
 	NextSchedule() (ID, time.Time, error)
 	PendingScheduleRuns() ([]ScheduleRun, error)
+	ScheduledDeliveries(ID) ([]ScheduledDelivery, error)
 }
 
 type ScheduleTransaction interface {
@@ -125,4 +152,5 @@ type ScheduleTransaction interface {
 	UpdateSchedule(Schedule) error
 	InsertScheduleRun(ScheduleRun, string) error
 	UpdateScheduleRun(ScheduleRun) error
+	BindScheduledDelivery(ID, ScheduleChannelResult) error
 }
