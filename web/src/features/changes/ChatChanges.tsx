@@ -1,4 +1,5 @@
 import { useId, useMemo, useRef, useState } from "react";
+import { HoverCard, HoverCardGroup } from "../../ui/HoverCard";
 import { deferredDialog } from "../../ui/deferredView";
 import type { FileChange, RunChanges } from "../../api/types";
 import { Icon } from "../../Icon";
@@ -73,33 +74,42 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
       </button>
       <div id={listId} className="chat-changes-drawer" aria-hidden={!expanded}>
         <div className="chat-changes-drawer-inner">
-          <ul className="chat-changes-list">
+          <HoverCardGroup><ul className="chat-changes-list">
             {run.files.map(file => {
               const repo = file.repository_name || file.repository_id;
               const label = (repo ? repo + " · " : "") + (file.old_path ? `${file.old_path} → ${file.path}` : file.path);
+              const row = <button
+                type="button"
+                className="chat-changes-row"
+                tabIndex={expanded ? 0 : -1}
+                onClick={event => openFile(file, event.currentTarget)}
+              >
+                <span className="chat-changes-path">
+                  {repo && <span className="change-repository">{repo} · </span>}
+                  {file.old_path && <><span className="chat-changes-old">{file.old_path}</span><span className="chat-changes-old"> → </span></>}
+                  {file.path}
+                </span>
+                <span className="chat-changes-metrics">
+                  {file.binary ? <span className="chat-changes-tag">二进制</span> :
+                    knownLines(file) ? <>
+                      <SignedCounts additions={file.additions} deletions={file.deletions} />
+                      <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
+                    </> : <span className="chat-changes-tag">行数未知</span>}
+                </span>
+              </button>;
               return <li key={file.key} className="chat-changes-item">
-                <button
-                  type="button"
-                  className="chat-changes-row"
-                  tabIndex={expanded ? 0 : -1}
-                  onClick={event => openFile(file, event.currentTarget)}
-                >
-                  <span className="chat-changes-path" title={label}>
-                    {repo && <span className="change-repository">{repo} · </span>}
-                    {file.old_path && <><span className="chat-changes-old">{file.old_path}</span><span className="chat-changes-old"> → </span></>}
-                    {file.path}
-                  </span>
-                  <span className="chat-changes-metrics">
-                    {file.binary ? <span className="chat-changes-tag">二进制</span> :
-                      knownLines(file) ? <>
-                        <SignedCounts additions={file.additions} deletions={file.deletions} />
-                        <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
-                      </> : <span className="chat-changes-tag">行数未知</span>}
-                  </span>
-                </button>
+                {expanded ? <HoverCard trigger={row} aria-label="文件变更预览" disabled={!!dialogFile}
+                  width={320} openDelay={500} closeDelay={200}>
+                  <div className="chat-changes-preview">
+                    <strong>{label}</strong>
+                    <span>{file.binary ? "二进制" : knownLines(file)
+                      ? <SignedCounts additions={file.additions} deletions={file.deletions} />
+                      : "行数未知"}</span>
+                  </div>
+                </HoverCard> : row}
               </li>;
             })}
-          </ul>
+          </ul></HoverCardGroup>
         </div>
       </div>
     </section>

@@ -197,6 +197,21 @@
 .chat-changes[data-expanded="true"] .chat-changes-item:nth-child(8) { transition-delay: 270ms, 270ms; }
 .chat-changes[data-expanded="true"] .chat-changes-item:nth-child(n + 9) { transition-delay: 305ms, 305ms; }
 
+.chat-changes-item > .ui-hover-card-root {
+  display: block;
+  min-width: 0;
+}
+.chat-changes-preview {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  max-height: calc(100dvh - 50px);
+  overflow-y: auto;
+}
+.chat-changes-preview strong {
+  font: var(--text-compact)/1.5 var(--font-mono);
+  white-space: pre-wrap;
+}
 .chat-changes-row {
   display: flex;
   align-items: center;

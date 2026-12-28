@@ -219,14 +219,18 @@ function HoverCardPanel({
 
     const measure = () => {
       const triggerRect = anchorEl.getBoundingClientRect();
-      const panelRect = panelEl.getBoundingClientRect();
-      const panelWidth = panelEl.offsetWidth || panelRect.width || width;
-      const panelHeight = panelEl.offsetHeight || panelRect.height;
+      const root = portal ? null : wrapperRef.current;
+      const rootRect = root?.getBoundingClientRect();
+      const scaleX = rootRect?.width && root?.offsetWidth ? rootRect.width / root.offsetWidth : 1;
+      const scaleY = rootRect?.height && root?.offsetHeight ? rootRect.height / root.offsetHeight : 1;
+      const panelWidth = panelEl.offsetWidth * scaleX || panelEl.getBoundingClientRect().width || width * scaleX;
+      const panelHeight = panelEl.offsetHeight * scaleY || panelEl.getBoundingClientRect().height;
+      const gap = GAP * scaleY;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
 
-      const spaceBelow = vh - triggerRect.bottom - GAP - VIEWPORT_MARGIN;
-      const spaceAbove = triggerRect.top - GAP - VIEWPORT_MARGIN;
+      const spaceBelow = vh - triggerRect.bottom - gap - VIEWPORT_MARGIN;
+      const spaceAbove = triggerRect.top - gap - VIEWPORT_MARGIN;
       let side: HoverCardPlacement = placement;
       if (avoidCollisions) {
         if (placement === "bottom" && spaceBelow < panelHeight && spaceAbove > spaceBelow) {
@@ -237,7 +241,7 @@ function HoverCardPanel({
       }
 
       let viewportTop =
-        side === "top" ? triggerRect.top - panelHeight - GAP : triggerRect.bottom + GAP;
+        side === "top" ? triggerRect.top - panelHeight - gap : triggerRect.bottom + gap;
       if (avoidCollisions) {
         const maxTop = Math.max(VIEWPORT_MARGIN, vh - panelHeight - VIEWPORT_MARGIN);
         viewportTop = Math.min(Math.max(VIEWPORT_MARGIN, viewportTop), maxTop);
@@ -255,27 +259,9 @@ function HoverCardPanel({
       }
 
       const triggerCenterX = triggerRect.left + triggerRect.width / 2;
-      const originX = Math.round(
-        Math.min(Math.max(0, triggerCenterX - viewportLeft), panelWidth),
-      );
-
-      let x: number;
-      let y: number;
-      if (portal) {
-        x = Math.round(viewportLeft);
-        y = Math.round(viewportTop);
-      } else {
-        const wrapperEl = wrapperRef.current;
-        const wrapperRect = wrapperEl
-          ? wrapperEl.getBoundingClientRect()
-          : { left: 0, top: 0, width: 0, height: 0 };
-        const scaleX =
-          wrapperEl && wrapperEl.offsetWidth > 0 ? wrapperRect.width / wrapperEl.offsetWidth : 1;
-        const scaleY =
-          wrapperEl && wrapperEl.offsetHeight > 0 ? wrapperRect.height / wrapperEl.offsetHeight : 1;
-        x = Math.round((viewportLeft - wrapperRect.left) / scaleX);
-        y = Math.round((viewportTop - wrapperRect.top) / scaleY);
-      }
+      const originX = Math.round(Math.min(Math.max(0, triggerCenterX - viewportLeft), panelWidth) / scaleX);
+      const x = Math.round(rootRect ? (viewportLeft - rootRect.left) / scaleX : viewportLeft);
+      const y = Math.round(rootRect ? (viewportTop - rootRect.top) / scaleY : viewportTop);
 
       setPos(prev =>
         prev.ready &&
@@ -732,6 +718,10 @@ export function HoverCard({
     ref: setTriggerRef,
     "aria-expanded": isOpen,
     "aria-controls": isOpen ? panelId : undefined,
+    onClick: triggerProps.onClick && (event => {
+      triggerProps.onClick?.(event);
+      if (!event.defaultPrevented) closeImmediate();
+    }),
     onPointerEnter: handleTriggerPointerEnter,
     onPointerLeave: handleTriggerPointerLeave,
     onPointerDown: handleTriggerPointerDown,
