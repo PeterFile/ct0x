@@ -5,7 +5,8 @@ import { Icon, type IconName } from "../../Icon";
 import { request } from "../../api/client";
 import type { AgentRun } from "../../api/types";
 import { Button } from "../../ui/Button";
-import { DialogSurface, useDialogExit } from "../../ui/Dialog";
+import { DialogSurface } from "../../ui/Dialog";
+import { openDialogStep } from "../../ui/dialogStep";
 import { Select } from "../../ui/Select";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { RunMessageLinks } from "../operations/RunMessageLinks";
@@ -98,7 +99,8 @@ export default function TracePortal(props: Props) {
 }
 
 export function TraceDialog({ trigger, run, context = standalone, graph: supplied, files, initialRunID = run.id, memberLabel, onClose }: Props) {
-  const dialog = useDialogExit(onClose);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [closed, setClosed] = useState(false);
   const search = useRef<HTMLInputElement>(null);
   const title = useId();
   const [query, setQuery] = useState("");
@@ -158,7 +160,12 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
     search.current?.focus();
   }
 
-  return <DialogSurface {...dialog} trigger={trigger?.current} className="ui-dialog trace-dialog" aria-labelledby={title}
+  useEffect(() => {
+    if (!closed) return openDialogStep(dialog.current!, trigger?.current);
+  }, [closed, trigger]);
+
+  return <DialogSurface ref={dialog} className="ui-dialog trace-dialog" aria-labelledby={title}
+    onClose={() => setClosed(true)} onExitComplete={onClose}
     onKeyDown={event => {
       if (event.target instanceof Element && event.target.closest("dialog") !== event.currentTarget) return;
       if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -199,7 +206,7 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
           trailing={query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
             onClick={clearSearch}><Icon name="close" size={14} /></Button>} />
         <Button type="button" variant="icon" aria-label="关闭追踪"
-          onClick={dialog.onDismiss}><Icon name="close" size={16} /></Button>
+          onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></Button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
         opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
