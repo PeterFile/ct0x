@@ -35,7 +35,12 @@ function useFieldPop(scale: number) {
   const reduce = useReduce();
   const present = useIsPresent();
   if (reduce && !present) return null;
-  if (reduce) return { initial: false, animate: { opacity: [1, 1], scale: [1, 1] }, transition: { duration: 0 } };
+  if (reduce) return {
+    initial: false,
+    animate: { opacity: [1, 1], scale: [1, 1] },
+    transition: { duration: 0 },
+    transformTemplate: () => "none",
+  };
   const pop = { opacity: 0, scale };
   return { initial: pop, animate: { opacity: 1, scale: 1 }, exit: pop, transition: spring };
 }
@@ -144,7 +149,7 @@ export function Input({
       )}
 
       <div
-        className={`ui-text-control flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${
+        className={`ui-text-control relative flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-text"
         }`}
         onMouseDown={(e) => {
@@ -178,7 +183,7 @@ export function Input({
 
         {suffix && <span className={`pointer-events-none shrink-0 text-fg-subtle ${s.text}`}>{suffix}</span>}
 
-        <AnimatePresence initial={false} mode="popLayout">
+        <AnimatePresence initial={false} mode="popLayout" anchorX="right">
           {showClear && <ClearButton key="clear" clear={clear} />}
           {state !== "none" && (
             <FieldPop

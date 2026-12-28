@@ -237,11 +237,13 @@ export function NumberInput({
     invalid ? "has-[input:focus-visible]:ring-[var(--danger)]" : "has-[input:focus-visible]:ring-[var(--select)]"
   }`;
 
-  const stepper = (d: 1 | -1) => (
-    <motion.button
+  const stepper = (d: 1 | -1) => {
+    const inactive = disabled || (d > 0 ? atMax : atMin);
+    return <motion.button
+      key={`${d}:${inactive}`}
       type="button"
       tabIndex={-1}
-      disabled={disabled || (d > 0 ? atMax : atMin)}
+      disabled={inactive}
       whileTap={tap}
       transition={reduce ? { duration: 0 } : undefined}
       onPointerDown={(e) => {
@@ -259,8 +261,8 @@ export function NumberInput({
     >
       <span className="sr-only">{d > 0 ? "增加" : "减少"}{what}</span>
       {d > 0 ? <Plus size={s.icon} strokeWidth={1.5} /> : <Minus size={s.icon} strokeWidth={1.5} />}
-    </motion.button>
-  );
+    </motion.button>;
+  };
 
   const field = (
     <motion.span animate={nudge} className={`flex min-w-0 items-center ${variant === "split" ? "flex-1 justify-center" : "flex-1"} ${s.pad}`}>
