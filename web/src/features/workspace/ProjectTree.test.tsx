@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { Channel, Project } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { summarizeInbox } from "../inbox/inboxData";
 import { ProjectTree, projectMarks } from "./ProjectTree";
 
@@ -92,6 +92,105 @@ it("新建表单仅有一处关闭，空白名称在原位重填，放弃前能�
   fireEvent.click(form.getByRole("button", { name: "放弃填写" }));
   expect(dialog).not.toBeVisible();
   expect(send).not.toHaveBeenCalled();
+});
+
+it("新建频道在组合输入与拖出时保留原稿，放弃后立即重开不会串用旧表单", async () => {
+  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "在「核心平台」中新建频道" });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog");
+  const field = screen.getByRole("textbox", { name: "频道名称" });
+  fireEvent.change(field, { target: { value: "旧稿" } });
+  fireEvent.compositionStart(field);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  fireEvent.compositionEnd(field);
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.pointerDown(field);
+  fireEvent.click(dialog, { detail: 1 });
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("button", { name: "继续填写" })).toHaveFocus();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("旧稿");
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  const finish = holdDialogExit(dialog);
+  fireEvent.click(screen.getByRole("button", { name: "放弃填写" }));
+  expect(trigger).toHaveFocus();
+  expect(field).toBeInTheDocument();
+  fireEvent.click(trigger);
+  const fresh = screen.getByRole("textbox", { name: "频道名称" });
+  expect(fresh).toHaveValue("");
+  fireEvent.change(fresh, { target: { value: "新稿" } });
+  await act(async () => finish());
+  expect(fresh).toHaveFocus();
+  expect(fresh).toHaveValue("新稿");
+});
+
+it("目录选择只暂停项目表单，返回恢复原稿与焦点，创建期间不可取消或重复提交", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({
+    node_id: "n1", path: "/example", selectable: true, items: [], truncated: false,
+  })).mockResolvedValueOnce(Response.json({ ...projects[0], default_channel_id: "c1" }));
+  vi.stubGlobal("fetch", send);
+  const onChannel = vi.fn();
+  render(<ProjectTree projects={[]} onProject={vi.fn()} onChannel={onChannel} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "从文件夹创建" }));
+  const dialog = screen.getByRole("dialog");
+  const field = screen.getByRole("textbox", { name: "项目名称" });
+  fireEvent.change(field, { target: { value: "核心平台" } });
+  const browse = screen.getByRole("button", { name: "浏览本机目录" });
+  fireEvent.click(browse);
+  expect(dialog).not.toBeVisible();
+  expect(await screen.findByDisplayValue("/example")).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "选择当前目录" }));
+  expect(browse).toHaveFocus();
+  expect(field).toHaveValue("核心平台");
+  const create = screen.getByRole("button", { name: "创建" });
+  fireEvent.click(create);
+  fireEvent.click(create);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(dialog).toBeVisible();
+  expect(create).toBeDisabled();
+  await vi.waitFor(() => expect(onChannel).toHaveBeenCalledWith("p1", "c1"));
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ name: "核心平台", root_path: "/example", create_default_channel: true });
+});
+
+it("项目设置保存时拒绝重复提交和取消，失败后可继续编辑，退场时可重新打开", async () => {
+  let finishSave!: (response: Response) => void;
+  const send = vi.fn(() => new Promise<Response>(resolve => { finishSave = resolve; }));
+  vi.stubGlobal("fetch", send);
+  render(<ProjectTree projects={projects} projectId="p1" channels={channels}
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  const trigger = screen.getByRole("button", { name: "管理项目 核心平台" });
+  fireEvent.click(trigger);
+  const field = screen.getByRole("textbox", { name: "名称" });
+  fireEvent.change(field, { target: { value: "旧稿" } });
+  const save = screen.getByRole("button", { name: "保存" });
+  fireEvent.click(save);
+  const dialog = screen.getByRole("dialog", { busy: true });
+  fireEvent.click(save);
+  fireEvent.click(dialog);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(dialog).toBeVisible();
+  expect(send).toHaveBeenCalledOnce();
+  finishSave(Response.json({ error: { message: "名称重复" } }, { status: 409 }));
+  expect(await screen.findByText("保存失败：名称重复")).toBeVisible();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("button", { name: "继续编辑" })).toHaveFocus();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue("旧稿");
+  const finish = holdDialogExit(dialog);
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
+  expect(trigger).toHaveFocus();
+  expect(field).toBeInTheDocument();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("核心平台");
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveFocus();
 });
 
 it("折叠后恢复项目未读合计，隐藏来源不从合计消失，频道菜单可用键盘退出", () => {
@@ -351,6 +450,25 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
     ["/api/v1/projects/p1", "PATCH", { name: "研究", description: "" }],
     ["/api/v1/projects/p1", "PATCH", { archived: true }],
   ]);
+});
+
+it("频道设置放弃草稿后立即前往添加成员，退场结束不会重复跳转", async () => {
+  const onOpenMembers = vi.fn();
+  vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("/members") ? { items: [] } : {}));
+  render(<ProjectTree projects={projects} projectId="p1" channels={channels} channelId="c1" onOpenMembers={onOpenMembers}
+    onProject={vi.fn()} onChannel={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
+  const dialog = screen.getByRole("dialog");
+  const finish = holdDialogExit(dialog);
+  fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "新名称" } });
+  fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
+  expect(onOpenMembers).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "放弃并前往" }));
+  expect(onOpenMembers).toHaveBeenCalledOnce();
+  expect(dialog).toBeInTheDocument();
+  await act(async () => finish());
+  expect(dialog).not.toBeInTheDocument();
+  expect(onOpenMembers).toHaveBeenCalledOnce();
 });
 
 it("策略延迟和失败时不误判接话人，重试后只给出当前频道允许的活跃成员", async () => {

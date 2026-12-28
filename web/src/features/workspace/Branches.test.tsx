@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { pendingWrites } from "../../api/client";
 import type { BranchInput, DirectChat, DirectDecision, Message } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
@@ -138,6 +138,28 @@ it("普通消息、平台通知和子区入口都能用键盘分支，取消保�
     expect(trigger).toHaveFocus();
     expect(editor()).toHaveValue("未发送的原稿");
   }
+  expect(writes).toEqual([]);
+});
+
+it("取消分支先回焦到原消息，退场期间从其他消息打开的新分支独立填写", async () => {
+  const { writes } = setup();
+  render(<App />);
+  await screen.findByText("第一版稿件");
+  const first = await newBranch("text", true);
+  fireEvent.click(await first.form.findByRole("button", { name: bot.name }));
+  const field = first.form.getByRole("textbox", { name: "分支名称" });
+  fireEvent.change(field, { target: { value: "旧稿" } });
+  const finish = holdDialogExit(first.dialog);
+  fireEvent(first.dialog, new Event("cancel", { cancelable: true }));
+  expect(first.trigger).toHaveFocus();
+  expect(field).toBeInTheDocument();
+  const next = await newBranch("entry", true);
+  await act(async () => finish());
+  expect(next.form.getByRole("searchbox", { name: "搜索 Bot" })).toHaveFocus();
+  fireEvent.click(await next.form.findByRole("button", { name: bot.name }));
+  expect(next.form.getByRole("textbox", { name: "分支名称" })).toHaveValue("");
+  fireEvent.click(next.form.getByRole("button", { name: "关闭新建分支" }));
+  expect(next.trigger).toHaveFocus();
   expect(writes).toEqual([]);
 });
 

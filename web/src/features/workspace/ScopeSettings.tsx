@@ -6,13 +6,13 @@ import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDe
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
-import { useDialogEntry } from "../../ui/Dialog";
+import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { deferredDialog } from "../../ui/deferredView";
 import { Input } from "../../ui/Input";
 
 const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
 
-export type Settings = { path: string; confirm?: boolean } & (
+export type Settings = { path: string; confirm?: boolean; trigger?: HTMLElement | null } & (
   | { type: "project"; target: Project }
   | { type: "channel"; target: Channel; parentArchived?: boolean }
 );
@@ -93,6 +93,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const [leaving, setLeaving] = useState<"close" | "members" | "archive">();
   const [busy, setBusy] = useState(false);
   const [repositoryTrigger, setRepositoryTrigger, repositoryKey] = useDialogEntry<HTMLButtonElement>();
+  const layer = useDialogExit(onClose);
   const modal = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const title = useId();
@@ -105,12 +106,6 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const dirty = name !== target.name || description !== (target.description ?? "") || member !== current;
   const reveal = !editable || name !== target.name;
   const scope = type === "project" ? "全部频道及其中的消息、任务和附件" : "频道内的消息、任务和附件";
-
-  useLayoutEffect(() => {
-    const dialog = modal.current!;
-    dialog.showModal();
-    return () => dialog.close();
-  }, []);
 
   useLayoutEffect(() => {
     const target = leaving ? modal.current?.querySelector<HTMLButtonElement>(".tree-discard button") :
@@ -132,7 +127,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
       void update({ archived: !archived });
       return;
     }
-    onClose();
+    layer.onDismiss();
     if (action === "members") onOpenMembers?.();
   }
 
@@ -143,7 +138,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     try {
       await request<Project | Channel>(path, { method: "PATCH", body });
       onMutation(type);
-      onClose();
+      layer.onDismiss();
     } catch (error) {
       const action = body.archived == null ? "保存" : body.archived ? "归档" : "恢复";
       setFailure(`${action}失败：${errorText(error)}`);
@@ -159,7 +154,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     try {
       const body: ScopeDeleteInput = { confirm_name: confirmation };
       const result = await request<ScopeDeleteReceipt>(path, { method: "DELETE", body });
-      onClose();
+      layer.onDismiss();
       onDeleted(result.scope);
     } catch (error) {
       setFailure(errorText(error));
@@ -175,7 +170,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || leaving) return;
+    if (!modal.current?.open || busy || leaving) return;
     if (removing) return void remove();
     if (!editable) return;
     if (!name.trim()) return requireName();
@@ -189,14 +184,12 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
       }
       body.default_chat_member_id = member;
     }
-    if (!Object.keys(body).length) onClose();
+    if (!Object.keys(body).length) layer.onDismiss();
     else void update(body);
   }
 
-  return <dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby={title} onCancel={event => {
-    event.preventDefault();
-    leave("close");
-  }} onClick={event => { if (event.target === event.currentTarget) leave("close"); }}>
+  return <DialogSurface {...layer} className="ui-dialog tree-modal" ref={modal} aria-labelledby={title}
+    trigger={settings.trigger} busy={busy} onDismiss={() => leave("close")}>
     <form className="tree-modal-form" onSubmit={save}>
       <header className="ui-dialog-header">
         <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</h2>
@@ -267,5 +260,5 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     </form>
     {repositoryTrigger && settings.type === "project" && <RepositorySettings key={repositoryKey} project={settings.target} path={path + "/repositories"}
       trigger={repositoryTrigger} onClose={() => setRepositoryTrigger(undefined)} onMutation={() => onMutation("project")} />}
-  </dialog>;
+  </DialogSurface>;
 }
