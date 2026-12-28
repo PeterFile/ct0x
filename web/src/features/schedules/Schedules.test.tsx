@@ -289,6 +289,11 @@ it("无需频道即可查看定时工作死信，归档保留历史与单次手�
   });
   click("死信中心");
   await screen.findByText("私聊无法执行");
+  expect(screen.getByLabelText("状态")).toHaveFocus();
+  fireEvent(screen.getByRole("dialog", { name: "死信中心" }), new Event("cancel", { cancelable: true }));
+  expect(button("死信中心")).toHaveFocus();
+  click("死信中心");
+  await screen.findByText("私聊无法执行");
   expect(screen.queryByRole("button", { name: "重放" })).toBeNull();
   click("归档");
   await screen.findByText("暂无待处理的定时工作死信");
