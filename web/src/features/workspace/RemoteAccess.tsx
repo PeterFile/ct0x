@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
+import { PageHeader } from "../../ui/PageHeader";
+import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
+import { Switch } from "../../ui/Switch";
+import { formatDateTime, timestamp } from "../../ui/format";
+import "./remote-access.css";
+
+type Device = { id: string; name: string; last_seen?: string };
+type Invitation = { invitation_id: string; qr: string; expires_at: string };
+type Status = {
+  enabled: boolean;
+  interface: string;
+  interfaces: { name: string; address: string }[];
+  devices: Device[];
+  invitation_id?: string;
+  expires_at?: string;
+  pending?: Device;
+  error?: string;
+};
+type Command =
+  | { action: "enable"; interface: string }
+  | { action: "disable" | "invite" }
+  | { action: "cancel"; invitation_id: string }
+  | { action: "approve" | "reject"; invitation_id: string; id: string }
+  | { action: "remove"; id: string };
+
+async function settings(command?: Command, signal?: AbortSignal) {
+  const response = await fetch("/api/v1/remote", {
+    method: command ? "POST" : "GET", mode: "same-origin", redirect: "error", cache: "no-store", signal,
+    headers: { "X-CT0X-Settings": "1", ...(command && { "Content-Type": "application/json" }) },
+    body: command && JSON.stringify(command),
+  });
+  if (!response.ok) {
+    const problem = await response.json().catch(() => null);
+    throw new Error(problem?.error?.message || "请在主机上管理远程访问。");
+  }
+  return response;
+}
+
+function ConfirmDevice({ device, disabled, decide }: {
+  device: Device; disabled: boolean; decide: (action: "approve" | "reject") => void;
+}) {
+  const [matched, setMatched] = useState(false);
+  return <div className="ws-stack">
+    <h2>确认配对 · <bdi>{device.name}</bdi></h2>
+    <p>请核对另一台设备上显示的名称和完整公钥指纹。同名设备也可能来自他人。</p>
+    <code dir="ltr">{device.id}</code>
+    <label className="remote-access-match"><input type="checkbox" checked={matched} disabled={disabled}
+      onChange={event => setMatched(event.currentTarget.checked)} />两端名称和指纹一致</label>
+    <div className="button-row">
+      <Button variant="secondary" disabled={disabled} onClick={() => decide("reject")}>拒绝</Button>
+      <Button disabled={disabled || !matched || !/^[a-f0-9]{64}$/.test(device.id)}
+        onClick={() => decide("approve")}>允许只读访问</Button>
+    </div>
+  </div>;
+}
+
+function PairedDevice({ device, busy, remove }: { device: Device; busy: boolean; remove: () => void }) {
+  const [confirm, setConfirm] = useState(false);
+  return <article className="remote-access-row">
+    <div>
+      <h3><bdi>{device.name}</bdi></h3>
+      <p>最近连接　{timestamp(device.last_seen, "尚未连接") ?? "尚未连接"}</p>
+      <code dir="ltr">{device.id}</code>
+      {confirm && <p>移除后将立即断开这台设备的连接。再次访问需要重新扫码，设备上已有的副本不会被删除。</p>}
+    </div>
+    {confirm ? <div className="button-row">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirm(false)}>取消</Button>
+      <Button size="sm" variant="destructive" disabled={busy} onClick={remove}>确认移除</Button>
+    </div> : <Button size="sm" variant="secondary" disabled={busy} aria-label={"移除 " + device.name}
+      onClick={() => setConfirm(true)}>移除</Button>}
+  </article>;
+}
+
+export function RemoteAccess() {
+  const [status, setStatus] = useState<Status>();
+  const [selected, setSelected] = useState("");
+  const [invitation, setInvitation] = useState<Invitation>();
+  const [expired, setExpired] = useState("");
+  const [failure, setFailure] = useState("");
+  const [readError, setReadError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const read = useRef<AbortController | undefined>(undefined);
+  const refresh = () => setRevision(value => value + 1);
+
+  useEffect(() => {
+    if (busy) return;
+    let timer: ReturnType<typeof setTimeout>;
+    async function load() {
+      clearTimeout(timer);
+      read.current?.abort();
+      if (document.hidden) return;
+      const controller = new AbortController();
+      read.current = controller;
+      try {
+        const response = await settings(undefined, controller.signal);
+        const next: Status = await response.json();
+        if (controller.signal.aborted) return;
+        setStatus(next);
+        setReadError("");
+        setInvitation(old => next.enabled && !next.pending && old?.invitation_id === next.invitation_id ? old : undefined);
+        if (next.enabled) timer = setTimeout(load, next.invitation_id ? 1000 : 5000);
+      } catch {
+        if (!controller.signal.aborted) setReadError("无法连接主机，请重新读取后核对。");
+      }
+    }
+    void load();
+    document.addEventListener("visibilitychange", load);
+    return () => {
+      document.removeEventListener("visibilitychange", load);
+      clearTimeout(timer);
+      read.current?.abort();
+    };
+  }, [busy, revision]);
+
+  const active = status?.invitation_id;
+  const expires = status?.expires_at;
+  useEffect(() => {
+    if (!active || !expires) return;
+    const timer = setTimeout(() => {
+      setExpired(active);
+      setInvitation(undefined);
+      refresh();
+    }, Math.max(0, Date.parse(expires) - Date.now()));
+    return () => clearTimeout(timer);
+  }, [active, expires]);
+
+  async function change(command: Command) {
+    read.current?.abort();
+    setBusy(true);
+    setFailure("");
+    if (command.action === "invite") setExpired("");
+    try {
+      const response = await settings(command);
+      if (command.action === "invite") {
+        const next: Invitation = await response.json();
+        if (!next.qr?.startsWith("data:image/png;base64,") || !next.invitation_id || !(Date.parse(next.expires_at) > Date.now())) {
+          throw new Error("二维码无效，请取消邀请后重新添加。");
+        }
+        setInvitation(next);
+      } else if (command.action !== "remove") setInvitation(undefined);
+    } catch (error) {
+      setFailure(error instanceof Error && !(error instanceof TypeError || error instanceof SyntaxError) ?
+        error.message : "操作结果未知，请核对主机状态。");
+    } finally {
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  const interfaces = status?.interfaces ?? [];
+  const network = selected || (interfaces.length === 1 ? interfaces[0].name : "");
+  const ready = interfaces.some(item => item.name === network);
+  const devices = status?.devices ?? [];
+  const pending = status?.pending;
+  const locked = busy || !!readError;
+  const waiting = status?.enabled && !!status.error;
+  return <div className="workspace-page ws-stack remote-access">
+    <PageHeader className="page-heading" title={<h1><Icon name="remote" size={22} />远程访问</h1>}
+      actions={<Button size="sm" variant="ghost" leadingIcon={<Icon name="refresh" size={14} />}
+        disabled={busy} onClick={refresh}>刷新</Button>} />
+    {failure && <AlertBanner variant="danger" title={failure} />}
+    <Data data={status} error={readError} label="远程访问" retry={refresh}>
+      {status && <>
+        {status.error && <AlertBanner variant="warning" title={status.error} />}
+        <div className="remote-access-row">
+          <div>
+            <h2>局域网访问 <Badge size="sm" dot tone={waiting ? "warning" : status.enabled ? "success" : "neutral"}>
+              {waiting ? "等待恢复" : status.enabled ? "已开启" : "已关闭"}
+            </Badge></h2>
+            <p>配对设备只能查看项目、频道、私聊、分支和运行状态，不能发送消息或操作终端。公网访问已关闭。</p>
+            {status.enabled && <p>关闭后将断开所有远程连接，保留已配对的设备。</p>}
+          </div>
+          <Switch aria-label="局域网访问" checked={status.enabled} disabled={busy || !status.enabled && (!ready || !!readError)}
+            onCheckedChange={on => change(on ? { action: "enable", interface: network } : { action: "disable" })} />
+        </div>
+        {!status.enabled && status.interface && <Button variant="secondary" disabled={busy}
+          onClick={() => change({ action: "disable" })}>取消重启后自动开启</Button>}
+        <div className="remote-access-row">
+          <label htmlFor="remote-network">网络接口</label>
+          {status.enabled ? <span>{status.interface}　{interfaces.find(item => item.name === status.interface)?.address}</span> :
+            !interfaces.length ? <p>未找到可用的局域网接口，请连接可信网络后刷新。</p> :
+            <Select id="remote-network" value={ready ? network : ""} disabled={locked} onChange={event => setSelected(event.currentTarget.value)}>
+              <option disabled value="">请选择可信网络</option>
+              {interfaces.map(item => <option key={item.name} value={item.name}>{item.name}　{item.address}</option>)}
+            </Select>}
+        </div>
+        {status.enabled && <section className="remote-access-pair ws-stack" aria-label="设备配对">
+          {active && active !== expired ? <>
+            {pending ? <ConfirmDevice key={active + pending.id} device={pending} disabled={locked || !!waiting}
+              decide={action => change({ action, id: pending.id, invitation_id: active })} /> :
+              <div className="remote-access-code">
+                {invitation?.invitation_id === active && <img src={invitation.qr} alt="设备配对二维码" />}
+                <div className="ws-stack">
+                  <h2>添加设备</h2>
+                  {invitation?.invitation_id === active ? <>
+                    <p>在同一局域网的另一台设备上打开 ct0x，扫码或导入二维码图片。请勿分享图片，配对后请删除。</p>
+                    <a download="ct0x-pair.png" href={invitation.qr}>保存二维码图片</a>
+                  </> : <p>已有邀请正在等待扫码。如需显示新二维码，请先取消当前邀请。</p>}
+                  <Button variant="secondary" size="sm" disabled={busy}
+                    onClick={() => change({ action: "cancel", invitation_id: active })}>取消邀请</Button>
+                </div>
+              </div>}
+            {expires && <p>本次邀请仅可使用一次，有效期至 {formatDateTime(expires)}。</p>}
+          </> : <>
+            {expired && <p role="status">邀请已过期，请重新添加设备。</p>}
+            <Button leadingIcon={<Icon name="plus" size={16} />} disabled={locked || waiting || !!active}
+              onClick={() => change({ action: "invite" })}>添加设备</Button>
+          </>}
+        </section>}
+        <section className="ws-stack" aria-label="已配对设备">
+          <h2>已配对设备</h2>
+          {!devices.length && <p>暂无已配对设备</p>}
+          {devices.map(device => <PairedDevice key={device.id} device={device} busy={locked}
+            remove={() => change({ action: "remove", id: device.id })} />)}
+        </section>
+      </>}
+    </Data>
+  </div>;
+}

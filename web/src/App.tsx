@@ -51,6 +51,7 @@ import { hasTaskContent, useTaskDrafts } from "./features/operations/task-draft"
 import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
+import { RemoteAccess } from "./features/workspace/RemoteAccess";
 import { messageParams, objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
@@ -66,7 +67,7 @@ type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "schedules" | "bots" | "profiles" | "journal" | keyof typeof globalOperations;
+type GlobalPage = "schedules" | "bots" | "profiles" | "journal" | "remote" | keyof typeof globalOperations;
 type Selection = { projectId?: string; directId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = MessageJump & { path: string; subareaId?: string };
 const selectionKey = "aw:v1:selection";
@@ -870,6 +871,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
+    { id: "remote", label: "远程访问" },
     { id: "schedules", label: "定时工作" },
     { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
@@ -1146,6 +1148,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
+      page === "remote" ? <RemoteAccess /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}

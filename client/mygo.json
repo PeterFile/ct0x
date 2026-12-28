@@ -3,6 +3,7 @@
   "identifier": "app.ct0x.client",
   "macos": {
     "infoPlist": {
+      "NSLocalNetworkUsageDescription": "连接你配对的局域网主机，查看会话和运行状态。",
       "NSAppTransportSecurity": {
         "NSExceptionDomains": {
           "127.0.0.1": { "NSExceptionAllowsInsecureHTTPLoads": true }
@@ -12,6 +13,8 @@
   },
   "ios": {
     "infoPlist": {
+      "NSLocalNetworkUsageDescription": "连接你配对的局域网主机，查看会话和运行状态。",
+      "NSCameraUsageDescription": "拍摄主机上的二维码，申请配对这台设备。",
       "NSAppTransportSecurity": {
         "NSExceptionDomains": {
           "127.0.0.1": { "NSExceptionAllowsInsecureHTTPLoads": true }

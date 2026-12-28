@@ -1,0 +1,104 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, request } from "../../api/client";
+import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
+import { Input } from "../../ui/Input";
+import { ReadOnlyWorkspace } from "./ReadOnlyWorkspace";
+import { useForeground } from "./useForeground";
+import "./remote.css";
+
+type Host = { id: string; name: string };
+type Status = { active?: string; hosts: Host[]; pending?: Host; error?: string; camera: boolean };
+type Action = "scan" | "import" | "switch" | "cancel";
+const control = "/_client/control/";
+
+export function RemoteClient() {
+  const [settings, setSettings] = useState(false);
+  const [busy, setBusy] = useState<Action>();
+  const [switching, setSwitching] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [name, setName] = useState("");
+  const image = useRef<HTMLInputElement>(null);
+  const initial = useRef<string | null>(null);
+  const readStatus = useCallback(async (signal: AbortSignal) => {
+    const status = await request<Status>(control + "status", { signal });
+    if (!signal.aborted) initial.current ??= status.active ?? "";
+    if (initial.current !== (status.active ?? "")) {
+      throw new ApiError(409, { code: "conflict", message: "已切换主机，请重新打开客户端。" });
+    }
+    return status;
+  }, []);
+  const { data, error, refresh } = useForeground(readStatus, status => status.pending || switching ? 1000 : 0);
+  const current = data?.hosts?.find(h => h.id === data.active);
+
+  useEffect(() => {
+    if (data?.error) setSwitching(false);
+  }, [data]);
+
+  async function send(action: Action, body?: File | { name: string } | { id: string }) {
+    if (busy) return;
+    setBusy(action);
+    setFailure("");
+    try {
+      const response = await fetch(control + action, {
+        method: "POST", redirect: "error", mode: "same-origin",
+        headers: body instanceof File ? { "Content-Type": body.type, "X-Device-Name": encodeURIComponent(name.trim()) }
+          : { "Content-Type": "application/json" },
+        body: body instanceof File ? body : JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const envelope = await response.json().catch(() => null);
+        throw new ApiError(response.status, envelope?.error ?? { code: "unavailable", message: "无法完成配对操作。" });
+      }
+      refresh();
+      if (action === "switch") setSwitching(true);
+    } catch (err) {
+      setFailure(err instanceof ApiError ? err.message : "无法连接本机客户端，请重新打开。");
+    }
+    setBusy(undefined);
+  }
+
+  if (!data) return <main className="client-center">
+    <EmptyState title={error ? "无法读取主机列表" : "正在读取主机…"} description={error} variant={error ? "error" : undefined}
+      primaryAction={error ? { label: "重试", onClick: refresh } : undefined} />
+  </main>;
+  if (current && !settings && !data.pending && !busy) {
+    return <ReadOnlyWorkspace key={current.id} host={current.name} onHosts={() => setSettings(true)} />;
+  }
+  const disabled = !!busy || !name.trim();
+  return <main className="client-center">
+    <section className="client-pair" aria-label="局域网配对">
+      <div className="client-brand"><Icon name="providers" size={18} />ct0x</div>
+      {data.pending ? <>
+        <h1>请在主机上确认</h1>
+        <p>核对设备名称和完整的公钥指纹。两端一致时，再在主机上允许访问。</p>
+        <div className="client-fingerprint"><strong>{data.pending.name}</strong><code>{data.pending.id}</code></div>
+        <Button variant="outline" disabled={!!busy} onClick={() => void send("cancel")}>取消配对</Button>
+      </> : switching || busy === "switch" ? <h1 role="status">正在切换主机…</h1> : <>
+        <h1>连接主机</h1>
+        {!!data.hosts?.length && <div className="client-hosts">
+          {data.hosts.map(host => <Button key={host.id} variant="link" className="client-row" disabled={!!busy}
+            onClick={() => host === current ? setSettings(false) : void send("switch", { id: host.id })}>
+            <Icon name={host === current ? "check" : "providers"} size={16} /><span>{host.name}</span><Icon name="chevronRight" size={15} />
+          </Button>)}
+        </div>}
+        <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可只读查看会话和运行状态。</p>
+        <Input id="device-name" label="本机名称" placeholder="例如，随身平板" maxLength={64} autoComplete="off"
+          value={name} disabled={!!busy} onValueChange={setName} />
+        <div className="client-actions">
+          {data.camera && <Button disabled={disabled} loading={busy === "scan"} onClick={() => void send("scan", { name: name.trim() })}>扫码配对</Button>}
+          <Button disabled={disabled} loading={busy === "import"} variant={data.camera ? "outline" : "primary"}
+            onClick={() => image.current?.click()}>导入二维码图片</Button>
+          <input hidden type="file" ref={image} aria-label="选择二维码图片" accept="image/png,image/jpeg" disabled={disabled}
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void send("import", file);
+            }} />
+        </div>
+      </>}
+      {(failure || error || data.error) && <p role="alert">{failure || error || data.error}</p>}
+    </section>
+  </main>;
+}

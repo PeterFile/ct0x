@@ -1,0 +1,207 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/netip"
+	"net/url"
+	"path"
+	"strings"
+	"time"
+
+	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
+)
+
+const remotePath = "/api/v1/remote"
+
+func remoteSettings(manager http.Handler, authority, defaultAuthority string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		addr, err := netip.ParseAddrPort(r.RemoteAddr)
+		settings := r.Header.Values("X-CT0X-Settings")
+		sites := r.Header.Values("Sec-Fetch-Site")
+		modes := r.Header.Values("Sec-Fetch-Mode")
+		dest := r.Header.Values("Sec-Fetch-Dest")
+		if err != nil || !addr.Addr().IsLoopback() || !localUserRequest(r) || forwardedOrAuthorized(r) ||
+			len(settings) != 1 || settings[0] != "1" || len(sites) > 1 || len(sites) == 1 && sites[0] != "same-origin" ||
+			len(modes) > 1 || len(modes) == 1 && modes[0] != "same-origin" && modes[0] != "cors" ||
+			len(dest) > 1 || len(dest) == 1 && dest[0] != "empty" || len(r.Header.Values("Sec-Fetch-User")) != 0 ||
+			r.Method == http.MethodPost && r.Header.Get("Origin") == "" ||
+			len(r.Header.Values("Origin")) != 0 && !sameOrigin(r, authority, defaultAuthority, "") {
+			writeProblem(w, domain.Forbidden)
+			return
+		}
+		if refs := r.Header.Values("Referer"); len(refs) != 0 {
+			ref, err := url.Parse(refs[0])
+			if len(refs) != 1 || err != nil || ref.Scheme != "http" || ref.User != nil || ref.Host != authority && ref.Host != defaultAuthority {
+				writeProblem(w, domain.Forbidden)
+				return
+			}
+		}
+		manager.ServeHTTP(w, r)
+	}
+}
+
+func NewRemoteHandler(service domain.Service) (http.Handler, error) {
+	dispatch, err := routeHandler(remoteRoutes(service))
+	if err != nil {
+		return nil, err
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if remote.DeviceID(r.Context()) == "" || r.Host != "ct0x.internal" || forwardedOrAuthorized(r) ||
+			len(r.Header.Values("Origin")) != 0 || hasFetchMetadata(r.Header) {
+			writeProblem(w, domain.Forbidden)
+			return
+		}
+		if r.URL.IsAbs() || r.URL.RawPath != "" || !strings.HasPrefix(r.URL.Path, "/api/v1/") ||
+			path.Clean(r.URL.Path) != r.URL.Path || strings.ContainsAny(r.URL.Path, "\\\x00") {
+			writeProblem(w, domain.NotFound)
+			return
+		}
+		dispatch.ServeHTTP(w, r)
+	}), nil
+}
+
+type remoteProject struct {
+	ID   domain.ID `json:"id"`
+	Name string    `json:"name"`
+}
+
+type remoteChannel struct {
+	ID         domain.ID  `json:"id"`
+	ProjectID  domain.ID  `json:"project_id"`
+	Name       string     `json:"name"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+}
+
+type remoteConversation struct {
+	Channel       *remoteChannel `json:"channel,omitempty"`
+	DirectChatID  domain.ID      `json:"direct_chat_id,omitempty"`
+	Pinned        bool           `json:"pinned"`
+	LastMessageAt *time.Time     `json:"last_message_at,omitempty"`
+}
+
+type remoteConversations struct {
+	Items []remoteConversation `json:"items"`
+}
+
+type remoteBranch struct {
+	SourceTitle     string    `json:"source_title"`
+	AnchorMessageID domain.ID `json:"anchor_message_id"`
+}
+
+type remoteChat struct {
+	ID          domain.ID     `json:"id"`
+	Title       string        `json:"title"`
+	BotID       domain.ID     `json:"bot_id"`
+	BotName     string        `json:"bot_name"`
+	ProjectID   domain.ID     `json:"project_id,omitempty"`
+	ProjectName string        `json:"project_name,omitempty"`
+	ReadOnly    bool          `json:"read_only,omitempty"`
+	Branch      *remoteBranch `json:"branch,omitempty"`
+}
+
+type remoteMessage struct {
+	ID              domain.ID         `json:"id"`
+	ProjectID       domain.ID         `json:"project_id,omitempty"`
+	ChannelID       domain.ID         `json:"channel_id,omitempty"`
+	DirectChatID    domain.ID         `json:"direct_chat_id,omitempty"`
+	SenderID        domain.ID         `json:"sender_id"`
+	InheritedAuthor string            `json:"inherited_author,omitempty"`
+	SourceKind      domain.SourceKind `json:"source_kind"`
+	Content         string            `json:"content"`
+	Sequence        int64             `json:"sequence"`
+	CreatedAt       time.Time         `json:"created_at"`
+}
+
+type remoteActivity struct {
+	MessageID domain.ID       `json:"message_id,omitempty"`
+	TurnID    domain.ID       `json:"turn_id,omitempty"`
+	State     domain.RunState `json:"state,omitempty"`
+	Text      string          `json:"text,omitempty"`
+}
+
+type remoteRun struct {
+	ID         domain.ID       `json:"id"`
+	State      domain.RunState `json:"state"`
+	MemberName string          `json:"member_name,omitempty"`
+}
+
+func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V] {
+	items := make([]V, len(page.Items))
+	for i, item := range page.Items {
+		items[i] = project(item)
+	}
+	return domain.Page[V]{Items: items, NextCursor: page.NextCursor}
+}
+
+func visibleMessage(m domain.Message) remoteMessage {
+	return remoteMessage{
+		ID: m.ID, ProjectID: m.ProjectID, ChannelID: m.ChannelID, DirectChatID: m.DirectChatID,
+		SenderID: m.SenderID, InheritedAuthor: m.InheritedAuthor, SourceKind: m.SourceKind,
+		Content: m.Content, Sequence: m.Sequence, CreatedAt: m.CreatedAt,
+	}
+}
+
+func remoteRead[R any](pattern, fields string, call func(request) (R, error)) Route {
+	return read(pattern, fields, func(q request) (R, error) {
+		result, err := call(q)
+		if err != nil {
+			return result, resolveProblem(err).Code
+		}
+		return result, nil
+	})
+}
+
+func remoteRoutes(s domain.Service) []Route {
+	return []Route{
+		remoteRead("/api/v1/projects", pageFields, func(q request) (domain.Page[remoteProject], error) {
+			page, err := s.Projects(q.ctx, q.page)
+			return remotePage(page, func(p domain.Project) remoteProject { return remoteProject{ID: p.ID, Name: p.Name} }), err
+		}),
+		remoteRead("/api/v1/conversations", "", func(q request) (remoteConversations, error) {
+			index, err := s.Conversations(q.ctx)
+			items := make([]remoteConversation, len(index.Items))
+			for i, item := range index.Items {
+				items[i] = remoteConversation{DirectChatID: item.DirectChatID, Pinned: item.Pinned, LastMessageAt: item.LastMessageAt}
+				if c := item.Channel; c != nil {
+					items[i].Channel = &remoteChannel{ID: c.ID, ProjectID: c.ProjectID, Name: c.Name, ArchivedAt: c.ArchivedAt}
+				}
+			}
+			return remoteConversations{Items: items}, err
+		}),
+		remoteRead(directChatsPath, pageFields, func(q request) (domain.Page[remoteChat], error) {
+			page, err := s.DirectChats(q.ctx, q.page)
+			return remotePage(page, func(c domain.DirectChat) remoteChat {
+				chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
+					ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly}
+				if b := c.Branch; b != nil {
+					chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
+				}
+				return chat
+			}), err
+		}),
+		remoteRead(messagesPath, pageFields+" subarea_id", func(q request) (domain.Page[remoteMessage], error) {
+			page, err := s.History(q.ctx, q.scope, q.history)
+			return remotePage(page, visibleMessage), err
+		}),
+		remoteRead(directChatPath+"/messages", pageFields, func(q request) (domain.Page[remoteMessage], error) {
+			page, err := s.DirectHistory(q.ctx, q.id("chat"), q.history)
+			return remotePage(page, visibleMessage), err
+		}),
+		remoteRead(directChatPath+"/activity", "", func(q request) (remoteActivity, error) {
+			a, err := s.DirectActivity(q.ctx, q.id("chat"))
+			return remoteActivity{MessageID: a.MessageID, TurnID: a.TurnID, State: a.State, Text: a.Text}, err
+		}),
+		remoteRead("/api/v1/me/agent-runs", pageFields+" "+scopeFields, func(q request) (domain.Page[remoteRun], error) {
+			if q.scope.ProjectID == "" || q.scope.ChannelID == "" {
+				return domain.Page[remoteRun]{}, domain.Invalid
+			}
+			page, err := s.AgentRuns(q.ctx, q.scope, "", q.page)
+			return remotePage(page, func(run domain.AgentRun) remoteRun {
+				return remoteRun{ID: run.ID, State: run.State, MemberName: run.MemberName}
+			}), err
+		}),
+	}
+}

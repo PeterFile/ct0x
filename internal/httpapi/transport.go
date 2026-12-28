@@ -72,6 +72,49 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 	if assets != nil {
 		routes = append(routes, Route{http.MethodGet, "/", assets.ServeHTTP}, Route{http.MethodHead, "/", assets.ServeHTTP})
 	}
+	if config.Remote != nil {
+		manage := remoteSettings(config.Remote, authority, defaultAuthority)
+		routes = append(routes, Route{http.MethodGet, remotePath, manage}, Route{http.MethodPost, remotePath, manage})
+	}
+	dispatch, err := routeHandler(routes)
+	if err != nil {
+		return nil, err
+	}
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Forwarded headers never determine local authority or origin.
+		if r.Host != authority && r.Host != defaultAuthority {
+			WriteError(w, http.StatusForbidden, "forbidden", "请求主机与本地监听地址不匹配")
+			return
+		}
+		browserOrigin := len(r.Header.Values("Origin")) != 0
+		write := r.Method != http.MethodGet && r.Method != http.MethodHead
+		origin := devOrigin
+		if r.URL.Path == domain.MemberMCPPath {
+			origin = ""
+		}
+		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {
+			WriteError(w, http.StatusForbidden, "forbidden", "仅允许同源浏览器写入请求或本地客户端请求")
+			return
+		}
+		if r.RequestURI == "*" || strings.Contains(r.URL.EscapedPath(), "//") || strings.ContainsAny(r.URL.Path, "\\\x00") {
+			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
+			return
+		}
+		dispatch.ServeHTTP(w, r)
+	})
+	return &http.Server{
+		Addr: authority, Handler: handler,
+		// Otherwise net/http answers OPTIONS * before our Host guard.
+		DisableGeneralOptionsHandler: true,
+		ReadHeaderTimeout:            5 * time.Second,
+		ReadTimeout:                  10 * time.Second,
+		WriteTimeout:                 restWriteTimeout,
+		IdleTimeout:                  60 * time.Second,
+		MaxHeaderBytes:               16 << 10,
+	}, nil
+}
+
+func routeHandler(routes []Route) (http.Handler, error) {
 	methods := make(map[string]map[string]http.HandlerFunc)
 	for _, route := range routes {
 		if methods[route.Pattern] == nil {
@@ -113,26 +156,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 		})
 	}
 
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Forwarded headers never determine local authority or origin.
-		if r.Host != authority && r.Host != defaultAuthority {
-			WriteError(w, http.StatusForbidden, "forbidden", "请求主机与本地监听地址不匹配")
-			return
-		}
-		browserOrigin := len(r.Header.Values("Origin")) != 0
-		write := r.Method != http.MethodGet && r.Method != http.MethodHead
-		origin := devOrigin
-		if r.URL.Path == domain.MemberMCPPath {
-			origin = ""
-		}
-		if (write || browserOrigin) && !sameOrigin(r, authority, defaultAuthority, origin) {
-			WriteError(w, http.StatusForbidden, "forbidden", "仅允许同源浏览器写入请求或本地客户端请求")
-			return
-		}
-		if r.RequestURI == "*" || strings.Contains(r.URL.EscapedPath(), "//") || strings.ContainsAny(r.URL.Path, "\\\x00") {
-			WriteError(w, http.StatusNotFound, "not_found", "接口不存在")
-			return
-		}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		timeout := restRequestTimeout
 		if r.Method == http.MethodGet {
 			_, pattern := mux.Handler(r)
@@ -181,17 +205,7 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})
-	return &http.Server{
-		Addr: authority, Handler: handler,
-		// Otherwise net/http answers OPTIONS * before our Host guard.
-		DisableGeneralOptionsHandler: true,
-		ReadHeaderTimeout:            5 * time.Second,
-		ReadTimeout:                  10 * time.Second,
-		WriteTimeout:                 restWriteTimeout,
-		IdleTimeout:                  60 * time.Second,
-		MaxHeaderBytes:               16 << 10,
-	}, nil
+	}), nil
 }
 
 func sameOrigin(r *http.Request, authority, defaultAuthority, devOrigin string) bool {

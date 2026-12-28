@@ -8,6 +8,7 @@ import (
 	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
 	"agentworkspace/internal/providerdir"
+	"agentworkspace/internal/remote"
 )
 
 const inspectionGrantsPath = "/api/v1/me/look-around/grants"
@@ -24,20 +25,21 @@ const botDocumentPath = "/api/v1/bots/{bot}/documents/{kind}"
 const botMemoryPath = "/api/v1/bots/{bot}/memory"
 
 func localUserRequest(r *http.Request) bool {
-	return len(r.Header.Values("Authorization")) == 0 && (r.Header.Get("Sec-Fetch-Site") != "cross-site" || r.Header.Get("Origin") != "")
+	return remote.DeviceID(r.Context()) == "" && len(r.Header.Values("Authorization")) == 0 && (r.Header.Get("Sec-Fetch-Site") != "cross-site" || r.Header.Get("Origin") != "")
 }
 
 func localPromptRequest(r *http.Request) bool {
-	if !localUserRequest(r) || r.Header.Get("Origin") == "" {
-		return false
-	}
+	return localUserRequest(r) && r.Header.Get("Origin") != "" && !forwardedOrAuthorized(r)
+}
+
+func forwardedOrAuthorized(r *http.Request) bool {
 	for header := range r.Header {
 		key := strings.ToLower(header)
 		if key == "authorization" || key == "proxy-authorization" || key == "forwarded" || strings.HasPrefix(key, "x-forwarded-") {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func localAccountRoute(route Route) Route {

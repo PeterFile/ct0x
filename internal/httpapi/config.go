@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -10,6 +11,7 @@ import (
 )
 
 type Config struct {
+	Remote          http.Handler
 	Address         string
 	DevOrigin       string
 	DataDir         string

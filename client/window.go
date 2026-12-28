@@ -9,10 +9,17 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func openWindow(view *shell.View) (*mygo.Window, error) {
+func openWindow(view *shell.View, previous *mygo.Window) (*mygo.Window, error) {
 	session := mygo.DefaultSession()
 	if runtime.GOOS != "android" {
 		session = mygo.NewEphemeralSession()
+	}
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Hidden: true, Title: "ct0x", Width: 1180, Height: 780,
+		Page: mygo.PageOptions{Session: session, Untrusted: true},
+	})
+	if previous != nil {
+		previous.Destroy()
 	}
 	c := view.Cookie()
 	err := session.Cookies.Set(mygo.Cookie{
@@ -20,13 +27,10 @@ func openWindow(view *shell.View) (*mygo.Window, error) {
 		HTTPOnly: true, SameSite: mygo.CookieSameSiteStrict,
 	})
 	if err != nil {
+		win.Destroy()
 		return nil, errors.New("无法建立客户端会话，请重新启动应用")
 	}
 
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title: "ct0x", Width: 1180, Height: 780,
-		Page: mygo.PageOptions{Session: session, Untrusted: true},
-	})
 	home := view.URL()
 	page := win.Page()
 	page.OnWillNavigate(onlyHome(home))
@@ -34,6 +38,7 @@ func openWindow(view *shell.View) (*mygo.Window, error) {
 		win.Close()
 		return nil, errors.New("无法打开客户端首页")
 	}
+	win.Show()
 	return win, nil
 }
 

@@ -20,6 +20,7 @@ import (
 	"agentworkspace/internal/httpapi"
 	"agentworkspace/internal/platform"
 	"agentworkspace/internal/provider"
+	"agentworkspace/internal/remote"
 	"agentworkspace/internal/store"
 	"agentworkspace/internal/webassets"
 	"agentworkspace/web"
@@ -108,7 +109,17 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, service.Close()) }()
+	business, err := httpapi.NewRemoteHandler(service)
+	if err != nil {
+		return err
+	}
+	if err := service.Start(ctx); err != nil {
+		return err
+	}
+	devices := remote.New(cfg.dataDir, business)
+	defer func() { err = errors.Join(err, devices.Close()) }()
 	server, err := httpapi.NewServerWithConfig(httpapi.Config{
+		Remote:      devices,
 		Address:     address,
 		DevOrigin:   cfg.devOrigin,
 		DataDir:     cfg.dataDir,
@@ -116,9 +127,6 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		UserVersion: db.UserVersion(),
 	}, service, webHandler)
 	if err != nil {
-		return err
-	}
-	if err := service.Start(ctx); err != nil {
 		return err
 	}
 	if _, err := fmt.Fprintf(output, "本地 HTTP 进程已启动： %s\n", baseURL); err != nil {
