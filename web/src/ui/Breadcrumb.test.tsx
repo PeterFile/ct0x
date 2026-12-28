@@ -1,8 +1,29 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 import { expect, it, vi } from "vitest";
 import { Breadcrumbs } from "./Breadcrumb";
 
 const items = ["项目", "团队", "评审", "第一轮", "结果"].map(label => ({ label, href: "/test" }));
+
+it("按住省略按钮时切换减少动态效果，松开后恢复尺寸和键盘操作", async () => {
+  const view = (reduce: boolean) => <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+    <Breadcrumbs items={items} />
+  </MotionConfig>;
+  const { rerender } = render(view(false));
+  const trigger = screen.getByRole("button", { name: "显示其余 2 项" });
+  const transform = () => getComputedStyle(trigger).transform || "none";
+  trigger.focus();
+  fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+  await waitFor(() => expect(transform()).toContain("scale("));
+  rerender(view(true));
+  fireEvent.pointerUp(trigger, { pointerType: "mouse", button: 0 });
+  await waitFor(() => expect(transform()).toBe("none"));
+  rerender(view(false));
+  expect(trigger).toHaveFocus();
+  expect(transform()).toBe("none");
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  expect(screen.getByRole("menu")).toHaveFocus();
+});
 
 it("当前页没有链接，过渡期间仅保留一个当前页", () => {
   const { container, rerender } = render(<Breadcrumbs items={items} />);

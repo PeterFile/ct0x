@@ -8,6 +8,7 @@ import { Button } from "../../ui/Button";
 import { useDialogEntry } from "../../ui/Dialog";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { Input } from "../../ui/Input";
+import { MemoryList } from "../../ui/MemoryList";
 import { Textarea } from "../../ui/Textarea";
 import { DocumentDiff, documentSources } from "./DocumentHistory";
 import { CandidateStatus, MemoryCandidates, SourceDetails, useCandidates } from "./MemoryCandidates";
@@ -32,21 +33,31 @@ function scopePurpose({ channel_id, project_id }: MemoryFields) {
     "此 Bot 在所有项目和私聊中都能参考。";
 }
 
-function MemoryInfo({ item, scopes, duplicate, retained }: { item: MemoryItem; scopes: Scopes; duplicate?: boolean; retained?: boolean }) {
-  return <>
-    <div className="document-version">
+function memoryDetails(item: MemoryItem, scopes: Scopes, duplicate?: boolean) {
+  return {
+    context: <div className="document-version">
       {item.revoked ? <strong className="document-conflict">{duplicate ? "重复副本不生效" : "已撤销 · 副本不生效"}</strong> :
         item.issue && <strong className="document-conflict">{item.issue === "expired" ? "已过期" : "待核对"}</strong>}
       <strong>{scopes.label(item)}</strong>
       <span>{expiry(item.expires_at)}</span>
-    </div>
+    </div>,
+    source: <>
+      <div className="document-version">
+        <span>{documentSources[item.origin]}</span>
+        <span>来源版本 <code>{item.source_revision}</code></span>
+        {timestamp(item.updated_at)}
+      </div>
+      {item.source && <SourceDetails source={item.source} scopes={scopes} />}
+    </>,
+  };
+}
+
+function MemoryInfo({ item, scopes, retained }: { item: MemoryItem; scopes: Scopes; retained?: boolean }) {
+  const { context, source } = memoryDetails(item, scopes);
+  return <>
+    {context}
     {!retained && <p className="memory-text">{item.content}</p>}
-    <div className="document-version">
-      <span>{documentSources[item.origin]}</span>
-      <span>来源版本 <code>{item.source_revision}</code></span>
-      {timestamp(item.updated_at)}
-    </div>
-    {item.source && <SourceDetails source={item.source} scopes={scopes} />}
+    {source}
   </>;
 }
 
@@ -112,7 +123,13 @@ type Props = {
 
 export function MemoryEntries({ state, browse, edit, preview, save, busy, exiting, refresh, reload, editor, promotionExit }: Props) {
   const { disk, draft, result, readError, view } = state;
-  const page = useMemoryPage(disk?.items ?? []);
+  const [query, setQuery] = useState("");
+  const matches = useMemo(() => {
+    const term = query.trim().toLowerCase();
+    return (disk?.items ?? []).flatMap((item, index) =>
+      !term || item.content.toLowerCase().includes(term) ? [{ item, number: index + 1 }] : []);
+  }, [disk?.items, query]);
+  const page = useMemoryPage(matches);
   const candidates = useCandidates(refresh, disk?.bot_id, view);
   const scopes = useMemoryScopes(disk?.items, draft, view && candidates.page?.items);
   const [choice, setChoice] = useState<Confirmation>();
@@ -350,24 +367,26 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           </div>
           {!disk.items.length && !disk.conflict && <EmptyState compact announce={false}
             title="暂无记忆，可新增条目或直接编辑原文。" />}
-          {page.controls && <div className="memory-organization-actions">{page.controls}</div>}
-          {page.visible.map((item, index) => <article className="memory-item" aria-label={"记忆 " + (page.start + index + 1)}
-            ref={index === 0 ? page.first : undefined} key={item.id}>
-            <MemoryInfo item={item} scopes={scopes}
-              duplicate={item.revoked && !!item.source && currentSources.has(item.source.candidate_id)} />
-            <div className="button-row">
-              {!locked && activeMemory(item) && scopes.available(item) && <Button type="button" variant="link"
-                onClick={event => setPromotion({ bot: disk.bot_id, revision: disk.revision, item, button: event.currentTarget })}>
-                提升为项目经验</Button>}
-              {!item.revoked && <Button type="button" variant="link" disabled={locked}
-                ref={item.id === selected || selected && item.source?.candidate_id === selected ? trigger : undefined} onClick={() => start(item)}>
-                {item.issue === "conflict" ? "核对记忆" : "编辑记忆"}</Button>}
-              <Button type="button" variant="ghost" className="danger-ghost" disabled={locked}
-                onClick={event => { trigger.current = event.currentTarget;
-                  setChoice({ action: "remove", base_revision: disk.revision, id: item.id }); }}>
-                {item.revoked ? "移除副本" : item.source ? "撤销批准" : "删除记忆"}</Button>
-            </div>
-          </article>)}
+          {!!disk.items.length && <MemoryList title="记忆列表" first={page.first}
+            count={query.trim() ? `匹配 ${matches.length} 条，共 ${disk.items.length} 条` : `共 ${disk.items.length} 条`}
+            search={{ value: query, onChange: value => { setQuery(value); page.reset(); } }}
+            pagination={page.controls && <div className="memory-organization-actions">{page.controls}</div>}
+            items={page.visible.map(({ item, number }) => ({
+              id: item.id, label: "记忆 " + number, text: item.content,
+              ...memoryDetails(item, scopes, item.revoked && !!item.source && currentSources.has(item.source.candidate_id)),
+              actions: <div className="button-row">
+                {!locked && activeMemory(item) && scopes.available(item) && <Button type="button" variant="link"
+                  onClick={event => setPromotion({ bot: disk.bot_id, revision: disk.revision, item, button: event.currentTarget })}>
+                  提升为项目经验</Button>}
+                {!item.revoked && <Button type="button" variant="link" disabled={locked}
+                  ref={item.id === selected || selected && item.source?.candidate_id === selected ? trigger : undefined} onClick={() => start(item)}>
+                  {item.issue === "conflict" ? "核对记忆" : "编辑记忆"}</Button>}
+                <Button type="button" variant="ghost" className="danger-ghost" disabled={locked}
+                  onClick={event => { trigger.current = event.currentTarget;
+                    setChoice({ action: "remove", base_revision: disk.revision, id: item.id }); }}>
+                  {item.revoked ? "移除副本" : item.source ? "撤销批准" : "删除记忆"}</Button>
+              </div>,
+            }))} />}
         </>}
       </fieldset>}
       {promotion && <MemoryPromotion key={promotionKey} initial={promotion} disk={disk} readError={readError} reload={reload}
