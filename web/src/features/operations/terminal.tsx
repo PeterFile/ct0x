@@ -56,7 +56,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       {options.length > 0 ? <Form onSubmit={start}>
         <SelectField label="终端程序" name="provider" options={options} required />
         <Submit label="启动终端" busy={write.busy} primary />
-      </Form> : <p className="muted">暂无可用的终端程序。</p>}
+      </Form> : <EmptyState compact announce={false} variant="no-results" title="暂无可用的终端程序。" />}
     </Data>}
     {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
       <header className="terminal-toolbar">

@@ -1,0 +1,152 @@
+.ui-dialog.ui-layer.suggestions {
+  --layer-gap: var(--space-5);
+  width: min(46rem, calc(100vw - 24px));
+  height: min(44rem, calc(100dvh - 24px));
+  border: var(--border-strong);
+  border-radius: var(--radius-overlay);
+  background: var(--color-panel);
+  font-size: var(--text-compact);
+  line-height: var(--leading-chat);
+  color: var(--color-text);
+}
+.suggestions .ui-layer-header {
+  padding: var(--space-4) var(--layer-gap);
+  border-bottom: var(--border-rule);
+}
+.suggestions .ui-layer-close { top: var(--space-2); }
+.ui-dialog.ui-layer.suggestions > .ui-dialog-body {
+  flex: 1;
+  margin: 0;
+  padding: 0 var(--layer-gap) var(--space-4);
+  scrollbar-gutter: stable;
+  scroll-padding-top: 5rem;
+}
+.suggestions .ui-layer-footer {
+  border-top: var(--border-rule);
+  padding: var(--space-2) var(--space-4);
+}
+.suggestions .ui-layer-footer:has(.toast-stack:empty) { display: none; }
+.suggestions .ops-write-target { margin-right: var(--space-2); }
+.suggestion-line,
+.suggestion-toolbar,
+.suggestion-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.suggestion-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: var(--space-3);
+  background: var(--color-panel);
+}
+.suggestion-toolbar label {
+  flex: 1;
+  white-space: nowrap;
+}
+.suggestions select.ui-select {
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  padding: 6px 10px;
+  background: var(--color-inset);
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+}
+.suggestion-toolbar select { max-width: 18rem; flex: 1; }
+.suggestions button:is([data-variant="primary"], [data-variant="secondary"], [data-variant="ghost"]) {
+  border-radius: var(--radius-control);
+  white-space: normal;
+  max-width: 100%;
+  min-height: 2rem;
+  height: auto;
+  padding-block: var(--space-1);
+}
+.suggestions button[data-variant="primary"] {
+  background: var(--color-brand);
+  color: var(--color-heading);
+}
+.suggestions button[data-variant="primary"]:enabled:hover { background: var(--color-brand-hover); }
+.suggestions .ui-dialog-body > p,
+.suggestion-note,
+.suggestion-empty { padding-block: var(--space-3); }
+.suggestion-note, .suggestion-empty { color: var(--color-secondary); }
+.suggestions section { padding-block: var(--space-3); }
+.suggestions section + section, .suggestion-row + .suggestion-row { border-top: var(--border-rule); }
+.suggestions h3 { font-size: var(--text-small); }
+.suggestion-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  padding-block: var(--space-4);
+}
+.suggestion-line { flex-wrap: wrap; }
+.suggestion-row header, .suggestion-cost,
+.suggestion-note, .suggestion-evidence, .suggestion-row details {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+.suggestion-row header { justify-content: space-between; }
+.suggestion-row header strong { font-size: var(--text-compact); }
+.suggestions summary { width: fit-content; cursor: pointer; }
+.suggestions summary:hover { color: var(--color-heading); }
+.suggestions section + details { padding-bottom: var(--space-3); border-bottom: var(--border-rule); }
+.suggestion-evidence {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-aside);
+}
+.suggestion-evidence p { white-space: pre-wrap; }
+.suggestion-evidence code {
+  font-size: var(--text-meta);
+  color: var(--color-text);
+  user-select: all;
+}
+.suggestion-actions { margin-top: var(--space-1); }
+.suggestion-actions [data-variant="primary"],
+.suggestion-evidence .button-link { margin-inline-start: auto; }
+.suggestion-warning, .suggestions [role="alert"] { color: var(--color-attention); }
+.suggestion-discoveries { padding: 0; margin-block: var(--space-2); }
+.suggestion-discoveries li { padding-block: var(--space-1); }
+.suggestion-discoveries time { margin-inline-start: auto; }
+.suggestion-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.suggestion-fields label { display: grid; gap: var(--space-1); }
+.ui-dialog.ui-layer.suggestion-source { height: auto; }
+.suggestion-source .ui-dialog-body > code { display: block; margin-block: var(--space-3); }
+.suggestion-source .ui-dialog-body > code:focus-visible { background: var(--color-selected-strong); color: var(--color-heading); }
+.suggestion-code {
+  overflow: auto;
+  background: var(--color-inset);
+  font: var(--text-compact)/1.7 var(--font-mono);
+  white-space: pre;
+}
+.suggestion-code > div { min-width: 100%; width: max-content; }
+.suggestion-code [aria-current] { background: var(--color-selected-strong); color: var(--color-heading); }
+.suggestion-code span {
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  min-width: 4.5em;
+  padding-inline: var(--space-2);
+  background: var(--color-aside);
+  color: var(--color-secondary);
+  text-align: end;
+  user-select: none;
+}
+@media (width < 44rem) {
+  .ui-dialog.ui-layer.suggestions { --layer-gap: var(--space-3); width: calc(100vw - 12px); }
+  .suggestion-fields { grid-template-columns: minmax(0, 1fr); }
+  .suggestion-actions [data-variant="primary"] { flex-basis: 100%; }
+  .suggestion-toolbar { gap: var(--space-1); }
+  .suggestion-toolbar :is(label, select.ui-select) { font-size: var(--text-compact); }
+}
+@media (pointer: coarse) {
+  .suggestions button, .suggestions select.ui-select,
+  .suggestions .suggestion-actions button, .suggestions .suggestion-toolbar button { min-height: 44px; }
+}

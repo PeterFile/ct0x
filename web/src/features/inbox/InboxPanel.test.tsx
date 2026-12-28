@@ -83,6 +83,33 @@ it("本频道回执只在展开后读取，隔离其他频道和未答事项，�
   expect(load).toHaveBeenCalledOnce();
 });
 
+it("展开回执才显示完整答复时间，收起技术标识或回执不关闭频道列表", async () => {
+  const item = { ...first, id: "r", kind: "decision", status: "answered", version: 2, relay: "origin_channel",
+    author_member_id: "m", source_message_id: "source", answer_text: "周五", answered_at: "2026-12-01T11:23:36Z",
+    question: { text: "后续哪天执行？" } };
+  const load = vi.fn(async () => Response.json({ items: [item] }));
+  vi.stubGlobal("fetch", load);
+  render(<ChannelReceipts scope={first} revision={0} onOrigin={vi.fn()} onOriginal={vi.fn()} onAnswer={vi.fn()} />);
+  const heading = screen.getByText("本频道已答回执");
+  fireEvent.click(heading);
+  const receipt = await screen.findByText("答复已保存 周五");
+  const time = screen.getByText(/^答复于/);
+  expect(time).not.toHaveTextContent("2026");
+  fireEvent.click(receipt);
+  const identifiers = await screen.findByText("查看技术标识");
+  expect(time).toHaveTextContent(/2026.*:36$/);
+  fireEvent.click(identifiers);
+  expect(screen.getByText("事项 ID")).toBeVisible();
+  fireEvent.click(identifiers);
+  expect(screen.getByText(item.question.text)).toBeVisible();
+  fireEvent.click(receipt);
+  await waitFor(() => expect(time).not.toHaveTextContent("2026"));
+  expect(receipt).toBeVisible();
+  expect(load).toHaveBeenCalledOnce();
+  fireEvent.click(heading);
+  await waitFor(() => expect(receipt).not.toBeInTheDocument());
+});
+
 it("回执翻页失败保留原记录，重试后空页也能回首页，缺少答复消息只定位提问", async () => {
   const item = { id: "r", project_id: first.project_id, channel_id: first.channel_id, kind: "decision",
     status: "answered", version: 1, source_message_id: "source", answer_text: "明天", question: { text: "何时？" } };
@@ -114,6 +141,26 @@ function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead 
   return <Inbox summary={summarizeInbox(channels)} count={0} items={[]} waiting={new Set()} loading={false}
     revision={0} messageRevision={revision} onClose={vi.fn()} onJump={onJump} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={onRead} />;
 }
+
+it("收件箱在组合输入时忽略取消，入口更换后返回当前按钮", () => {
+  const close = vi.fn();
+  const route = render(<button data-route="inbox">打开收件箱</button>);
+  button("打开收件箱").focus();
+  const modal = render(<Inbox summary={summarizeInbox([])} count={0} items={[]} waiting={new Set()} loading={false}
+    revision={0} messageRevision={1} onClose={close} onJump={vi.fn()} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "收件箱" });
+  const tab = screen.getByRole("tab", { selected: true });
+  expect(tab).toHaveFocus();
+  fireEvent.compositionStart(tab);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(tab);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(close).toHaveBeenCalledOnce();
+  route.rerender(<button key="current" data-route="inbox">查看收件箱</button>);
+  modal.unmount();
+  expect(button("查看收件箱")).toHaveFocus();
+});
 
 it("分类键盘浏览不改变当前列表，确认后才读取一次已答回执", async () => {
   const read = vi.fn(async () => Response.json({ items: [] }));

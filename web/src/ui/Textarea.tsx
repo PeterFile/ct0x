@@ -1,6 +1,7 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CircleAlert, CircleCheck } from "lucide-react";
+import { FieldPop } from "./Input";
 import { fastSpring as spring, useReduce } from "./useReduce";
 
 export type TextareaSize = "md" | "lg";
@@ -103,7 +104,6 @@ export function Textarea({
       ? `bg-muted focus-within:bg-surface ${disabled ? "" : "hover:not-focus-within:bg-track"}`
       : `bg-surface ${disabled ? "" : "hover:not-focus-within:bg-subtle"}`;
   const edge = filled ? "focus-within:shadow-[var(--shadow-control)]" : "shadow-[var(--shadow-control)]";
-  const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 };
 
   return (
     <div className={`ui-kit ui-field flex w-full min-w-0 flex-col ${className}`}>
@@ -153,17 +153,13 @@ export function Textarea({
             <div className={`ml-auto flex items-center gap-1 pr-2 tabular-nums ${s.count} ${state === "error" ? "text-danger-text" : "text-fg-subtle"}`}>
               <AnimatePresence initial={false} mode="popLayout">
                 {state !== "none" && (
-                  <motion.span
+                  <FieldPop
                     key={state}
                     aria-hidden
-                    initial={pop}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={pop}
-                    transition={spring}
                     className={`flex ${state === "error" ? "text-danger" : "text-success"}`}
                   >
                     {state === "error" ? <CircleAlert size={16} strokeWidth={1.5} /> : <CircleCheck size={16} strokeWidth={1.5} />}
-                  </motion.span>
+                  </FieldPop>
                 )}
               </AnimatePresence>
               {showCount && (
@@ -177,13 +173,13 @@ export function Textarea({
         )}
       </div>
 
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} key={reduce ? String(Boolean(message)) : undefined}>
         {message && (
           <motion.div
             key="message"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            exit={{ opacity: 0, height: 0 }}
             transition={spring}
             className="overflow-hidden"
           >

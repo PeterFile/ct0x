@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { CircleAlert, X } from "lucide-react";
+import { FieldPop } from "./Input";
 import { fastSpring as spring, useReduce } from "./useReduce";
 import { useOnePress } from "./useOnePress";
 
@@ -237,7 +238,6 @@ export function ChipInput({
   };
 
   const red = Boolean(error) || invalidCount > 0;
-  const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.8 };
 
   return (
     <div ref={root} className={`ui-kit ui-field flex w-full min-w-0 flex-col ${disabled ? "opacity-50" : ""} ${className}`}>
@@ -267,13 +267,10 @@ export function ChipInput({
               const occurrence = occurrences.get(c) ?? 0;
               occurrences.set(c, occurrence + 1);
               return (
-                <motion.span
+                <FieldPop
                   key={`${occurrence}:${c}`}
+                  scale={0.8}
                   layout={!reduce}
-                  initial={pop}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={pop}
-                  transition={spring}
                   className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full pr-1 text-[13px] leading-5 transition-shadow duration-150 ${avatars ? "pl-0.5" : "pl-2.5"} ${
                     bad ? "bg-danger-soft text-danger-text" : "bg-muted text-fg"
                   } ${selected === i ? "shadow-[0_0_0_2px_var(--select)]" : flash === key(c) ? "shadow-[0_0_0_2px_var(--track-strong)]" : ""}`}
@@ -286,7 +283,7 @@ export function ChipInput({
                   <span className="truncate">{name}</span>
                   {bad && <span className="sr-only">，{validate ? "格式无效" : "邮箱地址无效"}</span>}
                   {!disabled && <RemoveChip name={name} bad={bad} remove={() => remove(i)} />}
-                </motion.span>
+                </FieldPop>
               );
             })}
           </AnimatePresence>
@@ -326,12 +323,12 @@ export function ChipInput({
           />
         </div>
 
-        <AnimatePresence>
+        <AnimatePresence initial={false} key={reduce ? String(showMenu) : undefined}>
           {showMenu && (
             <motion.div
-              initial={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4 }}
+              initial={{ opacity: 0, scale: 0.96, y: -4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.12 } }}
+              exit={{ opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.12 } }}
               transition={spring}
               onMouseDown={(e) => e.preventDefault()}
               className="absolute inset-x-0 top-[calc(100%+6px)] z-30 origin-top rounded-[16px] bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
