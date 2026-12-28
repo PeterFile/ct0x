@@ -91,6 +91,50 @@ it.each([
   expect(screen.queryByText(empty)).toBeNull();
 });
 
+it.each([false, true])("重试时焦点留在结果区，主动移开后响应不抢焦点，模板=%s", async template => {
+  let finish!: (response: Response) => void;
+  const delayed = new Promise<Response>(resolve => { finish = resolve; });
+  const read = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { message: "服务忙" } }, { status: 503 }))
+    .mockReturnValueOnce(delayed);
+  const bots = vi.fn(() => page([]));
+  vi.stubGlobal("fetch", async (url: string) => template && url.startsWith(path + "?") ? bots() : read());
+  open();
+  if (template) click("从模板创建");
+  const button = await screen.findByRole("button", { name: template ? "重新读取模板" : "重新读取 Bot" });
+  button.focus();
+  fireEvent.click(button);
+  const results = screen.getByRole("group", { name: template ? "模板选择结果" : "Bot 名录" });
+  expect(results).toHaveFocus();
+  expect(within(results).getByRole("status")).toHaveTextContent("正在读取");
+  const search = screen.getByRole("searchbox", { name: template ? "搜索模板" : "搜索 Bot" });
+  search.focus();
+  finish(page([bot]));
+  await screen.findByRole(template ? "button" : "article", { name: bot.name });
+  expect(search).toHaveFocus();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(bots).toHaveBeenCalledTimes(template ? 1 : 0);
+});
+
+it("模板重试成功后连续确认不会误选，按 Escape 返回 Bot 列表", async () => {
+  const templates = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: { message: "服务忙" } }, { status: 503 }))
+    .mockResolvedValueOnce(page([bot]));
+  vi.stubGlobal("fetch", async (url: string) => url.startsWith(path + "?") ? page([]) : templates());
+  open();
+  click("从模板创建");
+  const retry = await screen.findByRole("button", { name: "重新读取模板" });
+  retry.focus();
+  fireEvent.click(retry);
+  await screen.findByRole("button", { name: bot.name });
+  const results = screen.getByRole("group", { name: "模板选择结果" });
+  expect(results).toHaveFocus();
+  fireEvent.keyDown(results, { key: "Enter", repeat: true });
+  expect(screen.getByRole("button", { name: bot.name })).toBeVisible();
+  expect(fireEvent.keyDown(results, { key: "Escape" })).toBe(false);
+  expect(screen.getByRole("button", { name: "从模板创建" })).toHaveFocus();
+});
+
 it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保存，重试沿用原请求", async () => {
   const calls: RequestInit[] = [];
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
