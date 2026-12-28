@@ -304,3 +304,10 @@ jobs:
       - run: go vet ./...
       - run: go test -race -count=1 ./...
       - run: go build -o /dev/null .
+      - name: Build Android arm64 client library
+        run: |
+          toolchain="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$toolchain/aarch64-linux-android26-clang" \
+            go build -trimpath -tags mygo_noinspector,mygo_nodownload -ldflags "-s -w -X github.com/egoist/mygo.production=1" \
+            -buildmode=c-shared -o "$RUNNER_TEMP/libmygoapp.so" .
+          test -s "$RUNNER_TEMP/libmygoapp.so"
