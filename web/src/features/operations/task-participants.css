@@ -97,20 +97,6 @@
   color: var(--color-heading);
   line-height: var(--leading-tight);
 }
-.participant-popover-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding-inline: 5px;
-  border-radius: var(--radius-pill);
-  background: var(--color-raised);
-  color: var(--color-secondary);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
 .participant-popover-close {
   width: 24px;
   height: 24px;

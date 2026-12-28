@@ -9,6 +9,7 @@ import type { PanelContext } from "./shared";
 import { StatusMark, type MarkState } from "./StatusMark";
 import { taskStatusMood } from "./task-status";
 import type { taskActivity } from "./TaskTimeline";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import "./task-participants.css";
 
@@ -104,7 +105,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
         <div className="participant-popover-header">
           <div className="participant-popover-title">
             <h4>参与成员</h4>
-            <span className="participant-popover-count">{entries.length}</span>
+            <Badge size="sm">{entries.length}</Badge>
           </div>
           <Button
             type="button"
