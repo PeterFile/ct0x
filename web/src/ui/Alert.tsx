@@ -91,10 +91,10 @@ export function AlertBanner({
           id={id}
           role={announce ? (urgent ? "alert" : "status") : undefined}
           data-tone={variant}
-          initial={{ height: reduce ? "auto" : 0, opacity: 0, overflow: "hidden" }}
+          initial={reduce ? false : { height: 0, opacity: 0, overflow: "hidden" }}
           animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
           exit={reduce ? { opacity: 0 } : { height: 0, marginTop: 0, marginBottom: 0, opacity: 0, overflow: "hidden" }}
-          transition={reduce ? { duration: 0.12 } : { duration: 0.3, ease, opacity: { duration: 0.2 } }}
+          transition={reduce ? { duration: 0 } : { duration: 0.3, ease, opacity: { duration: 0.2 } }}
           className={`ui-kit min-w-0 wrap-anywhere ${className}`}
         >
           <div className={`@container flex items-start transition-colors duration-200 ${v.fill} ${small ? "gap-2 rounded-[10px] py-2 pl-2.5" : "gap-3 rounded-[14px] py-3 pl-3.5"} ${dismissible ? "pr-2" : small ? "pr-2.5" : "pr-3.5"}`}>
@@ -146,7 +146,8 @@ export function AlertBanner({
                 type="button"
                 aria-label={dismissLabel}
                 onClick={close}
-                whileTap={reduce ? undefined : { scale: 0.92 }}
+                whileTap={{ scale: reduce ? 1 : 0.92 }}
+                transition={reduce ? { duration: 0 } : undefined}
                 className={`${small ? "-my-0.5 size-6" : "-my-1 size-8"} flex shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-fg/[0.06] hover:text-fg ${focusRing}`}
               >
                 <X size={16} strokeWidth={1.5} />

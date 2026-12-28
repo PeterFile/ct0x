@@ -1,10 +1,50 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 import { expect, it, vi } from "vitest";
 import { AlertBanner } from "./Alert";
 import { Badge } from "./Badge";
 import { EmptyState } from "./EmptyState";
+
+it.each(["关闭提示", "重试", "浏览"])("按住%s切换减少动态效果后恢复原尺寸，保留焦点和操作", async name => {
+  const action = vi.fn();
+  const view = (reduce: boolean) => <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+    <AlertBanner open title="请稍后重试" dismissible onOpenChange={action} />
+    <EmptyState title="尚未添加项目" primaryAction={{ label: "重试", onClick: action }}
+      secondaryAction={{ label: "浏览", href: "#list", onClick: action }} />
+  </MotionConfig>;
+  const { rerender } = render(view(false));
+  const trigger = screen.getByRole(name === "浏览" ? "link" : "button", { name });
+  const scale = () => getComputedStyle(trigger).transform || "none";
+  trigger.focus();
+  fireEvent.pointerDown(trigger, { pointerType: "mouse", button: 0 });
+  await waitFor(() => expect(scale()).toContain("scale("));
+  rerender(view(true));
+  fireEvent.pointerUp(trigger, { pointerType: "mouse", button: 0 });
+  await waitFor(() => expect(scale()).toBe("none"));
+  rerender(view(false));
+  expect(trigger).toHaveFocus();
+  expect(scale()).toBe("none");
+  expect(action).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  expect(action).toHaveBeenCalledOnce();
+});
+
+it("减少动态效果时立即显示最新徽章、空态和提醒，不隐藏加载标记", () => {
+  const view = (done: boolean) => <MotionConfig reducedMotion="always">
+    <Badge dot>{done ? "已送达" : "发送中"}</Badge>
+    <AlertBanner open={done} title="发送成功" />
+    <EmptyState title="无其他记录" primaryAction={{ label: "读取", loading: true }} />
+  </MotionConfig>;
+  const { rerender } = render(view(false));
+  rerender(view(true));
+  for (const text of ["已送达", "发送成功", "无其他记录"]) expect(screen.getByText(text)).toBeVisible();
+  const busy = screen.getByRole("button", { name: "读取" });
+  expect(busy).toBeDisabled();
+  expect(busy.querySelector("svg")).toBeVisible();
+  expect(busy.querySelector("style")).toBeNull();
+});
 
 it("受控提醒保留操作与关闭请求，交由调用方确定可见状态", () => {
   const change = vi.fn();
