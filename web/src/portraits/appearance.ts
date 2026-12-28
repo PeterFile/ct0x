@@ -1,4 +1,4 @@
-import { readLocal, writeLocal } from "../api/client";
+import { readLocal, removeLocal, writeLocal } from "../api/client";
 
 export const shapes = [
   { id: "blob", name: "圆团" },
@@ -110,7 +110,7 @@ export function readAppearance(id: string): Appearance {
 
 export function saveAppearance(id: string, { shape, tint }: Appearance) {
   const initial = defaultAppearance(id);
-  if (shape === initial.shape && tint === initial.tint) localStorage.removeItem(avatarKey + id);
+  if (shape === initial.shape && tint === initial.tint) removeLocal(avatarKey + id);
   else writeLocal(avatarKey + id, { shape: shape.id, tint: tint.id });
   window.dispatchEvent(new Event("aw:avatar"));
 }

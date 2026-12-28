@@ -1,3 +1,4 @@
+import { isClient, readStored, writeLocal } from "./clientState";
 import { isPublicationAction } from "./publication";
 import { confirmedScheduleAction, schedulesPath } from "./schedules";
 import { matchesImport, matchesSkillImport } from "./skills";
@@ -13,6 +14,8 @@ import type {
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
   Bot, BotInput, BotMemberInput, DirectChat, ExecutorSwitchInput, ExecutorSwitchReceipt, Page, WorktreeApplyInput, WorktreeApplyResult,
 } from "./types";
+
+export { readStored, removeLocal, writeLocal } from "./clientState";
 
 export type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -43,15 +46,11 @@ export type Write = {
 
 export function readLocal<T>(key: string, fallback: T): T {
   try {
-    const value = localStorage.getItem(key);
+    const value = readStored(key);
     return value === null ? fallback : JSON.parse(value) as T;
   } catch {
     return fallback;
   }
-}
-
-export function writeLocal(key: string, value: unknown) {
-  localStorage.setItem(key, JSON.stringify(value));
 }
 
 export class ApiError extends Error {
@@ -106,7 +105,7 @@ function isReadOnlyPost(path: string, method?: string) {
 }
 function storedJournal(): Write[] | undefined {
   try {
-    const raw = localStorage.getItem(journalKey);
+    const raw = readStored(journalKey);
     if (raw === null) return [];
     const entries: unknown = JSON.parse(raw);
     if (Array.isArray(entries) && entries.every(entry => entry && typeof entry.path === "string" &&
@@ -153,18 +152,19 @@ function journalEntry(write: Write) {
   return entry;
 }
 
-function record(write: Write, remove = false) {
-  if (remove) return dismissWrite(write.key);
-  const remaining = (storedJournal() ?? []).filter(item => item.key !== write.key);
-  writeLocal(journalKey, [...remaining, journalEntry(write)]);
-  window.dispatchEvent(new Event("aw:writes"));
+function updateJournal(key: string, entry?: Write) {
+  const remaining = (storedJournal() ?? []).filter(item => item.key !== key);
+  if (entry) remaining.push(journalEntry(entry));
+  const saved = writeLocal(journalKey, remaining);
+  if (!entry) localImports.delete(key);
+  const notify = () => window.dispatchEvent(new Event("aw:writes"));
+  if (saved) queueMicrotask(notify);
+  else notify();
+  return saved;
 }
 
 export function dismissWrite(key: string) {
-  const remaining = (storedJournal() ?? []).filter(item => item.key !== key);
-  writeLocal(journalKey, remaining);
-  localImports.delete(key);
-  window.dispatchEvent(new Event("aw:writes"));
+  return updateJournal(key);
 }
 
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
@@ -397,7 +397,7 @@ function checkCollaborationReceipt(write: Write, result: unknown) {
   const endpoint = delegate ? "/delegations" : "/handbacks";
   const matches = item?.task_id && channelPath(item) + "/tasks/" + encodeURIComponent(item.task_id) + endpoint === write.path;
   if (matches && delegate && "status" in item && item.status === "budget_exhausted" && !item.id) {
-    record(write, true);
+    dismissWrite(write.key);
     throw new ApiError(201, { code: "conflict", message: "委派未登记。" + (item.notice || "本次讨论预算已用尽。") });
   }
   if (!matches || !item.id || !item.author_turn_id || !item.assignment_id || !body ||
@@ -612,7 +612,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
       previous.skillChecksum && options.skillChecksum && previous.skillChecksum !== options.skillChecksum)) {
     return Promise.reject(new ApiError(409, { code: "conflict", message: "请求与原写入不一致，请重试原请求。" }));
   }
-  const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body };
+  const write: Write = previous ?? { path, method, key: key || crypto.randomUUID(), body: isClient ? structuredClone(body) : body };
   if (options.inspectionTarget) write.inspectionTarget = options.inspectionTarget;
   if (options.worktreeOwner) write.worktreeOwner = options.worktreeOwner;
   const sync = method === "POST" && path.endsWith("/worktree/sync");
@@ -642,8 +642,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
-  record(write);
-  const result = fetchJSON<T>(path, { ...write, signal }).then(async value => {
+  const saved = updateJournal(write.key, write);
+  const send = () => fetchJSON<T>(path, { ...write, signal });
+  const result = (saved ? saved.then(send) : send()).then(async value => {
     if (answer && (answer.direct_source || previous) &&
         (!confirmedAnswer(path, answer, value) || write.answerOrigin && !sameDirectOrigin(value, write.answerOrigin))) {
       throw new ApiError(0, { code: "unavailable", message: "服务尚未确认作答，请到收件箱核对回执。" });
@@ -688,21 +689,21 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
     }
-    record(write, true);
+    await dismissWrite(write.key);
     return value;
   }, async error => {
     if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
       if (sync && write.worktreeOwner) {
         if (error.status === 404) {
           if (error.problem.code === "not_found" && error.problem.message === "该请求的原始结果已随项目或频道永久删除") {
-            dismissWrite(write.key);
+            await dismissWrite(write.key);
           }
           throw error;
         }
         const history = await readSyncHistory(write.worktreeOwner, signal).catch(() => undefined);
         if (!history || history.some(item => item.copy === "pending" && item.worktree?.state === "active")) throw error;
       }
-      if (!previous || !answer?.direct_source && path !== branchesPath) record(write, true);
+      if (!previous || !answer?.direct_source && path !== branchesPath) await dismissWrite(write.key);
     } else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
   }).finally(() => inFlight.delete(write.key));

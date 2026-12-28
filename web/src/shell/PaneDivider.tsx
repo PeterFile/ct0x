@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { readLocal, writeLocal } from "../api/client";
+import { readLocal, removeLocal, writeLocal } from "../api/client";
 
 export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   const handle = useRef<HTMLDivElement>(null);
@@ -20,7 +20,7 @@ export function PaneDivider({ pane }: { pane: "subarea" | "context" }) {
   function remember(reset = false) {
     const target = document.getElementById(id);
     try {
-      if (reset) localStorage.removeItem(storageKey);
+      if (reset) removeLocal(storageKey);
       else if (target && target.offsetWidth >= minWidth) writeLocal(storageKey, target.offsetWidth);
     } catch {
       return;
