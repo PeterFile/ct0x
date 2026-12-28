@@ -214,75 +214,81 @@ func bindDirectFiles(tx domain.Transaction, msg domain.Message, ids []domain.ID)
 	return nil
 }
 
+func (s *Service) admitDirectMessage(ctx context.Context, r domain.Reader, c domain.DirectChat, turn domain.ID, files bool) (*directAdmission, error) {
+	a, err := s.directAdmission(ctx, r, c, turn, files)
+	if err != nil {
+		return nil, err
+	}
+	_, err = directBudget(r, c.ProjectID, a.route, now())
+	return &a, err
+}
+
 func (s *Service) SendDirectMessage(ctx context.Context, id domain.ID, in domain.DirectMessageInput, m domain.Mutation) (domain.MessageResult, error) {
 	var c domain.DirectChat
-	var admission directAdmission
+	var admission *directAdmission
 	turn := newID()
-	admit := func(r domain.Reader) error {
-		var err error
-		admission, err = s.directAdmission(ctx, r, c, turn, len(in.AttachmentIDs) > 0)
-		if err != nil {
-			return err
-		}
-		_, err = directBudget(r, c.ProjectID, admission.route, now())
-		return err
-	}
 	return guardedMutation(ctx, s, "send_direct_message", domain.LocalUser, id, m, func(tx domain.Transaction) error {
 		var err error
 		c, err = s.directChat(tx, id)
 		if err == nil && c.Branch != nil && c.Branch.Worktree != nil {
-			return admit(tx)
+			admission, err = s.admitDirectMessage(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
 		}
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.MessageResult, error) {
-		out := domain.MessageResult{Deliveries: []domain.Delivery{}}
-		if err := validateMessageInput(domain.MessageInput{Content: in.Content, AttachmentIDs: in.AttachmentIDs}); err != nil {
-			return out, err
-		}
-		var quote domain.Message
-		var err error
-		if in.ReplyToMessageID != "" {
-			quote, err = tx.DirectMessage(id, in.ReplyToMessageID)
-			if err != nil {
-				return out, err
-			}
-		}
-		current, err := tx.DirectActivity(id)
-		if err != nil {
-			return out, err
-		}
-		if current.State == domain.RunUnknown {
-			return out, domain.Problem{Code: domain.Conflict, Message: "上一轮的执行结果尚未确认，暂时无法继续此私聊"}
-		}
-		msg := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.LocalUser, domain.SourceUser, in.Content, quote)
-		msg.DirectChatID = id
-		msg, err = tx.InsertDirectMessage(msg)
-		if err != nil {
-			return out, err
-		}
-		if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
-			return out, err
-		}
-		if c.Branch == nil || c.Branch.Worktree == nil {
-			if err := admit(tx); err != nil {
-				return out, err
-			}
-		}
-		files, err := tx.DirectMessageFiles(id, msg.ID)
-		if err != nil {
-			return out, err
-		}
-		packet := directInput(admission.bot, admission.project, msg, files)
-		if _, err := packet.base(tx, c, 0); err != nil {
-			return out, err
-		}
-		if err := tx.EnqueueDirectTurn(turn, msg); err != nil {
-			return out, err
-		}
-		emit(events, domain.EventDirectChat, domain.Scope{}, id)
-		out.Message = msg
-		return out, nil
+		return s.enqueueDirectMessage(ctx, tx, events, c, in, turn, admission)
 	})
+}
+
+func (s *Service) enqueueDirectMessage(ctx context.Context, tx domain.Transaction, events *[]domain.Event, c domain.DirectChat, in domain.DirectMessageInput, turn domain.ID, admission *directAdmission) (domain.MessageResult, error) {
+	id := c.ID
+	out := domain.MessageResult{Deliveries: []domain.Delivery{}}
+	if err := validateMessageInput(domain.MessageInput{Content: in.Content, AttachmentIDs: in.AttachmentIDs}); err != nil {
+		return out, err
+	}
+	var quote domain.Message
+	var err error
+	if in.ReplyToMessageID != "" {
+		quote, err = tx.DirectMessage(id, in.ReplyToMessageID)
+		if err != nil {
+			return out, err
+		}
+	}
+	current, err := tx.DirectActivity(id)
+	if err != nil {
+		return out, err
+	}
+	if current.State == domain.RunUnknown {
+		return out, domain.Problem{Code: domain.Conflict, Message: "上一轮的执行结果尚未确认，暂时无法继续此私聊"}
+	}
+	msg := quotedMessage(domain.Scope{ProjectID: c.ProjectID}, domain.LocalUser, domain.SourceUser, in.Content, quote)
+	msg.DirectChatID = id
+	msg, err = tx.InsertDirectMessage(msg)
+	if err != nil {
+		return out, err
+	}
+	if err := bindDirectFiles(tx, msg, in.AttachmentIDs); err != nil {
+		return out, err
+	}
+	if admission == nil {
+		admission, err = s.admitDirectMessage(ctx, tx, c, turn, len(in.AttachmentIDs) > 0)
+		if err != nil {
+			return out, err
+		}
+	}
+	files, err := tx.DirectMessageFiles(id, msg.ID)
+	if err != nil {
+		return out, err
+	}
+	packet := directInput(admission.bot, admission.project, msg, files)
+	if _, err := packet.base(tx, c, 0); err != nil {
+		return out, err
+	}
+	if err := tx.EnqueueDirectTurn(turn, msg); err != nil {
+		return out, err
+	}
+	emit(events, domain.EventDirectChat, domain.Scope{}, id)
+	out.Message = msg
+	return out, nil
 }
 
 func (s *Service) DirectActivity(ctx context.Context, id domain.ID) (domain.DirectActivity, error) {

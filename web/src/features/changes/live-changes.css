@@ -44,37 +44,6 @@
   font-weight: var(--weight-semibold);
   color: var(--color-heading);
 }
-.live-changes-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex: none;
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  line-height: 1.4;
-  background: var(--color-surface);
-  color: var(--color-secondary);
-  transition:
-    background-color var(--motion-duration) var(--motion-ease),
-    color var(--motion-duration) var(--motion-ease);
-}
-.live-changes-status[data-state="working"] {
-  background: var(--color-change-active-bg);
-  color: var(--color-change-active-text);
-}
-.live-changes-status[data-state="done"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.live-changes-dot {
-  display: block;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-change-active-dot);
-}
 .live-changes-totals {
   display: flex;
   align-items: center;
@@ -269,42 +238,7 @@
   justify-content: center;
   min-width: 0;
 }
-.live-changes-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 3.5rem;
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-size: var(--text-micro);
-  font-weight: var(--weight-medium);
-  line-height: 1.35;
-  white-space: nowrap;
-  background: var(--color-raised);
-  color: var(--color-secondary);
-  transition:
-    background-color var(--motion-duration) var(--motion-ease),
-    color var(--motion-duration) var(--motion-ease);
-}
-.live-changes-badge[data-action="editing"],
-.live-changes-badge[data-action="creating"],
-.live-changes-badge[data-action="deleting"] {
-  background: var(--color-change-active-bg);
-  color: var(--color-change-active-text);
-}
-.live-changes-badge[data-action="created"] {
-  background: var(--color-success-soft);
-  color: var(--color-success);
-}
-.live-changes-badge[data-action="deleted"] {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.live-changes-badge[data-action="reverted"] {
-  background: var(--color-inset);
-  color: var(--color-muted);
-}
-
+.live-changes-badge { justify-content: center; min-width: 3.5rem; }
 .live-changes-lines {
   display: inline-flex;
   align-items: center;
@@ -434,13 +368,6 @@
   color: var(--color-text);
   padding-inline-end: 10px;
 }
-.live-changes-empty {
-  text-align: start;
-  justify-items: start;
-  padding-block: 10px;
-  font-size: var(--text-compact);
-}
-
 @container live-changes (width < 340px) {
   .live-changes-columns,
   .live-changes-row {

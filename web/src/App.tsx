@@ -38,6 +38,7 @@ import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
 import { Bots } from "./features/members/Bots";
+import { Schedules } from "./features/schedules/Schedules";
 import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
 import type { PanelContext } from "./features/operations/shared";
@@ -59,7 +60,7 @@ type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "bots" | "profiles" | "journal" | keyof typeof globalOperations;
+type GlobalPage = "schedules" | "bots" | "profiles" | "journal" | keyof typeof globalOperations;
 type Selection = { projectId?: string; directId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = MessageJump & { path: string; subareaId?: string };
 const selectionKey = "aw:v1:selection";
@@ -297,7 +298,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
-  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; trigger: Element | null }>();
+  const [selectedSchedule, selectSchedule] = useState<string>();
+  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; memory?: boolean; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
   const loadMembers = memberPanel || !!editMember;
@@ -823,6 +825,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
 
   const globalItems: { id: GlobalPage; label: string; reminder?: string }[] = [
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
+    { id: "schedules", label: "定时工作" },
     { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
     { id: "journal", label: "写入待确认", reminder: queued ? String(queued) : undefined },
@@ -1073,7 +1076,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} revision={revision("bot")} templateRevision={revision("agent_profile")}
+    page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+      botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
+      chats={directReady ? chats : undefined} chatError={directList.error}
+      refresh={() => { refreshDirect(); invalidate("project"); }}
+      openChat={(direct_chat_id, message_id) => {
+        refreshDirect();
+        const target = { direct_chat_id, message_id };
+        selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
+      }}
+      openMemory={bot => { setDocumentTarget({ bot, memory: true, trigger: document.activeElement }); setPage("bots"); }} /> :
+      page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} initialMemory={documentTarget?.memory}
+      revision={revision("bot")} templateRevision={revision("agent_profile")}
       onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
       page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
       updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
@@ -1295,6 +1309,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
           revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
           fallback={deadLetterButton} onLocate={locateMessage} onClose={() => setDeadLetters(undefined)}
+          onPlan={id => { selectSchedule(id); setPanel(undefined); setPage("schedules"); }}
           onChange={() => invalidate("message")} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}

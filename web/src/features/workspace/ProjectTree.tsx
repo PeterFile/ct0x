@@ -5,8 +5,10 @@ import type { FormEvent } from "react";
 import { api, channelPath, errorText, projectPath, readLocal, request } from "../../api/client";
 import type { Channel, ChannelInput, Decision, Project, ProjectInput, Scope } from "../../api/types";
 import { ScopeSettings, type Settings } from "./ScopeSettings";
-import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
+import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
@@ -362,14 +364,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         {alerts}
         {direct && <DirectChats list={direct} projects={projects} drafts={chatDrafts} />}
         {!projects && !error && <p role="status">正在读取项目…</p>}
-        {notice && <p role="status" className="ui-callout tree-notice">
-          <span>{notice}</span>
-          <Button type="button" variant="icon" aria-label="关闭删除结果" onClick={() => setNotice("")}><Icon name="close" size={14} /></Button>
-        </p>}
-        {menuError && <p role="alert" className="ui-callout tree-notice" data-tone="danger">
-          <span>{menuError}</span>
-          <Button type="button" variant="icon" aria-label="关闭错误提示" onClick={() => setMenuError("")}><Icon name="close" size={14} /></Button>
-        </p>}
+        {notice && <AlertBanner className="tree-notice" size="sm" title={notice} icon={false}
+          dismissible dismissLabel="关闭删除结果" onOpenChange={() => setNotice("")} />}
+        {menuError && <AlertBanner className="tree-notice" size="sm" variant="danger" title={menuError} icon={false}
+          dismissible dismissLabel="关闭错误提示" onOpenChange={() => setMenuError("")} />}
         {activeProjects.length > 0 && <>
           <div className="tree-section-label">项目</div>
           {activeProjects.map(renderProject)}
@@ -379,11 +377,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           <summary><Icon name="down" size={13} />已归档项目</summary>
           {archivedProjects.map(renderProject)}
         </details>}
-        {emptyProjects && <div className="empty-projects">
-          <h2>创建第一个项目</h2>
-          <Button type="button" variant="primary" onClick={() => show("project")}>创建空白项目</Button>
-          <Button type="button" variant="secondary" onClick={() => show("folder")}>从文件夹创建</Button>
-        </div>}
+        {emptyProjects && <EmptyState className="empty-projects" size="sm" headingAs="h2" announce={false}
+          title="创建第一个项目"
+          primaryAction={{ label: "创建空白项目", onClick: () => show("project") }}
+          secondaryAction={{ label: "从文件夹创建", onClick: () => show("folder") }} />}
       </nav>
     </div>
     {channelMenu && <ContextMenu

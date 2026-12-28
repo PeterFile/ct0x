@@ -14,3 +14,10 @@ export function stubDialogMethods() {
     },
   });
 }
+
+export function holdDialogExit(dialog: HTMLElement) {
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  Object.defineProperty(dialog, "getAnimations", { value: () => [{ finished }] });
+  return finish;
+}

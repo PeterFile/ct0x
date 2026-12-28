@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { eventKey, useEvents } from "../../api/events";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { MemberWork } from "../members/MemberWork";
 import { MessageContent } from "./MessageContent";
 import { LiveActivity as Timeline, RunControls, useRunStops } from "./LiveActivity";
@@ -725,4 +725,21 @@ it("实时回复不渲染垂直引导线，头像与名称及图形管理员标�
   expect(css).toContain("margin-inline-start: auto;");
   expect(css).toContain(".live-run .message-heading .avatar-art[data-shape]");
   expect(css).toContain("transform: scale(1.5);");
+});
+
+it("查看本轮日志立即关闭实时步骤并跳转，退场中重开不会被旧回调打断", async () => {
+  const onRun = vi.fn();
+  const work = { revision: 0, readOnly: false, onRun, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() };
+  const activity = liveRun()(1, { tools: [{ ...read, state: "failed" }] });
+  render(<MemberWork value={work}><LiveActivity {...props} activity={activity} /></MemberWork>);
+  const steps = openSteps();
+  const finish = holdDialogExit(screen.getByRole("dialog"));
+  fireEvent.click(steps.getByText("读取样例"));
+  fireEvent.click(steps.getByRole("button", { name: "查看本轮日志" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(onRun).toHaveBeenCalledExactlyOnceWith(props.names.get("m1"), "t1", "timeline");
+  openSteps();
+  await act(async () => finish());
+  expect(screen.getByRole("dialog", { name: "导出开发的实时步骤" })).toBeVisible();
+  expect(onRun).toHaveBeenCalledOnce();
 });

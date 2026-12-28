@@ -222,3 +222,29 @@ it.each([{ readOnly: true }, { subareaId: "active" }, { sourceKind: "member" }])
   expect(screen.queryByRole("menuitem", { name: "同步到子区" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "复制消息" })).toBeVisible();
 });
+
+it("退场中再次打开引用时清空上次筛选，先前的关闭不能打断新搜索", async () => {
+  setup();
+  await screen.findByText(message.content);
+  const input = screen.getByRole("textbox", { name: "消息" });
+  const open = () => {
+    fireEvent.click(button("添加附件或引用文件、任务"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "引用文件或任务" }));
+  };
+  open();
+  const previous = screen.getByRole("dialog", { name: "引用文件或任务" });
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  Object.defineProperty(previous, "getAnimations", { value: () => [{ finished }] });
+  fireEvent.click(screen.getByRole("tab", { name: "历史任务" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "旧版" } });
+  fireEvent.click(within(previous).getByRole("button", { name: "关闭" }));
+  expect(input).toHaveFocus();
+  expect(previous).toBeInTheDocument();
+  open();
+  finish();
+  await screen.findByRole("button", { name: "项目原目录 docs/说明.md" });
+  const search = screen.getByRole("searchbox", { name: "搜索项目文件" });
+  expect(search).toHaveValue("");
+  expect(search).toHaveFocus();
+});

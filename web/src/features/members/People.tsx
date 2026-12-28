@@ -3,12 +3,15 @@ import { Fragment, useContext, useLayoutEffect, useMemo, useReducer, useRef, use
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
 import { memberLabels } from "../../memberLabels";
+import { Button } from "../../ui/Button";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { useMemberActivity } from "./MemberActivity";
 import { LiveStep, runTarget } from "../chat/LiveActivity";
 import { recipientNames } from "../chat/mentions";
 import { MemberWork } from "./MemberWork";
-import { Button } from "../../ui/Button";
+import { Badge } from "../../ui/Badge";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
@@ -234,7 +237,8 @@ function MemberForm({ initial, path, profiles, providers, catalog, onClose, onMu
         {catalog?.loading ? <p role="status">正在读取模板…</p> :
           catalog?.error ? <div role="alert">模板读取失败，{catalog.error}
             <Button type="button" variant="link" onClick={catalog.retry}>重新读取模板</Button>
-          </div> : !options.length && <p role="status">{term ? "没有匹配的模板" : "暂无可用模板"}</p>}
+          </div> : !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
+            title={term ? "没有匹配的模板" : "暂无可用模板"} />}
       </div>
       <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</Button>
     </div>}
@@ -403,7 +407,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
     return <>
       {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
-        <small className="ui-badge member-status" data-tone={tone === "neutral" ? undefined : tone}>{action.label}</small>}
+        <Badge size="sm" data-tone={tone === "neutral" ? undefined : tone}>{action.label}</Badge>}
       {activeRuns.map(run => <LiveStep key={run.turn_id} run={run} fresh={fresh} member={member} roster parallel={activeRuns.length > 1}
         target={runTarget(run, label, activeRuns.length > 1)} />)}
     </>;
@@ -430,9 +434,9 @@ export function Members({ actions: actionHost, path, channelName, members, profi
     }} />}
     {loading && <p role="status">正在读取频道成员…</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
-    {error && <p role="alert">{members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：{error}
-      {onRetry && <Button type="button" variant="link" onClick={onRetry}>重新读取成员</Button>}
-    </p>}
+    {error && <AlertBanner variant="danger" size="sm"
+      title={`${members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：${error}`}
+      action={onRetry && { label: "重新读取成员", onClick: onRetry }} />}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
       <MemberEditor initial={editor} path={path} profiles={profiles} providers={providers} catalog={catalog}
@@ -516,10 +520,8 @@ export function Members({ actions: actionHost, path, channelName, members, profi
         </div>}
       </article>
     </Fragment>)}
-    {empty && <div className="people-empty">
-      <p>暂无频道成员</p>
-      <span>{readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始、浏览模板或选用已有 Bot。"}</span>
-    </div>}
+    {empty && <EmptyState size="sm" headingAs="p" className="people-empty" announce={false} title="暂无频道成员"
+      description={readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始、浏览模板或选用已有 Bot。"} />}
   </div>;
 }
 
@@ -612,11 +614,9 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       actions={!editor && <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}>
         <Icon name="plus" size={16} /> 新建模板
       </Button>} />
-    {error && <div role="alert" className="profiles-error">
-      <span>模板读取失败：{error}{profiles && " 当前列表可能未更新。"}</span>
-      <Button type="button" variant="link" disabled={updating || busy}
-        onClick={onMutation}>{updating ? "正在读取…" : "重新读取模板"}</Button>
-    </div>}
+    {error && <AlertBanner variant="danger" size="sm"
+      title={`模板读取失败：${error}${profiles ? " 当前列表可能未更新。" : ""}`}
+      action={{ label: updating ? "正在读取…" : "重新读取模板", disabled: updating || busy, onClick: onMutation }} />}
     {editor && <ProfileEditor kind="template" record={editing} providers={providers}
       close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
     {!editor && shown && shown.length > 0 && <div className="profile-list">
@@ -632,7 +632,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
         <div className="profile-provider">
           <ProfileSummary profile={profile} providers={providers} />
         </div>
-        {profile.archived_at ? <span className="muted ui-badge">已归档</span> : <div className="member-actions">
+        {profile.archived_at ? <Badge>已归档</Badge> : <div className="member-actions">
           <Button variant="icon" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
             data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></Button>
           <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
@@ -661,9 +661,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       </article>)}
     </div>}
     {!editor && !error && !profiles && <p role="status">正在读取预设模板…</p>}
-    {!editor && !error && shown?.length === 0 && <div className="people-empty">
-      <p>暂无预设模板</p>
-      <span>添加成员时可复用角色、Agent 和模型。</span>
-    </div>}
+    {!editor && !error && shown?.length === 0 && <EmptyState size="sm" headingAs="p" align="start" announce={false}
+      title="暂无预设模板" description="添加成员时可复用角色、Agent 和模型。" />}
   </div>;
 }

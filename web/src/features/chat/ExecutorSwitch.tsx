@@ -1,13 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, channelPath, pendingWrites, request } from "../../api/client";
 import { sameModel, validModel } from "../../api/executorSwitch";
 import type { LiveRunActivity } from "../../api/liveActivity";
 import { useQuery } from "../../api/queries";
 import type { BotModel, ExecutorSwitchInput, ExecutorSwitchReceipt, ProviderStatus, RunTarget, Task } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
-import { openDialogStep } from "../../ui/dialogStep";
+import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { AgentDirectory, ModelFields } from "../members/ModelFields";
 import { ProfileSummary } from "../members/ProfileSummary";
 import { useWrite } from "../operations/shared";
@@ -44,7 +45,7 @@ const title = "切换 Agent 和模型";
 export function ExecutorSwitch(props: Props) {
   const { task, targets, unavailable, providerRevision } = props;
   const trigger = useRef<HTMLButtonElement>(null);
-  const [source, setSource] = useState<OwnerRun>();
+  const [source, setSource, key] = useDialogEntry<OwnerRun>();
   const run = ownerRun(props);
   if (!source && (!run || unavailable && !run.pending_switch)) return null;
   const pending = run?.pending_switch;
@@ -59,7 +60,7 @@ export function ExecutorSwitch(props: Props) {
       onClick={() => { if (!disabled) setSource(run); }}>
       {label || <Icon name="cpu" size={16} />}
     </Button>
-    {source && trigger.current && createPortal(<SwitchDialog source={source} task={task} trigger={trigger.current}
+    {source && trigger.current && createPortal(<SwitchDialog key={key} source={source} task={task} trigger={trigger.current}
       stale={!!stale || unavailable} targets={targets} providerRevision={providerRevision} onClose={() => setSource(undefined)} />, document.body)}
   </>;
 }
@@ -88,7 +89,7 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
   const blocked = write.busy || unconfirmed || stopping || stale || targets.loading || targets.failed ||
     !pending && (directory.loading || !!directory.error || sameModel(source.current_model, target));
 
-  useLayoutEffect(() => openDialogStep(modal.current!, trigger), [trigger]);
+  const layer = useDialogExit(onClose);
 
   async function submit(force: boolean) {
     if (blocked) return;
@@ -96,45 +97,39 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
       ? { turn_id: source.turn_id, action: force ? "force" : "cancel", switch_id: pending.id }
       : { turn_id: source.turn_id, action: force ? "force" : "wait", target };
     const receipt = await write.send<ExecutorSwitchReceipt>(path, "POST", body, "", targets.retry);
-    if (receipt && modal.current?.open) onClose();
+    if (receipt && modal.current?.open) layer.onDismiss();
   }
 
-  return <dialog ref={modal} className="ui-dialog executor-switch" aria-label={title}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header className="ui-dialog-header">
-      <h2>{title}</h2>
-      <Button type="button" variant="icon" aria-label="关闭切换" onClick={onClose}><Icon name="close" /></Button>
-    </header>
-    <div className="ui-dialog-body ws-stack">
-      <p>只切换「{task.title}」使用的 Agent、模型或推理级别。负责人和成员默认设置保持不变。</p>
-      <div className="ws-field">本轮正在使用<ProfileSummary profile={source.current_model} providers={providers} /></div>
-      {pending ? <div className="ws-field">{stopping ? "正在停止，准备切换到" : "本轮结束后切换到"}
-        <ProfileSummary profile={pending.target} providers={providers} /></div> :
-        <fieldset className="ws-field" disabled={write.busy || unconfirmed || stale}>
-          <legend>切换到</legend>
-          <AgentDirectory value={directory}>
-            <ModelFields providers={providers} initial={source.current_model} withAccount={false}
-              onApply={({ agent, model, level }) => setTarget({ provider_id: agent, model: model || undefined, thinking_level: level || undefined })} />
-          </AgentDirectory>
-          {directory.error && <div className="button-row">
-            <span role="alert">无法读取 Agent 目录，已保留选择。</span>
-            <Button type="button" variant="link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</Button>
-          </div>}
-        </fieldset>}
-      <p id={warning} className="ui-callout" data-tone="warning">{stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}
-        确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。</p>
-      {write.feedback}
-      {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
-      {targets.failed ? <div className="button-row">
-        <span role="alert">暂时无法核对当前运行，已保留选择。</span>
-        <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对切换</Button>
-      </div> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
-    </div>
-    {!stopping && <footer className="ui-dialog-footer button-row">
-      <Button type="button" variant="primary" disabled={blocked} onClick={() => void submit(false)}>
+  return <Dialog {...layer} ref={modal} trigger={trigger} className="executor-switch" title={title}
+    closeLabel="关闭切换" bodyClassName="ws-stack" dismissOnBackdrop={false}
+    footer={!stopping && <>
+      <Button disabled={blocked} onClick={() => void submit(false)}>
         {pending ? "取消等待" : "等待本轮结束后切换"}
       </Button>
-      <Button type="button" variant="ghost" className="danger-ghost" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>立即切换</Button>
-    </footer>}
-  </dialog>;
+      <Button variant="destructive" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>立即切换</Button>
+    </>}>
+    <p>只切换「{task.title}」使用的 Agent、模型或推理级别。负责人和成员默认设置保持不变。</p>
+    <div className="ws-field">本轮正在使用<ProfileSummary profile={source.current_model} providers={providers} /></div>
+    {pending ? <div className="ws-field">{stopping ? "正在停止，准备切换到" : "本轮结束后切换到"}
+      <ProfileSummary profile={pending.target} providers={providers} /></div> :
+      <fieldset className="ws-field" disabled={write.busy || unconfirmed || stale}>
+        <legend>切换到</legend>
+        <AgentDirectory value={directory}>
+          <ModelFields providers={providers} initial={source.current_model} withAccount={false}
+            onApply={({ agent, model, level }) => setTarget({ provider_id: agent, model: model || undefined, thinking_level: level || undefined })} />
+        </AgentDirectory>
+        {directory.error && <div className="button-row">
+          <span role="alert">无法读取 Agent 目录，已保留选择。</span>
+          <Button type="button" variant="link" disabled={directory.loading} onClick={directory.retry}>重新读取目录</Button>
+        </div>}
+      </fieldset>}
+    <AlertBanner id={warning} variant="warning" size="sm" announce={false}
+      title={`${stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。`} />
+    {write.feedback}
+    {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
+    {targets.failed ? <div className="button-row">
+      <span role="alert">暂时无法核对当前运行，已保留选择。</span>
+      <Button type="button" variant="link" disabled={targets.loading} onClick={targets.retry}>重新核对切换</Button>
+    </div> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
+  </Dialog>;
 }

@@ -132,6 +132,7 @@ type ModelAccountProvider interface {
 
 type Service interface {
 	DirectChatService
+	ScheduleService
 	Routing(context.Context) (RoutingReport, error)
 	SaveRouting(context.Context, RoutingPolicy, Mutation) (RoutingReport, error)
 	Events() EventBus

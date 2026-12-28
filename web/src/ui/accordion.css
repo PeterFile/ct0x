@@ -18,7 +18,7 @@
   gap: 12px;
   width: 100%;
   min-height: 48px;
-  padding: 12px 16px;
+  padding: 13px 16px 11px;
   color: var(--fg);
   font-weight: var(--weight-semibold);
   transition: background-color var(--motion-fast) var(--motion-ease);
@@ -34,6 +34,7 @@
   color: var(--fg-muted, currentColor);
   transition: transform 220ms var(--motion-ease);
 }
+.ui-kit.ui-accordion > summary > .ui-accordion-chevron { margin-block-end: 2px; }
 .ui-accordion[open] > summary > .ui-accordion-chevron { transform: rotate(180deg); }
 
 .ui-accordion::details-content {

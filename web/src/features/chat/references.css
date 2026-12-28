@@ -113,17 +113,12 @@
   text-decoration: none;
 }
 
-.reference-picker.ui-dialog {
-  width: min(460px, calc(100vw - 32px));
-}
-.reference-picker .ui-dialog-header { padding: 14px 16px; }
+.reference-picker { --dialog-width: min(460px, calc(100vw - 32px)); }
 .reference-picker .ui-dialog-body {
   display: grid;
   gap: 10px;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  padding: 10px 16px 16px;
-  overflow-wrap: anywhere;
 }
 .reference-picker .reference-tabs { gap: 10px; }
 .reference-panel {
@@ -211,7 +206,6 @@
 .sync-pending { display: grid; gap: var(--space-2); justify-items: start; min-width: 0; }
 .sync-pending p { min-width: 0; }
 @media (width < 32rem) {
-  .reference-picker .ui-dialog-body { padding-inline: 12px; }
   .reference-choices button { min-height: 40px; }
   .reference-choices button:has(.reference-owner) { align-items: flex-start; flex-direction: column; gap: 4px; }
   .reference-owner { max-width: 100%; flex-wrap: wrap; }

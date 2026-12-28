@@ -72,6 +72,7 @@ type Service struct {
 	wake               chan struct{}
 	steerWake          chan struct{}
 	publicationWake    chan struct{}
+	scheduleWake       chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {
@@ -117,6 +118,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 		worktreeClaims: make(map[chan struct{}][]domain.TurnExecutionRoot),
 		heldFiles:      make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
 		publicationWake: make(chan struct{}, 1),
+		scheduleWake:    make(chan struct{}, 1),
 		dataIdentity:    dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
 }
 
