@@ -100,6 +100,8 @@ func run(ctx context.Context, args []string, output io.Writer) (err error) {
 		MCPURL:         baseURL + domain.MemberMCPPath,
 		MessageRouter:  provider.NewMessageRouter(models),
 		SummaryGateway: summaryGateway{model: provider.NewSummaryModel(models)},
+
+		InspectionModel: models,
 	}, db, adapter)
 	if err != nil {
 		return err

@@ -10,6 +10,8 @@ import (
 	"agentworkspace/internal/providerdir"
 )
 
+const inspectionGrantsPath = "/api/v1/me/look-around/grants"
+const inspectionPath = inspectionGrantsPath + "/{grant}/inspect"
 const repositoriesPath = projectPath + "/repositories"
 const repositoryPath = repositoriesPath + "/{repository}"
 const worktreeDiscardPath = attemptPath + "/worktree/discard"
@@ -99,6 +101,33 @@ func restRoutes(s domain.Service) []Route {
 			return s.DismissQuotaAlert(q.ctx, body.ID, m)
 		})),
 		localAccountRoute(usageRoute(s)),
+		localAccountRoute(read(inspectionGrantsPath, "", func(q request) ([]domain.InspectionGrant, error) {
+			return s.InspectionGrants(q.ctx)
+		})),
+		localAccountRoute(change(http.MethodPost, inspectionGrantsPath, "", http.StatusCreated, func(q request, in domain.InspectionTarget, m domain.Mutation) (domain.InspectionGrant, error) {
+			return s.GrantInspection(q.ctx, in, m)
+		})),
+		localAccountRoute(change(http.MethodDelete, inspectionGrantsPath+"/{grant}", "", http.StatusOK, func(q request, _ noBody, m domain.Mutation) (domain.InspectionGrant, error) {
+			return s.RevokeInspection(q.ctx, q.id("grant"), m)
+		})),
+		localAccountRoute(change(http.MethodPost, inspectionPath, "", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (domain.Inspection, error) {
+			return s.InspectProject(q.ctx, q.id("grant"), m)
+		})),
+		localAccountRoute(read("/api/v1/me/look-around/inspections", pageFields+" project_id", func(q request) (domain.Page[domain.Inspection], error) {
+			return s.Inspections(q.ctx, q.scope.ProjectID, q.page)
+		})),
+		localAccountRoute(read("/api/v1/me/suggestions", pageFields+" project_id status", func(q request) (domain.Page[domain.Suggestion], error) {
+			return s.Suggestions(q.ctx, q.scope.ProjectID, domain.SuggestionStatus(q.query.Get("status")), q.page)
+		})),
+		localAccountRoute(read("/api/v1/me/suggestions/{suggestion}/discoveries", pageFields, func(q request) (domain.Page[domain.SuggestionDiscovery], error) {
+			return s.SuggestionDiscoveries(q.ctx, q.id("suggestion"), q.page)
+		})),
+		localAccountRoute(read("/api/v1/me/suggestions/{suggestion}/source", "", func(q request) (domain.SuggestionSource, error) {
+			return s.SuggestionSource(q.ctx, q.id("suggestion"))
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/me/suggestions/{suggestion}/actions", "", http.StatusOK, func(q request, in domain.SuggestionAction, m domain.Mutation) (domain.Suggestion, error) {
+			return s.ReviewSuggestion(q.ctx, q.id("suggestion"), in, m)
+		})),
 		localAccountRoute(read("/api/v1/me/budgets", "", func(q request) (domain.BudgetReport, error) {
 			return s.Budgets(q.ctx)
 		})),

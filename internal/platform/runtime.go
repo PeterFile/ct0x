@@ -58,6 +58,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	var recovery []domain.Turn
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if err := tx.RecoverInspections(now()); err != nil {
+			return err
+		}
 		if err := tx.WithdrawNativeQuestions(now()); err != nil {
 			return err
 		}
