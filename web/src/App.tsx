@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import type { ComponentType, ReactNode } from "react";
-import { api, channelPath, pendingWrites, projectPath, readLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
+import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import type { BranchSource } from "./api/types";
 import type { InspectionGrant, InspectionReference } from "./api/suggestions";
@@ -818,7 +818,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const receipt = result as Decision;
       if (receipt.relay === "direct_chat") {
         const key = answerDraftKey(receipt);
-        localStorage.removeItem(key);
+        removeLocal(key);
         window.dispatchEvent(new CustomEvent(key, { detail: receipt }));
       } else clearSentAnswer(write.path, write.body as AnswerInput);
     }

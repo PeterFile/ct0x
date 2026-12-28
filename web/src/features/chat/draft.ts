@@ -1,4 +1,4 @@
-import { readLocal, streamKey, writeLocal } from "../../api/client";
+import { readLocal, removeLocal, streamKey, writeLocal } from "../../api/client";
 import type { Message, MessageInput, MessageReference, Task } from "../../api/types";
 
 export type Quote = Pick<Message, "id" | "content" | "sender_id" | "source_kind" | "quoted_source_kind" | "inherited_author"> & {
@@ -59,7 +59,7 @@ export function clearSentDraft(path: string, input: unknown) {
       draftContent(draft) !== body.content || draft.quote?.id !== body.reply_to_message_id ||
       JSON.stringify(draft.recipients) !== JSON.stringify(body.recipient_member_ids ?? []) ||
       JSON.stringify(draft.references ?? []) !== JSON.stringify(body.references ?? [])) return false;
-  localStorage.removeItem(key);
+  removeLocal(key);
   window.dispatchEvent(new Event(draftChanged));
   return true;
 }

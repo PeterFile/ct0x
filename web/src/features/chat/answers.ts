@@ -1,4 +1,4 @@
-import { channelPath, getAnswerPath, pendingWrites, readLocal, streamKey } from "../../api/client";
+import { channelPath, getAnswerPath, pendingWrites, readLocal, removeLocal, streamKey } from "../../api/client";
 import { directChatsPath, validDirectWrite } from "../../api/directChats";
 import type { AnswerInput, Decision, Message, MessageInput } from "../../api/types";
 import { clearSentDraft, draftStorageKey, emptyDraft, type Draft, type Quote } from "./draft";
@@ -59,6 +59,6 @@ export function clearSentAnswer(url: string, body: AnswerInput) {
   const target = draft.quote?.answer;
   if (!target || target.version !== body.version || getAnswerPath(target.id) !== url) return false;
   const cleared = clearSentDraft(path + "/messages", { content: body.text, subarea_id: source.subarea_id, reply_to_message_id: source.message_id });
-  if (cleared) localStorage.removeItem(answerDraftKey(target));
+  if (cleared) removeLocal(answerDraftKey(target));
   return cleared;
 }

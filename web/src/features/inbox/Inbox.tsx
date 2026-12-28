@@ -12,7 +12,7 @@ import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
 import { canRetryAnswer, OriginalAnswer } from "./OriginalAnswer";
 import { answerSummary } from "./answerSummary";
-import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, request, streamKey, writeLocal, type ApiRequest, type Write } from "../../api/client";
+import { ApiError, api, channelPath, errorText, getAnswerPath, pendingWrites, readLocal, removeLocal, request, streamKey, writeLocal, type ApiRequest, type Write } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { AnswerInput, Decision, DirectChat, InboxChannel, Member, Project, Scope, Task } from "../../api/types";
 import { directChatsPath, directPath } from "../../api/directChats";
@@ -243,7 +243,7 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         return;
       }
       if (body.chat_source) clearSentAnswer(path, body);
-      localStorage.removeItem(localKey);
+      removeLocal(localKey);
       setSaved(result);
       window.dispatchEvent(new CustomEvent(localKey, { detail: result }));
       onAnswer(result);

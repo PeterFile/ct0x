@@ -1,6 +1,6 @@
 import { TaskMark } from "../operations/StatusMark";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../api/client";
+import { ApiError, pendingWrites, readLocal, readStored, removeLocal, request, writeLocal } from "../../api/client";
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
@@ -63,7 +63,7 @@ function creationBody(draft: SubareaInput) {
 export function clearSentSubarea(path: string, body: unknown) {
   const key = "aw:v1:create:" + path.slice(0, -"/subareas".length);
   const draft = readLocal<SubareaInput | null>(key, null);
-  if (draft && typeof draft.title === "string" && JSON.stringify(creationBody(draft)) === JSON.stringify(body)) localStorage.removeItem(key);
+  if (draft && typeof draft.title === "string" && JSON.stringify(creationBody(draft)) === JSON.stringify(body)) removeLocal(key);
 }
 
 function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: () => void }) {
@@ -102,7 +102,7 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
     setUnknown(false);
     const task = await write.send<Task>(path, "POST", body, "", error => setUnknown(error instanceof ApiError && error.status === 0));
     if (!task) return;
-    if (localStorage.getItem(key) === JSON.stringify(draft)) localStorage.removeItem(key);
+    if (readStored(key) === JSON.stringify(draft)) removeLocal(key);
     if (form.current?.closest("dialog")?.open) context.onOpen(task.id);
   }
 
