@@ -94,6 +94,42 @@ it.each(["覆盖角色", "覆盖模型"])("只切换「%s」也会拦截离开�
   expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
 });
 
+it("Bot 配置保留遮罩和输入法保护，模型取消只返回配置，保存中不能退回或重复加入", async () => {
+  let complete!: (value: Response) => void;
+  const write = vi.fn(() => new Promise<Response>(resolve => { complete = resolve; }));
+  vi.stubGlobal("fetch", async (url: string) => url.startsWith("/api/v1/bots?") ? Response.json({ items: [bot] }) : write());
+  const saved = open([]);
+  choose();
+  fireEvent.click(await screen.findByRole("button", { name: "复核" }));
+  const dialog = screen.getByRole("dialog", { name: "将 Bot 加入频道" });
+  fireEvent.pointerDown(dialog);
+  fireEvent.click(dialog, { detail: 1 });
+  toggle("覆盖模型");
+  const trigger = screen.getByRole("button", { name: /^选择 Agent/ });
+  fireEvent.click(trigger);
+  const picker = screen.getByRole("dialog", { name: "选择 Agent 和模型" });
+  expect(dialog).not.toBeVisible();
+  const search = screen.getByRole("searchbox");
+  fireEvent.compositionStart(search);
+  expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
+  expect(fireEvent(picker, new Event("cancel", { cancelable: true }))).toBe(false);
+  expect(search).toHaveFocus();
+  fireEvent.compositionEnd(search);
+  fireEvent(picker, new Event("cancel", { cancelable: true }));
+  expect(trigger).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "继续编辑" })).toBeNull();
+  toggle("覆盖模型");
+  click("加入频道");
+  const submit = screen.getByRole("button", { name: "正在保存…" });
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(screen.getByRole("button", { name: "关闭" })).toBeDisabled();
+  fireEvent.submit(submit.closest("form")!);
+  expect(write).toHaveBeenCalledOnce();
+  complete(Response.json(member));
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(screen.getByRole("button", { name: "添加成员" })).toHaveFocus();
+});
+
 it("角色可单独覆盖，失联时保留草稿，收到错误频道回执时继续保留原请求", async () => {
   let ok = false;
   const writes: RequestInit[] = [];

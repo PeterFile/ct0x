@@ -175,20 +175,20 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
   });
   const total = rows.reduce((sum, entry) => sum + entry.value, 0);
   return <section className="usage-ranking" aria-label="用量排行">
-    <div>
+    <header>
       <h3>Token 排行</h3>
       {hasID && <Button type="button" variant="ghost" size="xs" className="ranking-identifiers" aria-label="显示完整标识" aria-pressed={showIDs}
         onClick={() => setShowIDs(current => !current)}>ID</Button>}
       <Select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}
         options={dimensions.map(value => ({ value, label: labels[value] }))} />
-    </div>
+    </header>
     {multiple && total > 0 && <figure>
       <Treemap key={dimension} aria-label={labels[dimension] + " Token 占比"} data={rows}
         valueLabel="Token" shareLabel="榜内占比" format={count} compact={compactCount}
         selection={{ selected, select: id => onSelect(rows.find(entry => entry.id === id)!.row) }} />
       <figcaption>占比按本榜的 {count(total)} Token 计算</figcaption>
     </figure>}
-    {!entries.length ? <p className="muted">当前范围没有关联{labels[dimension]}。</p> :
+    {!entries.length ? <EmptyState compact variant="no-results" announce={false} title={`当前范围没有关联${labels[dimension]}。`} /> :
       <ol key={dimension}>{rows.map(({ row, name, detail, value }, index) => {
         const tokens = count(value);
         const label = [multiple && `第 ${index + 1} 名`, name, detail, tokens + " Token"].filter(Boolean).join("，");

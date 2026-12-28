@@ -8,6 +8,7 @@ import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
+import { channelTargets, useChannelTarget } from "./ChannelTargets";
 import { buildRule, initialRule, RuleFields } from "./RuleFields";
 
 export type ScheduleChoices = {
@@ -23,6 +24,7 @@ export type ScheduleChoices = {
 const targets = [
   { value: "new_direct_chat", label: "每次新开私聊" },
   { value: "direct_chat", label: "发送到已有私聊" },
+  ...channelTargets,
   { value: "memory", label: "整理记忆" },
 ] as const;
 
@@ -34,7 +36,9 @@ export function ScheduleEditor({ choices, close, created }: {
   const [botId, setBotId] = useState("");
   const [chatId, setChatId] = useState("");
   const [projectId, setProjectId] = useState("");
-  const [content, setContent] = useState("");
+  const [messages, setMessages] = useState<Record<string, string>>({});
+  const content = messages[kind] ?? "";
+  const channel = useChannelTarget(channelTargets.find(item => item.value === kind)?.value, choices);
   const [authorized, authorize] = useState(false);
   const [draft, setDraft] = useState(initialRule);
   const rule = useMemo(() => buildRule(draft), [draft]);
@@ -46,7 +50,7 @@ export function ScheduleEditor({ choices, close, created }: {
   const continueButton = useRef<HTMLButtonElement>(null);
   const sending = useRef(false);
   const locked = busy || !!pending || !!discard;
-  const dirty = !!(title || botId || chatId || projectId || content || draft !== initialRule || authorized || pending);
+  const dirty = !!(title || botId || chatId || projectId || Object.values(messages).some(Boolean) || channel.dirty || draft !== initialRule || authorized || pending);
   const { bots, chats, projects } = choices;
   const bot = bots?.find(item => item.id === botId);
   const chatChoices = chats?.filter(item => item.bot_id === botId && !item.read_only);
@@ -54,9 +58,15 @@ export function ScheduleEditor({ choices, close, created }: {
   const projectChoices = projects?.filter(item => !item.archived_at);
   const unavailable = choices.botError || (kind === "direct_chat" ? choices.chatError : kind === "new_direct_chat" && choices.projectError);
   const loading = !bots || (kind === "direct_chat" ? !chats : kind === "new_direct_chat" && !projects);
-  const valid = !loading && !unavailable && bot && !!title.trim() && Array.from(title.trim()).length <= 120 &&
-    typeof rule !== "string" && (kind === "memory" ? authorized : !!content.trim() &&
-      (kind === "direct_chat" ? !!chat : !projectId || projectChoices?.some(item => item.id === projectId)));
+  let target: ScheduleTarget | undefined = channel.target;
+  if (bot && !loading && !unavailable) {
+    if (kind === "memory" && authorized) target = { kind, bot_id: bot.id, allow_duplicate_removal: true };
+    if (kind === "direct_chat" && chat && content.trim()) target = { kind, bot_id: bot.id, direct_chat_id: chat.id, content: content.trim() };
+    if (kind === "new_direct_chat" && content.trim() && (!projectId || projectChoices?.some(item => item.id === projectId))) {
+      target = { kind, bot_id: bot.id, project_id: projectId || undefined, content: content.trim() };
+    }
+  }
+  const valid = target && !!title.trim() && Array.from(title.trim()).length <= 120 && typeof rule !== "string";
 
   useLayoutEffect(() => {
     (discard ? continueButton : titleInput).current?.focus();
@@ -81,12 +91,9 @@ export function ScheduleEditor({ choices, close, created }: {
     if (sending.current || discard) return;
     let write = pending;
     if (!write) {
-      if (!valid || !bot) return;
+      if (!valid || !target) return;
       const current = buildRule(draft);
       if (typeof current === "string") return setError(current);
-      const target: ScheduleTarget = kind === "memory" ? { kind, bot_id: bot.id, allow_duplicate_removal: true } :
-        kind === "direct_chat" ? { kind, bot_id: bot.id, direct_chat_id: chatId, content: content.trim() } :
-          { kind, bot_id: bot.id, project_id: projectId || undefined, content: content.trim() };
       write = { key: crypto.randomUUID(), body: { title: title.trim(), target, rule: current } };
     }
     sending.current = true;
@@ -131,7 +138,7 @@ export function ScheduleEditor({ choices, close, created }: {
           if (next) setKind(next.value);
           authorize(false);
         }} /></label>
-        <label>执行 Bot<Select value={botId} onChange={event => {
+        {channel.projectField ?? <label>执行 Bot<Select value={botId} onChange={event => {
           setBotId(event.target.value);
           setChatId("");
           authorize(false);
@@ -139,33 +146,35 @@ export function ScheduleEditor({ choices, close, created }: {
           <option value="">选择 Bot</option>
           {botId && !bot && <option value={botId} disabled>原 Bot 暂不可用</option>}
           {bots?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}
-        </Select></label>
+        </Select></label>}
       </div>
-      {unavailable ? <p role="alert">执行目标读取失败，{unavailable} <Button variant="link" onClick={choices.refresh}>重新读取</Button></p> :
-        loading ? <p role="status">正在读取执行目标…</p> :
-        !bots?.length ? <p role="status">暂无 Bot，请先到「Bot 管理」新建。</p> : null}
-      {kind === "direct_chat" && <>
-        <label>已有私聊<Select value={chatId} disabled={!bot} onChange={event => setChatId(event.target.value)}>
-          <option value="">选择私聊</option>
-          {chatId && !chat && <option value={chatId} disabled>原私聊暂不可用</option>}
-          {chatChoices?.map(item => <option key={item.id} value={item.id}>
-            {item.title}{item.project_name && " · " + item.project_name}
-          </option>)}
-        </Select></label>
-        {bot && !loading && !unavailable && !chatChoices?.length && <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p>}
+      {channel.fields ?? <>
+        {unavailable ? <p role="alert">执行目标读取失败，{unavailable} <Button variant="link" onClick={choices.refresh}>重新读取</Button></p> :
+          loading ? <p role="status">正在读取执行目标…</p> :
+          !bots?.length ? <p role="status">暂无 Bot，请先到「Bot 管理」新建。</p> : null}
+        {kind === "direct_chat" && <>
+          <label>已有私聊<Select value={chatId} disabled={!bot} onChange={event => setChatId(event.target.value)}>
+            <option value="">选择私聊</option>
+            {chatId && !chat && <option value={chatId} disabled>原私聊暂不可用</option>}
+            {chatChoices?.map(item => <option key={item.id} value={item.id}>
+              {item.title}{item.project_name && " · " + item.project_name}
+            </option>)}
+          </Select></label>
+          {bot && !loading && !unavailable && !chatChoices?.length && <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p>}
+        </>}
+        {kind === "new_direct_chat" && <label>关联项目<Select value={projectId} onChange={event => setProjectId(event.target.value)}>
+          <option value="">不关联项目</option>
+          {projectId && !projectChoices?.some(item => item.id === projectId) && <option value={projectId} disabled>原项目暂不可用</option>}
+          {projectChoices?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </Select></label>}
+        {kind === "memory" ? <div className="schedule-consent">
+          <label><input type="checkbox" checked={authorized} disabled={!bot} onChange={event => authorize(event.target.checked)} />
+            授权此计划仅自动移出{bot ? "「" + bot.name + "」" : "所选 Bot "}完全重复的记忆</label>
+          <p>过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。</p>
+        </div> :
+          <Textarea label="私聊消息" value={content} onValueChange={text => setMessages({ ...messages, [kind]: text })} minRows={3}
+            hint="执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。" />}
       </>}
-      {kind === "new_direct_chat" && <label>关联项目<Select value={projectId} onChange={event => setProjectId(event.target.value)}>
-        <option value="">不关联项目</option>
-        {projectId && !projectChoices?.some(item => item.id === projectId) && <option value={projectId} disabled>原项目暂不可用</option>}
-        {projectChoices?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </Select></label>}
-      {kind === "memory" ? <div className="schedule-consent">
-        <label><input type="checkbox" checked={authorized} disabled={!bot} onChange={event => authorize(event.target.checked)} />
-          授权此计划仅自动移出{bot ? "「" + bot.name + "」" : "所选 Bot "}完全重复的记忆</label>
-        <p>过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。</p>
-      </div> :
-        <Textarea label="私聊消息" value={content} onValueChange={setContent} minRows={3}
-          hint="执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。" />}
       <RuleFields draft={draft} change={setDraft} rule={rule} />
     </fieldset>
     {error && <p role="alert">{error}</p>}

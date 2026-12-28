@@ -37,6 +37,9 @@ func (s *Service) scheduleWork(ctx context.Context) {
 
 func (s *Service) processSchedules(ctx context.Context) (time.Duration, error) {
 	var pending []domain.ScheduleRun
+	var ready []domain.ID
+	var deliveryErr error
+	delay := time.Minute
 	var id domain.ID
 	var at time.Time
 	err := s.read(ctx, func(r domain.Reader) error {
@@ -44,6 +47,23 @@ func (s *Service) processSchedules(ctx context.Context) (time.Duration, error) {
 		pending, err = r.PendingScheduleRuns()
 		if err != nil {
 			return err
+		}
+		deliveries, err := r.ScheduledDeliveries("")
+		if err != nil {
+			return err
+		}
+		if len(deliveries) > 0 {
+			delay = time.Second
+		}
+		for _, d := range deliveries {
+			state, _, err := scheduledDeliveryStatus(r, d)
+			if err != nil {
+				deliveryErr = err
+				continue
+			}
+			if state != "" && d.RunState != state {
+				ready = append(ready, d.RunID)
+			}
 		}
 		id, at, err = r.NextSchedule()
 		if errors.Is(err, domain.NotFound) {
@@ -53,6 +73,11 @@ func (s *Service) processSchedules(ctx context.Context) (time.Duration, error) {
 	})
 	if err != nil {
 		return 0, err
+	}
+	for _, run := range ready {
+		if err := s.finishScheduledDelivery(ctx, run); err != nil && !errors.Is(err, domain.NotFound) {
+			deliveryErr = err
+		}
 	}
 	if id != "" && !at.After(now()) {
 		if err := s.claimSchedule(ctx, id); err != nil && !errors.Is(err, domain.NotFound) {
@@ -67,10 +92,13 @@ func (s *Service) processSchedules(ctx context.Context) (time.Duration, error) {
 	if len(pending) > 0 {
 		return 0, nil
 	}
-	if id == "" {
-		return time.Minute, nil
+	if deliveryErr != nil {
+		return 0, deliveryErr
 	}
-	return min(time.Until(at), 15*time.Second), nil
+	if id == "" {
+		return delay, nil
+	}
+	return min(delay, time.Until(at), 15*time.Second), nil
 }
 
 func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
@@ -117,7 +145,7 @@ func (s *Service) claimSchedule(ctx context.Context, id domain.ID) error {
 }
 
 func awaitingScheduleDispatch(run domain.ScheduleRun) bool {
-	return run.State == domain.ScheduleRunning && run.TurnID == ""
+	return run.State == domain.ScheduleRunning && run.TurnID == "" && run.ChannelResult == nil
 }
 
 func unsentSchedule(tx domain.Transaction, id domain.ID) (domain.ScheduleRun, domain.Schedule, error) {
@@ -156,6 +184,13 @@ func (s *Service) dispatchSchedule(ctx context.Context, run domain.ScheduleRun) 
 			x, current, err := unsentSchedule(tx, run.ID)
 			if err != nil {
 				return err
+			}
+			if channelScheduleKind(current.Target.Kind) {
+				result, err := s.enqueueScheduledChannel(tx, events, current, x)
+				if err != nil {
+					return err
+				}
+				return tx.BindScheduledDelivery(x.ID, result)
 			}
 			chat, err := s.resolveScheduleTarget(tx, &current.ScheduleInput)
 			if err != nil {
@@ -202,6 +237,8 @@ func (s *Service) dispatchSchedule(ctx context.Context, run domain.ScheduleRun) 
 			return settleSchedule(tx, x, domain.ScheduleSucceeded, "没有需要移出的完全重复记忆")
 		case current.Target.Kind == "memory":
 			return settleSchedule(tx, x, domain.ScheduleFailed, "无法核对记忆版本或来源，请先检查记忆和文档冲突")
+		case channelScheduleKind(current.Target.Kind):
+			return settleSchedule(tx, x, domain.ScheduleFailed, "未能投递到频道或任务子区，请核对目标、负责人、执行资格和预算")
 		case errors.Is(err, domain.NotFound) || errors.Is(err, domain.Forbidden):
 			return settleSchedule(tx, x, domain.ScheduleFailed, "私聊、Bot 或关联项目已不可用")
 		default:

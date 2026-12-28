@@ -7,12 +7,12 @@
 .experience-choice { gap: 4px; }
 .experience-messages label, .experience-messages select { min-width: 0; max-width: 100%; }
 .experience-choice select { text-wrap: balance; }
-.experience-messages :is(p, [role=alert], [role=status]) {
+.experience-messages :is(p, [role=alert], [role=status]):not(.ui-kit, .ui-kit *) {
   overflow-wrap: anywhere;
   color: var(--color-secondary);
   font-size: var(--text-meta);
 }
-.experience-messages [role=alert] { color: var(--color-danger); }
+.experience-messages [role=alert]:not(.ui-kit) { color: var(--color-danger); }
 .ops .experience-messages button.button-link {
   min-height: 28px;
   justify-self: start;

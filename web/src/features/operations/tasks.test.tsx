@@ -664,6 +664,29 @@ it("首次加载任务与待办只展示单一读取状态，数据就绪后消�
   expect(screen.queryByRole("status")).toBeNull();
 });
 
+it("委派读取失败后只重读当前任务的进度，不重新分派", async () => {
+  const scope = { project_id: "project", channel_id: "channel" };
+  const task = { ...scope, id: "report", title: "核对周报", status: "running", revision: 1,
+    activity: [{ kind: "delegated", at: "2026-12-15T01:01:00Z", actor: "dev", target: "test" }] };
+  let reads = 0;
+  const request = vi.fn(async (path: string, _options?: Parameters<ApiRequest>[1]) => {
+    if (path.endsWith("/tasks/report")) return task;
+    if (path.includes("/tasks/report/delegations")) {
+      if (++reads === 1) throw new Error("加载失败");
+      return { items: [{ ...scope, id: "qa", task_id: task.id, task_revision: 1, delegate_member_id: "test", state: "reported" }] };
+    }
+    return { items: [] };
+  });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} focusedTask={task.id} members={[]} request={request as ApiRequest} />);
+  const error = await screen.findByRole("alert");
+  expect(error).toHaveTextContent("委派进度读取失败");
+  fireEvent.click(within(error).getByRole("button", { name: "重新读取委派" }));
+  expect(await screen.findByLabelText("委派进度")).toHaveTextContent("已回报");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(reads).toBe(2);
+  expect(request.mock.calls.every(([, options]) => !options?.method || options.method === "GET")).toBe(true);
+});
+
 it("任务详情展示待依赖的成员、前序和需要核对的原因", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const task = { ...scope, id: "game", title: "开发游戏", status: "running", revision: 1, assignee_member_id: "dev",

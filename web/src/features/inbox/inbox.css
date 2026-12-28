@@ -55,9 +55,8 @@
   gap: 0;
   min-height: 0;
 }
-.inbox-tabs:has(> .ws-decision-notice) { grid-template-rows: auto auto minmax(0, 1fr); }
-.inbox-tabs > .ws-decision-notice { grid-area: auto; }
-.ws-decision-notice [role=alert] { color: var(--color-heading); }
+.inbox-tabs:has(> .ws-answer-issue) { grid-template-rows: auto auto minmax(0, 1fr); }
+.inbox-tabs > .ws-answer-issue { grid-area: auto; }
 .inbox-panel > header, .inbox-panel h1, .inbox-all, .inbox-project h2, .inbox-message header, .inbox-day {
   display: flex;
   align-items: center;

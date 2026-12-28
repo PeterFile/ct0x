@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { api, query, readJournal, request } from "../../api/client";
-import { validBranchSource } from "../../api/directChats";
+import { api, channelPath, query, readJournal, request } from "../../api/client";
+import { validId } from "../../api/directChats";
 import { useCatalog, useQuery } from "../../api/queries";
-import { scheduleActions, schedulePath, scheduleResults, schedulesPath, type Schedule, type ScheduleRun } from "../../api/schedules";
-import type { Bot, Page } from "../../api/types";
+import {
+  confirmedSchedule, scheduleActions, schedulePath, scheduleResults, scheduleSource, schedulesPath,
+  type ChannelScheduleTarget, type Schedule, type ScheduleRun,
+} from "../../api/schedules";
+import type { Bot, BranchSource, Channel, Member, Page, Task } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
@@ -12,7 +15,9 @@ import { PageHeader } from "../../ui/PageHeader";
 import { CursorPagination } from "../../ui/Pagination";
 import { Data } from "../../ui/ReadState";
 import { ScheduleDeadLetters } from "../chat/DeadLetters";
+import { recipientNames } from "../chat/mentions";
 import { useWrite } from "../operations/shared";
+import { channelTargets } from "./ChannelTargets";
 import { ruleSummary } from "./RuleFields";
 import { ScheduleEditor, type ScheduleChoices } from "./ScheduleEditor";
 import "./schedules.css";
@@ -20,7 +25,7 @@ import "./schedules.css";
 const states = { active: "已启用", paused: "已暂停", auto_paused: "已自动暂停", completed: "已结束", disabled: "已停用" };
 
 type Destinations = {
-  openChat: (id: string, message: string) => void;
+  openSource: (source: BranchSource) => void;
   openMemory: (bot: Pick<Bot, "id" | "name">) => void;
 };
 
@@ -34,11 +39,33 @@ function targetSummary(plan: Schedule, choices: ScheduleChoices) {
   const project = target.project_id && choices.projects?.find(item => item.id === target.project_id);
   const suffix = target.project_id ? " · " + (project ? project.name : "原项目暂不可用") : "";
   if (target.kind === "new_direct_chat") return "每次新开私聊" + suffix;
+  if (target.kind !== "direct_chat") return channelTargets.find(item => item.value === target.kind)?.label + suffix;
   const chat = choices.chats?.find(item => item.id === target.direct_chat_id);
   return "已有私聊 · " + (chat ? chat.title : "原私聊暂不可用") + suffix;
 }
 
-export function Schedules({ selected, onSelect, openChat, openMemory, botRevision, refresh: refreshTargets, ...targets }: Props) {
+function ChannelSummary({ target, revision }: {
+  target: Exclude<ChannelScheduleTarget, { kind: "new_channel" }>; revision: number;
+}) {
+  const path = validId(target.project_id) && validId(target.channel_id) ? channelPath(target) : "";
+  const channel = useQuery<Channel>(path, revision);
+  const members = useCatalog<Member>(path && path + "/members?include_left=true", revision);
+  const taskId = target.kind === "subarea" ? target.task_id : undefined;
+  const task = useQuery<Task>(path && validId(taskId) ? path + "/tasks/" + encodeURIComponent(taskId) : "", revision);
+  const error = channel.error || members.error || task.error;
+  const original = channel.data?.id === target.channel_id && channel.data.project_id === target.project_id && channel.data;
+  const inChannel = (item: Member | Task) => item.project_id === target.project_id && item.channel_id === target.channel_id;
+  const member = recipientNames(members.data?.filter(inChannel) ?? []).get(target.member_id);
+  const area = task.data && inChannel(task.data) && task.data.id === taskId && task.data;
+  if (error) return <p role="alert">读取原执行目标失败，请刷新计划。{error}</p>;
+  if (!path || taskId && !validId(taskId)) return <p role="alert">原执行目标无效。</p>;
+  if (!channel.data || !members.data || taskId && !task.data) return <p role="status">正在读取原执行目标…</p>;
+  return <p>{original ? "#" + original.name + (original.archived_at ? "（已归档）" : "") : "原频道暂不可用"}
+    {taskId && " · " + (area ? area.title : "原任务子区暂不可用")} · {target.kind === "channel" ? "收件人" : "负责人"}
+    {member ? "「" + member.recipient + "」" + (member.active ? "" : "（已退出）") : "暂不可用"}</p>;
+}
+
+export function Schedules({ selected, onSelect, openSource, openMemory, botRevision, refresh: refreshTargets, ...targets }: Props) {
   const [revision, refresh] = useReducer(n => n + 1, 0);
   const [botRefresh, refreshBots] = useReducer(n => n + 1, 0);
   const [editing, setEditing] = useState(false);
@@ -97,14 +124,16 @@ export function Schedules({ selected, onSelect, openChat, openMemory, botRevisio
     </>} />
     {bots.error && <p role="alert">Bot 列表读取失败，{bots.error} <Button variant="link" onClick={refreshBots}>重新读取 Bot</Button></p>}
     <Data label="计划" data={plans.data} loading={loading} error={plans.error} retry={refresh}
-      empty={<p className="muted">暂无计划。可以让 Bot 定时处理私聊或整理记忆。</p>}>
+      empty={<p className="muted">暂无计划。可安排私聊、频道消息、任务子区或记忆整理。</p>}>
       {selected && !loading && !plans.error && !plans.data?.some(plan => plan.id === selected) && <p role="alert">原计划暂不可用，请刷新计划。</p>}
       <div className="schedule-list">
         {plans.data?.map(plan => {
           const expanded = selected === plan.id;
           const bot = bots.data?.find(item => item.id === plan.target.bot_id);
-          const summary = (bot?.name ?? (bots.data ? "原 Bot 暂不可用" : "Bot")) + " · " + ruleSummary(plan.rule);
-          const state = states[plan.state] + (plan.active_run_id ? " · 有进行中的工作" : "");
+          const target = targetSummary(plan, choices);
+          const summary = ("channel_id" in plan.target ? target : bot?.name ?? (bots.data ? "原 Bot 暂不可用" : "Bot")) +
+            " · " + ruleSummary(plan.rule);
+          const state = states[plan.state] + (plan.active_run_id && !expanded ? " · 有进行中的工作" : "");
           return <article key={plan.id} aria-label={plan.title} data-state={plan.state}>
             <button className="schedule-summary" type="button" aria-label={plan.title} aria-expanded={expanded}
               aria-description={summary + " · " + state + (plan.next_at ? " · 下次 " + formatDateTime(plan.next_at) : "")}
@@ -119,9 +148,9 @@ export function Schedules({ selected, onSelect, openChat, openMemory, botRevisio
                 {plan.next_at && <span>下次（本地）{timestamp(plan.next_at)}</span>}
               </span>
             </button>
-            {expanded && <Details key={plan.id} plan={plan} bot={bot} target={targetSummary(plan, choices)}
+            {expanded && <Details key={plan.id} plan={plan} bot={bot} target={target} targetRevision={botRefresh}
               disabled={!!plans.error || loading} revision={revision} refresh={() => { pendingFocus.current = "plan"; refresh(); }}
-              openChat={openChat} openMemory={openMemory} />}
+              openSource={openSource} openMemory={openMemory} />}
           </article>;
         })}
       </div>
@@ -129,8 +158,8 @@ export function Schedules({ selected, onSelect, openChat, openMemory, botRevisio
   </div>;
 }
 
-function Details({ plan, bot, target, disabled, revision, refresh, openChat, openMemory }: Destinations & {
-  plan: Schedule; bot?: Bot; target: string; disabled: boolean; revision: number; refresh: () => void;
+function Details({ plan, bot, target, targetRevision, disabled, revision, refresh, openSource, openMemory }: Destinations & {
+  plan: Schedule; bot?: Bot; target: string; targetRevision: number; disabled: boolean; revision: number; refresh: () => void;
 }) {
   const path = schedulePath(plan.id);
   const [cursors, setCursors] = useState<string[]>([]);
@@ -162,13 +191,18 @@ function Details({ plan, bot, target, disabled, revision, refresh, openChat, ope
   async function change(action: keyof typeof scheduleActions) {
     const saved = await write.send<Schedule>(path + "/actions", "POST", { version: plan.version, action }, {
       action: scheduleActions[action], target: plan.title, receipt: value => states[value.state],
+      confirmReceipt: value => confirmedSchedule(plan, value as Schedule),
     });
     if (saved) setConfirm(undefined);
   }
 
   async function run() {
     const result = await write.send<ScheduleRun>(path + "/runs", "POST", { version: plan.version }, {
-      action: "立即执行", target: plan.title, receipt: value => scheduleResults[value.state],
+      action: "立即执行", target: plan.title, receipt: "已提交执行请求",
+      confirmReceipt: value => {
+        const run = value as ScheduleRun;
+        return !run.channel_result && !run.direct_chat_id || !!scheduleSource(plan.target, run);
+      },
     });
     if (result) setCursors([]);
   }
@@ -184,7 +218,7 @@ function Details({ plan, bot, target, disabled, revision, refresh, openChat, ope
       cancelDisable();
     }
   }}>
-    <p>{target}</p>
+    {"channel_id" in plan.target ? <ChannelSummary target={plan.target} revision={targetRevision} /> : <p>{target}</p>}
     {plan.target.kind !== "memory" && <Disclosure variant="plain" label="查看计划消息" open={review} onOpenChange={setReview}>
       {review && <p className="schedule-content">{plan.target.content}</p>}
     </Disclosure>}
@@ -213,21 +247,23 @@ function Details({ plan, bot, target, disabled, revision, refresh, openChat, ope
     <h3>执行历史</h3>
     <Data label="执行历史" data={page.data && items} error={error} loading={loading} retry={refresh} empty={<p className="muted">暂无执行记录</p>}>
       {!wrong && items.map(run => {
-        const direct = run.direct_chat_id;
-        const message = run.message_id;
-        const linked = direct && message && validBranchSource({ direct_chat_id: direct, message_id: message }) &&
-          (plan.target.kind === "new_direct_chat" || plan.target.kind === "direct_chat" && direct === plan.target.direct_chat_id);
+        const source = scheduleSource(plan.target, run);
+        const channel = !!run.channel_result;
+        const mismatch = !source && (channel || !!run.direct_chat_id && !!run.message_id);
         return <div key={run.id} className="schedule-result">
           <div>
             <p>{timestamp(run.started_at)} · {run.trigger === "manual" ? "手动" : "定时"} · {scheduleResults[run.state]}</p>
             {run.missed > 0 && <p>错过 {run.missed} 次</p>}
             {run.reason && <p>{run.reason}</p>}
             {run.state === "unknown" && !run.reason && <p>请核对原运行，避免重复执行。</p>}
-            {!linked && plan.target.kind !== "memory" && run.state === "succeeded" && <p>原私聊暂不可用。</p>}
+            {mismatch ? <p role="alert">消息位置与计划不符，请刷新计划。</p> :
+              !source && plan.target.kind !== "memory" && run.state === "succeeded" &&
+              <p>{plan.target.kind === "direct_chat" || plan.target.kind === "new_direct_chat" ? "原私聊" : "原消息"}暂不可用。</p>}
             {plan.target.kind === "memory" && run.state === "succeeded" && <p>移出 {run.removed_count} 条完全重复的记忆</p>}
           </div>
-          {linked && <Button variant="link" onClick={() => openChat(direct, message)}>
-            {run.state === "succeeded" ? "查看回复" : "查看私聊"}
+          {source && <Button variant="link" onClick={() => openSource(source)}>
+            {channel ? run.channel_result?.reply_message_id ? "查看回复" : "查看原消息" :
+              run.state === "succeeded" ? "查看回复" : "查看私聊"}
           </Button>}
           {plan.target.kind === "memory" && bot && <Button variant="link" onClick={() => openMemory(bot)}>管理记忆</Button>}
         </div>;

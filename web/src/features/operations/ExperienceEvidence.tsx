@@ -4,6 +4,7 @@ import { activeMemory } from "../../api/memoryPromotion";
 import type { ProjectExperience, Scope, WorkReport } from "../../api/types";
 import { memberLabels } from "../../memberLabels";
 import { Disclosure } from "../../ui/Accordion";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
@@ -63,7 +64,7 @@ export function ExperienceEvidence({ item, context, scope }: SourceProps & { ite
   }
   return <>
     <div className="experience-evidence">
-      <h3>{item.problem}{item.retired_at && <small>已停用</small>}</h3>
+      <h3>{item.problem}{item.retired_at && <Badge size="sm" tone="warning">已停用</Badge>}</h3>
       <p className="ops-prose">{item.decision}</p>
       <dl className="experience-range">
         {item.component && <div><dt>适用组件</dt><dd>{item.component}</dd></div>}

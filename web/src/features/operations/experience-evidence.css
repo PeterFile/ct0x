@@ -10,12 +10,9 @@
   line-height: 1.45;
   font-weight: var(--weight-semibold);
 }
-.experience-evidence h3 small {
+.experience-evidence h3 > .ui-badge {
   margin-inline-start: var(--space-2);
-  white-space: nowrap;
-  color: var(--color-warning);
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
+  vertical-align: middle;
 }
 .experience-range,
 .experience-links,

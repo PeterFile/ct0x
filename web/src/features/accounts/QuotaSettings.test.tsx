@@ -132,6 +132,46 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   await click("保存设置", quotasPath, "PUT", { monitoring: false, threshold: 75 });
 });
 
+it("额度加载、读取失败与空结果分开显示，重试后焦点留在使用量浮层", () => {
+  const reload = vi.fn();
+  const view = (data?: QuotaReport, error?: string) =>
+    <Quotas.Provider value={{ data, error, reload, providers }}><QuotaShortcut /></Quotas.Provider>;
+  const { rerender } = render(view());
+  const trigger = screen.getByRole("button", { name: "查看账号与额度" });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "使用量" });
+  const popover = within(dialog);
+  expect(popover.getByRole("status")).toHaveTextContent("正在读取额度…");
+  rerender(view(undefined, "服务暂不可用"));
+  expect(popover.getByRole("alert")).toHaveTextContent("无法读取额度信息：服务暂不可用");
+  expect(popover.queryByText("暂无支持额度查询的服务商。")).toBeNull();
+  const retry = popover.getByRole("button", { name: "重试" });
+  retry.focus();
+  fireEvent.click(retry);
+  expect(reload).toHaveBeenCalledOnce();
+  rerender(view({ ...report, alerts: [], items: [] }));
+  expect(dialog).toHaveFocus();
+  const empty = popover.getByText("暂无支持额度查询的服务商。");
+  expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
+  expect(popover.queryByRole("button", { name: "重试" })).toBeNull();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(trigger).toHaveFocus();
+});
+
+it("重新读取额度失败时保留上次结果，重试只读取报告", () => {
+  const reload = vi.fn();
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  render(<Quotas.Provider value={{ data: report, providers, error: "连接中断", reload }}><QuotaShortcut /></Quotas.Provider>);
+  fireEvent.click(screen.getByRole("button", { name: /查看账号与额度/ }));
+  const popover = within(screen.getByRole("dialog", { name: "使用量" }));
+  expect(popover.getByRole("alert")).toHaveTextContent("显示上次结果：连接中断");
+  expect(popover.getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
+  fireEvent.click(popover.getByRole("button", { name: "重试" }));
+  expect(reload).toHaveBeenCalledOnce();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开与按 Esc 归还焦点", () => {
   const threeProviders = [
     ...providers.slice(0, 2),
@@ -503,8 +543,12 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   expect(pendingWrites()).toEqual([]);
   expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
-  fireEvent.click(within(popover).getByRole("button", { name: "关闭刷新错误" }));
+  const dismiss = within(popover).getByRole("button", { name: "关闭刷新错误" });
+  dismiss.focus();
+  fireEvent.click(dismiss);
   expect(within(popover).queryByRole("alert")).toBeNull();
+  expect(popover).toHaveFocus();
+  expect(within(popover).getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新全部额度" }));
   expect(await within(popover).findByRole("alert")).toHaveTextContent("服务暂不可用");
@@ -629,6 +673,7 @@ it("没有可读百分比时不显示额度，过期快照增加时不宣告恢�
   expect(screen.getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
   const refreshed = { ...current, windows: [{ ...windows[0], used_percent: 0 }] };
   rerender(<View item={{ ...refreshed, stale: true }} />);
+  expect(within(screen.getByRole("dialog", { name: "使用量" })).getByText("上次数据")).toBeVisible();
   expect(screen.queryByText(/已恢复/)).toBeNull();
   rerender(<View item={refreshed} />);
   expect(screen.getByText("+85% 已恢复")).toBeVisible();

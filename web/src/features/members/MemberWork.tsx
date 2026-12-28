@@ -1,6 +1,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { handleMenuKey } from "../../ui/menuKeys";
 import { Avatar, MemberName, useIdentity } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -103,41 +104,38 @@ function questionTitle(context: WorkContext, questions: readonly Decision[], que
 }
 
 function ProfileAvatarButton({ id, name, children }: { id: string; name: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const modal = useRef<HTMLDialogElement>(null);
-
-  useLayoutEffect(() => {
-    const dialog = modal.current;
-    if (!dialog || dialog.open) return;
-    dialog.showModal();
-    dialog.querySelector<HTMLInputElement>("input:checked")?.focus();
-  }, [open]);
-
-  function close() {
-    modal.current?.close();
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }
+  const [trigger, setTrigger, key] = useDialogEntry<HTMLButtonElement>();
 
   return <>
-    <button ref={trigger} type="button" role="menuitem" tabIndex={-1} className="profile-avatar-edit"
-      aria-label="更换头像" data-tip="换头像" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button type="button" role="menuitem" tabIndex={-1} className="profile-avatar-edit"
+      aria-label="更换头像" data-tip="换头像" aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
       {children}
       <Icon name="edit" size={22} className="profile-avatar-pencil" />
     </button>
-    {open && createPortal(<dialog ref={modal} className="ui-dialog profile-avatar-dialog" aria-label="更换头像" aria-description={name}
-      data-member-popup-sub="true" onCancel={event => { event.preventDefault(); close(); }}
-      onClick={event => { if (event.target === event.currentTarget) close(); }}>
-      <header className="ui-dialog-header">
-        <h2>更换头像 <span>{name}</span></h2>
-        <Button type="button" variant="icon" aria-label="关闭头像编辑器" onClick={close}>
-          <Icon name="close" />
-        </Button>
-      </header>
-      <AvatarEditor id={id} onClose={close} />
-    </dialog>, document.body)}
+    {trigger && createPortal(<ProfileAvatarDialog key={key} id={id} name={name} trigger={trigger}
+      onClose={() => setTrigger(undefined)} />, document.body)}
   </>;
+}
+
+function ProfileAvatarDialog({ id, name, trigger, onClose }: {
+  id: string; name: string; trigger: HTMLButtonElement; onClose: () => void;
+}) {
+  const dialog = useDialogExit(onClose);
+  const modal = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    modal.current?.querySelector<HTMLInputElement>("input:checked")?.focus();
+  }, []);
+
+  return <DialogSurface {...dialog} trigger={trigger} ref={modal} className="ui-dialog profile-avatar-dialog"
+    aria-label="更换头像" aria-description={name} data-member-popup-sub="true">
+    <header className="ui-dialog-header">
+      <h2>更换头像 <span>{name}</span></h2>
+      <Button type="button" variant="icon" aria-label="关闭头像编辑器" onClick={dialog.onDismiss}>
+        <Icon name="close" />
+      </Button>
+    </header>
+    <AvatarEditor id={id} onClose={dialog.onDismiss} />
+  </DialogSurface>;
 }
 
 function ProfileValue({ label, value }: { label: string; value: string }) {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { TaskGraph, TaskGraphNode } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
@@ -50,7 +51,8 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
           <small>{reason || taskStatusLabel(task)}</small>
         </label>;
       })}
-    </div> : <p>{keyword ? "没有匹配的任务" : "本频道暂无其他任务"}</p>}
+    </div> : <EmptyState compact announce={false} variant={keyword ? "no-results" : "first-use"}
+      title={keyword ? "没有匹配的任务" : "本频道暂无其他任务"} />}
   </fieldset>;
 }
 

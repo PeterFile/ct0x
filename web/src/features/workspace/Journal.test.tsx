@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { request } from "../../api/client";
 import type { Decision, DirectChat, DirectDecision } from "../../api/types";
@@ -41,7 +41,10 @@ it("待答读取失败时保留频道和私聊的原请求，核对后只允许�
   expect(retry).not.toHaveBeenCalled();
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual(expect.arrayContaining(records));
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
-  await screen.findByText(/已收到待决答复请求的回执/);
+  const receipt = await screen.findByText("已收到待决答复请求的回执。");
+  expect(receipt.closest('[role="status"]')).toHaveTextContent("私聊 工作记录 · 小林 已收到待决答复请求的回执。");
+  expect(screen.getByText("无法确认原事项仍可作答，请在收件箱核对最新状态。")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "关闭通知" })).toBeNull();
   expect(retry).toHaveBeenCalledExactlyOnceWith(pending, answered);
   expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([records[1]]);
   for (const [path, init] of send.mock.calls) {
@@ -322,14 +325,18 @@ it("消息回执不属于当前原稿时保留请求，不能用别的频道或�
   expect(send).toHaveBeenCalledTimes(5);
 });
 
-it("只有读到空队列才能显示本浏览器没有记录，无法读取时允许原地重查", () => {
+it("只有读到空队列才能显示本浏览器没有记录，无法读取时允许原地重查", async () => {
   localStorage.setItem("aw:v1:writes", "{");
-  render(<Journal onRetry={vi.fn()} />);
+  const retry = vi.fn();
+  render(<Journal onRetry={retry} />);
   expect(screen.getByRole("alert")).toHaveTextContent("无法读取本浏览器");
   expect(screen.queryByText(/暂无待确认/)).toBeNull();
   localStorage.removeItem("aw:v1:writes");
   fireEvent.click(screen.getByRole("button", { name: "重新读取" }));
-  expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  expect(screen.getByRole("group", { name: "本浏览器的暂存记录" })).toHaveFocus();
+  await waitFor(() => expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible());
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(retry).not.toHaveBeenCalled();
   expect(screen.queryByText(/均已收到/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -343,7 +350,7 @@ it("最后一次写入明确被拒绝后保留拒绝原因，不把空列表当�
   render(<Journal onRetry={recovered} />);
   fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("消息 发起请求 频道已归档");
-  expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible();
+  await waitFor(() => expect(screen.getByText("本浏览器暂无待确认的写入")).toBeVisible());
   expect(screen.queryByRole("status")).toBeNull();
   expect(recovered).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledTimes(1);

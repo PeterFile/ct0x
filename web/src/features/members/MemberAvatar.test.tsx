@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Member } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { ActiveAvatar, MemberAvatar, MemberProfileTrigger } from "./MemberAvatar";
 import { MemberWork } from "./MemberWork";
 import { Avatar, MemberIdentities } from "../../Avatar";
@@ -120,6 +120,29 @@ it("资料卡可用方向键选中头像，编辑时保留单选和 Tab 导航�
   fireEvent.keyDown(avatar, { key: "Escape" });
   expect(screen.queryByRole("menu")).toBeNull();
   expect(trigger).toHaveFocus();
+});
+
+it("从头像选项拖到遮罩不会关闭，点遮罩只返回资料卡，退场期间可重新编辑", async () => {
+  render(<MemberWork value={work}><MemberAvatar member={member} onRecipient={vi.fn()} /></MemberWork>);
+  fireEvent.click(screen.getByRole("button", { name: "成员头像 小林" }));
+  const trigger = screen.getByRole("menuitem", { name: "更换头像" });
+  fireEvent.click(trigger);
+  const first = screen.getByRole("dialog", { name: "更换头像" });
+  const finish = holdDialogExit(first);
+  const choice = within(first).getByRole("radio", { name: "南瓜" });
+  fireEvent.pointerDown(choice);
+  fireEvent.click(first, { detail: 1 });
+  expect(first).toBeVisible();
+  fireEvent.pointerDown(first);
+  fireEvent.click(first, { detail: 1 });
+  expect(first).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  fireEvent.click(trigger);
+  const next = screen.getByRole("dialog", { name: "更换头像" });
+  fireEvent.click(within(next).getByRole("radio", { name: "花瓣" }));
+  await act(async () => finish());
+  expect(within(next).getByRole("radio", { name: "花瓣" })).toBeChecked();
+  expect(screen.getByRole("menu", { name: "小林" })).toBeVisible();
 });
 
 it("轻触资料卡头像可以选择并保存造型，再次打开时保留选择", () => {
