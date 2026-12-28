@@ -24,7 +24,7 @@ const resources: Record<string, string> = {
   quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
-  repositories: "项目仓库",
+  repositories: "项目仓库", schedules: "定时工作", "schedule-failures": "定时工作死信",
   publication: "GitHub 发布",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息", "dead-letters": "死信",
@@ -33,6 +33,7 @@ const resources: Record<string, string> = {
   share: "分享经验", retire: "停用经验", providers: "服务商", reprobe: "重新检测", configuration: "连接配置", selection: "程序选择",
   "release-worktree": "释放工作树", accounts: "服务商账号", "recover-compaction": "替代会话",
   "executor-switch": "切换 Agent 和模型",
+  "look-around": "只读巡检", suggestions: "主动建议",
 };
 
 function decode(value?: string) {
@@ -63,10 +64,10 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const chat = chatId ? context.directChats?.find(item => item.id === chatId) : undefined;
   const projectId = branch ? branch.source.project_id || write.branchProject :
     direct || source ? chat?.project_id || field("project_id") : segments[0] === "projects" ? decode(segments[1]) : skill ? field("project_id") :
-    decision?.project_id || answer.chat_source?.project_id;
+    write.inspectionTarget?.project_id || decision?.project_id || answer.chat_source?.project_id;
   const channelId = branch ? branch.source.channel_id : segments[2] === "channels" ? decode(segments[3]) : kind === "retire" ? write.experienceChannel :
     kind === "share" || kind === "project-experiences" || skill ? field("channel_id") :
-    decision?.channel_id || answer.chat_source?.channel_id;
+    write.inspectionTarget?.channel_id || decision?.channel_id || answer.chat_source?.channel_id;
   const project = context.projects?.find(item => item.id === projectId);
   const channel = context.channels?.find(item => item.project_id === projectId && item.id === channelId);
   const inbox = context.inbox?.find(item => item.project_id === projectId && item.channel_id === channelId);
@@ -80,8 +81,11 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const target = [
     (direct || source) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
+    (kind === "schedules" || kind === "schedule-failures") && decode(segments[1]),
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
+    kind === "suggestions" && "建议 " + decode(segments[2]),
+    kind === "look-around" && (segments[3] ? "授权 " + decode(segments[3]) : "项目 " + field("project_id")),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
     kind === "accounts" && (decode(segments[2]) || field("provider_id")),
     project?.name || chat?.project_name || decision?.project_name || inbox?.project_name || (projectId && `项目名未知（${projectId}）`),
@@ -101,7 +105,15 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (branch) {
+  if (kind === "schedules") {
+    action = last === "runs" ? "立即执行" : field("action") === "pause" ? "暂停" :
+      field("action") === "resume" ? "恢复" : "停用";
+    danger = action === "停用" || action === "立即执行";
+    warning = "请先查看计划和执行历史，核对结果后再重试原请求。";
+  } else if (kind === "schedule-failures") {
+    action = "归档";
+    warning = "归档不会恢复计划。";
+  } else if (branch) {
     action = "创建分支";
     scope = "包含原消息　" + branch.source.message_id;
     if (branch.worktree) {
@@ -231,6 +243,18 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     warning = last === "compact" ? "重试可能启动该会话的压缩。请求送达后仍需查看压缩结果。" :
       "核实原进程已退出后，重试可能建立替代会话。原记录和压缩覆盖位置将保留。";
     if (!session || !projectId || !channelId) blocked = "原会话范围不完整，请返回频道核对。";
+  } else if (kind === "look-around") {
+    action = write.method === "DELETE" ? "撤销授权" : last === "inspect" ? "立即巡检" : "授权只读巡检";
+    if (last === "inspect") warning = "原请求可能已调用模型并产生费用，请先核对巡检记录。";
+    if (last === "grants") summary = ["频道 " + field("channel_id"), "Bot " + field("bot_id"), field("provider_id"), field("model")].join(" · ");
+  } else if (kind === "suggestions") {
+    const review = field("action");
+    if (review === "accept") action = "采纳";
+    else if (review === "defer") action = "延后";
+    else if (review === "ignore") action = "忽略";
+    else blocked = "建议操作不明，请返回主动建议核对。";
+    if (review === "accept") warning = "采纳会创建任务，指派给提出建议的 Bot 并开始执行。";
+    if (review === "defer") summary = "延后至 " + field("until");
   } else if (kind === "routing") {
     summary = [input.auto_account ? "允许切换账号" : "不切换账号", input.auto_provider ? "允许切换服务商" : "不切换服务商"].join(" ");
   } else if (kind === "quotas") {
@@ -407,13 +431,18 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
     action = input.archived ? "归档" : "恢复";
     if (input.archived) warning = "归档后只能查看历史记录。";
   }
+  if ((kind === "suggestions" || kind === "look-around") && write.inspectionTarget) {
+    const { member_id, bot_id, provider_id, model } = write.inspectionTarget;
+    scope = [memberName(member_id), "Bot " + bot_id, provider_id + " / " + model].join(" · ");
+  }
   if (last === "messages" && input.queue_turn_id) action = "排队发送";
   if (last === "messages" && input.steer_turn_id) action = "补充本轮";
   if (last === "subareas" && input.assignee_member_id && !input.depends_on) action = "创建并开始";
   if ((last === "subareas" || last === "tasks") && Array.isArray(input.repository_ids)) {
     scope = [scope, "仓库顺序　" + input.repository_ids.join("、")].filter(Boolean).join("\n");
   }
-  if (!direct && !source && !unavailable && (project?.archived_at || channel?.archived_at) && !["恢复", "永久删除", "归档"].includes(action)) {
+  if (!direct && !source && !unavailable && (project?.archived_at || channel?.archived_at) &&
+      !(kind === "look-around" && write.method === "DELETE") && !["恢复", "永久删除", "归档"].includes(action)) {
     blocked = "原范围已归档，请回到项目或频道核对。";
   }
   return { target, resource, action, summary, version, warning, danger, blocked, unavailable, scope, evidence,

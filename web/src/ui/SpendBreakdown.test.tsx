@@ -35,6 +35,18 @@ const sampleSteps: SpendStep[] = [
 ];
 
 describe("SpendBreakdown", () => {
+  it("直接展示分类汇总，按回执显示余额，不推断执行状态、步骤或模型", () => {
+    render(<SpendBreakdown title="项目月预算" budget={1} categories={categories}
+      summary={{ breakdown: { alpha: 0.000001 }, remaining: 0.999999 }}
+      formatAmount={value => value.toFixed(6) + " 美元"} />);
+    expect(screen.getByText("0.000001 美元")).toBeVisible();
+    expect(screen.getByRole("meter")).toHaveAttribute("aria-valuenow", "0.000001");
+    expect(screen.getByText("剩余 0.999999 美元 / 1.000000 美元")).toBeVisible();
+    expect(screen.getByText("模型 B 0.000000 美元")).toBeVisible();
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText("已完成")).toBeNull();
+  });
+
   it("准确汇总分类与总费用，并在预算内显示剩余额度与仪表语义", () => {
     render(
       <SpendBreakdown

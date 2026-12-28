@@ -22,12 +22,11 @@
   overflow-wrap: anywhere;
 }
 .log-member .log-activity { justify-content: flex-start; align-items: baseline; white-space: normal; }
-.log-member .log-activity > :first-child { font-weight: var(--weight-medium); font-size: var(--text-compact); }
 .log-member .log-activity time { white-space: nowrap; }
 .log-source { display: flex; gap: 4px; min-width: 0; }
 .log-source span { overflow: hidden; text-overflow: ellipsis; }
 .log-source span:last-child { flex: none; max-width: 62%; }
-.log-member .log-activity [data-tone=danger]:last-child:not(:first-child) { margin-inline-start: auto; }
+.log-member .log-activity > [data-tone=danger]:last-child:not(:first-child) { margin-inline-start: auto; }
 .ops[data-section=runs] .ops-pick button { padding: 10px 8px; }
 .ops[data-section=runs] .ops-pick button > span { flex: 1; min-width: 0; }
 .ops[data-section=runs] .ops-pick button > svg { flex: none; }
@@ -75,10 +74,7 @@
 .log-time time { color: inherit; }
 .ops .log-time.button-link:hover { color: var(--color-heading); }
 .log-activity { display: flex; flex-wrap: wrap; gap: 2px 8px; justify-content: flex-end; font-size: var(--text-meta); }
-.log-activity [data-tone=success] { color: var(--color-success); }
-.log-activity [data-tone=warning] { color: var(--color-warning); }
-.log-activity [data-tone=danger] { color: var(--color-danger); }
-.log-activity [data-tone=brand] { color: var(--color-link); }
+.log-activity > .ui-badge { max-width: 100%; height: auto; min-height: 18px; white-space: normal; }
 @container log-list (width >= 28rem) {
   .log-member .log-copy { grid-template-columns: minmax(0, 1fr) fit-content(42%); column-gap: var(--space-3); }
   .log-member .log-copy .log-source { grid-area: 1 / 2; justify-self: end; }

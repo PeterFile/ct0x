@@ -8,6 +8,8 @@ import type {
   WorkspaceFileChange,
   WorktreeDiffPage,
 } from "../../api/types";
+import { Badge, type BadgeTone } from "../../ui/Badge";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { useDialogEntry } from "../../ui/Dialog";
@@ -20,24 +22,14 @@ import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { WorkspaceFileDialog } from "./WorkspaceFileDialog";
 import "./live-changes.css";
 
-const actionLabels: Record<LiveChangeAction, string> = {
-  editing: "编辑中",
-  edited: "已编辑",
-  creating: "新建中",
-  created: "已新建",
-  deleting: "删除中",
-  deleted: "已删除",
-  reverted: "已还原",
-};
-
-const actionIcons: Record<LiveChangeAction, IconName> = {
-  editing: "write",
-  edited: "write",
-  creating: "filePlus",
-  created: "filePlus",
-  deleting: "fileMinus",
-  deleted: "fileMinus",
-  reverted: "restart",
+const actions: Record<LiveChangeAction, { label: string; icon: IconName; tone: BadgeTone }> = {
+  editing: { label: "编辑中", icon: "write", tone: "accent" },
+  edited: { label: "已编辑", icon: "write", tone: "neutral" },
+  creating: { label: "新建中", icon: "filePlus", tone: "accent" },
+  created: { label: "已新建", icon: "filePlus", tone: "success" },
+  deleting: { label: "删除中", icon: "fileMinus", tone: "accent" },
+  deleted: { label: "已删除", icon: "fileMinus", tone: "danger" },
+  reverted: { label: "已还原", icon: "restart", tone: "neutral" },
 };
 
 function isActiveAction(action: LiveChangeAction) {
@@ -207,6 +199,7 @@ function LiveChangeRow({
   onOpenFile: (button: HTMLButtonElement) => void;
 }) {
   const previewId = useId();
+  const action = actions[file.action];
   const active = isActiveAction(file.action);
   const reverted = file.action === "reverted";
   const displayAdd = useAnimatedCount(file.additions, animate && !reverted);
@@ -233,7 +226,7 @@ function LiveChangeRow({
         onClick={onToggle}
       >
         <span className="live-changes-file" title={fullLabel}>
-          <Icon name={actionIcons[file.action]} size={15} className="live-changes-file-icon" />
+          <Icon name={action.icon} size={15} className="live-changes-file-icon" />
           <span className="live-changes-file-label">
             {repo && <span className="live-changes-repository">{repo}</span>}
             <span className="live-changes-path">
@@ -243,9 +236,7 @@ function LiveChangeRow({
           </span>
         </span>
         <span className="live-changes-action">
-          <span className="live-changes-badge" data-action={file.action}>
-            {actionLabels[file.action]}
-          </span>
+          <Badge size="sm" className="live-changes-badge" data-action={file.action} tone={action.tone}>{action.label}</Badge>
         </span>
         <span className="live-changes-lines">
           {file.binary ? <span className="live-changes-binary">二进制</span> : <>
@@ -375,11 +366,11 @@ export function LiveChangesView({
         <header className="live-changes-header">
           <div className="live-changes-title-row">
             <h3 className="live-changes-title" title={heading}>{heading}</h3>
-            {statusText && <span className="live-changes-status" data-state={statusTone}>
-              {statusTone === "working" && <i className="live-changes-dot" aria-hidden="true" />}
-              {statusTone === "done" && <Icon name="check" size={12} />}
+            {statusText && <Badge size="sm" data-state={statusTone}
+              tone={statusTone === "working" ? "accent" : statusTone === "done" ? "success" : "neutral"}
+              dot={statusTone === "working"} icon={statusTone === "done" && <Icon name="check" size={12} />}>
               {statusText}
-            </span>}
+            </Badge>}
           </div>
           <p className="live-changes-totals">
             {totals.count > 0 ? <>
@@ -415,10 +406,9 @@ export function LiveChangesView({
               }}
             />)}
           </ul>
-        </> : <p className="ops-empty live-changes-empty" role="status">
-          {effective.live ? "Agent 正在运行，写入文件后会在此实时展示。" :
-            effective.is_git ? "当前 Git 分支工作区暂无未提交变更。" : "本轮暂无文件变更。"}
-        </p>}
+        </> : <EmptyState compact variant="no-results"
+          title={effective.live ? "Agent 正在运行，写入文件后会在此实时展示。" :
+            effective.is_git ? "当前 Git 分支工作区暂无未提交变更。" : "本轮暂无文件变更。"} />}
       </>}
     </Data>
 

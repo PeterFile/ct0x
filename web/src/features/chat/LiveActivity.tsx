@@ -6,6 +6,7 @@ import { MemberWork } from "../members/MemberWork";
 import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
 import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { formatShortTime } from "../../ui/format";
@@ -60,9 +61,8 @@ function segments(activity: ReadonlyMap<string, LiveRunActivity>, history: reado
 function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   return tools.map(tool => {
     const { name, detail: target } = toolAction(tool);
-    return <details className="live-tool" key={tool.index} data-state={tool.uncertain ? "uncertain" : tool.state}
-      aria-label={`工具操作 ${name} 第 ${tool.index} 项`}>
-      <summary>
+    return <Disclosure key={tool.index} variant="plain" className="live-tool" data-state={tool.uncertain ? "uncertain" : tool.state}
+      aria-label={`工具操作 ${name} 第 ${tool.index} 项`} chevron={false} label={<>
         <Icon name={icons[tool.kind]} size={16} />
         <span className="live-action">
           <span>{name}</span>
@@ -70,13 +70,13 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
         </span>
         <span className="live-tool-status">{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
         <Icon name="down" size={14} />
-      </summary>
+      </>}>
       <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
         {tool.state === "failed" && <>。请先在运行日志中核对影响，再重试。
           {onLog && <Button type="button" variant="link" onClick={onLog}>查看本轮日志</Button>}
         </>}
       </p>
-    </details>;
+    </Disclosure>;
   });
 }
 
@@ -84,14 +84,13 @@ function Tools({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   const completed = tools.filter(tool => tool.state === "succeeded");
   return <div className="live-tools" role="group" aria-label="工具进度">
     {completed.length > 0 && tools.length > 1 ? <>
-      <details className="live-successes">
-        <summary>
-          <Icon name="check" size={16} />
-          <span>已完成 {completed.length} 项</span>
-          <Icon name="down" size={14} />
-        </summary>
+      <Disclosure variant="plain" className="live-successes" chevron={false} label={<>
+        <Icon name="check" size={16} />
+        <span>已完成 {completed.length} 项</span>
+        <Icon name="down" size={14} />
+      </>}>
         <ToolRows tools={completed} />
-      </details>
+      </Disclosure>
       <ToolRows tools={tools.filter(tool => tool.state !== "succeeded")} onLog={onLog} />
     </> : <ToolRows tools={tools} onLog={onLog} />}
   </div>;
@@ -110,12 +109,11 @@ function RecentTools({ steps }: { steps: ReplySteps }) {
   const scope = `最近 ${tools.length} 项` + (tools.length < steps.count ? `，共记录 ${steps.count} 项` : "");
   return <>
     {visible.length > 0 && <div className="live-tools"><ToolRows tools={visible} /></div>}
-    {completed.length ? <details className="reply-recent">
-      <summary aria-description={visible.length > 0 ? scope : undefined}>
-        {visible.length > 0 ? `最近 ${tools.length} 项 另 ${completed.length} 项已完成` : scope}
-      </summary>
+    {completed.length ? <Disclosure variant="plain" className="reply-recent"
+      summaryProps={{ "aria-description": visible.length > 0 ? scope : undefined }}
+      label={visible.length > 0 ? `最近 ${tools.length} 项 另 ${completed.length} 项已完成` : scope}>
       <div className="live-tools"><ToolRows tools={completed} /></div>
-    </details> : tools.length < steps.count && <p>{scope}</p>}
+    </Disclosure> : tools.length < steps.count && <p>{scope}</p>}
   </>;
 }
 

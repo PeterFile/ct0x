@@ -1,0 +1,150 @@
+package store
+
+import (
+	"time"
+
+	"agentworkspace/internal/domain"
+)
+
+const scheduleSchema = `
+CREATE TABLE IF NOT EXISTS schedules (
+	id TEXT PRIMARY KEY,
+	workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+	owner_id TEXT NOT NULL,
+	title TEXT NOT NULL,
+	rule_json TEXT NOT NULL CHECK(json_valid(rule_json)),
+	target_json TEXT NOT NULL CHECK(json_valid(target_json)),
+	project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL,
+	state TEXT NOT NULL CHECK(state IN ('active','paused','auto_paused','completed','disabled')),
+	next_at TEXT,
+	last_slot TEXT,
+	consecutive_failures INTEGER NOT NULL DEFAULT 0,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	CHECK((state='active')=(next_at IS NOT NULL)),
+	CHECK(project_id IS json_extract(target_json,'$.project_id'))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS schedule_order ON schedules(workspace_id,owner_id,created_at,id);
+CREATE INDEX IF NOT EXISTS schedule_due ON schedules(workspace_id,owner_id,next_at,id) WHERE state='active';
+CREATE INDEX IF NOT EXISTS schedule_project ON schedules(project_id);
+CREATE TABLE IF NOT EXISTS schedule_runs (
+	id TEXT PRIMARY KEY,
+	schedule_id TEXT NOT NULL REFERENCES schedules(id) ON DELETE CASCADE,
+	version INTEGER NOT NULL,
+	slot TEXT NOT NULL,
+	trigger_kind TEXT NOT NULL CHECK(trigger_kind IN ('scheduled','manual')),
+	state TEXT NOT NULL CHECK(state IN ('running','unknown','succeeded','failed','skipped')),
+	scheduled_at TEXT NOT NULL,
+	started_at TEXT NOT NULL,
+	finished_at TEXT,
+	missed INTEGER NOT NULL,
+	reason TEXT NOT NULL,
+	direct_chat_id TEXT,
+	message_id TEXT,
+	turn_id TEXT REFERENCES direct_turns(id),
+	removed_count INTEGER NOT NULL DEFAULT 0,
+	dead_letter INTEGER NOT NULL DEFAULT 0,
+	archived_at TEXT,
+	UNIQUE(schedule_id,slot),
+	FOREIGN KEY(direct_chat_id,message_id) REFERENCES direct_messages(chat_id,id),
+	CHECK((state IN ('running','unknown'))=(finished_at IS NULL)),
+	CHECK((direct_chat_id IS NULL)=(turn_id IS NULL) AND (message_id IS NULL)=(turn_id IS NULL))
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX IF NOT EXISTS schedule_direct_turn ON schedule_runs(turn_id) WHERE turn_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS schedule_busy ON schedule_runs(schedule_id) WHERE state IN ('running','unknown');
+CREATE INDEX IF NOT EXISTS schedule_pending ON schedule_runs(started_at,id) WHERE state='running' AND turn_id IS NULL;
+CREATE INDEX IF NOT EXISTS schedule_history ON schedule_runs(schedule_id,started_at,id);
+CREATE INDEX IF NOT EXISTS schedule_failures ON schedule_runs(started_at,id) WHERE dead_letter=1;
+CREATE TRIGGER IF NOT EXISTS pause_project_schedules AFTER UPDATE OF archived_at ON projects
+WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL BEGIN
+	UPDATE schedules SET state='paused',version=version+1,next_at=NULL,updated_at=NEW.archived_at
+	WHERE project_id=NEW.id AND state='active';
+END;
+`
+
+const scheduleSelect = `SELECT s.id,s.title,s.rule_json,s.target_json,s.version,s.state,s.next_at,s.last_slot,s.consecutive_failures,s.created_at,s.updated_at,
+	COALESCE((SELECT id FROM schedule_runs WHERE schedule_id=s.id AND state IN ('running','unknown')),'')
+	FROM schedules s WHERE s.workspace_id=? AND s.owner_id=?`
+
+func scanSchedule(row scanner) (s domain.Schedule, err error) {
+	err = row.Scan(&s.ID, &s.Title, jsonInto(&s.Rule), jsonInto(&s.Target),
+		&s.Version, &s.State, maybeWhen(&s.NextAt), maybeWhen(&s.LastSlot), &s.ConsecutiveFailures, when(&s.CreatedAt), when(&s.UpdatedAt), &s.ActiveRunID)
+	return
+}
+
+func (r repository) Schedules(q domain.PageQuery) (domain.Page[domain.Schedule], error) {
+	return readPage(r, scanSchedule, q, func(s domain.Schedule) []string { return timeKey(s.CreatedAt, s.ID) },
+		scheduleSelect, "s.created_at, s.id", defaultWorkspaceID, domain.LocalUser)
+}
+
+func (r repository) Schedule(id domain.ID) (domain.Schedule, error) {
+	return readOne(r, scanSchedule, scheduleSelect+` AND s.id=?`, defaultWorkspaceID, domain.LocalUser, id)
+}
+
+func (r repository) NextSchedule() (id domain.ID, at time.Time, err error) {
+	err = dbError(r.tx.QueryRowContext(r.ctx, `SELECT id,next_at FROM schedules WHERE workspace_id=? AND owner_id=? AND state='active'
+		ORDER BY next_at,id LIMIT 1`, defaultWorkspaceID, domain.LocalUser).Scan(&id, when(&at)))
+	return
+}
+
+func (r repository) InsertSchedule(s domain.Schedule) error {
+	return r.exec(`INSERT INTO schedules(id,workspace_id,owner_id,title,rule_json,target_json,project_id,
+		version,state,next_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, defaultWorkspaceID, domain.LocalUser, s.Title, asJSON(s.Rule), asJSON(s.Target), nullZero(s.Target.ProjectID),
+		s.Version, s.State, optionalTime(s.NextAt), stamp(s.CreatedAt), stamp(s.UpdatedAt))
+}
+
+func (r repository) UpdateSchedule(s domain.Schedule) error {
+	return r.change(`UPDATE schedules SET version=?,state=?,next_at=?,last_slot=?,consecutive_failures=?,updated_at=?
+		WHERE id=? AND workspace_id=? AND owner_id=?`, domain.NotFound,
+		s.Version, s.State, optionalTime(s.NextAt), optionalTime(s.LastSlot), s.ConsecutiveFailures, stamp(s.UpdatedAt), s.ID, defaultWorkspaceID, domain.LocalUser)
+}
+
+const scheduleRunSelect = `SELECT r.id,r.schedule_id,r.version,r.trigger_kind,r.state,r.scheduled_at,r.started_at,r.finished_at,
+	r.missed,r.reason,COALESCE(r.direct_chat_id,''),COALESCE(r.message_id,''),COALESCE(r.turn_id,''),r.removed_count,r.dead_letter,r.archived_at
+	FROM schedule_runs r CROSS JOIN schedules s ON s.id=r.schedule_id WHERE s.workspace_id=? AND s.owner_id=?`
+
+func scanScheduleRun(row scanner) (x domain.ScheduleRun, err error) {
+	err = row.Scan(&x.ID, &x.ScheduleID, &x.Version, &x.Trigger, &x.State, when(&x.ScheduledAt), when(&x.StartedAt), maybeWhen(&x.FinishedAt),
+		&x.Missed, &x.Reason, &x.DirectChatID, &x.MessageID, &x.TurnID, &x.RemovedCount, &x.DeadLetter, maybeWhen(&x.ArchivedAt))
+	return
+}
+
+func (r repository) ScheduleRun(id domain.ID) (domain.ScheduleRun, error) {
+	return readOne(r, scanScheduleRun, scheduleRunSelect+` AND r.id=?`, defaultWorkspaceID, domain.LocalUser, id)
+}
+
+func (r repository) ScheduledDirectTurn(id domain.ID) (domain.ScheduleRun, error) {
+	return readOne(r, scanScheduleRun, scheduleRunSelect+` AND r.turn_id=?`, defaultWorkspaceID, domain.LocalUser, id)
+}
+
+func (r repository) PendingScheduleRuns() ([]domain.ScheduleRun, error) {
+	return readList(r, scanScheduleRun, scheduleRunSelect+` AND r.state='running' AND r.turn_id IS NULL
+		ORDER BY r.started_at,r.id LIMIT 16`, defaultWorkspaceID, domain.LocalUser)
+}
+
+func scheduleRunCursor(run domain.ScheduleRun) []string { return timeKey(run.StartedAt, run.ID) }
+
+func (r repository) ScheduleRuns(id domain.ID, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
+	return readPage(r, scanScheduleRun, q, scheduleRunCursor, scheduleRunSelect+` AND r.schedule_id=?`,
+		"r.started_at, r.id", defaultWorkspaceID, domain.LocalUser, id)
+}
+
+func (r repository) ScheduleFailures(archived bool, q domain.PageQuery) (domain.Page[domain.ScheduleRun], error) {
+	return readPage(r, scanScheduleRun, q, scheduleRunCursor, scheduleRunSelect+` AND r.dead_letter=1 AND (r.archived_at IS NOT NULL)=?`,
+		"r.started_at, r.id", defaultWorkspaceID, domain.LocalUser, archived)
+}
+
+func (r repository) InsertScheduleRun(run domain.ScheduleRun, slot string) error {
+	return r.exec(`INSERT INTO schedule_runs(id,schedule_id,version,slot,trigger_kind,state,scheduled_at,started_at,finished_at,
+		missed,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, run.ID, run.ScheduleID, run.Version, slot, run.Trigger, run.State,
+		stamp(run.ScheduledAt), stamp(run.StartedAt), optionalTime(run.FinishedAt), run.Missed, run.Reason)
+}
+
+func (r repository) UpdateScheduleRun(run domain.ScheduleRun) error {
+	return r.change(`UPDATE schedule_runs SET state=?,finished_at=?,reason=?,direct_chat_id=?,message_id=?,turn_id=?,
+		removed_count=?,dead_letter=?,archived_at=? WHERE id=? AND schedule_id=? AND version=?`, domain.PreconditionFailed,
+		run.State, optionalTime(run.FinishedAt), run.Reason, nullZero(run.DirectChatID), nullZero(run.MessageID),
+		nullZero(run.TurnID), run.RemovedCount, run.DeadLetter, optionalTime(run.ArchivedAt), run.ID, run.ScheduleID, run.Version)
+}

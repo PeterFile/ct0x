@@ -168,7 +168,7 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
       tree={tree} owner={worktreeOwner(attempt, tree)} onSyncFailure={refresh}
       identifier={title} running={running} context={{ ...context, readOnly: !tree.current || blocked || (!!pending && pending !== endpoint + "/apply-worktree") }}
       write={write} trigger={action.trigger} onClose={close} />}
-    {active && action?.kind === "discard" && <WorktreeDiscardDialog endpoint={discard} attempt={attempt} taskTitle={taskTitle} identifier={title}
+    {active && action?.kind === "discard" && <WorktreeDiscardDialog key={actionKey} endpoint={discard} attempt={attempt} taskTitle={taskTitle} identifier={title}
       context={{ ...context, readOnly: blocked || (!!pending && pending !== discard) }} write={write} trigger={action.trigger}
       onClose={close} onDiscard={removeTree} />}
   </article>;

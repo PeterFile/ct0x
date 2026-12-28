@@ -1,4 +1,5 @@
 import type { Message, RunChanges } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import "./write-receipt.css";
 
 const correction = "更正上一条消息中的写入结果。";
@@ -19,10 +20,9 @@ function excerpt(text: string, limit: number) {
 function FileList({ paths }: { paths: string }) {
   const cropped = paths.endsWith("…");
   if (paths.length <= 140 && !cropped) return <p>已写入 <code>{paths}</code></p>;
-  return <details>
-    <summary>展开已写入文件{cropped && " 清单已截断"}</summary>
+  return <Disclosure variant="plain" label={<>展开已写入文件{cropped && " 清单已截断"}</>}>
     <code>{paths}</code>
-  </details>;
+  </Disclosure>;
 }
 
 const fileIssues = new Set([
@@ -93,20 +93,18 @@ export function writeReceipt(message: Message, records?: RunChanges[]) {
       {cropped && <span>问题清单已截断</span>}
     </p>
     {scope && <p>{scope}</p>}
-    <details>
-      <summary>已保留本轮文件 恢复位置</summary>
+    <Disclosure variant="plain" label="已保留本轮文件 恢复位置">
       <p>工作台数据目录下的 <code>{location}</code></p>
       <p><code>work</code>　成员版本</p>
       <p><code>recovery</code>　基线和写入记录</p>
-    </details>
+    </Disclosure>
     {!!reasons.length && <ul>{reasons.map((text, i) => <li key={i}>
       <code>{issues[i]}</code> {text}
     </li>)}</ul>}
     {last && <p>{last}</p>}
     {paths && <FileList paths={paths} />}
-    <details>
-      <summary>原始回执</summary>
+    <Disclosure variant="plain" label="原始回执">
       <p>{message.content}</p>
-    </details>
+    </Disclosure>
   </div>;
 }

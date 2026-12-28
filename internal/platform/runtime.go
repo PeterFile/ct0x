@@ -58,6 +58,9 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	var recovery []domain.Turn
 	if err := s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+		if err := tx.RecoverInspections(now()); err != nil {
+			return err
+		}
 		if err := tx.WithdrawNativeQuestions(now()); err != nil {
 			return err
 		}
@@ -146,6 +149,7 @@ func (s *Service) Start(ctx context.Context) error {
 	})
 	s.wg.Go(func() { s.scheduleSteers(ctx) })
 	s.wg.Go(func() { s.schedulePublications(ctx) })
+	s.wg.Go(func() { s.scheduleWork(ctx) })
 	s.wg.Go(func() { s.initializeBotDocuments(ctx) })
 	s.wg.Go(func() { s.reconcileInterruptedRuns(ctx) })
 	skillState := make(skillScanState)

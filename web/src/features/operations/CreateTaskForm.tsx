@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { pendingWrites } from "../../api/client";
@@ -124,9 +125,8 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
       change({ repository_ids, showOptions: draft.showOptions || (!!repository_ids && !assignee && !context.taskProject?.defaultMemberID) })} />
     <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
       selected={draft.depends_on ?? []} disabled={write.busy} onChange={depends_on => change({ depends_on })} />
-    {missing && !context.loadingMembers && <p className="ui-callout" data-tone="danger" role="alert">
-      负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。
-    </p>}
+    {missing && !context.loadingMembers && <AlertBanner variant="danger" size="sm"
+      title="负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。" />}
     {!write.busy && pending.length > 0 && <p role="status" className="task-create-pending">
       {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。使用当前草稿将另建子区。"}可在「写入待确认」中核对。
     </p>}

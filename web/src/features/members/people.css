@@ -66,13 +66,6 @@
   min-width: 0;
   max-width: 100%;
 }
-.member-identity .member-status {
-  min-height: 18px;
-  padding: 0 6px;
-  font-size: var(--text-micro);
-  line-height: 18px;
-  flex: none;
-}
 .member-identity :is(.roster-name, .roster-role) {
   min-width: 0;
   max-width: 100%;
@@ -163,24 +156,14 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.people-empty {
-  margin: 40px auto;
-  max-width: 24rem;
-  text-align: center;
-  color: var(--color-muted);
-  font-size: var(--text-small);
-}
-.people-empty p {
-  color: var(--color-heading);
-  margin: 12px 0 4px;
-  font-weight: var(--weight-semibold);
-}
+.people-empty { margin: 40px auto; }
 
 .profiles { container-type: inline-size; }
+.profiles :is(.catalog-results, .template-results):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
 .profile-list-heading > button:first-of-type { margin-inline-start: auto; }
-.profiles-error { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; overflow-wrap: anywhere; }
-.profiles .people-empty { margin: 4px 0; max-width: none; text-align: start; }
-.profiles .people-empty p { margin-top: 0; }
 .profiles h1 { display: inline-flex; align-items: center; gap: 10px; }
 .profiles h1 svg { color: var(--color-muted); }
 .profile-list {
@@ -352,7 +335,7 @@
   border-top: var(--border-rule);
   margin-top: 6px;
 }
-.bot-templates button {
+.bot-templates button:not(:where(.ui-kit[role=alert] *)) {
   display: flex;
   align-items: center;
   justify-content: start;
@@ -362,7 +345,7 @@
   padding: 8px;
   text-align: start;
 }
-.bot-templates button:is(:hover, :focus-visible) { background: var(--color-hover-strong); }
+.bot-templates button:not(:where(.ui-kit[role=alert] *)):is(:hover, :focus-visible) { background: var(--color-hover-strong); }
 .bot-templates [role=group] > button { align-items: flex-start; min-width: 0; }
 .bot-templates .template-description {
   display: grid;
@@ -390,7 +373,7 @@
 .template-description .profile-summary { gap: 5px; }
 .template-description .profile-summary .ops-provider-icon { flex: none; }
 .template-description .profile-summary :is(.ops-provider-icon, img) { width: 15px; height: 15px; }
-.template-results > :is(p, div[role=alert]) { padding: 12px 6px; overflow-wrap: anywhere; }
+.template-results > :is(p, div[role=alert]):not(.ui-kit) { padding: 12px 6px; overflow-wrap: anywhere; }
 .template-warning, .template-results > p { font-size: var(--text-meta); color: var(--color-secondary); }
 .bot-templates > button { color: var(--color-secondary); }
 @media (pointer: coarse) {

@@ -92,21 +92,26 @@ func accountAuthPresent(home, name string, systemCredentials func() bool) bool {
 }
 
 func codexLoginState(c *codexProtocol) domain.AccountState {
+	state, _ := codexLoginEvidence(c)
+	return state
+}
+
+func codexLoginEvidence(c *codexProtocol) (domain.AccountState, bool) {
 	data, err := c.call("account/read", map[string]bool{"refreshToken": false}, nil)
 	var acct struct {
 		Account            *struct{ Type string }
 		RequiresOpenaiAuth *bool
 	}
 	if err != nil || json.Unmarshal(data, &acct) != nil || acct.RequiresOpenaiAuth == nil {
-		return domain.AccountUnknown
+		return domain.AccountUnknown, false
 	}
 	if acct.Account != nil && acct.Account.Type != "" {
-		return domain.AccountLoggedIn
+		return domain.AccountLoggedIn, *acct.RequiresOpenaiAuth && acct.Account.Type == "chatgpt"
 	}
 	if !*acct.RequiresOpenaiAuth {
-		return domain.AccountNotRequired
+		return domain.AccountNotRequired, false
 	}
-	return domain.AccountLoggedOut
+	return domain.AccountLoggedOut, false
 }
 
 func namedPiProbeEnvironment(source, dir string) []string {
