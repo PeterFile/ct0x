@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
 import { Button } from "../../ui/Button";
 import { StatCard } from "../../ui/StatCard";
@@ -12,16 +13,25 @@ const bases = { actual: "实际", estimated: "估算", subscription: "订阅等�
 
 export const count = number.format;
 
+export function tokenParts(value: UsageTokens, unknownWrites = 0) {
+  return [
+    { name: "输入", value: value.input },
+    { name: "输出", value: value.output },
+    { name: "缓存读取", value: value.cache_read },
+    { name: "缓存写入", value: unknownWrites && !value.cache_write ? undefined : value.cache_write },
+  ];
+}
+
 export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { value: UsageTokens; unknownWrites?: number; bar?: boolean }) {
   const total = totalTokens(value);
-  const segments = [value.input, value.output, value.cache_read, value.cache_write];
+  const segments = tokenParts(value, unknownWrites);
   return <>
     {bar && total > 0 && <div className="usage-bar" aria-hidden="true">
-      {segments.map((amount, index) => amount > 0 && <span key={index} data-segment={index} style={{ flexGrow: amount }} />)}
+      {segments.map(({ value: amount }, index) => amount !== undefined && amount > 0 && <span key={index} data-segment={index} style={{ flexGrow: amount }} />)}
     </div>}
     <dl className="usage-numbers" aria-label="Token 构成">
-      {["输入", "输出", "缓存读取", "缓存写入"].map((label, index) => {
-        const amount = index === 3 && unknownWrites && !value.cache_write ? "未知" : count(segments[index]);
+      {segments.map(({ name: label, value }) => {
+        const amount = value === undefined ? "未知" : count(value);
         return <StatCard key={label} as="definition" label={label} value={amount} long={amount.length > 14} />;
       })}
     </dl>
@@ -53,14 +63,14 @@ function Costs({ totals }: { totals: UsageTotals }) {
   </dl>;
 }
 
-export function UsageSummary({ totals, showTotal = true }: { totals: UsageTotals; showTotal?: boolean }) {
+export function UsageSummary({ totals, showTotal = true, breakdown }: { totals: UsageTotals; showTotal?: boolean; breakdown?: ReactNode }) {
   const amount = count(totalTokens(totals));
   return <div className="usage-summary" role="group" aria-label="累计用量">
     <div className="usage-overview">
       {showTotal && <dl><StatCard as="definition" label="Token" value={amount} long={amount.length > 14} /></dl>}
       <span>{count(totals.calls)} 次调用 {count(totals.aggregates)} 条汇总</span>
     </div>
-    <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />
+    {breakdown ?? <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />}
     {!!totals.unknown_cache_writes && <small>{count(totals.unknown_cache_writes)} 条记录未拆分缓存写入，已计入输入。</small>}
     <Costs totals={totals} />
     {turnCostNotes(totals.turn_costs).map(note => <small key={note}>{note}</small>)}

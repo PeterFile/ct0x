@@ -7,11 +7,12 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Progress } from "../../ui/Progress";
+import { TokenBudget, TokenDistribution } from "../../ui/TokenBudget";
 import { Data } from "../../ui/ReadState";
 import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import type { CompactionRecord, Scope, Session, SessionContext, SessionWindow } from "../../api/types";
 import { totalTokens, type UsageReport, type UsageRow } from "../../api/usage";
-import { CostLimits, count, UsageRecords, UsageSummary } from "../usage/UsageFacts";
+import { CostLimits, count, tokenParts, UsageRecords, UsageSummary } from "../usage/UsageFacts";
 import { channelPath, id, query, usePage, useRead, type PanelContext, type Write } from "./shared";
 import { SidebarLogs } from "./SessionLogs";
 import "./sessions.css";
@@ -37,28 +38,23 @@ function WindowMeter({ data, loading, error, retry }: {
   const used = reading(sample?.latest_tokens);
   const limit = reading(sample?.window_tokens) || undefined;
   const percentage = used !== undefined && limit !== undefined ? ratio.format(used / limit) : undefined;
+  const over = used !== undefined && limit !== undefined && used > limit;
   return <section className="session-window" aria-label="上下文占用" aria-busy={loading}>
-    <div className="session-line">
-      <h4>上下文占用</h4>
-      {sample && <span className="session-reading">
-        <small data-basis={sample.basis}>{basis[sample.basis] ?? "依据未知"}</small>
-        {percentage && <strong>{percentage}</strong>}
-      </span>}
-    </div>
-    <Data label="会话上下文" data={data} loading={loading} error={error} retry={retry}>
-      {sample ? <>
-        {percentage && <Progress role="meter" aria-label="上下文占用" value={used} max={limit} size="sm" tone="accent"
-          showValue={false} valueText={`${amount(used)} / ${amount(limit)} Token，${percentage}`} />}
-        <div className="session-capacity">
-          <span>{amount(used)} / {amount(limit)} Token</span>
-          <span>本轮峰值 {amount(reading(sample.peak_tokens))}</span>
-        </div>
-        <div className="session-sample">
-          <span>{sample.model || "模型未知"}</span>
-          <TimeHint at={sample.observed_at} short className="session-time" empty="时间未检测" fallbackAsText />
-        </div>
-      </> : <p className="session-note">暂无可核对的上下文回执</p>}
-    </Data>
+    <TokenBudget title={<h4>上下文占用</h4>} subtitle={sample && <span data-basis={sample.basis}>{basis[sample.basis] ?? "依据未知"}</span>}
+      summary={sample ? { value: amount(used), suffix: `/ ${amount(limit)} Token`, percent: percentage } : null}>
+      <Data label="会话上下文" data={data} loading={loading} error={error} retry={retry}>
+        {sample ? <>
+          {percentage && <Progress role="meter" aria-label="上下文占用" value={used} max={limit} size="lg" tone={over ? "danger" : "default"}
+            showValue={false} valueText={`${amount(used)} / ${amount(limit)} Token，${percentage}`} />}
+          {over && <span className="session-over">超出窗口 {amount(used - limit)} Token</span>}
+          <div className="session-capacity">本轮峰值 {amount(reading(sample.peak_tokens))}</div>
+          <div className="session-sample">
+            <span>{sample.model || "模型未知"}</span>
+            <TimeHint at={sample.observed_at} short className="session-time" empty="时间未检测" fallbackAsText />
+          </div>
+        </> : <p className="session-note">暂无可核对的上下文回执</p>}
+      </Data>
+    </TokenBudget>
   </section>;
 }
 
@@ -145,20 +141,22 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
   const total = data ? data.totals.calls + data.totals.aggregates : 0;
   const mismatch = data && !matchesUsage(data.items ?? [], session, context);
   const verified = data && !mismatch && total > 0;
+  const tokens = verified ? totalTokens(data.totals) : 0;
+  const parts = verified ? tokenParts(data.totals, data.totals.unknown_cache_writes) : [];
   return <section className="session-usage" aria-label="累计消耗" hidden={!ready}>
-    <div className="session-line">
-      <h4>本代累计消耗</h4>
-      {verified && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
-    </div>
+    <TokenBudget title={<h4>本代累计消耗</h4>} subtitle={verified && "含运行与压缩用量"}
+      summary={verified ? { value: count(tokens), suffix: "Token" } : null}>
+      {verified && <TokenDistribution parts={parts} total={tokens} />}
+    </TokenBudget>
     {loading ? <p role="status" className="session-note">正在读取本代用量…</p> :
       error ? <p role="alert">用量读取失败：{error}</p> :
         mismatch ? <p role="alert">用量明细与当前会话不符，无法核实本代消耗。</p> :
           data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
     {(error || mismatch) && <Button variant="secondary" type="button" onClick={retry} disabled={loading}>重试读取用量</Button>}
     {verified && <>
-      <p className="session-note">含运行与压缩用量</p>
       <Disclosure label={<>用量构成与费用<CostLimits totals={data.totals} /></>}>
-        <UsageSummary totals={data.totals} showTotal={false} />
+        <UsageSummary totals={data.totals} showTotal={false}
+          breakdown={<TokenDistribution parts={parts} total={tokens} formatValue={count} rows />} />
       </Disclosure>
     </>}
     {data && total > 0 && <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>

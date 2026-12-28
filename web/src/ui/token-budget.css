@@ -536,3 +536,40 @@
     border: 2px solid Highlight;
   }
 }
+
+.ui-token-usage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+}
+.ui-token-usage .ui-token-budget-heading { gap: 10px; }
+.ui-token-usage .ui-token-budget-icon { width: 34px; height: 34px; }
+.ui-token-usage .ui-token-budget-title { font-size: 15px; }
+.ui-token-usage .ui-token-budget-subtitle { font-size: 12px; }
+.ui-token-usage .ui-token-budget-hero { margin-top: 2px; gap: 4px 10px; }
+.ui-token-usage .ui-token-budget-total { flex-wrap: wrap; overflow-wrap: anywhere; }
+.ui-token-usage .ui-token-budget-total-value { font-size: 24px; }
+.ui-token-usage .ui-token-budget-total-suffix, .ui-token-usage .ui-token-budget-used-percent { font-size: 13px; }
+.ui-token-usage .ui-token-budget-list { gap: 10px; }
+.ui-token-share {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 8px;
+}
+.ui-token-share dt {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.ui-token-share dd { display: contents; }
+.ui-token-share .ui-token-budget-entry-ratio {
+  min-width: 0;
+  text-align: end;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ui-token-share .ui-token-budget-badge { padding: 0 6px; font-variant-numeric: tabular-nums; }
+.ui-token-share .ui-token-budget-row-track { grid-column: 1 / -1; }

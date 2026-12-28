@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MotionConfig } from "motion/react";
 import { expect, it, vi } from "vitest";
-import { TokenBudget, type TokenBudgetGroup } from "./TokenBudget";
+import { TokenBudget, TokenDistribution, type TokenBudgetGroup } from "./TokenBudget";
 
 const teamGroup: TokenBudgetGroup = {
   id: "teams",
@@ -27,6 +27,23 @@ const agentGroup: TokenBudgetGroup = {
     { id: "sales-agent", name: "线索跟进", detail: "销售", used: 1_800_000, limit: 4_000_000, color: "#9c6bff" },
   ],
 };
+
+it("使用量摘要只呈现已知的构成和比率，零总数与未知项没有百分比或预警操作", () => {
+  const parts = [{ name: "输入", value: 90 }, { name: "输出", value: 10 }, { name: "缓存写入" }];
+  const { rerender } = render(<TokenBudget title="累计消耗" summary={{ value: "100", suffix: "Token" }}>
+    <TokenDistribution parts={parts} total={100} rows />
+  </TokenBudget>);
+  expect(screen.getByText("90%")).toBeVisible();
+  expect(screen.getByText("10%")).toBeVisible();
+  expect(screen.getByText("缓存写入").nextElementSibling).toHaveTextContent(/^未知$/);
+  expect(screen.queryByRole("slider")).toBeNull();
+  expect(screen.queryByRole("tab")).toBeNull();
+  rerender(<TokenBudget title="累计消耗" summary={{ value: "0", suffix: "Token" }}>
+    <TokenDistribution parts={[{ name: "输入", value: 0 }, { name: "缓存写入" }]} total={0} rows />
+  </TokenBudget>);
+  expect(screen.getByText("输入").nextElementSibling).toHaveTextContent(/^0$/);
+  expect(screen.queryByText(/%|NaN|Infinity/)).toBeNull();
+});
 
 it("渲染总配额、分段总条、预测文案、条目列表，并按 80% 阈值统计达预警与超额数", () => {
   const { container } = render(

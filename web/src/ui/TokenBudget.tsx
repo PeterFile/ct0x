@@ -12,6 +12,7 @@ import {
 } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { Bell, Coins } from "lucide-react";
+import { formatProgressPercent } from "./Progress";
 import { useReduce } from "./useReduce";
 import "./token-budget.css";
 
@@ -120,8 +121,7 @@ function defaultFormatAlertSummary(pastCount: number, overCount: number): ReactN
   return `${pastCount} 项达预警，${overCount} 项超额`;
 }
 
-function resolveColor(entry: TokenBudgetEntry, index: number): string {
-  if (entry.color) return entry.color;
+function resolveColor(index: number): string {
   return DEFAULT_PALETTE[Math.min(index, DEFAULT_PALETTE.length - 1)];
 }
 
@@ -224,7 +224,111 @@ function BudgetGroupPanel({
   );
 }
 
-export function TokenBudget({
+type Heading = Pick<TokenBudgetProps, "title" | "subtitle" | "icon">;
+type Total = { value: string; suffix: ReactNode; percent?: ReactNode };
+type UsageProps = Heading & {
+  summary: Total | null;
+  children?: ReactNode;
+  className?: string;
+};
+
+function BudgetHeading({ title, subtitle, icon, titleId }: Heading & { titleId?: string }) {
+  return (
+    <div className="ui-token-budget-heading">
+      <div className="ui-token-budget-icon" aria-hidden="true">
+        {icon ?? <Coins size={18} strokeWidth={1.75} aria-hidden="true" />}
+      </div>
+      <div className="ui-token-budget-titles">
+        <div id={titleId} className="ui-token-budget-title">
+          {title}
+        </div>
+        {subtitle != null && subtitle !== false ? (
+          <div className="ui-token-budget-subtitle">{subtitle}</div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function BudgetTotal({ value, suffix, percent }: Total) {
+  return <div className="ui-token-budget-hero">
+    <div className="ui-token-budget-total">
+      <span className="ui-token-budget-total-value">{value}</span>{" "}
+      <span className="ui-token-budget-total-suffix">{suffix}</span>
+    </div>
+    {percent != null && <span className="ui-token-budget-used-percent">{percent}</span>}
+  </div>;
+}
+
+function BudgetSegments({ segments, reduce }: {
+  segments: readonly { id: string; color: string; widthPercent: number }[];
+  reduce: boolean;
+}) {
+  return (
+    <div className="ui-token-budget-stacked" aria-hidden="true">
+      {segments.map((segment) => (
+        <motion.div
+          key={segment.id}
+          className="ui-token-budget-segment"
+          data-segment-id={segment.id}
+          style={{ backgroundColor: segment.color }}
+          initial={false}
+          animate={{ width: `${segment.widthPercent}%` }}
+          transition={reduce ? INSTANT : BAR_SPRING}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function TokenDistribution({ parts, total, formatValue = defaultFormatValue, rows = false }: {
+  parts: readonly { name: string; value?: number }[];
+  total: number;
+  formatValue?: (value: number) => string;
+  rows?: boolean;
+}) {
+  const reduce = useReduce();
+  if (!rows) {
+    if (!total) return null;
+    const segments = parts.flatMap(({ name, value }, index) => value ? [{
+      id: name, color: resolveColor(index), widthPercent: value / total * 100,
+    }] : []);
+    return <BudgetSegments segments={segments} reduce={reduce} />;
+  }
+  return <dl className="ui-token-budget-list" aria-label="Token 构成">
+    {parts.map(({ name, value }, index) => {
+      const percent = value !== undefined && total > 0 ? value / total * 100 : undefined;
+      const color = resolveColor(index);
+      return <div key={name} className="ui-token-share">
+        <dt className="ui-token-budget-entry-name">
+          <span className="ui-token-budget-dot" style={{ backgroundColor: color }} aria-hidden="true" />
+          {name}
+        </dt>
+        <dd>
+          <span className="ui-token-budget-entry-ratio">{value === undefined ? "未知" : formatValue(value)}</span>
+          {percent !== undefined && <span className="ui-token-budget-badge">{formatProgressPercent(percent)}</span>}
+          {percent !== undefined && <div className="ui-token-budget-row-track" aria-hidden="true">
+            <motion.div className="ui-token-budget-row-fill" initial={false}
+              style={{ backgroundColor: color }} animate={{ width: percent + "%" }} transition={reduce ? INSTANT : BAR_SPRING} />
+          </div>}
+        </dd>
+      </div>;
+    })}
+  </dl>;
+}
+
+export function TokenBudget(props: TokenBudgetProps | UsageProps) {
+  const reduce = useReduce();
+  if (!("summary" in props)) return <GroupedBudget {...props} reduce={reduce} />;
+  return <div className={`ui-kit ui-token-budget ui-token-usage ${props.className ?? ""}`.trim()} data-reduce={reduce || undefined}>
+    <BudgetHeading title={props.title} subtitle={props.subtitle} icon={props.icon} />
+    {props.summary && <BudgetTotal {...props.summary} />}
+    {props.children}
+  </div>;
+}
+
+function GroupedBudget({
+  reduce,
   title,
   subtitle,
   icon,
@@ -250,9 +354,8 @@ export function TokenBudget({
   overLabel = "超额",
   sliderAriaLabel = "预警阈值",
   className = "",
-}: TokenBudgetProps) {
+}: TokenBudgetProps & { reduce: boolean }) {
   const uid = useId();
-  const reduce = useReduce();
   const titleId = `${uid}-title`;
 
   const min = Number.isFinite(minThreshold) ? minThreshold : 50;
@@ -305,7 +408,7 @@ export function TokenBudget({
         const status: EntryStatus = over ? "over" : past ? "warning" : "normal";
         return {
           entry,
-          color: resolveColor(entry, index),
+          color: entry.color || resolveColor(index),
           ratio,
           fillPercent: Math.min(100, percentValue),
           displayPercent: Math.round(percentValue),
@@ -439,19 +542,7 @@ export function TokenBudget({
       data-reduce={reduce || undefined}
     >
       <header className="ui-token-budget-header">
-        <div className="ui-token-budget-heading">
-          <div className="ui-token-budget-icon" aria-hidden="true">
-            {icon ?? <Coins size={18} strokeWidth={1.75} aria-hidden="true" />}
-          </div>
-          <div className="ui-token-budget-titles">
-            <div id={titleId} className="ui-token-budget-title">
-              {title}
-            </div>
-            {subtitle != null && subtitle !== false ? (
-              <div className="ui-token-budget-subtitle">{subtitle}</div>
-            ) : null}
-          </div>
-        </div>
+        <BudgetHeading title={title} subtitle={subtitle} icon={icon} titleId={titleId} />
         {hasTabs ? (
           <div
             className="ui-token-budget-tabs"
@@ -490,30 +581,11 @@ export function TokenBudget({
         ) : null}
       </header>
 
-      <div className="ui-token-budget-hero">
-        <div className="ui-token-budget-total">
-          <span className="ui-token-budget-total-value">{formatValue(resolvedTotalUsed)}</span>
-          <span className="ui-token-budget-total-suffix">
-            {formatTotalSuffix(formatValue(safeLimit))}
-          </span>
-        </div>
-        <span className="ui-token-budget-used-percent">{formatUsedPercent(usedPercent)}</span>
-      </div>
+      <BudgetTotal value={formatValue(resolvedTotalUsed)} suffix={formatTotalSuffix(formatValue(safeLimit))}
+        percent={formatUsedPercent(usedPercent)} />
 
       <div className="ui-token-budget-overview">
-        <div className="ui-token-budget-stacked" aria-hidden="true">
-          {segments.map((segment) => (
-            <motion.div
-              key={segment.id}
-              className="ui-token-budget-segment"
-              data-segment-id={segment.id}
-              style={{ backgroundColor: segment.color }}
-              initial={false}
-              animate={{ width: `${segment.widthPercent}%` }}
-              transition={reduce ? INSTANT : BAR_SPRING}
-            />
-          ))}
-        </div>
+        <BudgetSegments segments={segments} reduce={reduce} />
         <span
           className="ui-token-budget-overview-tick"
           data-threshold={threshold}
