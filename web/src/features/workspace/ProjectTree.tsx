@@ -361,7 +361,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
             <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
             <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
           </>}
-          {onCollapse && <button type="button" className="icon-button" aria-controls="project-list" aria-label="折叠侧栏" data-tip="折叠侧栏" onClick={onCollapse}>
+          {onCollapse && <button type="button" className="icon-button" aria-controls="project-list" aria-label="折叠侧栏" data-tip="折叠" onClick={onCollapse}>
             <Icon name="panelLeftClose" size={16} />
           </button>}
         </div>

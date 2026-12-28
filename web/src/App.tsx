@@ -1159,7 +1159,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     </section> : null)}
     </>}
     header={<header className="im-chat-header" ref={measure}>
-      {!treeVisible && <button ref={sidebarToggle} type="button" className="icon-button" aria-label="展开侧栏" data-tip="展开侧栏"
+      {!treeVisible && <button ref={sidebarToggle} type="button" className="icon-button" aria-label="展开侧栏" data-tip="展开"
         aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></button>}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name">
