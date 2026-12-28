@@ -347,7 +347,7 @@ it("原私聊读取失败可重读，确认不可用后重新定位只读取私�
   state.unavailable = true;
   history.replaceState(null, "", "#aw?direct=" + first + "&message=original");
   render(<App />);
-  const pane = within(screen.getByRole("region", { name: "私聊" }));
+  const pane = within(within(screen.getByRole("main")).getByRole("region", { name: "私聊" }));
   expect(await pane.findByRole("alert")).toHaveTextContent("私聊读取失败");
   expect(pane.queryByRole("button", { name: "重新定位" })).toBeNull();
   const projectReads = () => reads.filter(url => url.pathname === base + "/projects").length;
