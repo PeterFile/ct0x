@@ -1,10 +1,11 @@
-import { Fragment, useState } from "react";
+import { Fragment } from "react";
 import { channelPath, query, request } from "../../api/client";
 import type { Decision, InboxMessage, Scope } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { FilePreview, MessageContent, plainMessageExcerpt, type PreviewReference } from "../chat/MessageContent";
 import { Button } from "../../ui/Button";
+import { useDialogEntry } from "../../ui/Dialog";
 import { Data } from "../../ui/ReadState";
 import { usePage } from "../operations/shared";
 import { questionPreview } from "./inboxData";
@@ -17,7 +18,7 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
   scope: Scope & { subarea_id?: string }; mentions: boolean; revision: number; onJump: (scope: Scope, message: string) => void;
 }) {
   const path = channelPath(scope);
-  const [preview, setPreview] = useState<PreviewReference>();
+  const [preview, setPreview, previewKey] = useDialogEntry<PreviewReference>();
   const page = usePage<InboxMessage>({ members: [], request, revision }, query(path + "/inbox", { limit: 10, mentions, subarea_id: scope.subarea_id }));
   return <Data {...page} label="消息预览">
     {page.data?.items.map((message, index, items) => {
@@ -53,6 +54,6 @@ export function InboxMessages({ scope, mentions, revision, onJump, decisions, on
     })}
     {page.data && !page.data.items.length && <p className="muted">本页消息已读</p>}
     {page.controls}
-    {preview && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
+    {preview && <FilePreview key={previewKey} reference={preview} onClose={() => setPreview(undefined)} />}
   </Data>;
 }

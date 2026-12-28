@@ -1,0 +1,48 @@
+.ui-hover-card-root {
+  position: relative;
+  display: inline-block;
+}
+
+.ui-hover-card {
+  z-index: var(--layer-popover, 20);
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--color-control-rule);
+  box-shadow: var(--shadow-composer-popover);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.ui-hover-card::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  height: 12px;
+}
+
+.ui-hover-card[data-placement="bottom"]::before {
+  top: -10px;
+}
+
+.ui-hover-card[data-placement="top"]::before {
+  bottom: -10px;
+}
+
+.ui-hover-card[inert] {
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .ui-hover-card {
+    border: 1px solid CanvasText;
+  }
+}

@@ -151,28 +151,6 @@
   letter-spacing: -0.02em;
   color: var(--color-heading);
 }
-.session-window meter {
-  appearance: none;
-  width: 100%;
-  height: 4px;
-  background: var(--color-control);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-}
-.session-window meter::-webkit-meter-bar {
-  height: 4px;
-  border: 0;
-  background: var(--color-control);
-  border-radius: var(--radius-pill);
-}
-.session-window meter::-webkit-meter-optimum-value {
-  border-radius: var(--radius-pill);
-  background: var(--color-indicator);
-}
-.session-window meter::-moz-meter-bar {
-  border-radius: var(--radius-pill);
-  background: var(--color-indicator);
-}
 .session-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

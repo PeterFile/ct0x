@@ -178,3 +178,28 @@ it("从项目入口浏览和切换目录，取消时不提交", async () => {
   expect(write).toHaveBeenNthCalledWith(3, reviewPath);
   expect(screen.getByRole("textbox", { name: "本机目录路径（必选）" })).toHaveValue(reviewPath);
 });
+
+it("目录退出时立即回到同一入口，再次浏览不沿用未提交地址或旧的动画回调", async () => {
+  const read = vi.fn().mockResolvedValue({ node_id: "local", path: home, items: [], selectable: true, truncated: false });
+  const select = vi.fn();
+  render(<DirectoryField label="本机目录路径" path="" onSelect={select} read={read} />);
+  const trigger = screen.getByRole("button", { name: "浏览本机目录" });
+  fireEvent.click(trigger);
+  const previous = screen.getByRole("dialog");
+  await within(previous).findByText(home);
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  Object.defineProperty(previous, "getAnimations", { value: () => [{ finished }] });
+  fireEvent.change(within(previous).getByLabelText("绝对路径"), { target: { value: "/draft" } });
+  fireEvent(previous, new Event("cancel", { cancelable: true }));
+  expect(trigger).toHaveFocus();
+  expect(previous).toBeInTheDocument();
+  fireEvent.click(trigger);
+  finish();
+  const current = screen.getByRole("dialog", { name: "选择本机目录" });
+  await within(current).findByText(home);
+  expect(within(current).getByLabelText("绝对路径")).toHaveFocus();
+  expect(within(current).getByLabelText("绝对路径")).toHaveValue(home);
+  fireEvent.click(within(current).getByRole("button", { name: "选择当前目录" }));
+  expect(select).toHaveBeenCalledExactlyOnceWith(home);
+});

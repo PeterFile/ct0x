@@ -7,13 +7,11 @@
 }
 
 .constraint-notice button { font-size: var(--text-small); }
-.constraint-details.ui-dialog { width: min(560px, calc(100vw - 32px)); }
+.constraint-details { --dialog-width: min(560px, calc(100vw - 32px)); }
 .constraint-details .ui-dialog-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
 }
 .constraint-details section p { white-space: pre-wrap; }
 .constraint-details h3 {
@@ -33,10 +31,9 @@
 
 @media (pointer: coarse) {
   .constraint-notice button.button-link, .constraint-details button.button-link,
-  .constraint-details .technical-facts summary, .constraint-details .ui-dialog-header button {
+  .constraint-details .technical-facts summary, .constraint-details .ui-layer-close {
     min-height: 44px;
     min-width: 44px;
   }
   .constraint-details .technical-facts summary { line-height: 44px; }
-  .constraint-details .ui-dialog-header { padding-block: 4px; }
 }
