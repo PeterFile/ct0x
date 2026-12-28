@@ -282,3 +282,32 @@ func TestInstanceDescriptorIsCloseOnExec(t *testing.T) {
 		t.Fatalf("child CLIs could inherit the ownership descriptor: %v", errno)
 	}
 }
+
+func TestRemoteSettingsStartDisabled(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	dir := t.TempDir()
+	instance := launchInstance(t, dir, "127.0.0.1:0")
+	base := instance.url(t)
+	client := &http.Client{Timeout: 2 * time.Second}
+	req, err := http.NewRequest("GET", base+"/api/v1/remote", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-CT0X-Settings", "1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var status struct {
+		Enabled *bool             `json:"enabled"`
+		Devices []json.RawMessage `json:"devices"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil || resp.StatusCode != 200 || status.Enabled == nil || *status.Enabled || len(status.Devices) != 0 {
+		t.Fatalf("remote status on first start: HTTP %d, decode error %v", resp.StatusCode, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "remote")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected remote state on first start: %v", err)
+	}
+	instance.stop(t, false)
+}
