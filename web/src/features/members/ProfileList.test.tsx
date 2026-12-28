@@ -27,9 +27,15 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   rerender(<Profiles {...props} error="服务未响应" />);
   expect(screen.getByRole("alert")).toHaveTextContent("服务未响应");
   expect(screen.queryByText("暂无预设模板")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "重新读取模板" }));
+  const retry = screen.getByRole("button", { name: "重新读取模板" });
+  retry.focus();
+  fireEvent.click(retry);
   expect(refresh).toHaveBeenCalledOnce();
+  rerender(<Profiles {...props} error="服务未响应" updating />);
+  expect(screen.getByRole("button", { name: "正在读取…" })).toBeDisabled();
+  expect(screen.getByRole("group", { name: "预设模板列表" })).toHaveFocus();
   rerender(<Profiles {...props} profiles={[first, second]} error="服务未响应" />);
+  expect(screen.getByRole("group", { name: "预设模板列表" })).toHaveFocus();
   expect(screen.getByRole("alert")).toHaveTextContent("当前列表可能未更新");
   expect(screen.getByText("2 个模板")).toBeVisible();
   expect(row("小林").getByText("local private/id retained")).toBeVisible();

@@ -28,6 +28,8 @@ type Config struct {
 	MessageRouter  MessageRouter
 	SummaryGateway SummaryGateway
 	ExecutionNodes []ExecutionNode
+
+	InspectionModel domain.InspectionModel
 }
 
 type Service struct {
@@ -57,6 +59,7 @@ type Service struct {
 	directStreams      sync.Map
 	directQuestions    sync.Map
 	setupCancels       sync.Map
+	inspectionCancels  sync.Map
 	liveChangeSamplers sync.Map
 	quotaChecks        sync.Map
 	nativeQuestions    sync.Map
@@ -72,6 +75,7 @@ type Service struct {
 	wake               chan struct{}
 	steerWake          chan struct{}
 	publicationWake    chan struct{}
+	scheduleWake       chan struct{}
 }
 
 func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error) {
@@ -117,6 +121,7 @@ func New(cfg Config, db domain.Store, provider domain.Provider) (*Service, error
 		worktreeClaims: make(map[chan struct{}][]domain.TurnExecutionRoot),
 		heldFiles:      make(map[string]*fileGuard), terminals: make(map[domain.ID]*terminalRuntime),
 		publicationWake: make(chan struct{}, 1),
+		scheduleWake:    make(chan struct{}, 1),
 		dataIdentity:    dataIdentity, steerWake: make(chan struct{}, 1), promotionKey: promotionKey}, nil
 }
 
@@ -224,12 +229,18 @@ func validIdempotency(record domain.IdempotencyRecord) bool {
 	return record.Key != "" && len(record.PayloadSHA256) == 64
 }
 
-func commitMutation[T any](ctx context.Context, s *Service, record domain.IdempotencyRecord, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
+func commitMutation[T any](ctx context.Context, s *Service, record domain.IdempotencyRecord, guard func(domain.Transaction) error, change command[T]) (T, error) {
+	return commitWith(ctx, s.update, record, guard, change)
+}
+
+type mutationUpdate func(context.Context, func(domain.Transaction, *[]domain.Event) error) error
+
+func commitWith[T any](ctx context.Context, update mutationUpdate, record domain.IdempotencyRecord, guard func(domain.Transaction) error, change command[T]) (out T, err error) {
 	if !validIdempotency(record) {
 		return out, domain.Invalid
 	}
 	record.CreatedAt = now()
-	err = s.update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
+	err = update(ctx, func(tx domain.Transaction, events *[]domain.Event) error {
 		if guard != nil {
 			if err := guard(tx); err != nil {
 				return err

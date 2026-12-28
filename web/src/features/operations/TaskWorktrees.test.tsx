@@ -250,6 +250,39 @@ it("切换任务忽略迟到的执行与差异，不复用原合回确认", asyn
   expect(writes()).toEqual([]);
 });
 
+it("丢弃确认单独退回原仓库，退场中重开会重新核对范围并清空输入", async () => {
+  let reads = 0;
+  const { writes } = await openList(url => {
+    if (url === attempts) return { items: [pair] };
+    if (url === secondEndpoint + "/worktree/discard") return { ...discard, revision: "scope-" + ++reads };
+  }, false, ["p", "b"]);
+  const list = screen.getByRole("dialog", { name: "任务工作树" });
+  const row = within(await screen.findByRole("article", { name: /网页仓/ }));
+  const trigger = row.getByRole("button", { name: /丢弃工作树/ });
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "丢弃工作树" });
+  const input = await within(dialog).findByLabelText("确认文字");
+  const cancel = () => fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  fireEvent.compositionStart(input);
+  fireEvent.change(input, { target: { value: discard.confirmation } });
+  cancel();
+  expect(dialog).toBeVisible();
+  expect(list).not.toBeVisible();
+  fireEvent.compositionEnd(input);
+  expect(button("确认丢弃本轮工作树")).toBeEnabled();
+  const finish = holdDialogExit(dialog);
+  cancel();
+  expect(list).toBeVisible();
+  expect(trigger).toHaveFocus();
+  expect(dialog).toBeInTheDocument();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  expect(await screen.findByLabelText("确认文字")).toHaveValue("");
+  expect(button("确认丢弃本轮工作树")).toBeDisabled();
+  expect(reads).toBe(2);
+  expect(writes()).toEqual([]);
+});
+
 it("丢弃范围必须匹配任务，更新或冲突后重新输入完整确认文字", async () => {
   let stage = 0;
   const { writes, refresh } = await openList((url, method) => {

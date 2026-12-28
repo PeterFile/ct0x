@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useState } from "react";
+import { Popover } from "../../ui/Popover";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { Member, TaskDetails } from "../../api/types";
@@ -14,8 +14,6 @@ import { Button } from "../../ui/Button";
 import "./task-participants.css";
 
 const MAX_VISIBLE = 4;
-const VIEWPORT_MARGIN = 8;
-const POPOVER_GAP = 6;
 
 const participantStates: Partial<Record<string, MarkState>> = {
   执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
@@ -78,80 +76,6 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
   const entries = buildParticipants(activity, context, task);
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const open = openTaskId === task.id && entries.length > 0;
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const popoverId = useId();
-  const headingId = useId();
-
-  function closeAndFocusTrigger() {
-    setOpenTaskId(null);
-    triggerRef.current?.focus({ preventScroll: true });
-  }
-
-  useLayoutEffect(() => {
-    const trigger = triggerRef.current;
-    const popover = popoverRef.current;
-    if (!open || !trigger || !popover) return;
-
-    const position = () => {
-      const rect = trigger.getBoundingClientRect();
-      const { width, height } = popover.getBoundingClientRect();
-      const viewportWidth = window.innerWidth;
-      const viewportHeight = window.innerHeight;
-      const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN);
-      const left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), maxLeft);
-      const belowTop = rect.bottom + POPOVER_GAP;
-      const aboveTop = rect.top - height - POPOVER_GAP;
-      const fitsBelow = belowTop + height + VIEWPORT_MARGIN <= viewportHeight;
-      const rawTop = fitsBelow || aboveTop < VIEWPORT_MARGIN ? belowTop : aboveTop;
-      const maxTop = Math.max(VIEWPORT_MARGIN, viewportHeight - height - VIEWPORT_MARGIN);
-      const top = Math.min(Math.max(VIEWPORT_MARGIN, rawTop), maxTop);
-      popover.style.left = `${left}px`;
-      popover.style.top = `${top}px`;
-    };
-
-    const onScroll = (event: Event) => {
-      if (event.target instanceof Node && popover.contains(event.target)) return;
-      position();
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        !popover.contains(target) &&
-        !trigger.contains(target) &&
-        !inNestedOverlay(target)
-      ) {
-        setOpenTaskId(null);
-      }
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-      if (inNestedOverlay(event.target)) return;
-      event.preventDefault();
-      setOpenTaskId(null);
-      trigger.focus({ preventScroll: true });
-    };
-
-    position();
-    popover.focus({ preventScroll: true });
-
-    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(position) : undefined;
-    resizeObserver?.observe(popover);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", onScroll, true);
-    window.addEventListener("resize", position);
-    return () => {
-      resizeObserver?.disconnect();
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [open]);
 
   if (!entries.length) return null;
 
@@ -160,60 +84,34 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
   const overflow = entries.length - visible.length;
 
   return <div className="task-participants" role="group" aria-label="参与成员">
-    <button
-      ref={triggerRef}
-      type="button"
-      className="participant-stack-trigger"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      aria-controls={open ? popoverId : undefined}
-      aria-label={`查看参与成员，共 ${entries.length} 人`}
-      onClick={() => setOpenTaskId(current => current === task.id ? null : task.id)}
-      onKeyDown={event => {
-        if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
-        event.preventDefault();
-        event.stopPropagation();
-        closeAndFocusTrigger();
-      }}
-    >
-      <span className="participant-stack" aria-hidden="true">
-        {visible.map(entry => (
-          <span
-            key={entry.id}
-            className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
-          >
-            <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} once={entry.member ? task.id : undefined} />
+    <Popover portal aria-label="参与成员" className="participant-popover" align="start" width={268} gap={6} arrow={false}
+      initialFocus="panel" open={open} onOpenChange={next => setOpenTaskId(next ? task.id : null)} isNestedOverlay={inNestedOverlay}
+      trigger={
+        <button type="button" className="participant-stack-trigger" aria-label={`查看参与成员，共 ${entries.length} 人`}>
+          <span className="participant-stack" aria-hidden="true">
+            {visible.map(entry => (
+              <span
+                key={entry.id}
+                className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
+              >
+                <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} once={entry.member ? task.id : undefined} />
+              </span>
+            ))}
+            {overflow > 0 && <span className="participant-stack-overflow">+{overflow}</span>}
           </span>
-        ))}
-        {overflow > 0 && <span className="participant-stack-overflow">+{overflow}</span>}
-      </span>
-    </button>
-    {open && createPortal(
-      <div
-        ref={popoverRef}
-        id={popoverId}
-        className="participant-popover"
-        role="dialog"
-        aria-labelledby={headingId}
-        tabIndex={-1}
-        onKeyDown={event => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
-          if (inNestedOverlay(event.target)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          closeAndFocusTrigger();
-        }}
-      >
+        </button>
+      }>
+      {({ close }) => <>
         <div className="participant-popover-header">
           <div className="participant-popover-title">
-            <h4 id={headingId}>参与成员</h4>
+            <h4>参与成员</h4>
             <Badge size="sm">{entries.length}</Badge>
           </div>
           <Button
             type="button"
             variant="icon" className="participant-popover-close"
             aria-label="关闭参与成员列表"
-            onClick={closeAndFocusTrigger}
+            onClick={close}
           >
             <Icon name="close" size={14} />
           </Button>
@@ -249,8 +147,7 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
             </li>;
           })}
         </ul>
-      </div>,
-      document.body,
-    )}
+      </>}
+    </Popover>
   </div>;
 }

@@ -68,17 +68,11 @@
 .ws-global .participant-stack-overflow {
   border-color: var(--color-panel);
 }
-.participant-popover {
-  position: fixed;
-  z-index: var(--layer-popover);
+.participant-popover > .ui-popover-body[data-standalone] {
   display: flex;
   flex-direction: column;
-  width: min(268px, calc(100vw - 16px));
-  max-height: min(320px, calc(100dvh - 16px));
-  background: var(--color-floating);
-  border: var(--border-strong);
-  border-radius: var(--radius-overlay);
-  box-shadow: var(--overlay-shadow);
+  max-height: min(320px, calc(100dvh - 18px));
+  padding: 0;
   overflow: hidden;
 }
 .participant-popover-header {

@@ -100,7 +100,14 @@ func (p *piDriver) MachineModelPriority() int {
 
 func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest) (MachineModelReply, error) {
 	reply := MachineModelReply{State: domain.CompactionFailed}
-	plan, current, err := p.selectPiMachinePlan(p.machinePiChoice())
+	choice := p.machinePiChoice()
+	if req.Purpose == MachineModelInspection {
+		choice = p.piModelChoice()
+		if !choice.Valid() || req.Model != choice.Provider+"/"+choice.Model || req.Bind == nil {
+			return reply, piModelMismatch
+		}
+	}
+	plan, current, err := p.selectPiMachinePlan(choice)
 	switch req.Purpose {
 	case MachineModelRoute:
 		if err == nil {
@@ -111,7 +118,7 @@ func (p *piDriver) RunMachineModel(ctx context.Context, req MachineModelRequest)
 			err = errors.Join(err, routeproposal.ErrUnsupported)
 		}
 		return reply, err
-	case MachineModelSummary:
+	case MachineModelSummary, MachineModelInspection:
 		if err != nil {
 			return reply, err
 		}
@@ -194,6 +201,10 @@ func runPiMachineModel(ctx context.Context, plan piMachinePlan, current func() b
 	launch, err := preparePiMachineProcess(ctx, ctx, plan, current, req, options)
 	if err != nil {
 		return reply, err
+	}
+	if req.Purpose == MachineModelInspection && !launch.kernel {
+		launch.release(true)
+		return reply, domain.Unavailable
 	}
 	w, err := startWire(ctx, launch.command, plan.binding.launchGate(req.Bind))
 	if err != nil {
@@ -383,12 +394,48 @@ func verifyPiMachineAccount(probe *exec.Cmd, model domain.ConnectionModel) error
 	return nil
 }
 
+type piMachineTokens struct {
+	Input, CacheRead, CacheWrite, Output *int64
+}
+
+func (u *piMachineTokens) accounting(complete bool) *domain.InferenceAccounting {
+	if u == nil || u.Input == nil || u.CacheRead == nil || u.CacheWrite == nil || u.Output == nil ||
+		*u.Input < 0 || *u.CacheRead < 0 || *u.CacheWrite < 0 || *u.Output < 0 ||
+		*u.Input > math.MaxInt64-*u.CacheRead || *u.Input+*u.CacheRead > math.MaxInt64-*u.CacheWrite {
+		return nil
+	}
+	return &domain.InferenceAccounting{Usage: &domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite,
+		CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}, CacheWriteTokens: u.CacheWrite, Complete: complete}
+}
+
+type piMachineMessage struct {
+	Role, Model, Provider, StopReason string
+	Content                           json.RawMessage
+	Usage                             *piMachineTokens
+}
+
 type piMachineFrame struct {
 	piFrame
-	Messages []struct {
-		Role, Model, Provider, StopReason string
-		Content                           json.RawMessage
-		Usage                             *struct{ Input, CacheRead, CacheWrite, Output *int64 }
+	Messages []piMachineMessage
+}
+
+func (f *piMachineFrame) recordInspection(reply *MachineModelReply, model domain.ConnectionModel, settled bool) {
+	seen := false
+	for _, message := range f.Messages {
+		if message.Role != "assistant" {
+			continue
+		}
+		if message.Provider != model.Provider || message.Model != model.Model {
+			reply.Model = ""
+		}
+		if !seen {
+			seen = true
+			if usage := message.Usage.accounting(settled && reply.Model != "" && message.StopReason == "stop"); usage != nil {
+				reply.Accounting = usage
+			}
+		} else if reply.Accounting != nil {
+			reply.Accounting.Complete = false
+		}
 	}
 }
 
@@ -430,10 +477,18 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 			return reply, err
 		}
 	}
-	if !current() {
+	model := plan.model.Provider + "/" + plan.model.Model
+	if req.Purpose == MachineModelInspection {
+		if req.Model != model {
+			return reply, piModelMismatch
+		}
+		if err := req.recheckInspection(w, current); err != nil {
+			return reply, err
+		}
+	} else if !current() {
 		return reply, domain.Unavailable
 	}
-	reply.Dispatched, reply.Model, reply.State = true, plan.model.Provider+"/"+plan.model.Model, domain.CompactionRequested
+	reply.Dispatched, reply.Model, reply.State = true, model, domain.CompactionRequested
 	if gateway := plan.local; gateway != nil {
 		gateway.verified.Store(false)
 		gateway.failure.Store(nil)
@@ -484,7 +539,28 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 				return reply, protocolError
 			}
 			terminal = &frame
-		case "agent_start", "turn_start", "message_start", "message_end", "message_update":
+			if req.Purpose == MachineModelInspection {
+				defer func() { terminal.recordInspection(&reply, plan.model, accepted && settled) }()
+			}
+		case "message_end":
+			observed = true
+			if req.Purpose == MachineModelInspection {
+				var message piMachineMessage
+				if json.Unmarshal(frame.Message, &message) != nil {
+					return reply, protocolError
+				}
+				if message.Role == "assistant" {
+					reply.Accounting = message.Usage.accounting(false)
+					if message.Model != plan.model.Model || message.Provider != plan.model.Provider {
+						reply.Model = ""
+						return reply, piModelMismatch
+					}
+					if message.StopReason != "stop" {
+						return reply, errProtectedModelOutput
+					}
+				}
+			}
+		case "agent_start", "turn_start", "message_start", "message_update":
 			observed = true
 		case "agent_settled":
 			if terminal == nil || settled || frame.Aborted == nil {
@@ -529,11 +605,8 @@ func exchangePiMachineSession(w *wire, plan piMachinePlan, current func() bool,
 			}
 			sawAssistant = true
 			reply.Text = texts[0]
-			if u := message.Usage; req.Purpose == MachineModelSummary && u != nil && u.Input != nil && u.CacheRead != nil && u.CacheWrite != nil && u.Output != nil &&
-				*u.Input >= 0 && *u.CacheRead >= 0 && *u.CacheWrite >= 0 && *u.Output >= 0 &&
-				*u.Input <= math.MaxInt64-*u.CacheRead && *u.Input+*u.CacheRead <= math.MaxInt64-*u.CacheWrite {
-				reply.Accounting = &domain.InferenceAccounting{Usage: &domain.Usage{InputTokens: *u.Input + *u.CacheRead + *u.CacheWrite,
-					CacheReadTokens: *u.CacheRead, OutputTokens: *u.Output}, CacheWriteTokens: u.CacheWrite, Complete: true}
+			if req.Purpose == MachineModelSummary {
+				reply.Accounting = message.Usage.accounting(true)
 			}
 		default:
 			return reply, protocolError

@@ -1,0 +1,135 @@
+.ui-memory-list {
+  min-width: 0;
+  padding: 16px 12px 10px;
+  border-radius: 20px;
+  color: var(--fg);
+  background: var(--color-composer-shell);
+  font-size: var(--text-small);
+}
+.ui-memory-list > header {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding: 0 8px 12px;
+  color: var(--fg-muted);
+  line-height: 18px;
+  letter-spacing: -0.02em;
+}
+.ui-memory-list > header h3 {
+  font-size: 16px;
+  line-height: 20px;
+  margin-block: 2px;
+}
+.ui-memory-list > header .ui-kit { width: auto; max-width: 100%; margin-top: 4px; }
+.ui-memory-list-notice {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+}
+.ui-memory-list-notice > div { overflow: hidden; }
+.ui-memory-list-notice p, .ui-memory-list-undo {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--color-composer-tray);
+  line-height: 20px;
+}
+.ui-memory-list-notice p { color: var(--fg-muted); margin-bottom: 8px; }
+.ui-memory-list[data-paused] .ui-memory-list-notice { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+.ui-memory-list[data-paused] .ui-memory-list-items { opacity: 0.7; }
+.ui-memory-list-search .ui-text-control {
+  border-radius: var(--radius-pill);
+  background: var(--color-composer-tray);
+}
+.ui-memory-list-items {
+  margin: 24px -4px 0;
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+.ui-memory-list-items > p, .ui-memory-list-items h4 {
+  color: var(--fg-muted);
+  padding: 0 12px 4px;
+  font-size: var(--text-meta);
+  line-height: 16px;
+}
+.ui-memory-list-items > div + div > h4 { padding-top: 12px; }
+.ui-memory-list-items article {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding: 11px 12px 10px;
+  border-radius: 14px;
+}
+.ui-memory-list-text {
+  width: fit-content;
+  max-width: 100%;
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-weight: var(--weight-medium);
+  letter-spacing: -0.02em;
+}
+.ui-memory-list-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 16px;
+  line-height: 16px;
+  font-size: var(--text-meta);
+  color: var(--fg-muted);
+}
+.ui-memory-list-source > .ui-kit { max-width: 100%; }
+.ui-memory-list-tools {
+  display: flex;
+  margin: -8px -8px -8px auto;
+  gap: 4px;
+}
+.ui-memory-list-tools button { border-radius: var(--radius-pill); min-width: 30px; height: 30px; }
+@media (hover: hover) and (pointer: fine) {
+  .ui-memory-list-items article:not(:hover, :focus-within) .ui-memory-list-tools { opacity: 0; }
+}
+@media (pointer: coarse) {
+  .ui-memory-list-tools { margin-block: 0; }
+  .ui-memory-list-tools button { width: 44px; height: 44px; }
+}
+.ui-memory-list-editor { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.ui-memory-list-editor .ui-text-control { padding-block: 0; background: var(--raised); }
+.ui-memory-list-undo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline: -4px;
+  padding: 6px 6px 6px 12px;
+  border-radius: 16px;
+}
+.ui-memory-list-undo p { min-width: 0; flex: 1; }
+.ui-memory-list-undo p span { color: var(--fg-muted); }
+.ui-memory-list:not([data-reduce]) .ui-memory-list-notice {
+  transition: grid-template-rows 200ms var(--motion-ease), opacity var(--motion-duration), visibility var(--motion-duration);
+}
+.ui-memory-list:not([data-reduce]) :is(.ui-memory-list-items, .ui-memory-list-tools) {
+  transition: opacity var(--motion-duration);
+}
+.ui-memory-list:not([data-reduce]) :is(article[data-new], .ui-memory-list-undo) {
+  animation: ui-memory-arrive 240ms var(--motion-ease);
+}
+.ui-memory-list:not([data-reduce]) article[data-new] {
+  animation-name: ui-memory-arrive, ui-memory-highlight;
+  animation-duration: 240ms, 2200ms;
+}
+.ui-memory-list:not([data-reduce]) article[data-new] > .ui-memory-list-text {
+  animation: ui-memory-reveal 250ms steps(16) 120ms backwards;
+}
+@keyframes ui-memory-arrive {
+  from { opacity: 0; transform: translateY(-6px); }
+}
+@keyframes ui-memory-highlight {
+  0%, 36% { background-color: var(--color-composer-tray); }
+}
+@keyframes ui-memory-reveal {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0); }
+}
