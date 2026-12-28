@@ -22,9 +22,13 @@
   flex: 0 0 var(--header-height);
   height: var(--header-height);
   padding: 0 8px 0 14px;
-  border-bottom: var(--border-rule);
+}
+.workspace-logo {
+  font: var(--weight-semibold) var(--text-body) var(--font-mono);
+  color: var(--color-heading);
 }
 .sidebar-header h1 {
+  flex: 1;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   color: var(--color-heading);

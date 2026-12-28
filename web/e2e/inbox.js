@@ -128,7 +128,7 @@ async page => {
   await checkReturn();
 
   await page.setViewportSize({ width: 360, height: 760 });
-  await button(page, "项目").click();
+  await button(page, "展开侧栏").click();
   await trigger.click();
   await inbox.getByRole("tab", { name: "未读消息", exact: true }).click();
   await channel(payment, "长标题频道里的技术评审和跨项目协作记录与跟进事项").click();

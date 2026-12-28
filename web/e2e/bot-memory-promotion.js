@@ -49,7 +49,7 @@ async page => {
     const composer = by(page, "form", "发到 #" + channel);
     await composer.waitFor();
     const origin = await timeline.getByRole("article").filter({ hasText: "核对报告页码" }).getAttribute("data-message");
-    if (width === 390) await button("项目").click();
+    if (width === 390) await button("展开侧栏").click();
     await button("工作区设置").click();
     if (width === 390) await settings.locator('[aria-controls="settings-navigation"]').click();
     await button("Bot 管理", settings).click();

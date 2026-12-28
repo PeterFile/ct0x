@@ -14,7 +14,6 @@
   display: grid;
   gap: 2px;
   padding: 8px 8px 6px;
-  border-bottom: var(--border-rule);
   flex: none;
 }
 .ws-inbox-row {
@@ -91,7 +90,6 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   gap: 8px;
   min-height: 44px;
   padding: 6px 10px;
-  border-top: var(--border-rule);
 }
 @media (width < 82rem) and (width >= 44rem) {
   .ws-utility {
@@ -119,7 +117,20 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   --preferred-subarea: initial;
   --detail-width: clamp(340px, 28vw, 440px);
 }
-.ws-shell[data-layout=split] { grid-template-columns: 0 minmax(0, 1fr); }
+.ws-shell[data-layout=split], .ws-shell[data-layout=full][data-sidebar=hidden] { grid-template-columns: 0 minmax(0, 1fr); }
+.ws-sidebar-dismiss {
+  grid-area: 2 / 2;
+  z-index: calc(var(--layer-heading) + 2);
+  background: var(--backdrop-light);
+}
+.ws-shell[data-sidebar=drawer] .ws-sidebar {
+  grid-area: 2 / 2;
+  justify-self: start;
+  width: var(--column-side);
+  z-index: calc(var(--layer-heading) + 3);
+  box-shadow: var(--overlay-shadow);
+}
+
 .ws-shell[data-context] .ws-main { grid-template-columns: minmax(0, 1fr) clamp(288px, var(--preferred-context, min(var(--detail-width), 49%)), 100% - 340px); }
 .ws-shell[data-context=terminal] .ws-main { --detail-width: 49%; }
 .pane-divider {

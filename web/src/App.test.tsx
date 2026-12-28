@@ -828,9 +828,13 @@ describe("原生工作台", () => {
       fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
       expect(input).toBeVisible();
       expect(projects).not.toBeVisible();
-      fireEvent.click(screen.getByRole("button", { name: "项目" }));
+      fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
       expect(projects).toBeVisible();
       expect(projects).toHaveFocus();
+      fireEvent.keyDown(projects, { key: "Escape" });
+      expect(projects).not.toBeVisible();
+      expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "频道管理" })).toHaveAttribute("aria-pressed", "true");
       expect(input).toHaveValue(content);
       expect(writes).toHaveLength(0);
     } finally {
@@ -1994,6 +1998,11 @@ it("窄屏隐藏项目树且打开频道详情面板时仍展示项目与频道�
     await screen.findByRole("button", { name: "重新读取频道" });
     expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
     expect(container.querySelector("#project-list .tree-alerts")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "频道聊天" })).getAllByRole("alert")).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(container.querySelector("#project-list .tree-alerts")).not.toBeNull();
 
     act(() => { width = 900; media.dispatchEvent(new Event("change")); });
     expect(container.querySelectorAll(".tree-alerts")).toHaveLength(1);
@@ -2217,6 +2226,60 @@ it("同批跨项目新待决使用一条全局提醒，撤回后立即清理", a
   expect(screen.queryByRole("button", { name: /^查看 \d+ 项新待决$/ })).toBeNull();
 });
 
+it("手动折叠与断点切换相互独立，展开后保留草稿和详情", async () => {
+  const media = new EventTarget();
+  let width = 1440;
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: width < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: media.addEventListener.bind(media),
+    removeEventListener: media.removeEventListener.bind(media),
+  }));
+  const resize = (next: number) => act(() => { width = next; media.dispatchEvent(new Event("change")); });
+  try {
+    const { writes } = setup();
+    render(<App />);
+    const input = await openChannel();
+    fireEvent.change(input, { target: { value: "继续上次的讨论" } });
+    fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+    const list = screen.getByRole("complementary", { name: "项目列表" });
+    const collapse = screen.getByRole("button", { name: "折叠侧栏" });
+    fireEvent.click(collapse);
+    expect(list).not.toBeVisible();
+    expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveFocus();
+    resize(900);
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(list).toHaveFocus();
+    fireEvent.click(collapse);
+    resize(1440);
+    expect(list).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(list).toBeVisible();
+    expect(list).toHaveFocus();
+    expect(screen.getByRole("region", { name: "任务" })).toBeVisible();
+    expect(input).toHaveValue("继续上次的讨论");
+    expect(writes).toHaveLength(0);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("窄屏空工作区允许收起侧栏并返回新建入口", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: 390 < Number(query.match(/[0-9]+/)?.[0]) * 16,
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+  }));
+  try {
+    setup();
+    const fallback = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => url.split("?")[0] === base + "/projects" ? page([]) : fallback(url, init));
+    render(<App />);
+    const create = await screen.findByRole("button", { name: "创建空白项目" });
+    fireEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    expect(create).not.toBeVisible();
+    expect(screen.getByText("暂无项目")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(create).toBeVisible();
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("自动选中的频道在实际参与后缩窄回聊天，主动返回项目则保持列表", async () => {
   const media = new EventTarget();
   let width = 1440;
@@ -2236,7 +2299,7 @@ it("自动选中的频道在实际参与后缩窄回聊天，主动返回项目�
     expect(input).toBeVisible();
     expect(input).toHaveFocus();
     expect(input).toHaveValue("保留首条草稿");
-    fireEvent.click(screen.getByRole("button", { name: "项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
     resize(1440);
     resize(390);
     expect(screen.getByRole("complementary", { name: "项目列表" })).toBeVisible();
@@ -2605,6 +2668,15 @@ it("支持子区右侧分栏浏览、偏好持久化、与任务和成员并排�
     expect(splitPane).toBeVisible();
     resize(1280);
     expect(shell).toHaveAttribute("data-layout", "split");
+    const route = location.href;
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(screen.getByRole("complementary", { name: "项目列表" })).toHaveFocus();
+    fireEvent.click(screen.getByRole("button", { name: "折叠侧栏" }));
+    expect(screen.getByRole("button", { name: "展开侧栏" })).toHaveFocus();
+    expect(location.href).toBe(route);
+    expect(splitPane).toBeVisible();
+    expect(draft).toHaveValue("子区草稿");
+    expect(shell).toHaveAttribute("data-context", "tasks");
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
     expect(shell).toHaveAttribute("data-context", "members");
     expect(draft).toHaveValue("子区草稿");

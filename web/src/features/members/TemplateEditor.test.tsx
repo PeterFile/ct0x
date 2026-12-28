@@ -25,7 +25,7 @@ function open(create = false) {
   const onNavigate = vi.fn();
   const onList = vi.fn();
   const onChat = vi.fn();
-  render(<AppShell layout="full" pane="chat" pageId="profiles" chat={null} context={null} projects={null} status="live"
+  render(<AppShell projectsVisible layout="full" pane="chat" pageId="profiles" chat={null} context={null} projects={null} status="live"
     page={<Profiles profiles={[profile]} providers={providers} onMutation={onMutation} />}
     navigation={[{ id: "profiles", label: "预设模板" }, { id: "usage", label: "工作区用量" }]}
     onNavigate={onNavigate} onList={onList} onChat={onChat} />);
