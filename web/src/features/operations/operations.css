@@ -685,8 +685,13 @@
 }
 .ops .task-group > summary > .ui-accordion-chevron {
   order: -1;
-  margin-inline-start: 0;
+  width: 14px;
+  height: 14px;
+  margin-inline: 0;
+  transform: rotate(-90deg);
 }
+.ops .task-group[open] > summary > .ui-accordion-chevron { transform: rotate(0deg); }
+.ops .task-group > summary > .ui-accordion-chevron path { stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
 .ops .task-group .ops-pick { gap: 0; margin-block-start: 2px; }
 .task-group .ops-pick :is(button, .todo-row) {
   min-height: 30px;
