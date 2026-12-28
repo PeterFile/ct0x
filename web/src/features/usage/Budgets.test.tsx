@@ -152,6 +152,22 @@ it("价格不允许全部为零，保存失败保留原始版本与草稿", asyn
   } });
 });
 
+it.each([false, true])("未设置预算与模型价格时保留付费模型说明并遵守只读限制，readOnly=%s", async readOnly => {
+  const request = vi.fn().mockResolvedValue({ ...report, limits: [], rates: [], pending: [] });
+  render(<Budgets context={{ request, members: [], revision: 1, readOnly }} />);
+  fireEvent.click(await screen.findByRole("button", { name: /未设置预算/ }));
+  const budgets = within(screen.getByRole("region", { name: "当前预算" }));
+  const prices = within(screen.getByRole("region", { name: "模型价格" }));
+  expect(budgets.getByText("尚未限制成员执行费用。")).toBeInTheDocument();
+  expect(prices.getByText("尚未设置价格。受预算限制的付费模型需要价格才能执行。")).toBeInTheDocument();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(budgets.getByRole("button", { name: "刷新预算" })).toBeEnabled();
+  expect(!!budgets.queryByRole("button", { name: "添加预算" })).toBe(!readOnly);
+  expect(!!prices.queryByRole("button", { name: "添加价格" })).toBe(!readOnly);
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("删除预算先确认，取消不发送请求，确认后保留价格", async () => {
   const request = vi.fn().mockResolvedValueOnce(report).mockResolvedValue({ ...report, limits: [] });
   await open(request);
