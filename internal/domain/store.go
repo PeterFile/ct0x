@@ -174,6 +174,8 @@ type Store interface {
 }
 
 type Reader interface {
+	Conversations() (Conversations, error)
+	PrimaryChatID(ID) (ID, error)
 	DirectChatReader
 	ScheduleReader
 	DocumentReader
@@ -367,6 +369,7 @@ type Reader interface {
 }
 
 type Transaction interface {
+	SetConversationPin(ConversationPin) (bool, error)
 	DirectChatTransaction
 	ScheduleTransaction
 	DocumentTransaction
