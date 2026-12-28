@@ -88,6 +88,32 @@ describe("TaskOverview", () => {
     expect(css).toContain("margin-inline-start: auto;");
   });
 
+  it("方向键打开任务菜单，按回车只执行选中操作，切换任务后关闭旧菜单", () => {
+    const worktrees = vi.fn();
+    const stop = vi.fn();
+    const renderOverview = (task: TaskDetails) => <TaskOverview task={task} activity={taskActivity(task)}
+      context={{ members, request: vi.fn(), revision: 1 }}
+      moreActions={{ worktrees: { onSelect: worktrees }, stop: { onSelect: stop } }} />;
+    const { rerender } = render(renderOverview(baseTask));
+    const trigger = screen.getByRole("button", { name: "更多任务操作" });
+    fireEvent.keyDown(trigger, { key: "ArrowUp" });
+    const menu = screen.getByRole("menu", { name: "任务操作" });
+    expect(menu).toHaveFocus();
+    expect(within(menu).getByRole("menuitem", { name: "工作树" })).toHaveAttribute("aria-haspopup", "dialog");
+    expect(menu).toHaveAttribute("aria-activedescendant", within(menu).getByRole("menuitem", { name: "停止任务" }).id);
+    fireEvent.keyDown(menu, { key: "Home" });
+    fireEvent.keyDown(menu, { key: "Enter", isComposing: true });
+    expect(worktrees).not.toHaveBeenCalled();
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(worktrees).toHaveBeenCalledTimes(1);
+    expect(stop).not.toHaveBeenCalled();
+    expect(trigger).not.toHaveFocus();
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    rerender(renderOverview({ ...baseTask, id: "t2" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("纯图标更多按钮打开任务操作菜单，仅包含引用与停止项，支持再次点击关闭和 Esc 恢复焦点", () => {
     const onQuote = vi.fn();
     const onStop = vi.fn();

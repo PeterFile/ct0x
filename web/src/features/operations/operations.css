@@ -919,9 +919,11 @@
   vertical-align: 0;
   color: currentColor;
 }
-.task-activity-title .task-more-trigger {
+.task-activity-title > .ui-dropdown-root {
   margin-inline-start: auto;
   flex: none;
+}
+.task-activity-title .task-more-trigger {
   width: 28px;
   height: 28px;
   justify-content: center;

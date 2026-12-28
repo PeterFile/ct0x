@@ -21,9 +21,9 @@
 
 .ui-dropdown-header {
   flex: none;
-  padding: 8px 10px 9px;
+  padding: 8px 10px 12px;
   border-bottom: 1px solid var(--color-rule);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
 }
 
 .ui-dropdown-search-wrap {
@@ -93,7 +93,7 @@
 .ui-dropdown-group {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
 }
 
 .ui-dropdown-group-label {

@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
-import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { DropdownMenu, type DropdownMenuGroup, type DropdownMenuItem } from "../../ui/DropdownMenu";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Icon } from "../../Icon";
 import type { PanelContext } from "./shared";
@@ -87,85 +87,41 @@ type Props = {
 export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest, dependencies }: Props) {
   const state = taskStatusState(task);
   const created = new Date(task.created_at).getUTCFullYear() > 1 ? "创建于 " + formatDateTime(task.created_at) : "";
-  const internalMoreRef = useRef<HTMLButtonElement>(null);
-  const more = moreTriggerRef ?? internalMoreRef;
-  const closingMenu = useRef(false);
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  const hasMore = !!(moreActions?.quote || moreActions?.worktrees || moreActions?.stop);
-
-  useEffect(() => {
-    if (!hasMore) setMenu(null);
-  }, [hasMore]);
-
-  useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
-      closingMenu.current = !!more.current && event.target instanceof Node && more.current.contains(event.target) &&
-        more.current.getAttribute("aria-expanded") === "true";
-    };
-    window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
-  }, [more]);
-
-  const groups: ContextMenuGroup[] = [];
-  groups.push([
-    ...(moreActions?.quote ? [{
-      id: "quote", label: moreActions.quote.label, icon: "reply" as const, onSelect: moreActions.quote.onSelect,
-    }] : []),
-    ...(moreActions?.worktrees ? [{
-      id: "worktrees", label: "工作树", icon: "changes" as const, onSelect: moreActions.worktrees.onSelect,
-    }] : []),
-  ]);
+  const actions: DropdownMenuItem[] = [];
+  if (moreActions?.quote) {
+    actions.push({ id: "quote", label: moreActions.quote.label, icon: <Icon name="reply" />, onSelect: moreActions.quote.onSelect });
+  }
+  if (moreActions?.worktrees) {
+    actions.push({ id: "worktrees", label: "工作树", opensDialog: true, icon: <Icon name="changes" />, onSelect: moreActions.worktrees.onSelect });
+  }
+  const groups: DropdownMenuGroup[] = [];
+  if (actions.length) groups.push({ items: actions });
   if (moreActions?.stop) {
-    groups.push([{
-      id: "stop",
-      label: "停止任务",
-      icon: "stop",
-      danger: true,
-      onSelect: moreActions.stop.onSelect,
-    }]);
+    groups.push({ items: [{ id: "stop", label: "停止任务", opensDialog: true, icon: <Icon name="stop" />, tone: "danger", onSelect: moreActions.stop.onSelect }] });
   }
 
-  function toggleMenu() {
-    if (closingMenu.current) {
-      closingMenu.current = false;
-      return;
-    }
-    if (menu) {
-      setMenu(null);
-      return;
-    }
-    const rect = more.current?.getBoundingClientRect();
-    setMenu(rect ? { x: rect.right, y: rect.bottom + 4 } : { x: 0, y: 0 });
-  }
-
-  return <>
-    <div className="task-overview">
-      <div className="task-activity-title">
-        <Title key={task.title} title={task.title} />
-        {showLatest && <Button type="button" variant="link" onClick={showLatest}>
-          最新活动<Icon name="down" size={14} />
-        </Button>}
-        {hasMore && <Button ref={more} type="button" variant="icon" className="task-more-trigger"
-          aria-label="更多任务操作" data-tip="更多" aria-haspopup="menu" aria-expanded={!!menu}
-          onClick={toggleMenu}>
+  return <div className="task-overview">
+    <div className="task-activity-title">
+      <Title key={task.title} title={task.title} />
+      {showLatest && <Button type="button" variant="link" onClick={showLatest}>
+        最新活动<Icon name="down" size={14} />
+      </Button>}
+      {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel="任务操作" groups={groups}
+        trigger={<Button ref={moreTriggerRef} type="button" variant="icon" className="task-more-trigger"
+          aria-label="更多任务操作" data-tip="更多">
           <Icon name="more" size={16} />
-        </Button>}
-      </div>
-      <div className="task-byline">
-        <Badge className="ui-badge" data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
-          {taskStatusLabel(task)}
-        </Badge>
-        {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
-        {created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
-          <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
-        </Button>}
-      </div>
-      <TaskParticipants activity={activity} context={context} task={task} />
-      {dependencies}
+        </Button>} />}
     </div>
-    {menu && hasMore && <ContextMenu x={menu.x} y={menu.y} label="任务操作" groups={groups} onClose={reason => {
-      setMenu(null);
-      if (reason === "escape") more.current?.focus({ preventScroll: true });
-    }} />}
-  </>;
+    <div className="task-byline">
+      <Badge className="ui-badge" data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
+        {taskStatusLabel(task)}
+      </Badge>
+      {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
+      {created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
+        <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
+      </Button>}
+    </div>
+    <TaskParticipants activity={activity} context={context} task={task} />
+    {dependencies}
+  </div>;
 }

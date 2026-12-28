@@ -481,6 +481,45 @@ it("支持 portal 渲染到 body 或原生 dialog，以及碰撞翻转与对齐�
   expect(screen.getByRole("menu").parentElement).toBe(screen.getByRole("dialog"));
 });
 
+it("快速重开时仅保留当前菜单，选择弹窗操作不把焦点移回触发器", () => {
+  const openDialog = vi.fn();
+  const trigger = <button type="button">操作</button>;
+  const { rerender } = render(<DropdownMenu trigger={trigger}
+    groups={[{ items: [{ id: "stop", label: "停止", opensDialog: true, onSelect: openDialog }] }]} />);
+  const button = screen.getByRole("button", { name: "操作" });
+  fireEvent.click(button);
+  const previous = screen.getByRole("menu");
+  fireEvent.click(screen.getByRole("menuitem", { name: "停止" }));
+  expect(openDialog).toHaveBeenCalledOnce();
+  expect(button).not.toHaveFocus();
+  expect(previous).not.toHaveFocus();
+  rerender(<DropdownMenu trigger={trigger} groups={[{ items: [{ id: "view", label: "查看" }] }]} />);
+  fireEvent.click(button);
+  expect(screen.queryByText("停止")).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "查看" })).toBeInTheDocument();
+  expect(previous).not.toBeInTheDocument();
+});
+
+it("缩放容器内的右对齐菜单以触发器右边缘为准，并按屏幕空间翻面", () => {
+  render(<DropdownMenu align="end" width={240} trigger={<button type="button">更多</button>}
+    groups={[{ items: [{ id: "one", label: "项目" }] }]} />);
+  const trigger = screen.getByRole("button", { name: "更多" });
+  const root = trigger.parentElement!;
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 520, 48, 48));
+  vi.spyOn(root, "getBoundingClientRect").mockReturnValue(new DOMRect(600, 520, 48, 48));
+  vi.spyOn(root, "offsetWidth", "get").mockReturnValue(32);
+  vi.spyOn(root, "offsetHeight", "get").mockReturnValue(32);
+  vi.spyOn(window, "innerHeight", "get").mockReturnValue(800);
+  fireEvent.click(trigger);
+  const menu = screen.getByRole("menu");
+  vi.spyOn(menu, "offsetWidth", "get").mockReturnValue(240);
+  vi.spyOn(menu, "offsetHeight", "get").mockReturnValue(180);
+  fireEvent(window, new Event("resize"));
+  expect(menu.style.left).toBe("-208px");
+  expect(menu.style.top).toBe("-186px");
+  expect(menu).toHaveAttribute("data-side", "top");
+});
+
 it("disabled 阻止打开并在变为禁用时自动关闭已打开菜单", () => {
   const onOpenChange = vi.fn();
   const groups: DropdownMenuGroup[] = [
