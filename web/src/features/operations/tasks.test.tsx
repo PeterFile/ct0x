@@ -155,7 +155,7 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("待你处理")).toBeVisible();
   fireEvent.change(search, { target: { value: "无匹配" } });
   expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
-  expect(list.getByRole("status")).toHaveTextContent("本页任务与待办无匹配");
+  expect(list.getByRole("status")).toHaveTextContent(/^本页任务与待办无匹配$/);
   expect(search).toHaveValue("无匹配");
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveFocus();

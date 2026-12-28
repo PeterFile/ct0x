@@ -108,7 +108,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
                   <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} </span>
                     {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
-              <Badge className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
+              <Badge data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
               {file.binary ? <small>二进制</small> : !sharedCount && <LineCounts files={[file]} />}
             </button>
           </li>)}</ul>
