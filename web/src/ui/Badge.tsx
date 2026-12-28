@@ -64,10 +64,10 @@ function BadgeLabel({ children, live, reduce, ref, "data-tone": status }: Pick<B
     data-tone={status}
     layout={reduce ? false : "position"}
     aria-hidden={!present || live || undefined}
-    initial={{ opacity: 0, y: reduce ? 0 : 8 }}
+    initial={reduce ? false : { opacity: 0, y: 8 }}
     animate={{ opacity: 1, y: 0 }}
     exit={{ opacity: 0, y: reduce ? 0 : -8 }}
-    transition={spring}
+    transition={reduce ? { duration: 0 } : spring}
   >
     {children}
   </motion.span>;
@@ -104,7 +104,7 @@ export function Badge({
           className={`shrink-0 ${variant === "soft" ? "text-[var(--tone)]" : ""}`}
           initial={reduce ? false : { scale: 0.3 }}
           animate={{ scale: 1 }}
-          transition={fastSpring}
+          transition={reduce ? { duration: 0 } : fastSpring}
         >
           <circle cx={4} cy={4} r={4} fill="currentColor" />
         </motion.svg>
