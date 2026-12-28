@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { Minus, Plus } from "lucide-react";
 import { spring, useReduce } from "./useReduce";
@@ -123,6 +123,13 @@ export function NumberInput({
     };
   }, [initial, disabled]);
 
+  useLayoutEffect(() => {
+    if (reduce) {
+      nudge.stop();
+      nudge.set({ x: 0 });
+    }
+  }, [nudge, reduce]);
+
   const bump = () => {
     if (!reduce) nudge.start({ x: [0, -3, 3, -1.5, 0], transition: { duration: 0.32 } });
   };
@@ -222,7 +229,7 @@ export function NumberInput({
   const atMax = spinValue !== undefined && spinValue >= max;
   const shown = draft ?? text;
   const valueText = native ? shown : text;
-  const tap = reduce || disabled ? undefined : { scale: 0.9 };
+  const tap = reduce ? { scale: 1, transition: { duration: 0 } } : disabled ? undefined : { scale: 0.9 };
   const what = typeof label === "string" ? label : ariaLabel;
   const btn = `grid ${s.btn} shrink-0 touch-manipulation place-items-center rounded-full bg-surface text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-opacity disabled:cursor-not-allowed disabled:opacity-40 ${ring}`;
   const edge = invalid ? "shadow-[0_0_0_1px_var(--danger)]" : "shadow-[var(--shadow-control)]";
@@ -236,6 +243,7 @@ export function NumberInput({
       tabIndex={-1}
       disabled={disabled || (d > 0 ? atMax : atMin)}
       whileTap={tap}
+      transition={reduce ? { duration: 0 } : undefined}
       onPointerDown={(e) => {
         how.current = e.pointerType === "mouse" ? "mouse" : "tap";
         if (how.current === "tap") press(d, false);
@@ -341,13 +349,13 @@ export function NumberInput({
           </>
         )}
       </div>
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} key={reduce ? String(Boolean(message)) : undefined}>
         {message && (
           <motion.div
             key="message"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            exit={{ opacity: 0, height: 0 }}
             transition={spring}
             className="overflow-hidden"
           >
