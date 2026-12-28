@@ -11,7 +11,8 @@ async entry => {
   const details = page.getByRole("region", { name: "任务详情" });
   const trigger = button("任务依赖图", details);
   const graph = page.getByRole("dialog", { name: "任务依赖图" });
-  const node = title => button("选择任务 " + title, graph);
+  const nodeLabel = title => "选择任务 " + title;
+  const node = title => button(nodeLabel(title), graph);
   const progress = graph.getByRole("progressbar", { name: "前置任务进度" });
   const assertProgress = async (done) => {
     await progress.waitFor();
@@ -59,22 +60,34 @@ async entry => {
     await disclosure.press("Enter");
     await assertProgress(0);
     const canvas = graph.getByRole("group", { name: "任务关系，箭头从前置任务指向下游任务" });
-    const edges = await canvas.locator("svg > path[marker-end]").evaluateAll(paths => paths.map(path => {
-      const matrix = path.getScreenCTM();
-      const start = path.getPointAtLength(0).matrixTransform(matrix);
-      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
-      return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
-    }));
-    const sources = await Promise.all([node(orders).boundingBox(), node(returns).boundingBox()]);
-    const target = await node(report).boundingBox();
-    sources.sort((a, b) => a.y - b.y);
-    edges.sort((a, b) => a.y1 - b.y1);
-    if (edges.length !== 2 || edges[0].y1 >= edges[1].y1 || edges[0].y2 >= edges[1].y2 ||
-        edges.some(({ x1, x2, y1, y2 }, i) => x1 >= x2 || Math.abs(x1 - sources[i].x - sources[i].width) > 1 ||
-          Math.abs(y1 - sources[i].y - sources[i].height / 2) > 1 || Math.abs(x2 - target.x) > 4 ||
-          y2 <= target.y || y2 >= target.y + target.height)) {
-      throw Error("两项前置汇入同一节点时箭头没有按位置排列");
-    }
+    const assertEdges = async () => {
+      const { edges, sources, target } = await canvas.evaluate((root, names) => {
+        const buttons = Array.from(root.querySelectorAll("button"));
+        const [first, second, target] = names.map(name => {
+          const matches = buttons.filter(button => button.getAttribute("aria-label") === name);
+          if (matches.length !== 1) throw Error("任务图节点缺失或重复");
+          const { x, y, width, height } = matches[0].getBoundingClientRect();
+          if (!width || !height) throw Error("任务图节点不可见");
+          return { x, y, width, height };
+        });
+        const edges = Array.from(root.querySelectorAll("svg > path[marker-end]"), path => {
+          const matrix = path.getScreenCTM();
+          const start = path.getPointAtLength(0).matrixTransform(matrix);
+          const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+          return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
+        });
+        return { edges, sources: [first, second], target };
+      }, [orders, returns, report].map(nodeLabel));
+      sources.sort((a, b) => a.y - b.y);
+      edges.sort((a, b) => a.y1 - b.y1);
+      if (edges.length !== 2 || edges[0].y1 >= edges[1].y1 || edges[0].y2 >= edges[1].y2 ||
+          edges.some(({ x1, x2, y1, y2 }, i) => x1 >= x2 || Math.abs(x1 - sources[i].x - sources[i].width) > 1 ||
+            Math.abs(y1 - sources[i].y - sources[i].height / 2) > 1 || Math.abs(x2 - target.x) > 4 ||
+            y2 <= target.y || y2 >= target.y + target.height)) {
+        throw Error("两项前置汇入同一节点时箭头没有按位置排列");
+      }
+    };
+    await assertEdges();
     for (const width of [1440, 1200, 900, 390, 1440]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await node(report).filter({ hasText: "等待前置" }).waitFor();
@@ -98,6 +111,7 @@ async entry => {
               [...button.querySelectorAll("span, small")].some(text => text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight + 1);
           });
         })) throw Error("窄屏双列任务图没有同时显示全部节点、标题和状态");
+        await assertEdges();
         await page.screenshot({ path: "graph-mobile.png" });
       }
     }
