@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -526,7 +527,10 @@ func TestRemoteCloseDrainsBusiness(t *testing.T) {
 func TestRemoteAddressChange(t *testing.T) {
 	f := setup(t)
 	var current atomic.Value
-	current.Store(lan.Interface{Name: "test", Address: "192.168.1.2"})
+	link := func(name, addr string, mask int) lan.Interface {
+		return lan.Interface{Name: name, Address: addr, Prefix: netip.PrefixFrom(netip.MustParseAddr(addr), mask)}
+	}
+	current.Store(link("test", "192.168.1.2", 24))
 	var probes atomic.Int64
 	f.Manager.network.interfaces = func() ([]lan.Interface, error) {
 		probes.Add(1)
@@ -547,16 +551,16 @@ func TestRemoteAddressChange(t *testing.T) {
 		t.Fatal("无法建立旧连接")
 	}
 	defer res.Body.Close()
-	change := func(name, address string, ready bool) {
+	change := func(next lan.Interface, ready bool) {
 		t.Helper()
-		current.Store(lan.Interface{Name: name, Address: address})
+		current.Store(next)
 		f.mu.Lock()
 		f.monitor.Reset(0)
 		f.mu.Unlock()
 		until := time.Now().Add(5 * time.Second)
 		for time.Now().Before(until) {
 			f.mu.Lock()
-			match := f.host == nil && !ready || f.host != nil && ready && f.host.iface.Address == address
+			match := f.host == nil && !ready || f.host != nil && ready && f.host.iface == next
 			f.mu.Unlock()
 			if match {
 				return
@@ -565,7 +569,7 @@ func TestRemoteAddressChange(t *testing.T) {
 		}
 		t.Fatal("未跟随已选接口的可用地址")
 	}
-	change("test", "192.168.1.3", true)
+	change(link("test", "192.168.1.2", 25), true)
 	select {
 	case id := <-f.canceled:
 		if id != h.id {
@@ -578,15 +582,17 @@ func TestRemoteAddressChange(t *testing.T) {
 		t.Fatal("旧邀请或发现未清理")
 	}
 	read(t, client(t, c.Root, f.host.api.Addr().String(), &cert), h.id)
-	change("other", "192.168.1.3", false)
+	change(link("test", "192.168.1.3", 25), true)
+	read(t, client(t, c.Root, f.host.api.Addr().String(), &cert), h.id)
+	change(link("other", "192.168.1.3", 25), false)
 	s := f.snapshot()
 	if !s.Enabled || s.Error == "" || f.active.Load() != 0 {
 		t.Fatal("接口丢失后未暂停")
 	}
 	f.call(command{Action: "enable", Interface: "other"}, 409)
-	change("test", "192.168.1.4", true)
+	change(link("test", "192.168.1.4", 25), true)
 	read(t, client(t, c.Root, f.host.api.Addr().String(), &cert), h.id)
-	change("other", "192.168.1.4", false)
+	change(link("other", "192.168.1.4", 25), false)
 	f.call(command{Action: "disable"}, 204)
 	current.Store(lan.Interface{Name: "test", Address: "192.168.1.5"})
 	checks := probes.Load()

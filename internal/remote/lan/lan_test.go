@@ -12,6 +12,18 @@ import (
 	"time"
 )
 
+func TestLANInterfaceTracksMask(t *testing.T) {
+	wide, ok := localLink("wlan", netip.MustParsePrefix("192.168.1.2/24"))
+	narrow, valid := localLink("wlan", netip.MustParsePrefix("192.168.1.2/25"))
+	peer := netip.MustParseAddr("192.168.1.222")
+	if !ok || !valid || !wide.contains(peer) || narrow.contains(peer) {
+		t.Fatal("掩码变化没有改变可用地址范围")
+	}
+	if wide.Interface == narrow.Interface {
+		t.Fatal("同名同地址更换掩码后仍沿用旧接口")
+	}
+}
+
 func TestLANInterfaces(t *testing.T) {
 	for _, raw := range []string{"127.0.0.1/8", "0.0.0.0/0", "::1/128", "::ffff:10.1.2.3/120", "169.254.23.1/16", "198.51.100.2/24", "10.0.0.0/24", "10.0.0.255/24", "10.1.2.3/7", "172.16.2.3/11", "192.168.2.3/15", "10.1.2.3/32"} {
 		if _, ok := localLink("wlan", netip.MustParsePrefix(raw)); ok {
@@ -54,7 +66,7 @@ func localUDP(t *testing.T) (*net.UDPConn, netip.AddrPort) {
 }
 
 func loopback() []link {
-	return []link{{prefix: netip.MustParsePrefix("127.0.0.1/8"), broadcast: netip.MustParseAddr("127.255.255.255")}}
+	return []link{{Interface: Interface{Prefix: netip.MustParsePrefix("127.0.0.1/8")}, broadcast: netip.MustParseAddr("127.255.255.255")}}
 }
 
 func TestLANDiscoveryTrustsOnlyPacketSourceOnSelectedLink(t *testing.T) {

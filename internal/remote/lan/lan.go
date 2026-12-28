@@ -15,13 +15,13 @@ import (
 )
 
 type Interface struct {
-	Name    string `json:"name"`
-	Address string `json:"address"`
+	Name    string       `json:"name"`
+	Address string       `json:"address"`
+	Prefix  netip.Prefix `json:"-"`
 }
 
 type link struct {
 	Interface
-	prefix    netip.Prefix
 	broadcast netip.Addr
 }
 
@@ -33,12 +33,12 @@ func localLink(name string, prefix netip.Prefix) (link, bool) {
 	raw := ip.As4()
 	hostMask := uint32(1)<<(32-prefix.Bits()) - 1
 	binary.BigEndian.PutUint32(raw[:], binary.BigEndian.Uint32(raw[:])|hostMask)
-	l := link{Interface{name, ip.String()}, prefix, netip.AddrFrom4(raw)}
+	l := link{Interface{name, ip.String(), prefix}, netip.AddrFrom4(raw)}
 	return l, l.broadcast.IsPrivate() && l.contains(ip)
 }
 
 func (l link) contains(ip netip.Addr) bool {
-	return l.prefix.Contains(ip) && ip != l.broadcast && ip != l.prefix.Masked().Addr()
+	return l.Prefix.Contains(ip) && ip != l.broadcast && ip != l.Prefix.Masked().Addr()
 }
 
 func links() ([]link, error) {
@@ -139,7 +139,7 @@ func ListenPort(iface Interface, port uint16) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp4", netip.AddrPortFrom(l.prefix.Addr(), port).String())
+	ln, err := net.Listen("tcp4", netip.AddrPortFrom(l.Prefix.Addr(), port).String())
 	if err != nil {
 		return nil, errors.New("无法监听所选局域网地址")
 	}
@@ -183,7 +183,7 @@ func Advertise(iface Interface, address string, root []byte) (io.Closer, error) 
 		return nil, err
 	}
 	source, err := netip.ParseAddrPort(address)
-	if err != nil || source.Addr() != l.prefix.Addr() || source.Port() == 0 || len(root) == 0 {
+	if err != nil || source.Addr() != l.Prefix.Addr() || source.Port() == 0 || len(root) == 0 {
 		return nil, errors.New("局域网发现地址或主机身份无效")
 	}
 	conn, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(source))
