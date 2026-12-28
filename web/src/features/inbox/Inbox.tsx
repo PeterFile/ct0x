@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -439,11 +441,10 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
     <summary ref={heading}><Icon name="down" size={14} />本频道已答回执</summary>
     {open && <>
       <Data {...receipts} label="频道答复回执">
-        {mismatch && <div role="alert" className="button-row">
-          <span>有回执与当前频道或答复状态不符，已隐藏。</span>
-          <Button type="button" variant="link" disabled={receipts.loading} onClick={receipts.retry}>重新读取频道答复回执</Button>
-        </div>}
-        {!mismatch && !items?.length && <p className="muted">{receipts.before || receipts.data?.next_cursor ? "本页没有已答回执" : "暂无已答回执"}</p>}
+        {mismatch && <AlertBanner size="sm" variant="warning" title="有回执与当前频道或答复状态不符，已隐藏。"
+          action={{ label: "重新读取频道答复回执", disabled: receipts.loading, onClick: receipts.retry }} />}
+        {!mismatch && !items?.length && <EmptyState compact announce={false} variant="no-results"
+          title={receipts.before || receipts.data?.next_cursor ? "本页没有已答回执" : "暂无已答回执"} />}
         {items?.map(item => <DecisionCard key={item.id + ":" + item.version} decision={item} members={members} collapsed
           onOriginal={item.source_message_id ? () => onOriginal(item) : undefined}
           onOrigin={item.answer_message_id ? onOrigin : undefined} onAnswer={onAnswer} />)}
@@ -648,7 +649,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
           {write.feedback}
           {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
         </>)}
-        {tab === "unread" && directError && <p role="alert">私聊未读消息读取失败，{directError}</p>}
+        {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={"私聊未读消息读取失败，" + directError} />}
         {direct.length > 0 && <section className="inbox-project" aria-label="私聊">
           <h2><strong>私聊</strong></h2>
           {direct.map(chat => <div className="inbox-row" key={chat.id}>
@@ -663,13 +664,14 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
               onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</Button>
           </div>)}
         </section>}
-        {!messages && directError && <p role="alert">私聊读取失败，暂时无法核对私聊问题。{" "}
-          <Button type="button" variant="link" onClick={onRefresh}>重新读取私聊</Button></p>}
+        {!messages && directError && <AlertBanner size="sm" variant="danger" title="私聊读取失败，暂时无法核对私聊问题。"
+          action={onRefresh ? { label: "重新读取私聊", onClick: onRefresh } : undefined} />}
         <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
           retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
           {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
           {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
-            <p className="inbox-empty">{tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]}</p>}
+            <EmptyState compact announce={false} variant="no-results" align="center" className="inbox-empty"
+              title={tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]} />}
           {!failure && Array.from(sections, ([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
             <h2>
               <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>

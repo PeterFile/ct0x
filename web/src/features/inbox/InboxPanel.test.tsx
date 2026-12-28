@@ -358,3 +358,54 @@ it("收件箱附件退场中立即点开下一份，旧动画不会清除新预�
   expect(screen.getAllByRole("dialog")).toHaveLength(1);
   expect(files).toEqual([root + "a/content", root + "b/content"]);
 });
+
+it("频道回执不符只重读当前频道，读取期间禁用重试，空结果不重复播报", async () => {
+  let finish!: (response: Response) => void;
+  const load = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ ...other, id: "outside", status: "answered" }] }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+  vi.stubGlobal("fetch", load);
+  render(<ChannelReceipts scope={first} revision={0} onOrigin={vi.fn()} onOriginal={vi.fn()} onAnswer={vi.fn()} />);
+  fireEvent.click(screen.getByText("本频道已答回执"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("有回执与当前频道或答复状态不符，已隐藏。");
+  expect(screen.queryByText("暂无已答回执")).toBeNull();
+  const retry = button("重新读取频道答复回执");
+  expect(retry).toHaveAttribute("type", "button");
+  fireEvent.click(retry);
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(load.mock.calls[1][0]).toBe(load.mock.calls[0][0]);
+  expect(load.mock.calls[1][1].method).toBe("GET");
+  finish(Response.json({ items: [] }));
+  const empty = await screen.findByText("暂无已答回执");
+  expect(empty).toBeVisible();
+  expect(empty.closest('[role="status"]')).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("私聊读取失败按分类播报，仅待答等需要核对私聊的问题页提供读取重试", () => {
+  const refresh = vi.fn();
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  const props = { summary: summarizeInbox([]), count: 0, items: [], waiting: new Set<string>(), loading: false,
+    revision: 0, messageRevision: 0, onClose: vi.fn(), onJump: vi.fn(), onAnswer: vi.fn(), onOrigin: vi.fn(), onRead: vi.fn(),
+    directError: "暂时不可用", onRefresh: refresh };
+  const view = render(<Inbox {...props} activeTab="unread" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("私聊未读消息读取失败，暂时不可用");
+  expect(screen.queryByText("暂无未读消息")).toBeNull();
+  expect(screen.queryByRole("button", { name: "重新读取私聊" })).toBeNull();
+  view.rerender(<Inbox {...props} activeTab="mentions" />);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByText("暂无未读提及").closest('[role="status"]')).toBeNull();
+  view.rerender(<Inbox {...props} activeTab="pending" />);
+  expect(screen.getByRole("alert")).toHaveTextContent("私聊读取失败，暂时无法核对私聊问题。");
+  expect(screen.queryByText("暂无待决事项")).toBeNull();
+  const retry = button("重新读取私聊");
+  expect(retry).toHaveAttribute("type", "button");
+  fireEvent.click(retry);
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(request).not.toHaveBeenCalled();
+  view.rerender(<Inbox {...props} activeTab="pending" onRefresh={undefined} />);
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重新读取私聊" })).toBeNull();
+});

@@ -303,9 +303,9 @@
   .inbox-message { gap: 8px; padding-inline: 0; }
   .inbox-jump { min-height: 32px; }
 }
-.inbox-empty { text-align: center; margin: 48px auto; color: var(--color-muted); }
+.inbox-empty { margin: 36px auto; }
 @media (pointer: coarse) {
-  .inbox-message .inbox-jump { min-height: 44px; }
+  .inbox-message .inbox-jump, .inbox-scroll .alert-action, .channel-receipts .alert-action { min-height: 44px; }
 }
 .inbox-reminder, .inbox-missing { color: var(--color-warning); font-size: var(--text-meta); }
 .inbox-reminder { font-weight: var(--weight-medium); }
