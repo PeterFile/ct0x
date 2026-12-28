@@ -249,6 +249,26 @@ it("整轮冲突只提示未写入，仍能查看副本的差异", async () => {
   expect(await dialog.findByText("保留的版本")).toBeVisible();
 });
 
+it("读取差异失败只重试选中文件，成功空结果不重复播报", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ error: { code: "unavailable", message: "暂时无法读取差异" } }, { status: 503 }))
+    .mockResolvedValueOnce(Response.json({ patch: "" }));
+  vi.stubGlobal("fetch", fetch);
+  render(<ChangeSummary run={run} />);
+  fireEvent.click(screen.getByRole("button", { name: /文件有变更/ }));
+  await act(() => vi.dynamicImportSettled());
+  const diff = within(screen.getByRole("region", { name: "文件差异" }));
+  const alert = await diff.findByRole("alert");
+  expect(alert).toHaveTextContent("暂时无法读取差异");
+  fireEvent.click(within(alert).getByRole("button", { name: "重试读取差异" }));
+  await diff.findByText("此文件没有可显示的文本差异。");
+  expect(diff.queryByRole("alert")).toBeNull();
+  expect(diff.queryByRole("status")).toBeNull();
+  expect(fetch.mock.calls.map(([url, options]) => [url, options.method])).toEqual([
+    ["/api/v1/projects/a/changes/turn/file?key=a", "GET"],
+    ["/api/v1/projects/a/changes/turn/file?key=a", "GET"],
+  ]);
+});
+
 it("单文件按本轮口径读一次行数，旧路径和新路径并列，键盘能核对来源标识", async () => {
   vi.stubGlobal("fetch", async () => Response.json({ patch: "" }));
   render(<ChangeSummary run={{ ...run, channel_name: "讨论", task_title: "保留原样",

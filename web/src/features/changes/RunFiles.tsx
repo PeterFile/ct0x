@@ -1,4 +1,5 @@
 import type { AgentRun, Page, RunChanges } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
 import { projectPath, query, useRead, type PanelContext } from "../operations/shared";
 import { ChangeSummary } from "./ChangeSummary";
 
@@ -19,6 +20,6 @@ function sameRun(item: RunChanges, run: AgentRun) {
 
 export function RunFiles({ run, files }: { run: AgentRun; files: RunFiles }) {
   if (!run.has_changes) return null;
-  if (files.error) return <p role="alert">无法读取本轮变更。{files.error}</p>;
+  if (files.error) return <AlertBanner size="sm" variant="danger" title={"无法读取本轮变更。" + files.error} />;
   return files.record && sameRun(files.record, run) ? <ChangeSummary run={files.record} /> : null;
 }
