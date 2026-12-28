@@ -13,9 +13,7 @@
   overflow-wrap: anywhere;
   font-size: var(--text-compact);
 }
-.tree-alerts p {
-  margin: 2px 0;
-}
+.tree-alerts > [role=alert] + [role=alert] { margin-top: 4px; }
 .sidebar-header {
   display: flex;
   align-items: center;
