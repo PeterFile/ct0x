@@ -83,6 +83,11 @@ export interface RepositorySetupConfirmation {
   expires_at: number;
 }
 
+export type QuickChannelInput = { bot_ids?: ID[] } & (
+  | { project_id?: ID; root_path?: never }
+  | { root_path: string; project_id?: never }
+);
+
 export interface ChannelInput {
   name: string;
   description?: string;

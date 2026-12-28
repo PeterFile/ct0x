@@ -21,7 +21,7 @@ const actions = { POST: "发起请求", PATCH: "修改", PUT: "保存", DELETE: 
 export const directReconcileWarning = "之前的操作可能已生效。系统核实进程已退出后，才会将本轮标记为失败，不会重发原消息。排队的消息可能继续执行，未确认的费用仍需核对。";
 export const projectChatWarning = "关联的私聊将保留为只读历史，不能再发送消息，也不再使用项目记忆和文件。附件仅显示名称，不能预览或下载。";
 const resources: Record<string, string> = {
-  pin: "会话置顶", "primary-chat": "Bot 主会话",
+  "quick-channels": "新建会话", pin: "会话置顶", "primary-chat": "Bot 主会话",
   quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
@@ -81,6 +81,8 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const tree = attempt && ["worktree", "apply-worktree", "release-worktree"].includes(segments[4]);
   const session = segments[4] === "sessions" && decode(segments[5]);
   const target = [
+    kind === "quick-channels" && (context.projects?.find(item => item.id === field("project_id"))?.name ||
+      field("project_id") || field("root_path") || "空白会话"),
     kind === "primary-chat" && "Bot " + decode(segments[1]),
     (direct || source || pin && chatId) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
@@ -108,7 +110,10 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (pin) {
+  if (kind === "quick-channels") {
+    action = "创建新频道";
+    if (Array.isArray(input.bot_ids)) scope = "群聊成员　" + input.bot_ids.join("、");
+  } else if (pin) {
     action = input.pinned ? "置顶会话" : "取消置顶";
     if (chatId && !chat || projectId && !project) unavailable = "暂时无法核对原会话，请重新读取后重试。";
   } else if (kind === "primary-chat") {

@@ -955,6 +955,42 @@ describe("原生工作台", () => {
     await waitFor(() => expect(FakeSource.instances.at(-1)?.url).toBe(`${base}/events?after=cursor%2F2&activity_project_id=p1&activity_channel_id=c1`));
   });
 
+  it("新建与搜索共用会话目录，按最新用户发言进入另一个项目的新频道", async () => {
+    setup();
+    const fallback = globalThis.fetch;
+    const other = { ...stamp, project_id: "p2", id: "other", name: "复盘" };
+    const created = { ...stamp, project_id: "p2", id: "new", name: "新频道" };
+    const requests: unknown[] = [];
+    let catalogs = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === base + "/conversations") {
+        catalogs++;
+        return Response.json({ bots: [], items: [
+          { channel: other, last_user_message_at: now, pinned: false },
+          ...requests.map(() => ({ channel: created, pinned: false })),
+        ] });
+      }
+      if (url === base + "/quick-channels" && init?.method === "POST") {
+        requests.push(JSON.parse(String(init.body)));
+        return Response.json(created, { status: 201 });
+      }
+      if (url.startsWith(p("p2") + "/channels?")) return page([other, created]);
+      return fallback(url, init);
+    });
+    render(<App />);
+    const shortcuts = within(screen.getByRole("navigation", { name: "工作区通知" }));
+    const create = shortcuts.getByRole("button", { name: "新建" });
+    const search = shortcuts.getByRole("button", { name: "搜索" });
+    expect(create.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await waitFor(() => expect(create).toBeEnabled());
+    expect(create).toHaveAccessibleDescription("在「结算」中新建频道");
+    expect(catalogs).toBe(1);
+    fireEvent.click(create);
+    expect(await screen.findByRole("heading", { name: "新频道" })).toBeVisible();
+    expect(requests).toEqual([{ project_id: "p2" }]);
+    expect(JSON.parse(localStorage.getItem("aw:v1:selection")!)).toMatchObject({ projectId: "p2", channels: { p2: "new" } });
+  });
+
   it("其他项目新消息和置顶事件更新混排，不逐项目拉取频道或重置当前草稿", async () => {
     const { reads } = setup();
     const fallback = globalThis.fetch;

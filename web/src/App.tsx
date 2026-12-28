@@ -53,6 +53,7 @@ import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
 import { messageParams, objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
+import { QuickChannel } from "./features/workspace/QuickChannel";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
@@ -250,7 +251,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const projectRevision = revision("project");
   const bindingRevision = projectRevision + Number(status === "live");
   const directRevision = revision("direct_chat") + bindingRevision + revision("bot");
-  const conversations = useQuery<ConversationIndex>(api + "/conversations", directRevision + revision("channel") + revision("message"));
+  const conversationRevision = directRevision + revision("channel") + revision("message");
+  const conversations = useQuery<ConversationIndex>(api + "/conversations", conversationRevision);
   const directList = useCatalog<DirectChat>(directChatsPath, directRevision);
   const chats = useMemo(() => directList.data && directTitles(directList.data), [directList.data]);
   const direct = chats?.find(chat => chat.id === directId);
@@ -1084,6 +1086,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
   </Button>;
+  const quickCreate = !page && <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
+    updating={projects.revision !== projectRevision || !("revision" in conversations) || conversations.revision !== conversationRevision}
+    error={projects.error || conversations.error} onRefresh={() => invalidate("project")}
+    onCreated={next => {
+      invalidate("project");
+      invalidate("channel");
+      navigate(next.project_id, next.id);
+    }} />;
   const notifications = !page ? <>
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">
@@ -1111,7 +1121,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
     onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
-      direct={directNavigation}
+      direct={directNavigation} quickCreate={quickCreate}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
       conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
       currentSubarea={subareaId && !page ? {
