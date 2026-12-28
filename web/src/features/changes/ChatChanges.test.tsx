@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RunChanges } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
@@ -29,6 +29,7 @@ const sampleRun: RunChanges = {
 };
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -96,6 +97,39 @@ describe("ChatChanges", () => {
     fireEvent.click(screen.getByRole("button", { name: /src\/billing\/schedule\.ts/ }));
     expect(onSelectFile).toHaveBeenCalledTimes(1);
     expect(onSelectFile).toHaveBeenCalledWith(sampleRun, sampleRun.files[1]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("预览完整仓库和重命名路径，点击仍只打开所选文件，收起后不保留预览", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const onSelectFile = vi.fn();
+    const file = { ...sampleRun.files[0], repository_name: "前端", old_path: "旧名.ts" };
+    const run = { ...sampleRun, files: [file, sampleRun.files[1]] };
+    render(<ChatChanges run={run} onSelectFile={onSelectFile} />);
+    const toggle = screen.getByRole("button", { name: /变更文件/ });
+    fireEvent.click(toggle);
+    const first = screen.getByRole("button", { name: /前端.*旧名.ts.*reminders.ts/ });
+    fireEvent.pointerEnter(first, { pointerType: "touch" });
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.pointerEnter(first, { pointerType: "mouse" });
+    act(() => vi.advanceTimersByTime(500));
+    const preview = screen.getByRole("dialog", { name: "文件变更预览" });
+    expect(preview).toHaveTextContent("前端 · 旧名.ts → src/billing/reminders.ts");
+    expect(preview).toHaveTextContent("+24");
+    expect(preview).toHaveTextContent("−9");
+    expect(onSelectFile).not.toHaveBeenCalled();
+    fireEvent.click(first);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(onSelectFile).toHaveBeenCalledExactlyOnceWith(run, file);
+    const second = screen.getByRole("button", { name: /schedule.ts/ });
+    fireEvent.focus(second);
+    expect(screen.getByRole("dialog", { name: "文件变更预览" })).toHaveTextContent("schedule.ts");
+    fireEvent.keyDown(second, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.focus(first);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(toggle);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

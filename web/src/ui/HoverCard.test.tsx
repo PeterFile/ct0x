@@ -9,6 +9,7 @@ import { HoverCard, HoverCardGroup, type HoverCardProps } from "./HoverCard";
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 function fakeTimers() {
@@ -350,8 +351,8 @@ it("默认 portal 挂载避免段落内 div 非法嵌套，且支持显式 porta
 });
 
 it("视口边缘碰撞自动翻转与偏移，关闭碰撞检测时保持原方向", () => {
-  Object.defineProperty(window, "innerWidth", { value: 600, configurable: true });
-  Object.defineProperty(window, "innerHeight", { value: 500, configurable: true });
+  vi.stubGlobal("innerWidth", 600);
+  vi.stubGlobal("innerHeight", 500);
 
   const renderCard = (props?: Partial<HoverCardProps>) => (
     <HoverCard
@@ -387,6 +388,31 @@ it("视口边缘碰撞自动翻转与偏移，关闭碰撞检测时保持原方�
   expect(panel).toHaveAttribute("data-placement", "bottom");
   expect(panel.style.left).toBe("480px");
   expect(panel.style.top).toBe("472px");
+});
+
+it("缩放容器内的行内预览保持对齐、翻面和锚点", () => {
+  const { rerender } = render(<HoverCard defaultOpen portal={false} align="end" width={320}
+    trigger={<button type="button">链接</button>}>预览</HoverCard>);
+  const trigger = screen.getByRole("button", { name: "链接" });
+  const root = trigger.parentElement!;
+  const panel = screen.getByRole("dialog");
+  const rect = new DOMRect(550, 520, 150, 36);
+  vi.spyOn(trigger, "getBoundingClientRect").mockReturnValue(rect);
+  vi.spyOn(root, "getBoundingClientRect").mockReturnValue(rect);
+  vi.spyOn(root, "offsetWidth", "get").mockReturnValue(100);
+  vi.spyOn(root, "offsetHeight", "get").mockReturnValue(24);
+  vi.spyOn(panel, "offsetWidth", "get").mockReturnValue(320);
+  vi.spyOn(panel, "offsetHeight", "get").mockReturnValue(180);
+  vi.stubGlobal("innerWidth", 1024);
+  vi.stubGlobal("innerHeight", 800);
+  fireEvent(window, new Event("resize"));
+  expect(panel.style.left).toBe("-220px");
+  expect(panel.style.top).toBe("-188px");
+  expect(panel.style.transformOrigin).toBe("270px 100%");
+  rerender(<HoverCard defaultOpen portal={false} align="center" width={320}
+    trigger={<button type="button">链接</button>}>预览</HoverCard>);
+  expect(panel.style.left).toBe("-110px");
+  expect(panel.style.transformOrigin).toBe("160px 100%");
 });
 
 it("disabled 阻止打开并在变为禁用时关闭已打开的卡片", () => {
