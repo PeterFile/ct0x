@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
@@ -121,4 +122,30 @@ it.each(["普通消息", "方案章节"])("%s只预览当前项目与频道内�
   if (plan) expect(screen.getByRole("region", { name: "方案" })).toContainElement(buttons[0]);
   fireEvent.click(buttons[0]);
   expect(onPreview).toHaveBeenCalledWith({ url, name: "样本0" });
+});
+
+it("预览标题先获焦，关闭时中止读取，退场结束再释放下载资源", async () => {
+  const reference = { url: "/api/v1/projects/p/channels/c/attachments/id/content", name: "草稿.md" };
+  const revokeObjectURL = vi.fn();
+  const fetch = vi.fn(async (_url: string, _options: RequestInit) => Response.json({ encoding: "utf-8", content: "附件正文" }));
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:preview", revokeObjectURL });
+  vi.stubGlobal("fetch", fetch);
+  function Preview() {
+    const [open, setOpen] = useState(true);
+    return open && <FilePreview reference={reference} onClose={() => setOpen(false)} />;
+  }
+  render(<Preview />);
+  expect(screen.getByRole("heading", { name: reference.name })).toHaveFocus();
+  const link = await screen.findByRole("link", { name: "下载附件" });
+  const signal = fetch.mock.calls[0][1].signal;
+  let finish!: () => void;
+  const finished = new Promise<void>(resolve => { finish = resolve; });
+  Object.defineProperty(screen.getByRole("dialog"), "getAnimations", { value: () => [{ finished }] });
+  fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
+  expect(signal?.aborted).toBe(true);
+  expect(link).toBeInTheDocument();
+  expect(revokeObjectURL).not.toHaveBeenCalled();
+  finish();
+  await waitFor(() => expect(link).not.toBeInTheDocument());
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
 });

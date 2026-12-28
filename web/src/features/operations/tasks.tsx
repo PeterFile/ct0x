@@ -9,6 +9,7 @@ import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
+import { useDialogEntry } from "../../ui/Dialog";
 import { deferredDialog } from "../../ui/deferredView";
 import { RecordView } from "../../ui/RecordDisplay";
 import { DecisionCard } from "../inbox/Inbox";
@@ -428,7 +429,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
   }, [task.id, context.onTaskVisible]);
   const done = isTaskDone(task);
   const canStop = !done && !context.readOnly;
-  const [dialog, setDialog] = useState<"stop" | "worktrees">();
+  const [dialog, setDialog, dialogKey] = useDialogEntry<"stop" | "worktrees">();
   const moreTriggerRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!canStop && dialog === "stop") setDialog(undefined);
@@ -489,7 +490,7 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
         refreshing={refreshing} reload={reload} />}
     </div>
-    {dialog === "worktrees" && <TaskWorktrees task={task} path={path} context={context} write={write} refreshing={refreshing}
+    {dialog === "worktrees" && <TaskWorktrees key={dialogKey} task={task} path={path} context={context} write={write} refreshing={refreshing}
       trigger={moreTriggerRef} onClose={() => setDialog(undefined)} />}
     <StopTaskDialog open={dialog === "stop" && canStop} task={task} path={path} write={write} refreshing={refreshing}
       feedbackSlot={context.feedbackSlot} returnFocusRef={moreTriggerRef} onClose={() => setDialog(undefined)} />

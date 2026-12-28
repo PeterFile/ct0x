@@ -1,11 +1,10 @@
-.collect-experience.ui-dialog {
-  width: min(32rem, calc(100vw - 32px));
+.collect-experience {
+  --dialog-width: min(32rem, calc(100vw - 32px));
 }
 .collect-experience .ui-dialog-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding-block: 14px;
 }
 .collect-hint {
   color: var(--color-secondary);
@@ -50,13 +49,12 @@
   color: var(--color-secondary);
 }
 .collect-sources input { flex: none; margin-block-start: 3px; }
-.collect-experience .ui-dialog-footer { flex-wrap: wrap; }
 .collect-experience [role=status] { margin-right: auto; color: var(--color-secondary); font-size: var(--text-compact); }
 .collect-experience [role=alert] { max-height: 18dvh; flex: none; overflow: auto; overflow-wrap: anywhere; }
 @media (width < 31rem) {
-  .collect-experience .ui-dialog-footer { padding-inline: 12px; }
+  .collect-experience .ui-layer-footer { padding-inline: 12px; }
   .collect-experience [role=status] { width: 100%; }
 }
 @media (width < 23rem) {
-  .collect-experience .ui-dialog-footer button { padding-inline: 7px; font-size: var(--text-compact); }
+  .collect-experience .ui-layer-footer button { padding-inline: 7px; font-size: var(--text-compact); }
 }
