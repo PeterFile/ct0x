@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
@@ -138,14 +138,12 @@ it("预览标题先获焦，关闭时中止读取，退场结束再释放下载�
   expect(screen.getByRole("heading", { name: reference.name })).toHaveFocus();
   const link = await screen.findByRole("link", { name: "下载附件" });
   const signal = fetch.mock.calls[0][1].signal;
-  let finish!: () => void;
-  const finished = new Promise<void>(resolve => { finish = resolve; });
-  Object.defineProperty(screen.getByRole("dialog"), "getAnimations", { value: () => [{ finished }] });
+  const finish = holdDialogExit(screen.getByRole("dialog"));
   fireEvent.click(screen.getByRole("button", { name: "关闭预览" }));
   expect(signal?.aborted).toBe(true);
   expect(link).toBeInTheDocument();
   expect(revokeObjectURL).not.toHaveBeenCalled();
-  finish();
-  await waitFor(() => expect(link).not.toBeInTheDocument());
+  await act(async () => { finish(); });
+  expect(link).not.toBeInTheDocument();
   expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
 });
