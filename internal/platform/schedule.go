@@ -45,11 +45,18 @@ func channelScheduleKind(kind string) bool {
 func (s *Service) resolveScheduleTarget(r domain.Reader, in *domain.ScheduleInput) (domain.DirectChat, error) {
 	t := &in.Target
 	var chat domain.DirectChat
+	if t.Kind != "inspection" && t.GrantID != "" {
+		return chat, domain.Invalid
+	}
 	if channelScheduleKind(t.Kind) {
 		return chat, s.resolveScheduledChannel(r, in, false)
 	}
 	if t.ChannelID != "" || t.MemberID != "" || t.TaskID != "" || t.AssignmentID != "" {
 		return chat, domain.Invalid
+	}
+	if t.Kind == "inspection" {
+		_, err := s.scheduledInspectionAccess(r, *t)
+		return chat, err
 	}
 	if t.Kind == "memory" {
 		if !t.AllowDuplicateRemoval || t.Content != "" || t.ProjectID != "" || t.DirectChatID != "" || t.BotID == "" {
@@ -100,6 +107,14 @@ func (s *Service) checkScheduleAdmission(ctx context.Context, r domain.Reader, i
 	if channelScheduleKind(in.Target.Kind) {
 		return s.resolveScheduledChannel(r, in, true)
 	}
+	if in.Target.Kind == "inspection" {
+		a, err := s.scheduledInspectionAccess(r, in.Target)
+		if err != nil {
+			return err
+		}
+		_, err = s.inspectionBudget(r, a, domain.Turn{Scope: a.grant.Scope, MemberID: a.member.ID, CreatedAt: now()})
+		return err
+	}
 	if chat.ID == "" {
 		return nil
 	}
@@ -113,7 +128,7 @@ func (s *Service) CreateSchedule(ctx context.Context, in domain.ScheduleInput, m
 		return domain.Schedule{}, domain.Problem{Code: domain.Invalid, Message: "请填写不超过 120 字的计划名称"}
 	}
 	var chat domain.DirectChat
-	id, err := guardedMutation(ctx, s, "create_schedule", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
+	id, err := commitWith(ctx, s.updateRecords, localMutation("create_schedule", "workspace", m), func(tx domain.Transaction) error {
 		var err error
 		chat, err = s.resolveScheduleTarget(tx, &in)
 		return err
@@ -142,7 +157,7 @@ var scheduleChanged = domain.Problem{Code: domain.PreconditionFailed, Message: "
 
 func (s *Service) ChangeSchedule(ctx context.Context, id domain.ID, in domain.ScheduleAction, m domain.Mutation) (domain.Schedule, error) {
 	var p domain.Schedule
-	_, err := guardedMutation(ctx, s, "change_schedule", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+	_, err := commitWith(ctx, s.updateRecords, localMutation("change_schedule", id, m), func(tx domain.Transaction) error {
 		var err error
 		p, err = tx.Schedule(id)
 		return err
@@ -208,7 +223,7 @@ func (s *Service) ChangeSchedule(ctx context.Context, id domain.ID, in domain.Sc
 
 func (s *Service) RunSchedule(ctx context.Context, id domain.ID, version int64, m domain.Mutation) (domain.ScheduleRun, error) {
 	var p domain.Schedule
-	runID, err := guardedMutation(ctx, s, "run_schedule", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+	runID, err := commitWith(ctx, s.updateRecords, localMutation("run_schedule", id, m), func(tx domain.Transaction) error {
 		var err error
 		p, err = tx.Schedule(id)
 		return err
@@ -221,6 +236,11 @@ func (s *Service) RunSchedule(ctx context.Context, id domain.ID, version int64, 
 		}
 		if p.ActiveRunID != "" {
 			return p.ActiveRunID, nil
+		}
+		if p.Target.Kind == "inspection" {
+			if _, err := s.scheduledInspectionAccess(tx, p.Target); err != nil {
+				return "", err
+			}
 		}
 		at := now()
 		run := domain.ScheduleRun{ID: newID(), ScheduleID: id, Version: version, Trigger: "manual", State: domain.ScheduleRunning, ScheduledAt: at, StartedAt: at}
@@ -306,7 +326,7 @@ func (s *Service) ScheduleFailures(ctx context.Context, state string, q domain.P
 
 func (s *Service) ArchiveScheduleFailure(ctx context.Context, id domain.ID, m domain.Mutation) (domain.ScheduleFailure, error) {
 	var x domain.ScheduleRun
-	_, err := guardedMutation(ctx, s, "archive_schedule_failure", domain.LocalUser, id, m, func(tx domain.Transaction) error {
+	_, err := commitWith(ctx, s.updateRecords, localMutation("archive_schedule_failure", id, m), func(tx domain.Transaction) error {
 		var err error
 		x, err = tx.ScheduleRun(id)
 		if err == nil && !x.DeadLetter {

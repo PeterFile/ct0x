@@ -157,6 +157,12 @@ func view[T any](ctx context.Context, s *Service, read func(domain.Reader) (T, e
 	return out, err
 }
 
+func (s *Service) updateRecords(ctx context.Context, fn func(domain.Transaction, *[]domain.Event) error) error {
+	return s.db.Update(ctx, func(tx domain.Transaction) error {
+		return fn(executionTransaction{Transaction: tx, executionRoots: executionRoots{service: s}}, nil)
+	})
+}
+
 func (s *Service) update(ctx context.Context, fn func(domain.Transaction, *[]domain.Event) error) error {
 	s.commit.Lock()
 	defer s.commit.Unlock()
@@ -215,6 +221,10 @@ func emit(events *[]domain.Event, kind domain.EventType, scope domain.Scope, id 
 }
 
 type command[T any] func(domain.Transaction, *[]domain.Event) (T, error)
+
+func localMutation(op string, id domain.ID, m domain.Mutation) domain.IdempotencyRecord {
+	return domain.IdempotencyRecord{Operation: op, ScopeID: id, ActorID: domain.LocalUser, Key: m.Key, PayloadSHA256: m.PayloadSHA256}
+}
 
 func mutate[T any](ctx context.Context, s *Service, op string, actor, scope domain.ID, m domain.Mutation, change command[T]) (out T, err error) {
 	return guardedMutation(ctx, s, op, actor, scope, m, nil, change)

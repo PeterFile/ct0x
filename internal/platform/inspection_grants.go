@@ -8,16 +8,6 @@ import (
 	"agentworkspace/internal/domain"
 )
 
-func (s *Service) inspectionUpdate(ctx context.Context, change func(domain.Transaction, *[]domain.Event) error) error {
-	return s.db.Update(ctx, func(tx domain.Transaction) error {
-		return change(executionTransaction{Transaction: tx, executionRoots: executionRoots{service: s}}, nil)
-	})
-}
-
-func inspectionMutation(op string, id domain.ID, m domain.Mutation) domain.IdempotencyRecord {
-	return domain.IdempotencyRecord{Operation: op, ScopeID: id, ActorID: domain.LocalUser, Key: m.Key, PayloadSHA256: m.PayloadSHA256}
-}
-
 type inspectionAccess struct {
 	grant      domain.InspectionGrant
 	project    domain.Project
@@ -198,8 +188,8 @@ func (s *Service) InspectionGrants(ctx context.Context) ([]domain.InspectionGran
 }
 
 func (s *Service) GrantInspection(ctx context.Context, target domain.InspectionTarget, m domain.Mutation) (domain.InspectionGrant, error) {
-	record := inspectionMutation("grant_inspection", target.ChannelID, m)
-	id, err := commitWith(ctx, s.inspectionUpdate, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+	record := localMutation("grant_inspection", target.ChannelID, m)
+	id, err := commitWith(ctx, s.updateRecords, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
 		a, err := s.inspectionAccess(tx, domain.InspectionGrant{InspectionTarget: target})
 		if err != nil {
 			return "", err
@@ -221,8 +211,8 @@ func (s *Service) GrantInspection(ctx context.Context, target domain.InspectionT
 }
 
 func (s *Service) RevokeInspection(ctx context.Context, id domain.ID, m domain.Mutation) (domain.InspectionGrant, error) {
-	record := inspectionMutation("revoke_inspection", id, m)
-	_, err := commitWith(ctx, s.inspectionUpdate, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+	record := localMutation("revoke_inspection", id, m)
+	_, err := commitWith(ctx, s.updateRecords, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
 		g, err := tx.InspectionGrant(id)
 		if err != nil || g.RevokedAt != nil {
 			return id, err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,60 +23,88 @@ type activeInspection struct {
 }
 
 type inspectionJob struct {
-	access  inspectionAccess
-	result  domain.Inspection
-	turn    domain.Turn
-	quote   directQuote
-	sources []domain.SuggestionEvidence
+	access    inspectionAccess
+	result    domain.Inspection
+	turn      domain.Turn
+	quote     directQuote
+	sources   []domain.SuggestionEvidence
+	scheduled bool
+}
+
+const inspectionTimeout = 75 * time.Second
+const inspectionCommitTimeout = 8 * time.Second
+
+var inspectionBusy = domain.Problem{Code: domain.Conflict, Message: "巡检正在进行，请等本次结束再试"}
+var inspectionFull = domain.Problem{Code: domain.Conflict, Message: "同时进行的巡检已达上限，请稍后再试"}
+
+func (s *Service) reserveInspection(tx domain.Transaction, a inspectionAccess, id domain.ID) (inspectionJob, error) {
+	running, full, err := tx.InspectionCapacity(a.grant.ID)
+	if err != nil {
+		return inspectionJob{}, err
+	}
+	if running {
+		return inspectionJob{}, inspectionBusy
+	}
+	if full {
+		return inspectionJob{}, inspectionFull
+	}
+	t := domain.Turn{ID: id, Scope: a.grant.Scope, MemberID: a.member.ID, CreatedAt: now(), State: domain.RunNotStarted}
+	quote, err := s.inspectionBudget(tx, a, t)
+	if err != nil {
+		return inspectionJob{}, err
+	}
+	in := domain.Inspection{ID: id, InspectionTarget: a.grant.InspectionTarget, GrantID: a.grant.ID, StartedAt: t.CreatedAt, State: domain.InspectionRunning, ReservedUSD: float64(quote.amount) / 1e6}
+	if err := tx.InsertInspection(in); err != nil {
+		return inspectionJob{}, err
+	}
+	if err := tx.ReserveBudget(t, quote.rate, quote.amount); err != nil {
+		return inspectionJob{}, err
+	}
+	return inspectionJob{access: a, result: in, turn: t, quote: quote}, nil
 }
 
 func (s *Service) InspectProject(ctx context.Context, grant domain.ID, m domain.Mutation) (domain.Inspection, error) {
-	ctx, cancel := context.WithTimeout(ctx, 75*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
-	record := inspectionMutation("inspect_project", grant, m)
+	record := localMutation("inspect_project", grant, m)
 	var job inspectionJob
-	id, err := commitWith(ctx, s.inspectionUpdate, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
+	id, err := commitWith(ctx, s.updateRecords, record, nil, func(tx domain.Transaction, _ *[]domain.Event) (domain.ID, error) {
 		a, err := s.grantedInspection(tx, grant)
 		if err != nil {
 			return "", err
 		}
-		t := domain.Turn{ID: newID(), Scope: a.grant.Scope, MemberID: a.member.ID, CreatedAt: now(), State: domain.RunNotStarted}
-		quote, err := s.inspectionBudget(tx, a, t)
-		if err != nil {
-			return "", err
-		}
-		in := domain.Inspection{ID: t.ID, InspectionTarget: a.grant.InspectionTarget, GrantID: grant, StartedAt: t.CreatedAt, State: domain.InspectionRunning, ReservedUSD: float64(quote.amount) / 1e6}
-		if err := tx.InsertInspection(in); err != nil {
-			if errors.Is(err, domain.Conflict) {
-				return "", domain.Problem{Code: domain.Conflict, Message: "巡检正在进行，请等本次结束再试"}
-			}
-			return "", err
-		}
-		if err := tx.ReserveBudget(t, quote.rate, quote.amount); err != nil {
-			return "", err
-		}
-		job = inspectionJob{access: a, result: in, turn: t, quote: quote}
-		return t.ID, nil
+		job, err = s.reserveInspection(tx, a, newID())
+		return job.result.ID, err
 	})
 	if err != nil {
 		return domain.Inspection{}, err
 	}
 	if job.result.ID != "" {
-		active := &activeInspection{cancel: cancel}
-		s.inspectionCancels.Store(grant, active)
-		defer s.inspectionCancels.CompareAndDelete(grant, active)
-		proposals, runErr := s.runInspection(ctx, &job)
-		if runErr == nil {
-			runErr = ctx.Err()
-		}
-		finishCtx, done := context.WithTimeout(context.WithoutCancel(ctx), 8*time.Second)
+		proposals, runErr := s.runRegisteredInspection(ctx, cancel, &job)
+		finishCtx, done := context.WithTimeout(context.WithoutCancel(ctx), inspectionCommitTimeout)
 		defer done()
 		ctx = finishCtx
-		if err := s.finishInspection(finishCtx, &job, proposals, runErr); err != nil {
+		if err := s.persistInspection(ctx, &job, proposals, runErr); err != nil {
+			s.lifecycle.Lock()
+			if !s.closed && s.runtime != nil {
+				s.wg.Go(func() { _ = s.persistInspection(s.runtime, &job, proposals, runErr) })
+			}
+			s.lifecycle.Unlock()
 			return domain.Inspection{}, err
 		}
 	}
 	return view(ctx, s, func(r domain.Reader) (domain.Inspection, error) { return r.Inspection(id) })
+}
+
+func (s *Service) runRegisteredInspection(ctx context.Context, cancel context.CancelFunc, job *inspectionJob) ([]domain.InspectionProposal, error) {
+	active := &activeInspection{cancel: cancel}
+	s.inspectionCancels.Store(job.result.GrantID, active)
+	defer s.inspectionCancels.CompareAndDelete(job.result.GrantID, active)
+	proposals, runErr := s.runInspection(ctx, job)
+	if runErr == nil {
+		runErr = ctx.Err()
+	}
+	return proposals, runErr
 }
 
 func (s *Service) currentInspection(r domain.Reader, job *inspectionJob) (inspectionAccess, error) {
@@ -293,10 +322,60 @@ func (s *Service) runInspection(ctx context.Context, job *inspectionJob) ([]doma
 	return reply.Proposals, nil
 }
 
+func (s *Service) persistInspection(ctx context.Context, job *inspectionJob, proposals []domain.InspectionProposal, runErr error) error {
+	defer s.wakeSchedules()
+	const firstDelay = 250 * time.Millisecond
+	for delay := firstDelay; ; delay = min(delay*2, 15*time.Second) {
+		base := ctx
+		if job.scheduled && delay == firstDelay {
+			base = context.WithoutCancel(ctx)
+		}
+		finishCtx, done := context.WithTimeout(base, inspectionCommitTimeout)
+		err := s.finishInspection(finishCtx, job, proposals, runErr)
+		done()
+		if err == nil {
+			return nil
+		}
+		if delay == firstDelay {
+			slog.Warn("巡检暂未结算，将重试保存结果，不会重复调用模型")
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay):
+		}
+	}
+}
+
 func (s *Service) finishInspection(ctx context.Context, job *inspectionJob, proposals []domain.InspectionProposal, runErr error) error {
-	return s.inspectionUpdate(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
+	return s.updateRecords(ctx, func(tx domain.Transaction, _ *[]domain.Event) error {
 		at := now()
 		in := job.result
+		var run domain.ScheduleRun
+		if job.scheduled {
+			var err error
+			run, err = tx.ScheduleRun(in.ID)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return err
+			}
+			if run.FinishedAt != nil {
+				return nil
+			}
+		} else {
+			previous, err := tx.Inspection(in.ID)
+			if err != nil && !errors.Is(err, domain.NotFound) {
+				return err
+			}
+			if err == nil && previous.State != domain.InspectionRunning {
+				return nil
+			}
+		}
+		finish := func() error {
+			if err := tx.FinishInspection(in, job.turn); err != nil || run.ID == "" {
+				return err
+			}
+			return settleScheduledInspection(tx, run, in)
+		}
 		in.FinishedAt = &at
 		in.State = domain.InspectionSucceeded
 		if runErr == nil {
@@ -305,7 +384,7 @@ func (s *Service) finishInspection(ctx context.Context, job *inspectionJob, prop
 		if runErr != nil {
 			in.State = domain.InspectionFailed
 			in.Error = inspectionReason(runErr)
-			return tx.FinishInspection(in, job.turn)
+			return finish()
 		}
 		seen := map[int]bool{}
 		for _, p := range proposals {
@@ -345,6 +424,6 @@ func (s *Service) finishInspection(ctx context.Context, job *inspectionJob, prop
 				return err
 			}
 		}
-		return tx.FinishInspection(in, job.turn)
+		return finish()
 	})
 }
