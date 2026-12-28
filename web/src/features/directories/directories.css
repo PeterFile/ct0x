@@ -37,6 +37,10 @@
 .directory-picker {
   --dialog-width: min(37rem, calc(100vw - 32px));
   --dialog-height: calc(100dvh - 32px);
+  block-size: min(40rem, var(--dialog-height));
+}
+.directory-picker > .ui-layer-footer {
+  margin-block-start: auto;
 }
 .directory-picker-body {
   display: grid;

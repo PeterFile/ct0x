@@ -129,7 +129,11 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
       <Input label="绝对路径" ref={addressInput} value={address} maxLength={2048} autoComplete="off" spellCheck={false}
         aria-describedby={edited ? locationId : undefined}
         onFocus={event => { if (!opening.current) setAddressDraft(event.currentTarget.value); }}
+        onPointerDown={event => { if (view.state === "loading") setAddressDraft(event.currentTarget.value); }}
         onValueChange={setAddressDraft} onKeyDown={event => {
+          if (view.state === "loading" && !["Meta", "Control", "Alt", "Shift", "Tab", "Escape"].includes(event.key)) {
+            setAddressDraft(event.currentTarget.value);
+          }
           if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
             event.preventDefault();
             if (address) visit(address);
