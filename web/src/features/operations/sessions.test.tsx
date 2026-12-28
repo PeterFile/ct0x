@@ -264,6 +264,33 @@ it.each(["idle", "requested"])("归档频道只读，%s 状态不提供压缩或
   expect(screen.queryByRole("button", { name: /请求压缩会话|建立替代会话并继续/ })).toBeNull();
 });
 
+it("窗口超限保留真实读数和上限，本代累计只按本代总量展示输入和缓存份额", async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === path) return { items: [base] };
+    if (url === firstUsage) return report;
+    if (url === firstLogs) return { items: [] };
+    if (url === path + "/first/context?limit=10") return {
+      session_id: base.id, window: { ...sample, latest_tokens: 137500, peak_tokens: 155000 }, items: [],
+    };
+    throw new Error(url);
+  });
+  render(<OperationsPanel section="sessions" scope={scope} members={[]} request={request as ApiRequest} revision={0} />);
+  const meter = await screen.findByRole("meter", { name: "上下文占用" });
+  expect(meter).toHaveAttribute("aria-valuemax", "100000");
+  expect(meter).toHaveAttribute("aria-valuenow", "100000");
+  expect(meter).toHaveAttribute("aria-valuetext", "137,500 / 100,000 Token，137.5%");
+  expect(screen.getByText("超出窗口 37,500 Token")).toBeVisible();
+  expect(screen.getByText("本轮峰值 155,000")).toBeVisible();
+  const usage = within(await screen.findByRole("region", { name: "累计消耗" }));
+  expect(await usage.findByText("70")).toBeVisible();
+  expect(usage.queryByText(/100,000|137.5%/)).toBeNull();
+  expect(screen.queryByRole("slider")).toBeNull();
+  fireEvent.click(usage.getByText("用量构成与费用"));
+  expect(usage.getByText("输入").nextElementSibling).toHaveTextContent("71.4%");
+  expect(usage.getByText("缓存读取").nextElementSibling).toHaveTextContent("11.4%");
+  expect(usage.getByText("实际费用").nextElementSibling).toHaveTextContent("$0.00");
+});
+
 it("只请求当前选择的会话，缺失窗口不能沿用上一会话的占用量", async () => {
   const other = { ...base, id: "second", generation: 2, updated_at: "2026-11-18T02:12:15Z" };
   const request = vi.fn(async (url: string) => {
