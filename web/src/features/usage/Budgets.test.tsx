@@ -95,6 +95,28 @@ it("分开展示实付、估算和预留，按执行标识将待核对费用结�
   expect(screen.queryByRole("button", { name: "核对费用" })).toBeNull();
 });
 
+it("预算逐项计入实付、估算和预留，保留微美元精度和超额，归档只读时不提供写入", async () => {
+  const request = vi.fn().mockResolvedValue({ ...report, limits: [
+    ...report.limits,
+    { scope: "member", target_id: "m", target_name: "小月", limit_usd: 0.000002,
+      actual_usd: 0.000001, estimated_usd: 0.000002, reserved_usd: 0, remaining_usd: -0.000001 },
+  ] });
+  render(<Budgets context={{ request, members: [], revision: 1, readOnly: true }} />);
+  fireEvent.click(await screen.findByRole("button", { name: /本月可用/ }));
+  const workspace = within(screen.getByRole("region", { name: "工作区月预算" }));
+  expect(workspace.getByRole("meter")).toHaveAttribute("aria-valuetext", "$15.00 / $50.00");
+  expect(workspace.getByText("可用 $35.00 / $50.00")).toBeVisible();
+  const member = within(screen.getByRole("region", { name: "成员日预算 小月 m" }));
+  expect(member.getByRole("meter")).toHaveAttribute("aria-valuetext", "$0.000003 / $0.000002");
+  expect(member.getByRole("meter")).toHaveAttribute("aria-valuenow", "0.000002");
+  expect(member.getByText("超出 $0.000001 / $0.000002")).toBeVisible();
+  expect(member.getByText("预留 $0.00")).toBeVisible();
+  expect(screen.queryByRole("tablist")).toBeNull();
+  expect(screen.queryByText("已完成")).toBeNull();
+  expect(screen.queryByRole("button", { name: /移除|编辑|添加|核对费用|设置选模/ })).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+});
+
 it("同名成员按频道区分，新增日预算保留其他预算与价格，排除报告中的金额", async () => {
   const request = vi.fn(async (path: string) => path.includes("/targets") ? { items: [
     { id: "m1", name: "小月", channel_name: "发版" }, { id: "m2", name: "小月", channel_name: "开发" },
