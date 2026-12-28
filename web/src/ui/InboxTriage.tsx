@@ -60,6 +60,13 @@ export type InboxTriageProps = {
   className?: string;
 };
 
+type InboxGroupsProps = Pick<InboxTriageProps, "title" | "className" | "allLabel"> & {
+  groups: readonly (InboxTriageCategory & { count: number })[];
+  activeCategory: string;
+  onCategoryChange: (categoryId: string) => void;
+  children: ReactNode;
+};
+
 const tabSpring = { type: "spring", stiffness: 480, damping: 38 } as const;
 const heightSpring = { type: "spring", stiffness: 360, damping: 34 } as const;
 const viewportMargin = 8;
@@ -353,27 +360,30 @@ function TriageRow({
   );
 }
 
-export function InboxTriage({
-  title,
-  subtitle,
-  icon,
-  status,
-  categories,
-  items,
-  activeCategory,
-  defaultCategory = "all",
-  onCategoryChange,
-  onMoveItem,
-  onToggleAccept,
-  onAcceptRemaining,
-  allLabel = "全部",
-  moveMenuLabel = "移至",
-  emptyText = "暂无条目",
-  formatProgress = defaultFormatProgress,
-  formatAcceptAction = defaultFormatAcceptAction,
-  acceptDoneLabel = "已全部确认",
-  className = "",
-}: InboxTriageProps) {
+export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
+  const grouped = "groups" in props;
+  const showFilters = !grouped || props.groups.length > 1;
+  const {
+    title,
+    subtitle,
+    icon,
+    status,
+    categories,
+    items,
+    activeCategory,
+    defaultCategory = "all",
+    onCategoryChange,
+    onMoveItem,
+    onToggleAccept,
+    onAcceptRemaining,
+    allLabel = "全部",
+    moveMenuLabel = "移至",
+    emptyText = "暂无条目",
+    formatProgress = defaultFormatProgress,
+    formatAcceptAction = defaultFormatAcceptAction,
+    acceptDoneLabel = "已全部确认",
+    className = "",
+  }: InboxTriageProps = grouped ? { ...props, categories: [], items: [] } : props;
   const id = useId();
   const reduce = useReduce();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -395,7 +405,7 @@ export function InboxTriage({
 
   useLayoutEffect(() => {
     const node = contentRef.current;
-    if (!node || typeof ResizeObserver === "undefined") return;
+    if (grouped || !node || typeof ResizeObserver === "undefined") return;
     const sync = () => {
       const next = node.getBoundingClientRect().height;
       if (next > 0) setViewportHeight(prev => (prev === next ? prev : next));
@@ -408,7 +418,7 @@ export function InboxTriage({
     });
     observer.observe(node);
     return () => observer.disconnect();
-  }, []);
+  }, [grouped]);
 
   const categoryById = useMemo(() => new Map(categories.map(category => [category.id, category])), [categories]);
 
@@ -429,18 +439,13 @@ export function InboxTriage({
   const totalCount = items.length;
   const progressRatio = totalCount > 0 ? classifiedCount / totalCount : 0;
 
-  const tabs = useMemo(
-    () => [
-      { id: "all", label: allLabel, count: totalCount, icon: undefined as ReactNode },
-      ...categories.map(category => ({
-        id: category.id,
-        label: category.label,
-        count: categoryCounts.get(category.id) ?? 0,
-        icon: category.icon,
-      })),
-    ],
-    [allLabel, totalCount, categories, categoryCounts],
-  );
+  const filters = grouped ? props.groups : categories.map(category => ({
+    ...category, count: categoryCounts.get(category.id) ?? 0,
+  }));
+  const tabs = [
+    { id: "all", label: allLabel, count: grouped ? props.groups.reduce((sum, group) => sum + group.count, 0) : totalCount, icon: undefined },
+    ...filters,
+  ];
 
   const tabStopId = tabs.some(tab => tab.id === currentCategory) ? currentCategory : tabs[0]?.id;
   const isAllView = currentCategory === "all";
@@ -515,7 +520,7 @@ export function InboxTriage({
       data-reduce={reduce ? "true" : undefined}
       className={`ui-kit ui-inbox-triage ${className}`}
     >
-      <header className="ui-inbox-triage-header">
+      {showFilters && <header className="ui-inbox-triage-header">
         <div className="ui-inbox-triage-identity">
           {icon != null && (
             <div className="ui-inbox-triage-icon-well" aria-hidden="true">
@@ -533,11 +538,11 @@ export function InboxTriage({
             <span>{status.label}</span>
           </span>
         )}
-      </header>
+      </header>}
 
-      <div
+      {showFilters && <div
         role="tablist"
-        aria-label="分类筛选"
+        aria-label={grouped && typeof title === "string" ? title : "分类筛选"}
         className="ui-inbox-triage-tabs"
         onKeyDown={handleTabKeyDown}
       >
@@ -576,26 +581,26 @@ export function InboxTriage({
             </button>
           );
         })}
-      </div>
+      </div>}
 
       <motion.div
         className="ui-inbox-triage-viewport"
         initial={false}
-        animate={{ height: viewportHeight }}
+        animate={{ height: grouped ? "auto" : viewportHeight }}
         transition={reduce ? { duration: 0 } : heightSpring}
       >
         <div ref={contentRef} className="ui-inbox-triage-content">
           <motion.div
-            key={currentCategory}
+            key={grouped ? "groups" : currentCategory}
             id={`${id}-panel`}
-            role="tabpanel"
-            aria-labelledby={activeTabId}
+            role={showFilters ? "tabpanel" : undefined}
+            aria-labelledby={showFilters ? activeTabId : undefined}
             className="ui-inbox-triage-panel"
             initial={switched && !reduce ? { opacity: 0, y: 6 } : false}
             animate={{ opacity: 1, y: 0 }}
             transition={reduce ? { duration: 0 } : { duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           >
-            {!hasVisibleRows ? (
+            {grouped ? props.children : !hasVisibleRows ? (
               <div className="ui-inbox-triage-empty">{emptyText}</div>
             ) : isAllView ? (
               groupedSections.map(section => {
@@ -645,7 +650,7 @@ export function InboxTriage({
         </div>
       </motion.div>
 
-      <footer className="ui-inbox-triage-footer">
+      {!grouped && <footer className="ui-inbox-triage-footer">
         <div
           className="ui-inbox-triage-progress-track"
           role="progressbar"
@@ -675,7 +680,7 @@ export function InboxTriage({
           <Check size={15} strokeWidth={2.1} aria-hidden="true" />
           <span>{remainingIds.length > 0 ? formatAcceptAction(remainingIds.length) : acceptDoneLabel}</span>
         </motion.button>
-      </footer>
+      </footer>}
 
       <AnimatePresence>
         {openMenu && activeMenuItem && (
