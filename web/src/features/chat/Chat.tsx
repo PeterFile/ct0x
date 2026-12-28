@@ -16,6 +16,7 @@ import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, 
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { HoverCardGroup } from "../../ui/HoverCard";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
@@ -1209,7 +1210,8 @@ export function Chat({
     </div>}
     {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
-      <div className="message-stream" ref={timeline.stream}>
+      <HoverCardGroup>
+        <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <p className="channel-welcome">{subareaId ? "本子区暂无历史消息" : "暂无历史消息"}</p>}
@@ -1260,6 +1262,8 @@ export function Chat({
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
+              references={message.references} members={memberById} tasks={tasksById}
+              hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
@@ -1429,7 +1433,8 @@ export function Chat({
             {changed.retrying ? "正在读取变更…" : "重试读取变更"}
           </Button>
         </div>}
-      </div>
+        </div>
+      </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
       {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</Button>}

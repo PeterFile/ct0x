@@ -457,6 +457,24 @@ button.message-time:hover:not(:disabled), button.message-time:enabled:active {
   padding-inline: 3px;
   overflow-wrap: anywhere;
 }
+.message-mention,
+.message-task-ref {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.message-task-ref {
+  color: var(--color-accent);
+  background: var(--color-hover-strong);
+  border-radius: var(--radius-xs);
+  font-weight: var(--weight-medium);
+  padding-inline: 3px;
+  overflow-wrap: anywhere;
+}
+.message-mention:focus-visible,
+.message-task-ref:focus-visible {
+  outline: 2px solid var(--color-indicator);
+  outline-offset: 1px;
+}
 .message-route {
   display: flex;
   flex-wrap: wrap;
@@ -752,7 +770,7 @@ button.message-decision:hover:not(:disabled) {
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
-.message[data-outgoing="true"] > .message-body > .chat-markdown :is(.message-mention, .chat-preview-link:not(:has(img))) {
+.message[data-outgoing="true"] > .message-body > .chat-markdown :is(.message-mention, .message-task-ref, .chat-preview-link:not(:has(img))) {
   color: var(--color-heading);
   background: var(--color-hover-strong);
   border-color: var(--color-rule-strong);
