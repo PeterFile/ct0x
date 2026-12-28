@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Breadcrumbs } from "../../ui/Breadcrumb";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
@@ -147,7 +149,7 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
       id: path, label: path.slice(path.lastIndexOf("/") + 1) || "/",
     }))} onNavigate={(_, index) => visit(trail[index])} />}
     {view.state === "loading" && <p id={reasonId} role="status">{reason}</p>}
-    {view.state === "error" && <p id={reasonId} className="ui-callout" data-tone="danger" role="alert">{reason}</p>}
+    {view.state === "error" && <AlertBanner id={reasonId} variant="danger" size="sm" title={reason} />}
     {page && <>
       <span id={locationId} className={edited ? "directory-picker-path" : "sr-only"}>
         {edited && "当前显示 "}<bdi>{page.path}</bdi>{edited && "，点「前往」读取新路径。"}
@@ -156,7 +158,7 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
         {page.items.map(item => <li key={item.path}>
           <button type="button" onClick={() => visit(item.path)}><Icon name="folder" size={18} />{item.name}</button>
         </li>)}
-      </ul> : !page.truncated && <p className="muted directory-picker-empty">没有可浏览的子目录。</p>}
+      </ul> : !page.truncated && <EmptyState compact announce={false} variant="no-results" title="没有可浏览的子目录。" />}
       {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
     </>}
   </Dialog>;

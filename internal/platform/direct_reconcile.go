@@ -38,7 +38,14 @@ func saveDirectOutcome(tx domain.Transaction, events *[]domain.Event, t domain.D
 		}
 	}
 	emit(events, domain.EventDirectChat, domain.Scope{}, t.ChatID)
-	return tx.UpdateDirectTurn(t, t.ClaimToken)
+	return updateDirectOutcome(tx, t)
+}
+
+func updateDirectOutcome(tx domain.Transaction, t domain.DirectTurn) error {
+	if err := tx.UpdateDirectTurn(t, t.ClaimToken); err != nil {
+		return err
+	}
+	return finishScheduledDirect(tx, t)
 }
 
 func (s *Service) directExitConfirmed(ctx context.Context, c domain.DirectChat, t domain.DirectTurn) bool {
@@ -119,6 +126,9 @@ func (s *Service) ReconcileDirectChat(ctx context.Context, id domain.ID, in doma
 			return result, err
 		}
 		if err := tx.ReconcileDirectTurn(t); err != nil {
+			return result, err
+		}
+		if err := finishScheduledDirect(tx, t); err != nil {
 			return result, err
 		}
 		next := domain.DirectSession{ID: newID(), Generation: max(t.Generation, c.Session.Generation) + 1, Sandboxed: c.Session.Sandboxed}

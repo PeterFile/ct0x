@@ -1,4 +1,5 @@
 import { isPublicationAction } from "./publication";
+import { confirmedScheduleAction, schedulesPath } from "./schedules";
 import { matchesImport, matchesSkillImport } from "./skills";
 import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
 import { matchesExecutorSwitch } from "./executorSwitch";
@@ -87,6 +88,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 }
 
 function isPrivateWrite(path: string, method?: string) {
+  if (method === "POST" && path === schedulesPath) return true;
   if (method === "PUT" && /^\/api\/v1\/projects\/[^/]+\/repositories\/[^/]+\/setup\/trust$/.test(path)) return true;
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
     method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/(actions|promotions)$/.test(path);
@@ -96,7 +98,7 @@ const journalKey = "aw:v1:writes";
 const localImports = new Map<string, { summary: string; original: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
-  return method === "POST" && (path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
+  return method === "POST" && (path === schedulesPath + "/preview" || path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
     /^\/api\/v1\/bots\/[^/]+\/memory\/promotions\/preview$/.test(path));
 }
 function storedJournal(): Write[] | undefined {
@@ -569,7 +571,8 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
   if (isReadOnlyPost(path, method)) {
-    return fetchJSON<T>(path, path === api + "/skill-imports/preview" ? { ...options, key: key || crypto.randomUUID() } : options);
+    const needsKey = path === api + "/skill-imports/preview" || path === schedulesPath + "/preview";
+    return fetchJSON<T>(path, needsKey ? { ...options, key: key || crypto.randomUUID() } : options);
   }
   if (isPrivateWrite(path, method)) return fetchJSON<T>(path, { ...options, key: key || crypto.randomUUID() });
   const publication = method === "POST" && path.endsWith("/worktree/publication");
@@ -630,6 +633,9 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);
     checkBotReceipt(write, value);
+    if (!confirmedScheduleAction(write, value)) {
+      throw new ApiError(0, { code: "unavailable", message: "回执与定时工作不符，请在「写入待确认」核对。" });
+    }
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);

@@ -24,7 +24,7 @@ const resources: Record<string, string> = {
   quotas: "额度", routing: "成员自动切换", bots: "Bot", "direct-chats": "私聊",
   read: "标为已读", projects: "项目", channels: "频道", members: "成员", "agent-profiles": "预设模板",
   messages: "消息", answer: "待决答复", tasks: "任务", subareas: "子区", cancel: "取消请求", skills: "技能",
-  repositories: "项目仓库",
+  repositories: "项目仓库", schedules: "定时工作", "schedule-failures": "定时工作死信",
   publication: "GitHub 发布",
   "project-experiences": "项目经验", reconcile: "执行对账", compact: "会话压缩", "apply-worktree": "合回工作树",
   discard: "丢弃工作树", "work-inputs": "工作输入", reroute: "重新安排消息", sync: "同步消息", "dead-letters": "死信",
@@ -80,6 +80,7 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   const target = [
     (direct || source) && (chat ? `私聊 ${chat.title} · ${chat.bot_name}` : chatId ? "私聊 " + chatId : "Bot " + field("bot_id")),
     kind === "bots" && "工作区",
+    (kind === "schedules" || kind === "schedule-failures") && decode(segments[1]),
     (kind === "selection" || kind === "configuration") && segments[0] === "providers" && decode(segments[1]),
     kind === "routing" && field("member_id"),
     kind === "quotas" && (field("account_id") || field("provider_id") || "工作区"),
@@ -101,7 +102,15 @@ export function writeDetails(write: Write, context: JournalContext, history?: De
   let scope = "";
   let evidence = "";
   let danger = write.method === "DELETE";
-  if (branch) {
+  if (kind === "schedules") {
+    action = last === "runs" ? "立即执行" : field("action") === "pause" ? "暂停" :
+      field("action") === "resume" ? "恢复" : "停用";
+    danger = action === "停用" || action === "立即执行";
+    warning = "请先查看计划和执行历史，核对结果后再重试原请求。";
+  } else if (kind === "schedule-failures") {
+    action = "归档";
+    warning = "归档不会恢复计划。";
+  } else if (branch) {
     action = "创建分支";
     scope = "包含原消息　" + branch.source.message_id;
     if (branch.worktree) {
