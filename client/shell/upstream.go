@@ -1,0 +1,111 @@
+package shell
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"path/filepath"
+	"time"
+)
+
+const ServerName = "ct0x.internal"
+
+type Profile struct {
+	Root        *x509.Certificate
+	Device      tls.Certificate
+	DialContext func(context.Context, string, string) (net.Conn, error)
+	DataDir     string
+}
+
+type upstream struct {
+	read, write *http.Transport
+}
+
+func connect(p *Profile, state *storage) (*upstream, error) {
+	invalid := errors.New("配对身份无效，请重新配对")
+	key, ok := p.Device.PrivateKey.(crypto.Signer)
+	if p.Root == nil || !p.Root.IsCA || !ok || len(p.Device.Certificate) == 0 || p.DialContext == nil || p.DataDir == "" {
+		return nil, invalid
+	}
+	leaf, err := x509.ParseCertificate(p.Device.Certificate[0])
+	if err != nil {
+		return nil, invalid
+	}
+	pub, err := x509.MarshalPKIXPublicKey(key.Public())
+	if err != nil || !bytes.Equal(pub, leaf.RawSubjectPublicKeyInfo) {
+		return nil, invalid
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(p.Root)
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+		return nil, invalid
+	}
+	name := fmt.Sprintf("%x-%x.json", sha256.Sum256(p.Root.Raw), sha256.Sum256(pub))
+	if err := state.load(filepath.Join(p.DataDir, "views", name)); err != nil {
+		return nil, errors.New("无法读取此设备的客户端记录，请检查本地数据")
+	}
+	read := &http.Transport{
+		DialContext:         p.DialContext,
+		TLSClientConfig:     &tls.Config{ServerName: ServerName, RootCAs: roots, Certificates: []tls.Certificate{p.Device}, MinVersion: tls.VersionTLS13},
+		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 90 * time.Second, IdleConnTimeout: 30 * time.Second,
+	}
+	write := read.Clone()
+	write.DisableKeepAlives = true
+	return &upstream{read, write}, nil
+}
+
+func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	transport := u.read
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		transport = u.write
+	}
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	out.Host = ServerName
+	out.URL.Scheme = "https"
+	out.URL.Host = ServerName
+	out.Trailer = nil
+	out.Header = make(http.Header)
+	for _, header := range []string{"Accept", "Content-Type", "Idempotency-Key", "Last-Event-ID", "Range"} {
+		for _, value := range r.Header.Values(header) {
+			out.Header.Add(header, value)
+		}
+	}
+	response, err := transport.RoundTrip(out)
+	if err != nil {
+		http.Error(w, "无法连接已配对的主机", http.StatusBadGateway)
+		return
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 && response.StatusCode < 400 {
+		http.Error(w, "主机返回了不允许的响应", http.StatusBadGateway)
+		return
+	}
+	for _, header := range []string{"Content-Type", "Content-Disposition", "Content-Range", "Accept-Ranges", "Content-Length"} {
+		for _, value := range response.Header.Values(header) {
+			w.Header().Add(header, value)
+		}
+	}
+	w.WriteHeader(response.StatusCode)
+	if _, err := io.Copy(flushingWriter{w}, response.Body); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+}
+
+type flushingWriter struct{ http.ResponseWriter }
+
+func (w flushingWriter) Write(data []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(data)
+	if err == nil {
+		err = http.NewResponseController(w.ResponseWriter).Flush()
+	}
+	return n, err
+}
