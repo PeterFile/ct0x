@@ -292,7 +292,7 @@ export function Chat({
     id: string; x: number; y: number; anchor: HTMLButtonElement; avoid: HTMLElement; groups: ContextMenuGroup[];
   } | null>(null);
   const [collectMessage, setCollectMessage, collectKey] = useDialogEntry<Message>();
-  const [branch, setBranch] = useState<BranchSource>();
+  const [branch, setBranch, branchKey] = useDialogEntry<BranchSource>();
   const [copyFeedback, setCopyFeedback] = useState<{ id: string; text: string }>();
   const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
@@ -1698,9 +1698,9 @@ export function Chat({
     {sync?.path === path && !readOnly && !subareaId && <SyncMessage key={syncKey} names={names} path={path} message={sync.message}
       returnFocus={() => focusMessageAction(sync.message.id)} close={() => setSync(undefined)} />}
     {!filesUnavailable && preview && <FilePreview key={previewKey} reference={preview} onClose={() => setPreview(undefined)} />}
-    {branch && branchList && !readOnly && <NewDirectChat list={branchList}
+    {branch && branchList && !readOnly && <NewDirectChat key={branchKey} list={branchList}
       branch={{ source: branch, title: direct?.title || channelName || destination, chat: direct }}
-      close={() => { setBranch(undefined); focusMessageAction(branch.message_id); }} />}
+      returnFocus={() => focusMessageAction(branch.message_id)} close={() => setBranch(undefined)} />}
     {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups}
       anchor={messageMenu.anchor} avoid={messageMenu.avoid} onClose={reason => {
         setMessageMenu(null);

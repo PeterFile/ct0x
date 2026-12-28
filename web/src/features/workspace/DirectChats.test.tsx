@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { pendingWrites } from "../../api/client";
 import type { DirectChat, DirectDecision, Message } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
@@ -286,6 +286,33 @@ async function back() {
     await changed;
   });
 }
+
+it("私聊名称组合输入期间不退出，创建成功立即跳转，退场后不打断新会话输入", async () => {
+  const { writes } = setup();
+  render(<App />);
+  const form = await chooseBot();
+  const dialog = screen.getByRole("dialog", { name: "新建私聊" });
+  const field = form.getByRole("textbox", { name: "私聊名称" });
+  fireEvent.compositionStart(field);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  fireEvent.compositionEnd(field);
+  expect(field).toHaveFocus();
+  const finish = holdDialogExit(dialog);
+  const start = form.getByRole("button", { name: "开始私聊" });
+  fireEvent.click(start);
+  fireEvent.click(start);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(dialog).toBeVisible();
+  await screen.findByRole("heading", { name: bot.name });
+  expect(writes).toHaveLength(1);
+  expect(location.hash).toBe("#aw?direct=" + a);
+  expect(field).toBeInTheDocument();
+  const editor = input();
+  editor.focus();
+  await act(async () => finish());
+  expect(field).not.toBeInTheDocument();
+  expect(editor).toHaveFocus();
+});
 
 it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送和浏览器历史彼此独立", async () => {
   const { writes, reads } = setup();

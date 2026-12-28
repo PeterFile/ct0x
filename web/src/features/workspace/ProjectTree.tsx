@@ -11,6 +11,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
+import { DialogSurface, useDialogEntry } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
@@ -111,10 +112,11 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   const [archivedProjectsOpen, setArchivedProjectsOpen] = useState(false);
   const emptyProjects = !error && projects?.length === 0;
   const modal = useRef<HTMLDialogElement>(null);
-  const [channelProject, setChannelProject] = useState<Project>();
   const current = projects?.find(item => item.id === projectId);
-  const [form, setForm] = useState<"folder" | "project" | "channel" | null>(null);
-  const [settings, setSettings] = useState<Settings>();
+  const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project }>();
+  const { form, channelProject } = creation ?? {};
+  const [createTrigger, setCreateTrigger] = useState<HTMLElement>();
+  const [settings, setSettings, settingsKey] = useDialogEntry<Settings>();
   const [rootPath, setRootPath] = useState("");
   const nameField = useRef<HTMLInputElement>(null);
   const [invalidName, setInvalidName] = useState(false);
@@ -143,16 +145,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   }, [current?.archived_at]);
 
   useEffect(() => {
-    if (form) {
-      if (!modal.current?.open) modal.current?.showModal();
-      if (discard) return;
-      const target = modal.current?.querySelector<HTMLElement>(".ui-dialog-body input, .ui-dialog-body textarea, .ui-dialog-body select")
-        ?? modal.current?.querySelector<HTMLElement>(".ui-dialog-footer button, button");
-      target?.focus();
-    } else if (modal.current?.open) {
-      modal.current.close();
-    }
-  }, [form, discard]);
+    if (!discard && modal.current?.open) nameField.current?.focus();
+  }, [formKey, discard]);
 
   function closeModal() {
     if (busy) return;
@@ -161,7 +155,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       const values = new FormData(nameField.current.form);
       if (values.get("name") || values.get("description") || rootPath) return setDiscard(true);
     }
-    show(null);
+    setCreateTrigger(undefined);
   }
 
   function requireName() {
@@ -172,7 +166,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !form || discard) return;
+    if (!modal.current?.open || busy || !form || discard) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     const description = String(data.get("description") ?? "").trim() || undefined;
@@ -197,7 +191,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         if (project.default_channel_id) onChannel(project.id, project.default_channel_id);
         else onProject(project.id);
       }
-      setForm(null);
+      setCreateTrigger(undefined);
     } catch (error) {
       setFailure(errorText(error));
     } finally {
@@ -205,17 +199,21 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
     }
   }
 
-  function show(next: typeof form) {
-    setChannelProject(next === "channel" ? current : undefined);
+  function clearMenu() {
+    setNotice("");
+    setMenuError("");
+    setChannelMenu(null);
+  }
+
+  function show(next: NonNullable<typeof form>, trigger: HTMLElement) {
+    clearMenu();
     setInvalidName(false);
     setDiscard(false);
     setFailure("");
     setRootPath("");
     setSettings(undefined);
-    setNotice("");
-    setMenuError("");
-    setChannelMenu(null);
-    setForm(next);
+    setCreation({ form: next, channelProject: next === "channel" ? current : undefined });
+    setCreateTrigger(trigger);
   }
 
   useImperativeHandle(manageChannel, () => channel => {
@@ -223,7 +221,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
   });
 
   function manage(next: Settings) {
-    show(null);
+    clearMenu();
+    setCreateTrigger(undefined);
     setSettings(next);
   }
 
@@ -283,7 +282,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {count > 0 && <small className="notification-count">待答 {count}</small>}
         </button>
         <Button type="button" variant="icon" className="channel-settings" disabled={busy} aria-label={`管理频道 ${channel.name}`} data-tip="设置"
-          onClick={() => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at })}>
+          onClick={event => manage({ type: "channel", target: channel, path, parentArchived: !!current?.archived_at, trigger: event.currentTarget })}>
           <Icon name="settings" size={16} />
         </Button>
       </div>
@@ -323,11 +322,11 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {!!unread && !allSourcesShown && <small className="inbox-unread">未读 {unread}</small>}
         </button>
         {active && <div className="tree-project-actions">
-          {!archived && !firstChannel && <Button type="button" variant="icon" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={() => show("channel")}>
+          {!archived && !firstChannel && <Button type="button" variant="icon" aria-label={`在「${project.name}」中新建频道`} data-tip="新频道" onClick={event => show("channel", event.currentTarget)}>
             <Icon name="plus" size={15} />
           </Button>}
           <Button type="button" variant="icon" disabled={busy} aria-label={`管理项目 ${project.name}`} data-tip="设置"
-            onClick={() => manage({ type: "project", target: project, path: projectPath(project.id) })}>
+            onClick={event => manage({ type: "project", target: project, path: projectPath(project.id), trigger: event.currentTarget })}>
             <Icon name="settings" size={15} />
           </Button>
         </div>}
@@ -335,7 +334,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       {active && <div className="tree-project-children">
         {!channels && !error && <p role="status">正在读取频道…</p>}
         {activeChannels.filter(channel => !folded || channel.id === channelId).map(renderChannel)}
-        {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={() => show("channel")}>创建第一个频道</Button>}
+        {firstChannel && <Button type="button" variant="secondary" className="empty-create" onClick={event => show("channel", event.currentTarget)}>创建第一个频道</Button>}
         {archivedChannels.length > 0 && <Disclosure variant="plain" className="tree-archive" open={archivedChannelsOpen}
           onToggle={event => setArchivedChannelsOpen(event.currentTarget.open)} chevron={false}
           label={<>已归档频道<Icon name="down" size={13} /></>}>
@@ -356,8 +355,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
       <div className="sidebar-header">
         <h1 tabIndex={0}>{workspace ?? "协作工作台"}</h1>
         {!emptyProjects && <div className="sidebar-header-actions">
-          <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={() => show("project")}><Icon name="plus" size={16} /></Button>
-          <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={() => show("folder")}><Icon name="folder" size={16} /></Button>
+          <Button type="button" variant="icon" aria-label="新建项目" data-tip="新项目" onClick={event => show("project", event.currentTarget)}><Icon name="plus" size={16} /></Button>
+          <Button type="button" variant="icon" aria-label="打开已有文件夹" data-tip="文件夹" onClick={event => show("folder", event.currentTarget)}><Icon name="folder" size={16} /></Button>
         </div>}
       </div>
       {notifications}
@@ -380,8 +379,8 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         </Disclosure>}
         {emptyProjects && <EmptyState className="empty-projects" size="sm" headingAs="h2" announce={false}
           title="创建第一个项目"
-          primaryAction={{ label: "创建空白项目", onClick: () => show("project") }}
-          secondaryAction={{ label: "从文件夹创建", onClick: () => show("folder") }} />}
+          primaryAction={{ label: "创建空白项目", onClick: event => show("project", event.currentTarget) }}
+          secondaryAction={{ label: "从文件夹创建", onClick: event => show("folder", event.currentTarget) }} />}
       </nav>
     </div>
     {channelMenu && <ContextMenu
@@ -400,6 +399,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
             type: "channel",
             target: channelMenu.channel,
             path: channelMenu.path,
+            trigger: channelMenu.trigger,
             parentArchived: channelMenu.parentArchived,
           }),
         }, ...(channelMenu.parentArchived ? [] : [{
@@ -422,6 +422,7 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
               type: "channel",
               target: channelMenu.channel,
               path: channelMenu.path,
+              trigger: channelMenu.trigger,
               parentArchived: channelMenu.parentArchived,
               confirm: true,
             });
@@ -434,14 +435,10 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
         if (reason === "escape") trigger?.focus({ preventScroll: true });
       }}
     />}
-    {createPortal(<dialog className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" onCancel={event => {
-      if (event.target !== event.currentTarget) return;
-      event.preventDefault();
-      closeModal();
-    }} onClick={event => {
-      if (event.target === event.currentTarget) closeModal();
-    }}>
-      {form && <form className="tree-modal-form" key={form} onSubmit={create}>
+    {createPortal(<DialogSurface className="ui-dialog tree-modal" ref={modal} aria-labelledby="tree-title" busy={busy}
+      open={!!createTrigger} trigger={createTrigger} onDismiss={closeModal} onClose={createTrigger ? () => setCreateTrigger(undefined) : undefined}
+      onExitComplete={() => setCreation(undefined)}>
+      {form && <form className="tree-modal-form" key={formKey} onSubmit={create}>
         <header className="ui-dialog-header">
           <h2 id="tree-title">{modalTitle}</h2>
           {!discard && <Button type="button" variant="icon" className="tree-create-close" disabled={busy} aria-label="关闭弹窗" onClick={closeModal}>
@@ -464,12 +461,12 @@ export function ProjectTree({ manageChannel, workspace, decisions, inbox, hasTas
           {discard ? <div className="tree-discard">
             <p role="alert">关闭会放弃本次填写的内容。</p>
             <Button type="button" variant="secondary" autoFocus onClick={() => setDiscard(false)}>继续填写</Button>
-            <Button type="button" variant="destructive" onClick={() => show(null)}>放弃填写</Button>
+            <Button type="button" variant="destructive" onClick={() => setCreateTrigger(undefined)}>放弃填写</Button>
           </div> : <Button type="submit" variant="primary" disabled={busy || (form === "folder" && !rootPath)}>{busy ? "正在创建…" : "创建"}</Button>}
         </footer>
       </form>}
-    </dialog>, document.body)}
-    {settings && createPortal(<ScopeSettings key={settings.path} settings={settings}
+    </DialogSurface>, document.body)}
+    {settings && createPortal(<ScopeSettings key={settingsKey} settings={settings}
       parentArchived={settings.type === "channel" && (!!projects?.find(project => project.id === settings.target.project_id)?.archived_at || !!settings.parentArchived)}
       onOpenMembers={settings.type === "channel" && settings.target.project_id === projectId && settings.target.id === channelId ? onOpenMembers : undefined}
       onClose={() => setSettings(undefined)} onMutation={onMutation} onDeleted={scope => {

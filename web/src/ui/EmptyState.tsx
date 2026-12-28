@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, type MouseEventHandler, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReduce } from "./useReduce";
 import "./notices.css";
@@ -7,7 +7,7 @@ export type EmptyStateVariant = "first-use" | "no-results" | "error";
 
 export interface EmptyStateAction {
   label: string;
-  onClick?: () => void;
+  onClick?: MouseEventHandler<HTMLElement>;
   href?: string;
   icon?: ReactNode;
   loading?: boolean;

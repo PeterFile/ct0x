@@ -6,6 +6,7 @@ import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { DialogSurface, useDialogEntry } from "../../ui/Dialog";
 import { Select } from "../../ui/Select";
 import { Input } from "../../ui/Input";
 import { AlertBanner } from "../../ui/Alert";
@@ -59,12 +60,14 @@ function defaultTitle(bot: Bot, chats: DirectChat[]) {
   return title;
 }
 
-export function NewDirectChat({ list, projects, branch, close }: {
-  list: DirectList; projects?: Project[]; branch?: { source: BranchSource; title: string; chat?: DirectChat }; close: () => void;
+export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
+  list: DirectList; projects?: Project[]; branch?: { source: BranchSource; title: string; chat?: DirectChat };
+  close: () => void; returnFocus?: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const botError = useId();
+  const [leaving, setLeaving] = useState<"cancel" | "navigate">();
   const [retry, refresh] = useReducer(value => value + 1, 0);
   const revision = list.botRevision + retry;
   const bots = useCatalog<Bot>(api + "/bots", revision);
@@ -103,15 +106,16 @@ export function NewDirectChat({ list, projects, branch, close }: {
   </p>;
 
   useLayoutEffect(() => {
-    const node = dialog.current!;
-    node.showModal();
-    node.querySelector<HTMLInputElement>("input")?.focus();
-    return () => node.close();
+    dialog.current?.querySelector<HTMLInputElement>("input")?.focus();
   }, []);
+
+  function dismiss() {
+    setLeaving("cancel");
+  }
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!bot || blocked) return;
+    if (!dialog.current?.open || !bot || blocked) return;
     if (projectId && !choices?.some(project => project.id === projectId)) return setFailure("关联的项目已不可用，请重新选择。");
     if (Array.from(title.trim()).length > 120) return setFailure(name + "名称最多 120 个字。");
     const common = { bot_id: bot.id, title: title.trim() || suggestion };
@@ -134,7 +138,7 @@ export function NewDirectChat({ list, projects, branch, close }: {
       });
       list.refresh();
       if (!dialog.current?.open) return;
-      close();
+      setLeaving("navigate");
       list.open(created.id);
     } catch (error) {
       if (branch && error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) list.refresh();
@@ -148,19 +152,18 @@ export function NewDirectChat({ list, projects, branch, close }: {
     }
   }
 
-  return createPortal(<dialog ref={dialog} className="ui-dialog tree-modal direct-modal" aria-label={"新建" + name}
-    onCancel={event => { event.preventDefault(); if (!busy) close(); }}
-    onClick={event => { if (event.target === event.currentTarget && !busy) close(); }}>
+  return createPortal(<DialogSurface ref={dialog} className="ui-dialog tree-modal direct-modal" aria-label={"新建" + name}
+    open={!leaving} busy={busy} onDismiss={dismiss} onClose={leaving === "navigate" ? undefined : returnFocus} onExitComplete={close}>
     <header className="ui-dialog-header">
       <h2 ref={heading} tabIndex={-1}>新建{name}</h2>
-      <Button type="button" variant="icon" disabled={busy} aria-label={"关闭新建" + name} onClick={close}><Icon name="close" size={16} /></Button>
+      <Button type="button" variant="icon" disabled={busy} aria-label={"关闭新建" + name} onClick={dismiss}><Icon name="close" size={16} /></Button>
     </header>
     {!bot ? <div className="ui-dialog-body">
       {description}
       {recovery ?? <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
         retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />}
       {!recovery && !loading && !bots.error && !bots.data?.length && <Button type="button" variant="secondary"
-        onClick={() => { close(); list.manageBots(); }}>打开 Bot 管理</Button>}
+        onClick={() => { setLeaving("navigate"); list.manageBots(); }}>打开 Bot 管理</Button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
       <div className="ui-dialog-body ws-form">
         {description}
@@ -205,17 +208,17 @@ export function NewDirectChat({ list, projects, branch, close }: {
         </Button>
       </footer>
     </form>}
-  </dialog>, document.body);
+  </DialogSurface>, document.body);
 }
 
 export function DirectChats({ list, projects, drafts }: { list: DirectList; projects?: Project[]; drafts: Set<string> }) {
   const region = useRef<HTMLElement>(null);
   const listError = useId();
-  const [creating, setCreating] = useState(false);
+  const [trigger, setTrigger, key] = useDialogEntry<HTMLButtonElement>();
   return <section ref={region} tabIndex={-1} className="direct-list" aria-label="私聊">
     <div className="tree-section-label">
       <span>私聊</span>
-      <Button type="button" variant="icon" aria-label="新建私聊" onClick={() => setCreating(true)}><Icon name="plus" size={15} /></Button>
+      <Button type="button" variant="icon" aria-label="新建私聊" onClick={event => setTrigger(event.currentTarget)}><Icon name="plus" size={15} /></Button>
     </div>
     {list.error && <AlertBanner size="sm" variant="danger" title={<span id={listError}>私聊读取失败，{list.error}</span>}
       action={{ label: "重新读取私聊", describedBy: listError, onClick: () => {
@@ -239,7 +242,8 @@ export function DirectChats({ list, projects, drafts }: { list: DirectList; proj
         </button>
       </div>;
     })}
-    {creating && <NewDirectChat list={list} projects={projects} close={() => setCreating(false)} />}
+    {trigger && <NewDirectChat key={key} list={list} projects={projects}
+      returnFocus={() => trigger.focus({ preventScroll: true })} close={() => setTrigger(undefined)} />}
   </section>;
 }
 
