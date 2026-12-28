@@ -135,6 +135,28 @@ it("长路径保留副本和可区分的文件名，展开和移除互不代替"
   expect(remove).toHaveBeenCalledExactlyOnceWith(tree);
 });
 
+it("同步前核对长消息和文件路径时各自开合，保留子区筛选且不发送", async () => {
+  const content = "请确认原始导出数据。".repeat(12);
+  const reference = { ...file, kind: "file" as const, path: "资料/原件/".repeat(14) + "访谈/记录.md" };
+  const load = vi.fn(async () => Response.json({ items: tasks }));
+  vi.stubGlobal("fetch", load);
+  render(<SyncMessage path={path} names={new Map()} close={vi.fn()}
+    message={{ ...message, source_kind: "local_user_chat", content, references: [reference] }} />);
+  await screen.findByRole("button", { name: /新版导出/ });
+  const search = screen.getByRole("searchbox", { name: "搜索活跃子区" });
+  fireEvent.change(search, { target: { value: "新版" } });
+  const excerpt = screen.getByText(content.slice(0, 80) + "…");
+  expect(screen.getByText(content)).not.toBeVisible();
+  fireEvent.click(excerpt);
+  fireEvent.click(screen.getByLabelText(reference.copy_name + " " + reference.path));
+  expect(screen.getByText(content)).toBeVisible();
+  fireEvent.click(excerpt);
+  expect(screen.getByText(content)).not.toBeVisible();
+  expect(screen.getByText(reference.path)).toBeVisible();
+  expect(search).toHaveValue("新版");
+  expect(load).toHaveBeenCalledOnce();
+});
+
 it("同步到指定的活跃子区，断线后使用同一请求重试", async () => {
   const posted = setup();
   const row = within((await screen.findByText(message.content)).closest("article")!);

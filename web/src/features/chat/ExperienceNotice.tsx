@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import type { Message } from "../../api/types";
 
@@ -33,9 +34,8 @@ export function ExperienceNotice({ item, open }: { item: ExperienceShare; open: 
   return <div className="experience-notice">
     <p>项目经验「{item.problem}」已排队发给{item.recipient}</p>
     <Button type="button" variant="link" onClick={() => open(item)}>查看经验</Button>
-    <details className="notice-details">
-      <summary>查看原请求</summary>
+    <Disclosure variant="plain" className="notice-details" label="查看原请求">
       <p>{item.message.content}</p>
-    </details>
+    </Disclosure>
   </div>;
 }
