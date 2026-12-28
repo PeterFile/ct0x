@@ -9,6 +9,8 @@ import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
 import { deferredDialog } from "../../ui/deferredView";
 import { Input } from "../../ui/Input";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 
 const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
 
@@ -39,6 +41,8 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   channel: Channel; path: string; selected: string; onSelect: (id: string) => void; busy: boolean; onAdd?: () => void;
 }) {
   const hint = useId();
+  const issue = useId();
+  const group = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
   const available = useCatalog<Member>(path + "/members", revision);
   const policy = useQuery<Policy>(path + "/policy", revision);
@@ -53,7 +57,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   const current = channel.default_chat_member_id ?? "";
   const previous = eligible.find(member => member.id === current);
   const original = previous ? memberLabel(previous, eligible) : current ? "当前接话人不可用" : "尚未指定";
-  return <div className="tree-default">
+  return <div ref={group} role="group" aria-label="接话人设置" tabIndex={-1} className="tree-default">
     <label className="ws-field">
       <span className="ws-field-label">默认接话人</span>
       <Select name="default_chat_member_id" value={selected} aria-describedby={hint}
@@ -68,15 +72,18 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
     </label>
     <small id={hint}>默认接话人同时管理频道。改选不改变任务负责人。</small>
     {ready && selected !== current && <small>改选前 {original}</small>}
-    {error && <div role="alert">
-      {roster?.error && <p>成员读取失败：{roster.error}</p>}
-      {rules?.error && <p>频道策略读取失败：{rules.error}</p>}
-      <Button type="button" variant="link" disabled={busy} onClick={() => setRevision(n => n + 1)}>重新读取接话人</Button>
-    </div>}
-    {ready && !eligible.length && <div className="tree-no-member">
-      <p>{onAdd ? "暂无可用接话人。请添加成员或检查频道名单。" : `暂无可用接话人。请到「${channel.name}」的频道管理检查名单或添加成员。`}</p>
+    {error && <AlertBanner size="sm" variant="danger" title={<span id={issue}>
+      {roster?.error && <span>成员读取失败：{roster.error}</span>}
+      {roster?.error && rules?.error && <br />}
+      {rules?.error && <span>频道策略读取失败：{rules.error}</span>}
+    </span>} action={{ label: "重新读取接话人", describedBy: issue, disabled: busy, onClick: () => {
+      group.current?.focus({ preventScroll: true });
+      setRevision(n => n + 1);
+    } }} />}
+    {ready && !eligible.length && <EmptyState compact announce={false}
+      title={onAdd ? "暂无可用接话人。请添加成员或检查频道名单。" : `暂无可用接话人。请到「${channel.name}」的频道管理检查名单或添加成员。`}>
       {onAdd && <Button type="button" variant="link" disabled={busy} onClick={onAdd}>添加成员</Button>}
-    </div>}
+    </EmptyState>}
   </div>;
 }
 

@@ -2,7 +2,9 @@ import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
+import { EmptyState } from "../../ui/EmptyState";
 import { PageHeader } from "../../ui/PageHeader";
+import { Toast } from "../../ui/Toast";
 import { dismissWrite, errorText, readJournal, request, type Write } from "../../api/client";
 import { branchesPath } from "../../api/directChats";
 import type { AnswerInput, Decision } from "../../api/types";
@@ -42,6 +44,7 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
   questionRevision?: number;
 }) {
   const inFlight = useRef(false);
+  const records = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
   const [receipt, setReceipt] = useState("");
@@ -87,17 +90,18 @@ export function Journal({ onRetry, onRefresh, onRefreshQuestions, questionRevisi
     finally { inFlight.current = false; setBusy(""); }
   }
 
-  return <div className="workspace-page ws-stack write-journal">
+  return <div ref={records} tabIndex={-1} role="group" aria-label="本浏览器的暂存记录" className="workspace-page ws-stack write-journal">
     <PageHeader className="page-heading" title={<h1><Icon name="journal" size={22} />写入待确认</h1>} />
-    {failure && <p role="alert" className="write-feedback" data-tone="danger">{target} {failure}</p>}
-    {receipt && <p role="status" className="write-feedback">{target} <span>{receipt}</span></p>}
-    {!writes ? <div className="write-empty">
-      <p role="alert">无法读取本浏览器的暂存记录</p>
-      <Button type="button" variant="secondary" onClick={refresh}>重新读取</Button>
-    </div> : !writes.length ? <div className="write-empty">
-      <p>本浏览器暂无待确认的写入</p>
-      <small>断线后可在这里核对本浏览器已暂存的请求。</small>
-    </div> : <>
+    {(failure || receipt) && <Toast items={[{
+      id: "write", variant: failure ? "error" : "success", dismissible: false,
+      title: <>{target} {failure || <span>{receipt}</span>}</>,
+    }]} onDismiss={() => { setFailure(""); setReceipt(""); }} />}
+    {!writes ? <EmptyState size="sm" headingAs="p" className="write-empty" variant="error" title="无法读取本浏览器的暂存记录"
+      secondaryAction={{ label: "重新读取", onClick: () => {
+        records.current?.focus({ preventScroll: true });
+        refresh();
+      } }} /> : !writes.length ? <EmptyState size="sm" headingAs="p" className="write-empty" announce={false}
+        title="本浏览器暂无待确认的写入" description={<small>断线后可在这里核对本浏览器已暂存的请求。</small>} /> : <>
       <p className="muted">本浏览器尚未收到系统回执。重试会沿用原内容和请求标识。</p>
       <div className="write-list">
         {writes.map(write => <CheckWrite key={write.key} write={write} context={context} revision={revision + questionRevision}>
