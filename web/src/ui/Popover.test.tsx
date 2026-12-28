@@ -106,6 +106,31 @@ it("按 Escape 关闭并回焦，忽略输入法组合键且优先关闭嵌套�
   await waitFor(() => expect(outerTrigger).toHaveFocus());
 });
 
+it("浮层优先响应 Escape，退场中重新展开仍然可见", async () => {
+  const parent = vi.fn();
+  render(<div onKeyDown={parent}>
+    <Popover portal initialFocus="panel" aria-label="参与成员" trigger={<button type="button">列表</button>}>
+      <button type="button">成员</button>
+    </Popover>
+  </div>);
+  const trigger = screen.getByRole("button", { name: "列表" });
+  fireEvent.click(trigger);
+  const panel = screen.getByRole("dialog");
+  await waitFor(() => expect(panel).toHaveFocus());
+  fireEvent.keyDown(panel, { key: "Escape" });
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  expect(parent).not.toHaveBeenCalled();
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await waitFor(() => expect(screen.getByRole("button", { name: "成员" })).toBeVisible());
+  await waitFor(() => expect(screen.getByRole("dialog")).toHaveFocus());
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "Escape" });
+  expect(parent).not.toHaveBeenCalled();
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(trigger).toHaveFocus();
+});
+
 it("点击外部空白关闭并回焦，点击外部其他控件关闭但不抢夺焦点，点击嵌套弹层内部不关闭", async () => {
   render(
     <MotionConfig reducedMotion="always">

@@ -21,7 +21,7 @@ export interface SpendStep {
 export type SpendStatus = "running" | "done" | "idle";
 export type SpendView = "step" | "model";
 
-export interface SpendBreakdownProps {
+interface SpendOptions {
   title: ReactNode;
   subtitle?: ReactNode;
   icon?: ReactNode;
@@ -30,7 +30,6 @@ export interface SpendBreakdownProps {
   budget: number;
   budgetLabel?: ReactNode;
   categories: readonly SpendCategory[];
-  steps: readonly SpendStep[];
   view?: SpendView;
   defaultView?: SpendView;
   onViewChange?: (view: SpendView) => void;
@@ -43,6 +42,11 @@ export interface SpendBreakdownProps {
   emptyAmountText?: string;
   className?: string;
 }
+
+export type SpendBreakdownProps = SpendOptions & (
+  | { steps: readonly SpendStep[]; summary?: never }
+  | { steps?: never; summary: { breakdown: SpendStep["breakdown"]; remaining: number } }
+);
 
 const EASE = [0.22, 1, 0.36, 1] as const;
 const BAR_SPRING = { type: "spring", stiffness: 320, damping: 32 } as const;
@@ -166,6 +170,7 @@ export function SpendBreakdown({
   budgetLabel = "预算",
   categories,
   steps,
+  summary,
   view,
   defaultView = "step",
   onViewChange,
@@ -188,10 +193,10 @@ export function SpendBreakdown({
   const safeBudget = Number.isFinite(budget) && budget > 0 ? budget : 0;
 
   const { categoryTotals, stepRows, total, maxStepTotal, maxCategoryTotal } = useMemo(() => {
-    const totals = new Array<number>(categories.length).fill(0);
+    const totals = categories.map(category => sanitizeAmount(summary?.breakdown[category.id]));
     let maxStep = 0;
 
-    const computedSteps = steps.map((step) => {
+    const computedSteps = (steps ?? []).map((step) => {
       const amounts = categories.map((category, index) => {
         const value = step.pending ? 0 : sanitizeAmount(step.breakdown[category.id]);
         totals[index] += value;
@@ -199,9 +204,11 @@ export function SpendBreakdown({
       });
       const stepTotal = amounts.reduce((sum, value) => sum + value, 0);
       if (stepTotal > maxStep) maxStep = stepTotal;
+      const order = categories.map((_, index) => index).sort((a, b) => amounts[b] - amounts[a]);
       return {
         step,
-        amounts,
+        stepCategories: order.map(index => categories[index]),
+        amounts: order.map(index => amounts[index]),
         total: stepTotal,
         isEmpty: Boolean(step.pending) || stepTotal === 0,
       };
@@ -221,19 +228,19 @@ export function SpendBreakdown({
       maxStepTotal: maxStep,
       maxCategoryTotal: maxCategory,
     };
-  }, [categories, steps]);
+  }, [categories, steps, summary]);
 
   const rawRemaining = safeBudget - total;
-  const remaining = Math.abs(rawRemaining) < 1e-9 ? 0 : rawRemaining;
+  const remaining = summary?.remaining ?? (Math.abs(rawRemaining) < 1e-9 ? 0 : rawRemaining);
   const isOverBudget = remaining < 0;
 
-  const displayedTotal = useAnimatedAmount(total, reduce);
+  const displayedTotal = useAnimatedAmount(total, reduce || !!summary);
 
-  const trackMax = safeBudget > 0 ? Math.max(safeBudget / 0.88, total) : total > 0 ? total : 1;
+  const trackMax = safeBudget > 0 ? Math.max(safeBudget * 1.08, total) : total > 0 ? total : 1;
   const budgetPct = safeBudget > 0 ? Math.min(100, (safeBudget / trackMax) * 100) : total > 0 ? 0 : 88;
   const budgetAlign = budgetPct > 92 ? "end" : budgetPct < 8 ? "start" : "center";
 
-  const stepScale = Math.max(maxStepTotal, safeBudget * 0.45, 0.0001);
+  const stepScale = Math.max(maxStepTotal, status === "running" ? safeBudget * 0.4 : 0, 0.0001);
   const modelScale = maxCategoryTotal > 0 ? maxCategoryTotal : 1;
 
   const [rowsRef, measuredHeight] = useMeasuredHeight();
@@ -280,8 +287,8 @@ export function SpendBreakdown({
     <section
       className={`ui-kit ui-spend ${className}`}
       aria-labelledby={titleId}
-      data-status={status}
-      data-view={activeView}
+      data-status={summary ? undefined : status}
+      data-view={summary ? "summary" : activeView}
       data-reduce={reduce || undefined}
     >
       <header className="ui-spend-header">
@@ -301,7 +308,7 @@ export function SpendBreakdown({
           </div>
         </div>
 
-        <div className="ui-spend-status" data-status={status}>
+        {!summary && <div className="ui-spend-status" data-status={status}>
           <AnimatePresence initial={false} mode="popLayout">
             <motion.span
               key={status}
@@ -323,7 +330,7 @@ export function SpendBreakdown({
               <span>{resolvedStatusLabel}</span>
             </motion.span>
           </AnimatePresence>
-        </div>
+        </div>}
       </header>
 
       <div className="ui-spend-hero">
@@ -359,7 +366,7 @@ export function SpendBreakdown({
             aria-label={typeof budgetLabel === "string" ? budgetLabel : "预算"}
             aria-valuemin={0}
             aria-valuemax={safeBudget}
-            aria-valuenow={Number(total.toFixed(4))}
+            aria-valuenow={Math.min(Number(total.toPrecision(15)), safeBudget)}
             aria-valuetext={`${formatAmount(total)} / ${formatAmount(safeBudget)}`}
           >
             <motion.div
@@ -402,7 +409,7 @@ export function SpendBreakdown({
       </div>
 
       <AnimatePresence initial={false}>
-        {activeView === "step" && categories.length > 0 && (
+        {(summary || activeView === "step") && categories.length > 0 && (
           <motion.div
             key="legend"
             className="ui-spend-legend-wrap"
@@ -416,8 +423,10 @@ export function SpendBreakdown({
               {categories.map((category, index) => (
                 <li key={category.id} className="ui-spend-legend-item">
                   <span className="ui-spend-dot" style={{ backgroundColor: category.color }} aria-hidden />
-                  <span className="ui-spend-legend-label">{category.label}</span>
-                  <span className="ui-spend-legend-amount">{formatAmount(categoryTotals[index])}</span>
+                  {summary ? <span>{category.label} {formatAmount(categoryTotals[index])}</span> : <>
+                    <span className="ui-spend-legend-label">{category.label}</span>
+                    <span className="ui-spend-legend-amount">{formatAmount(categoryTotals[index])}</span>
+                  </>}
                 </li>
               ))}
             </ul>
@@ -425,6 +434,7 @@ export function SpendBreakdown({
         )}
       </AnimatePresence>
 
+      {!summary && <>
       <div className="ui-spend-divider" aria-hidden />
 
       <div className="ui-spend-section-header">
@@ -505,7 +515,7 @@ export function SpendBreakdown({
                 exit={reduce ? { opacity: 0, transition: INSTANT } : { opacity: 0, transition: { duration: 0.12, ease: EASE } }}
                 transition={reduce ? INSTANT : { duration: 0.2, ease: EASE }}
               >
-                {stepRows.map(({ step, amounts, total: stepTotal, isEmpty }) => (
+                {stepRows.map(({ step, stepCategories, amounts, total: stepTotal, isEmpty }) => (
                   <li
                     key={step.id}
                     className="ui-spend-row"
@@ -517,7 +527,7 @@ export function SpendBreakdown({
                     </span>
                     <div className="ui-spend-row-track" aria-hidden>
                       <StackedSegments
-                        categories={categories}
+                        categories={stepCategories}
                         amounts={amounts}
                         scale={stepScale}
                         reduce={reduce}
@@ -585,6 +595,7 @@ export function SpendBreakdown({
           </AnimatePresence>
         </div>
       </motion.div>
+      </>}
     </section>
   );
 }

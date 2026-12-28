@@ -41,9 +41,11 @@ function DocumentLocation({ path }: { path: string }) {
   </div>;
 }
 
-export function BotDocuments({ bot, close, revision = 0 }: { bot: Pick<Bot, "id" | "name">; close: () => void; revision?: number }) {
+export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
+  bot: Pick<Bot, "id" | "name">; close: () => void; revision?: number; initialMemory?: boolean;
+}) {
   const { kind, select, file, busy, dirty, waiting, pending, conflict, edit, save, reload, refresh,
-    memory, manage, browseMemory, editMemory, previewMemory, saveMemory } = useBotDocuments(bot.id);
+    memory, manage, browseMemory, editMemory, previewMemory, saveMemory } = useBotDocuments(bot.id, initialMemory);
   const { disk, draft, readError, result } = file;
   const [history, setHistory] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation>();

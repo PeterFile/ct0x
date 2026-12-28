@@ -37,7 +37,7 @@ func (probe *cliProbe) probeCodex(ctx context.Context, path string, binding *exe
 	s.Install, s.MCPToolRoute = domain.InstallPresent, true
 	s.Models = codexModels()
 	s.Evidence = "Codex 本地 App Server 已握手，模型服务未探测"
-	s.Account = codexLoginState(&c)
+	s.Account, binding.codexChatGPT = codexLoginEvidence(&c)
 	if s.Account != domain.AccountUnknown && ctx.Err() == nil {
 		probe.verifiedBeforeTimeout = true
 	}

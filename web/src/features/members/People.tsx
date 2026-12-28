@@ -555,6 +555,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   const shown = profiles?.filter(profile => !archived.has(profile.id));
   const create = useRef<HTMLButtonElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const [returning, setReturning] = useState<string>();
   const source = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -614,54 +615,59 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
       actions={!editor && <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}>
         <Icon name="plus" size={16} /> 新建模板
       </Button>} />
-    {error && <AlertBanner variant="danger" size="sm"
-      title={`模板读取失败：${error}${profiles ? " 当前列表可能未更新。" : ""}`}
-      action={{ label: updating ? "正在读取…" : "重新读取模板", disabled: updating || busy, onClick: onMutation }} />}
-    {editor && <ProfileEditor kind="template" record={editing} providers={providers}
-      close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
-    {!editor && shown && shown.length > 0 && <div className="profile-list">
-      <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>
-      {shown.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
-        data-archived={!!profile.archived_at} data-confirming={archiving === profile.id || undefined}>
-        <div className="profile-identity">
-          <Avatar id={profile.id} size={32} />
-          <div><MemberName id={profile.id}>{profile.name}</MemberName>
-            {profile.role && <TemplateRole name={profile.name} role={profile.role} />}
+    <div className="ws-stack catalog-results" ref={results} role="group" aria-label="预设模板列表" tabIndex={-1}>
+      {error && <AlertBanner variant="danger" size="sm"
+        title={`模板读取失败：${error}${profiles ? " 当前列表可能未更新。" : ""}`}
+        action={{ label: updating ? "正在读取…" : "重新读取模板", disabled: updating || busy, onClick: () => {
+          results.current?.focus({ preventScroll: true });
+          onMutation();
+        } }} />}
+      {editor && <ProfileEditor kind="template" record={editing} providers={providers}
+        close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
+      {!editor && shown && shown.length > 0 && <div className="profile-list">
+        <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>
+        {shown.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
+          data-archived={!!profile.archived_at} data-confirming={archiving === profile.id || undefined}>
+          <div className="profile-identity">
+            <Avatar id={profile.id} size={32} />
+            <div><MemberName id={profile.id}>{profile.name}</MemberName>
+              {profile.role && <TemplateRole name={profile.name} role={profile.role} />}
+            </div>
           </div>
-        </div>
-        <div className="profile-provider">
-          <ProfileSummary profile={profile} providers={providers} />
-        </div>
-        {profile.archived_at ? <Badge>已归档</Badge> : <div className="member-actions">
-          <Button variant="icon" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
-            data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></Button>
-          <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
-            data-tip="归档" disabled={busy} onClick={event => {
-              if (archiving === profile.id) return dismissArchive();
-              source.current = event.currentTarget;
-              setFailure("");
-              setArchiving(profile.id);
-            }}><Icon name="archive" size={17} /></Button>
-        </div>}
-        {archiving === profile.id && !profile.archived_at && <div className="people-confirm" role="group"
-          ref={confirmation} tabIndex={-1} aria-busy={busy}
-          aria-label={"归档模板「" + profile.name + "」"} onKeyDown={event => {
-            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-            event.preventDefault();
-            event.stopPropagation();
-            if (!busy) dismissArchive();
-          }}>
-          {failure ? <p role="alert">归档「{profile.name}」时出错：{failure}</p> : <p>归档「{profile.name}」？</p>}
-          <p>归档后，添加成员时将无法再选择此模板。</p>
-          <div className="button-row">
-            <Button type="button" variant="secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</Button>
-            <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</Button>
+          <div className="profile-provider">
+            <ProfileSummary profile={profile} providers={providers} />
           </div>
-        </div>}
-      </article>)}
-    </div>}
-    {!editor && !error && !profiles && <p role="status">正在读取预设模板…</p>}
-    {!editor && !error && shown?.length === 0 && <EmptyState size="sm" headingAs="p" align="start" announce={false}
-      title="暂无预设模板" description="添加成员时可复用角色、Agent 和模型。" />}
+          {profile.archived_at ? <Badge>已归档</Badge> : <div className="member-actions">
+            <Button variant="icon" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
+              data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></Button>
+            <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
+              data-tip="归档" disabled={busy} onClick={event => {
+                if (archiving === profile.id) return dismissArchive();
+                source.current = event.currentTarget;
+                setFailure("");
+                setArchiving(profile.id);
+              }}><Icon name="archive" size={17} /></Button>
+          </div>}
+          {archiving === profile.id && !profile.archived_at && <div className="people-confirm" role="group"
+            ref={confirmation} tabIndex={-1} aria-busy={busy}
+            aria-label={"归档模板「" + profile.name + "」"} onKeyDown={event => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (!busy) dismissArchive();
+            }}>
+            {failure ? <p role="alert">归档「{profile.name}」时出错：{failure}</p> : <p>归档「{profile.name}」？</p>}
+            <p>归档后，添加成员时将无法再选择此模板。</p>
+            <div className="button-row">
+              <Button type="button" variant="secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</Button>
+              <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</Button>
+            </div>
+          </div>}
+        </article>)}
+      </div>}
+      {!editor && !error && !profiles && <p role="status">正在读取预设模板…</p>}
+      {!editor && !error && shown?.length === 0 && <EmptyState size="sm" headingAs="p" align="start" announce={false}
+        title="暂无预设模板" description="添加成员时可复用角色、Agent 和模型。" />}
+    </div>
   </div>;
 }

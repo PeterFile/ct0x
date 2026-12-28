@@ -2,6 +2,7 @@ import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
 import { useDialogEntry } from "../../ui/Dialog";
@@ -1200,7 +1201,7 @@ export function Chat({
       <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
       <Button type="button" variant="link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</Button>
     </div>
-    <details><summary>错误详情</summary>{feed.failure}</details>
+    <Disclosure variant="plain" label="错误详情">{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
     {direct && questionError && <div className="history-state button-row" role="alert">
@@ -1388,12 +1389,10 @@ export function Chat({
                         <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
                     </div> : content)}
                   {questionCard && timeline.located === message.id && questionPreview(message, decision) &&
-                    <details className="notice-details question-original">
-                      <summary>查看问题原文</summary>{content}
-                    </details>}
-                  {notice && notice.counts && <details className="notice-details">
-                    <summary>{notice.limit}</summary><p>{notice.counts}</p>
-                  </details>}
+                    <Disclosure variant="plain" className="notice-details question-original" label="查看问题原文">{content}</Disclosure>}
+                  {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
+                    <p>{notice.counts}</p>
+                  </Disclosure>}
                   {!combined && references}
                   {files?.map(run =>
                     <ChatChanges key={run.run_id} run={run} onLocate={timeline.locate} onSelectFile={onOpenChangeFile} />)}
@@ -1447,11 +1446,11 @@ export function Chat({
           <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
           <Button variant="secondary" type="button" onClick={replies.retry}>重新核对回复</Button>
         </div>
-        {[...replies.unverified].map(([id, fragment], index) => <details key={id}>
-          <summary>{recipientName(fragment.member)} 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</summary>
+        {[...replies.unverified].map(([id, fragment], index) => <Disclosure key={id} variant="plain"
+          label={<>{recipientName(fragment.member)} 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
           <small>轮次 {id}</small>
-        </details>)}
+        </Disclosure>)}
       </div>}
       {locationFailure && <div className="location-error button-row">
         <span role="alert">{locationFailure.reason}</span>
@@ -1469,12 +1468,11 @@ export function Chat({
           directCheck === "unavailable" ? <p role="alert">暂时无法核对关联项目，不能发送消息或打开附件。{" "}
             <Button type="button" variant="link" onClick={onDirectChange}>重新核对关联项目</Button>
           </p> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
-        {drafted && <details>
-          <summary>查看未发送的草稿</summary>
+        {drafted && <Disclosure variant="plain" label="查看未发送的草稿">
           {draft.quote && <p>回复 {plainMessageExcerpt(draft.quote.content)}</p>}
           {draft.content && <p className="scope-confirm-name">{draft.content}</p>}
           {draft.attachments?.map(item => <p key={attachmentText(item)}>附件 {plainMessageExcerpt(attachmentText(item))}</p>)}
-        </details>}
+        </Disclosure>}
       </div> : readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
         <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} data-has-files={hasFiles || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
@@ -1781,7 +1779,7 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
     {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={queue}>
       {text && <span>{text}</span>}
       {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
-      {explanation && <details key={explanation}><summary>安排详情</summary><p>{explanation}</p></details>}
+      {explanation && <Disclosure key={explanation} variant="plain" label="安排详情"><p>{explanation}</p></Disclosure>}
     </div>}
     {recovery}
     {canReroute && <RerouteMessage key={route.failure_id ?? endpoint} endpoint={endpoint} failureId={route.failure_id}

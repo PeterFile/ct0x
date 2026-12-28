@@ -1,5 +1,5 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { fastSpring as spring, useReduce } from "./useReduce";
 
@@ -30,6 +30,48 @@ const SIZES: Record<InputSize, { field: string; text: string; icon: string; stat
   lg: { field: "h-10 gap-2 rounded-[14px] px-3", text: "text-[15px] leading-[22px]", icon: "[&_svg]:size-5", status: 20 },
   xl: { field: "h-12 gap-2.5 rounded-[14px] px-3.5", text: "text-base leading-6", icon: "[&_svg]:size-5", status: 20 },
 };
+
+function useFieldPop(scale: number) {
+  const reduce = useReduce();
+  const present = useIsPresent();
+  if (reduce && !present) return null;
+  if (reduce) return {
+    initial: false,
+    animate: { opacity: [1, 1], scale: [1, 1] },
+    transition: { duration: 0 },
+    transformTemplate: () => "none",
+  };
+  const pop = { opacity: 0, scale };
+  return { initial: pop, animate: { opacity: 1, scale: 1 }, exit: pop, transition: spring };
+}
+
+function ClearButton({ clear, ref }: { clear: () => void; ref?: Ref<HTMLButtonElement> }) {
+  const pop = useFieldPop(0.6);
+  return pop && (
+    <motion.button
+      ref={ref}
+      type="button"
+      aria-label="清除"
+      onClick={clear}
+      {...pop}
+      className="grid size-6 shrink-0 place-items-center rounded-full text-fg-subtle transition-colors hover:bg-muted hover:text-fg outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
+    >
+      <X size={16} strokeWidth={1.5} />
+    </motion.button>
+  );
+}
+
+export function FieldPop({ scale = 0.6, ...props }: {
+  children: ReactNode;
+  className: string;
+  layout?: boolean;
+  scale?: number;
+  ref?: Ref<HTMLSpanElement>;
+  "aria-hidden"?: boolean;
+}) {
+  const pop = useFieldPop(scale);
+  return pop && <motion.span {...props} {...pop} />;
+}
 
 export function Input({
   label,
@@ -79,7 +121,6 @@ export function Input({
   const s = SIZES[size];
   const interactive = !disabled && !readOnly;
   const showClear = clearable && interactive && (value === undefined ? hasText : String(value).length > 0);
-  const pop = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.6 };
 
   const clear = () => {
     if (value === undefined && inner.current) {
@@ -108,7 +149,7 @@ export function Input({
       )}
 
       <div
-        className={`ui-text-control flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${
+        className={`ui-text-control relative flex items-center transition-[background-color,box-shadow] duration-150 ${s.field} ${fill} ${edge} ${
           disabled ? "cursor-not-allowed opacity-50" : "cursor-text"
         }`}
         onMouseDown={(e) => {
@@ -142,47 +183,29 @@ export function Input({
 
         {suffix && <span className={`pointer-events-none shrink-0 text-fg-subtle ${s.text}`}>{suffix}</span>}
 
-        <AnimatePresence initial={false} mode="popLayout">
-          {showClear && (
-            <motion.button
-              key="clear"
-              type="button"
-              aria-label="清除"
-              onClick={clear}
-              initial={pop}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={pop}
-              transition={spring}
-              className="grid size-6 shrink-0 place-items-center rounded-full text-fg-subtle transition-colors hover:bg-muted hover:text-fg outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
-            >
-              <X size={16} strokeWidth={1.5} />
-            </motion.button>
-          )}
+        <AnimatePresence initial={false} mode="popLayout" anchorX="right">
+          {showClear && <ClearButton key="clear" clear={clear} />}
           {state !== "none" && (
-            <motion.span
+            <FieldPop
               key={state}
               aria-hidden
-              initial={pop}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={pop}
-              transition={spring}
               className={`pointer-events-none flex shrink-0 ${state === "error" ? "text-danger" : "text-success"}`}
             >
               {state === "error" ? <CircleAlert size={s.status} strokeWidth={1.5} /> : <CircleCheck size={s.status} strokeWidth={1.5} />}
-            </motion.span>
+            </FieldPop>
           )}
         </AnimatePresence>
 
         {trailing && <span className="flex shrink-0 items-center">{trailing}</span>}
       </div>
 
-      <AnimatePresence initial={false}>
+      <AnimatePresence initial={false} key={reduce ? String(Boolean(message)) : undefined}>
         {message && (
           <motion.div
             key="message"
-            initial={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
-            exit={reduce ? { opacity: 0 } : { opacity: 0, height: 0 }}
+            exit={{ opacity: 0, height: 0 }}
             transition={spring}
             className="overflow-hidden"
           >
