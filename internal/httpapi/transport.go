@@ -151,6 +151,8 @@ func NewServerWithConfig(config Config, service domain.Service, assets http.Hand
 				timeout = longMutationTimeout
 			case attemptPath + "/apply-worktree":
 				timeout = worktreePatchTimeout
+			case inspectionPath:
+				timeout = 90 * time.Second
 			case messagesPath:
 				timeout = messageRequestTimeout
 			case worktreeDiscardPath, worktreeSyncPath, worktreePublicationPath:

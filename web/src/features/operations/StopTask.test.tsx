@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
@@ -94,6 +94,35 @@ it.each(["  ", " 校对来源 ", " 第一条\n第二条 "])("从更多菜单弹�
   expect(screen.getAllByRole("menuitem").map(item => item.textContent)).toEqual(["工作树"]);
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
   expect(screen.queryByText("停止任务")).toBeNull();
+});
+
+it("停止确认从输入框拖到遮罩不会关闭，退场中重开保留原因，原生关闭仍回焦", async () => {
+  const request = vi.fn(async (url: string, _options?: Parameters<ApiRequest>[1]) => url === path ? initial : { items: [] });
+  render(<OperationsPanel section="tasks" scope={scope} members={[]} focusedTask={initial.id} revision={1} request={request as ApiRequest} />);
+  const trigger = await screen.findByRole("button", { name: "更多任务操作" });
+  const open = () => {
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("menuitem", { name: "停止任务" }));
+    return screen.getByRole("dialog", { name: "停止任务" });
+  };
+  const first = open();
+  const input = within(first).getByLabelText("停止原因（选填）");
+  fireEvent.change(input, { target: { value: "等反馈" } });
+  fireEvent.pointerDown(input);
+  fireEvent.click(first, { detail: 1 });
+  expect(first).toBeVisible();
+  const finish = holdDialogExit(first);
+  fireEvent(first, new Event("cancel", { cancelable: true }));
+  expect(first).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  const next = open();
+  await act(async () => finish());
+  expect(within(next).getByLabelText("停止原因（选填）")).toHaveValue("等反馈");
+  expect(within(next).getByRole("button", { name: "取消" })).toHaveFocus();
+  await act(async () => (next as HTMLDialogElement).close());
+  expect(trigger).toHaveFocus();
+  expect(next).not.toBeInTheDocument();
+  expect(request.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(0);
 });
 
 it("归档任务保留目标展示，不展示停止任务入口", async () => {

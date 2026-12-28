@@ -1,5 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
 import { memberLabels } from "../../memberLabels";
 import { Disclosure } from "../../ui/Accordion";
@@ -57,7 +59,7 @@ function WindowMeter({ data, loading, error, retry }: {
           <span>{sample.model || "模型未知"}</span>
           <TimeHint at={sample.observed_at} short className="session-time" empty="时间未检测" fallbackAsText />
         </div>
-      </> : <p className="session-note">暂无可核对的上下文回执</p>}
+      </> : <EmptyState compact announce={false} variant="no-results" className="session-note" title="暂无可核对的上下文回执" />}
     </Data>
   </section>;
 }
@@ -99,7 +101,7 @@ function Compaction({ entry }: { entry: CompactionRecord }) {
   return <li>
     <div className="session-line">
       <strong>{trigger || "触发方式未知"}{mode ? " " + mode : trigger && "压缩"}</strong>
-      <Badge className="ui-badge" data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
+      <Badge data-state={stateKey} data-tone={statusTone(stateKey)}>{state}</Badge>
     </div>
     <div className="compaction-times">
       <span>请求 <TimeHint at={entry.requested_at} className="session-time" empty="时间未检测" fallbackAsText /></span>
@@ -132,7 +134,7 @@ function SessionRecords({ session, context, report }: { session: Session; contex
   return <>
     <Data {...page} data={items} label="用量明细">
       {mismatch ? <p role="alert">用量明细与当前会话不符。</p> : items?.length ?
-        <UsageRecords rows={items} onMessageJump={context.onMessageJump} /> : <p className="session-note">此页已无记录。</p>}
+        <UsageRecords rows={items} onMessageJump={context.onMessageJump} /> : <EmptyState compact announce={false} variant="no-results" className="session-note" title="此页已无记录。" />}
     </Data>
     {page.controls}
   </>;
@@ -151,9 +153,9 @@ function SessionUsage({ session, context, ready }: { session: Session; context: 
       {verified && <span className="session-total"><strong>{count(totalTokens(data.totals))}</strong> Token</span>}
     </div>
     {loading ? <p role="status" className="session-note">正在读取本代用量…</p> :
-      error ? <p role="alert">用量读取失败：{error}</p> :
-        mismatch ? <p role="alert">用量明细与当前会话不符，无法核实本代消耗。</p> :
-          data && !total && <p className="session-note">本代会话暂无用量记录。</p>}
+      error || mismatch ? <AlertBanner size="sm" variant="danger"
+        title={error ? `用量读取失败：${error}` : "用量明细与当前会话不符，无法核实本代消耗。"} /> :
+        data && !total && <EmptyState compact announce={false} variant="no-results" className="session-note" title="本代会话暂无用量记录。" />}
     {(error || mismatch) && <Button variant="secondary" type="button" onClick={retry} disabled={loading}>重试读取用量</Button>}
     {verified && <>
       <p className="session-note">含运行与压缩用量</p>
@@ -208,8 +210,8 @@ function SessionDetail({ session, target, path, context, write }: {
     {verified && <SidebarLogs context={context} sessionID={session.id} memberID={session.member_id} />}
     <section className="session-history" aria-label="压缩历史">
       <div className="session-line">
-        <h4>压缩{session.compaction_state !== "idle" && <> <span data-tone={statusTone(session.compaction_state)}>
-          {compactionStates[session.compaction_state] ?? "状态未知"}</span></>}</h4>
+        <h4>压缩{session.compaction_state !== "idle" && <> <Badge size="sm" data-tone={statusTone(session.compaction_state)}>
+          {compactionStates[session.compaction_state] ?? "状态未知"}</Badge></>}</h4>
         {writable && !pending && !recovered && <Button type="button" variant="outline" size="xs" disabled={write.busy} onClick={() => void write.send<Session>(
           path + "/compact", "POST", null, { target, action: "请求压缩会话", receipt: "压缩请求已送达。" },
         )}>请求压缩会话</Button>}
@@ -229,7 +231,7 @@ function SessionDetail({ session, target, path, context, write }: {
           setShowHistory(previous => !previous);
         }}>压缩历史</summary>
         {!!verified?.items.length && <ol>{verified.items.map(entry => <Compaction key={entry.request_id} entry={entry} />)}</ol>}
-        {verified && !verified.items.length && !history.loading && <p className="session-note">本页没有压缩记录。</p>}
+        {verified && !verified.items.length && !history.loading && <EmptyState compact announce={false} variant="no-results" className="session-note" title="本页没有压缩记录。" />}
         {mismatch ? history.firstControl : history.controls}
       </details>}
     </section>
@@ -361,7 +363,8 @@ export function Sessions({ context, write }: { context: PanelContext; write: Wri
     <Data {...sessions} label="会话列表">
       {items.length ? <SessionPage key={sessions.before} context={context}
         write={{ ...write, busy: write.busy || sessions.loading }} path={path} items={items} /> :
-        <p className="ops-empty">{sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"}</p>}
+        <EmptyState compact align="center" announce={false}
+          title={sessions.before || sessions.data?.next_cursor ? "本页暂无会话。" : "当前频道没有会话。"} />}
     </Data>
     {sessions.controls}
   </div>;

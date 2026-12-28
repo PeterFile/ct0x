@@ -2,6 +2,7 @@ import { useId, useState, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
 import { RecordText } from "./CollaborationRecord";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { DataTable, type DataTableColumn } from "../../ui/DataTable";
@@ -69,7 +70,7 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
           ["快照 ID", <code>{skill.id}</code>], ["SHA-256", <code>{skill.content_sha256}</code>],
           ["来源", skill.source_uri && <code>{skill.source_uri}</code>],
         ]} />
-      </article>) : <p className="muted">没有已记录的技能快照。</p>}
+      </article>) : <EmptyState compact announce={false} variant="no-results" title="没有已记录的技能快照。" />}
     </Disclosure>
   </>;
 }

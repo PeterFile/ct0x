@@ -67,6 +67,8 @@ it("PickList 渲染空态与选中态，RecordView 在进入和退出详情时�
     </RecordView>,
   );
   expect(screen.getByText("暂无条目")).toBeVisible();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("heading", { name: "暂无条目" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "新建条目" }));
   expect(select).toHaveBeenCalledWith(null);
 

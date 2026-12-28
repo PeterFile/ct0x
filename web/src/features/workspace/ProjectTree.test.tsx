@@ -31,6 +31,7 @@ function footerLabels(dialog: HTMLElement) {
 it("只在成功读到空集合时合并创建入口，归档或读取失败保留原入口", () => {
   const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
   const view = render(<ProjectTree {...actions} projects={[]} />);
+  expect(screen.getByRole("heading", { name: "创建第一个项目", level: 2 })).toBeVisible();
   expect(screen.getByRole("button", { name: "创建空白项目" })).toBeVisible();
   expect(screen.getByRole("button", { name: "从文件夹创建" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "新建项目" })).toBeNull();
@@ -44,6 +45,28 @@ it("只在成功读到空集合时合并创建入口，归档或读取失败保�
   view.rerender(<ProjectTree {...actions} projects={projects} projectId="p1" channels={[]} error alerts={<p role="alert">频道读取失败</p>} />);
   expect(screen.queryByText("创建第一个频道")).toBeNull();
   expect(screen.getByRole("alert")).toHaveTextContent("频道读取失败");
+});
+
+it("选中归档频道会展开两级归档，单独收起频道不影响项目，切换项目后重置频道列表", () => {
+  const archived = { ...projects[0], archived_at: projects[0].created_at };
+  const channel = { ...channels[0], archived_at: channels[0].created_at };
+  const props = { projects: [archived, projects[1]], onProject: vi.fn(), onChannel: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn() };
+  const view = render(<ProjectTree {...props} projectId="p1" channels={[channel]} channelId="c1" />);
+  const row = screen.getByRole("button", { name: channel.name });
+  const toggle = screen.getByText("已归档频道");
+  expect(row).toBeVisible();
+  fireEvent.click(toggle);
+  expect(row).not.toBeVisible();
+  expect(screen.getByText(archived.name)).toBeVisible();
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByText("已归档项目"));
+  expect(toggle).not.toBeVisible();
+  fireEvent.click(screen.getByText("已归档项目"));
+  expect(row).toBeVisible();
+  fireEvent.click(row);
+  expect(props.onChannel).toHaveBeenCalledExactlyOnceWith("p1", "c1");
+  view.rerender(<ProjectTree {...props} projectId="p2" channels={[{ ...channel, id: "c2", project_id: "p2", name: "旧账" }]} />);
+  expect(screen.getByText("旧账")).not.toBeVisible();
 });
 
 it("首个频道表单锁定原项目，失效时不改建其他项目", async () => {
@@ -262,8 +285,13 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   expect(alert).toHaveAttribute("data-tone", "danger");
   expect(alert).toHaveTextContent("频道正在执行任务，暂无法归档。");
   expect(alert).toHaveTextContent("归档频道「发布值守」失败");
-  fireEvent.click(within(alert).getByRole("button", { name: "关闭错误提示" }));
+  const dismiss = within(alert).getByRole("button", { name: "关闭错误提示" });
+  const project = screen.getByRole("button", { name: "核心平台" });
+  Object.defineProperty(project, "getClientRects", { value: () => [project.getBoundingClientRect()] });
+  dismiss.focus();
+  fireEvent.click(dismiss);
   expect(screen.queryByRole("alert")).toBeNull();
+  expect(project).toHaveFocus();
 
   fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
   fireEvent.click(screen.getByRole("menuitem", { name: "删除频道" }));

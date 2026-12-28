@@ -1,0 +1,124 @@
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { Pencil, Search, Trash2 } from "lucide-react";
+import { Badge } from "./Badge";
+import { Button } from "./Button";
+import { Input } from "./Input";
+import { Switch } from "./Switch";
+import { Textarea } from "./Textarea";
+import { useReduce } from "./useReduce";
+import "./memory-list.css";
+
+export type MemoryListItem = {
+  id: string;
+  text: string;
+  label?: string;
+  group?: string;
+  context?: ReactNode;
+  source?: ReactNode;
+  badge?: string;
+  actions?: ReactNode;
+};
+
+export type MemoryListProps = {
+  title: string;
+  count: string;
+  items: readonly MemoryListItem[];
+  search: { value: string; onChange: (value: string) => void; label?: string };
+  pause?: { checked: boolean; onChange: (value: boolean) => void; message: string; label?: string };
+  edit?: { onSave: (id: string, text: string) => void; cancelLabel?: string; saveLabel?: string };
+  onRemove?: (id: string) => void;
+  undo?: { message: ReactNode; onClick: () => void; label?: string };
+  pagination?: ReactNode;
+  first?: Ref<HTMLElement>;
+};
+
+export function MemoryList({ title, count, items, search, pause, edit, onRemove, undo, pagination, first }: MemoryListProps) {
+  const reduce = useReduce();
+  const [draft, setDraft] = useState<{ id: string; text: string }>();
+  const input = useRef<HTMLInputElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  const active = draft && edit && items.some(item => item.id === draft.id);
+
+  useLayoutEffect(() => {
+    if (active) {
+      const field = editor.current;
+      field?.focus();
+      field?.setSelectionRange(field.value.length, field.value.length);
+    } else if (trigger.current) {
+      (trigger.current.isConnected ? trigger.current : input.current)?.focus();
+      trigger.current = null;
+      setDraft(undefined);
+    }
+  }, [active]);
+
+  return <section className="ui-kit ui-memory-list" aria-label={title}
+    data-reduce={reduce || undefined} data-paused={pause?.checked || undefined}>
+    <header>
+      <div><h3>{title}</h3><span>{count}</span></div>
+      {pause && <Switch label={pause.label ?? "暂停记忆"} side="left" checked={pause.checked} onCheckedChange={pause.onChange} />}
+    </header>
+    {pause && <div className="ui-memory-list-notice" aria-hidden={!pause.checked}>
+      <div><p role="status">{pause.message}</p></div>
+    </div>}
+    <Input className="ui-memory-list-search" role="searchbox" ref={input} variant="filled" clearable
+      autoComplete="off" spellCheck={false} aria-label={search.label ?? "搜索记忆"} placeholder={search.label ?? "搜索记忆"}
+      leadingIcon={<Search size={16} strokeWidth={1.5} />} value={search.value} onValueChange={search.onChange}
+      disabled={active} onKeyDown={event => {
+        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !search.value) return;
+        event.preventDefault();
+        event.stopPropagation();
+        search.onChange("");
+      }} />
+    {pagination}
+    <div className="ui-memory-list-items">
+      {!items.length && <p role="status">{search.value ? "未找到匹配的记忆" : "暂无记忆"}</p>}
+      {items.map((item, index) => {
+        const editing = draft?.id === item.id && edit;
+        return <div key={item.id}>
+          {item.group && item.group !== items[index - 1]?.group && <h4>{item.group}</h4>}
+          <article aria-label={item.label ?? "记忆 " + (index + 1)} ref={index === 0 ? first : undefined}
+            data-new={!!item.badge || undefined}>
+            {item.context}
+            {editing ? <div className="ui-memory-list-editor" onKeyDown={event => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              event.stopPropagation();
+              setDraft(undefined);
+            }}>
+              <Textarea ref={editor} aria-label="记忆内容" variant="filled" minRows={2}
+                value={draft.text} onValueChange={text => setDraft({ id: item.id, text })} spellCheck={false} autoComplete="off" />
+              <Button variant="secondary" size="sm" onClick={() => setDraft(undefined)}>{editing.cancelLabel ?? "取消"}</Button>
+              <Button size="sm" disabled={!draft.text.trim()} onClick={() => {
+                editing.onSave(item.id, draft.text);
+                setDraft(undefined);
+              }}>{editing.saveLabel ?? "保存"}</Button>
+            </div> : <p className="ui-memory-list-text">{item.text}</p>}
+            <div className="ui-memory-list-source">
+              {item.source}
+              {item.badge && <Badge>{item.badge}</Badge>}
+              {(edit || onRemove) && <div className="ui-memory-list-tools" hidden={!!editing}>
+                {edit && <Button variant="icon" aria-label="编辑记忆" disabled={active} onClick={event => {
+                  trigger.current = event.currentTarget;
+                  setDraft({ id: item.id, text: item.text });
+                }}><Pencil size={15} strokeWidth={1.5} /></Button>}
+                {onRemove && <Button variant="icon" aria-label="删除记忆" disabled={active} onClick={() => {
+                  input.current?.focus();
+                  onRemove(item.id);
+                }}><Trash2 size={15} strokeWidth={1.5} /></Button>}
+              </div>}
+            </div>
+            {item.actions}
+          </article>
+        </div>;
+      })}
+    </div>
+    {undo && <div className="ui-memory-list-undo">
+      <Trash2 size={16} aria-hidden /><p role="status">{undo.message}</p>
+      <Button variant="secondary" size="sm" disabled={active} onClick={() => {
+        input.current?.focus();
+        undo.onClick();
+      }}>{undo.label ?? "撤销"}</Button>
+    </div>}
+  </section>;
+}

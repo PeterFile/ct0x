@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
+import { SpendBreakdown } from "../../ui/SpendBreakdown";
 import { useRead, useWrite, type PanelContext } from "../operations/shared";
 import { amount, LimitFields, limitName, RateFields, rateName, targetLabels } from "./BudgetEditors";
 import { money } from "./costs";
@@ -92,6 +94,12 @@ function Editor({ edit, report, context, onClose, onSave }: {
   </Form>;
 }
 
+const spending = [
+  { id: "actual", label: "实付", color: "var(--color-success)" },
+  { id: "estimated", label: "估算", color: "var(--color-mention)" },
+  { id: "reserved", label: "预留", color: "var(--color-attention)" },
+];
+
 function BudgetList({ report, onEdit, readOnly, onRefresh }: {
   report: BudgetReport; onEdit: (edit: Edit) => void; readOnly?: boolean; onRefresh: () => void;
 }) {
@@ -116,21 +124,17 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</Button>}
         </div>
       </div>
-      {!report.limits.length && <p className="muted">尚未限制成员执行费用。</p>}
+      {!report.limits.length && <EmptyState compact announce={false} title="尚未限制成员执行费用。" />}
       {report.limits.map(row => <div className="budget-row" key={row.scope + row.target_id}>
-        <div>
-          <strong>{limitName(row, labels)}</strong>
-          <span className="budget-balance" data-low={row.remaining_usd <= 0}>
-            {row.remaining_usd < 0 ? "超出" : "可用"} {money(Math.abs(row.remaining_usd))} / {money(row.limit_usd)}
-          </span>
-          <div className="budget-meter" aria-hidden="true">
-            {[row.actual_usd, row.estimated_usd, row.reserved_usd].map((v, i) =>
-              <i key={i} style={{ width: v / row.limit_usd * 100 + "%" }} />)}
-          </div>
-          <p className="budget-breakdown">
-            <span>实付 {money(row.actual_usd)}</span><span>估算 {money(row.estimated_usd)}</span><span>预留 {money(row.reserved_usd)}</span>
-          </p>
-        </div>
+        <SpendBreakdown title={limitName(row, labels)} subtitle="预算占用（含估算和预留）"
+          budget={row.limit_usd} categories={spending} formatAmount={money}
+          summary={{
+            remaining: row.remaining_usd,
+            breakdown: { actual: row.actual_usd, estimated: row.estimated_usd, reserved: row.reserved_usd },
+          }}
+          formatRemaining={(remaining, limit) => <span className="budget-balance" data-low={remaining <= 0}>
+            {remaining < 0 ? "超出" : "可用"} {money(Math.abs(remaining))} / {money(limit)}
+          </span>} />
         {!readOnly && <div className="button-row">
           <Button type="button" variant="secondary" size="xs" aria-label={"编辑" + limitName(row, labels)} {...action({ kind: "limit", initial: row })}>编辑</Button>
           <Button type="button" variant="icon" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></Button>
@@ -142,7 +146,7 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
         <h3>模型价格</h3>
         {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</Button>}
       </div>
-      {!report.rates.length && <p className="muted">尚未设置价格。受预算限制的付费模型需要价格才能执行。</p>}
+      {!report.rates.length && <EmptyState compact announce={false} title="尚未设置价格。受预算限制的付费模型需要价格才能执行。" />}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
         <div>
           <strong>{rateName(row)}</strong>

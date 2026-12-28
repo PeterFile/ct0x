@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import type { Decision, Member } from "../../api/types";
@@ -155,7 +155,7 @@ it("按处理优先级分组，保留关键字搜索并移除状态选单", asyn
   expect(list.getByText("待你处理")).toBeVisible();
   fireEvent.change(search, { target: { value: "无匹配" } });
   expect(list.getByText("本页任务与待办无匹配")).toBeVisible();
-  expect(list.getByRole("status")).toHaveTextContent("本页任务与待办无匹配");
+  expect(list.getByRole("status")).toHaveTextContent(/^本页任务与待办无匹配$/);
   expect(search).toHaveValue("无匹配");
   fireEvent.click(list.getByRole("button", { name: "查看全部" }));
   expect(search).toHaveFocus();
@@ -393,7 +393,14 @@ it("概览移除负责人行并始终展示参与成员头像组，约束和日�
   const updatedParticipants = await screen.findByRole("button", { name: "查看参与成员，共 1 人" });
   expect(screen.getByRole("group", { name: "参与成员" })).toBeVisible();
   fireEvent.click(updatedParticipants);
-  expect(within(screen.getByRole("dialog", { name: "参与成员" })).getByRole("button", { name: "负责人 小林 待核对" })).toBeVisible();
+  const panel = screen.getByRole("dialog", { name: "参与成员" });
+  const updatedOwner = within(panel).getByRole("button", { name: "负责人 小林 待核对" });
+  expect(updatedParticipants).toHaveAttribute("aria-expanded", "true");
+  expect(updatedParticipants).toHaveAttribute("aria-controls", panel.id);
+  await waitFor(() => {
+    expect(panel).toHaveFocus();
+    expect(updatedOwner).toBeVisible();
+  });
 });
 
 it("读取到其他频道的任务时禁止编辑，重新读取匹配任务后恢复", async () => {

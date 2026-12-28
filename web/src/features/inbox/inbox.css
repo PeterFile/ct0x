@@ -55,9 +55,8 @@
   gap: 0;
   min-height: 0;
 }
-.inbox-tabs:has(> .ws-decision-notice) { grid-template-rows: auto auto minmax(0, 1fr); }
-.inbox-tabs > .ws-decision-notice { grid-area: auto; }
-.ws-decision-notice [role=alert] { color: var(--color-heading); }
+.inbox-tabs:has(> .ws-answer-issue) { grid-template-rows: auto auto minmax(0, 1fr); }
+.inbox-tabs > .ws-answer-issue { grid-area: auto; }
 .inbox-panel > header, .inbox-panel h1, .inbox-all, .inbox-project h2, .inbox-message header, .inbox-day {
   display: flex;
   align-items: center;
@@ -478,8 +477,6 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .decision-form.ws-form .button-row { gap: 8px; justify-content: flex-end; }
 .decision-form .button-row button { min-height: 32px; padding-inline: 12px; font-size: var(--text-compact); }
 .decision-receipt > summary {
-  cursor: pointer;
-  list-style: none;
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr) auto 14px;
   align-items: center;
@@ -493,10 +490,9 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 }
 .decision-receipt > summary:hover { background: var(--color-hover); color: var(--color-heading); }
 .decision-receipt[open] > summary { margin-bottom: 4px; }
-.decision-receipt[open] summary span { white-space: pre-wrap; }
+.decision-receipt[open] > summary span { white-space: pre-wrap; }
 .decision-receipt time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .decision-receipt > summary svg:last-of-type { grid-column: -2; grid-row: 1; }
-.decision-receipt > summary::-webkit-details-marker { display: none; }
 .decision-receipt > summary svg:first-child { color: var(--color-success); }
 .decision-receipt > summary svg:last-of-type {
   color: var(--color-muted);
@@ -509,17 +505,14 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   display: flex;
   align-items: center;
   gap: 6px;
-  list-style: none;
   color: var(--color-muted);
   font-size: var(--text-compact);
   font-weight: var(--weight-medium);
-  cursor: pointer;
   padding: 8px 4px;
   border-radius: var(--radius-sm);
+  scroll-margin-block-start: calc(var(--header-height) + 10px);
   transition: color var(--motion-fast) var(--motion-ease);
 }
-.channel-receipts > summary::-webkit-details-marker { display: none; }
-.channel-receipts > summary { scroll-margin-block-start: calc(var(--header-height) + 10px); }
 .channel-receipts > summary:hover { color: var(--color-heading); }
 .channel-receipts > summary svg {
   transform: rotate(-90deg);
@@ -531,7 +524,7 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
 .channel-receipts .decision-origin span { font-size: var(--text-meta); color: var(--color-muted); font-weight: var(--weight-normal); }
 .channel-receipts .decision-origin button { min-height: var(--control-height-sm); }
 @media (pointer: coarse) {
-  .channel-receipts > summary, .channel-receipts .decision-origin button { min-height: 44px; }
+  .decision-receipt > summary, .channel-receipts > summary, .channel-receipts .decision-origin button { min-height: 44px; }
 }
 @container (max-width: 24rem) {
   .decision-receipt > summary { grid-template-columns: 14px minmax(0, 1fr) 14px; }

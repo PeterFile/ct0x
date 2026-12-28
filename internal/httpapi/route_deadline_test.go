@@ -25,6 +25,11 @@ func (s routeDeadlineService) CreateProject(ctx context.Context, _ domain.Projec
 	return domain.Project{ID: "saved"}, nil
 }
 
+func (s routeDeadlineService) InspectProject(ctx context.Context, _ domain.ID, _ domain.Mutation) (domain.Inspection, error) {
+	s.onRequest(ctx)
+	return domain.Inspection{}, nil
+}
+
 func (s routeDeadlineService) DeleteScope(ctx context.Context, scope domain.Scope, _ domain.ScopeDeleteInput, _ domain.Mutation) (domain.ScopeDeleteReceipt, error) {
 	s.onRequest(ctx)
 	return domain.ScopeDeleteReceipt{Scope: scope, AuditID: "deleted"}, nil
@@ -51,12 +56,14 @@ func (w *routeDeadlineWriter) SetWriteDeadline(d time.Time) error {
 
 func TestMessageMutationHasDedicatedRequestAndWriteDeadline(t *testing.T) {
 	for _, tc := range []struct {
-		path string
-		body string
-		want time.Duration
+		path   string
+		body   string
+		want   time.Duration
+		status int
 	}{
-		{"/api/v1/projects/example/channels/example/messages", `{"content":"fixture"}`, messageRequestTimeout},
-		{"/api/v1/projects", `{"name":"fixture"}`, restRequestTimeout},
+		{"/api/v1/projects/example/channels/example/messages", `{"content":"fixture"}`, messageRequestTimeout, http.StatusCreated},
+		{"/api/v1/projects", `{"name":"fixture"}`, restRequestTimeout, http.StatusCreated},
+		{inspectionGrantsPath + "/grant/inspect", `{}`, 90 * time.Second, http.StatusOK},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			var observed time.Time
@@ -75,10 +82,10 @@ func TestMessageMutationHasDedicatedRequestAndWriteDeadline(t *testing.T) {
 			start := time.Now()
 			server.Handler.ServeHTTP(response, request)
 			used := observed.Sub(start)
-			if response.Code != http.StatusCreated || used < tc.want-2*time.Second || used > tc.want+2*time.Second {
+			if response.Code != tc.status || used < tc.want-2*time.Second || used > tc.want+2*time.Second {
 				t.Fatalf("status %d with deadline %s, want %s", response.Code, used, tc.want)
 			}
-			if tc.want == messageRequestTimeout {
+			if tc.want > restRequestTimeout {
 				if response.deadline.Sub(observed) != restWriteTimeout-restRequestTimeout {
 					t.Fatalf("response deadline %s differed from request deadline %s", response.deadline, observed)
 				}

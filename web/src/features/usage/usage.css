@@ -50,19 +50,16 @@
 @container operations (width <= 740px) {
   .usage-report :is(button, select, summary, [tabindex]) { scroll-margin-block-start: 60px; }
 }
-.usage .usage-error { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); color: var(--color-danger); }
-.usage-error > span { flex: 1 1 16rem; }
-.usage-error button { min-height: var(--control-height-sm); }
-.usage-report p[role=status], .usage-error { font-size: var(--text-compact); }
-.usage :is(.usage-dates, .usage-filters, .usage-overview, .usage-ranking > div, .usage-axis, .usage-trend p) {
+.usage-report p[role=status] { font-size: var(--text-compact); }
+.usage :is(.usage-dates, .usage-filters, .usage-overview, .usage-ranking > header, .usage-axis, .usage-trend p) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.usage .usage-dates, .usage .usage-ranking > div, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
-.usage .usage-ranking > div { gap: 6px; }
-.usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
+.usage .usage-dates, .usage .usage-ranking > header, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
+.usage .usage-ranking > header { gap: 6px; }
+.usage .usage-ranking > header > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
 .usage .ranking-identifiers {
   width: 36px;
   border-radius: var(--radius-control);
@@ -314,28 +311,14 @@ details[open] > summary .usage-limits { display: none; }
   display: flex;
   align-items: center;
   gap: 10px;
-  cursor: pointer;
-  list-style: none;
   padding: 6px 8px;
   margin-inline: -8px;
   border-radius: var(--radius-sm);
   font-weight: var(--weight-normal);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.usage-record details > summary::-webkit-details-marker { display: none; }
 .usage-record details > summary:hover { background: var(--color-hover); }
-.usage-record details > summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  flex: none;
-  margin-inline: 4px 2px;
-  border-inline-end: 1.5px solid var(--color-muted);
-  border-block-end: 1.5px solid var(--color-muted);
-  transform: rotate(-45deg);
-  transition: transform var(--motion-fast) var(--motion-ease);
-}
-.usage-record details[open] > summary::after { transform: rotate(45deg); }
+.usage-record .ui-accordion-chevron { width: 16px; height: 16px; }
 .usage-subject { flex: 1; min-width: 0; }
 .usage-amount { text-align: right; max-width: 45%; flex: none; }
 .usage-record > .usage-link { margin-top: 6px; }

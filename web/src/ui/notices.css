@@ -1,5 +1,10 @@
 .ui-kit .alert-success { background-color: var(--alert-success); }
 .ui-kit .alert-warning { background-color: var(--alert-warning); }
 .ui-kit .alert-danger { background-color: var(--alert-danger); }
+.ui-kit .alert-action:is(:disabled, [aria-disabled="true"]) {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+  scale: none;
+}
 .empty-loader stop:first-child { stop-color: var(--ai-start); }
 .empty-loader stop:last-child { stop-color: var(--ai-end); }

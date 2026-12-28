@@ -77,8 +77,76 @@ type TriggerElementProps = HTMLAttributes<HTMLElement> & {
 const GAP = 8;
 const VIEWPORT_MARGIN = 8;
 const DEFAULT_ARIA_LABEL = "预览卡片";
+const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary"]);
+const INTERACTIVE_ROLES = new Set([
+  "application", "button", "checkbox", "combobox", "gridcell", "link", "listbox",
+  "menuitem", "menuitemcheckbox", "menuitemradio", "option", "radio", "row",
+  "rowheader", "searchbox", "slider", "spinbutton", "switch", "tab", "textbox",
+  "treegrid", "treeitem",
+]);
 
 const HoverCardGroupContext = createContext<GroupController | null>(null);
+
+function isAnchorClippedOut(anchorEl: HTMLElement, scrollTarget?: EventTarget | null) {
+  if (!anchorEl.isConnected) return true;
+  const rect = anchorEl.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return false;
+  if (
+    rect.bottom <= 0 ||
+    rect.top >= window.innerHeight ||
+    rect.right <= 0 ||
+    rect.left >= window.innerWidth
+  ) {
+    return true;
+  }
+  if (
+    scrollTarget instanceof Element &&
+    scrollTarget !== document.documentElement &&
+    scrollTarget !== document.body &&
+    scrollTarget.contains(anchorEl)
+  ) {
+    const bounds = scrollTarget.getBoundingClientRect();
+    if (
+      (bounds.width > 0 || bounds.height > 0) &&
+      (rect.bottom <= bounds.top ||
+        rect.top >= bounds.bottom ||
+        rect.right <= bounds.left ||
+        rect.left >= bounds.right)
+    ) {
+      return true;
+    }
+  }
+  let current = anchorEl.parentElement;
+  while (current && current !== document.documentElement) {
+    const style = window.getComputedStyle(current);
+    const clipY = /(auto|scroll|hidden|clip)/.test(style.overflowY);
+    const clipX = /(auto|scroll|hidden|clip)/.test(style.overflowX);
+    if (clipY || clipX) {
+      const bounds = current.getBoundingClientRect();
+      if (bounds.width > 0 || bounds.height > 0) {
+        if (clipY && (rect.bottom <= bounds.top || rect.top >= bounds.bottom)) return true;
+        if (clipX && (rect.right <= bounds.left || rect.left >= bounds.right)) return true;
+      }
+    }
+    current = current.parentElement;
+  }
+  return false;
+}
+
+function hasExternalSelection(panelEl: HTMLElement | null) {
+  const selection = typeof window !== "undefined" ? window.getSelection?.() : null;
+  if (!selection || selection.isCollapsed || selection.toString().length === 0) return false;
+  if (
+    panelEl &&
+    selection.anchorNode &&
+    selection.focusNode &&
+    panelEl.contains(selection.anchorNode) &&
+    panelEl.contains(selection.focusNode)
+  ) {
+    return false;
+  }
+  return true;
+}
 
 function assignRef<T>(ref: Ref<T> | undefined, value: T | null) {
   if (typeof ref === "function") return ref(value);
@@ -179,6 +247,7 @@ type HoverCardPanelProps = {
   onFocus: (event: FocusEvent<HTMLDivElement>) => void;
   onBlur: (event: FocusEvent<HTMLDivElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
+  onOutOfView: () => void;
   children: ReactNode;
 };
 
@@ -200,9 +269,14 @@ function HoverCardPanel({
   onFocus,
   onBlur,
   onKeyDown,
+  onOutOfView,
   children,
 }: HoverCardPanelProps) {
   const present = useIsPresent();
+  const onOutOfViewRef = useRef(onOutOfView);
+  useLayoutEffect(() => {
+    onOutOfViewRef.current = onOutOfView;
+  });
   const [pos, setPos] = useState<PanelPosition>(() => ({
     x: 0,
     y: 0,
@@ -274,16 +348,33 @@ function HoverCardPanel({
       );
     };
 
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && panelEl.contains(event.target)) return;
+      if (
+        event.target instanceof Node &&
+        event.target !== document &&
+        event.target !== document.documentElement &&
+        !event.target.contains(anchorEl)
+      ) {
+        return;
+      }
+      if (isAnchorClippedOut(anchorEl, event.target)) {
+        onOutOfViewRef.current();
+        return;
+      }
+      measure();
+    };
+
     measure();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(panelEl);
     observer?.observe(anchorEl);
     window.addEventListener("resize", measure);
-    window.addEventListener("scroll", measure, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
       observer?.disconnect();
       window.removeEventListener("resize", measure);
-      window.removeEventListener("scroll", measure, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [present, placement, align, avoidCollisions, portal, width, panelRef, triggerRef, wrapperRef]);
 
@@ -384,6 +475,7 @@ export function HoverCard({
   const focusInsidePanelRef = useRef(false);
   const pointerFocusRef = useRef(false);
   const pointerDownAbortRef = useRef<AbortController | null>(null);
+  const openGuardAbortRef = useRef<AbortController | null>(null);
   const suppressFocusOpenRef = useRef(false);
   const prevOpenRef = useRef(isOpen);
 
@@ -400,6 +492,8 @@ export function HoverCard({
   });
 
   const clearOpenTimer = useCallback(() => {
+    openGuardAbortRef.current?.abort();
+    openGuardAbortRef.current = null;
     if (openTimerRef.current !== null) {
       clearTimeout(openTimerRef.current);
       openTimerRef.current = null;
@@ -469,11 +563,36 @@ export function HoverCard({
       clearOpenTimer();
       if (disabledRef.current || isOpenRef.current) return;
       if (delay <= 0) {
+        const anchor = triggerRef.current ?? wrapperRef.current;
+        if (anchor && isAnchorClippedOut(anchor)) return;
         setOpen(true);
         return;
       }
+      const ac = new AbortController();
+      openGuardAbortRef.current = ac;
+      const onScrollDuringWait = (event: Event) => {
+        const anchor = triggerRef.current ?? wrapperRef.current;
+        if (
+          !anchor ||
+          !(event.target instanceof Node) ||
+          event.target === document ||
+          event.target === document.documentElement ||
+          event.target.contains(anchor)
+        ) {
+          clearOpenTimer();
+        }
+      };
+      const onSelectionDuringWait = () => {
+        if (hasExternalSelection(panelRef.current)) clearOpenTimer();
+      };
+      window.addEventListener("scroll", onScrollDuringWait, { capture: true, signal: ac.signal });
+      document.addEventListener("selectionchange", onSelectionDuringWait, { signal: ac.signal });
       openTimerRef.current = setTimeout(() => {
         openTimerRef.current = null;
+        openGuardAbortRef.current?.abort();
+        openGuardAbortRef.current = null;
+        const anchor = triggerRef.current ?? wrapperRef.current;
+        if (anchor && isAnchorClippedOut(anchor)) return;
         setOpen(true);
       }, delay);
     },
@@ -543,11 +662,16 @@ export function HoverCard({
       if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const onSelectionChange = () => {
+      if (hasExternalSelection(panelRef.current)) setOpen(false);
+    };
     window.addEventListener("keydown", onWindowKeyDown);
     window.addEventListener("pointerdown", onOutsidePointerDown, true);
+    document.addEventListener("selectionchange", onSelectionChange);
     return () => {
       window.removeEventListener("keydown", onWindowKeyDown);
       window.removeEventListener("pointerdown", onOutsidePointerDown, true);
+      document.removeEventListener("selectionchange", onSelectionChange);
     };
   }, [isOpen, dismissByEscape, setOpen]);
 
@@ -575,7 +699,7 @@ export function HoverCard({
 
   const handleTriggerPointerEnter = (event: PointerEvent<HTMLElement>) => {
     triggerProps.onPointerEnter?.(event);
-    if (disabled || event.pointerType === "touch") return;
+    if (disabled || event.pointerType === "touch" || Boolean(event.buttons)) return;
     pointerInsideTriggerRef.current = true;
     clearCloseTimer();
     if (isOpenRef.current) return;
@@ -596,6 +720,7 @@ export function HoverCard({
 
   const handleTriggerPointerDown = (event: PointerEvent<HTMLElement>) => {
     triggerProps.onPointerDown?.(event);
+    clearOpenTimer();
     pointerDownAbortRef.current?.abort();
     pointerFocusRef.current = true;
     const ac = new AbortController();
@@ -712,12 +837,24 @@ export function HoverCard({
   };
 
   const api = useMemo<HoverCardApi>(() => ({ close: closeImmediate }), [closeImmediate]);
-  const content = typeof children === "function" ? children(api) : children;
+  const isInteractiveTrigger =
+    typeof trigger.type !== "string" ||
+    INTERACTIVE_TAGS.has(trigger.type) ||
+    (typeof triggerProps.role === "string" && INTERACTIVE_ROLES.has(triggerProps.role));
+  const describedBy = isOpen
+    ? [triggerProps["aria-describedby"], panelId].filter(Boolean).join(" ")
+    : triggerProps["aria-describedby"];
 
   const clonedTrigger = cloneElement(trigger, {
     ref: setTriggerRef,
-    "aria-expanded": isOpen,
-    "aria-controls": isOpen ? panelId : undefined,
+    ...(isInteractiveTrigger
+      ? {
+          "aria-expanded": isOpen,
+          "aria-controls": isOpen ? panelId : undefined,
+        }
+      : {
+          "aria-describedby": describedBy,
+        }),
     onClick: triggerProps.onClick && (event => {
       triggerProps.onClick?.(event);
       if (!event.defaultPrevented) closeImmediate();
@@ -731,7 +868,7 @@ export function HoverCard({
   } as TriggerElementProps);
 
   return (
-    <span ref={wrapperRef} className="ui-kit ui-hover-card-root">
+    <span ref={wrapperRef} className="ui-kit ui-hover-card-root" data-portal={portal ? "true" : undefined}>
       {clonedTrigger}
       <AnimatePresence>
         {isOpen && (
@@ -754,8 +891,9 @@ export function HoverCard({
             onFocus={handlePanelFocus}
             onBlur={handlePanelBlur}
             onKeyDown={handlePanelKeyDown}
+            onOutOfView={closeImmediate}
           >
-            {content}
+            {typeof children === "function" ? children(api) : children}
           </HoverCardPanel>
         )}
       </AnimatePresence>

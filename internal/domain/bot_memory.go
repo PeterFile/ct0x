@@ -32,6 +32,7 @@ type MemorySuggestion struct {
 }
 
 type MemoryAction struct {
+	ScheduleRunID ID                 `json:"-"`
 	Selections    []MemorySuggestion `json:"selections,omitempty"`
 	CandidateID   ID                 `json:"candidate_id,omitempty"`
 	ConfirmGlobal bool               `json:"confirm_global,omitempty"`

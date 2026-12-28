@@ -101,6 +101,14 @@
 }
 .message[data-inherited] .message-author strong { overflow-wrap: anywhere; }
 .history-state details { font-size: var(--text-compact); overflow-wrap: anywhere; max-height: 20vh; overflow: auto; }
+:is(.history-state, .message-route, .composer-notice, .write-receipt, .sync-original) > details > summary,
+:is(.notice-details, .reply-recent) > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  & > .ui-accordion-chevron { width: 16px; height: 16px; }
+  @media (pointer: coarse) { min-height: 44px; }
+}
 .discussion-feed:has(> .history-state) { grid-template-rows: auto minmax(0, 1fr) auto; }
 .discussion-feed > .history-state { padding: 8px 16px; margin: 0; }
 .history-gap-error { font-size: var(--text-compact); margin-block: var(--space-2); }
@@ -230,13 +238,10 @@
   overflow-wrap: anywhere;
 }
 .notice-details { color: var(--color-secondary); }
-.notice-details summary { width: fit-content; cursor: pointer; color: var(--color-muted); }
+.notice-details summary { width: fit-content; color: var(--color-muted); }
 .notice-details summary:hover { color: var(--color-heading); }
 .notice-details p { white-space: pre-wrap; margin-block: 4px; }
 .question-original > summary { line-height: 24px; }
-@media (pointer: coarse) {
-  .question-original > summary { line-height: 44px; }
-}
 .experience-notice {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -248,7 +253,7 @@
 .experience-notice .notice-details { margin: 0; font-size: var(--text-compact); }
 .experience-notice > .button-link { padding: 0; min-height: 24px; font-size: var(--text-compact); }
 @media (pointer: coarse) {
-  .experience-notice > .button-link, .experience-notice summary { min-height: 44px; line-height: 44px; }
+  .experience-notice > .button-link { min-height: 44px; line-height: 44px; }
 }
 .member-notice > .message-body strong {
   color: var(--color-secondary);
@@ -457,6 +462,24 @@ button.message-time:hover:not(:disabled), button.message-time:enabled:active {
   padding-inline: 3px;
   overflow-wrap: anywhere;
 }
+.message-mention,
+.message-task-ref {
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.message-task-ref {
+  color: var(--color-accent);
+  background: var(--color-hover-strong);
+  border-radius: var(--radius-xs);
+  font-weight: var(--weight-medium);
+  padding-inline: 3px;
+  overflow-wrap: anywhere;
+}
+.message-mention:focus-visible,
+.message-task-ref:focus-visible {
+  outline: 2px solid var(--color-indicator);
+  outline-offset: 1px;
+}
 .message-route {
   display: flex;
   flex-wrap: wrap;
@@ -472,7 +495,7 @@ button.message-time:hover:not(:disabled), button.message-time:enabled:active {
 .message-route > * { min-width: 0; }
 .message-route details { color: var(--color-muted); }
 .message-route details[open] { flex: 1 1 12rem; }
-.message-route summary { width: fit-content; cursor: pointer; padding-block: 3px; }
+.message-route summary { width: fit-content; padding-block: 3px; }
 .message-route summary:hover { color: var(--color-heading); }
 .message-route details p { margin: 0; color: var(--color-secondary); }
 .composer-arranging {
@@ -752,7 +775,7 @@ button.message-decision:hover:not(:disabled) {
   border-color: var(--color-rule-strong);
   color: var(--color-heading);
 }
-.message[data-outgoing="true"] > .message-body > .chat-markdown :is(.message-mention, .chat-preview-link:not(:has(img))) {
+.message[data-outgoing="true"] > .message-body > .chat-markdown :is(.message-mention, .message-task-ref, .chat-preview-link:not(:has(img))) {
   color: var(--color-heading);
   background: var(--color-hover-strong);
   border-color: var(--color-rule-strong);
@@ -903,7 +926,6 @@ button.message-decision:hover:not(:disabled) {
   font-size: var(--text-compact);
 }
 .composer-notice details > summary {
-  cursor: pointer;
   color: var(--color-secondary);
   font-size: var(--text-compact);
   font-weight: var(--weight-medium);
