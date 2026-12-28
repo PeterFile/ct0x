@@ -82,15 +82,16 @@ function ActionButton({ action, kind, size, reduce }: { action: EmptyStateAction
       {action.label}
     </>
   );
-  const tap = reduce || action.loading ? undefined : { scale: 0.97 };
+  const quiet = reduce || action.loading;
+  const tap = { whileTap: { scale: quiet ? 1 : 0.97 }, transition: quiet ? { duration: 0 } : undefined };
   if (action.href)
     return (
-      <motion.a href={action.loading ? undefined : action.href} aria-disabled={action.loading} whileTap={tap} onClick={action.loading ? undefined : action.onClick} aria-busy={action.loading || undefined} className={box}>
+      <motion.a href={action.loading ? undefined : action.href} aria-disabled={action.loading} {...tap} onClick={action.loading ? undefined : action.onClick} aria-busy={action.loading || undefined} className={box}>
         {body}
       </motion.a>
     );
   return (
-    <motion.button type="button" disabled={action.loading} whileTap={tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
+    <motion.button type="button" disabled={action.loading} {...tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
       {body}
     </motion.button>
   );
@@ -123,7 +124,7 @@ export function EmptyState({
     `font-medium tracking-[-0.01em] text-fg ${size === "sm" ? "text-[15px] leading-[22px]" : "text-[17px] leading-6"}`;
   const rise = (i: number) =>
     reduce
-      ? { initial: { opacity: 0 }, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0.15 } }
+      ? { initial: false as const, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0 } }
       : { initial: { opacity: 0, y: 8, filter: "blur(4px)" }, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0.42, ease, delay: i * 0.06 } };
 
   return (

@@ -399,8 +399,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  list-style: none;
-  cursor: pointer;
   min-height: 2rem;
   padding: 0 10px;
   border-radius: var(--radius-sm);
@@ -409,17 +407,7 @@
   font-weight: var(--weight-medium);
   transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
 }
-.changes-origin-details > summary::-webkit-details-marker { display: none; }
-.changes-origin-details > summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-inline-end: 1.5px solid currentColor;
-  border-block-end: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-  transition: transform var(--motion-fast) var(--motion-ease);
-}
-.changes-origin-details[open] > summary::after { transform: rotate(45deg); }
+.changes-origin-details .ui-accordion-chevron { width: 16px; height: 16px; }
 .changes-origin-details > summary:hover {
   background: var(--color-hover-strong);
   color: var(--color-heading);

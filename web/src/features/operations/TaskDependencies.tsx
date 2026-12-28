@@ -1,9 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { sameDependencies } from "../../api/client";
 import type { Task, TaskDependencyInput, TaskDependencyWarning, TaskDetails, TaskGraph, TaskGraphNode, TaskRestoreInput } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { channelPath, id, useRead, type PanelContext, type Write } from "./shared";
@@ -39,8 +40,8 @@ function blockers(task: TaskGraphNode, graph: Graph) {
 }
 
 export function TaskDependencies({ task, context, write }: Props) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger, key] = useDialogEntry<HTMLButtonElement>();
+  const open = !!trigger;
   const waiting = task.status === "waiting_dependencies" || task.status === "dependency_failed";
   const path = channelPath(context.scope!);
   const read = useRead<TaskGraph>(context, open || waiting ? path + "/task-graph" : undefined, "retain");
@@ -51,8 +52,11 @@ export function TaskDependencies({ task, context, write }: Props) {
   const names = pending.slice(0, 2).map(item => `「${item.title}」${failed ? taskStatusLabel(item) : ""}`).join("、") +
     (pending.length > 2 ? `等 ${pending.length} 项` : "");
   return <div className="task-dependencies">
-    <Button type="button" variant="link" aria-haspopup="dialog" aria-expanded={open} ref={trigger}
-      onClick={() => setOpen(true)}>任务依赖图</Button>
+    <Button type="button" variant="link" aria-haspopup="dialog" aria-expanded={open}
+      onClick={event => {
+        if (open && !waiting) read.retry();
+        setTrigger(event.currentTarget);
+      }}>任务依赖图</Button>
     {names && <span>{failed
       ? `${names}。可在图中恢复任务或调整依赖。`
       : `正在等待${names}完成。`}</span>}
@@ -62,15 +66,15 @@ export function TaskDependencies({ task, context, write }: Props) {
     {!context.readOnly && task.status === "stopped" && task.cancelled_at && task.assignee_member_id &&
       <span>可在依赖图中恢复本任务。</span>}
     <ReopenNotice warnings={task.warnings} />
-    {open && <DependencyDialog context={context} task={task} write={write} graph={graph} read={read}
-      onClose={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }} />}
+    {trigger && <DependencyDialog key={key} trigger={trigger} context={context} task={task} write={write} graph={graph} read={read}
+      onClose={() => setTrigger(undefined)} />}
   </div>;
 }
 
-function DependencyDialog({ context, task, write, graph, read, onClose }: Props & {
-  graph: Graph; read: ReturnType<typeof useRead<TaskGraph>>; onClose: () => void;
+function DependencyDialog({ context, task, write, graph, read, trigger, onClose }: Props & {
+  graph: Graph; read: ReturnType<typeof useRead<TaskGraph>>; trigger: HTMLButtonElement; onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(onClose);
   const [selected, select] = useState(task.id);
   const [draft, edit] = useState<TaskDependencyInput>();
   const current = graph.tasks.get(selected);
@@ -83,12 +87,11 @@ function DependencyDialog({ context, task, write, graph, read, onClose }: Props 
   const cycle = choices.some(parent => descendants.has(parent));
   const [discard, setDiscard] = useState(false);
   const feedback = write.path === path + "/dependencies" || write.path === path + "/restore";
-  useLayoutEffect(() => { dialog.current?.showModal(); }, []);
 
   function close() {
     if (write.busy) return;
     if (draft) setDiscard(true);
-    else dialog.current?.close();
+    else dialog.onDismiss();
   }
 
   function choose(id: string) {
@@ -107,18 +110,15 @@ function DependencyDialog({ context, task, write, graph, read, onClose }: Props 
     : current?.status === "stopped" && current.cancelled_at && current.assignee_member_id
       ? { cancelled_at: current.cancelled_at } : undefined;
 
-  return createPortal(<dialog className="ui-dialog task-graph-dialog" ref={dialog} aria-label="任务依赖图"
-    onClose={() => { if (feedback) write.dismiss(); onClose(); }}
-    onCancel={event => { event.preventDefault(); close(); }}
+  return createPortal(<DialogSurface {...dialog} className="ui-dialog task-graph-dialog" aria-label="任务依赖图"
+    trigger={trigger} busy={write.busy} onDismiss={close}
+    onClose={() => { if (feedback) write.dismiss(); }}
     onKeyDown={event => {
       if (event.key !== "Escape") return;
-      event.stopPropagation();
       event.preventDefault();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       if (discard) setDiscard(false);
       else close();
-    }}
-    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    }}>
     <header className="ui-dialog-header">
       <h2>任务依赖图</h2>
       <Button variant="icon" type="button" aria-label="关闭任务依赖图" disabled={write.busy} onClick={close}>
@@ -177,12 +177,12 @@ function DependencyDialog({ context, task, write, graph, read, onClose }: Props 
       {discard ? <>
         <span>放弃未保存的依赖修改？</span>
         <Button variant="secondary" type="button" onClick={() => setDiscard(false)}>继续编辑</Button>
-        <Button type="button" variant="destructive" onClick={() => dialog.current?.close()}>放弃修改</Button>
+        <Button type="button" variant="destructive" disabled={write.busy} onClick={dialog.onDismiss}>放弃修改</Button>
       </> : <>
         {draft && <Button type="button" variant="ghost" disabled={write.busy} onClick={() => edit(undefined)}>取消编辑</Button>}
         <Button type="button" variant="primary" onClick={() => void save()}
           disabled={!draft || !editable || stale || cycle || locked || read.loading}>保存依赖</Button>
       </>}
     </footer>}
-  </dialog>, document.body);
+  </DialogSurface>, document.body);
 }

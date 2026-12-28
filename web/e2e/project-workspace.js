@@ -27,6 +27,7 @@ async page => {
         !await browse.evaluate(el => el === document.activeElement)) throw Error("取消选择丢失项目草稿或没有返回浏览按钮");
   }
   await button("浏览本机目录").click();
+  await picker.getByRole("navigation", { name: "目录层级" }).waitFor();
   await page.getByLabel("绝对路径").fill(folder);
   await button("前往").click();
   await picker.getByText(folder, { exact: true }).waitFor({ state: "attached" });
