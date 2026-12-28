@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { ScopeSettings } from "./ScopeSettings";
 
 beforeAll(stubDialogMethods);
@@ -14,12 +14,13 @@ const repo = { id: "r", project_id: "p", node_id: "node", name: "界面", root_p
   setup_path: ".agent-workspace/setup.sh", has_trust: false };
 const setup = { path: repo.setup_path, commit: "a".repeat(40), sha256: "c".repeat(64), trusted: false, content: "echo 仅供预览\n", preview_id: "secret", expires_at: 2000000000 };
 
-function open() {
+async function open() {
   const target = { id: "p", workspace_id: "w", node_id: "node", name: "示例", created_at: "2026-01-01T00:00:00Z" };
   render(<ScopeSettings settings={{ type: "project", target, path }} parentArchived={false} onClose={vi.fn()} onMutation={vi.fn()} onDeleted={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "名称草稿" } });
   const trigger = screen.getByRole("button", { name: "管理仓库" });
   fireEvent.click(trigger);
+  await act(() => vi.dynamicImportSettled());
   return trigger;
 }
 
@@ -32,7 +33,7 @@ it("预览需要显式确认，过期后必须重新核对，不保留可重放�
     writes.push([url, options.method, JSON.parse(options.body as string), localStorage.getItem("aw:v1:writes")]);
     return Response.json({ error: { message: "确认已过期", code: "precondition_failed" } }, { status: 412 });
   });
-  const trigger = open();
+  const trigger = await open();
   fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
   expect(await screen.findByText("echo 仅供预览")).toBeVisible();
   expect(screen.getByText(/不在摘要中/)).toBeVisible();
@@ -64,7 +65,7 @@ it("读取失败保留重试入口，脚本不可读时仍可撤销旧信任，�
     if (options.method === "DELETE" && url.endsWith("/r")) removed = true;
     return Response.json({ ...repo, revision: 2, has_trust: false });
   });
-  open();
+  await open();
   expect(await screen.findByText(/无法读取/)).toBeVisible();
   expect(screen.queryByText("尚未添加仓库")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "重新读取仓库" }));
@@ -85,7 +86,7 @@ it("原脚本消失后提示任务受阻，仍可撤销信任", async () => {
   vi.stubGlobal("fetch", async (url: string) => url.endsWith("/repositories")
     ? Response.json([{ ...repo, has_trust: true }])
     : Response.json({ path: repo.setup_path, commit: setup.commit, trusted: false }));
-  open();
+  await open();
   fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
   expect(await screen.findByText(/找不到已信任的脚本/)).toBeVisible();
   expect(screen.queryByText(/无需初始化/)).toBeNull();
@@ -96,7 +97,7 @@ it("原脚本消失后提示任务受阻，仍可撤销信任", async () => {
 it("编辑仓库时取消放弃会保留字段，确认放弃后回到原行，切换仓库不串用草稿", async () => {
   const other = { ...repo, id: "other", name: "服务", root_path: "/tmp/server" };
   vi.stubGlobal("fetch", async (url: string) => Response.json(url.endsWith("/setup") ? setup : [repo, other]));
-  open();
+  await open();
   const row = await screen.findByRole("button", { name: "管理仓库 界面" });
   fireEvent.click(row);
   const drawer = screen.getByRole("dialog");
@@ -124,7 +125,7 @@ it("保存期间不能重复提交或退出，拒绝回执后允许继续修改"
     if (options.method === "PATCH") return write();
     return Response.json(url.endsWith("/setup") ? setup : [repo]);
   });
-  open();
+  await open();
   fireEvent.click(await screen.findByRole("button", { name: "管理仓库 界面" }));
   const field = screen.getByRole("textbox", { name: "仓库名称" });
   fireEvent.change(field, { target: { value: "编辑中的名称" } });
@@ -141,4 +142,25 @@ it("保存期间不能重复提交或退出，拒绝回执后允许继续修改"
   expect(await screen.findByText(/版本已变化/)).toBeVisible();
   expect(field).toBeEnabled();
   expect(field).toHaveValue("编辑中的名称");
+});
+
+it("列表退场中重开管理仓库，旧动画结束不丢失新列表或项目草稿", async () => {
+  const read = vi.fn(async () => Response.json([repo]));
+  vi.stubGlobal("fetch", read);
+  const trigger = await open();
+  await screen.findByRole("button", { name: "管理仓库 界面" });
+  const list = screen.getByRole("dialog");
+  const finish = holdDialogExit(list);
+  fireEvent(list, new Event("cancel", { cancelable: true }));
+  expect(trigger).toHaveFocus();
+  expect(list).toBeInTheDocument();
+  fireEvent.click(trigger);
+  await act(async () => finish());
+  expect(await screen.findByRole("button", { name: "管理仓库 界面" })).toBeEnabled();
+  expect(screen.getByRole("heading", { name: /项目仓库/ })).toHaveFocus();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("button", { name: "返回项目设置" }));
+  expect(trigger).toHaveFocus();
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("名称草稿");
 });

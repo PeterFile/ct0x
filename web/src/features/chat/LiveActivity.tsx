@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { ActiveAvatar } from "../members/MemberAvatar";
@@ -7,6 +7,7 @@ import { liveReceipt, liveStatusLabel, phases, statuses } from "./liveStatus";
 import { progressKey, useProgressSource, useVisibleProgress } from "./ProgressVisibility";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
 import { formatShortTime } from "../../ui/format";
 import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
@@ -216,7 +217,7 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
   roster?: boolean; parallel?: boolean;
 }) {
   const work = useContext(MemberWork);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<boolean>();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = target + "的实时步骤";
   const status = liveStatusLabel(run, fresh, waiting);
@@ -234,13 +235,10 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
   const source = useProgressSource(!roster && fresh ? turn : undefined, step);
   const brief = useVisibleProgress(roster ? step : undefined);
   const onLog = member?.id === run.member_id && work && !work.readOnly ? () => {
+    setOpen(false);
     dialog.current?.close();
     work.onRun(member, run.turn_id, "timeline");
   } : undefined;
-
-  useEffect(() => {
-    if (open && !dialog.current?.open) dialog.current?.showModal();
-  }, [open]);
 
   return <>
     <button type="button" ref={source} className="live-step" aria-haspopup="dialog"
@@ -254,22 +252,16 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
       </span>
       <Icon name="down" size={14} />
     </button>
-    {open && createPortal(<dialog className="ui-dialog live-dialog" ref={dialog} aria-label={title} onClose={() => setOpen(false)}
-      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-      <header className="ui-dialog-header">
-        <Avatar id={run.member_id} size={24} />
-        <h2>{title}</h2>
-        <Button type="button" variant="icon" aria-label="关闭实时步骤" onClick={() => dialog.current?.close()}><Icon name="close" /></Button>
-      </header>
-      <div className="ui-dialog-body">
-        <p role="status">本轮 {status}
-          {fresh && tools.length > 0 && <span className={tools.length === 1 && !run.cropped ? "sr-only" : undefined}>
-            {` ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
-          {fresh && failures > 0 && <span className="live-failures">{failures} 项失败</span>}
-        </p>
-        {fresh && tools.length > 0 && <Tools tools={tools} onLog={onLog} />}
-      </div>
-    </dialog>, document.body)}
+    {open !== undefined && createPortal(<Dialog className="live-dialog" ref={dialog} title={title}
+      open={open} onDismiss={() => setOpen(false)} onExitComplete={() => setOpen(undefined)}
+      icon={<Avatar id={run.member_id} size={24} />} closeLabel="关闭实时步骤">
+      <p role="status">本轮 {status}
+        {fresh && tools.length > 0 && <span className={tools.length === 1 && !run.cropped ? "sr-only" : undefined}>
+          {` ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
+        {fresh && failures > 0 && <span className="live-failures">{failures} 项失败</span>}
+      </p>
+      {fresh && tools.length > 0 && <Tools tools={tools} onLog={onLog} />}
+    </Dialog>, document.body)}
   </>;
 }
 
