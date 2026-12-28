@@ -1,0 +1,142 @@
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { api, ApiError, channelPath, query, readPages, request } from "../../api/client";
+import { directChatsPath, directPath } from "../../api/directChats";
+import type { AgentRun, Channel, ChatBranch, ConversationItem, DirectActivity, DirectChat, Page, Project } from "../../api/types";
+import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
+import { formatShortDateTime } from "../../ui/format";
+import { history, inChat } from "../chat/history";
+import { MessageContent } from "../chat/MessageContent";
+import { runStates } from "../operations/tasks";
+import { useForeground } from "./useForeground";
+
+type Chat = Pick<DirectChat, "id" | "title" | "bot_name" | "project_name" | "read_only"> & {
+  branch?: Pick<ChatBranch, "source_title" | "anchor_message_id">;
+};
+type Item = Pick<ConversationItem, "pinned" | "direct_chat_id"> & {
+  channel?: Pick<Channel, "id" | "project_id" | "name" | "archived_at">;
+};
+type Run = Pick<AgentRun, "id" | "state" | "member_name">;
+type Row = { path: string; title: string; detail: string; pinned: boolean } & (
+  { chat: Chat; channel?: never } | { chat?: never; channel: NonNullable<Item["channel"]> }
+);
+
+async function conversations(signal: AbortSignal) {
+  const [index, projects, chats] = await Promise.all([
+    request<{ items: Item[] }>(api + "/conversations", { signal }),
+    readPages<Pick<Project, "id" | "name">>(api + "/projects", signal),
+    readPages<Chat>(directChatsPath, signal),
+  ]);
+  const names = new Map(projects.map(p => [p.id, p.name]));
+  const direct = new Map(chats.map(chat => [chat.id, chat]));
+  const rows: Row[] = [];
+  for (const { pinned = false, channel, direct_chat_id } of index.items ?? []) {
+    if (channel) {
+      const path = channelPath({ project_id: channel.project_id, channel_id: channel.id });
+      const detail = [names.get(channel.project_id), channel.archived_at ? "已归档" : "频道"].filter(Boolean).join(" · ");
+      rows.push({ path, channel, pinned, title: channel.name, detail });
+    } else {
+      const chat = direct_chat_id && direct.get(direct_chat_id);
+      if (!chat) continue;
+      const detail = [chat.project_name, chat.branch ? "分支" : "私聊", chat.bot_name, chat.read_only && "历史"].filter(Boolean).join(" · ");
+      rows.push({ path: directPath(chat.id), chat, pinned, title: chat.title, detail });
+    }
+  }
+  return rows.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+}
+
+export function ReadOnlyWorkspace({ host, onHosts }: { host: string; onHosts: () => void }) {
+  const [selection, select] = useState("");
+  const { data, error, refresh } = useForeground(conversations, 15000);
+  const current = data?.find(row => row.path === selection);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return <main className="client-workspace" data-selected={!!current}>
+    <aside>
+      <header><h1>只读会话</h1><Button variant="link" onClick={onHosts}>切换主机</Button></header>
+      <p className="client-host"><Icon name="providers" size={14} />{host}</p>
+      <nav aria-label="会话">
+        {error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
+          : !data ? <p role="status">正在读取会话…</p> : !data.length ? <EmptyState compact title="暂无会话" />
+          : data.map(row => <Button key={row.path} variant="link" className="client-row" aria-current={row === current ? "page" : undefined}
+            onClick={event => { trigger.current = event.currentTarget; select(row.path); }}>
+            <Icon name={row.channel ? "hash" : row.chat.branch ? "reply" : "thread"} size={16} />
+            <span>{row.title}<small>{row.detail}</small></span>
+            {row.pinned && <Icon name="pin" size={14} />}
+          </Button>)}
+      </nav>
+    </aside>
+    {current ? <Reader key={current.path} row={current} back={() => {
+      select("");
+      requestAnimationFrame(() => trigger.current?.focus());
+    }} /> : <div className="client-center"><EmptyState title="选择会话查看消息" description="仅可查看主机上的会话和运行状态。" /></div>}
+  </main>;
+}
+
+async function readActivity(path: string, signal: AbortSignal) {
+  const activity = await request<DirectActivity>(path + "/activity", { signal });
+  return { status: activity.state === "queued" ? "排队中" : activity.state ? runStates[activity.state] : "暂无运行",
+    text: activity.state === "running" ? activity.text : undefined };
+}
+
+async function readRuns(project_id: string, channel_id: string, signal: AbortSignal) {
+  const path = query(api + "/me/agent-runs", { project_id, channel_id, limit: 5 });
+  const { items } = await request<Page<Run>>(path, { signal });
+  const active = items?.filter(run => ["starting", "running", "cancel_requested"].includes(run.state)) ?? [];
+  const runs = active.length ? active : items?.slice(0, 1);
+  return { status: runs?.map(run => [run.member_name, runStates[run.state]].filter(Boolean).join(" ")).join(" · ") || "暂无运行",
+    text: undefined };
+}
+
+function Reader({ row, back }: { row: Row; back: () => void }) {
+  const { path, channel, chat } = row;
+  const [before, setBefore] = useState("");
+  const project = channel?.project_id;
+  const id = channel?.id;
+  const load = useCallback(async (signal: AbortSignal) => {
+    const [messages, activity] = await Promise.all([
+      history(path + "/messages", { before }, signal),
+      project && id ? readRuns(project, id, signal) : readActivity(path, signal),
+    ]);
+    const items = messages.items ?? [];
+    if (items.some(message => !inChat(message, path))) {
+      throw new ApiError(409, { code: "conflict", message: "消息与所选会话不符。" });
+    }
+    return { items: items.sort((a, b) => a.sequence - b.sequence), older: messages.next_cursor, before, ...activity };
+  }, [path, project, id, before]);
+  const { data, error, refresh } = useForeground(load, 4000);
+  const timeline = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  useLayoutEffect(() => {
+    if (data && follow.current && timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+  }, [data]);
+  useLayoutEffect(() => { timeline.current?.focus(); }, []);
+  const page = (cursor: string) => { follow.current = true; setBefore(cursor); };
+  return <section className="client-reader" aria-label={row.title}>
+    <header>
+      <Button variant="icon" aria-label="返回会话列表" onClick={back}><Icon name="back" size={18} /></Button>
+      <h2>{row.title}</h2><small>{row.detail}</small>
+    </header>
+    <div role="region" aria-label="消息时间线" tabIndex={0} ref={timeline} onScroll={event => {
+      const el = event.currentTarget;
+      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+    }}>
+      {error ? <EmptyState variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
+        : !data || data.before !== before ? <p role="status">正在读取消息…</p> : <>
+          {chat?.branch && <p>分支来源 · {chat.branch.source_title}</p>}
+          {data.older && <Button variant="link" onClick={() => page(data.older)}>查看更早消息</Button>}
+          {!data.items.length && <EmptyState title="暂无消息" />}
+          {data.items.map(message => <article key={message.id}>
+            <strong>{message.inherited_author || (message.sender_id === "user" ? "我" : message.source_kind === "platform" ? "系统" : chat?.bot_name || message.sender_id)}</strong>
+            <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>
+            <MessageContent staticLinks path={path} content={message.content} />
+          </article>)}
+          {before && <Button variant="outline" onClick={() => page("")}>返回最新消息</Button>}
+        </>}
+    </div>
+    <footer role="status"><Icon name="runs" size={16} />
+      <span>{data?.status || (error ? "运行状态不可用" : "正在读取运行状态…")}</span>
+      {data?.text && <p>{data.text}</p>}
+    </footer>
+  </section>;
+}

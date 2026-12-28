@@ -1,0 +1,46 @@
+import { useEffect, useReducer, useState } from "react";
+import { ApiError, errorText } from "../../api/client";
+
+function describe(error: unknown) {
+  if (error instanceof ApiError) {
+    if (error.status === 401 || error.status === 403) return "主机拒绝访问，请检查配对状态。";
+    if (!error.status || error.status >= 500) return "连接中断，正在重连";
+  }
+  return errorText(error);
+}
+
+export function useForeground<T>(read: (signal: AbortSignal) => Promise<T>, interval: number | ((value: T) => number)) {
+  const [result, setResult] = useState<{ data?: T; error?: string }>({});
+  const [revision, refresh] = useReducer(n => n + 1, 0);
+  const delay = typeof interval === "number" ? interval : result.data ? interval(result.data) : 0;
+  useEffect(() => {
+    let active: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function stop() {
+      clearTimeout(timer);
+      active?.abort();
+    }
+    async function readVisible() {
+      stop();
+      if (document.hidden) return;
+      const controller = new AbortController();
+      active = controller;
+      const { signal } = controller;
+      try {
+        const data = await read(signal);
+        if (!signal.aborted) setResult({ data });
+      } catch (error) {
+        if (!signal.aborted) setResult({ error: describe(error) });
+      } finally {
+        if (!signal.aborted && delay) timer = setTimeout(readVisible, delay);
+      }
+    }
+    document.addEventListener("visibilitychange", readVisible);
+    void readVisible();
+    return () => {
+      stop();
+      document.removeEventListener("visibilitychange", readVisible);
+    };
+  }, [read, delay, revision]);
+  return { ...result, refresh };
+}
