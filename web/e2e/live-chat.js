@@ -240,28 +240,49 @@ async (page, checkAvatarFrames) => {
   await showTasks();
   await completed.click();
   const taskDetail = page.getByRole("region", { name: "任务详情", exact: true });
-  const source = taskDetail.getByRole("button", { name: "查看开工原话", exact: true });
+  const source = page.getByRole("menuitem", { name: "定位任务原话", exact: true });
+  async function locateTaskOrigin(keyboard = false) {
+    await page.getByRole("button", { name: "返回任务列表", exact: true }).click();
+    if (keyboard) {
+      await completed.press("Shift+F10");
+      await source.press("Enter");
+    } else {
+      await completed.click({ button: "right" });
+      await source.click();
+    }
+    await taskList.waitFor({ state: "hidden" });
+  }
   if (await source.count()) throw Error("任务原话入口未收起");
   const draft = "回到原话后继续编辑";
   await input.fill(draft);
   await taskDetail.locator(".task-byline").filter({ hasText: "已完成" }).waitFor();
   const events = taskDetail.getByRole("region", { name: "任务活动" });
-  await events.getByText("提交了最终结果", { exact: true }).waitFor();
+  const delivery = events.getByRole("listitem").filter({ has: page.getByText("最终产出", { exact: true }) });
+  await delivery.getByText("最终产出", { exact: true }).waitFor();
+  await delivery.getByText("旧版 CSV 列顺序已经修复", { exact: true }).waitFor();
   await events.getByText("任务已完成", { exact: true }).waitFor();
   await page.screenshot({ path: "task-delivery.png" });
   if (await taskDetail.getByText(/提交与验收|人工验收|修复来源|停止任务并撤销授权/).count()) {
     throw new Error("已完成任务仍有提交、验收、返修或取消入口");
   }
-  await taskDetail.getByRole("button", { name: "任务管理" }).click();
-  await taskDetail.getByText("执行记录与工作树", { exact: true }).click();
   if (await taskDetail.getByRole("button", { name: /启动任务执行|重试执行/ }).count()) throw new Error("已完成的任务可重启");
+  await taskDetail.getByRole("button", { name: "更多任务操作" }).click();
+  const taskMenu = page.getByRole("menu", { name: "任务操作", exact: true });
+  const worktrees = page.getByRole("dialog", { name: "任务工作树", exact: true });
+  await taskMenu.waitFor();
+  if (await taskMenu.getByRole("menuitem", { name: /停止任务|启动任务执行|重试执行|独立验证/ }).count()) throw new Error("已完成的任务仍可停止、重启或验证");
+  await taskMenu.getByRole("menuitem", { name: "工作树", exact: true }).click();
+  await worktrees.getByText("本任务暂无工作树。", { exact: true }).waitFor();
+  if (await worktrees.getByRole("button", { name: /启动任务执行|重试执行/ }).count()) throw new Error("已完成的任务可从工作树重启");
   await page.screenshot({ path: "task-completed.png" });
-  await taskDetail.getByText("任务内协作", { exact: true }).click();
-  const handback = taskDetail.getByRole("region", { name: "报告与回交" });
-  await handback.scrollIntoViewIfNeeded();
-  if (await taskDetail.getByText(/独立验证/).count()) throw new Error("任务仍显示独立验证入口");
+  await worktrees.getByRole("button", { name: "关闭任务工作树", exact: true }).click();
+  await worktrees.waitFor({ state: "hidden" });
+  await taskDetail.getByRole("button", { name: /^查看参与成员/ }).click();
+  await page.getByRole("button", { name: "负责人 导出开发 已交付", exact: true }).waitFor();
+  if (await page.getByText(/独立验证/).count()) throw new Error("任务仍显示独立验证入口");
   await page.screenshot({ path: "task-handover.png" });
-  await source.click();
+  await page.getByRole("button", { name: "关闭参与成员列表", exact: true }).click();
+  await locateTaskOrigin();
   await taskDetail.waitFor({ state: "hidden" });
   await timeline.locator('[data-located="true"]').getByText(csvRequest, { exact: true }).waitFor();
   if (await input.inputValue() !== draft) throw new Error("查看开工原话后草稿丢失");
@@ -289,8 +310,7 @@ async (page, checkAvatarFrames) => {
   await completed.click();
   if (await source.count()) throw Error("任务原话入口未收起");
   await page.screenshot({ path: "task-detail-mobile.png" });
-  await taskDetail.getByRole("button", { name: "任务管理" }).click();
-  await source.press("Enter");
+  await locateTaskOrigin(true);
   await taskDetail.waitFor({ state: "hidden" });
   const located = timeline.locator('[data-located="true"]').getByText(csvRequest, { exact: true });
   await located.waitFor();
