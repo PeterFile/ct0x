@@ -2,7 +2,10 @@ import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
 import { totalTokens, type UsageTotals } from "../../api/usage";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { Disclosure } from "../../ui/Accordion";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
@@ -44,10 +47,10 @@ function tokens(log: SessionLog) {
 
 function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
   return <span className="log-activity">
-    {!hideState && <span data-tone={statusTone(log.state)}>{runStates[log.state] ?? "状态未知"}</span>}
+    {!hideState && <Badge size="sm" data-tone={statusTone(log.state)}>{runStates[log.state] ?? "状态未知"}</Badge>}
     {showDate && <time dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>}
-    {log.failed_rounds > 0 && log.rounds > 1 && <span data-tone="danger">{log.failed_rounds} 轮异常</span>}
-    {log.failed_tools && <span data-tone="danger">有操作失败</span>}
+    {log.failed_rounds > 0 && log.rounds > 1 && <Badge size="sm" data-tone="danger">{log.failed_rounds} 轮异常</Badge>}
+    {log.failed_tools && <Badge size="sm" data-tone="danger">有操作失败</Badge>}
   </span>;
 }
 
@@ -106,10 +109,11 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
   const items = grouped ? rounds.data?.items : [log];
   if (items?.some(item => !item.id || item.project_id !== log.project_id || item.channel_id !== log.channel_id ||
       item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
-    return <div role="alert">轮次与当前会话不符。
-      {grouped && <Button type="button" variant="link" onClick={rounds.retry} disabled={rounds.loading}>重新读取会话轮次</Button>}
+    return <>
+      <AlertBanner size="sm" variant="danger" title="轮次与当前会话不符。"
+        action={grouped ? { label: "重新读取会话轮次", onClick: rounds.retry, disabled: rounds.loading } : undefined} />
       {rounds.firstControl}
-    </div>;
+    </>;
   }
   if (!items && rounds.before && rounds.error) return <>
     <Data {...rounds} label="会话轮次">{null}</Data>
@@ -137,7 +141,7 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
         </li>;
       })}
     </ol>
-    {items && !items.length && <p>暂无可查看的轮次。</p>}
+    {items && !items.length && <EmptyState compact announce={false} variant="no-results" title="暂无可查看的轮次。" />}
     {rounds.controls}
   </Data>;
 }
@@ -199,7 +203,7 @@ export function SidebarLogs({ context, sessionID, memberID }: { context: PanelCo
     <h4>会话日志</h4>
     <Data {...logs} label="会话日志" data={mismatch ? undefined : logs.data} error={mismatch ? "返回的日志与当前会话不符。" : logs.error}>
       {logs.data?.items.map(log => <SidebarLog key={log.first_run_id} context={context} log={log} />)}
-      {!logs.data?.items.length && <p className="session-note">暂无运行记录。</p>}
+      {!logs.data?.items.length && <EmptyState compact announce={false} variant="no-results" className="session-note" title="暂无运行记录。" />}
       {logs.controls}
     </Data>
     {(mismatch || (!logs.data && logs.error)) && logs.firstControl}

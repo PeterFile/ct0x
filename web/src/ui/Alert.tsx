@@ -15,6 +15,9 @@ export interface AlertBannerAction {
 }
 
 export interface AlertBannerProps {
+  id?: string;
+  announce?: boolean;
+  size?: "sm" | "md";
   variant?: AlertBannerVariant;
   title: ReactNode;
   children?: ReactNode;
@@ -48,6 +51,9 @@ const VARIANTS: Record<AlertBannerVariant, { fill: string; ink: string; icon: Re
 };
 
 export function AlertBanner({
+  id,
+  announce = true,
+  size = "md",
   variant = "info",
   title,
   children,
@@ -63,6 +69,7 @@ export function AlertBanner({
   const [inner, setInner] = useState(defaultOpen);
   const open = openProp ?? inner;
   const reduce = useReduce();
+  const small = size === "sm";
   const v = VARIANTS[variant];
   const urgent = variant === "warning" || variant === "danger";
   const box = useRef<HTMLDivElement>(null);
@@ -73,7 +80,7 @@ export function AlertBanner({
     onOpenChange?.(false);
   };
 
-  const pill = `relative inline-flex min-h-8 max-w-full shrink-0 items-center justify-center whitespace-normal wrap-anywhere text-center rounded-[16px] bg-surface px-3 py-1.5 @md:max-w-[50%] text-[13px] font-medium leading-[18px] text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-[scale] active:scale-[0.97] ${focusRing}`;
+  const pill = `alert-action relative inline-flex min-h-8 max-w-full shrink-0 items-center justify-center whitespace-normal wrap-anywhere text-center rounded-[16px] bg-surface px-3 py-1.5 @md:max-w-[50%] text-[13px] font-medium leading-[18px] text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-[scale] active:scale-[0.97] ${focusRing}`;
 
   return (
     <AnimatePresence initial={false}>
@@ -81,14 +88,16 @@ export function AlertBanner({
         <motion.div
           key="banner"
           ref={box}
-          role={urgent ? "alert" : "status"}
-          initial={{ height: reduce ? "auto" : 0, opacity: 0, overflow: "hidden" }}
+          id={id}
+          role={announce ? (urgent ? "alert" : "status") : undefined}
+          data-tone={variant}
+          initial={reduce ? false : { height: 0, opacity: 0, overflow: "hidden" }}
           animate={{ height: "auto", opacity: 1, transitionEnd: { overflow: "visible" } }}
           exit={reduce ? { opacity: 0 } : { height: 0, marginTop: 0, marginBottom: 0, opacity: 0, overflow: "hidden" }}
-          transition={reduce ? { duration: 0.12 } : { duration: 0.3, ease, opacity: { duration: 0.2 } }}
-          className={`ui-kit ${className}`}
+          transition={reduce ? { duration: 0 } : { duration: 0.3, ease, opacity: { duration: 0.2 } }}
+          className={`ui-kit min-w-0 wrap-anywhere ${className}`}
         >
-          <div className={`@container flex items-start gap-3 rounded-[14px] py-3 pl-3.5 ${dismissible ? "pr-2" : "pr-3.5"} transition-colors duration-200 ${v.fill}`}>
+          <div className={`@container flex items-start transition-colors duration-200 ${v.fill} ${small ? "gap-2 rounded-[10px] py-2 pl-2.5" : "gap-3 rounded-[14px] py-3 pl-3.5"} ${dismissible ? "pr-2" : small ? "pr-2.5" : "pr-3.5"}`}>
             {icon !== false && (
               <span className="relative mt-px size-5 shrink-0">
                 <AnimatePresence initial={false}>
@@ -115,7 +124,7 @@ export function AlertBanner({
                 transition={{ duration: reduce ? 0 : 0.2 }}
                 className="min-w-0 flex-1"
               >
-                <p className="text-[14px] font-medium leading-5 text-fg">
+                <p className={`font-medium leading-5 text-fg ${small ? "text-[13px]" : "text-[14px]"}`}>
                   {title}
                 </p>
                 {children && <div className="mt-0.5 text-[13px] leading-5 text-fg-muted">{children}</div>}
@@ -137,8 +146,9 @@ export function AlertBanner({
                 type="button"
                 aria-label={dismissLabel}
                 onClick={close}
-                whileTap={reduce ? undefined : { scale: 0.92 }}
-                className={`-my-1 flex size-8 shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-fg/[0.06] hover:text-fg ${focusRing}`}
+                whileTap={{ scale: reduce ? 1 : 0.92 }}
+                transition={reduce ? { duration: 0 } : undefined}
+                className={`${small ? "-my-0.5 size-6" : "-my-1 size-8"} flex shrink-0 items-center justify-center rounded-full text-fg-muted transition-colors hover:bg-fg/[0.06] hover:text-fg ${focusRing}`}
               >
                 <X size={16} strokeWidth={1.5} />
               </motion.button>

@@ -34,10 +34,10 @@ function editingContent(value: string, base: string) {
   return value.replaceAll("\n", () => endings[index++] ?? endings.at(-1) ?? "\n");
 }
 
-export function useBotDocuments(bot: string) {
-  const [kind, select] = useState<DocumentKind>("user");
+export function useBotDocuments(bot: string, initialMemory = false) {
+  const [kind, select] = useState<DocumentKind>(initialMemory ? "memory" : "user");
   const [files, setFiles] = useState<Partial<Record<DocumentKind, FileState>>>({});
-  const [memory, setMemory] = useState<MemoryState>();
+  const [memory, setMemory] = useState<MemoryState | undefined>(initialMemory ? {} : undefined);
   const managing = kind === "memory" && !!memory;
   const [refresh, reload] = useReducer(value => value + 1, 0);
   const [busy, setBusy] = useState(false);

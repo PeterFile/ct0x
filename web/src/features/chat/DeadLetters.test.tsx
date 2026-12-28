@@ -180,6 +180,11 @@ it("迟到的待处理页不能覆盖已归档筛选，改派用 Escape 取消�
   const edit = await screen.findByRole("button", { name: "改派" });
   fireEvent.click(edit);
   fireEvent.click(checkbox(/^林青 前端$/));
+  const search = screen.getByLabelText("搜索死信");
+  fireEvent.compositionStart(search);
+  fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
+  expect(checkbox(/^林青 前端$/)).toBeChecked();
+  fireEvent.compositionEnd(search);
   fireEvent(screen.getByRole("dialog"), new Event("cancel", { cancelable: true }));
   expect(edit).toHaveFocus();
   expect(button("重放")).toBeEnabled();

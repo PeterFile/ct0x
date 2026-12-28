@@ -83,12 +83,38 @@ export function DialogSurface({
 
   useLayoutEffect(() => closeStep, [closeStep]);
   useLayoutEffect(() => {
-    if (!open) return closeStep();
-    if (restore.current) return;
+    if (!open) {
+      const node = dialog.current!;
+      if (!restore.current || !node.open || reduce || !node.getAnimations || !("inert" in node) || !globalThis.CSS?.supports ||
+          CSS.supports("overlay", "auto")) return closeStep();
+      node.dataset.exiting = "true";
+      const pending = node.getAnimations().filter(item =>
+        "transitionProperty" in item && (item.transitionProperty === "transform" || item.transitionProperty === "opacity"));
+      const inert = node.inert;
+      node.inert = true;
+      let active = true;
+      const reset = () => {
+        if (!active) return;
+        active = false;
+        delete node.dataset.exiting;
+        node.inert = inert;
+      };
+      void Promise.allSettled(pending.map(item => item.finished)).then(() => {
+        if (active) closeStep();
+        reset();
+      });
+      return reset;
+    }
+    if (restore.current) {
+      if (dialog.current === document.activeElement || !dialog.current?.contains(document.activeElement)) {
+        initialFocus?.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     cycle.current++;
     restore.current = openDialogStep(dialog.current!, trigger);
     initialFocus?.current?.focus({ preventScroll: true });
-  }, [open, trigger, initialFocus, closeStep]);
+  }, [open, trigger, initialFocus, closeStep, reduce]);
 
   return <dialog ref={dialog} className={`ui-layer ${className}`}
     data-reduce={reduce || undefined} aria-busy={busy || undefined} {...props}
@@ -105,6 +131,10 @@ export function DialogSurface({
       onCompositionEnd?.(event);
     }}
     onKeyDown={event => {
+      if (event.currentTarget.dataset.exiting) {
+        event.stopPropagation();
+        return event.preventDefault();
+      }
       if (event.key === "Escape") {
         event.stopPropagation();
         if (event.defaultPrevented || (event.target as Element).closest("dialog") !== event.currentTarget) return;
@@ -116,7 +146,7 @@ export function DialogSurface({
       event.stopPropagation();
       const node = event.currentTarget;
       if (event.target !== node || !node.open || node.dataset.suspended) return;
-      if (busy || composing.current) return event.preventDefault();
+      if (node.dataset.exiting || busy || composing.current) return event.preventDefault();
       onCancel?.(event);
       if (onDismiss && !event.defaultPrevented) {
         event.preventDefault();

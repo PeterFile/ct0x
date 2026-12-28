@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { StatCard } from "../../ui/StatCard";
 import { formatDateTime } from "../../ui/format";
@@ -88,18 +89,17 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
       const jump = (id: string, label: string) => origin && onMessageJump && <Button type="button" variant="link" className="usage-link"
         onClick={() => onMessageJump({ ...origin, message_id: id })}>{label}</Button>;
       return <div key={row.id} className="usage-record">
-        <details>
-          <summary>
-            <span className="usage-subject">
-              <strong>{row.member_name || row.bot_id || row.member_id} {row.model || "未报告模型"}</strong>
-              <small>{source} {kinds[row.kind]}</small>
-            </span>
-            <span className="usage-amount">
-              <strong>{count(totalTokens(row))} Token</strong>
-              <small>{bases[row.cost_basis]}{row.cost_basis !== "unknown" &&
-                (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " 未提供")}</small>
-            </span>
-          </summary>
+        <Disclosure variant="plain" label={<>
+          <span className="usage-subject">
+            <strong>{row.member_name || row.bot_id || row.member_id} {row.model || "未报告模型"}</strong>
+            <small>{source} {kinds[row.kind]}</small>
+          </span>
+          <span className="usage-amount">
+            <strong>{count(totalTokens(row))} Token</strong>
+            <small>{bases[row.cost_basis]}{row.cost_basis !== "unknown" &&
+              (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " 未提供")}</small>
+          </span>
+        </>}>
           <div className="usage-detail">
             <TokenBreakdown value={row} unknownWrites={row.cache_write_unknown ? 1 : 0} />
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
@@ -112,7 +112,7 @@ export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMess
             {row.run_id && <p>运行 <code>{row.run_id}</code></p>}
             {row.reply_message_id && jump(row.reply_message_id, "查看答复")}
           </div>
-        </details>
+        </Disclosure>
         {row.message_id && jump(row.message_id, "定位消息")}
       </div>;
     })}

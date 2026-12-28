@@ -175,12 +175,14 @@ type Store interface {
 
 type Reader interface {
 	DirectChatReader
+	ScheduleReader
 	DocumentReader
 	MemoryReader
 	RoutingReader
 	SteerReader
 	RootBudgetReader
 	BudgetReader
+	InspectionReader
 	DefaultExecutionNode() (ExecutionNodeID, error)
 	Workspace() (Workspace, error)
 	QuotaSettings() (QuotaSettings, error)
@@ -366,12 +368,14 @@ type Reader interface {
 
 type Transaction interface {
 	DirectChatTransaction
+	ScheduleTransaction
 	DocumentTransaction
 	MemoryTransaction
 	RoutingTransaction
 	SteerTransaction
 	RootBudgetTransaction
 	BudgetTransaction
+	InspectionTransaction
 	InsertExecutionNode(ExecutionNodeID) error
 	Reader
 	SaveProviderSnapshot(ProviderStatus) error

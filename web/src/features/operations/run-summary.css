@@ -26,10 +26,8 @@
 .run-summary dl > div { align-items: baseline; gap: 2px var(--space-2); }
 .run-summary dt { color: var(--color-muted); }
 .run-summary dd { min-width: 0; margin: 0; white-space: pre-wrap; user-select: text; }
-.run-summary .run-state, .run-reason dd { color: var(--color-text); }
-.run-summary .run-state[data-tone=success] { color: var(--color-success); }
-.run-summary .run-state[data-tone=danger] { color: var(--color-danger); }
-.run-summary .run-state[data-tone=warning], .run-summary [data-different=true] > div:last-child { color: var(--color-warning); }
+.run-reason dd { color: var(--color-text); }
+.run-summary [data-different=true] > div:last-child { color: var(--color-warning); }
 .run-heading .trace-open:focus-visible, .run-message-links button:enabled:focus-visible {
   background: var(--color-selected-strong);
   color: var(--color-heading);

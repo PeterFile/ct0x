@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
+import { DialogSurface } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -401,16 +403,16 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
   const receiptFirst = answered && (inbox || list);
   return <Card className="decision-card" ref={card} tabIndex={-1} aria-label={inbox || list ? origin : undefined}>
     {!inline && !receiptFirst && source}
-    {answered ? <details className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}>
-      <summary>
+    {answered ? <Disclosure variant="plain" className="decision-receipt" onToggle={event => setDetailsOpen(event.currentTarget.open)}
+      chevron={false} label={<>
         <Icon name="check" size={14} />
         <span role="status">{receiptSummary(receipt)}</span>
         {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {detailsOpen ?
           formatDateTime(receipt.answered_at) : formatShortDateTime(receipt.answered_at)}</time>}
         <Icon name="down" size={14} />
-      </summary>
+      </>}>
       {body}
-    </details> : body}
+    </Disclosure> : body}
     {receiptFirst && source}
   </Card>;
 }
@@ -435,8 +437,8 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
   const items = receipts.data?.items.filter(item => item.relay !== "direct_chat" && item.project_id === scope.project_id && item.channel_id === scope.channel_id &&
     item.status === "answered" && item.id);
   const mismatch = items?.length !== receipts.data?.items.length;
-  return <details className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary ref={heading}><Icon name="down" size={14} />本频道已答回执</summary>
+  return <Disclosure variant="plain" className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}
+    chevron={false} summaryProps={{ ref: heading }} label={<><Icon name="down" size={14} />本频道已答回执</>}>
     {open && <>
       <Data {...receipts} label="频道答复回执">
         {mismatch && <div role="alert" className="button-row">
@@ -450,7 +452,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
       </Data>
       {receipts.controls}
     </>}
-  </details>;
+  </Disclosure>;
 }
 
 const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处理", answered: "已答回执" };
@@ -594,18 +596,17 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     value, label: tabs[value], count: totals[value] || undefined,
   }));
 
+  const [prior] = useState(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]'));
   useLayoutEffect(() => {
     const node = dialog.current!;
-    const prior = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-      ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]');
-    node.showModal();
     node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     return () => {
-      node.close();
-      const back = prior?.isConnected ? prior : document.querySelector<HTMLElement>('[data-route="inbox"]');
-      back?.focus({ preventScroll: true });
+      if (prior?.isConnected) return;
+      if (node.open) node.close();
+      document.querySelector<HTMLElement>('[data-route="inbox"]')?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [prior]);
 
   async function markRead(source?: InboxChannel | DirectChat) {
     if (write.busy) return;
@@ -629,9 +630,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     setResult("saved");
   }
 
-  return <dialog ref={dialog} className="inbox-popover" aria-label="收件箱"
-    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+  return <DialogSurface open ref={dialog} trigger={prior} className="inbox-popover" aria-label="收件箱" onDismiss={onClose}>
     <div className="inbox-panel">
       <header>
         <h1>收件箱</h1>
@@ -699,7 +698,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         </Data>
       </Tabs>
     </div>
-  </dialog>;
+  </DialogSurface>;
 }
 
 const reminderKey = "aw:v1:decision-reminders";

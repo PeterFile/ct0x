@@ -1,8 +1,8 @@
-import { useLayoutEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
-import { openDialogStep } from "../../ui/dialogStep";
 import { Icon } from "../../Icon";
 import { errorText, pendingWrites } from "../../api/client";
 import type { Attempt, WorktreeDiscardInput, WorktreeDiscardPreview } from "../../api/types";
@@ -17,29 +17,22 @@ type Props = {
 };
 
 export default function WorktreeDiscardDialog(props: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
+  const dialog = useDialogExit(props.onClose);
   const title = useId();
   const [read, setRead] = useState(0);
-  const close = props.onClose;
   const { write, trigger } = props;
 
-  useLayoutEffect(() => openDialogStep(dialog.current!, trigger), [trigger]);
-
-  return createPortal(<dialog ref={dialog} className="ui-dialog worktree-discard" aria-labelledby={title}
-    onClick={event => { if (event.target === event.currentTarget && !write.busy) close(); }}
-    onKeyDown={event => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || write.busy) event.preventDefault();
-    }} onCancel={event => { event.stopPropagation(); event.preventDefault(); if (!write.busy) close(); }}>
+  return createPortal(<DialogSurface {...dialog} className="ui-dialog worktree-discard" aria-labelledby={title}
+    trigger={trigger} busy={write.busy}>
     <header className="ui-dialog-header">
       <h2 id={title}>丢弃工作树</h2>
-      <Button type="button" variant="icon" disabled={write.busy} aria-label="关闭丢弃确认" onClick={close}>
+      <Button type="button" variant="icon" disabled={write.busy} aria-label="关闭丢弃确认" onClick={dialog.onDismiss}>
         <Icon name="close" size={16} />
       </Button>
     </header>
-    <DiscardConfirmation key={JSON.stringify([read, props.context.revision, props.attempt.updated_at])} {...props} onRead={() => setRead(value => value + 1)} />
-  </dialog>, document.body);
+    <DiscardConfirmation key={JSON.stringify([read, props.context.revision, props.attempt.updated_at])} {...props}
+      onClose={dialog.onDismiss} onRead={() => setRead(value => value + 1)} />
+  </DialogSurface>, document.body);
 }
 
 function DiscardConfirmation({ endpoint, attempt, taskTitle, identifier, onDiscard, context, write, onClose, onRead }: Props & { onRead: () => void }) {

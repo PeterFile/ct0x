@@ -45,26 +45,26 @@
   transition-timing-function: cubic-bezier(.25, 0, .5, .9);
 }
 
-.ui-layer[open] {
+.ui-layer[open]:where(:not([data-exiting])) {
   opacity: 1;
   transform: none;
   transition-duration: var(--layer-in);
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease;
 }
-.ui-drawer[open] { transition-delay: 25ms, 0s, 0s, 0s; }
-.ui-layer:not([open]), .ui-layer:not([open])::backdrop { pointer-events: none; }
+.ui-drawer[open]:where(:not([data-exiting])) { transition-delay: 25ms, 0s, 0s, 0s; }
+.ui-layer:is(:not([open]), [data-exiting]), .ui-layer:is(:not([open]), [data-exiting])::backdrop { pointer-events: none; }
 .ui-layer::backdrop {
   background: var(--backdrop-scrim);
   backdrop-filter: none;
   opacity: 0;
   transition: opacity 160ms ease, display 160ms allow-discrete, overlay 160ms allow-discrete;
 }
-.ui-layer[open]::backdrop { opacity: 0.66; }
+.ui-layer[open]:where(:not([data-exiting]))::backdrop { opacity: 0.66; }
 .ui-drawer::backdrop {
   transition-duration: 150ms;
   transition-timing-function: linear;
 }
-.ui-drawer[open]::backdrop { opacity: 0.9; }
+.ui-drawer[open]:where(:not([data-exiting]))::backdrop { opacity: 0.9; }
 @starting-style {
   .ui-layer[open] { opacity: 0; transform: var(--layer-from); }
   .ui-drawer[open] { opacity: 1; }

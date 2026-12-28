@@ -32,11 +32,6 @@
 .skill-help { color: var(--color-secondary); font-size: var(--text-compact); }
 .ops .skill-help > summary { min-height: 30px; font-size: var(--text-compact); color: var(--color-secondary); }
 .ops .skill-help p { padding: var(--space-1); line-height: var(--leading-body); }
-.ops[data-section="skills"] .ops-empty {
-  display: block;
-  text-align: start;
-  padding-block: var(--space-1);
-}
 .skill-identity {
   display: flex;
   flex-wrap: wrap;

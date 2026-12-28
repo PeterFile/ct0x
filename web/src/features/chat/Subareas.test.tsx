@@ -86,6 +86,27 @@ beforeEach(() => {
   });
 });
 
+it("搜索子区时保护输入法，取消列表后归还焦点并可再次打开", () => {
+  render(<Subareas onBrowse={vi.fn()} context={{
+    path, tasks: [], readOnly: false, members: [], questions: [], receipts: [], unread: new Map(),
+    onAnswer: vi.fn(), onOpen: vi.fn(), onRefresh: vi.fn(),
+  }} />);
+  const trigger = button("子区");
+  fireEvent.click(trigger);
+  const dialog = screen.getByRole("dialog", { name: "子区" });
+  const search = screen.getByRole("searchbox");
+  expect(search).toHaveFocus();
+  fireEvent.compositionStart(search);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(dialog).toHaveAttribute("open");
+  fireEvent.compositionEnd(search);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(trigger);
+  expect(screen.getByRole("searchbox")).toHaveFocus();
+});
+
 it("顶栏子区入口只显示图标，不渲染状态标记或计数角标", () => {
   const trigger = (items: Task[], error?: string, questions: SubareaContext["questions"] = []) => <Subareas onBrowse={vi.fn()} context={{
     path, tasks: items, error, readOnly: false, members: [], questions, receipts: [], unread: new Map(),

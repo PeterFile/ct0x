@@ -14,6 +14,9 @@ export interface EmptyStateAction {
 }
 
 export interface EmptyStateProps {
+  announce?: boolean;
+  compact?: boolean;
+  icon?: ReactNode;
   variant?: EmptyStateVariant;
   meta?: ReactNode;
   title: ReactNode;
@@ -21,7 +24,7 @@ export interface EmptyStateProps {
   primaryAction?: EmptyStateAction;
   secondaryAction?: EmptyStateAction;
   align?: "center" | "start";
-  headingAs?: "h2" | "h3" | "h4";
+  headingAs?: "h2" | "h3" | "h4" | "p";
   size?: "sm" | "md";
   children?: ReactNode;
   className?: string;
@@ -79,45 +82,55 @@ function ActionButton({ action, kind, size, reduce }: { action: EmptyStateAction
       {action.label}
     </>
   );
-  const tap = reduce || action.loading ? undefined : { scale: 0.97 };
+  const quiet = reduce || action.loading;
+  const tap = { whileTap: { scale: quiet ? 1 : 0.97 }, transition: quiet ? { duration: 0 } : undefined };
   if (action.href)
     return (
-      <motion.a href={action.loading ? undefined : action.href} aria-disabled={action.loading} whileTap={tap} onClick={action.loading ? undefined : action.onClick} aria-busy={action.loading || undefined} className={box}>
+      <motion.a href={action.loading ? undefined : action.href} aria-disabled={action.loading} {...tap} onClick={action.loading ? undefined : action.onClick} aria-busy={action.loading || undefined} className={box}>
         {body}
       </motion.a>
     );
   return (
-    <motion.button type="button" disabled={action.loading} whileTap={tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
+    <motion.button type="button" disabled={action.loading} {...tap} onClick={action.onClick} aria-busy={action.loading || undefined} className={box}>
       {body}
     </motion.button>
   );
 }
 
 export function EmptyState({
+  announce = true,
+  compact = false,
+  icon,
   variant = "first-use",
   meta,
   title,
   description,
   primaryAction,
   secondaryAction,
-  align = "center",
-  headingAs: Heading = "h3",
-  size = "md",
+  align = compact ? "start" : "center",
+  headingAs: Heading = compact ? "p" : "h3",
+  size = compact ? "sm" : "md",
   children,
   className = "",
 }: EmptyStateProps) {
   const reduce = useReduce();
   const center = align === "center";
   const error = variant === "error";
+  const inline = compact && (primaryAction || secondaryAction);
+  const layout = compact
+    ? `${inline ? "flex-wrap" : "flex-col"} gap-2 ${center ? "py-3" : "py-1"}`
+    : size === "sm" ? "flex-col max-w-[320px] gap-1.5" : "flex-col max-w-[400px] gap-2";
+  const heading = compact ? "text-[13px] leading-5 text-fg-muted" :
+    `font-medium tracking-[-0.01em] text-fg ${size === "sm" ? "text-[15px] leading-[22px]" : "text-[17px] leading-6"}`;
   const rise = (i: number) =>
     reduce
-      ? { initial: { opacity: 0 }, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0.15 } }
+      ? { initial: false as const, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0 } }
       : { initial: { opacity: 0, y: 8, filter: "blur(4px)" }, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0.42, ease, delay: i * 0.06 } };
 
   return (
     <div
-      role={error ? "alert" : "status"}
-      className={`ui-kit flex w-full flex-col ${center ? "items-center text-center" : "items-start text-left"} ${size === "sm" ? "max-w-[320px] gap-1.5" : "max-w-[400px] gap-2"} ${className}`}
+      role={announce ? (error ? "alert" : "status") : undefined}
+      className={`ui-kit flex w-full min-w-0 wrap-anywhere ${center ? "items-center text-center" : inline ? "items-center text-left" : "items-start text-left"} ${layout} ${className}`}
     >
       <AnimatePresence initial={false} mode="popLayout">
         {meta && (
@@ -133,8 +146,9 @@ export function EmptyState({
           </motion.span>
         )}
       </AnimatePresence>
-      <motion.div {...rise(1)}>
-        <Heading className={`font-medium tracking-[-0.01em] text-fg ${size === "sm" ? "text-[15px] leading-[22px]" : "text-[17px] leading-6"}`}>{title}</Heading>
+      {icon && <motion.span {...rise(0)} className="text-fg-muted">{icon}</motion.span>}
+      <motion.div {...rise(1)} className="max-w-full">
+        <Heading className={heading}>{title}</Heading>
       </motion.div>
       {description && (
         <motion.p {...rise(2)} className={`text-pretty text-fg-muted ${size === "sm" ? "text-[13px] leading-5" : "text-[14px] leading-[22px]"}`}>
@@ -142,7 +156,7 @@ export function EmptyState({
         </motion.p>
       )}
       {(primaryAction || secondaryAction) && (
-        <motion.div {...rise(3)} className={`flex max-w-full flex-wrap items-center gap-2 ${size === "sm" ? "pt-2.5" : "pt-3.5"} ${center ? "justify-center" : ""}`}>
+        <motion.div {...rise(3)} className={`flex max-w-full flex-wrap items-center gap-2 ${compact ? "" : size === "sm" ? "pt-2.5" : "pt-3.5"} ${center ? "justify-center" : ""}`}>
           {primaryAction && <ActionButton action={primaryAction} kind="primary" size={size} reduce={reduce} />}
           {secondaryAction && <ActionButton action={secondaryAction} kind="secondary" size={size} reduce={reduce} />}
         </motion.div>

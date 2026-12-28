@@ -9,6 +9,7 @@ import { useExperienceDraft, type WorkSelection } from "./experience-draft";
 import { ExperienceEditor } from "./ExperienceEditor";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Select } from "../../ui/Select";
 import { Field, Form, optional, Search, Submit, value } from "../../ui/FormControls";
@@ -133,9 +134,9 @@ export function Experiences({ context, write }: ViewProps) {
     }} list={<>
       <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={search} />
       {!selected && <Data {...experiences} label="项目经验">{null}</Data>}
-      {rows && <p role="status" className={rows.length ? "sr-only" : "ops-empty"}>
-        {rows.length ? `本页${keyword ? "匹配" : "可见"} ${rows.length} 条项目经验。` : empty}
-      </p>}
+      {rows && (rows.length ? <p role="status" className="sr-only">
+        {`本页${keyword ? "匹配" : "可见"} ${rows.length} 条项目经验。`}
+      </p> : <EmptyState compact variant="no-results" title={empty} />)}
       {!!rows?.length && <PickList items={rows} selected={selected} onPick={record => setSelected(record.id)}
         render={record => <>
           <span>{record.problem}</span>
@@ -144,7 +145,7 @@ export function Experiences({ context, write }: ViewProps) {
           {record.retired_at && <small className="experience-retired">已停用</small>}
         </>} empty={empty} />}
       {experiences.controls}
-      {!scope.channel_id && <p className="muted ops-empty-hint">打开来源频道后登记经验。</p>}
+      {!scope.channel_id && <p className="muted">打开来源频道后登记经验。</p>}
     </>}>
     {selected === null && scope.channel_id ? <ExperienceEditor context={context} write={write} scope={scope} path={path}
       editor={editor} onLeave={() => setSelected(undefined)} onSaved={record => {

@@ -4,6 +4,7 @@ import { ApiError, pendingWrites, readLocal, request, writeLocal } from "../../a
 import type { Decision, InboxChannel, Member, Task, SubareaInput } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { DialogSurface } from "../../ui/Dialog";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
@@ -155,8 +156,9 @@ function CreateSubarea({ context, onBack }: { context: SubareaContext; onBack: (
 }
 
 export function Subareas({ context, onBrowse }: { context: SubareaContext; onBrowse: () => void }) {
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
+  const [trigger, setTrigger] = useState<HTMLButtonElement>();
+  const search = useRef<HTMLInputElement>(null);
+  const open = !!trigger;
   const [showForm, setCreating] = useState(false);
   const creating = showForm && !context.readOnly;
   useEffect(() => { if (context.readOnly) setCreating(false); }, [context.readOnly]);
@@ -171,19 +173,17 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     active?.length === 1 ? taskStatusLabel(active[0]) : active?.length ? active.length + " 个活跃" :
     context.tasks?.length ? "全部完成" : "");
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!trigger) return;
     const position = () => {
-      if (!dialog.current || !trigger.current) return;
-      const { left, bottom, width } = trigger.current.getBoundingClientRect();
+      if (!dialog.current) return;
+      const { left, bottom, width } = trigger.getBoundingClientRect();
       dialog.current.style.setProperty("--trigger-x", left + width / 2 + "px");
       dialog.current.style.setProperty("--trigger-y", bottom + 8 + "px");
     };
     position();
     window.addEventListener("resize", position);
-    dialog.current?.showModal();
-    dialog.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
     return () => window.removeEventListener("resize", position);
-  }, [open]);
+  }, [trigger]);
   const keyword = query.trim().toLocaleLowerCase();
   const results = open ? context.tasks?.filter(task => task.title.toLocaleLowerCase().includes(keyword))
     .sort((a, b) => Date.parse(activityAt(b)) - Date.parse(activityAt(a))) : undefined;
@@ -196,25 +196,21 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
     context.onOpen(id);
   } };
   return <>
-    <Button ref={trigger} type="button" variant="icon" className="subarea-trigger" aria-label="子区" data-tip="子区" aria-haspopup="dialog" aria-expanded={open}
-      aria-description={summary || undefined} onClick={() => {
+    <Button type="button" variant="icon" className="subarea-trigger" aria-label="子区" data-tip="子区" aria-haspopup="dialog" aria-expanded={open}
+      aria-description={summary || undefined} onClick={event => {
         setCreating(false);
         setQuery("");
         onBrowse();
-        setOpen(true);
+        setTrigger(event.currentTarget);
       }}>
       <Icon name="thread" size={16} />
     </Button>
-    {open && <dialog ref={dialog} className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
-      onClose={event => {
-        if (event.currentTarget !== event.target || event.currentTarget.dataset.suspended || event.currentTarget.open) return;
-        setOpen(false);
-        trigger.current?.focus();
-      }}
-      onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    {open && <DialogSurface open ref={dialog} trigger={trigger} initialFocus={search}
+      className="ui-dialog subarea-dialog" aria-label="子区" aria-description={creating ? "创建子区" : "查找子区并查看最近消息"}
+      onDismiss={() => dialog.current?.close()} onClose={() => setTrigger(undefined)}>
       <header className="ui-dialog-header">
         <h2><Icon name="thread" size={20} />{creating ? "创建子区" : "子区"}</h2>
-        {!creating && <Input className="subarea-search" size="sm" type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名"
+        {!creating && <Input ref={search} className="subarea-search" size="sm" type="search" autoFocus aria-label="搜索子区" placeholder="搜索子区名"
           leadingIcon={<Icon name="search" size={16} />} value={query} onValueChange={setQuery} />}
         {!creating && context.onViewChange && <Button type="button" variant="icon" className="subarea-view-switch"
           aria-pressed={context.view === "split"}
@@ -250,7 +246,7 @@ export function Subareas({ context, onBrowse }: { context: SubareaContext; onBro
           </section> : null)}
         </>}
       </div>
-    </dialog>}
+    </DialogSurface>}
   </>;
 }
 

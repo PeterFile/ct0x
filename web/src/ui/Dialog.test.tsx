@@ -1,5 +1,5 @@
 import { createRef, StrictMode } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../test/dialog";
 import { Dialog, DialogSurface } from "./Dialog";
@@ -222,4 +222,45 @@ it("严格模式重新挂载时不会把挂载检查当成业务退出", () => {
   rerender(<StrictMode><Dialog open={false} title="仓库" onDismiss={vi.fn()} onClose={closed} onExitComplete={exit} /></StrictMode>);
   expect(closed).toHaveBeenCalledOnce();
   expect(exit).toHaveBeenCalledOnce();
+});
+
+it("浏览器不支持原生退场时，关闭过程阻止重复交互，重开保留输入与焦点", async () => {
+  const field = createRef<HTMLInputElement>();
+  const exit = vi.fn();
+  const dismiss = vi.fn();
+  const view = (open: boolean) => <Dialog title="导出" open={open} onDismiss={dismiss}
+    initialFocus={field} onExitComplete={exit}>
+    <input ref={field} aria-label="文件名" />
+  </Dialog>;
+  vi.stubGlobal("CSS", { ...globalThis.CSS, supports: () => false });
+  try {
+    const { rerender } = render(view(true));
+    const node = screen.getByRole("dialog");
+    const input = screen.getByLabelText("文件名");
+    Object.defineProperty(node, "inert", { value: false, writable: true, configurable: true });
+    let finish!: () => void;
+    const first = new Promise<void>(done => { finish = done; });
+    Object.defineProperty(node, "getAnimations", { value: vi.fn().mockReturnValue([])
+      .mockReturnValueOnce([{ transitionProperty: "opacity", finished: first }]) });
+    fireEvent.change(input, { target: { value: "本周汇总" } });
+    rerender(view(false));
+    expect(node).toHaveAttribute("open");
+    expect(node.inert).toBe(true);
+    expect(fireEvent.keyDown(input, { key: "Enter" })).toBe(false);
+    expect(fireEvent(node, new Event("cancel", { cancelable: true }))).toBe(false);
+    expect(dismiss).not.toHaveBeenCalled();
+    input.blur();
+    rerender(view(true));
+    await act(async () => { finish(); });
+    expect(exit).not.toHaveBeenCalled();
+    expect(node.inert).toBe(false);
+    expect(input).toHaveFocus();
+    expect(input).toHaveValue("本周汇总");
+    rerender(view(false));
+    await waitFor(() => expect(exit).toHaveBeenCalledOnce());
+    expect(node).not.toHaveAttribute("open");
+    expect(node.inert).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
