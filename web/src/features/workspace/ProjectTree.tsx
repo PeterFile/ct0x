@@ -28,6 +28,7 @@ type Props = {
   decisions?: Decision[];
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
+  quickCreate?: ReactNode;
   notifications?: ReactNode;
   direct?: DirectList;
   onOpenMembers?: () => void;
@@ -84,7 +85,7 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
-export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
+export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, quickCreate, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -428,6 +429,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
         </Button>}
       </div>
       <nav className="ws-notifications" aria-label="工作区通知">
+        {quickCreate}
         <ConversationSearch projects={projects} rows={active} bots={bots} error={failed} loading={loading}
           onProject={id => {
             if (view !== "projects") openDrill("projects");

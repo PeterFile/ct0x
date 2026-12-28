@@ -2,13 +2,13 @@ import { isClient, readStored, writeLocal } from "./clientState";
 import { isPublicationAction } from "./publication";
 import { confirmedScheduleAction, schedulesPath } from "./schedules";
 import { matchesImport, matchesSkillImport } from "./skills";
-import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite } from "./directChats";
+import { branchesPath, confirmedDirectWrite, directChatsPath, directPath, validDirectWrite, validId } from "./directChats";
 import { confirmedSuggestionWrite, type InspectionTarget } from "./suggestions";
 import { matchesExecutorSwitch } from "./executorSwitch";
 import { matchesOwner, matchesSyncReceipt, releasedWorktree, validSyncRequest, worktreeCopies, type WorktreeOwner } from "./worktrees";
 import { confirmedAnswer, sameDirectOrigin, validDirectAnswer, type DirectAnswerOrigin } from "./answers";
 import type {
-  AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
+  AgentProfile, AnswerInput, Attachment, Attempt, AttemptInput, Channel, QuickChannelInput, DeadLetterInput, DeadLetterResult, DelegationInput, ErrorResponse, HandbackInput, Member, MessageInput, MessageResult,
   ConnectionModel, ExperienceInput, ProjectExperience, ProviderBinary, ReconcileInput, ReconcileResult, RetireExperienceInput, Scope,
   SkillImportInput, SkillImportResult, SkillLocalWatchInput, SkillRollbackInput,
   ScopeDeleteReceipt, Session, ShareExperienceInput, SkillInput, SkillSnapshot, Task, TaskInput, TaskWorkInput, WorkDelegation, WorkInput, WorkReport,
@@ -64,6 +64,7 @@ export function errorText(error: unknown) {
 }
 
 export const api = "/api/v1";
+export const quickChannelsPath = api + "/quick-channels";
 export { getAnswerPath } from "./answers";
 export const projectPath = (id: string) => `${api}/projects/${encodeURIComponent(id)}`;
 export const channelPath = (scope: Scope) => `${projectPath(scope.project_id)}/channels/${encodeURIComponent(scope.channel_id ?? "")}`;
@@ -213,6 +214,16 @@ export async function uploadAttachment(path: string, file: File, key: string) {
 
 export function sendTerminalControl(path: string, method: "POST" | "PUT", body: unknown, signal: AbortSignal) {
   return fetchJSON<void>(path, { method, body, signal });
+}
+
+function checkQuickChannelReceipt(write: Write, result: unknown) {
+  if (write.method !== "POST" || write.path !== quickChannelsPath) return;
+  const input = write.body as QuickChannelInput;
+  const channel = result as Channel | undefined;
+  if (!validId(channel?.id) || !validId(channel?.project_id) || channel.name !== "新频道" ||
+      !input || input.project_id && input.project_id !== channel.project_id) {
+    throw new ApiError(0, { code: "unavailable", message: "新建会话回执与原请求不符，请在「写入待确认」核对。" });
+  }
 }
 
 function checkSelectionReceipt(write: Write, result: unknown) {
@@ -652,6 +663,7 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     if (direct && !confirmedDirectWrite(write, value)) {
       throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
     }
+    checkQuickChannelReceipt(write, value);
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);
