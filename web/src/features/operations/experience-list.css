@@ -15,7 +15,7 @@
   flex: 1;
   gap: 2px var(--space-2);
 }
-.ops[data-section="experiences"] .ops-pick button > span > span {
+.ops[data-section="experiences"] .ops-pick button > span > span:first-child {
   flex: 1 1 9em;
   min-width: 0;
   color: var(--color-heading);
@@ -28,10 +28,6 @@
 .ops[data-section="experiences"] .ops-pick button > span:has(> .experience-retired) > small:first-of-type {
   max-width: calc(100% - 4em);
   overflow-wrap: anywhere;
-}
-.ops[data-section="experiences"] .ops-pick .experience-retired {
-  color: var(--color-warning);
-  white-space: nowrap;
 }
 @media (pointer: coarse) {
   .ops[data-section="experiences"] .ops-pick button,

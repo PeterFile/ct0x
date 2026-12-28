@@ -5,7 +5,9 @@ import { Input } from "../ui/Input";
 import type { AppShellProps, ShellNavigation } from "./types";
 import { PaneDivider } from "./PaneDivider";
 import { SettingsExit } from "./settingsExit";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { DialogSurface } from "../ui/Dialog";
 import "./shell.css";
 
 export const journalHint = "本浏览器等待系统回执的写入";
@@ -107,7 +109,6 @@ export function AppShell({
   }, []);
 
   useLayoutEffect(() => {
-    if (pageId && settings.current && !settings.current.open && !settings.current.dataset.suspended) settings.current.showModal();
     const prior = previous.current;
     previous.current = { destination, listOnly };
     if (prior.destination === destination) return;
@@ -186,16 +187,11 @@ export function AppShell({
         </Button>
         <QuotaShortcut onNavigate={onNavigate} />
         {status !== "live" && (listOnly || status === "connecting") &&
-          <p className="ws-connection-pill" data-status={status} role="status">{connection[status]}</p>}
+          <Badge size="sm" tone="warning" className="ws-connection-pill" data-status={status} role="status">{connection[status]}</Badge>}
       </div>
     </aside>
-    {pageId && <dialog className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
-      onCancel={event => {
-        if (event.target !== event.currentTarget) return;
-        event.preventDefault();
-        if (navigationOpen) dismissNavigation();
-        else returnToChat();
-      }}>
+    {pageId && <DialogSurface open className="ui-dialog ws-settings" aria-label="工作区设置" ref={settings}
+      dismissOnBackdrop={false} onDismiss={navigationOpen ? dismissNavigation : returnToChat}>
       {skip}
       <header>
         {narrow ? <Button type="button" variant="ghost" size="sm" className="settings-switch" ref={navigationButton}
@@ -241,7 +237,7 @@ export function AppShell({
         {status === "offline" && <p className="connection-warning" role="status">{connection.offline}</p>}
         <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
       </section>
-    </dialog>}
+    </DialogSurface>}
     <main className="ws-main" aria-hidden={!!pageId} hidden={listOnly}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="channel-chat" className="im-chat" aria-label={chatLabel ?? "频道聊天"} tabIndex={-1} hidden={!chatVisible}

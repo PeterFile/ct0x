@@ -13,9 +13,7 @@
   overflow-wrap: anywhere;
   font-size: var(--text-compact);
 }
-.tree-alerts p {
-  margin: 2px 0;
-}
+.tree-alerts > [role=alert] + [role=alert] { margin-top: 4px; }
 .sidebar-header {
   display: flex;
   align-items: center;
@@ -310,8 +308,7 @@
 .tree-default { display: grid; min-width: 0; gap: 6px; }
 .tree-default .ws-field { min-width: 0; }
 .tree-default small, .tree-delete-copy p, .tree-modal .ws-field-label { overflow-wrap: anywhere; }
-.tree-no-member, .tree-default [role=alert] { font-size: var(--text-compact); }
-.tree-no-member .button-link, .tree-default .button-link { padding-inline: 0; }
+.tree-default .button-link { padding-inline: 0; }
 .tree-settings-footer { justify-content: space-between; flex-wrap: wrap; }
 .tree-archive-controls {
   display: flex;

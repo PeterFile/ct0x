@@ -1,8 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { AgentDirectory, ModelFields } from "./ModelFields";
 
 stubDialogMethods();
@@ -24,6 +24,36 @@ const trigger = () => screen.getByRole("button", { name: /^选择 Agent/ });
 const search = () => screen.getByRole("searchbox");
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const fields = () => Object.fromEntries(new FormData(screen.getByRole<HTMLFormElement>("form")));
+
+it("模型在退场前只回填一次，旧退场不打断新搜索，原生关闭不会应用草稿", async () => {
+  const apply = vi.fn();
+  render(<form aria-label="成员"><ModelFields providers={[base, orbit]} onApply={apply} /></form>);
+  fireEvent.click(trigger());
+  expect(trigger()).toHaveAttribute("aria-expanded", "true");
+  fireEvent.click(button("Orbit"));
+  const first = screen.getByRole("dialog");
+  const finish = holdDialogExit(first);
+  const confirm = button("应用选择");
+  fireEvent.click(confirm);
+  expect(first).toBeInTheDocument();
+  expect(trigger()).toHaveFocus();
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  expect(fields()).toMatchObject({ provider: "orbit" });
+  expect(within(screen.getByRole("form")).getByText(/HTTP 会明文传输/)).toBeVisible();
+  fireEvent.click(confirm);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ agent: "orbit", model: "", level: "" });
+  fireEvent.click(trigger());
+  fireEvent.change(search(), { target: { value: "local" } });
+  await act(async () => finish());
+  expect(search()).toHaveValue("local");
+  expect(search()).toHaveFocus();
+  fireEvent.click(button("本机助手"));
+  act(() => screen.getByRole<HTMLDialogElement>("dialog").close());
+  expect(trigger()).toHaveFocus();
+  expect(trigger()).toHaveAttribute("aria-expanded", "false");
+  expect(fields()).toMatchObject({ provider: "orbit" });
+  expect(apply).toHaveBeenCalledOnce();
+});
 
 it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都能看到明文传输提醒", () => {
   const submit = vi.fn();

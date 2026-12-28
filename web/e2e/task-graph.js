@@ -12,6 +12,14 @@ async entry => {
   const trigger = button("任务依赖图", details);
   const graph = page.getByRole("dialog", { name: "任务依赖图" });
   const node = title => button("选择任务 " + title, graph);
+  const progress = graph.getByRole("progressbar", { name: "前置任务进度" });
+  const assertProgress = async (done) => {
+    await progress.waitFor();
+    if (await progress.getAttribute("aria-valuetext") !== `已完成 ${done} / 2` ||
+        Number(await progress.getAttribute("aria-valuenow")) !== done * 50) {
+      throw Error("前置任务进度与实际完成状态不符");
+    }
+  };
   const check = title => graph.getByRole("checkbox", { name: title, exact: true });
   const finish = async stage => {
     const response = await page.request.post(new URL("/__fixture/finish/" + stage, page.url()).href);
@@ -33,6 +41,7 @@ async entry => {
     await check(orders).waitFor();
     if (!await check(orders).isChecked() || await check(returns).isChecked()) throw Error("新建任务前置选择错误");
     await check(returns).press("Space");
+    if (!await node(report).isDisabled()) throw Error("编辑时不能切换任务");
     await button("保存依赖", graph).press("Enter");
     await page.getByText("依赖已保存", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
@@ -42,11 +51,28 @@ async entry => {
     await node(orders).filter({ hasText: "进行中" }).waitFor();
     await node(returns).filter({ hasText: "进行中" }).waitFor();
     if (!await check(orders).isChecked() || !await check(returns).isChecked()) throw Error("保存后重新打开丢失了前置任务");
-    const edges = await graph.getByRole("group", { name: "任务关系，箭头从前置任务指向下游任务" })
-      .locator("svg > path[marker-end]").evaluateAll(paths => paths.map(path => [
-        path.getPointAtLength(0).x, path.getPointAtLength(path.getTotalLength()).x,
-      ]));
-    if (edges.length !== 2 || (edges[0][0] - edges[1][0]) * (edges[0][1] - edges[1][1]) <= 0) {
+    await assertProgress(0);
+    const disclosure = graph.locator("summary").filter({ hasText: "前置任务进度" });
+    await disclosure.press("Space");
+    await progress.waitFor({ state: "hidden" });
+    if (!await disclosure.evaluate(el => el === document.activeElement)) throw Error("折叠进度后焦点丢失");
+    await disclosure.press("Enter");
+    await assertProgress(0);
+    const canvas = graph.getByRole("group", { name: "任务关系，箭头从前置任务指向下游任务" });
+    const edges = await canvas.locator("svg > path[marker-end]").evaluateAll(paths => paths.map(path => {
+      const matrix = path.getScreenCTM();
+      const start = path.getPointAtLength(0).matrixTransform(matrix);
+      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(matrix);
+      return { x1: start.x, y1: start.y, x2: end.x, y2: end.y };
+    }));
+    const sources = await Promise.all([node(orders).boundingBox(), node(returns).boundingBox()]);
+    const target = await node(report).boundingBox();
+    sources.sort((a, b) => a.y - b.y);
+    edges.sort((a, b) => a.y1 - b.y1);
+    if (edges.length !== 2 || edges[0].y1 >= edges[1].y1 || edges[0].y2 >= edges[1].y2 ||
+        edges.some(({ x1, x2, y1, y2 }, i) => x1 >= x2 || Math.abs(x1 - sources[i].x - sources[i].width) > 1 ||
+          Math.abs(y1 - sources[i].y - sources[i].height / 2) > 1 || Math.abs(x2 - target.x) > 4 ||
+          y2 <= target.y || y2 >= target.y + target.height)) {
       throw Error("两项前置汇入同一节点时箭头没有按位置排列");
     }
     for (const width of [1440, 1200, 900, 390, 1440]) {
@@ -64,6 +90,14 @@ async entry => {
         await node(report).tap();
         await graph.getByRole("button", { name: "选择任务 " + report, pressed: true }).waitFor();
         await check(returns).waitFor();
+        if (await canvas.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          return el.scrollWidth > el.clientWidth || [...el.querySelectorAll("button")].some(button => {
+            const node = button.getBoundingClientRect();
+            return node.left < box.left || node.right > box.right ||
+              [...button.querySelectorAll("span, small")].some(text => text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight + 1);
+          });
+        })) throw Error("窄屏双列任务图没有同时显示全部节点、标题和状态");
         await page.screenshot({ path: "graph-mobile.png" });
       }
     }
@@ -72,10 +106,13 @@ async entry => {
     await node(orders).filter({ hasText: "已完成" }).waitFor();
     await node(returns).filter({ hasText: "进行中" }).waitFor();
     await node(report).filter({ hasText: "等待前置" }).waitFor();
+    await assertProgress(1);
     await page.screenshot({ path: "graph-waiting.png" });
     await finish("returns");
     await node(returns).filter({ hasText: "已完成" }).waitFor();
     await node(report).filter({ hasText: "已完成" }).waitFor();
+    await assertProgress(2);
+    await page.screenshot({ path: "graph-progress-completed.png" });
     await button("关闭任务依赖图", graph).click();
     await details.locator(".task-byline").getByText("已完成", { exact: true }).waitFor();
     await page.screenshot({ path: "graph-completed.png" });

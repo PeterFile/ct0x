@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { useCatalog } from "../../api/queries";
 import type { Decision, Message, Scope, Task } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { formatDateTime } from "../../ui/format";
@@ -103,10 +105,8 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
     <label>消息位置<Select name="subarea_id" value={subarea} onChange={event => change({ subarea: event.currentTarget.value })}>
       {Array.from(locations, ([id, title]) => <option key={id} value={id}>{title}</option>)}
     </Select></label>
-    {tasks.error && <div className="button-row" role="alert">
-      <span>子区选项可能不全，{tasks.error}</span>
-      <Button variant="link" type="button" onClick={tasks.retry}>重新读取消息位置</Button>
-    </div>}
+    {tasks.error && <AlertBanner size="sm" variant="danger" title={<>子区选项可能不全，{tasks.error}</>}
+      action={{ label: "重新读取消息位置", onClick: tasks.retry }} />}
     {retiring ? <>
       <MessageChoice name="retirement_message_id" label="停用决定消息" items={confirmations} selected={confirmed}
         location={subarea} error={issue(confirmed)} onPick={confirmed => change({ confirmed })} required />
@@ -120,13 +120,12 @@ export function ExperienceMessages({ scope, context, retiring, selection, onChan
         <Button type="button" variant="link" onClick={() => setAdding(true)}>添加确认消息（选填）</Button>}
     </>}
     {receipts.loading && <p role="status">正在核验本人答复…</p>}
-    {receipts.error && <div className="button-row" role="alert">
-      <span>无法核验本人答复，{receipts.error}</span>
-      <Button type="button" variant="link" onClick={receipts.retry}>重新核验本人答复</Button>
-    </div>}
+    {receipts.error && <AlertBanner size="sm" variant="danger" title={<>无法核验本人答复，{receipts.error}</>}
+      action={{ label: "重新核验本人答复", onClick: receipts.retry }} />}
     <Data {...history} label="来源消息">
       {ready && !(retiring ? confirmations : originals).length &&
-        <p>{retiring ? "此页没有可选的本人决定消息。" : "此页没有可选的来源消息。"}</p>}
+        <EmptyState compact announce={false} variant="no-results"
+          title={retiring ? "此页没有可选的本人决定消息。" : "此页没有可选的来源消息。"} />}
     </Data>
     {history.controls}
   </div>;

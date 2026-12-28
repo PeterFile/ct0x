@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { AgentRun } from "../../api/types";
 import { Avatar } from "../../Avatar";
 import { connectionModelRef } from "../ConnectionModelSelect";
+import { Badge } from "../../ui/Badge";
 import { statusTone } from "../../ui/format";
 import { TimeHint } from "../../ui/RecordDisplay";
 import { runStates } from "./tasks";
@@ -10,7 +11,9 @@ import "./run-summary.css";
 const trustLabels = { trusted_local: "受信本地执行", provider_sandbox: "Agent 沙箱", os_kernel_sandbox: "操作系统沙箱" };
 
 function RunState({ state }: { state: AgentRun["state"] }) {
-  return <dd className="run-state" data-state={state} data-tone={statusTone(state)}>{runStates[state] || "状态未知"}</dd>;
+  return <dd className="run-state" data-state={state}>
+    <Badge size="sm" data-tone={statusTone(state)}>{runStates[state] || "状态未知"}</Badge>
+  </dd>;
 }
 
 function Moment({ label, at }: { label: string; at: string }) {

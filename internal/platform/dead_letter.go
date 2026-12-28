@@ -60,6 +60,9 @@ func deadLetterOptions(r domain.Reader, row *domain.DeadLetterRecord) error {
 	case row.Stage == domain.DeadLetterRecovery:
 		row.Advice = "请在原运行核对结果，确认前不能重放。"
 		return nil
+	case m.SourceKind == domain.SourcePlatform:
+		row.Advice = "请在定时工作中核对执行记录。此处不能重放或改派定时消息。"
+		return nil
 	case m.SourceKind != domain.SourceUser || m.SenderID != domain.LocalUser:
 		row.Advice = "这是成员发出的消息，请回到原讨论查看权限和协作额度。"
 		return nil

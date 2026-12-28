@@ -4,23 +4,8 @@
   font-size: var(--text-small);
   container-type: inline-size;
 }
-.write-empty {
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  margin: 56px auto;
-  max-width: 24rem;
-  text-align: center;
-  color: var(--color-muted);
-}
-.write-empty p {
-  color: var(--color-heading);
-  font-size: var(--text-body);
-  font-weight: var(--weight-medium);
-}
+.write-empty { margin: 56px auto; }
 .write-empty small { text-wrap: balance; font-size: var(--text-meta); }
-.write-feedback { overflow-wrap: anywhere; }
-.write-feedback[data-tone="danger"] { color: var(--color-danger); }
 .write-list { border-top: var(--border-rule); }
 .write-row {
   display: grid;

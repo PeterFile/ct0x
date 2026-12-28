@@ -463,3 +463,117 @@ it("遵循减少动态效果偏好并保留触发器原有 ref 与事件回调",
   fireEvent.keyDown(trigger, { key: "Escape" });
   await waitFor(() => expect(document.querySelector(".ui-hover-card")).toBeNull());
 });
+
+it("滚动容器内锚点滚出可视区自动关闭，滚回或仅面板内滚动不误关，等待打开时滚动取消计时", () => {
+  fakeTimers();
+  Object.defineProperty(window, "innerWidth", { value: 800, configurable: true });
+  Object.defineProperty(window, "innerHeight", { value: 600, configurable: true });
+
+  const { container } = render(
+    <div>
+      <div data-testid="other-scroll" style={{ overflowY: "auto", height: 100 }} />
+      <div data-testid="history" style={{ overflowY: "auto", height: 200 }}>
+        <HoverCard trigger={<button type="button">消息内触发</button>} openDelay={200}>
+          <div data-testid="card-scroll">滚动预览正文</div>
+        </HoverCard>
+      </div>
+    </div>,
+  );
+
+  const history = screen.getByTestId("history");
+  const other = screen.getByTestId("other-scroll");
+  const trigger = screen.getByRole("button", { name: "消息内触发" });
+  mockRect(history, { left: 0, top: 100, right: 400, bottom: 300, width: 400, height: 200 });
+  let triggerTop = 160;
+  vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => ({
+    x: 20, y: triggerTop, left: 20, top: triggerTop, right: 120, bottom: triggerTop + 20, width: 100, height: 20, toJSON: () => ({}),
+  }) as DOMRect);
+
+  fireEvent.pointerEnter(trigger, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(100));
+  fireEvent.scroll(history);
+  act(() => vi.advanceTimersByTime(250));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.pointerEnter(trigger, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(200));
+  const dialog = screen.getByRole("dialog");
+  expect(dialog).toBeInTheDocument();
+
+  fireEvent.scroll(screen.getByTestId("card-scroll"));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+  fireEvent.scroll(other);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+  triggerTop = 130;
+  fireEvent.scroll(history);
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+  triggerTop = 70;
+  fireEvent.scroll(history);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(container.querySelector(".ui-hover-card-root")).toHaveAttribute("data-portal", "true");
+});
+
+it("拖拽选区期间抑制触发并关闭外部选区中的已开卡片，且支持非交互内联触发器无障碍描述", () => {
+  fakeTimers();
+  const css = readFileSync(resolve(import.meta.dirname, "hover-card.css"), "utf8");
+  expect(css).toContain('.ui-hover-card-root[data-portal="true"]');
+  expect(css).toContain("display: inline;");
+
+  render(
+    <div>
+      <p data-testid="prose">
+        普通文字{" "}
+        <HoverCard trigger={<mark tabIndex={0}>@林青</mark>} aria-label="成员预览 林青" openDelay={200}>
+          <div data-testid="card-text">林青 开发</div>
+        </HoverCard>
+      </p>
+    </div>,
+  );
+
+  const mark = screen.getByText("@林青");
+  expect(mark).not.toHaveAttribute("aria-expanded");
+  expect(mark).not.toHaveAttribute("aria-controls");
+
+  fireEvent.pointerEnter(mark, { pointerType: "mouse", buttons: 1 });
+  act(() => vi.advanceTimersByTime(300));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.pointerEnter(mark, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(100));
+  fireEvent.pointerDown(mark, { pointerType: "mouse", button: 0, buttons: 1 });
+  act(() => vi.advanceTimersByTime(250));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.pointerEnter(mark, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(200));
+  const dialog = screen.getByRole("dialog", { name: "成员预览 林青" });
+  expect(mark).toHaveAttribute("aria-describedby", dialog.id);
+
+  const cardTextNode = screen.getByTestId("card-text").firstChild!;
+  const getSelectionSpy = vi.spyOn(window, "getSelection").mockReturnValue({
+    isCollapsed: false,
+    anchorNode: cardTextNode,
+    focusNode: cardTextNode,
+    toString: () => "林青",
+  } as unknown as Selection);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toBeInTheDocument();
+
+  const proseNode = screen.getByTestId("prose").firstChild!;
+  getSelectionSpy.mockReturnValue({
+    isCollapsed: false,
+    anchorNode: proseNode,
+    focusNode: mark.firstChild,
+    toString: () => "普通文字 @林青",
+  } as unknown as Selection);
+  act(() => {
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mark).not.toHaveAttribute("aria-describedby");
+});

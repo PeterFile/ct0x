@@ -4,7 +4,10 @@ import { providerName } from "../../api/accounts";
 import type { AccountQuota, QuotaAlert, QuotaReport, QuotaWindow } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
+import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatProgressPercent as formatRemainingPercent, Progress, ProgressPercent, ProgressTrack, type ProgressTone } from "../../ui/Progress";
 import { ProviderIcon } from "../operations/ProviderIcon";
 
@@ -382,6 +385,13 @@ export function QuotaPopover({
     });
   }
 
+  function handleNotice(action: () => void) {
+    popoverRef.current?.focus({ preventScroll: true });
+    action();
+  }
+
+  const retry = { label: "重试", onClick: () => handleNotice(onRetry) };
+
   function jump(route: QuotaRoute) {
     onClose(false);
     onNavigate(route);
@@ -430,23 +440,27 @@ export function QuotaPopover({
 
       <div className="quota-popover-body">
         {refreshError && (
-          <div className="quota-popover-error" role="alert">
-            <span>{refreshError}</span>
-            <Button type="button" variant="icon" aria-label="关闭刷新错误" onClick={onClearRefreshError}>
-              <Icon name="close" size={12} />
-            </Button>
-          </div>
+          <AlertBanner size="sm" variant="danger" className="quota-popover-error" title={
+            <span className="quota-refresh-issue">
+              <span>{refreshError}</span>
+              <Button type="button" variant="icon" aria-label="关闭刷新错误" onClick={() => handleNotice(onClearRefreshError)}>
+                <Icon name="close" size={12} />
+              </Button>
+            </span>
+          } />
         )}
 
-        {error ? (
-          <div className="quota-popover-empty">
-            <p role="alert">无法读取额度信息：{error}</p>
-            <Button type="button" variant="link" onClick={onRetry}>重试</Button>
-          </div>
+        {error && entries.length > 0 && (
+          <AlertBanner size="sm" variant="danger" className="quota-popover-error"
+            title={`额度信息更新失败，显示上次结果：${error}`} action={retry} />
+        )}
+        {error && !entries.length ? (
+          <EmptyState compact variant="error" className="quota-popover-empty"
+            title={`无法读取额度信息：${error}`} primaryAction={retry} />
         ) : !report ? (
           <p className="quota-popover-empty" role="status">正在读取额度…</p>
         ) : entries.length === 0 ? (
-          <p className="quota-popover-empty">暂无支持额度查询的服务商。</p>
+          <EmptyState compact announce={false} className="quota-popover-empty" title="暂无支持额度查询的服务商。" />
         ) : (
           <div className="quota-provider-list">
             {entries.map(entry => {
@@ -534,7 +548,7 @@ export function QuotaPopover({
                         </span>
                       ) : (
                         <span className="quota-provider-head-end">
-                          {entry.item.stale && <span className="quota-stale-tag">上次数据</span>}
+                          {entry.item.stale && <Badge size="sm" tone="warning">上次数据</Badge>}
                           <Icon name="down" size={13} className="quota-chevron" />
                         </span>
                       )}
@@ -584,7 +598,7 @@ export function QuotaPopover({
                                 <ProgressPercent value={rem} className="quota-window-pct" />
                                 <span className="quota-window-label">{labelText}</span>
                                 {delta !== undefined && (
-                                  <span className="quota-recovered-tag">+{formatDelta(delta)}% 已恢复</span>
+                                  <Badge size="sm" tone="success" className="quota-recovered-tag">+{formatDelta(delta)}% 已恢复</Badge>
                                 )}
                               </span>
                               <span className="quota-window-reset">

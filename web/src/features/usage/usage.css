@@ -51,15 +51,15 @@
   .usage-report :is(button, select, summary, [tabindex]) { scroll-margin-block-start: 60px; }
 }
 .usage-report p[role=status] { font-size: var(--text-compact); }
-.usage :is(.usage-dates, .usage-filters, .usage-overview, .usage-ranking > div, .usage-axis, .usage-trend p) {
+.usage :is(.usage-dates, .usage-filters, .usage-overview, .usage-ranking > header, .usage-axis, .usage-trend p) {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
-.usage .usage-dates, .usage .usage-ranking > div, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
-.usage .usage-ranking > div { gap: 6px; }
-.usage .usage-ranking > div > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
+.usage .usage-dates, .usage .usage-ranking > header, .usage .usage-axis, .usage .usage-trend p { justify-content: space-between; }
+.usage .usage-ranking > header { gap: 6px; }
+.usage .usage-ranking > header > h3 { flex: none; white-space: nowrap; margin-inline-end: auto; }
 .usage .ranking-identifiers {
   width: 36px;
   border-radius: var(--radius-control);

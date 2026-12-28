@@ -5,6 +5,7 @@ import { configurationPath, ProviderConnection, type ConnectionDraft } from "./P
 import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
+import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
@@ -252,12 +253,9 @@ export function Providers({ context, write }: ViewProps) {
   const visibleCount = connectedVisible.length + foundVisible.length + moreVisible.length;
   const warnings = ([
     ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
-  ] as const).map(([source, result]) => result.error && <div key={source} className="ops-provider-error" role="alert">
-    <span>{source}加载失败：{result.error}</span>
-    <Button type="button" variant="link" disabled={result.loading} onClick={result.retry}>
-      {result.loading ? "正在读取…" : "重新读取" + source}
-    </Button>
-  </div>);
+  ] as const).map(([source, result]) => result.error && <AlertBanner key={source} size="sm" variant="danger"
+    className="ops-provider-error" title={<span className="ops-provider-error-text">{source}加载失败：{result.error}</span>}
+    action={{ label: result.loading ? "正在读取…" : "重新读取" + source, onClick: result.retry, disabled: result.loading }} />);
 
   if (picked) {
     const { installation, status, discovered } = picked.group;
@@ -337,7 +335,8 @@ function ProviderDetail({ connection, row, loading, unavailable, selector, inlin
     {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
     {status ? <ProviderSummary status={status} description={discovered?.description} inlineReceipt={inlineReceipt}
       website={website && <ProviderWebsite href={website} />} /> :
-      !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
+      !installation?.discovery_only && !unavailable && (loading ? <p role="status">正在读取检测状态…</p> :
+        <EmptyState compact variant="no-results" title="暂无检测记录。" />)}
     {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> : selector}
     {status && <ProviderReport status={status} />}
@@ -528,7 +527,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });
-        }} /> : (trace.error || trace.data) ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> : null)}
+        }} /> : (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title="本轮追踪不可用，无法核对来源或查看权限。" /> : null)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
