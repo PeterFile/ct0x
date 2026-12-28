@@ -140,6 +140,7 @@ type InspectionRoot struct {
 type InspectionReader interface {
 	InspectionGrants() ([]InspectionGrant, error)
 	InspectionGrant(ID) (InspectionGrant, error)
+	ActiveInspectionGrant(ID, ID) (InspectionGrant, error)
 	Inspection(ID) (Inspection, error)
 	Inspections(ID, PageQuery) (Page[Inspection], error)
 	InspectionExclusions(Project) ([]InspectionRoot, error)

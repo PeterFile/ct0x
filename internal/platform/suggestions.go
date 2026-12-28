@@ -2,6 +2,7 @@ package platform
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"strings"
@@ -11,7 +12,20 @@ import (
 )
 
 func (s *Service) suggestionAccess(r domain.Reader, item domain.Suggestion) (inspectionAccess, error) {
-	a, err := s.grantedInspection(r, item.GrantID)
+	var grant domain.InspectionGrant
+	var err error
+	if item.Status == domain.SuggestionAccepted {
+		grant, err = r.ActiveInspectionGrant(item.ProjectID, item.BotID)
+		if errors.Is(err, domain.NotFound) {
+			err = invalidInspectionGrant
+		}
+	} else {
+		grant, err = r.InspectionGrant(item.GrantID)
+	}
+	if err != nil {
+		return inspectionAccess{}, err
+	}
+	a, err := s.inspectionAccess(r, grant)
 	if err != nil {
 		return a, err
 	}
@@ -46,6 +60,9 @@ func (s *Service) Suggestions(ctx context.Context, project domain.ID, status dom
 			item := &out.Items[i]
 			if _, err := s.suggestionAccess(r, *item); err != nil {
 				item.Unavailable = inspectionReason(err) + "。请重新授权原 Bot 并再次巡检"
+				if item.Status == domain.SuggestionAccepted {
+					item.Unavailable = "原任务已保留。请在原项目的同一频道重新授权原 Bot 和模型，再查看采纳记录。"
+				}
 				item.Title = "原建议已不可访问"
 				item.Reason = ""
 				item.Evidence = domain.SuggestionEvidence{Kind: item.Evidence.Kind}

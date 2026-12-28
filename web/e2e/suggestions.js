@@ -55,17 +55,17 @@ async page => {
     }
     await entry(page).click();
     await button(center(page), "巡检与授权").click();
-    const authorize = async name => {
+    const authorize = async (name, firstGrant = false) => {
       const grant = button(center(page), "授权此项目只读巡检");
       await grant.waitFor();
       if (await grant.isEnabled()) throw Error("未手动选择 Bot 就允许授权");
       await center(page).getByRole("combobox", { name: "接收任务的频道" }).selectOption({ label: "#群" });
       await center(page).getByRole("combobox", { name: "提出并执行建议的 Bot" }).selectOption({ label: name });
-      if (name === "主动巡检") {
+      if (firstGrant) {
         await center(page).getByText("test / inspection-model", { exact: true }).waitFor();
         await center(page).getByText(/工作区月预算.*10\.00/).waitFor();
         for (const width of [1440, 1200, 900, 390, 1440]) await checkWidth(page, width);
-        await page.screenshot({ path: "authorize.png" });
+        await page.screenshot({ animations: "disabled", path: "authorize.png" });
       }
       const [authorized] = await Promise.all([
         page.waitForResponse(response => response.url().endsWith("/me/look-around/grants") && response.request().method() === "POST"),
@@ -87,7 +87,7 @@ async page => {
       await center(page).getByText(new RegExp("发现 1 项 · 新增 " + added + " 项")).waitFor();
       return run;
     };
-    const target = await authorize("主动巡检");
+    const target = await authorize("主动巡检", true);
     const first = await inspect("主动巡检", target, 1);
     await center(page).getByText("授权其他 Bot", { exact: true }).click();
     const other = await authorize("补货核对员");
@@ -95,7 +95,7 @@ async page => {
     const second = await inspect("补货核对员", other, 0);
     await center(page).getByText(/工作区月预算.*9\.98/).first().waitFor();
     await center(page).getByRole("region", { name: "巡检记录" }).evaluate(node => node.scrollIntoView({ block: "end" }));
-    await page.screenshot({ path: "inspections.png" });
+    await page.screenshot({ animations: "disabled", path: "inspections.png" });
     await button(center(page), "返回建议").click();
     await touch.goto(new URL("/", page.url()).href);
     await entry(touch).tap();
@@ -114,17 +114,17 @@ async page => {
     }
     for (const width of [1440, 1200, 900, 390, 1440]) {
       await checkWidth(page, width);
-      await page.screenshot({ path: "review-" + width + ".png" });
+      await page.screenshot({ animations: "disabled", path: "review-" + width + ".png" });
     }
     await checkWidth(touch, 390);
-    await touch.screenshot({ path: "review-touch.png" });
+    await touch.screenshot({ animations: "disabled", path: "review-touch.png" });
     const locate = button(finding(touch), "定位代码待办");
     await locate.tap();
     const code = touch.getByRole("dialog", { name: "代码待办" });
     await code.getByText("stock.go:3", { exact: true }).waitFor();
     await code.locator('[aria-current="location"]').filter({ hasText: "检查负库存" }).waitFor();
     await code.getByText(/func canShip/).waitFor();
-    await touch.screenshot({ path: "source-touch.png" });
+    await touch.screenshot({ animations: "disabled", path: "source-touch.png" });
     await touch.keyboard.press("Escape");
     await code.waitFor({ state: "hidden" });
     if (!await locate.evaluate(node => node === document.activeElement)) throw Error("关闭源码后没有回到定位按钮");
@@ -168,21 +168,53 @@ async page => {
     if (after.tasks.length !== 1 || after.tasks[0].id !== taskID || after.tasks[0].assignee_member_id !== target.member_id) {
       throw Error("采纳后没有唯一指派给原 Bot 的任务");
     }
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await center(page).getByRole("tab", { name: "已采纳" }).click();
     await finding(page).getByText("处理记录").click();
-    await page.screenshot({ path: "accepted.png" });
+    await finding(page).locator("p").filter({ hasText: /采纳$/ }).click({ trial: true });
+    await page.screenshot({ animations: "disabled", path: "accepted.png" });
+
+    await button(center(page), "巡检与授权").click();
+    const author = center(page).getByRole("article", { name: "主动巡检", exact: true });
+    const [revoked] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === "DELETE" && r.url().endsWith("/grants/" + target.id)),
+      button(author, "撤销授权").click(),
+    ]);
+    if (!revoked.ok()) throw Error("撤销原授权失败");
+    await author.waitFor({ state: "hidden" });
+    await button(center(page), "返回建议").click();
+    const hidden = center(page).getByRole("article", { name: "原建议已不可访问" });
+    await hidden.waitFor();
+    if (await button(hidden, "查看已创建的任务").count() || await hidden.getByText(/stock[.]go/).count()) {
+      throw Error("其他 Bot 的授权暴露了已采纳任务或依据");
+    }
+    await button(center(page), "巡检与授权").click();
+    await center(page).getByText("授权其他 Bot", { exact: true }).click();
+    const restored = await authorize("主动巡检");
+    if (restored.id === target.id || restored.member_id !== target.member_id) throw Error("未重新确认原 Bot");
+    const history = (await read("/me/suggestions?status=accepted")).items;
+    if (history.length !== 1 || history[0].task_id !== taskID || history[0].original_grant_id !== target.id ||
+        history[0].grant_id !== target.id || history[0].unavailable || history[0].seen_count !== 2) {
+      throw Error("重新授权原 Bot 后未恢复同一任务与两次发现记录");
+    }
+    await button(center(page), "返回建议").click();
+    await finding(page).getByText("发现记录", { exact: true }).click();
+    const records = finding(page).getByRole("list", { name: "发现记录" }).getByRole("listitem");
+    await records.filter({ hasText: "主动巡检" }).waitFor();
+    await records.filter({ hasText: "补货核对员" }).waitFor();
+    await page.screenshot({ animations: "disabled", path: "restored.png" });
     for (const client of [page, touch]) {
       const link = button(center(client), "查看已创建的任务");
       if (client === touch) await link.tap();
       else await link.click();
       await client.getByRole("region", { name: "任务详情" }).getByRole("heading", { name: after.tasks[0].title, exact: true }).waitFor();
-      await client.screenshot({ path: client === touch ? "task-touch.png" : "task.png" });
+      await client.screenshot({ animations: "disabled", path: client === touch ? "task-touch.png" : "task.png" });
     }
     if (errors.length) throw Error(errors.join("\n"));
     return "suggestions-e2e passed 两位 Bot 分别巡检，一条建议，两页并发采纳，首发 Bot 收到一个任务";
   } catch (error) {
-    await page.screenshot({ path: "desktop-error.png" });
-    await touch.screenshot({ path: "touch-error.png" });
+    await page.screenshot({ animations: "disabled", path: "desktop-error.png" });
+    await touch.screenshot({ animations: "disabled", path: "touch-error.png" });
     throw error;
   } finally {
     await touch.close();

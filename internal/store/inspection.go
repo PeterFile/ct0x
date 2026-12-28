@@ -78,6 +78,10 @@ func (r repository) InspectionGrant(id domain.ID) (domain.InspectionGrant, error
 	return readOne(r, scanInspectionGrant, inspectionGrantSelect+` AND g.id=?`, defaultWorkspaceID, id)
 }
 
+func (r repository) ActiveInspectionGrant(project, bot domain.ID) (domain.InspectionGrant, error) {
+	return readOne(r, scanInspectionGrant, inspectionGrantSelect+` AND g.project_id=? AND g.bot_id=? AND g.revoked_at IS NULL`, defaultWorkspaceID, project, bot)
+}
+
 func (r repository) InsertInspectionGrant(g domain.InspectionGrant) error {
 	return r.exec(`INSERT INTO inspection_grants(id,project_id,channel_id,bot_id,root_key,target,created_at) VALUES(?,?,?,?,?,?,?)`,
 		g.ID, g.ProjectID, g.ChannelID, g.BotID, g.RootKey, asJSON(g.InspectionTarget), stamp(g.CreatedAt))

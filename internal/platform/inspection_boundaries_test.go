@@ -486,6 +486,32 @@ func TestInspectionSameIssueAcrossBots(t *testing.T) {
 	if accepted := inspectionSuggestions(t, f, domain.SuggestionAccepted, 1)[0]; accepted.TaskID != aID || len(accepted.History) != 1 {
 		t.Fatal(accepted)
 	}
+	if _, err := f.s.RevokeInspection(f.ctx, reauthorized.ID, key("revoke-accepted")); err != nil {
+		t.Fatal(err)
+	}
+	if hidden := inspectionSuggestions(t, f, domain.SuggestionAccepted, 1)[0]; hidden.TaskID != "" || hidden.Evidence.Text != "" || hidden.Unavailable == "" {
+		t.Fatalf("已撤权的原任务或依据仍可见 %+v", hidden)
+	}
+	if _, err := f.s.SuggestionDiscoveries(f.ctx, item.ID, domain.PageQuery{}); !errors.Is(err, domain.Forbidden) {
+		t.Fatal(err)
+	}
+	if _, err := f.s.GrantInspection(f.ctx, target, key("restore-history")); err != nil {
+		t.Fatal(err)
+	}
+	restored := inspectionSuggestions(t, f, domain.SuggestionAccepted, 1)[0]
+	if restored.Unavailable != "" || restored.TaskID != aID || restored.Evidence != item.Evidence || restored.GrantID != reauthorized.ID ||
+		restored.OriginalGrantID != first.ID || restored.FirstInspectionID != initial.ID || len(restored.History) != 1 {
+		t.Fatalf("原授权范围恢复后未能查看原任务与依据 %+v", restored)
+	}
+	if history, err := f.s.SuggestionDiscoveries(f.ctx, item.ID, domain.PageQuery{}); err != nil || len(history.Items) != 5 {
+		t.Fatal(history, err)
+	}
+	if deferred := inspectionSuggestions(t, f, domain.SuggestionDeferred, 1)[0]; deferred.Unavailable == "" {
+		t.Fatal("尚未复检就恢复了延后建议")
+	}
+	if repeated, err := f.s.ReviewSuggestion(f.ctx, item.ID, domain.SuggestionAction{Action: "accept", Version: item.Version}, key("accept-after-reauth")); err != nil || repeated.TaskID != aID {
+		t.Fatal(repeated, err)
+	}
 	if err := f.s.Start(f.ctx); err != nil {
 		t.Fatal(err)
 	}
