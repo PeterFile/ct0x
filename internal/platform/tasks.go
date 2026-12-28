@@ -325,7 +325,13 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 	if !localRouteTextInScope(scope, source) || source.Content != in.Content {
 		return w, domain.Forbidden
 	}
-	if err := linkTaskMessage(tx, scope, id, source.ID, domain.LocalUser, "task_input"); err != nil {
+	return addAuthorizedWorkInput(tx, events, t, p, in, source)
+}
+
+func addAuthorizedWorkInput(tx domain.Transaction, events *[]domain.Event, t domain.TaskDetails, p domain.Policy, in domain.WorkInput, source domain.Message) (domain.TaskWorkInput, error) {
+	var w domain.TaskWorkInput
+	scope, id := source.Scope, t.ID
+	if err := linkTaskMessage(tx, scope, id, source.ID, source.SenderID, "task_input"); err != nil {
 		return w, err
 	}
 	if err := linkWorkInputQuote(tx, id, source); err != nil {
@@ -397,7 +403,7 @@ func addWorkInput(tx domain.Transaction, events *[]domain.Event, scope domain.Sc
 			return w, err
 		}
 	}
-	if _, err = enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID}); err != nil {
+	if _, err := enqueue(tx, events, source, t.Assignment.MemberID, domain.Wakeup{Reason: "task_input", TaskID: id, AssignmentID: t.Assignment.ID}); err != nil {
 		return w, err
 	}
 	if retried, err := retryExecutorOnInput(tx, events, t, source, ""); err != nil || retried {
