@@ -1,15 +1,10 @@
-.worktree-publication {
-  width: min(37rem, calc(100vw - 28px));
-  background: var(--color-panel);
-  overflow-wrap: anywhere;
-  font-size: var(--text-compact);
-}
+.worktree-publication { --dialog-width: min(37rem, calc(100vw - 28px)); }
 .worktree-publication .ui-dialog-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--space-3);
-  overscroll-behavior: contain;
+  font-size: var(--text-compact);
   color: var(--color-secondary);
 }
 .worktree-publication :is(p, dl, dd) { margin: 0; }
@@ -41,18 +36,13 @@
 .worktree-publication time { font-variant-numeric: tabular-nums; }
 .worktree-publication a { color: var(--color-link); }
 .worktree-publication [role=alert] { color: var(--color-danger); }
-.worktree-publication .ui-dialog-footer {
+.worktree-publication .ui-layer-footer {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  max-height: 40dvh;
-  overflow: auto;
 }
-.worktree-publication .ui-dialog-footer:empty { display: none; }
 .worktree-publication .button-row { justify-content: flex-end; }
-.worktree-publication .button-row .button-link { margin-inline-end: auto; }
-.worktree-publication .button-row button { font-size: var(--text-compact); padding-inline: var(--space-2); }
+.worktree-publication .publication-reload { margin-inline-end: auto; }
 @media (max-width: 31rem) {
-  .worktree-publication :is(.ui-dialog-header, .ui-dialog-body, .ui-dialog-footer) { padding: var(--space-3); }
   .worktree-publication dl { column-gap: var(--space-2); }
   .worktree-publication code { font-size: var(--text-micro); }
 }

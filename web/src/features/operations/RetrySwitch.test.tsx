@@ -35,8 +35,10 @@ it("重试切换仅按原目标和当前失败的执行提交一次，收到回�
     detail.startable = false;
     return Response.json({ ...scope, task_id: "t", id: "new", state: "starting" });
   });
-  const retry = pane.getByRole("button", { name: "重试切换" });
-  expect(retry).toHaveAccessibleDescription(/未接收.*codex mini 高/);
+  const warning = within(pane.getByRole("region", { name: "切换未启动" }));
+  expect(warning.queryByRole("alert")).toBeNull();
+  const retry = warning.getByRole("button", { name: "重试切换" });
+  expect(retry).toHaveAccessibleDescription(/切换未启动.*未接收.*codex mini 高/);
   expect(writes).toEqual([]);
   fireEvent.click(retry);
   expect(retry).toBeDisabled();

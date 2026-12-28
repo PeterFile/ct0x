@@ -85,7 +85,6 @@
   display: grid;
   place-items: center;
 }
-.ops .session-page .ops-empty { text-align: start; justify-items: start; padding-block: 4px; }
 .ops .session-time.button-link { min-height: var(--control-height-sm); padding-inline: 0; font: inherit; }
 @media (pointer: coarse) {
   .ops .session-switch button, .ops .session-time.button-link { min-height: 44px; }
@@ -117,7 +116,7 @@
   color: var(--color-muted);
   letter-spacing: var(--tracking-meta);
 }
-.session-line small:not(.ui-badge),
+.session-line small,
 .session-note,
 .session-stats small,
 .session-stats dt {
@@ -151,28 +150,6 @@
   line-height: 1.1;
   letter-spacing: -0.02em;
   color: var(--color-heading);
-}
-.session-window meter {
-  appearance: none;
-  width: 100%;
-  height: 4px;
-  background: var(--color-control);
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-}
-.session-window meter::-webkit-meter-bar {
-  height: 4px;
-  border: 0;
-  background: var(--color-control);
-  border-radius: var(--radius-pill);
-}
-.session-window meter::-webkit-meter-optimum-value {
-  border-radius: var(--radius-pill);
-  background: var(--color-indicator);
-}
-.session-window meter::-moz-meter-bar {
-  border-radius: var(--radius-pill);
-  background: var(--color-indicator);
 }
 .session-stats {
   display: grid;

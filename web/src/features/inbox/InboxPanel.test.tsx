@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
 import type { Decision, InboxChannel, InboxMessage } from "../../api/types";
 import { AnswerWorkspace } from "./AnswerWorkspace";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { ChannelReceipts, Inbox } from "./Inbox";
 import { questionPreview, summarizeInbox } from "./inboxData";
 import { InboxMessages } from "./InboxMessages";
@@ -330,4 +330,31 @@ it("回执先展示答复，再提供去向不同的原题与原答复", async (
   expect(open).toHaveBeenCalledExactlyOnceWith(item);
   fireEvent.click(questions[0]);
   expect(jump).toHaveBeenCalledExactlyOnceWith(item, "msg");
+});
+
+it("收件箱附件退场中立即点开下一份，旧动画不会清除新预览", async () => {
+  const root = "/api/v1/projects/p1/channels/c1/attachments/";
+  const content = `[甲文件](${root}a/content) [乙文件](${root}b/content)`;
+  const message = { ...first, id: "m", sequence: 1, sender_id: "a", sender_name: "小林", source_kind: "member",
+    created_at: "2026-12-01T04:01:00Z", content };
+  const files: string[] = [];
+  vi.stubGlobal("URL", { createObjectURL: () => "blob:preview", revokeObjectURL: vi.fn() });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (!url.startsWith(root)) return Response.json({ items: [message] });
+    files.push(url);
+    return Response.json({ encoding: "utf-8", content: url === root + "a/content" ? "第一份正文" : "第二份正文" });
+  });
+  render(<InboxMessages scope={first} mentions={false} revision={1} onDecision={vi.fn()} onJump={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "甲文件" }));
+  await screen.findByText("第一份正文");
+  const previous = screen.getByRole("dialog");
+  const finish = holdDialogExit(previous);
+  fireEvent.click(button("关闭预览"));
+  expect(previous).toBeInTheDocument();
+  fireEvent.click(button("乙文件"));
+  finish();
+  expect(await screen.findByText("第二份正文")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "乙文件" })).toHaveFocus();
+  expect(screen.getAllByRole("dialog")).toHaveLength(1);
+  expect(files).toEqual([root + "a/content", root + "b/content"]);
 });

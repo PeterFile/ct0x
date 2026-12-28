@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Button } from "../../ui/Button";
-import { openDialogStep } from "../../ui/dialogStep";
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
 import { Tabs } from "../../ui/Tabs";
 import { Icon } from "../../Icon";
@@ -89,24 +89,18 @@ export function MessageReferences({ message, latest, task, subareaId, names, onO
   </>;
 }
 
-function PickerDialog({ title, children, close, trigger }: { trigger?: HTMLElement | null; title: string; children: ReactNode; close: () => void }) {
+type PickerLayer = { trigger?: HTMLElement | null; returnFocus?: () => void };
+
+function PickerDialog({ title, children, layer, trigger, returnFocus }: PickerLayer & {
+  title: string; children: ReactNode; layer: ReturnType<typeof useDialogExit>;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const node = dialog.current;
-    if (!node || node.open) return;
-    const restore = openDialogStep(node, trigger);
-    node.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
-    return restore;
-  }, [trigger]);
-  return createPortal(<dialog className="ui-dialog reference-picker" ref={dialog} aria-label={title} onClose={close}
-    onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
-    <header className="ui-dialog-header"><h2>{title}</h2>
-      <Button variant="icon" type="button" aria-label="关闭" onClick={() => dialog.current?.close()}><Icon name="close" /></Button>
-    </header>
-    <div className="ui-dialog-body">
-      {children}
-    </div>
-  </dialog>, document.body);
+    dialog.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }, []);
+  return createPortal(<Dialog {...layer} ref={dialog} className="reference-picker" trigger={trigger} title={title} onClose={returnFocus}>
+    {children}
+  </Dialog>, document.body);
 }
 
 function TaskChoices({ path, names, selected, choose }: {
@@ -199,13 +193,14 @@ function FileChoices({ path, subareaId, selected, onSelect }: PickerProps) {
   </>;
 }
 
-export function ReferenceDialog(props: Omit<PickerProps, "label"> & { trigger?: HTMLElement | null; onClose: () => void }) {
+export function ReferenceDialog({ trigger, returnFocus, onClose, ...props }: Omit<PickerProps, "label"> & PickerLayer & { onClose: () => void }) {
+  const layer = useDialogExit(onClose);
   const [kind, setKind] = useState<"file" | "task">("file");
   function choose(item: MessageReference) {
     props.onSelect(item);
-    props.onClose();
+    layer.onDismiss();
   }
-  return <PickerDialog title="引用文件或任务" close={props.onClose} trigger={props.trigger}>
+  return <PickerDialog title="引用文件或任务" layer={layer} trigger={trigger} returnFocus={returnFocus}>
     <Tabs label="引用来源" value={kind} onValueChange={setKind} activationMode="manual" focusPanel={false}
       className="reference-tabs" panelClassName="reference-panel" items={[
         { value: "file", label: "项目文件", content: <FileChoices {...props} onSelect={choose} /> },
@@ -216,23 +211,18 @@ export function ReferenceDialog(props: Omit<PickerProps, "label"> & { trigger?: 
 }
 
 export function ReferencePicker(props: PickerProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen, key] = useDialogEntry<true>();
   const trigger = useRef<HTMLButtonElement>(null);
-  const returning = useRef(false);
-  useLayoutEffect(() => {
-    if (open || !returning.current) return;
-    returning.current = false;
-    const button = trigger.current;
-    if (button?.disabled) button.form?.querySelector<HTMLButtonElement>(".chat-references li:last-child button")?.focus();
-    else button?.focus();
-  }, [open]);
   const title = "引用文件或任务";
   return <>
     <Button ref={trigger} type="button" variant={props.label ? "secondary" : "icon"} size="sm" aria-label={title} data-tip={props.label ? undefined : "引用"}
       disabled={(props.selected?.length ?? 0) >= 16} onClick={() => setOpen(true)}>
       <Icon name="file" size={props.label ? 16 : 18} />{props.label}
     </Button>
-    {open && <ReferenceDialog {...props} trigger={trigger.current} onClose={() => { returning.current = true; setOpen(false); }} />}
+    {open && <ReferenceDialog key={key} {...props} trigger={trigger.current} onClose={() => setOpen(undefined)} returnFocus={() => {
+      const button = trigger.current;
+      if (button?.disabled) button.form?.querySelector<HTMLButtonElement>(".chat-references li:last-child button")?.focus();
+    }} />}
   </>;
 }
 
@@ -240,7 +230,10 @@ type SyncTarget = { id: string; title?: string };
 type Delivery = { target: SyncTarget; receipt: Promise<TaskWorkInput> };
 const deliveries = new Map<string, Delivery>();
 
-export function SyncMessage({ path, names, message, close }: { path: string; names: RecipientNames; message: Message; close: () => void }) {
+export function SyncMessage({ path, names, message, close, returnFocus }: {
+  path: string; names: RecipientNames; message: Message; close: () => void; returnFocus?: () => void;
+}) {
+  const layer = useDialogExit(close);
   const url = path + "/messages/" + encodeURIComponent(message.id) + "/sync";
   const [delivery, setDelivery] = useState(() => deliveries.get(url));
   const [status, setStatus] = useState("");
@@ -278,7 +271,7 @@ export function SyncMessage({ path, names, message, close }: { path: string; nam
     setDelivery(action);
   }
 
-  return <PickerDialog title="同步到子区" close={close}>
+  return <PickerDialog title="同步到子区" layer={layer} returnFocus={returnFocus}>
     <div className="sync-original" aria-label="原消息">
       {content.length > 86 ? <details>
         <summary>{content.slice(0, 80)}…</summary>

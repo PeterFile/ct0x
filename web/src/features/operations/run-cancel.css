@@ -19,7 +19,6 @@
   overflow-wrap: anywhere;
 }
 .run-cancel form p + p { color: var(--color-secondary); }
-.run-cancel-feedback .ui-callout { margin: 0; }
 .run-cancel-receipt { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); align-items: baseline; }
 .run-cancel-receipt .ops-write-target { width: 100%; }
 .run-cancel[open] + .run-cancel-feedback .ops-write-target { display: none; }
