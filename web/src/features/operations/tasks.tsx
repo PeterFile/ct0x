@@ -481,10 +481,8 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
       <TaskRequirements task={task} />
-      {delegations.error && <div className="button-row" role="alert">
-        <span>委派进度读取失败</span>
-        <Button type="button" variant="link" onClick={() => refreshDelegations(value => value + 1)}>重新读取委派</Button>
-      </div>}
+      {delegations.error && <AlertBanner size="sm" variant="danger" title="委派进度读取失败"
+        action={{ label: "重新读取委派", onClick: () => refreshDelegations(value => value + 1) }} />}
       {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}
