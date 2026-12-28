@@ -20,11 +20,12 @@ func (r repository) Workspace() (domain.Workspace, error) {
 	}, `SELECT id, name FROM workspaces WHERE id = ? AND is_default = 1`, defaultWorkspaceID)
 }
 
-const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at, archived_at
+const projectSelect = `SELECT id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at, archived_at,
+	EXISTS(SELECT 1 FROM unassigned_projects WHERE project_id=projects.id)
 	FROM projects WHERE workspace_id = ?`
 
 func scanProject(s scanner) (p domain.Project, err error) {
-	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.RootResourceKey, &p.NodeID, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt))
+	err = s.Scan(&p.ID, &p.WorkspaceID, &p.Name, &p.Description, &p.RootPath, &p.RootResourceKey, &p.NodeID, when(&p.CreatedAt), maybeWhen(&p.ArchivedAt), &p.Unassigned)
 	return
 }
 
@@ -38,8 +39,12 @@ func (r repository) Project(id domain.ID) (domain.Project, error) {
 }
 
 func (r repository) InsertProject(p domain.Project) error {
-	return r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at)
+	err := r.exec(`INSERT INTO projects(id, workspace_id, name, description, root_path, root_resource_key, node_id, created_at)
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p.ID, p.WorkspaceID, p.Name, p.Description, p.RootPath, p.RootResourceKey, p.NodeID, stamp(p.CreatedAt))
+	if err != nil || !p.Unassigned {
+		return err
+	}
+	return r.exec(`INSERT INTO unassigned_projects(project_id) VALUES(?)`, p.ID)
 }
 
 const administratorEligibility = ` AND m.project_id=c.project_id AND m.channel_id=c.id
@@ -50,18 +55,21 @@ const channelAdministrator = `COALESCE(
  (SELECT m.id FROM channel_members m WHERE m.id=c.default_chat_member_id` + administratorEligibility + `),
  (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id` + administratorEligibility + `),'')`
 
-const channelSelect = `SELECT c.id, c.project_id, c.name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
- FROM channels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy + `
+const channelSelect = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
+ FROM channel_labels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy + `
  WHERE c.project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
-	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)
+	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)
+	if c.Name == c.LookupName {
+		c.LookupName = ""
+	}
 	return
 }
 
 func (r repository) Channels(projectID domain.ID, q domain.PageQuery) (domain.Page[domain.Channel], error) {
-	return readPage(r, scanChannel, q, func(c domain.Channel) []string { return []string{c.Name, string(c.ID)} },
-		channelSelect, "c.name, c.id", projectID)
+	return readPage(r, scanChannel, q, func(c domain.Channel) []string { return []string{channelLookupName(c), string(c.ID)} },
+		channelSelect, "c.lookup_name, c.id", projectID)
 }
 
 func (r repository) Channel(scope domain.Scope) (domain.Channel, error) {
@@ -69,7 +77,7 @@ func (r repository) Channel(scope domain.Scope) (domain.Channel, error) {
 }
 
 func (r repository) ChannelByName(projectID domain.ID, name string) (domain.Channel, error) {
-	return readOne(r, scanChannel, channelSelect+` AND c.name = ?`, projectID, name)
+	return readOne(r, scanChannel, channelSelect+` AND c.lookup_name = ?`, projectID, name)
 }
 
 func (r repository) InsertChannel(c domain.Channel) error {

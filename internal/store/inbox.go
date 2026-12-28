@@ -19,7 +19,7 @@ CREATE INDEX IF NOT EXISTS idx_inbox_receipts ON decisions(answered_at,id) WHERE
 CREATE INDEX IF NOT EXISTS idx_inbox_authorization_origin ON mandates(origin_message_id) WHERE authority_generation=1;
 CREATE INDEX IF NOT EXISTS idx_inbox_authorized_wakeup ON wakeups(assignment_id) WHERE reason='authorized_work'`
 
-const inboxFrom = ` FROM channels c JOIN projects p ON p.id=c.project_id
+const inboxFrom = ` FROM channel_labels c JOIN projects p ON p.id=c.project_id
 	JOIN messages m ON m.project_id=c.project_id AND m.channel_id=c.id
 	LEFT JOIN inbox_reads r ON r.project_id=c.project_id AND r.channel_id=c.id AND r.user_id=?1 AND r.subarea_id=COALESCE(m.subarea_id,'')`
 

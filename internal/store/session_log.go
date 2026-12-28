@@ -31,7 +31,7 @@ JOIN messages msg ON msg.id=d.message_id AND msg.project_id=r.project_id AND msg
 LEFT JOIN sessions s ON s.id=r.session_id
 LEFT JOIN turn_routes route ON route.turn_id=r.id
 JOIN projects p ON p.id=r.project_id
-JOIN channels c ON c.id=r.channel_id
+JOIN channel_labels c ON c.id=r.channel_id
 JOIN channel_members m ON m.id=r.member_id
 LEFT JOIN tasks t ON t.id=r.task_id
 WHERE 1=1`

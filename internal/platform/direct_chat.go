@@ -59,6 +59,14 @@ func (s *Service) directTarget(r domain.Reader, in domain.DirectChatInput) (targ
 	return target, nil
 }
 
+func (s *Service) newDirectTarget(r domain.Reader, in domain.DirectChatInput) (directTarget, error) {
+	target, err := s.directTarget(r, in)
+	if err == nil && target.project.Unassigned {
+		return directTarget{}, unassignedProject
+	}
+	return target, err
+}
+
 func (s *Service) DirectChats(ctx context.Context, q domain.PageQuery) (domain.Page[domain.DirectChat], error) {
 	return view(ctx, s, func(r domain.Reader) (domain.Page[domain.DirectChat], error) { return r.DirectChats(q) })
 }
@@ -82,7 +90,7 @@ func (s *Service) CreateDirectChat(ctx context.Context, in domain.DirectChatInpu
 	var target directTarget
 	return guardedMutation(ctx, s, "create_direct_chat", domain.LocalUser, "workspace", m, func(tx domain.Transaction) error {
 		var err error
-		target, err = s.directTarget(tx, in)
+		target, err = s.newDirectTarget(tx, in)
 		return err
 	}, func(tx domain.Transaction, events *[]domain.Event) (domain.DirectChat, error) {
 		if in.Title == "" {

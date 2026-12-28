@@ -4,7 +4,7 @@ import "agentworkspace/internal/domain"
 
 const usageSources = `
 	JOIN projects p ON p.id = s.project_id
-	JOIN channels c ON c.id = s.channel_id AND c.project_id = s.project_id
+	JOIN channel_labels c ON c.id = s.channel_id AND c.project_id = s.project_id
 	JOIN channel_members m ON m.id = s.member_id AND m.project_id = s.project_id AND m.channel_id = s.channel_id
 	LEFT JOIN tasks t ON t.id = s.task_id AND t.project_id = s.project_id AND t.channel_id = s.channel_id`
 

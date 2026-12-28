@@ -53,7 +53,7 @@ func (r repository) RoutingMembers() ([]domain.RoutingMember, error) {
 		return
 	}, `SELECT m.id,m.project_id,m.channel_id,m.name,c.name,p.name,m.provider_id,m.model,COALESCE(a.account_id,d.id,''),COALESCE(r.config,'{}'),COALESCE(r.reason,''),r.switched_at
  FROM channel_members m
- JOIN channels c ON c.id=m.channel_id AND c.project_id=m.project_id
+ JOIN channel_labels c ON c.id=m.channel_id AND c.project_id=m.project_id
  JOIN projects p ON p.id=m.project_id
  LEFT JOIN member_routing r ON r.member_id=m.id
  LEFT JOIN account_policies a ON a.owner_id=m.id AND a.owner_kind='member'

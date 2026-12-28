@@ -393,6 +393,9 @@ type Transaction interface {
 	SaveProjectRepository(ProjectRepository) error
 	RemoveProjectRepository(ID, ID) error
 	InsertChannel(Channel) error
+	QuickChannelName(ID) (string, error)
+	StartChannelNaming(ID) error
+	ClearChannelNaming(ID) error
 	SaveProjectMetadata(Project) error
 	SaveChannelMetadata(Channel) error
 	PurgeScope(AuditEvent, string) error

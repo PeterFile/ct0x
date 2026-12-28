@@ -32,7 +32,7 @@ const decisionColumns = `d.id,d.project_id,d.channel_id,p.name,c.name,COALESCE((
 	) END`
 
 const decisionFrom = ` FROM decisions d
-	JOIN projects p ON p.id=d.project_id JOIN channels c ON c.id=d.channel_id AND c.project_id=d.project_id`
+	JOIN projects p ON p.id=d.project_id JOIN channel_labels c ON c.id=d.channel_id AND c.project_id=d.project_id`
 
 const decisionSelect = `SELECT ` + decisionColumns + `,NULL,'','',''` + decisionFrom
 

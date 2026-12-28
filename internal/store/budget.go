@@ -68,7 +68,7 @@ func (r repository) BudgetTargetName(scope domain.BudgetScope, id domain.ID) (st
 }
 
 func (r repository) BudgetTargets(scope domain.BudgetScope, q string) ([]domain.BudgetTarget, error) {
-	const join = ` JOIN channels c ON c.id=x.channel_id JOIN projects p ON p.id=x.project_id
+	const join = ` JOIN channel_labels c ON c.id=x.channel_id JOIN projects p ON p.id=x.project_id
 		WHERE c.archived_at IS NULL AND p.archived_at IS NULL AND `
 	var query string
 	switch scope {

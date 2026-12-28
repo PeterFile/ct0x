@@ -60,7 +60,7 @@ func (r repository) InsertRunChanges(c domain.RunChanges) error {
 
 const visibleChanges = ` FROM run_changes x
 	JOIN projects p ON p.id=x.project_id AND p.archived_at IS NULL
-	JOIN channels c ON c.id=x.channel_id AND c.project_id=x.project_id AND c.archived_at IS NULL
+	JOIN channel_labels c ON c.id=x.channel_id AND c.project_id=x.project_id AND c.archived_at IS NULL
 	JOIN turns t ON t.id=x.turn_id AND t.project_id=x.project_id AND t.channel_id=x.channel_id
 	LEFT JOIN attempts a ON a.id=x.attempt_id AND a.turn_id=t.id AND a.task_id=t.task_id`
 

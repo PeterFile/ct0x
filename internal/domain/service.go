@@ -151,6 +151,7 @@ type Service interface {
 	Channels(context.Context, ID, PageQuery) (Page[Channel], error)
 	Channel(context.Context, Scope) (Channel, error)
 	ChannelByName(context.Context, ID, string) (Channel, error)
+	CreateQuickChannel(context.Context, QuickChannelInput, Mutation) (Channel, error)
 	CreateChannel(context.Context, ID, ChannelInput, Mutation) (Channel, error)
 	UpdateChannel(context.Context, Scope, ScopeUpdate, Mutation) (Channel, error)
 	DeleteScope(context.Context, Scope, ScopeDeleteInput, Mutation) (ScopeDeleteReceipt, error)
