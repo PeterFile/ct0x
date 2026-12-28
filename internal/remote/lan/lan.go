@@ -91,12 +91,33 @@ func lookup(iface Interface) (link, error) {
 	return link{}, errors.New("所选局域网地址已不可用，请重新选择网络接口")
 }
 
-func Valid(address string) bool {
+type PrefixSource func() ([]netip.Prefix, error)
+
+func (s PrefixSource) links() ([]link, error) {
+	if s == nil {
+		return links()
+	}
+	prefixes, err := s()
+	if err != nil {
+		return nil, err
+	}
+	var all []link
+	for _, prefix := range prefixes {
+		if l, ok := localLink("", prefix); ok {
+			all = append(all, l)
+		}
+	}
+	return all, nil
+}
+
+func Valid(address string) bool { return PrefixSource(nil).Valid(address) }
+
+func (s PrefixSource) Valid(address string) bool {
 	addr, err := netip.ParseAddrPort(address)
 	if err != nil || addr.Port() == 0 || !addr.Addr().Is4() || !addr.Addr().IsPrivate() {
 		return false
 	}
-	all, err := links()
+	all, err := s.links()
 	return err == nil && slices.ContainsFunc(all, func(l link) bool { return l.contains(addr.Addr()) })
 }
 
@@ -205,13 +226,17 @@ func offer(id [32]byte, source netip.AddrPort, nonce []byte) []byte {
 }
 
 func Discover(ctx context.Context, root []byte) ([]string, error) {
+	return PrefixSource(nil).Discover(ctx, root)
+}
+
+func (s PrefixSource) Discover(ctx context.Context, root []byte) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if len(root) == 0 {
 		return nil, errors.New("未提供已配对的主机身份")
 	}
-	all, err := links()
+	all, err := s.links()
 	if err != nil {
 		return nil, err
 	}

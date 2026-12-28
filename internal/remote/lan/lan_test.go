@@ -188,3 +188,30 @@ func TestLANListenerOnlyAcceptsSelectedSubnet(t *testing.T) {
 		})
 	}
 }
+
+func TestLANNativePrefixes(t *testing.T) {
+	subnet := netip.MustParsePrefix("192.168.4.17/23")
+	var readErr error
+	source := PrefixSource(func() ([]netip.Prefix, error) {
+		return []netip.Prefix{subnet, netip.MustParsePrefix("198.51.100.4/24"), netip.MustParsePrefix("10.0.0.1/7")}, readErr
+	})
+	if !source.Valid("192.168.5.18:4444") {
+		t.Fatal("系统返回的同网段候选不可用")
+	}
+	for _, addr := range []string{"10.0.0.2:1111", "198.51.100.8:5555", "192.168.6.5:1", "192.168.4.0:2", "192.168.5.255:2"} {
+		if source.Valid(addr) {
+			t.Fatal("系统提供的网段绕过局域网限制")
+		}
+	}
+	subnet = netip.MustParsePrefix("192.168.4.17/25")
+	if source.Valid("192.168.5.18:4444") || !source.Valid("192.168.4.18:4444") {
+		t.Fatal("没有使用当前子网掩码")
+	}
+	readErr = errors.New("网络接口不可用")
+	if source.Valid("192.168.4.18:4444") {
+		t.Fatal("读取网卡失败后沿用旧地址")
+	}
+	if _, err := source.Discover(t.Context(), []byte("host")); !errors.Is(err, readErr) {
+		t.Fatal("发现未检查当前网卡", err)
+	}
+}
