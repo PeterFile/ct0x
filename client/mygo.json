@@ -1,0 +1,25 @@
+{
+  "name": "ct0x",
+  "identifier": "app.ct0x.client",
+  "macos": {
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSExceptionDomains": {
+          "127.0.0.1": { "NSExceptionAllowsInsecureHTTPLoads": true }
+        }
+      }
+    }
+  },
+  "ios": {
+    "infoPlist": {
+      "NSAppTransportSecurity": {
+        "NSExceptionDomains": {
+          "127.0.0.1": { "NSExceptionAllowsInsecureHTTPLoads": true }
+        }
+      }
+    }
+  },
+  "android": {
+    "cleartextLocalhost": true
+  }
+}
