@@ -2412,6 +2412,10 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(within(modal).getByRole("button", { name: "关闭设置，返回聊天" })).toBeVisible();
   expect(within(modal).getByRole("button", { name: "账号与额度" })).toBeVisible();
   const search = within(modal).getByRole("searchbox", { name: "查找设置项" });
+  fireEvent.compositionStart(search);
+  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  expect(modal).toHaveAttribute("open");
+  fireEvent.compositionEnd(search);
   fireEvent.change(search, { target: { value: "不存在" } });
   expect(search).toHaveAccessibleDescription("未找到匹配的设置项");
   fireEvent.click(within(modal).getByRole("button", { name: "清除筛选" }));

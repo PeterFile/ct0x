@@ -197,7 +197,8 @@ function FoldMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? `${uid}-menu` : undefined}
-        whileTap={reduce ? undefined : { scale: 0.94 }}
+        whileTap={{ scale: reduce ? 1 : 0.94 }}
+        transition={reduce ? { duration: 0 } : undefined}
         onClick={() => {
           setActive(0);
           setOpen((o) => !o);

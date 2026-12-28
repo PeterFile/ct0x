@@ -1,0 +1,262 @@
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "../../Icon";
+import { api, projectPath, query, readJournal, request } from "../../api/client";
+import { useCatalog } from "../../api/queries";
+import {
+  inspectionTarget, suggestionsPath, type Suggestion, type SuggestionAction, type SuggestionDiscovery, type SuggestionSource,
+} from "../../api/suggestions";
+import type { Bot, Channel, Project } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { Data } from "../../ui/ReadState";
+import { Select } from "../../ui/Select";
+import { Tabs } from "../../ui/Tabs";
+import { formatShortDateTime, timestamp } from "../../ui/format";
+import { usePage, useRead, useWrite } from "../operations/shared";
+import { Inspections } from "./Inspections";
+import "./suggestions.css";
+
+const states = { pending: "待审阅", deferred: "已延后", ignored: "已忽略", accepted: "已采纳" };
+const actions = { accept: "采纳", defer: "延后", ignore: "忽略" };
+const kinds = { task: "项目任务", failure: "失败记录", code: "代码待办" };
+
+type Destination = { project_id: string; channel_id: string } & (
+  | { task_id: string; message_id?: never }
+  | { message_id: string; task_id?: string }
+);
+
+type Props = {
+  trigger: HTMLButtonElement;
+  projectId?: string;
+  projects?: Project[];
+  projectError?: string;
+  revision: number;
+  onRefresh: () => void;
+  onClose: () => void;
+  onLocate: (destination: Destination) => void;
+  onAccepted: () => void;
+};
+
+type Reconfirmation = Pick<Suggestion, "bot_id" | "grant_id">;
+
+type Identity = {
+  channels?: Channel[];
+  botName: (id: string) => string;
+  revision: number;
+};
+
+function Discoveries({ item, channels, botName, revision }: Identity & { item: Suggestion }) {
+  const [open, setOpen] = useState(false);
+  const path = suggestionsPath + "/" + encodeURIComponent(item.id) + "/discoveries";
+  const page = usePage<SuggestionDiscovery>({ request, revision, members: [] }, open ? query(path, { limit: 10 }) : "",
+    undefined, true, "下一页", "回到第一页", "发现记录分页");
+  return <Disclosure variant="plain" label="发现记录" open={open} onOpenChange={setOpen}>
+    {open && <>
+      <Data {...page} label="发现记录" empty="暂无发现记录">
+        <ol className="suggestion-discoveries" aria-label="发现记录">
+          {page.data?.items.map(record => <li className="suggestion-line" key={record.inspection_id}>
+            <strong>{botName(record.bot_id)}</strong>
+            {record.inspection_id === item.first_inspection_id && <span>首次提出</span>}
+            <span>#{channels?.find(channel => channel.id === record.channel_id)?.name || record.channel_id}</span>
+            {timestamp(record.seen_at)}
+          </li>)}
+        </ol>
+      </Data>
+      {page.controls}
+    </>}
+  </Disclosure>;
+}
+
+function CodeLocation({ item, trigger, close }: { item: Suggestion; trigger: HTMLButtonElement; close: () => void }) {
+  const location = useRef<HTMLElement>(null);
+  const read = useRead<SuggestionSource>({ request, revision: item.version }, suggestionsPath + "/" + encodeURIComponent(item.id) + "/source", true);
+  const source = read.data;
+  const valid = source && source.path === item.evidence.path && source.line === item.evidence.line &&
+    Number.isSafeInteger(source.start_line) && source.start_line > 0 && source.line >= source.start_line &&
+    Array.isArray(source.lines) && source.line < source.start_line + source.lines.length;
+  return createPortal(<Dialog open trigger={trigger} title="代码待办" closeLabel="关闭代码待办" onDismiss={close}
+    icon={false} className="suggestions suggestion-source" initialFocus={location}>
+    <code ref={location} tabIndex={-1}>{item.evidence.path}:{item.evidence.line}</code>
+    <Data {...read} label="待办源码">
+      {valid ? <div role="region" aria-label="待办源码" tabIndex={0} className="suggestion-code">
+        {source.lines.map((text, index) => {
+          const line = source.start_line + index;
+          return <div key={line} aria-current={line === source.line ? "location" : undefined}>
+            <span>{line}</span>{text}
+          </div>;
+        })}
+      </div> : <p role="alert">文件位置与巡检记录不符，请重新巡检。</p>}
+    </Data>
+  </Dialog>, document.body);
+}
+
+function Evidence({ item, onLocate }: Pick<Props, "onLocate"> & { item: Suggestion }) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement>();
+  const source = item.evidence;
+  if (!source?.kind || item.unavailable) return null;
+  const { channel_id, task_id, message_id } = source;
+  const project_id = item.project_id;
+  return <div className="suggestion-evidence">
+    <div className="suggestion-line">
+      <strong>{kinds[source.kind]}</strong>
+      {source.kind === "code" && source.path && !!source.line && <>
+        <code>{source.path}:{source.line}</code>
+        <Button variant="link" aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>定位代码待办</Button>
+        {trigger && <CodeLocation item={item} trigger={trigger} close={() => setTrigger(undefined)} />}
+      </>}
+      {source.kind === "task" && channel_id && task_id && <Button variant="link"
+        onClick={() => onLocate({ project_id, channel_id, task_id })}>查看原任务</Button>}
+      {source.kind === "failure" && channel_id && message_id && <Button variant="link"
+        onClick={() => onLocate({ project_id, channel_id, task_id, message_id })}>定位失败消息</Button>}
+    </div>
+    <p>{source.text}</p>
+  </div>;
+}
+
+function Review({ project, status, botName, channels, revision, write, onLocate, onAccepted, onReconfirm }: Identity & {
+  project: Project;
+  status: Suggestion["status"];
+  write: ReturnType<typeof useWrite>;
+  onReconfirm: (item: Suggestion) => void;
+} & Pick<Props, "onLocate" | "onAccepted">) {
+  const [accepted, setAccepted] = useState<Suggestion>();
+  const [issue, setIssue] = useState("");
+  const page = usePage<Suggestion>({ request, revision, members: [] },
+    query(suggestionsPath, { project_id: project.id, status, limit: 20 }), undefined, false, "下一页", "回到第一页", "建议分页");
+  const items = page.data?.items ?? [];
+  const wrongScope = items.some(item => item.project_id !== project.id || item.status !== status);
+  const disabled = write.busy || page.loading || !!page.error;
+
+  async function decide(item: Suggestion, action: SuggestionAction["action"]) {
+    const path = suggestionsPath + "/" + encodeURIComponent(item.id) + "/actions";
+    const journal = readJournal();
+    if (!journal || journal.some(entry => entry.path === path)) {
+      setIssue("建议处理结果尚未确认。请先在「写入待确认」核对原请求。");
+      return;
+    }
+    setIssue("");
+    setAccepted(undefined);
+    const body: SuggestionAction = action === "defer" ?
+      { action, version: item.version, until: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() } : { action, version: item.version };
+    const result = await write.send<Suggestion>(path, "POST", body, {
+      target: item.title, action: actions[action],
+      receipt: action === "accept" ? "已创建任务并指派给" + botName(item.bot_id) + "。" : action === "defer" ? "已延后 24 小时。" : "已忽略。",
+      inspectionTarget: inspectionTarget(item),
+    });
+    if (result?.status === "accepted") {
+      setAccepted(result);
+      onAccepted();
+    }
+  }
+
+  function taskLink(item: Suggestion) {
+    const { project_id, channel_id, task_id } = item;
+    return task_id && <Button variant="link" onClick={() => onLocate({ project_id, channel_id, task_id })}>查看已创建的任务</Button>;
+  }
+
+  return <>
+    {issue && <p role="alert">{issue}</p>}
+    {accepted && <p className="suggestion-line suggestion-receipt" role="status">
+      <strong>已采纳「{accepted.title}」</strong>{taskLink(accepted)}
+    </p>}
+    <Data {...page} label="主动建议" empty={<p className="suggestion-empty">暂无{states[status]}的建议</p>}>
+      {wrongScope ? <p role="alert">收到其他项目或状态的建议，请刷新后再试。</p> : items.map(item => {
+        const bot = botName(item.bot_id);
+        const channel = channels?.find(channel => channel.id === item.channel_id && channel.project_id === item.project_id);
+        return <article className="suggestion-row" key={item.id} aria-label={item.title}>
+          <header className="suggestion-line">
+            <span>由「{bot}」提出 · #{channel?.name || item.channel_id} · {item.provider_id} / {item.model}</span>
+            <span>{item.seen_count > 1 && "发现 " + item.seen_count + " 次 · "}{formatShortDateTime(item.last_seen_at)}</span>
+          </header>
+          <h3>{item.title}</h3>
+          {!item.unavailable && item.reason && <p>{item.reason}</p>}
+          <Evidence item={item} onLocate={onLocate} />
+          {item.status === "deferred" && <p>延后至 {timestamp(item.until)}</p>}
+          {!item.unavailable && <Discoveries item={item} revision={revision} channels={channels} botName={botName} />}
+          {!!item.history?.length && <Disclosure variant="plain" label="处理记录">
+            {item.history.map((entry, index) => <p key={index}>
+              {timestamp(entry.at)}　{actions[entry.action]}{entry.until && <>至 {timestamp(entry.until)}</>}
+            </p>)}
+          </Disclosure>}
+          {item.unavailable && <div className="suggestion-line">
+            <p className="suggestion-warning">{item.unavailable}</p>
+            {!project.archived_at && (item.status === "pending" || item.status === "deferred") &&
+              <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onReconfirm(item)}>重新确认原 Bot</Button>}
+          </div>}
+          {item.status === "accepted" && !item.unavailable && <div>{taskLink(item)}</div>}
+          {!item.unavailable && !project.archived_at && (item.status === "pending" || item.status === "deferred") &&
+            <div className="suggestion-line suggestion-actions">
+              <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void decide(item, "ignore")}>忽略</Button>
+              <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void decide(item, "defer")}>延后 24 小时</Button>
+              <Button size="sm" disabled={disabled} onClick={() => void decide(item, "accept")}>采纳并创建任务，指派「{bot}」开工</Button>
+            </div>}
+        </article>;
+      })}
+    </Data>
+    {page.controls}
+  </>;
+}
+
+export function Suggestions({ trigger, projects, projectId, projectError, revision, onClose, onRefresh, onLocate, onAccepted }: Props) {
+  const [selected, setSelected] = useState(projectId);
+  const [view, setView] = useState<"review" | "inspections" | Reconfirmation>();
+  const reconfirm = typeof view === "object" ? view : undefined;
+  const inspection = view === "inspections" || !!reconfirm;
+  const back = useRef<HTMLButtonElement>(null);
+  const [status, setStatus] = useState<Suggestion["status"]>("pending");
+  const [refresh, setRefresh] = useState(0);
+  const projectSelect = useRef<HTMLSelectElement>(null);
+  const project = selected ? projects?.find(item => item.id === selected) : projects?.[0];
+  const write = useWrite(request, () => setRefresh(n => n + 1));
+  const bots = useCatalog<Bot>(api + "/bots", revision);
+  const channels = useCatalog<Channel>(project ? projectPath(project.id) + "/channels" : "", revision);
+  const botName = (id: string) => bots.data?.find(item => item.id === id)?.name || "Bot " + id;
+  const options = (Object.keys(states) as Suggestion["status"][]).map(value => ({ value, label: states[value], disabled: write.busy }));
+  const refreshReads = () => { onRefresh(); setRefresh(n => n + 1); };
+
+  return <Dialog open trigger={trigger} onDismiss={onClose} title="主动建议" closeLabel="关闭主动建议" icon={false}
+    initialFocus={projectSelect} className="suggestions" footer={write.feedback}>
+    <div className="suggestion-toolbar">
+      <label>项目<Select ref={projectSelect} aria-label="巡检项目" value={project?.id ?? ""} disabled={write.busy || !!reconfirm || !projects?.length}
+        onChange={event => { setSelected(event.target.value); write.dismiss(); }}>
+        {!project && <option value="">选择项目</option>}
+        {projects?.map(item => <option value={item.id} key={item.id}>{item.name}{item.archived_at && "（已归档）"}</option>)}
+      </Select></label>
+      <Button ref={back} variant="secondary" size="sm" disabled={write.busy} onClick={() => {
+        setView(inspection ? "review" : "inspections");
+        write.dismiss();
+      }}>
+        <Icon name={inspection ? "back" : "search"} size={15} />{inspection ? "返回建议" : "巡检与授权"}
+      </Button>
+      <Button variant="icon" aria-label="刷新主动建议" disabled={write.busy} onClick={refreshReads}><Icon name="refresh" size={16} /></Button>
+    </div>
+    {projectError && <p role="alert">项目读取失败。{projectError}</p>}
+    {bots.error && <p role="alert">Bot 名称读取失败。{bots.error}</p>}
+    {channels.error && <p role="alert">频道读取失败。{channels.error}</p>}
+    {!projects && !projectError && <p role="status">正在读取项目…</p>}
+    {projects && !project && <p>{projects.length ? "请选择项目。" : "暂无项目。"}</p>}
+    {project && <>
+      {project.archived_at && <p>此项目已归档，可查看历史或撤销授权。</p>}
+      <div hidden={!inspection}>
+        {view !== undefined && <Inspections key={project.id + ":" + (reconfirm?.bot_id ?? "")} project={project}
+          reconfirm={reconfirm} botName={botName}
+          channels={!channels.error && channels.revision === revision ? channels.data : undefined}
+          revision={revision + refresh} write={write} />}
+      </div>
+      {!inspection && <>
+        <Tabs label="建议状态" size="sm" value={status} items={options}
+          onValueChange={value => { setStatus(value); write.dismiss(); }} />
+        <Review key={project.id + ":" + status} project={project} botName={botName} channels={channels.data} status={status}
+          revision={revision + refresh} write={write} onLocate={onLocate} onAccepted={onAccepted}
+          onReconfirm={item => {
+            setSelected(item.project_id);
+            setView({ bot_id: item.bot_id, grant_id: item.grant_id });
+            write.dismiss();
+            back.current?.focus();
+          }} />
+      </>}
+    </>}
+  </Dialog>;
+}

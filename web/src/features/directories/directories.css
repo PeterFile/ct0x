@@ -37,6 +37,10 @@
 .directory-picker {
   --dialog-width: min(37rem, calc(100vw - 32px));
   --dialog-height: calc(100dvh - 32px);
+  block-size: min(40rem, var(--dialog-height));
+}
+.directory-picker > .ui-layer-footer {
+  margin-block-start: auto;
 }
 .directory-picker-body {
   display: grid;
@@ -101,7 +105,6 @@
   border-inline-end: 1.5px solid currentColor;
   transform: rotate(45deg);
 }
-.directory-picker-empty { font-size: var(--text-small); padding-block: var(--space-2); }
 @media (width < 32rem) {
   .directory-reason { flex-basis: 100%; }
   .directory-field > .ui-field { grid-column: 1 / -1; }

@@ -43,11 +43,13 @@ export interface PopoverProps {
   avoidCollisions?: boolean;
   portal?: boolean;
   width?: number;
+  gap?: number;
+  isNestedOverlay?: (target: EventTarget | null) => boolean;
   arrow?: boolean;
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
-  initialFocus?: RefObject<HTMLElement | null>;
+  initialFocus?: RefObject<HTMLElement | null> | "panel";
   autoFocus?: boolean;
   "aria-label"?: string;
   disabled?: boolean;
@@ -88,6 +90,8 @@ export function Popover({
   avoidCollisions = true,
   portal = false,
   width = 320,
+  gap = GAP,
+  isNestedOverlay,
   arrow = true,
   open: openProp,
   defaultOpen = false,
@@ -103,7 +107,7 @@ export function Popover({
   const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
   const [inner, setInner] = useState(defaultOpen);
   const open = !disabled && (openProp ?? inner);
-  const [pos, setPos] = useState({ side: placement, left: 0, y: GAP, arrow: width / 2, ready: false });
+  const [pos, setPos] = useState({ side: placement, left: 0, y: gap, arrow: width / 2, ready: false });
   const wrap = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   useOnePress(wrap);
@@ -114,6 +118,7 @@ export function Popover({
   const triggerEl = () => wrap.current?.firstElementChild as HTMLElement | null;
 
   const holds = (node: Node | null) => {
+    if (isNestedOverlay?.(node)) return true;
     for (let n = node; n; ) {
       if (wrap.current?.contains(n) || panel.current?.contains(n)) return true;
       const host = (n instanceof Element ? n : n.parentElement)?.closest("[data-popover-portal]");
@@ -146,12 +151,12 @@ export function Popover({
     if (!w || !c || !t0) return;
     const t = t0.getBoundingClientRect();
     const rect = w.getBoundingClientRect();
-    const box = portal ? { left: 0, top: 0, bottom: document.documentElement.clientHeight || window.innerHeight } : rect;
+    const box = portal ? { left: 0 } : rect;
     const k = !portal && w.offsetWidth ? rect.width / w.offsetWidth : 1;
-    const cw = c.offsetWidth * k;
-    const ch = c.offsetHeight * k;
-    const below = window.innerHeight - t.bottom - GAP;
-    const above = t.top - GAP;
+    const cw = c.offsetWidth * k || c.getBoundingClientRect().width;
+    const ch = c.offsetHeight * k || c.getBoundingClientRect().height;
+    const below = window.innerHeight - t.bottom - gap * k;
+    const above = t.top - gap * k;
     const flip = avoidCollisions && (placement === "bottom" ? below < ch && above > below : above < ch && below > above);
     const side: PopoverPlacement = flip ? (placement === "bottom" ? "top" : "bottom") : placement;
     const want = align === "start" ? t.left : align === "end" ? t.right - cw : t.left + t.width / 2 - cw / 2;
@@ -160,13 +165,16 @@ export function Popover({
     const left = ((avoidCollisions ? Math.min(Math.max(want, EDGE), max) : want) - box.left) / k;
     const rawArrow = (t.left + t.width / 2 - box.left) / k - left;
     const arrowX = c.offsetWidth >= 36 ? Math.min(Math.max(rawArrow, 18), c.offsetWidth - 18) : (c.offsetWidth || width) / 2;
-    const y = side === "bottom" ? (t.bottom - box.top) / k + GAP : (box.bottom - t.top) / k + GAP;
+    const targetY = side === "bottom" ? t.bottom + gap * k : t.top - ch - gap * k;
+    const y = portal
+      ? avoidCollisions ? Math.max(EDGE, Math.min(targetY, window.innerHeight - ch - EDGE)) : targetY
+      : side === "bottom" ? (t.bottom - rect.top) / k + gap : (rect.bottom - t.top) / k + gap;
     setPos((p) =>
       p.side === side && Math.abs(p.left - left) < 0.5 && Math.abs(p.y - y) < 0.5 && Math.abs(p.arrow - arrowX) < 0.5 && p.ready
         ? p
         : { side, left, y, arrow: arrowX, ready: true }
     );
-  }, [placement, align, avoidCollisions, portal, width]);
+  }, [placement, align, avoidCollisions, portal, width, gap]);
 
   const panelRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -179,8 +187,11 @@ export function Popover({
     [place]
   );
 
+  const canDismiss = (e: KeyboardEvent) =>
+    e.key === "Escape" && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229 && !isNestedOverlay?.(e.target);
+
   const onKey = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== "Escape" || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (!canDismiss(e)) return;
     const focused = document.activeElement;
     const inside = holds(focused);
     const nested = Array.from(document.querySelectorAll("[data-popover-panel]")).some((q) => {
@@ -229,12 +240,12 @@ export function Popover({
     if (!open || !engaged || !autoFocus) return;
     const raf = requestAnimationFrame(() => {
       const c = panel.current;
-      if (!c) return;
-      const target = initialFocus?.current ?? c.querySelector<HTMLElement>(FOCUSABLE) ?? c;
+      if (!c || isNestedOverlay?.(document.activeElement)) return;
+      const target = initialFocus === "panel" ? c : initialFocus?.current ?? c.querySelector<HTMLElement>(FOCUSABLE) ?? c;
       target.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(raf);
-  }, [open, engaged, autoFocus, initialFocus]);
+  }, [open, engaged, autoFocus, initialFocus, isNestedOverlay]);
 
   const restore = () => {
     if (!restoreOnExit) return;
@@ -249,10 +260,18 @@ export function Popover({
     if (open && next && !holds(next)) close(false);
   };
 
-  const onTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.defaultPrevented || !open) return;
+    if (canDismiss(e.nativeEvent)) {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key !== "Tab" || !portal) return;
     const c = panel.current;
     const t = triggerEl();
-    if (e.key !== "Tab" || e.defaultPrevented || !open || !c || !t) return;
+    if (!c || !t) return;
     const target = e.target as HTMLElement;
     const items = Array.from(c.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0);
     if (t.contains(target)) {
@@ -279,7 +298,8 @@ export function Popover({
     else {
       setRestoreOnExit(false);
       setEngaged(true);
-      setPos((p) => ({ ...p, ready: false }));
+      if (panel.current) place();
+      else setPos((p) => ({ ...p, ready: false }));
       setOpen(true);
     }
   };
@@ -291,7 +311,7 @@ export function Popover({
   const hasHeader = Boolean(title || description);
 
   return (
-    <div ref={wrap} onBlur={onBlur} onClick={toggle} onKeyDown={portal ? onTab : undefined} className="ui-kit ui-popover">
+    <div ref={wrap} onBlur={onBlur} onClick={toggle} onKeyDown={onKeyDown} className="ui-kit ui-popover">
       {cloneElement(trigger, {
         "aria-haspopup": "dialog",
         "aria-expanded": open,
@@ -319,7 +339,7 @@ export function Popover({
                 width,
                 maxWidth: `calc(100vw - ${EDGE * 2}px)`,
                 left: pos.left,
-                [top ? "bottom" : "top"]: pos.y,
+                [top && !portal ? "bottom" : "top"]: pos.y,
                 transformOrigin: `${pos.arrow}px ${top ? "100%" : "0%"}`,
               }}
               className={`ui-kit ui-popover-panel ${portal ? "ui-popover-portal" : ""} ${className}`}

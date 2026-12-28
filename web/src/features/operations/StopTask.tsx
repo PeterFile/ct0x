@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import type { Task } from "../../api/types";
+import { DialogSurface } from "../../ui/Dialog";
 import { Textarea } from "../../ui/Textarea";
 import type { PanelContext, Write } from "./shared";
 import { Button } from "../../ui/Button";
@@ -21,27 +22,20 @@ type Props = {
 
 export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSlot, returnFocusRef, onClose }: Props) {
   const [reason, setReason] = useState("");
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [exiting, setExiting] = useState(false);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const summaryId = useId();
   const composing = useRef(false);
   const closed = useRef(true);
-  const succeeded = useRef(false);
   const endpoint = path + "/cancel";
   const pending = () => pendingWrites().some(entry => entry.path === endpoint && entry.method === "POST");
   const unknown = useSyncExternalStore(subscribeJournal, pending);
   const showFeedback = open && write.path === endpoint && !!write.feedback;
 
   useLayoutEffect(() => {
-    if (!open) return;
-    closed.current = false;
-    succeeded.current = false;
-    const element = dialog.current;
-    if (element && !element.open) {
-      element.showModal();
-      cancelButton.current?.focus({ preventScroll: true });
-    }
+    closed.current = !open;
+    composing.current = false;
   }, [open]);
 
   useLayoutEffect(() => {
@@ -52,61 +46,43 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     return () => feedbackSlot(null);
   }, [feedbackSlot, showFeedback]);
 
-  function handleClose() {
+  function close(succeeded = false) {
     if (closed.current) return;
     closed.current = true;
-    composing.current = false;
-    if (!succeeded.current && write.path === endpoint && !write.busy && !write.confirmed) {
+    if (!succeeded && write.path === endpoint && !write.busy && !write.confirmed) {
       write.dismiss();
     }
+    setExiting(true);
     onClose();
-    returnFocusRef?.current?.focus({ preventScroll: true });
-  }
-
-  function close(force = false) {
-    if (!force && write.busy) return;
-    const element = dialog.current;
-    if (element?.open) element.close();
-    else handleClose();
   }
 
   async function confirm() {
-    if (write.busy || refreshing || composing.current || pending()) return;
+    if (closed.current || write.busy || refreshing || composing.current || pending()) return;
     const message = reason.trim();
     const receipt = await write.send<Task>(endpoint, "POST", message ? { reason: message } : {},
       result => `任务状态：${taskStates[result.status]}。执行资源以各轮终态回执为准。`);
     if (receipt) {
-      succeeded.current = true;
       setReason("");
       close(true);
     }
   }
 
-  if (!open) return null;
+  if (!open && !exiting) return null;
 
   return createPortal(
-    <dialog
-      ref={dialog}
+    <DialogSurface
+      open={open}
+      trigger={returnFocusRef?.current}
+      initialFocus={cancelButton}
+      busy={write.busy}
       className="ui-dialog task-stop-dialog"
       aria-label="停止任务"
       aria-describedby={summaryId}
-      onClose={event => {
-        if (event.currentTarget === event.target) handleClose();
-      }}
-      onCancel={event => {
-        event.preventDefault();
-        if (!composing.current) close();
-      }}
-      onClick={event => {
-        if (event.target === event.currentTarget) close();
-      }}
+      onDismiss={close}
+      onClose={() => { if (open) close(); }}
+      onExitComplete={() => setExiting(false)}
       onKeyDown={event => {
         if (event.key !== "Escape") return;
-        event.stopPropagation();
-        if (event.nativeEvent.isComposing || composing.current || event.nativeEvent.keyCode === 229) {
-          event.preventDefault();
-          return;
-        }
         event.preventDefault();
         close();
       }}
@@ -134,7 +110,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
           确认停止任务
         </Button>
       </footer>
-    </dialog>,
+    </DialogSurface>,
     document.body,
   );
 }

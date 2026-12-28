@@ -5,6 +5,8 @@ import { configurationPath, ProviderConnection, type ConnectionDraft } from "./P
 import { RunSummary } from "./RunSummary";
 import { CancelReceipt, RunCancel, matchesExecution } from "./RunCancel";
 import { RunUsage } from "./RunUsage";
+import { AlertBanner } from "../../ui/Alert";
+import { EmptyState } from "../../ui/EmptyState";
 import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
@@ -251,12 +253,9 @@ export function Providers({ context, write }: ViewProps) {
   const visibleCount = connectedVisible.length + foundVisible.length + moreVisible.length;
   const warnings = ([
     ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
-  ] as const).map(([source, result]) => result.error && <div key={source} className="ops-provider-error" role="alert">
-    <span>{source}加载失败：{result.error}</span>
-    <Button type="button" variant="link" disabled={result.loading} onClick={result.retry}>
-      {result.loading ? "正在读取…" : "重新读取" + source}
-    </Button>
-  </div>);
+  ] as const).map(([source, result]) => result.error && <AlertBanner key={source} size="sm" variant="danger"
+    className="ops-provider-error" title={<span className="ops-provider-error-text">{source}加载失败：{result.error}</span>}
+    action={{ label: result.loading ? "正在读取…" : "重新读取" + source, onClick: result.retry, disabled: result.loading }} />);
 
   if (picked) {
     const { installation, status, discovered } = picked.group;
@@ -307,11 +306,11 @@ export function Providers({ context, write }: ViewProps) {
     </p>}
     {warnings}
     {!anyLoaded ? !statuses.error && !installations.error && <p role="status">正在读取…</p> :
-      allRows.length === 0 ? <p className="muted">没有服务商检测记录。</p> : visibleCount > 0 ? <>
+      allRows.length === 0 ? <EmptyState compact announce={false} title="没有服务商检测记录。" /> : visibleCount > 0 ? <>
         {connectedVisible.length > 0 && <ProviderListSection label="已安装的受管 Agent" items={connectedVisible} onPick={pick} />}
         {foundVisible.length > 0 && <ProviderListSection label="本机已发现" hint="暂未接入工作区运行" items={foundVisible} onPick={pick} />}
         {moreVisible.length > 0 && <ProviderListSection label="更多 Agent" items={moreVisible} onPick={pick} />}
-      </> : <p className="muted">没有匹配“{trimmed}”的服务商。</p>}
+      </> : <EmptyState compact announce={false} variant="no-results" title={`没有匹配“${trimmed}”的服务商。`} />}
   </section>;
 }
 
@@ -336,7 +335,8 @@ function ProviderDetail({ connection, row, loading, unavailable, selector, inlin
     {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
     {status ? <ProviderSummary status={status} description={discovered?.description} inlineReceipt={inlineReceipt}
       website={website && <ProviderWebsite href={website} />} /> :
-      !installation?.discovery_only && !unavailable && <p role="status">{loading ? "正在读取检测状态…" : "暂无检测记录。"}</p>}
+      !installation?.discovery_only && !unavailable && (loading ? <p role="status">正在读取检测状态…</p> :
+        <EmptyState compact variant="no-results" title="暂无检测记录。" />)}
     {connection}
     {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> : selector}
     {status && <ProviderReport status={status} />}
@@ -451,7 +451,8 @@ export function Runs({ context, write }: ViewProps) {
       <Data {...runs} label="运行列表" data={page} error={wrongPage ? "记录与当前筛选范围不符。" : runs.error}>
         {page && (page.items.length ? <SessionDirectory items={page.items} members={memberLabels} selected={listed?.id ?? selected?.id}
           onPick={item => setSelected({ id: item.id, log: item })} /> :
-          <p className="log-empty" role="status">{runs.loading ? "正在读取运行列表…" : empty}</p>)}
+          runs.loading ? <p className="log-empty" role="status">正在读取运行列表…</p> :
+            <EmptyState compact variant="no-results" title={empty} />)}
       </Data>
       {wrongPage ? runs.firstControl : runs.controls}
     </>}>
@@ -526,7 +527,7 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
         memberLabel={memberLabel} onClose={() => {
           setRequested(false);
           (direct ? timeline : entry).current?.focus({ preventScroll: true });
-        }} /> : (trace.error || trace.data) ? <p role="alert">本轮追踪不可用，无法核对来源或查看权限。</p> : null)}
+        }} /> : (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title="本轮追踪不可用，无法核对来源或查看权限。" /> : null)}
     <TechnicalFacts rows={[
       ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
       ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
@@ -563,7 +564,7 @@ export function Reconcile({ context, write }: ViewProps) {
       {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
         <header>
           <h3>{attemptName(context, attempt)}</h3>
-          <Badge className="ui-badge" data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</Badge>
+          <Badge data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</Badge>
         </header>
         <div className="attempt-meta">
           <span>执行 {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?
@@ -577,9 +578,8 @@ export function Reconcile({ context, write }: ViewProps) {
           ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
           ["成员 ID", attempt.actor_id],
         ]} />
-      </article>) : !attempts.error && !attempts.loading && <p className="ops-empty reconcile-empty" role={settled.length ? undefined : "status"}>
-        {attempts.before ? "本页没有待对账的执行。" : "没有待对账的执行。"}
-      </p>}
+      </article>) : !attempts.error && !attempts.loading && <EmptyState compact announce={!settled.length}
+        variant="no-results" title={attempts.before ? "本页没有待对账的执行。" : "没有待对账的执行。"} />}
       {attempts.controls}
     </Data>
   </>;

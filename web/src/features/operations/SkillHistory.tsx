@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { importKind, matchesImport } from "../../api/skills";
 import type { SkillRollbackInput, SkillSnapshot, SkillVersions } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Data } from "../../ui/ReadState";
 import { SkillContents, SkillOrigin } from "./SkillRecord";
@@ -78,7 +79,7 @@ export function SkillHistory({ context, write, skill, target, locked, onSaved }:
           </>}
         </article>;
       })}
-      {data.items.length === 0 && <p className="ops-empty">暂无历史版本。</p>}
+      {data.items.length === 0 && <EmptyState compact announce={false} title="暂无历史版本。" />}
       <fieldset className="ops-fields" disabled={write.busy} onClick={() => setConfirming(undefined)}>
         {versions.controls}
       </fieldset>

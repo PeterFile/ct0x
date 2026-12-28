@@ -47,6 +47,7 @@ it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都
   fireEvent.keyDown(search(), { key: "Enter" });
   expect(button("Orbit")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(fields()).toEqual(original);
   fireEvent.click(button("应用选择"));
   expect(fields()).toEqual({ provider: "orbit", model: "group/model", thinking: "", account: "" });

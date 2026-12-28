@@ -24,7 +24,7 @@ export function useMemoryPage<T>(items: T[]) {
   const controls = pages > 1 && <Pagination variant="compact" aria-label="记忆分页" total={items.length}
     page={current + 1} pageSize={pageSize} onPageChange={move}
     compactSummary={<span role="status" tabIndex={-1} ref={summary}>第 {current + 1} / {pages} 页，共 {items.length} 条</span>} />;
-  return { start, first, controls, visible: items.slice(start, start + pageSize) };
+  return { start, first, controls, visible: items.slice(start, start + pageSize), reset: () => setPage(0) };
 }
 
 type Props = {

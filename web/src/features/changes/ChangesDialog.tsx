@@ -4,6 +4,7 @@ import { projectPath, query } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import type { FileChange, RunChanges, WorktreeDiffPage } from "../../api/types";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Badge } from "../../ui/Badge";
 import { openDialogStep } from "../../ui/dialogStep";
@@ -107,7 +108,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
                   <small><span className="change-file-source">{run.source === "native" ? "原目录" : "工作树"} </span>
                     {file.attribution === "isolated" ? "本轮改动" : "归属不确定"}</small>}
               </span>
-              <Badge className="ui-badge" data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
+              <Badge data-change={file.type} data-tone={changeTones[file.type]}>{changeLabels[file.type]}</Badge>
               {file.binary ? <small>二进制</small> : !sharedCount && <LineCounts files={[file]} />}
             </button>
           </li>)}</ul>
@@ -123,7 +124,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
           dialog.current?.close();
           onLocate(run.trigger_message_id);
         }}>定位触发消息</Button>}
-        <details className="changes-origin-details"><summary>查看来源标识</summary>
+        <Disclosure variant="plain" className="changes-origin-details" label="查看来源标识">
           <dl>{[
             ["执行者", run.member_id], ["执行时间", run.created_at], ["项目", run.project_id], ["频道", run.channel_id],
             ["任务", run.task_id], ["运行", run.run_id], ["执行尝试", run.attempt_id],
@@ -132,7 +133,7 @@ export default function ChangesDialog({ trigger, run, initialKey, onLocate, onSe
             ["触发消息", run.trigger_message_id], ["成员回复", run.reply_message_id], ["起始提交", sourceTree.base_commit],
             ["差异版本", sourceTree.revision],
           ].map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        </details>
+        </Disclosure>
       </footer>
     </div>
   </dialog>, document.body);

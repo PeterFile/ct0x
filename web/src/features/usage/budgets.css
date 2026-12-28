@@ -45,7 +45,7 @@
 }
 .budget-row button[aria-pressed] { background: var(--color-control); color: var(--color-heading); }
 .budget-row button[aria-pressed=true] { background: var(--color-selected); }
-.budgets p { font-size: var(--text-compact); margin: 0; }
+.budgets p:not(.ui-spend *) { font-size: var(--text-compact); margin: 0; }
 .budget-row > div:first-child {
   flex: 1 1 22rem;
   min-width: 0;
@@ -57,30 +57,24 @@
   padding-top: 12px;
   border-top: var(--border-rule);
 }
-.budget-row p { color: var(--color-muted); }
+.budget-row > div p { color: var(--color-muted); }
 .budget-balance { font-size: var(--text-compact); }
 .budget-balance[data-low=true], .budget-pending { color: var(--color-attention); }
-.budget-meter {
-  display: flex;
-  background: var(--color-rule);
-  height: 4px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  margin-block: 2px;
+.budget-row .ui-spend {
+  display: block;
+  flex: 1 1 22rem;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
 }
-.budget-meter i { flex: none; }
-.budget-breakdown { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.budget-breakdown span::before {
-  content: "";
-  display: inline-block;
-  margin-inline-end: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+.budget-row .ui-spend-title, .budget-row .ui-spend-subtitle, .budget-row .ui-spend-legend-item {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
-.budget-meter i:first-child, .budget-breakdown span:first-child::before { background: var(--color-success); }
-.budget-meter i:nth-child(2), .budget-breakdown span:nth-child(2)::before { background: var(--color-mention); }
-.budget-meter i:nth-child(3), .budget-breakdown span:nth-child(3)::before { background: var(--color-attention); }
+.budget-row .ui-spend-legend-item { min-width: 0; }
+.budget-row .ui-spend-total, .budget-row .ui-spend-remaining { overflow-wrap: anywhere; min-width: 0; }
+.budget-row .ui-spend-total { font-size: var(--text-title); }
+.budget-row .ui-spend-hero { margin-top: var(--space-2); }
+.budget-row .ui-spend-budget-section { margin-top: var(--space-1); }
 .budget-editor {
   display: grid;
   align-items: end;

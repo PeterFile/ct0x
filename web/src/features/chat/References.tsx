@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { errorText, pendingWrites, query, request } from "../../api/client";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Message, MessageReference, Task, TaskWorkInput } from "../../api/types";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
@@ -38,10 +39,11 @@ function shortPath(item: FileItem, items: MessageReference[]) {
 function FileReference({ item, items }: { item: FileItem; items: MessageReference[] }) {
   const tail = shortPath(item, items);
   if (!tail) return <span className="reference-file">{item.copy_name} <code>{item.path}</code></span>;
-  return <details className="reference-file">
-    <summary aria-label={label(item)}>{item.copy_name}<span> <code>{tail}</code></span><Icon name="down" size={13} /></summary>
+  return <Disclosure variant="plain" className="reference-file" chevron={false}
+    summaryProps={{ "aria-label": label(item) }}
+    label={<>{item.copy_name}<span> <code>{tail}</code></span><Icon name="down" size={13} /></>}>
     <code>{item.path}</code>
-  </details>;
+  </Disclosure>;
 }
 
 export function ReferenceList({ items, onRemove, onOpenTask, linked }: {
@@ -273,10 +275,9 @@ export function SyncMessage({ path, names, message, close, returnFocus }: {
 
   return <PickerDialog title="同步到子区" layer={layer} returnFocus={returnFocus}>
     <div className="sync-original" aria-label="原消息">
-      {content.length > 86 ? <details>
-        <summary>{content.slice(0, 80)}…</summary>
+      {content.length > 86 ? <Disclosure variant="plain" label={content.slice(0, 80) + "…"}>
         <p>{content}</p>
-      </details> : <p>{content || "原消息"}</p>}
+      </Disclosure> : <p>{content || "原消息"}</p>}
       {!!message.references?.length && <div className="sync-references">
         <span>原消息引用</span><ReferenceList items={message.references} />
       </div>}
