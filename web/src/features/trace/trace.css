@@ -584,7 +584,7 @@ button.trace-row:focus-visible { outline-offset: -2px; }
 .trace-legend .trace-running-legend {
   color: var(--color-secondary);
 }
-.trace-empty { padding: 28px var(--trace-gap); color: var(--color-muted); text-align: center; text-wrap: balance; }
+.trace-dialog .trace-empty { padding: 28px var(--trace-gap); color: var(--color-muted); text-align: center; text-wrap: balance; }
 .trace-playback {
   border-top: var(--trace-border);
   background: var(--color-trace-panel);

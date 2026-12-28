@@ -2832,3 +2832,59 @@ it("委派目标切回普通聊天后手动补充到当前对话只清除已发�
   await waitFor(() => expect(posts).toEqual([{ content: "补充一条新信息", recipient_member_ids: [member.id], steer_turn_id: "chat" }]));
   await waitFor(() => expect(field).toHaveValue(""));
 });
+
+it("消息流跨消息悬停热切换同一时刻仅开一张只读卡，输入草稿不破坏历史正文节点且零悬停请求", async () => {
+  const first: Message = {
+    ...message, id: "hc-1", sequence: 1, content: "请 @林青 检查 https://docs.example.com/spec",
+    recipient_member_ids: [member.id],
+  };
+  const second: Message = {
+    ...message, id: "hc-2", sequence: 2, content: "已关联 #导出月报 CSV",
+    references: [{ kind: "task", task_id: "t1", title: "导出月报 CSV", revision: 2 }],
+  };
+  const task: Task = {
+    ...scope, id: "t1", title: "导出月报 CSV", status: "running", revision: 2, assignee_member_id: member.id,
+    created_at: message.created_at,
+  };
+  const fetcher = vi.fn(async () => page(first, second));
+  vi.stubGlobal("fetch", fetcher);
+
+  render(<Chat {...chat([member]).props} tasksById={new Map([[task.id, task]])} />);
+  await screen.findByText(/检查/);
+  const callsAfterLoad = fetcher.mock.calls.length;
+
+  const mention = document.querySelector('mark[data-member-id="a"]')!;
+  const taskRef = document.querySelector('span[data-task-id="t1"]')!;
+  const link = screen.getByRole("link", { name: "https://docs.example.com/spec" });
+  expect(mention).toBeTruthy();
+  expect(taskRef).toBeTruthy();
+
+  const field = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(field, { target: { value: "正在输入草稿" } });
+  expect(document.querySelector('mark[data-member-id="a"]')).toBe(mention);
+  expect(document.querySelector('span[data-task-id="t1"]')).toBe(taskRef);
+
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toBeInTheDocument();
+
+    fireEvent.pointerLeave(mention, { pointerType: "mouse" });
+    fireEvent.pointerEnter(taskRef, { pointerType: "mouse", buttons: 0 });
+    expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
+    act(() => vi.advanceTimersByTime(60));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" })).toBeInTheDocument();
+
+    fireEvent.pointerLeave(taskRef, { pointerType: "mouse" });
+    fireEvent.pointerEnter(link, { pointerType: "mouse", buttons: 0 });
+    act(() => vi.advanceTimersByTime(60));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(screen.getByRole("dialog", { name: "外部链接预览 docs.example.com" })).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(fetcher.mock.calls.length).toBe(callsAfterLoad);
+});

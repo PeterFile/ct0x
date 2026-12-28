@@ -11,7 +11,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Disclosure } from "../../ui/Accordion";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface } from "../../ui/Dialog";
 import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
@@ -107,20 +107,17 @@ function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, on
   const [source, setSource] = useState<"channel" | "schedules">(children ? "channel" : "schedules");
   const schedules = source === "schedules" ? onPlan : undefined;
   useLayoutEffect(() => {
-    const restore = openDialogStep(dialog.current!, trigger);
-    (search?.current ?? dialog.current?.querySelector("select"))?.focus();
+    const node = dialog.current!;
+    if (!search?.current) node.querySelector("select")?.focus();
     return () => {
-      restore();
-      if (!trigger.isConnected) fallback?.current?.focus({ preventScroll: true });
+      if (trigger.isConnected || !fallback?.current) return;
+      if (node.open) node.close();
+      fallback.current.focus({ preventScroll: true });
     };
   }, [trigger, fallback, search]);
 
-  return <dialog ref={dialog} className="ui-dialog dead-letters" aria-label="死信中心" onCancel={event => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (schedules || !onCancel) onClose();
-    else onCancel();
-  }}>
+  return <DialogSurface open ref={dialog} trigger={trigger} initialFocus={search} dismissOnBackdrop={false}
+    className="ui-dialog dead-letters" aria-label="死信中心" onDismiss={schedules || !onCancel ? onClose : onCancel}>
     <header className="ui-dialog-header">
       <h2>死信中心</h2>
       <span>{schedules ? (children ? "整个工作区" : "定时工作 · 整个工作区") : channelName && "#" + channelName}</span>
@@ -130,7 +127,7 @@ function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, on
       items={[{ value: "channel", label: "频道消息", disabled: busy }, { value: "schedules", label: "定时工作", disabled: busy }]}
       onChange={setSource} />}
     {schedules ? <ScheduleFailures onPlan={id => { onClose(); schedules(id); }} /> : children}
-  </dialog>;
+  </DialogSurface>;
 }
 
 export function ScheduleDeadLetters({ onPlan }: { onPlan: (id: string) => void }) {

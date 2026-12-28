@@ -3,6 +3,10 @@
   display: inline-block;
 }
 
+.ui-hover-card-root[data-portal="true"] {
+  display: inline;
+}
+
 .ui-hover-card {
   z-index: var(--layer-popover, 20);
   box-sizing: border-box;

@@ -93,6 +93,17 @@ button.schedule-summary[aria-expanded="true"] { background: var(--color-selected
   font-weight: var(--weight-medium);
 }
 .schedule-editor select { width: 100%; }
+.schedule-target {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  flex-wrap: wrap;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  line-height: 1.5;
+}
+.schedule-target p { flex: 1 1 16rem; }
+.schedule-target [role="alert"] { color: var(--color-warning); }
 .schedule-week {
   display: flex;
   gap: var(--space-1) var(--space-3);
@@ -139,5 +150,5 @@ button.schedule-summary[aria-expanded="true"] { background: var(--color-selected
   .schedules .page-heading button { padding-inline: var(--space-2); }
 }
 @media (pointer: coarse) {
-  .schedules button, .schedule-editor button, .schedule-consent label, .schedule-week label { min-height: 2.5rem; }
+  .schedules button, .schedule-editor button, .schedule-editor select, .schedule-consent label, .schedule-week label { min-height: 2.5rem; }
 }

@@ -1,4 +1,4 @@
-import { isValidElement, memo, useEffect, useRef, useState } from "react";
+import { isValidElement, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Nodes } from "mdast";
@@ -8,9 +8,10 @@ import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import { errorText, request } from "../../api/client";
-import type { FileContent } from "../../api/types";
-import { highlightMentions, type RecipientNames } from "./mentions";
 import { AlertBanner } from "../../ui/Alert";
+import type { FileContent, Member, MessageReference, Task } from "../../api/types";
+import { highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
+import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Icon } from "../../Icon";
@@ -139,18 +140,39 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
-export const MessageContent = memo(function MessageContent({ content, path, onPreview, recipients, names, discussion, staticLinks }: {
+export const MessageContent = memo(function MessageContent({
+  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks,
+}: {
   staticLinks?: boolean;
   discussion?: boolean;
   recipients?: readonly string[];
   names?: RecipientNames;
+  references?: readonly MessageReference[];
+  members?: ReadonlyMap<string, Member>;
+  tasks?: ReadonlyMap<string, Task>;
+  hoverPreviews?: boolean;
   content: string;
   path: string;
   onPreview?: (reference: PreviewReference) => void;
 }) {
-  const plugins = discussion && /^## 方案[ \t]*\r?\n/.test(content) ? planPlugins : rehypePlugins;
+  const showPreviews = Boolean(hoverPreviews && !staticLinks);
+  const taskReferences = useMemo(() => {
+    const map = new Map<string, TaskReferenceItem>();
+    for (const item of references ?? []) {
+      if (item.kind === "task" && !map.has(item.task_id)) map.set(item.task_id, item);
+    }
+    return map;
+  }, [references]);
+  const isPlan = Boolean(discussion && /^## 方案[ \t]*\r?\n/.test(content));
+  const activeRehypePlugins = useMemo(() => {
+    const base = isPlan ? planPlugins : rehypePlugins;
+    const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names)] : [];
+    const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
+    return mentionPlugin.length || taskPlugin.length ? [...base, ...mentionPlugin, ...taskPlugin] : base;
+  }, [isPlan, recipients, names, taskReferences.size, references]);
+
   return <div className="chat-markdown">
-    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={recipients?.length && names ? [...plugins, highlightMentions(recipients, names)] : plugins} skipHtml
+    <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
       urlTransform={(url, key) => staticLinks ? "" : previewURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
       components={{
         a: ({ href, children }) => {
@@ -161,7 +183,37 @@ export const MessageContent = memo(function MessageContent({ content, path, onPr
             return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
           }
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
-          return href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <>{children}</>;
+          if (!href) return <>{children}</>;
+          if (showPreviews && webURL(href)) return <LinkHoverCard href={href}>{children}</LinkHoverCard>;
+          return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
+        },
+        mark: ({ node: _node, children, ...props }) => {
+          const memberId = (props as Record<string, unknown>)["data-member-id"];
+          const member = showPreviews && typeof memberId === "string" ? members?.get(memberId) : undefined;
+          if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
+          const displayName = names?.get(memberId)?.recipient ?? member.name ?? "成员";
+          return (
+            <MemberHoverCard
+              member={member}
+              displayName={displayName}
+              trigger={<mark {...props} tabIndex={0}>{children}</mark>}
+            />
+          );
+        },
+        span: ({ node: _node, children, ...props }) => {
+          const taskId = (props as Record<string, unknown>)["data-task-id"];
+          if (!showPreviews || typeof taskId !== "string") return <span {...props}>{children}</span>;
+          const task = tasks?.get(taskId);
+          const reference = taskReferences.get(taskId);
+          if (!task && !reference) return <span {...props}>{children}</span>;
+          return (
+            <TaskHoverCard
+              task={task}
+              reference={reference}
+              names={names}
+              trigger={<span {...props} tabIndex={0}>{children}</span>}
+            />
+          );
         },
         img: ({ src, alt }) => {
           const name = alt || "图片";

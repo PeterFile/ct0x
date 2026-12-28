@@ -414,7 +414,7 @@
 .ops .ops-provider-index:focus-visible, .ops .ops-provider-detail:focus-visible { outline-offset: 4px; }
 .ops .ops-provider-row { scroll-margin-block: var(--space-1); }
 .ops .ops-provider-detail > .ops-return { display: inline-flex; align-items: center; gap: 6px; }
-.ops-provider-toolbar, .ops-provider-results, .ops-provider-error {
+.ops-provider-toolbar, .ops-provider-results {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -428,13 +428,13 @@
   flex: none;
 }
 .ops-provider-search { flex: 1 1 14rem; }
-.ops-provider-results, .ops-provider-error {
+.ops-provider-results {
   justify-content: space-between;
   font-size: var(--text-compact);
   font-variant-numeric: tabular-nums;
 }
-.ops-provider-error > span { flex: 1 1 16rem; color: var(--color-warning); max-height: 24dvh; overflow: auto; }
-.ops-provider-results button, .ops-provider-error button { min-height: var(--control-height-sm); }
+.ops-provider-error-text { display: block; max-height: 24dvh; overflow: auto; }
+.ops-provider-results button { min-height: var(--control-height-sm); }
 .ops .ops-provider-group { gap: 6px; }
 .ops-provider-group-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 .ops-provider-group-head > h3 {
@@ -850,9 +850,11 @@
   vertical-align: 0;
   color: currentColor;
 }
-.task-activity-title .task-more-trigger {
+.task-activity-title > .ui-dropdown-root {
   margin-inline-start: auto;
   flex: none;
+}
+.task-activity-title .task-more-trigger {
   width: 28px;
   height: 28px;
   justify-content: center;

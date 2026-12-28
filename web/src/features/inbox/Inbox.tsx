@@ -3,6 +3,7 @@ import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
+import { DialogSurface } from "../../ui/Dialog";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { formatDateTime, formatShortDateTime } from "../../ui/format";
@@ -595,18 +596,17 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     value, label: tabs[value], count: totals[value] || undefined,
   }));
 
+  const [prior] = useState(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+    ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]'));
   useLayoutEffect(() => {
     const node = dialog.current!;
-    const prior = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-      ? document.activeElement : document.querySelector<HTMLElement>('[data-route="inbox"]');
-    node.showModal();
     node.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     return () => {
-      node.close();
-      const back = prior?.isConnected ? prior : document.querySelector<HTMLElement>('[data-route="inbox"]');
-      back?.focus({ preventScroll: true });
+      if (prior?.isConnected) return;
+      if (node.open) node.close();
+      document.querySelector<HTMLElement>('[data-route="inbox"]')?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [prior]);
 
   async function markRead(source?: InboxChannel | DirectChat) {
     if (write.busy) return;
@@ -630,9 +630,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     setResult("saved");
   }
 
-  return <dialog ref={dialog} className="inbox-popover" aria-label="收件箱"
-    onCancel={event => { if (event.target === event.currentTarget) { event.preventDefault(); onClose(); } }}
-    onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
+  return <DialogSurface open ref={dialog} trigger={prior} className="inbox-popover" aria-label="收件箱" onDismiss={onClose}>
     <div className="inbox-panel">
       <header>
         <h1>收件箱</h1>
@@ -700,7 +698,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
         </Data>
       </Tabs>
     </div>
-  </dialog>;
+  </DialogSurface>;
 }
 
 const reminderKey = "aw:v1:decision-reminders";

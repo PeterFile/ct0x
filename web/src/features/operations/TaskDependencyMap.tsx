@@ -1,12 +1,9 @@
-import { useId, useLayoutEffect, useMemo, useRef } from "react";
+import { useMemo } from "react";
+import { Icon } from "../../Icon";
 import type { TaskGraphNode } from "../../api/types";
+import { WorkflowStudio, type WorkflowNode, type WorkflowState } from "../../ui/WorkflowStudio";
 import { StatusMark } from "./StatusMark";
 import { taskStatusLabel, taskStatusState } from "./task-status";
-
-const width = 136;
-const height = 78;
-const column = width + 16;
-const row = height + 42;
 
 export function indexTasks(nodes: TaskGraphNode[]) {
   const tasks = new Map(nodes.map(node => [node.id, node]));
@@ -31,7 +28,7 @@ export function downstream(graph: Graph, id: string) {
   return ids;
 }
 
-function layout({ tasks, children }: Graph, selected: string) {
+function taskLayers({ tasks, children }: Graph, selected: string) {
   const visible = new Set([selected]);
   for (const id of visible) {
     for (const parent of tasks.get(id)?.depends_on ?? []) visible.add(parent);
@@ -46,10 +43,8 @@ function layout({ tasks, children }: Graph, selected: string) {
     if (!node.depends_on.length) first.push(node);
   }
   const layers: TaskGraphNode[][] = [];
-  let columns = 0;
   for (let layer = first; layer.length;) {
     layers.push(layer);
-    columns = Math.max(columns, layer.length);
     const next: TaskGraphNode[] = [];
     for (const task of layer) {
       for (const id of children.get(task.id) ?? []) {
@@ -61,59 +56,49 @@ function layout({ tasks, children }: Graph, selected: string) {
     layer = next;
   }
 
-  const positions = new Map<string, { x: number; y: number; node: TaskGraphNode }>();
-  layers.forEach((layer, level) => layer.forEach((node, i) => {
-    positions.set(node.id, { node, x: (columns - layer.length) * column / 2 + i * column, y: level * row });
-  }));
-  const edges = [];
-  let canvasWidth = columns * column - 16;
-  for (const { x, y, node } of positions.values()) {
-    const parents = node.depends_on.map(id => positions.get(id)!).sort((a, b) => a.x - b.x);
-    for (const [i, parent] of parents.entries()) {
-      const startX = parent.x + width / 2;
-      const startY = parent.y + height;
-      const endX = x + 12 + (width - 24) * (i + 1) / (node.depends_on.length + 1);
-      const endY = y - 3;
-      const skip = parent.y + row !== y;
-      if (skip) canvasWidth += 12;
-      const path = skip
-        ? `M${startX} ${startY} V${startY + 12} H${canvasWidth - 2} V${endY - 12} H${endX} V${endY}`
-        : `M${startX} ${startY} C${startX} ${startY + 22} ${endX} ${endY - 22} ${endX} ${endY}`;
-      edges.push({ from: parent.node.id, to: node.id, path });
-    }
+  return layers;
+}
+
+function progressState(node: TaskGraphNode): WorkflowState {
+  switch (taskStatusState(node)) {
+    case "completed": return "done";
+    case "running": return "running";
+    case "failed":
+    case "dependency_failed":
+    case "stopped":
+    case "blocked": return "failed";
+    default: return "queued";
   }
-  return { positions, edges, canvasWidth, canvasHeight: (layers.length - 1) * row + height };
 }
 
 export function TaskDependencyMap({ graph, selected, onSelect, disabled }: {
   graph: Graph; selected: string; onSelect: (id: string) => void; disabled: boolean;
 }) {
-  const marker = useId();
-  const current = useRef<HTMLButtonElement>(null);
-  const { positions, edges, canvasWidth, canvasHeight } = useMemo(() => layout(graph, selected), [graph, selected]);
-  useLayoutEffect(() => {
-    current.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [selected]);
-  return <div className="dependency-map" role="group" aria-label="任务关系，箭头从前置任务指向下游任务">
-    <div className="dependency-canvas" style={{ width: canvasWidth, height: canvasHeight }}>
-      <svg width={canvasWidth} height={canvasHeight} aria-hidden="true">
-        <defs><marker id={marker} markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-          <path d="M0 0L6 3L0 6Z" fill="var(--color-secondary)" />
-        </marker></defs>
-        {edges.map(({ from, to, path }) => <path key={JSON.stringify([from, to])} d={path}
-          stroke={from === selected || to === selected ? "var(--color-link)" : "var(--color-muted)"}
-          strokeWidth="1.5" fill="none" markerEnd={`url(#${marker})`} />)}
-      </svg>
-      {[...positions.values()].map(({ node, x, y }) => {
-        const parents = node.depends_on.map(id => graph.tasks.get(id)?.title).join("、");
-        return <button key={node.id} type="button" ref={node.id === selected ? current : null}
-          disabled={disabled} aria-label={`选择任务 ${node.title}`} aria-pressed={node.id === selected}
-          aria-description={taskStatusLabel(node) + (parents ? "，前置任务为" + parents : "，没有前置任务")}
-          style={{ left: x, top: y, width, height }} onClick={() => onSelect(node.id)}>
-          <span>{node.title}</span>
-          <small><StatusMark state={taskStatusState(node)} />{taskStatusLabel(node)}</small>
-        </button>;
-      })}
-    </div>
-  </div>;
+  const layers = useMemo(() => taskLayers(graph, selected).map(layer => layer.map((node): WorkflowNode => {
+    const parents = node.depends_on.map(id => graph.tasks.get(id)?.title).join("、");
+    const state = progressState(node);
+    return {
+      id: node.id, title: node.title, subtitle: taskStatusLabel(node), state,
+      icon: state === "running" || state === "done" ? <Icon name="tasks" size={18} /> : <StatusMark state={taskStatusState(node)} />,
+      label: "选择任务 " + node.title,
+      description: taskStatusLabel(node) + (parents ? "，前置任务为" + parents : "，没有前置任务"),
+      inputs: node.depends_on.map(from => ({ from, active: from === selected || node.id === selected })),
+    };
+  })), [graph, selected]);
+  const current = graph.tasks.get(selected);
+  if (!current) return null;
+  const steps = current.depends_on.flatMap(id => {
+    const parent = graph.tasks.get(id);
+    return parent ? [{ id, title: parent.title, detail: taskStatusLabel(parent), state: progressState(parent) }] : [];
+  });
+  const done = steps.filter(step => step.state === "done").length;
+  const total = current.depends_on.length;
+  return <WorkflowStudio className="dependency-map" aria-label="任务关系，箭头从前置任务指向下游任务"
+    title={current.title} subtitle={taskStatusLabel(current)} arrows layers={layers}
+    selected={selected} onSelect={onSelect} disabled={disabled}
+    run={total ? {
+      title: "前置任务进度", state: done === total ? "done" : "queued",
+      status: done === total ? "全部完成" : "未全部完成",
+      value: done / total * 100, valueText: `已完成 ${done} / ${total}`, steps,
+    } : undefined} />;
 }

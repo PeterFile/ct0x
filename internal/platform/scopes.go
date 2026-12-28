@@ -73,13 +73,21 @@ func (s *Service) CreateChannel(ctx context.Context, project domain.ID, in domai
 	})
 }
 
-func (s *Service) insertChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
+func createEmptyChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
 	channel := domain.Channel{ID: newID(), ProjectID: project, ChannelInput: in, CreatedAt: now()}
 	if err := tx.InsertChannel(channel); err != nil {
 		return channel, err
 	}
+	emit(events, domain.EventChannel, domain.Scope{ProjectID: project, ChannelID: channel.ID}, channel.ID)
+	return channel, nil
+}
+
+func (s *Service) insertChannel(tx domain.Transaction, events *[]domain.Event, project domain.ID, in domain.ChannelInput) (domain.Channel, error) {
+	channel, err := createEmptyChannel(tx, events, project, in)
+	if err != nil {
+		return channel, err
+	}
 	scope := domain.Scope{ProjectID: project, ChannelID: channel.ID}
-	emit(events, domain.EventChannel, scope, channel.ID)
 	setup, err := s.channelSetup(tx, scope)
 	if err != nil {
 		return channel, err

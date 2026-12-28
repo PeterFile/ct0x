@@ -1,0 +1,127 @@
+.msg-hover-surface {
+  padding: 12px 14px;
+}
+
+.msg-hover-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  color: var(--fg);
+  font-size: var(--text-compact);
+  line-height: var(--leading-body);
+}
+
+.msg-hover-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.msg-hover-head > .avatar-art {
+  flex: none;
+}
+
+.msg-hover-title-group {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.msg-hover-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msg-hover-title-row strong {
+  min-width: 0;
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.msg-hover-title {
+  color: var(--color-heading);
+}
+
+.msg-hover-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--fg-muted);
+}
+
+.msg-hover-desc {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: var(--text-compact);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.msg-hover-detail {
+  margin: 0;
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+.msg-hover-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  color: var(--fg-subtle);
+  font-size: var(--text-meta);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.msg-hover-url {
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  border: 1px solid var(--border-soft);
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.msg-hover-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning-text);
+  font-size: var(--text-meta);
+  line-height: 1.45;
+}
+
+.msg-hover-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.msg-hover-note {
+  margin: 0;
+  color: var(--fg-subtle);
+  font-size: var(--text-meta);
+}

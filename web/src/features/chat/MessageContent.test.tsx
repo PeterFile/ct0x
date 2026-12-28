@@ -1,12 +1,20 @@
-import { useState } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Profiler, memo, useState } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import type { Member, MessageReference, Task } from "../../api/types";
+import { MemberActivity } from "../members/MemberActivity";
+import { HoverCardGroup } from "../../ui/HoverCard";
+import { recipientNames } from "./mentions";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it("读取附件失败保留错误，可在原处重读，取得完整文件前不显示下载", async () => {
   const createObjectURL = vi.fn().mockReturnValue("blob:preview");
@@ -151,4 +159,230 @@ it("预览标题先获焦，关闭时中止读取，退场结束再释放下载�
   finish();
   await waitFor(() => expect(link).not.toBeInTheDocument());
   expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:preview");
+});
+
+it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读预览，零悬停请求并抵御对抗性 Markdown 边界", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const fetchSpy = vi.fn();
+  vi.stubGlobal("fetch", fetchSpy);
+
+  const scope = { project_id: "p1", channel_id: "c1" };
+  const activeMember: Member = {
+    ...scope, id: "m1", name: "林青", role: "前端架构", provider_id: "codex", model: "gpt-5",
+    status: "active", join_kind: "manual", created_at: "2026-12-01T00:00:00Z",
+  };
+  const dupA: Member = { ...activeMember, id: "m2", name: "周明", role: "后端" };
+  const dupB: Member = { ...activeMember, id: "m3", name: "周明", role: "测试" };
+  const leftMember: Member = { ...activeMember, id: "m4", name: "旧人", role: "设计", status: "left" };
+  const allMembers = [activeMember, dupA, dupB, leftMember];
+  const names = recipientNames(allMembers);
+  const memberById = new Map(allMembers.map(item => [item.id, item]));
+  const tasks: Task[] = [
+    { ...scope, id: "t1", title: "导出月报 CSV", description: "校验所有汇总列与币种格式", status: "running", revision: 2, assignee_member_id: "m1", created_at: "2026-12-10T00:00:00Z" },
+    { ...scope, id: "t2", title: "修复 (v2) 接口！", status: "completed", revision: 4, created_at: "2026-12-11T00:00:00Z" },
+    { ...scope, id: "t3", title: "导出月报", status: "queued", revision: 1, created_at: "2026-12-09T00:00:00Z" },
+  ];
+  const tasksById = new Map(tasks.map(item => [item.id, item]));
+  const references: MessageReference[] = [
+    { kind: "task", task_id: "t1", title: "导出月报 CSV", revision: 2 },
+    { kind: "task", task_id: "t2", title: "修复 (v2) 接口！", revision: 4 },
+    { kind: "task", task_id: "t3", title: "导出月报", revision: 1 },
+  ];
+  const path = "/api/v1/projects/p1/channels/c1";
+  const attachmentUrl = `${path}/attachments/a1/content`;
+  const content = [
+    "# 标题不应触发",
+    "请 @林青 跟进 #导出月报 CSV 与 #修复 (v2) 接口！，不要碰 #fff 或 #手打未引用 或 foo#导出月报 CSV。",
+    "对比同名前缀 #导出月报 ，以及 `@林青 #导出月报 CSV` 与 [链接里 #导出月报 CSV](https://docs.example.com/guide?tab=1)。",
+    "警惕钓鱼 [https://safe.example/doc](https://evil.test/login) 与 [纯文本入口](http://legacy.example.org/raw) 与 [页内跳转](#sec-1) 与 [附件.md](" + attachmentUrl + ")。",
+    "```md\n@林青 #导出月报 CSV\n```",
+  ].join("\n\n");
+
+  const { container } = render(
+    <MemberActivity runs={new Map()} fresh offline={false} decisions={[]}>
+      <HoverCardGroup>
+        <MessageContent
+          content={content}
+          path={path}
+          onPreview={vi.fn()}
+          recipients={["m1", "m2", "m4"]}
+          names={names}
+          references={references}
+          members={memberById}
+          tasks={tasksById}
+          hoverPreviews
+        />
+      </HoverCardGroup>
+    </MemberActivity>,
+  );
+
+  const heading = container.querySelector("h1")!;
+  expect(heading).toHaveTextContent("标题不应触发");
+  expect(heading.querySelector("[data-task-id]")).toBeNull();
+
+  const mentionBar = container.querySelector(".message-mentions")!;
+  expect(mentionBar).toHaveTextContent("@周明 后端");
+  expect(mentionBar).toHaveTextContent("@旧人（已退出）");
+  expect(mentionBar.querySelector("[data-member-id]")).toBeNull();
+  for (const span of mentionBar.querySelectorAll("span")) {
+    fireEvent.pointerEnter(span, { pointerType: "mouse", buttons: 0 });
+  }
+  act(() => vi.advanceTimersByTime(400));
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  const codeElements = container.querySelectorAll("code, pre");
+  for (const code of codeElements) {
+    expect(code.querySelector("[data-member-id], [data-task-id]")).toBeNull();
+  }
+
+  const inlineMark = container.querySelector('mark[data-member-id="m1"]')!;
+  expect(inlineMark).toHaveTextContent("@林青");
+  fireEvent.click(inlineMark);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.pointerEnter(inlineMark, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(300));
+  const memberCard = screen.getByRole("dialog", { name: "成员预览 林青" });
+  expect(memberCard).toHaveTextContent("前端架构");
+  expect(memberCard).toHaveTextContent("codex");
+  expect(within(memberCard).queryByRole("button")).toBeNull();
+  expect(within(memberCard).queryByRole("link")).toBeNull();
+
+  const taskNodes = container.querySelectorAll("[data-task-id]");
+  expect([...taskNodes].map(el => [el.getAttribute("data-task-id"), el.textContent])).toEqual([
+    ["t1", "#导出月报 CSV"],
+    ["t2", "#修复 (v2) 接口！"],
+    ["t3", "#导出月报"],
+  ]);
+  fireEvent.pointerLeave(inlineMark, { pointerType: "mouse" });
+  fireEvent.pointerEnter(taskNodes[0], { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(60));
+  expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
+  const taskCard = screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" });
+  expect(taskCard).toHaveTextContent("进行中");
+  expect(taskCard).toHaveTextContent("校验所有汇总列与币种格式");
+  expect(taskCard).toHaveTextContent("负责人 林青");
+  expect(within(taskCard).queryByRole("button")).toBeNull();
+  expect(within(taskCard).queryByRole("link")).toBeNull();
+
+  const phishLink = screen.getByRole("link", { name: "https://safe.example/doc" });
+  expect(phishLink).toHaveAttribute("href", "https://evil.test/login");
+  expect(phishLink).toHaveAttribute("target", "_blank");
+  fireEvent.pointerLeave(taskNodes[0], { pointerType: "mouse" });
+  fireEvent.pointerEnter(phishLink, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(60));
+  const linkCard = screen.getByRole("dialog", { name: "外部链接预览 evil.test" });
+  expect(linkCard).toHaveTextContent("HTTPS");
+  expect(linkCard).toHaveTextContent("/login");
+  expect(linkCard).toHaveTextContent("显示域名（safe.example）与实际目标域名不一致");
+  expect(within(linkCard).queryByRole("button")).toBeNull();
+  expect(within(linkCard).queryByRole("link")).toBeNull();
+
+  const httpLink = screen.getByRole("link", { name: "纯文本入口" });
+  fireEvent.pointerLeave(phishLink, { pointerType: "mouse" });
+  fireEvent.pointerEnter(httpLink, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(60));
+  const httpCard = screen.getByRole("dialog", { name: "外部链接预览 legacy.example.org" });
+  expect(httpCard).toHaveTextContent("HTTP");
+  expect(httpCard).toHaveTextContent("未加密连接（http）");
+  expect(httpCard).not.toHaveTextContent("不一致");
+
+  const anchorLink = screen.getByRole("link", { name: "页内跳转" });
+  expect(anchorLink.closest(".ui-hover-card-root")).toBeNull();
+  const attachmentButton = screen.getByRole("button", { name: "附件.md" });
+  expect(attachmentButton.closest(".ui-hover-card-root")).toBeNull();
+
+  expect(fetchSpy).not.toHaveBeenCalled();
+});
+
+it("staticLinks 为 true 时不挂载任何 HoverCard，且未打开卡片时 MemberActivity 更新不击穿 MessageContent memo", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  const scope = { project_id: "p1", channel_id: "c1" };
+  const member: Member = {
+    ...scope, id: "m1", name: "林青", role: "工程", status: "active", join_kind: "manual", created_at: "2026-12-01T00:00:00Z",
+  };
+  const names = recipientNames([member]);
+  const membersMap = new Map([[member.id, member]]);
+  const recipients = ["m1"];
+  const references: MessageReference[] = [{ kind: "task", task_id: "t1", title: "核对样本" }];
+  const tasksMap = new Map<string, Task>([["t1", { ...scope, id: "t1", title: "核对样本", status: "running", revision: 1, created_at: "2026-12-01T00:00:00Z" }]]);
+  const onPreview = vi.fn();
+
+  const staticView = render(
+    <MessageContent
+      content="查看 @林青 #核对样本 [外链](https://example.com/a)"
+      path="/api/v1/projects/p1/channels/c1"
+      recipients={recipients}
+      names={names}
+      references={references}
+      members={membersMap}
+      tasks={tasksMap}
+      hoverPreviews
+      staticLinks
+    />,
+  );
+  expect(staticView.container.querySelector(".ui-hover-card-root")).toBeNull();
+  staticView.unmount();
+
+  const membersGetSpy = vi.spyOn(membersMap, "get");
+  const tasksGetSpy = vi.spyOn(tasksMap, "get");
+  let subtreeRenderCount = 0;
+  const GuardedSubtree = memo(function GuardedSubtree() {
+    return (
+      <Profiler id="msg" onRender={() => { subtreeRenderCount += 1; }}>
+        <MessageContent
+          content="请 @林青 确认 #核对样本"
+          path="/api/v1/projects/p1/channels/c1"
+          onPreview={onPreview}
+          recipients={recipients}
+          names={names}
+          references={references}
+          members={membersMap}
+          tasks={tasksMap}
+          hoverPreviews
+        />
+      </Profiler>
+    );
+  });
+
+  function Harness({ tick, offline }: { tick: number; offline: boolean }) {
+    return (
+      <MemberActivity runs={new Map()} fresh offline={offline} decisions={[]}>
+        <span data-testid="tick">{tick}</span>
+        <HoverCardGroup>
+          <MessageContent
+            content="请 @林青 确认 #核对样本"
+            path="/api/v1/projects/p1/channels/c1"
+            onPreview={onPreview}
+            recipients={recipients}
+            names={names}
+            references={references}
+            members={membersMap}
+            tasks={tasksMap}
+            hoverPreviews
+          />
+          <GuardedSubtree />
+        </HoverCardGroup>
+      </MemberActivity>
+    );
+  }
+
+  const view = render(<Harness tick={0} offline={false} />);
+  const initialMemberLookups = membersGetSpy.mock.calls.length;
+  const initialTaskLookups = tasksGetSpy.mock.calls.length;
+  expect(initialMemberLookups).toBeGreaterThan(0);
+  expect(initialTaskLookups).toBeGreaterThan(0);
+  expect(subtreeRenderCount).toBe(1);
+
+  view.rerender(<Harness tick={1} offline={true} />);
+  view.rerender(<Harness tick={2} offline={false} />);
+  expect(membersGetSpy).toHaveBeenCalledTimes(initialMemberLookups);
+  expect(tasksGetSpy).toHaveBeenCalledTimes(initialTaskLookups);
+  expect(subtreeRenderCount).toBe(1);
+
+  const mention = view.container.querySelector('mark[data-member-id="m1"]')!;
+  fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
+  act(() => vi.advanceTimersByTime(300));
+  expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("空闲");
+  view.rerender(<Harness tick={3} offline={true} />);
+  expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("连接中断，当前动作未知");
 });

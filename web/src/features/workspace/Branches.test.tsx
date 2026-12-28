@@ -341,6 +341,28 @@ it("多层分支每次返回直接父级，私聊旧页、同名会话和各自�
   expect(writes).toEqual([]);
 });
 
+it("原私聊读取失败可重读，确认不可用后重新定位只读取私聊", async () => {
+  const { state, chats, reads, writes } = setup();
+  const original = chats.pop()!;
+  state.unavailable = true;
+  history.replaceState(null, "", "#aw?direct=" + first + "&message=original");
+  render(<App />);
+  const pane = within(within(screen.getByRole("main")).getByRole("region", { name: "私聊" }));
+  expect(await pane.findByRole("alert")).toHaveTextContent("私聊读取失败");
+  expect(pane.queryByRole("button", { name: "重新定位" })).toBeNull();
+  const projectReads = () => reads.filter(url => url.pathname === base + "/projects").length;
+  const before = projectReads();
+  state.unavailable = false;
+  fireEvent.click(pane.getByRole("button", { name: "重新读取" }));
+  const locate = await pane.findByRole("button", { name: "重新定位" });
+  expect(pane.getByRole("alert")).toHaveTextContent("原消息所在的私聊已不可用");
+  chats.push(original);
+  fireEvent.click(locate);
+  await highlighted("original");
+  expect(projectReads()).toBe(before);
+  expect(writes).toEqual([]);
+});
+
 it("刷新后的原频道已失效时，不回退到同项目的其他频道", async () => {
   const { state, reads } = setup();
   state.missingChannel = true;

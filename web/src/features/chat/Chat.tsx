@@ -19,6 +19,7 @@ import type { AnswerInput, Decision, FileChange, InboxChannel, Member, Message, 
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
+import { HoverCardGroup } from "../../ui/HoverCard";
 import { DecisionCard, pendingDecisionAnswer, useDecisionExpiry } from "../inbox/Inbox";
 import { useAnswerPlace } from "../inbox/AnswerWorkspace";
 import { canRetryAnswer } from "../inbox/OriginalAnswer";
@@ -1210,7 +1211,8 @@ export function Chat({
       title={<>私聊问题读取失败，暂时无法核对答复。{questionError}</>} action={{ label: "重新读取问题", onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
     {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
-      <div className="message-stream" ref={timeline.stream}>
+      <HoverCardGroup>
+        <div className="message-stream" ref={timeline.stream}>
         {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
           <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? "本子区暂无历史消息" : "暂无历史消息"} />}
@@ -1261,6 +1263,8 @@ export function Chat({
             const content = receipt || <MessageContent content={notice ? notice.text : message.content} path={path}
               staticLinks={inherited || filesUnavailable} onPreview={inherited || filesUnavailable ? undefined : setPreview}
               recipients={message.recipient_member_ids} names={names}
+              references={message.references} members={memberById} tasks={tasksById}
+              hoverPreviews={!inherited && !filesUnavailable}
               discussion={message.source_kind === "member" && !message.task_id && !decision} />;
             const canDecision = Boolean(!readOnly && decision && !questionCard);
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
@@ -1424,7 +1428,8 @@ export function Chat({
         </>}
         {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title="本页消息的文件变更读取失败"
           action={{ label: changed.retrying ? "正在读取变更…" : "重试读取变更", onClick: changed.retry, disabled: changed.retrying }} />}
-      </div>
+        </div>
+      </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
       {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</Button>}

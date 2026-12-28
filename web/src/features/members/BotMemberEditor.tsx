@@ -4,6 +4,7 @@ import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotMemberInput, BotOverrides, Member, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { Switch } from "../../ui/Switch";
 import { Textarea } from "../../ui/Textarea";
 import { AccountField } from "./AccountField";
@@ -12,10 +13,11 @@ import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import { ProfileSummary } from "./ProfileSummary";
 
-export function BotMemberEditor({ member, members, path, revision, providers, onClose, onMutation }: {
+export function BotMemberEditor({ member, members, path, revision, providers, trigger, onClose, onMutation }: {
   member?: Member; members: Member[]; path: string; revision: number; providers: ProviderStatus[];
-  onClose: () => void; onMutation: () => void;
+  trigger?: HTMLElement | null; onClose: () => void; onMutation: () => void;
 }) {
+  const { onDismiss: close, ...layer } = useDialogExit(onClose);
   const modal = useRef<HTMLDialogElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
@@ -48,7 +50,7 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
 
   useLayoutEffect(() => {
     const dialog = modal.current!;
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) return;
     dialog.scrollTop = 0;
     dialog.querySelector<HTMLElement>('input[type="search"], [role="switch"]')?.focus();
   }, [browsing, bot?.id]);
@@ -57,11 +59,6 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
     if (leaving) keep.current?.focus();
     else if (failure && !busy) submit.current?.focus();
   }, [leaving, failure, busy]);
-
-  function close() {
-    modal.current?.close();
-    onClose();
-  }
 
   function leave(destination: "back" | "close" = "close") {
     if (busy) return;
@@ -125,8 +122,8 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
     setInvalid(false);
   }
 
-  return <dialog className="ui-dialog bot-dialog" ref={modal} aria-label={title}
-    onCancel={event => { event.preventDefault(); leave(); }}>
+  return <DialogSurface {...layer} className="ui-dialog bot-dialog" ref={modal} aria-label={title}
+    trigger={trigger} busy={busy} dismissOnBackdrop={false} onDismiss={leave}>
     <header>
       <h3>{title}</h3>
       {!busy && (pending || dirty) && <span className="people-hint">{pending ? "保存待确认" : "未保存"}</span>}
@@ -183,5 +180,5 @@ export function BotMemberEditor({ member, members, path, revision, providers, on
         </div>}
       </form>}
     </>}
-  </dialog>;
+  </DialogSurface>;
 }
