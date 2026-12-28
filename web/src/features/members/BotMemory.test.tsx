@@ -642,3 +642,44 @@ it("长记忆按原文编号翻页，编辑后回到原条目，跨页整理保�
   expect(screen.queryByText("下一页")).toBeNull();
   expect(screen.getAllByRole("article")).toHaveLength(2);
 });
+
+it("跨页搜索只匹配记忆正文，保留原编号、适用范围、编辑回焦和删除确认", async () => {
+  const writes: RequestInit[] = [];
+  const items = [
+    ...Array.from({ length: 50 }, (_, index) => ({ ...item, id: String(index), content: "例行核对" })),
+    { ...item, id: "last", content: "Weekly 核对", project_id: "p", channel_id: "c" },
+  ];
+  const storage = vi.spyOn(Storage.prototype, "setItem");
+  await open(init => {
+    if (init.method !== "GET") writes.push(init);
+    return Response.json({ ...memory, items });
+  }, () => ({ ...memory, items }));
+  const search = await screen.findByRole("searchbox", { name: "搜索记忆" });
+  expect(screen.queryByRole("switch", { name: "暂停记忆" })).toBeNull();
+  expect(screen.queryByText("Weekly 核对")).toBeNull();
+  fireEvent.change(search, { target: { value: " weekly " } });
+  const last = screen.getByRole("article", { name: "记忆 51" });
+  await within(last).findByText("项目 产品 · 频道 写作");
+  expect(screen.getByText("匹配 1 条，共 51 条")).toBeVisible();
+  expect(screen.queryByText("下一页")).toBeNull();
+  click("编辑记忆");
+  expect(screen.getByLabelText("记忆内容")).toHaveValue("Weekly 核对");
+  click("取消编辑");
+  expect(button("编辑记忆")).toHaveFocus();
+  expect(screen.getByRole("searchbox")).toHaveValue(" weekly ");
+  click("删除记忆");
+  expect(screen.getByRole("alert")).toHaveTextContent(/项目 产品.*频道 写作.*Weekly 核对/);
+  click("取消");
+  expect(button("删除记忆")).toHaveFocus();
+  change("搜索记忆", "写作");
+  expect(screen.getByText("未找到匹配的记忆")).toBeVisible();
+  expect(screen.queryByRole("article")).toBeNull();
+  change("搜索记忆", "");
+  fireEvent.click(screen.getByText("下一页"));
+  expect(screen.getByText("Weekly 核对")).toBeVisible();
+  change("搜索记忆", "核对");
+  expect(screen.getByText("第 1 / 2 页，共 51 条")).toBeVisible();
+  expect(screen.getByRole("article", { name: "记忆 1" })).toHaveTextContent("例行核对");
+  expect(writes).toEqual([]);
+  expect(JSON.stringify(storage.mock.calls)).not.toContain("weekly");
+});
