@@ -69,9 +69,8 @@
 }
 .suggestions button[data-variant="primary"]:enabled:hover { background: var(--color-brand-hover); }
 .suggestions .ui-dialog-body > p,
-.suggestion-note,
-.suggestion-empty { padding-block: var(--space-3); }
-.suggestion-note, .suggestion-empty { color: var(--color-secondary); }
+.suggestion-note { padding-block: var(--space-3); }
+.suggestions .ui-dialog-body > div[role="alert"] { margin-bottom: var(--space-2); }
 .suggestions section { padding-block: var(--space-3); }
 .suggestions section + section, .suggestion-row + .suggestion-row { border-top: var(--border-rule); }
 .suggestions h3 { font-size: var(--text-small); }
@@ -107,7 +106,7 @@
 .suggestion-actions { margin-top: var(--space-1); }
 .suggestion-actions [data-variant="primary"],
 .suggestion-evidence .button-link { margin-inline-start: auto; }
-.suggestion-warning, .suggestions [role="alert"] { color: var(--color-attention); }
+.suggestion-warning, .suggestions :is(p, span)[role="alert"] { color: var(--color-attention); }
 .suggestion-discoveries { padding: 0; margin-block: var(--space-2); }
 .suggestion-discoveries li { padding-block: var(--space-1); }
 .suggestion-discoveries time { margin-inline-start: auto; }

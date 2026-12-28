@@ -33,7 +33,7 @@ const denied = (message: string) => Response.json({ error: { message } }, { stat
 
 type Call = { path: string; method: string; body?: unknown; params: URLSearchParams; key: string | null };
 
-function mount(handle?: (call: Call) => Response | undefined) {
+function mount(handle?: (call: Call) => Response | undefined, projectError?: string) {
   const writes: Call[] = [];
   const onLocate = vi.fn();
   const onAccepted = vi.fn();
@@ -66,12 +66,83 @@ function mount(handle?: (call: Call) => Response | undefined) {
     throw Error(path);
   });
   const trigger = document.createElement("button");
-  const view = render(<Suggestions projects={[project, { ...project, id: "q", name: "对账" }]} trigger={trigger}
+  const view = render(<Suggestions projects={[project, { ...project, id: "q", name: "对账" }]} projectError={projectError} trigger={trigger}
     revision={0} onRefresh={vi.fn()} onClose={vi.fn()} onLocate={onLocate} onAccepted={onAccepted} />);
   return { writes, onLocate, onAccepted, ...view };
 }
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+it("项目、Bot 和频道错误分别播报，切换建议状态保留项目和静默空结果", async () => {
+  const { writes } = mount(({ path }) => {
+    if (path === "/api/v1/bots") return denied("目录不可读");
+    if (path === "/api/v1/projects/p/channels") return denied("频道已离线");
+  }, "项目列表已过期");
+  await screen.findByText("暂无待审阅的建议");
+  expect(screen.getAllByRole("alert").map(node => node.textContent)).toEqual([
+    "项目读取失败。项目列表已过期", "Bot 名称读取失败。目录不可读", "频道读取失败。频道已离线",
+  ]);
+  expect(screen.queryByRole("button", { name: /重新读取|重试/ })).toBeNull();
+  expect(button("刷新主动建议")).toBeEnabled();
+  fireEvent.click(tab("已延后"));
+  await screen.findByText("暂无已延后的建议");
+  expect(screen.queryByText("暂无待审阅的建议")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.getByRole("combobox", { name: "巡检项目" })).toHaveValue("p");
+  expect(writes).toHaveLength(0);
+});
+
+it("成员和预算刷新失败保留选择及上次费用，不能新授权或巡检，仍能撤销", async () => {
+  let offline = false;
+  const { writes } = mount(({ path }) => {
+    if (path === grantsPath) return Response.json([{ ...grant, bot_id: "other", member_id: "other" }]);
+    if (offline && (path.endsWith("/members") || path === "/api/v1/me/budgets")) {
+      return Response.json({ error: { message: "暂时离线" } }, { status: 503 });
+    }
+  });
+  fireEvent.click(button("巡检与授权"));
+  fireEvent.click(await screen.findByText("授权其他 Bot"));
+  await screen.findByRole("option", { name: "#库存" });
+  choose("接收任务的频道", "c");
+  await screen.findByRole("option", { name: "核对员" });
+  choose("提出并执行建议的 Bot", "m");
+  expect(button("授权此项目只读巡检")).toBeEnabled();
+  expect(button("立即巡检")).toBeEnabled();
+  offline = true;
+  fireEvent.click(button("刷新主动建议"));
+  await screen.findByText("成员读取失败。暂时离线");
+  await screen.findByText("预算读取失败。暂时离线");
+  expect(screen.getAllByRole("alert")).toHaveLength(2);
+  expect(screen.getByRole("combobox", { name: "提出并执行建议的 Bot" })).toHaveValue("m");
+  expect(screen.getByText(/成员日预算/)).toHaveTextContent("$2.00 / $3.00");
+  expect(button("授权此项目只读巡检")).toBeDisabled();
+  expect(button("立即巡检")).toBeDisabled();
+  expect(button("撤销授权")).toBeEnabled();
+  expect(screen.queryByRole("button", { name: /重新读取|重试/ })).toBeNull();
+  offline = false;
+  fireEvent.click(button("刷新主动建议"));
+  await waitFor(() => expect(button("授权此项目只读巡检")).toBeEnabled());
+  expect(button("立即巡检")).toBeEnabled();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(writes).toHaveLength(0);
+});
+
+it("巡检记录不可读时不显示空态，重新读取只查询记录，不发起巡检", async () => {
+  const reads: string[] = [];
+  const { writes } = mount(({ path }) => {
+    reads.push(path);
+    if (path === inspectionsPath && reads.filter(value => value === inspectionsPath).length === 1) return denied("记录不可读");
+  });
+  fireEvent.click(button("巡检与授权"));
+  await screen.findByText("记录不可读");
+  expect(screen.queryByText("暂无巡检记录")).toBeNull();
+  const before = reads.length;
+  fireEvent.click(button("重新读取巡检记录"));
+  await screen.findByText("暂无巡检记录");
+  expect(reads.slice(before)).toEqual([inspectionsPath]);
+  expect(within(screen.getByRole("region", { name: "巡检记录" })).queryByRole("status")).toBeNull();
+  expect(writes).toHaveLength(0);
+});
 
 it("只给所选项目和频道的 Bot 授权，核对模型和预算，手动巡检后可撤权", async () => {
   let granted = false;
