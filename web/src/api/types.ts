@@ -1461,6 +1461,15 @@ export type REST = {
   "GET /api/v1/me/pending-decisions": Query<PageQuery & Partial<Scope> & { status?: "open" | "answered" }, Page<Decision>>;
   "POST /api/v1/me/decisions/{decision}/answer": Command<AnswerInput, Decision>;
   "GET /api/v1/me/usage": Query<import("./usage").UsageQuery, import("./usage").UsageReport>;
+  "GET /api/v1/me/look-around/grants": Response<import("./suggestions").InspectionGrant[]>;
+  "POST /api/v1/me/look-around/grants": Command<import("./suggestions").InspectionTarget, import("./suggestions").InspectionGrant>;
+  "DELETE /api/v1/me/look-around/grants/{grant}": Command<null, import("./suggestions").InspectionGrant>;
+  "POST /api/v1/me/look-around/grants/{grant}/inspect": Command<Record<string, never>, import("./suggestions").Inspection>;
+  "GET /api/v1/me/look-around/inspections": Query<PageQuery & { project_id?: ID }, Page<import("./suggestions").Inspection>>;
+  "GET /api/v1/me/suggestions": Query<PageQuery & { project_id?: ID; status?: import("./suggestions").Suggestion["status"] }, Page<import("./suggestions").Suggestion>>;
+  "GET /api/v1/me/suggestions/{suggestion}/source": Response<import("./suggestions").SuggestionSource>;
+  "GET /api/v1/me/suggestions/{suggestion}/discoveries": Paged<import("./suggestions").SuggestionDiscovery>;
+  "POST /api/v1/me/suggestions/{suggestion}/actions": Command<import("./suggestions").SuggestionAction, import("./suggestions").Suggestion>;
   "GET /api/v1/me/unknown-attempts": Query<PageQuery & Partial<Scope>, Page<UnknownAttempt>>;
   "GET /api/v1/me/run-targets": Query<Required<Scope>, Page<RunTarget>>;
   "GET /api/v1/me/agent-runs": Query<PageQuery & Partial<Scope> & { member_id?: ID }, Page<AgentRun>>;
