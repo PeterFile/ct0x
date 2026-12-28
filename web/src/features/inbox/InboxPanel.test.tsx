@@ -115,6 +115,26 @@ function panel(channels: InboxChannel[], revision = 1, onJump = vi.fn(), onRead 
     revision={0} messageRevision={revision} onClose={vi.fn()} onJump={onJump} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={onRead} />;
 }
 
+it("收件箱在组合输入时忽略取消，入口更换后返回当前按钮", () => {
+  const close = vi.fn();
+  const route = render(<button data-route="inbox">打开收件箱</button>);
+  button("打开收件箱").focus();
+  const modal = render(<Inbox summary={summarizeInbox([])} count={0} items={[]} waiting={new Set()} loading={false}
+    revision={0} messageRevision={1} onClose={close} onJump={vi.fn()} onAnswer={vi.fn()} onOrigin={vi.fn()} onRead={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "收件箱" });
+  const tab = screen.getByRole("tab", { selected: true });
+  expect(tab).toHaveFocus();
+  fireEvent.compositionStart(tab);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(tab);
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  expect(close).toHaveBeenCalledOnce();
+  route.rerender(<button key="current" data-route="inbox">查看收件箱</button>);
+  modal.unmount();
+  expect(button("查看收件箱")).toHaveFocus();
+});
+
 it("分类键盘浏览不改变当前列表，确认后才读取一次已答回执", async () => {
   const read = vi.fn(async () => Response.json({ items: [] }));
   vi.stubGlobal("fetch", read);

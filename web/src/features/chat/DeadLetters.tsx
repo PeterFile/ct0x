@@ -7,7 +7,7 @@ import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
-import { openDialogStep } from "../../ui/dialogStep";
+import { DialogSurface } from "../../ui/Dialog";
 import { FilterBar } from "../../ui/FilterBar";
 import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
@@ -117,11 +117,11 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
   const editingCurrent = !readOnly && items.some(letter => letter.id === editing && canReassign(letter));
 
   useLayoutEffect(() => {
-    const restore = openDialogStep(dialog.current!, trigger);
-    search.current?.focus();
+    const node = dialog.current!;
     return () => {
-      restore();
-      if (!trigger.isConnected) fallback?.current?.focus({ preventScroll: true });
+      if (trigger.isConnected || !fallback?.current) return;
+      if (node.open) node.close();
+      fallback.current.focus({ preventScroll: true });
     };
   }, [trigger, fallback]);
 
@@ -173,11 +173,8 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
     }
   }
 
-  return <dialog ref={dialog} className="ui-dialog dead-letters" aria-label="死信中心" onCancel={event => {
-    event.preventDefault();
-    if (editingCurrent) cancelEdit();
-    else onClose();
-  }}>
+  return <DialogSurface open ref={dialog} trigger={trigger} initialFocus={search} dismissOnBackdrop={false}
+    className="ui-dialog dead-letters" aria-label="死信中心" onDismiss={editingCurrent ? cancelEdit : onClose}>
     <header className="ui-dialog-header">
       <h2>死信中心</h2>
       <span>{channelName && "#" + channelName}</span>
@@ -267,5 +264,5 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       {readOnly ? "频道已归档，仅供查看。" : batch.some(letter => !canReplay(letter))
         ? "已选记录中有无法直接重放的消息，请先取消勾选。" : "归档会保留原消息和历史。重放后可在原消息处核对接收情况。"}
     </footer>
-  </dialog>;
+  </DialogSurface>;
 }
