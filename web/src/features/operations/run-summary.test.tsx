@@ -39,6 +39,35 @@ it.each([["trusted_local", "受信本地执行"], ["provider_sandbox", "Agent �
   },
 );
 
+it("早期发言读取失败只重试当前游标，空页保留运行事件和返回入口", async () => {
+  const activity = vi.fn()
+    .mockRejectedValueOnce({ status: 503, problem: { message: "暂时离线" } })
+    .mockResolvedValueOnce({ messages: [] });
+  const api = vi.fn(async (url: string) => {
+    if (url.startsWith("/api/v1/me/session-logs")) return { items: [run] };
+    if (url === "/api/v1/me/agent-runs/one") return { ...run, activity_next_cursor: "earlier/2",
+      messages: [{ id: "latest", content: "本轮发言", created_at: at }] };
+    if (url === "/api/v1/me/agent-runs/one/activity?before=earlier%2F2&limit=200") return activity();
+    return { items: [] };
+  });
+  render(<OperationsPanel section="runs" revision={0} members={[]} request={api as ApiRequest} />);
+  const list = within(await screen.findByRole("region", { name: "运行列表" }));
+  fireEvent.click(await list.findByRole("button", { name: /已完成/ }));
+  const detail = within(await screen.findByRole("region", { name: "运行详情" }));
+  fireEvent.click(await detail.findByRole("button", { name: "更早的成员发言" }));
+  const error = await detail.findByRole("alert");
+  expect(error).toHaveTextContent("成员发言读取失败：暂时离线");
+  expect(detail.queryByText("这一页没有成员发言。")).toBeNull();
+  expect(detail.getByRole("heading", { name: "运行时间线" })).toHaveFocus();
+  fireEvent.click(within(error).getByRole("button", { name: "重新读取成员发言" }));
+  expect((await detail.findByText("这一页没有成员发言。")).closest('[role="status"]')).toBeVisible();
+  expect(detail.getByText("运行已登记")).toBeVisible();
+  expect(detail.queryByRole("alert")).toBeNull();
+  fireEvent.click(detail.getByRole("button", { name: "较新的成员发言" }));
+  expect(detail.getByText("本轮发言")).toBeVisible();
+  expect(activity).toHaveBeenCalledTimes(2);
+});
+
 it("本轮状态、回执和模型观察保留各自时间，优先显示原回执原因", async () => {
   const observed = "2026-12-02T00:00:30.000024Z";
   const { detail, api } = await open({ workspace_access: "项目 / 已隔离", reason: "旧记录",
