@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Toast } from "../../ui/Toast";
 import type { ExperiencePage, ExperienceShare } from "../chat/ExperienceNotice";
@@ -157,10 +158,10 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
   const first = () => setPage({ path, cursors: [] });
   const firstControl = before && <CursorPagination aria-label={paginationLabel} first={{ label: firstLabel, onClick: first }} />;
   const controls = retain ? <div className="button-row">
-    {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> : <>
-      <span role="alert">{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</span>
-      <Button type="button" variant="link" onClick={result.retry}>重试翻页</Button>
-    </>}
+    {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> :
+      <AlertBanner size="sm" variant="danger" className="w-full"
+        title={<>{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</>}
+        action={{ label: "重试翻页", onClick: result.retry }} />}
   </div> : <CursorPagination aria-label={paginationLabel} disabled={result.loading}
     first={before ? { label: firstLabel, onClick: () => navigate([]) } : undefined}
     next={next ? { label: nextLabel, onClick: () => navigate([...current.cursors, next]) } : undefined} />;
