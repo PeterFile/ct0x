@@ -355,7 +355,7 @@ function DropdownMenuPanel({
         : [];
       const direction = event.shiftKey ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
       const hasTabTarget = !!target && extraFocusables.some(el => !!(target.compareDocumentPosition(el) & direction));
-      if (!hasTabTarget) onCloseRef.current(false);
+      if (!hasTabTarget) onCloseRef.current(true);
       return;
     }
 

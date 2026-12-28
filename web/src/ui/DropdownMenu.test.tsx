@@ -683,7 +683,8 @@ it("无底部可聚焦控件时按 Tab 或 Shift+Tab 关闭菜单，有底部可
   const portalTrigger = screen.getByRole("button", { name: "无底栏菜单" });
   fireEvent.click(portalTrigger);
   const portalMenu = screen.getByRole("menu");
-  fireEvent.keyDown(portalMenu, { key: "Tab" });
+  expect(fireEvent.keyDown(portalMenu, { key: "Tab" })).toBe(true);
+  expect(portalTrigger).toHaveFocus();
   expect(screen.queryByRole("menu")).toBeNull();
 
   rerender(
@@ -696,7 +697,8 @@ it("无底部可聚焦控件时按 Tab 或 Shift+Tab 关闭菜单，有底部可
 
   const inlineTrigger = screen.getByRole("button", { name: "行内无底栏" });
   fireEvent.click(inlineTrigger);
-  fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab", shiftKey: true });
+  expect(fireEvent.keyDown(screen.getByRole("menu"), { key: "Tab", shiftKey: true })).toBe(true);
+  expect(inlineTrigger).toHaveFocus();
   expect(screen.queryByRole("menu")).toBeNull();
 
   rerender(
