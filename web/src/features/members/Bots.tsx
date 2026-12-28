@@ -40,6 +40,7 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
   loading: boolean; error?: string; retry: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const results = useRef<HTMLDivElement>(null);
   const options = matching(items, providers, query);
   const label = template ? "模板" : " Bot";
   const filtering = !!query.trim();
@@ -52,8 +53,12 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
         event.preventDefault();
         onChoose(options[0]);
       }} />
-    <div className="template-results">
-      <CatalogStatus label={label} error={error} loading={loading} retry={retry} />
+    <div className="template-results" ref={results} tabIndex={template ? -1 : undefined}
+      role={template ? "group" : undefined} aria-label={template ? "模板选择结果" : undefined}>
+      <CatalogStatus label={label} error={error} loading={loading} retry={() => {
+        if (template) results.current?.focus({ preventScroll: true });
+        retry();
+      }} />
       {!loading && !error && !options.length && <EmptyState compact variant={filtering ? "no-results" : "first-use"}
         title={filtering ? "没有匹配的" + label : template ? "暂无可用模板" : "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"} />}
       <div role="group" aria-label={label + "列表"}>
@@ -86,18 +91,21 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
   const [editor, setEditor] = useState<Editor | undefined>(initialDocuments && { kind: "documents", bot: initialDocuments });
   const [query, setQuery] = useState("");
   const [refresh, retry] = useReducer(n => n + 1, 0);
+  const [choiceRefresh, retryChoices] = useReducer(n => n + 1, 0);
+  const profileRevision = templateRevision + refresh + choiceRefresh;
   const copying = editor?.kind === "copy";
   const source = copying ? editor.source : undefined;
   const editing = editor?.kind === "edit" ? editor.bot : undefined;
   const bots = useCatalog<Bot>(api + "/bots", revision + refresh);
-  const profiles = useCatalog<AgentProfile>(copying ? api + "/agent-profiles" : "", templateRevision + refresh);
+  const profiles = useCatalog<AgentProfile>(copying ? api + "/agent-profiles" : "", profileRevision);
   const templates = profiles.data?.filter(item => !item.archived_at);
   const options = matching(bots.data, providers, query);
   const filtering = !!query.trim();
   const loading = bots.revision !== revision + refresh;
-  const readingTemplates = profiles.revision !== templateRevision + refresh;
+  const readingTemplates = profiles.revision !== profileRevision;
   const create = useRef<HTMLButtonElement>(null);
   const copy = useRef<HTMLButtonElement>(null);
+  const results = useRef<HTMLDivElement>(null);
   const edit = useRef<HTMLButtonElement>(null);
   const [returning, setReturning] = useState<Editor>();
 
@@ -143,32 +151,36 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
       <PageHeader rowClassName="page-heading" title={<h2>从模板创建</h2>}
         actions={<Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>} />
       <BotChoices template items={templates} providers={providers} loading={readingTemplates} error={profiles.error}
-        retry={retry} onChoose={item => setEditor({ kind: "copy", source: item })} />
+        retry={retryChoices} onChoose={item => setEditor({ kind: "copy", source: item })} />
     </div> : editor ? <ProfileEditor kind="bot" record={editing} template={source} providers={providers}
-      blocked={blocked} close={close} saved={() => { close(); setQuery(""); onMutation(); }} /> : <>
-      <CatalogStatus label=" Bot" error={bots.error} loading={loading} retry={retry} />
-      {!loading && !bots.error && !options.length && <EmptyState announce={false} align="start" size="sm" headingAs="p"
-        variant={filtering ? "no-results" : "first-use"} compact={filtering}
-        title={filtering ? "没有匹配的 Bot" : "暂无 Bot"}
-        description={!filtering && "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。"} />}
-      {!!options.length && <div className="profile-list">
-        <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>默认 Agent、模型与推理级别</span></div>
-        {options.map(bot => <article className="profile-row" key={bot.id} aria-label={bot.name}>
-          <div className="profile-identity">
-            <BotPortrait bot={bot} />
-            <div><strong>{bot.name}</strong><p data-expanded="false"><span>{bot.role}</span></p></div>
-          </div>
-          <div className="profile-provider"><ProfileSummary profile={bot} providers={providers} /></div>
-          <div className="member-actions">
-            <Button type="button" variant="icon" aria-label="Bot 文档" aria-description={bot.name}
-              ref={returning?.kind === "documents" && returning.bot.id === bot.id ? edit : undefined}
-              disabled={!!bots.error} onClick={() => setEditor({ kind: "documents", bot })}><Icon name="file" size={17} /></Button>
-            <Button type="button" variant="icon" aria-label="编辑 Bot" aria-description={bot.name}
-              ref={returning?.kind === "edit" && returning.bot.id === bot.id ? edit : undefined}
-              disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></Button>
-          </div>
-        </article>)}
+      blocked={blocked} close={close} saved={() => { close(); setQuery(""); onMutation(); }} /> :
+      <div className="ws-stack catalog-results" ref={results} role="group" aria-label="Bot 名录" tabIndex={-1}>
+        <CatalogStatus label=" Bot" error={bots.error} loading={loading} retry={() => {
+          results.current?.focus({ preventScroll: true });
+          retry();
+        }} />
+        {!loading && !bots.error && !options.length && <EmptyState announce={false} align="start" size="sm" headingAs="p"
+          variant={filtering ? "no-results" : "first-use"} compact={filtering}
+          title={filtering ? "没有匹配的 Bot" : "暂无 Bot"}
+          description={!filtering && "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。"} />}
+        {!!options.length && <div className="profile-list">
+          <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>默认 Agent、模型与推理级别</span></div>
+          {options.map(bot => <article className="profile-row" key={bot.id} aria-label={bot.name}>
+            <div className="profile-identity">
+              <BotPortrait bot={bot} />
+              <div><strong>{bot.name}</strong><p data-expanded="false"><span>{bot.role}</span></p></div>
+            </div>
+            <div className="profile-provider"><ProfileSummary profile={bot} providers={providers} /></div>
+            <div className="member-actions">
+              <Button type="button" variant="icon" aria-label="Bot 文档" aria-description={bot.name}
+                ref={returning?.kind === "documents" && returning.bot.id === bot.id ? edit : undefined}
+                disabled={!!bots.error} onClick={() => setEditor({ kind: "documents", bot })}><Icon name="file" size={17} /></Button>
+              <Button type="button" variant="icon" aria-label="编辑 Bot" aria-description={bot.name}
+                ref={returning?.kind === "edit" && returning.bot.id === bot.id ? edit : undefined}
+                disabled={!!bots.error} onClick={() => setEditor({ kind: "edit", bot })}><Icon name="edit" size={17} /></Button>
+            </div>
+          </article>)}
+        </div>}
       </div>}
-    </>}
   </div>;
 }
