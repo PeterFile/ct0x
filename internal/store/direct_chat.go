@@ -139,8 +139,13 @@ func (r repository) DirectChat(id domain.ID) (domain.DirectChat, error) {
 }
 
 func (r repository) InsertDirectChat(c domain.DirectChat) error {
-	return r.exec(`INSERT INTO direct_chats(id,workspace_id,owner_id,node_id,bot_id,project_id,title,session_json,created_at,updated_at)
+	err := r.exec(`INSERT INTO direct_chats(id,workspace_id,owner_id,node_id,bot_id,project_id,title,session_json,created_at,updated_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?)`, c.ID, c.WorkspaceID, c.OwnerID, c.NodeID, c.BotID, nullZero(c.ProjectID), c.Title, asJSON(c.Session), stamp(c.CreatedAt), stamp(c.UpdatedAt))
+	if err != nil || c.Branch != nil {
+		return err
+	}
+	return r.exec(`INSERT INTO bot_primary_chats(bot_id,owner_id,chat_id) VALUES(?,?,?)
+		ON CONFLICT(bot_id,owner_id) DO NOTHING`, c.BotID, c.OwnerID, c.ID)
 }
 
 func (r repository) SaveDirectSession(id domain.ID, prior, next domain.DirectSession) error {

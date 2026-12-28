@@ -635,6 +635,15 @@ func restRoutes(s domain.Service) []Route {
 			return s.ArchiveScheduleFailure(q.ctx, q.id("run"), m)
 		})),
 
+		localAccountRoute(read("/api/v1/conversations", "", func(q request) (domain.Conversations, error) {
+			return s.Conversations(q.ctx)
+		})),
+		localAccountRoute(change(http.MethodPut, "/api/v1/conversations/pin", "", http.StatusOK, func(q request, in domain.ConversationPin, m domain.Mutation) (domain.ConversationPin, error) {
+			return s.SetConversationPin(q.ctx, in, m)
+		})),
+		localAccountRoute(change(http.MethodPost, "/api/v1/bots/{bot}/primary-chat", "", http.StatusOK, func(q request, _ struct{}, m domain.Mutation) (domain.DirectChat, error) {
+			return s.OpenPrimaryChat(q.ctx, q.id("bot"), m)
+		})),
 		localAccountRoute(read(directChatsPath, pageFields, func(q request) (domain.Page[domain.DirectChat], error) {
 			return s.DirectChats(q.ctx, q.page)
 		})),

@@ -55,9 +55,10 @@ const channelAdministrator = `COALESCE(
  (SELECT m.id FROM channel_members m WHERE m.id=c.default_chat_member_id` + administratorEligibility + `),
  (SELECT m.id FROM channel_members m WHERE m.id=cp.coordinator_member_id` + administratorEligibility + `),'')`
 
-const channelSelect = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
- FROM channel_labels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy + `
- WHERE c.project_id = ?`
+const channelList = `SELECT c.id, c.project_id, c.name, c.lookup_name, c.description, c.created_at, c.archived_at, ` + channelAdministrator + `
+ FROM channel_labels c LEFT JOIN channel_policies cp ON cp.channel_id=c.id AND cp.project_id=c.project_id AND ` + currentPolicy
+
+const channelSelect = channelList + ` WHERE c.project_id = ?`
 
 func scanChannel(s scanner) (c domain.Channel, err error) {
 	err = s.Scan(&c.ID, &c.ProjectID, &c.Name, &c.LookupName, &c.Description, when(&c.CreatedAt), maybeWhen(&c.ArchivedAt), &c.DefaultChatMemberID)

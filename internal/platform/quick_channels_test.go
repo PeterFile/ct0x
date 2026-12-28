@@ -83,6 +83,19 @@ func TestQuickChannelNamesAndMembers(t *testing.T) {
 	if len(seen) != 3 || seen[first.ID] != "新频道" || seen[second.ID] != "新频道" {
 		t.Fatalf("列表显示名错误 %+v", seen)
 	}
+	list, err := f.s.Conversations(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make(map[domain.ID]string)
+	for _, item := range list.Items {
+		if c := item.Channel; c != nil {
+			names[c.ID] = c.Name
+		}
+	}
+	if names[first.ID] != "新频道" || names[second.ID] != "新频道" {
+		t.Fatalf("统一会话列表未保留同名频道的显示名 %+v", names)
+	}
 	title := "日报"
 	if c, err := f.s.UpdateChannel(f.ctx, scope, domain.ScopeUpdate{Name: &title}, key("rename")); err != nil || c.Name != title || c.LookupName != "" {
 		t.Fatalf("手动改名失败 %+v %v", c, err)

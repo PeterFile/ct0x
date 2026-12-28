@@ -131,6 +131,9 @@ type ModelAccountProvider interface {
 }
 
 type Service interface {
+	Conversations(context.Context) (Conversations, error)
+	SetConversationPin(context.Context, ConversationPin, Mutation) (ConversationPin, error)
+	OpenPrimaryChat(context.Context, ID, Mutation) (DirectChat, error)
 	DirectChatService
 	ScheduleService
 	Routing(context.Context) (RoutingReport, error)
