@@ -1,9 +1,9 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import OperationsPanel from ".";
 import { pendingWrites, request } from "../../api/client";
 import type { TaskGraphNode } from "../../api/types";
-import { stubDialogMethods } from "../../test/dialog";
+import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { type ApiRequest } from "./shared";
 
 stubDialogMethods();
@@ -66,6 +66,31 @@ it("在选择框内取消不关闭依赖图，切换任务后再按 Escape 返�
   expect(view.getByRole("heading", { name: "整理退货" })).toBeVisible();
   fireEvent.keyDown(select, { key: "Escape" });
   expect(trigger).toHaveFocus();
+  expect(writes).toEqual([]);
+});
+
+it("依赖草稿先询问放弃，Escape 返回编辑，确认放弃后立即重开不会带回草稿", async () => {
+  const { writes } = setup([root, second, report]);
+  const { view, trigger, dialog } = await openGraph();
+  const check = view.getByRole("checkbox", { name: second.title });
+  fireEvent.click(check);
+  fireEvent.keyDown(check, { key: "Escape", keyCode: 229 });
+  expect(view.getByRole("button", { name: "保存依赖" })).toBeEnabled();
+  fireEvent.keyDown(check, { key: "Escape" });
+  expect(view.getByText("放弃未保存的依赖修改？")).toBeVisible();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(check).toBeChecked();
+  expect(check).toBeEnabled();
+  fireEvent(dialog, new Event("cancel", { cancelable: true }));
+  const finish = holdDialogExit(dialog);
+  fireEvent.click(view.getByRole("button", { name: "放弃修改" }));
+  expect(dialog).toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+  const next = await openGraph();
+  await act(async () => finish());
+  expect(next.dialog).toBeVisible();
+  expect(next.view.getByRole("checkbox", { name: second.title })).not.toBeChecked();
+  expect(next.view.getByRole("button", { name: "保存依赖" })).toBeDisabled();
   expect(writes).toEqual([]);
 });
 

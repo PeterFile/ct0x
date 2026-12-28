@@ -42,7 +42,7 @@ func (p *codexDriver) RunMachineModel(ctx context.Context, req MachineModelReque
 	switch req.Purpose {
 	case MachineModelRoute:
 		return p.routes.run(ctx, req, codexProtectedRoute(p.prepareProtectedModel))
-	case MachineModelSummary:
+	case MachineModelSummary, MachineModelInspection:
 		text, turn, err := executeProtectedModel(ctx, p.prepareProtectedModel, req)
 		return codexMachineModelResult(text, turn, err)
 	default:
@@ -108,7 +108,7 @@ func codexProtectedRoute(prepare func(context.Context) (routeLaunch, error)) pro
 }
 
 func executeProtectedModel(ctx context.Context, prepare func(context.Context) (routeLaunch, error), request MachineModelRequest) (text string, turn protectedModelTurn, err error) {
-	turn.account = request.Purpose == MachineModelSummary
+	turn.account = request.Purpose == MachineModelSummary || request.Purpose == MachineModelInspection
 	if err := ctx.Err(); err != nil {
 		return "", turn, err
 	}
@@ -119,6 +119,12 @@ func executeProtectedModel(ctx context.Context, prepare func(context.Context) (r
 	defer func() {
 		launcher.release(!turn.exitUnverified)
 	}()
+	if request.Purpose == MachineModelInspection {
+		if !launcher.kernel || request.Model == "" || request.Bind == nil {
+			return "", turn, domain.Unavailable
+		}
+		turn.inspectionCurrent = launcher.current
+	}
 	if !launcher.current() {
 		return "", turn, domain.Unavailable
 	}
@@ -157,6 +163,7 @@ type protectedModelTurn struct {
 	terminal             *codexTurn
 	dispatched, rejected bool
 	account              bool
+	inspectionCurrent    func() bool
 	usage                *domain.Usage
 	cacheWrite           *int64
 	usageIncomplete      bool
@@ -187,11 +194,15 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	if err := confirmProtectedModelAccount(protocol); err != nil {
 		return "", err
 	}
-	data, err := protocol.call("thread/start", map[string]any{
+	start := map[string]any{
 		"cwd": dir, "ephemeral": true,
 		"environments": []any{}, "baseInstructions": request.Instructions,
 		"developerInstructions": request.Developer,
-	}, nil)
+	}
+	if request.Purpose == MachineModelInspection {
+		start["model"] = request.Model
+	}
+	data, err := protocol.call("thread/start", start, nil)
 	if err != nil {
 		return "", err
 	}
@@ -211,6 +222,7 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	if json.Unmarshal(data, &started) != nil || !nativeID.MatchString(started.Thread.ID) ||
 		started.Model == "" || started.Model != strings.TrimSpace(started.Model) || strings.ContainsAny(started.Model, "\r\n\t\x00") ||
 		started.Thread.Model != started.Model || started.ModelProvider != "openai" ||
+		(request.Purpose == MachineModelInspection && started.Model != request.Model) ||
 		started.Thread.Ephemeral == nil || !*started.Thread.Ephemeral || started.Thread.CWD != dir ||
 		started.Thread.Environments == nil || len(*started.Thread.Environments) != 0 || started.Thread.Status.Type != "idle" ||
 		started.Sandbox.Type != "readOnly" || started.Sandbox.NetworkAccess == nil || *started.Sandbox.NetworkAccess {
@@ -226,6 +238,9 @@ func runProtectedModelTurn(protocol *codexProtocol, turn *protectedModelTurn, di
 	}
 	delete(schema, "$schema")
 	if err := protocol.w.ctx.Err(); err != nil {
+		return "", err
+	}
+	if err := request.recheckInspection(protocol.w, turn.inspectionCurrent); err != nil {
 		return "", err
 	}
 	turn.dispatched = true
@@ -325,6 +340,9 @@ func (t *protectedModelTurn) consume(frame codexFrame) error {
 		t.recordObservation(observation)
 		return nil
 	case "model/rerouted":
+		if t.inspectionCurrent != nil && !nativeID.MatchString(e.TurnID) {
+			t.modelUnknown = true
+		}
 		t.recordObservation(protectedModelObservation{turn: e.TurnID, rerouted: true})
 		return nil
 	}

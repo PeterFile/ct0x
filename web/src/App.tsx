@@ -35,6 +35,7 @@ import { captureReadingPosition, sourcePath, type MessageJump } from "./features
 import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
+import { Suggestions } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
 import { Bots } from "./features/members/Bots";
@@ -190,6 +191,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
   const [pane, setPane] = useState<"list" | "chat">(directId || selection.projectId || initial.panel ? "chat" : "list");
   const [jump, setJump] = useState<Target | undefined>(() => initial.source && sourceTarget(initial.source, 1));
+  const [suggestionTrigger, setSuggestionTrigger] = useState<HTMLButtonElement>();
   const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
   const deadLetterButton = useRef<HTMLButtonElement>(null);
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
@@ -1051,6 +1053,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
+    <button type="button" className="notification-button" aria-haspopup="dialog" onClick={event => setSuggestionTrigger(event.currentTarget)}>
+      <Icon name="brain" size={15} /><span className="inbox-trigger-label">主动建议</span>
+    </button>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={`${journalHint}，${journalItem.reminder} 项`}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
@@ -1305,6 +1310,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
           </ChangeVisibility>
         </AnswerWorkspace>
+        {suggestionTrigger && <Suggestions trigger={suggestionTrigger} projects={availableProjects}
+          projectError={projects.error} projectId={projectId || direct?.project_id}
+          revision={projectRevision + revision("channel") + revision("member") + revision("bot")}
+          onRefresh={() => invalidate("project")} onClose={() => setSuggestionTrigger(undefined)}
+          onAccepted={() => { invalidate("task"); invalidate("message"); }}
+          onLocate={({ project_id, channel_id, task_id, message_id }) => {
+            setSuggestionTrigger(undefined);
+            navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
+            if (task_id && !message_id) {
+              setFocusedTask({ id: task_id, ticket: ++ticket.current });
+              setPanel("tasks");
+            }
+          }} />}
         {deadLetters?.path === path && !page && !inbox && <DeadLetters key={path} {...deadLetters}
           channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
           revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}

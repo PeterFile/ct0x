@@ -258,6 +258,7 @@ type Service interface {
 	SessionLogs(context.Context, SessionLogQuery) (Page[SessionLog], error)
 	RunTargets(context.Context, Scope) (Page[RunTarget], error)
 	AgentRuns(context.Context, Scope, ID, PageQuery) (Page[AgentRun], error)
+	InspectionService
 	Budgets(context.Context) (BudgetReport, error)
 	BudgetTargets(context.Context, BudgetScope, string) (Page[BudgetTarget], error)
 	SaveBudgets(context.Context, BudgetConfig, Mutation) (BudgetReport, error)

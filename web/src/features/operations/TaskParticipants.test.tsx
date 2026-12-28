@@ -166,7 +166,7 @@ it("6 名参与成员仅显示 4 个叠放头像与 +2 溢出角标，浮层展�
   expect(within(popover).getByRole("button", { name: "协作成员 成员5 已终止" })).toBeVisible();
 });
 
-it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员打开资料菜单不提前关闭浮层", () => {
+it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员打开资料菜单不提前关闭浮层", async () => {
   const members = makeMembers(2);
   const context = { members, request: vi.fn(), revision: 1 };
   const activity = taskActivity({
@@ -187,6 +187,8 @@ it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员
   fireEvent.click(trigger);
   const popover = screen.getByRole("dialog", { name: "参与成员" });
 
+  await waitFor(() => expect(popover).toHaveFocus());
+  expect(trigger).toHaveAttribute("aria-controls", popover.id);
   fireEvent.click(within(popover).getByRole("button", { name: "协作成员 成员2 待执行" }));
   const memberMenu = screen.getByRole("menu", { name: "成员2" });
   expect(memberMenu).toBeVisible();
@@ -203,21 +205,24 @@ it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员
   expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
 
   fireEvent.keyDown(popover, { key: "Escape" });
-  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(popover).not.toBeInTheDocument());
   expect(trigger).toHaveFocus();
 
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
-  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
-  expect(trigger).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull());
+  await waitFor(() => expect(trigger).toHaveFocus());
 
   fireEvent.click(trigger);
-  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("dialog", { name: "参与成员" })).toBeVisible());
   fireEvent.pointerDown(screen.getByRole("button", { name: "外部控件" }));
-  expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull());
 });
 
-it("浮层按触发按钮位置定位并限制在视口内，缩放、外部滚动和切换任务时同步更新", () => {
+it("浮层按触发按钮位置定位并限制在视口内，缩放、外部滚动和切换任务时同步更新", async () => {
   const members = makeMembers(2);
   const context = { members, request: vi.fn(), revision: 1 };
   const activity = taskActivity({
@@ -249,8 +254,14 @@ it("浮层按触发按钮位置定位并限制在视口内，缩放、外部滚�
     expect(popover.style.left).toBe("40px");
     expect(popover.style.top).toBe("94px");
 
+    triggerRect = new DOMRect(50, 130, 80, 30);
+    vi.mocked(popover.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 240, 284));
+    fireEvent(window, new Event("resize"));
+    expect(popover.style.top).toBe("8px");
+
     rerender(<TaskParticipants task={{ ...baseTask, id: "t2" }} activity={activity} context={context} />);
-    expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull());
   } finally {
     Object.defineProperty(window, "innerWidth", { value: originalWidth, configurable: true });
     Object.defineProperty(window, "innerHeight", { value: originalHeight, configurable: true });

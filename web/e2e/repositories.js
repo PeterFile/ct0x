@@ -22,6 +22,7 @@ async page => {
   if (transparent) throw Error("仓库抽屉滑入时应遮挡后方内容");
   await input("仓库名称").fill("用户端");
   await button("浏览本机目录").click();
+  await page.getByRole("navigation", { name: "目录层级" }).waitFor();
   await input("绝对路径").fill(root);
   await button("前往").click();
   await page.getByText(root, { exact: true }).waitFor({ state: "attached" });

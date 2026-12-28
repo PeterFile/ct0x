@@ -83,6 +83,33 @@ it("本频道回执只在展开后读取，隔离其他频道和未答事项，�
   expect(load).toHaveBeenCalledOnce();
 });
 
+it("展开回执才显示完整答复时间，收起技术标识或回执不关闭频道列表", async () => {
+  const item = { ...first, id: "r", kind: "decision", status: "answered", version: 2, relay: "origin_channel",
+    author_member_id: "m", source_message_id: "source", answer_text: "周五", answered_at: "2026-12-01T11:23:36Z",
+    question: { text: "后续哪天执行？" } };
+  const load = vi.fn(async () => Response.json({ items: [item] }));
+  vi.stubGlobal("fetch", load);
+  render(<ChannelReceipts scope={first} revision={0} onOrigin={vi.fn()} onOriginal={vi.fn()} onAnswer={vi.fn()} />);
+  const heading = screen.getByText("本频道已答回执");
+  fireEvent.click(heading);
+  const receipt = await screen.findByText("答复已保存 周五");
+  const time = screen.getByText(/^答复于/);
+  expect(time).not.toHaveTextContent("2026");
+  fireEvent.click(receipt);
+  const identifiers = await screen.findByText("查看技术标识");
+  expect(time).toHaveTextContent(/2026.*:36$/);
+  fireEvent.click(identifiers);
+  expect(screen.getByText("事项 ID")).toBeVisible();
+  fireEvent.click(identifiers);
+  expect(screen.getByText(item.question.text)).toBeVisible();
+  fireEvent.click(receipt);
+  await waitFor(() => expect(time).not.toHaveTextContent("2026"));
+  expect(receipt).toBeVisible();
+  expect(load).toHaveBeenCalledOnce();
+  fireEvent.click(heading);
+  await waitFor(() => expect(receipt).not.toBeInTheDocument());
+});
+
 it("回执翻页失败保留原记录，重试后空页也能回首页，缺少答复消息只定位提问", async () => {
   const item = { id: "r", project_id: first.project_id, channel_id: first.channel_id, kind: "decision",
     status: "answered", version: 1, source_message_id: "source", answer_text: "明天", question: { text: "何时？" } };
