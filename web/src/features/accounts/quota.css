@@ -300,14 +300,14 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.quota-provider-row[data-expanded="true"] .quota-provider-toggle:has(+ .quota-provider-refresh-inline) .quota-provider-head-end {
-  gap: 28px;
+.quota-provider-toggle:has(+ .quota-provider-refresh-inline) .quota-chevron {
+  margin-inline-start: 32px;
 }
-.quota-provider-refresh-inline {
+.quota-provider-head > .quota-provider-refresh-inline {
   position: absolute;
   inset-inline-end: 24px;
-  top: 50%;
-  transform: translateY(-50%);
+  inset-block: 0;
+  margin-block: auto;
 }
 .quota-provider-toggle:hover:not(:disabled) {
   background: var(--color-hover);
