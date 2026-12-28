@@ -74,6 +74,36 @@ it.each(["聚焦空地址栏", "输入后清空并移开焦点"])("%s时，迟�
   await waitFor(() => expect(address).toHaveValue(home));
 });
 
+it.each(["鼠标", "触屏", "移动光标", "全选"])("自动聚焦后通过%s编辑地址时，个人目录不能抢先填入", async action => {
+  const read = vi.fn().mockResolvedValueOnce({ node_id: "local", path: home, items: [], selectable: false, truncated: false })
+    .mockResolvedValue({ node_id: "local", path: readPath, items: [], selectable: true, truncated: false });
+  render(<DirectoryField label="本机目录路径" path="" onSelect={vi.fn()} read={read} />);
+  fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+  const address = screen.getByLabelText("绝对路径");
+  expect(address).toHaveFocus();
+  expect(address).toHaveValue("");
+  if (action === "移动光标") fireEvent.keyDown(address, { key: "ArrowLeft" });
+  else if (action === "全选") fireEvent.keyDown(address, { key: "a", metaKey: true });
+  else fireEvent.pointerDown(address, { pointerType: action === "触屏" ? "touch" : "mouse" });
+  await screen.findByText(home);
+  expect(address).toHaveValue("");
+  expect(address).toHaveFocus();
+  fireEvent.change(address, { target: { value: readPath } });
+  fireEvent.click(screen.getByRole("button", { name: "前往" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "选择当前目录" })).toBeEnabled());
+  expect(new URL(read.mock.calls[1][0], "http://localhost").searchParams.get("path")).toBe(readPath);
+});
+
+it("地址栏仅自动聚焦或按下修饰键时仍填入首个目录", async () => {
+  const read = vi.fn().mockResolvedValue({ node_id: "local", path: home, items: [], selectable: false, truncated: false });
+  render(<DirectoryField label="本机目录路径" path="" onSelect={vi.fn()} read={read} />);
+  fireEvent.click(screen.getByRole("button", { name: "浏览本机目录" }));
+  const address = screen.getByLabelText("绝对路径");
+  expect(address).toHaveFocus();
+  fireEvent.keyDown(address, { key: "Shift" });
+  await waitFor(() => expect(address).toHaveValue(home));
+});
+
 it("键盘选目录时等待组字完成，选择后还焦到只读路径", async () => {
   const homePage = { node_id: "local", path: home, items: [], selectable: false, truncated: false };
   const read = vi.fn().mockResolvedValueOnce(homePage).mockResolvedValue({ ...homePage, path: readPath, selectable: true });

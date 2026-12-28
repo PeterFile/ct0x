@@ -1,4 +1,5 @@
-import { useContext, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { CircleDot, Layers, User } from "lucide-react";
 import { Icon } from "../../Icon";
 import { channelPath, query, readJournal, request } from "../../api/client";
@@ -6,6 +7,7 @@ import { markMessageUpdated } from "../../api/events";
 import { useQuery } from "../../api/queries";
 import type { DeadLetter, DeadLetterInput, DeadLetterQuery, DeadLetterResult, Member, Message, Page } from "../../api/types";
 import { Button } from "../../ui/Button";
+import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Disclosure } from "../../ui/Accordion";
 import { openDialogStep } from "../../ui/dialogStep";
 import { FilterBar } from "../../ui/FilterBar";
@@ -13,6 +15,7 @@ import { timestamp } from "../../ui/format";
 import { CursorPagination } from "../../ui/Pagination";
 import { MemberWork } from "../members/MemberWork";
 import { useWrite } from "../operations/shared";
+import { ScheduleFailures } from "../schedules/ScheduleFailures";
 import { recipientNames, type RecipientNames } from "./mentions";
 import "./dead-letters.css";
 
@@ -32,6 +35,7 @@ type Props = {
   readOnly: boolean;
   revision: number;
   onLocate: (message: Message) => void;
+  onPlan?: (id: string) => void;
   onChange: () => void;
   onClose: () => void;
 };
@@ -89,8 +93,56 @@ function canReassign(letter: DeadLetter) {
   return letter.state === "open" && letter.stage !== "recovery" && letter.can_reassign;
 }
 
-export function DeadLetters({ path, trigger, fallback, messageId, channelName, members, readOnly, revision, onLocate, onChange, onClose }: Props) {
+type DialogProps = Pick<Props, "trigger" | "fallback" | "channelName" | "onPlan" | "onClose"> & {
+  children?: ReactNode;
+  onCancel?: () => void;
+  busy?: boolean;
+  search?: RefObject<HTMLInputElement | null>;
+};
+
+function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, onClose, onCancel, busy, search }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [source, setSource] = useState<"channel" | "schedules">(children ? "channel" : "schedules");
+  const schedules = source === "schedules" ? onPlan : undefined;
+  useLayoutEffect(() => {
+    const restore = openDialogStep(dialog.current!, trigger);
+    (search?.current ?? dialog.current?.querySelector("select"))?.focus();
+    return () => {
+      restore();
+      if (!trigger.isConnected) fallback?.current?.focus({ preventScroll: true });
+    };
+  }, [trigger, fallback, search]);
+
+  return <dialog ref={dialog} className="ui-dialog dead-letters" aria-label="死信中心" onCancel={event => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (schedules || !onCancel) onClose();
+    else onCancel();
+  }}>
+    <header className="ui-dialog-header">
+      <h2>死信中心</h2>
+      <span>{schedules ? (children ? "整个工作区" : "定时工作 · 整个工作区") : channelName && "#" + channelName}</span>
+      <Button type="button" variant="icon" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></Button>
+    </header>
+    {children && onPlan && <SegmentedControl compact className="dead-letter-sources" label="死信来源" value={source}
+      items={[{ value: "channel", label: "频道消息", disabled: busy }, { value: "schedules", label: "定时工作", disabled: busy }]}
+      onChange={setSource} />}
+    {schedules ? <ScheduleFailures onPlan={id => { onClose(); schedules(id); }} /> : children}
+  </dialog>;
+}
+
+export function ScheduleDeadLetters({ onPlan }: { onPlan: (id: string) => void }) {
+  const [trigger, open] = useState<HTMLButtonElement>();
+  return <>
+    <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={event => open(event.currentTarget)}>
+      <Icon name="deadLetters" size={15} />死信中心
+    </Button>
+    {trigger && createPortal(<DeadLetterDialog trigger={trigger} onPlan={onPlan} onClose={() => open(undefined)} />, document.body)}
+  </>;
+}
+
+export function DeadLetters({ path, trigger, fallback, messageId, channelName, members, readOnly, revision, onLocate, onPlan, onChange, onClose }: Props) {
+  const channelBody = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const editTrigger = useRef<HTMLButtonElement | null>(null);
   const [filter, setFilter] = useState<DeadLetterQuery>(messageId ? { state: "all", message_id: messageId } : { state: "open" });
@@ -117,16 +169,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
   const editingCurrent = !readOnly && items.some(letter => letter.id === editing && canReassign(letter));
 
   useLayoutEffect(() => {
-    const restore = openDialogStep(dialog.current!, trigger);
-    search.current?.focus();
-    return () => {
-      restore();
-      if (!trigger.isConnected) fallback?.current?.focus({ preventScroll: true });
-    };
-  }, [trigger, fallback]);
-
-  useLayoutEffect(() => {
-    if (editing) dialog.current?.querySelector<HTMLElement>(".dead-letter-editor :enabled")?.focus();
+    if (editing) channelBody.current?.querySelector<HTMLElement>(".dead-letter-editor :enabled")?.focus();
   }, [editing]);
 
   function cancelEdit() {
@@ -173,17 +216,9 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
     }
   }
 
-  return <dialog ref={dialog} className="ui-dialog dead-letters" aria-label="死信中心" onCancel={event => {
-    event.preventDefault();
-    if (editingCurrent) cancelEdit();
-    else onClose();
-  }}>
-    <header className="ui-dialog-header">
-      <h2>死信中心</h2>
-      <span>{channelName && "#" + channelName}</span>
-      <Button type="button" variant="icon" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></Button>
-    </header>
-    <div className="ui-dialog-body">
+  return <DeadLetterDialog trigger={trigger} fallback={fallback} channelName={channelName} onPlan={onPlan}
+    onClose={onClose} onCancel={editingCurrent ? cancelEdit : onClose} busy={write.busy || editingCurrent} search={search}>
+    <div className="ui-dialog-body" ref={channelBody}>
       <FilterBar label="筛选死信" searchLabel="搜索死信" placeholder="搜索原文或失败原因" searchRef={search} disabled={write.busy}
         definitions={[
           { id: "state", label: "状态", single: true, icon: <CircleDot size={16} aria-hidden />, options: stateOptions },
@@ -267,5 +302,5 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       {readOnly ? "频道已归档，仅供查看。" : batch.some(letter => !canReplay(letter))
         ? "已选记录中有无法直接重放的消息，请先取消勾选。" : "归档会保留原消息和历史。重放后可在原消息处核对接收情况。"}
     </footer>
-  </dialog>;
+  </DeadLetterDialog>;
 }

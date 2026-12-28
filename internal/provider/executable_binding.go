@@ -31,6 +31,7 @@ type executableBinding struct {
 	contentSHA256 string
 	fromMetadata  bool
 	accountReady  bool
+	codexChatGPT  bool
 }
 
 type executableFile struct {
@@ -119,7 +120,7 @@ func (b *executableBinding) current() bool {
 
 func (b *executableBinding) equal(other *executableBinding) bool {
 	if b.selection != other.selection || b.version != other.version || b.fromMetadata != other.fromMetadata ||
-		b.accountReady != other.accountReady || b.capabilities != other.capabilities ||
+		b.accountReady != other.accountReady || b.codexChatGPT != other.codexChatGPT || b.capabilities != other.capabilities ||
 		b.contentSHA256 != other.contentSHA256 || !slices.Equal(b.files, other.files) {
 		return false
 	}

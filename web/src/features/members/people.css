@@ -159,6 +159,10 @@
 .people-empty { margin: 40px auto; }
 
 .profiles { container-type: inline-size; }
+.profiles :is(.catalog-results, .template-results):focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
 .profile-list-heading > button:first-of-type { margin-inline-start: auto; }
 .profiles h1 { display: inline-flex; align-items: center; gap: 10px; }
 .profiles h1 svg { color: var(--color-muted); }
