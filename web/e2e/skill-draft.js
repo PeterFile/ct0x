@@ -9,7 +9,7 @@ async page => {
   page.on("request", request => {
     if (request.method() === "POST" && request.url().endsWith("/skills")) posts.push(request.postDataJSON());
   });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
   await button("项目技能").click();

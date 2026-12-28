@@ -17,7 +17,7 @@ async page => {
     if (records.some(text => text.startsWith("频道"))) throw Error("主频道消息串入子区");
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await timeline.getByText("频道记录120").waitFor();
   await input.fill("频道草稿");

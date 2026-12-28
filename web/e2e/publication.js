@@ -30,7 +30,7 @@ async page => {
   page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await button("测试", page).click();
+    await button("项目", page).click();
     await button("群", page).click();
     await button("频道侧栏", page).click();
     const tasks = page.getByRole("region", { name: "任务列表" });

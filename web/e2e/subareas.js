@@ -15,7 +15,7 @@ async page => {
     }
   };
   await page.setViewportSize({ width: 1280, height: 800 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   const tip = page.getByRole("tooltip");
   const checkTip = async (name, side, text = name) => {

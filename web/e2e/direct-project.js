@@ -1,7 +1,7 @@
 async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const button = name => page.getByRole("button", { name, exact: true });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const timeline = page.getByRole("region", { name: "消息时间线" });

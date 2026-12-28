@@ -9,6 +9,7 @@ async page => {
       unexpected.push(path);
     }
   });
+  await button("项目").click();
   await page.getByRole("button", { name: /^(从文件夹创建|打开已有文件夹)$/ }).click();
   const project = page.getByRole("dialog", { name: "从文件夹新建项目" });
   const name = project.getByRole("textbox", { name: "项目名称", exact: true });

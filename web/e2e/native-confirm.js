@@ -1,7 +1,7 @@
 async page => {
   const button = (root, name) => root.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1280, height: 800 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });

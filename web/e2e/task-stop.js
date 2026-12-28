@@ -7,7 +7,7 @@ async page => {
   });
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
   const selected = page.getByRole("region", { name: "任务列表" }).getByRole("button", { name: /^核查附录 / });

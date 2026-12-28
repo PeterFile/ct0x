@@ -14,7 +14,7 @@ async page => {
   await settings.setViewportSize({ width: 1440, height: 900 });
   await settings.goto(new URL(original).origin);
   const projects = settings.locator("#project-list");
-  await button("临时月报", projects).click();
+  await button("项目", projects).click();
   await button("管理项目 临时月报", projects).click();
   await button("永久删除项目", settings).click();
   const modal = settings.getByRole("dialog", { name: "永久删除项目" });

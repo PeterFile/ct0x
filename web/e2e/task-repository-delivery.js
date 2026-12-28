@@ -51,7 +51,7 @@ async page => {
   };
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await button("测试").click();
+    await button("项目").click();
     await button("群").click();
     await button("子区").click();
     await page.getByRole("dialog", { name: "子区", exact: true }).getByRole("button", { name: /同步接口和网页/ }).click();

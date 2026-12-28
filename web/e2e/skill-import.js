@@ -36,7 +36,7 @@ async page => {
   }
 
   await resize(1440);
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const [project] = (await read("projects")).items;
   if (!project?.root_path) throw Error("测试项目缺少技能来源目录");

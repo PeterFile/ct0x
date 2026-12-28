@@ -6,7 +6,7 @@ async page => {
   page.on("request", request => {
     if (request.url().endsWith("/cancel")) requests.push(request);
   });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const prompt = "请检查新版 CSV 的列名。";

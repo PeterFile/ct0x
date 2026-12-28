@@ -18,7 +18,7 @@ async page => {
     await touch.goto(new URL("/", page.url()).href);
     for (const client of [page, touch]) {
       client.setDefaultTimeout(12000);
-      await button(client, "测试").click();
+      await button(client, "项目").click();
       await button(client, "群").click();
       const entry = button(client.getByRole("navigation", { name: "频道工具" }), "死信中心");
       if (client === touch) {

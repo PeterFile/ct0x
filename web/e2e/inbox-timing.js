@@ -13,8 +13,11 @@ async source => {
   const endpoint = path => path.endsWith("/inbox") && path !== unread ? "channel-inbox" : path.split("/").pop();
   try {
     await page.goto(source.url());
-    await button("结算团队").click();
-    await button("验收").click();
+    await button("项目").click();
+    const settlement = button("结算团队");
+    if (await settlement.getAttribute("aria-expanded") === "false") await settlement.click();
+    const group = page.locator("#project-list").getByRole("region", { name: "结算团队", exact: true });
+    await group.getByRole("button", { name: "验收", exact: true }).click();
     await page.getByText(question, { exact: true }).waitFor();
     await page.addInitScript(() => {
       const sample = window.inboxTiming = { opens: [] };

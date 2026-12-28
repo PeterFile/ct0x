@@ -13,7 +13,7 @@ async page => {
       throw error;
     }
   }
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
   await button("项目经验").click();

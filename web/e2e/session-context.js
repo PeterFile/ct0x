@@ -13,7 +13,7 @@ async page => {
     };
   });
   await page.reload();
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await page.waitForFunction(() => window.channelSource?.readyState === EventSource.OPEN);
   await button("频道侧栏").click();

@@ -6,7 +6,7 @@ async page => {
   });
   const button = name => page.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试").click();
+  await button("项目").click();
   await button("群").click();
   await button("频道侧栏").click();
   await page.locator(".task-row").first().click();

@@ -1,7 +1,7 @@
 async page => {
   const button = (root, name) => root.getByRole("button", { name, exact: typeof name === "string" });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "工作区设置").click();
   await button(page, "Agent 运行日志").click();

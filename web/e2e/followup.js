@@ -27,7 +27,7 @@ async page => {
     await button(page, "发送").click();
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await create("导出字段", "小李");
   await timeline.getByText("已按本地时间导出。", { exact: true }).waitFor();

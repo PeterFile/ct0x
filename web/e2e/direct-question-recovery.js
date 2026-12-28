@@ -71,7 +71,7 @@ async page => {
   await other.setViewportSize({ width: 1440, height: 900 });
   await other.goto(new URL(page.url()).origin);
   const tree = other.locator("#project-list");
-  await button("变更试验", tree).click();
+  await button("项目", tree).click();
   await button("管理项目 变更试验", tree).click();
   await button("永久删除项目", other).click();
   const modal = other.getByRole("dialog", { name: "永久删除项目" });

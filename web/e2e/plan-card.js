@@ -8,7 +8,7 @@ async page => {
     await button(page, "发送").click();
   };
   await page.setViewportSize({ width: 1280, height: 800 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await send("你好");
   await timeline.getByText("可以一起讨论。").waitFor();

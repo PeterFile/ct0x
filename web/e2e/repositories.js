@@ -8,6 +8,7 @@ async page => {
     await page.screenshot({ path });
   };
   await page.setViewportSize({ width: 1440, height: 900 });
+  await button("项目").click();
   await button("管理项目 测试").click();
   const root = await input("简介（可选）").inputValue();
   await input("简介（可选）").fill("待保存的项目简介");

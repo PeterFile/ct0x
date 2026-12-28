@@ -10,7 +10,7 @@ async page => {
     if (new URL(request.url()).pathname.includes("/agent-runs/")) reads.push(request.method());
   });
   await page.setViewportSize({ width: 1380, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   const check = async () => {
     const narrow = page.viewportSize().width < 704;

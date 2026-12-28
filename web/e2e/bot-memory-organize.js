@@ -49,7 +49,7 @@ async page => {
   };
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("测试", page).click();
+  await button("项目", page).click();
   await button("群", page).click();
   await button("工作区设置", page).click();
   await button("Bot 管理").click();

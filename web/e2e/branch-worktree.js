@@ -227,7 +227,7 @@ async entry => {
 
     await entry.setViewportSize({ width: 1440, height: 900 });
     const projectsTree = entry.locator("#project-list");
-    await button(project.name, projectsTree).click();
+    await button("项目", projectsTree).click();
     await button("管理项目 " + project.name, projectsTree).click();
     if (await entry.getByRole("textbox", { name: "简介（可选）" }).inputValue() !== project.description ||
       parent.project_id !== project.id || child.project_id !== project.id) throw Error("待删除项目不是本次创建的临时项目");

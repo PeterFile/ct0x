@@ -59,7 +59,7 @@ async page => {
   const preference = "先列出本周的变更。\n";
   const style = "标明所有引用的出处。\n";
   await page.setViewportSize({ width: 1440, height: 900 });
-  await by(page, "button", "测试").click();
+  await by(page, "button", "项目").click();
   await by(page, "button", "群").click();
   await by(page, "button", "工作区设置").click();
   await button("Bot 管理").click();

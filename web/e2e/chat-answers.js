@@ -10,7 +10,7 @@ async page => {
     if (req.method() === "POST" && /\/(answer|messages)$/.test(path)) writes.push({ path, body: req.postDataJSON() });
   });
   await page.setViewportSize({ width: 1380, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await timeline.getByText("选择导出格式", { exact: false }).first().waitFor();
   await page.getByRole("status", { name: "待我处理：1" }).waitFor();

@@ -20,7 +20,7 @@ async page => {
       if (/\/(messages|tasks|subareas|channels|work-inputs)$/.test(path)) errors.push("浏览器绕开定时工作直接投递");
     });
     await client.setViewportSize({ width: 1440, height: 900 });
-    await press(button("测试", client));
+    await press(button("项目", client));
     await press(button("群", client));
     await press(button("工作区设置", client));
     await press(button("定时工作"));

@@ -124,7 +124,9 @@ async entry => {
   };
   try {
     await page.goto(entry.url());
-    await button("临时春季账本", tree).click();
+    await button("项目", tree).click();
+    const project = button("临时春季账本", tree);
+    if (await project.getAttribute("aria-expanded") === "false") await project.click();
     await button("春季对账", tree).click();
     await text("频道改用月报").waitFor();
     await composer.fill("主频道草稿");
@@ -205,6 +207,7 @@ async entry => {
     await draft("子区草稿");
 
     await viewport(1440);
+    await button("展开", tree).click();
     await button("私聊 春季原表", tree).click();
     await text("第二问的答复").waitFor();
     await text("首问迟到的汇总").waitFor();
@@ -254,13 +257,14 @@ async entry => {
     await checkContent(["CLI 请求确认本次操作", "私聊选中第二列"], [...excluded, "工作已恢复"]);
     await send(question);
     await capture("static-question", back);
+    await button("展开", tree).click();
     await button("分支 再次复核", tree).click();
     await text("已完成继续再次复核").waitFor();
     await composer.fill("删除前未发送的草稿");
 
     await entry.setViewportSize({ width: 1440, height: 900 });
     const projects = entry.locator("#project-list");
-    await button("临时春季账本", projects).click();
+    await button("项目", projects).click();
     await button("管理项目 临时春季账本", projects).click();
     await button("永久删除项目", entry).click();
     const remove = entry.getByRole("dialog", { name: "永久删除项目" });

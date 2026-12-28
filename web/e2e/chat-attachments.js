@@ -10,7 +10,7 @@ async entryPage => {
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(entryPage.url());
-    await page.getByRole("button", { name: "测试", exact: true }).click();
+    await page.getByRole("button", { name: "项目", exact: true }).click();
     await page.getByRole("button", { name: "群", exact: true }).click();
     const input = page.getByRole("textbox", { name: "消息", exact: true });
     const menuTrigger = page.getByRole("button", { name: "添加附件或引用文件、任务", exact: true });

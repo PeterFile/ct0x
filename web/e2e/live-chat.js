@@ -1,6 +1,6 @@
 async (page, checkAvatarFrames) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "测试", exact: true }).click();
+  await page.getByRole("button", { name: "项目", exact: true }).click();
   await page.getByRole("button", { name: "群", exact: true }).click();
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const tree = page.getByRole("navigation", { name: "项目与频道" });
@@ -205,7 +205,8 @@ async (page, checkAvatarFrames) => {
   await latest.waitFor();
   const offset = await original.evaluate(node => node.getBoundingClientRect().top);
   await input.fill("切换频道时保留的草稿");
-  await tree.getByRole("button", { name: /^在「.+」中新建频道$/ }).click();
+  await page.getByRole("button", { name: "项目", exact: true }).click();
+  await tree.getByRole("button", { name: "在「测试」中新建频道", exact: true }).click();
   await page.getByRole("textbox", { name: "频道名称", exact: true }).fill("复核进度");
   await page.getByRole("button", { name: "创建", exact: true }).click();
   await page.getByRole("heading", { name: "复核进度", exact: true }).waitFor();
@@ -313,6 +314,7 @@ async (page, checkAvatarFrames) => {
   if (await timeline.getByText("synthetic-secret", { exact: false }).count()) throw new Error("private diagnostic was rendered");
 
   await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("button", { name: "项目", exact: true }).click();
   await tree.getByRole("button", { name: "历史频道", exact: true }).click();
   await page.getByRole("heading", { name: "历史频道", exact: true }).waitFor();
   await fixture("route-unavailable");
@@ -388,8 +390,8 @@ async (page, checkAvatarFrames) => {
   await purge.click();
   await page.getByText("归档验证项目已永久删除。", { exact: true }).waitFor();
   await tree.getByRole("button", { name: "归档验证项目", exact: true }).waitFor({ state: "detached" });
-  await tree.getByRole("button", { name: "测试", exact: true }).waitFor();
-  await tree.getByRole("button", { name: "测试", exact: true }).click();
+  const remainingProject = tree.getByRole("button", { name: "测试", exact: true });
+  if (await remainingProject.getAttribute("aria-expanded") === "false") await remainingProject.click();
   await tree.getByRole("button", { name: "群", exact: true }).click();
   await input.waitFor();
   const terminal = channelTools.getByRole("button", { name: "终端", exact: true });

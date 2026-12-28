@@ -63,7 +63,7 @@ async page => {
   };
   const closeSettings = () => button(settings, "关闭设置，返回聊天").click();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(page, "测试").click();
+  await button(page, "项目").click();
   await button(page, "群").click();
   await openBots();
   await button(settings, "从模板创建").click();
