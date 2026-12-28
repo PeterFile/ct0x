@@ -4,6 +4,7 @@ import { DelegationProgress, delegationState } from "./DelegationProgress";
 import { StopTaskDialog } from "./StopTask";
 import { TaskOverview, TaskRequirements, type TaskMoreActions } from "./TaskOverview";
 import { Icon } from "../../Icon";
+import { AgentTodos, type CompactTodo } from "../../ui/AgentTodos";
 import { Button } from "../../ui/Button";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
@@ -198,39 +199,51 @@ export function Tasks({ context, write }: ViewProps) {
   const empty = loaded && !rows.length && !context.decisionGroup && !page.before && !page.data?.next_cursor;
 
   function taskRows(items: typeof rows) {
-    return <ul className="ops-pick">
-      {items.map(item => {
-        const task = "task" in item ? item.task : undefined;
-        const taskId = "task" in item ? item.task.id : item.todo.task_id;
-        const key = "task" in item ? item.task.id : "todo:" + item.todo.id;
-        const created = shortTimestamp(item.created);
-        const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
-        const label = `${item.title} ${item.label}`;
-        const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
-        const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" ");
-        const kind = task ? undefined : taskId ? "关联任务" : "待办";
-        const content = <span>
-          <StatusMark state={item.state} />
-          <span className="ops-pick-title">{item.title}</span>
-          {kind && <span className="task-row-note">{kind}</span>}
-          {!["running", "queued", "completed", "stopped"].includes(item.state) && <span className="task-row-note">
-            {item.state === "waiting_answer" ? "需答" : item.label}
-          </span>}
-          {created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>}
-        </span>;
-        return <li className="task-row" key={key}>{taskId ?
-          <button type="button" aria-label={label} aria-description={kind ? `${kind} ${info}` : info}
-            aria-pressed={selected === taskId} data-menu-open={taskMenu?.task.id === taskId || undefined}
-            onClick={() => setSelected(taskId)}
-            onContextMenu={task && (event => openTaskContextMenu(task, event))}
-            onKeyDown={task && (event => handleTaskRowKeyDown(task, event))}>{content}</button> :
-          <div className="todo-row" role="group" tabIndex={0} aria-label={label} aria-description={`待办 ${info}`}>{content}</div>}
-          {task && <Button type="button" variant="icon" className="task-row-menu" aria-label={`任务操作 ${task.title}`}
-            data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === task.id}
-            onClick={event => showTaskMenu(task, event.currentTarget)}><Icon name="more" size={15} /></Button>}
-        </li>;
-      })}
-    </ul>;
+    const entries = [];
+    const todoRows: CompactTodo[] = [];
+    for (const item of items) {
+      const task = "task" in item ? item.task : undefined;
+      const taskId = "task" in item ? item.task.id : item.todo.task_id;
+      const created = shortTimestamp(item.created);
+      const time = created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>;
+      const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+      const label = `${item.title} ${item.label}`;
+      const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
+      const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" ");
+      const status = ["running", "queued", "completed", "stopped"].includes(item.state) ? "" :
+        item.state === "waiting_answer" ? "需答" : item.label;
+      if ("todo" in item) {
+        const kind = taskId ? "关联任务" : "待办";
+        todoRows.push({
+          id: item.todo.id, title: item.title, time, label, description: `${kind} ${info}`, note: [kind, status].filter(Boolean).join(" "),
+          ...(taskId ? { icon: <StatusMark state={item.state} />, selected: selected === taskId, onSelect: () => setSelected(taskId) }
+            : { state: item.status === "completed" ? "done" : "pending" }),
+        });
+        continue;
+      }
+      const current = item.task;
+      entries.push(<li className="task-row" key={current.id}>
+        <button type="button" aria-label={label} aria-description={info}
+          aria-pressed={selected === current.id} data-menu-open={taskMenu?.task.id === current.id || undefined}
+          onClick={() => setSelected(current.id)}
+          onContextMenu={event => openTaskContextMenu(current, event)}
+          onKeyDown={event => handleTaskRowKeyDown(current, event)}>
+          <span>
+            <StatusMark state={item.state} />
+            <span className="ops-pick-title">{item.title}</span>
+            {status && <span className="task-row-note">{status}</span>}
+            {time}
+          </span>
+        </button>
+        <Button type="button" variant="icon" className="task-row-menu" aria-label={`任务操作 ${current.title}`}
+          data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === current.id}
+          onClick={event => showTaskMenu(current, event.currentTarget)}><Icon name="more" size={15} /></Button>
+      </li>);
+    }
+    return <>
+      {!!entries.length && <ul className="ops-pick">{entries}</ul>}
+      {!!todoRows.length && <AgentTodos variant="compact" items={todoRows} />}
+    </>;
   }
 
   const menuOrigin = taskMenu
