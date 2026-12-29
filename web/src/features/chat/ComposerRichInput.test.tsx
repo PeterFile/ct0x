@@ -26,7 +26,7 @@ function Harness({
     <ComposerRichInput
       textareaRef={textareaRef}
       value={value}
-      placeholder="给 #导出 发消息"
+      placeholder="描述任务，或 @ 提及 Bot"
       ariaLabel="消息"
       tokens={tokens}
       completion={completion}
@@ -42,7 +42,7 @@ describe("ComposerRichInput", () => {
     vi.useFakeTimers();
     const { container } = render(<Harness />);
     const input = screen.getByRole<HTMLTextAreaElement>("textbox", { name: "消息" });
-    expect(container.querySelector(".composer-rich-placeholder")).toHaveTextContent("给 #导出 发消息");
+    expect(container.querySelector(".composer-rich-placeholder")).toHaveTextContent("描述任务，或 @ 提及 Bot");
 
     fireEvent.change(input, { target: { value: "h" } });
     expect(input).toHaveValue("h");

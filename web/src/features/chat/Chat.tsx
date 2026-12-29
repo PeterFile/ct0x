@@ -1180,7 +1180,7 @@ export function Chat({
   const destination = subareaId ? channelName || inbox?.subarea_name || "当前子区" : channelName ? `#${channelName}` : "当前频道";
   const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? "当前子区" : "当前频道");
   const address = direct ? `发到私聊 ${direct.title}` : `发到 ${destination}`;
-  const placeholder = direct ? `给 ${direct.bot_name} 发消息` : subareaId ? `给「${destination}」负责人发消息` : `给 ${destination} 发消息`;
+  const placeholder = direct ? `给 ${direct.bot_name} 发消息` : subareaId ? `给「${destination}」负责人发消息` : "描述任务，或 @ 提及 Bot";
   const hasFiles = Boolean(draft.attachments?.length || fileReferences.length || uploads.length);
   const hasContext = Boolean(
     draft.quote || barTaskReferences.length || plainMention || visibleRecipients.length ||

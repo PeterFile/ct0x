@@ -36,6 +36,7 @@ type Destinations = {
 
 type Props = Destinations & Omit<ScheduleChoices, "bots" | "botError"> & {
   botRevision: number; selected?: string | InspectionGrant; onSelect: (id?: string) => void;
+  openSuggestions?: (trigger: HTMLButtonElement) => void;
 };
 
 function targetSummary(plan: Schedule, choices: ScheduleChoices) {
@@ -71,10 +72,10 @@ function ChannelSummary({ target, revision }: {
     {member ? "「" + member.recipient + "」" + (member.active ? "" : "（已退出）") : "暂不可用"}</p>;
 }
 
-export function Schedules({ selected, onSelect, openSource, openMemory, openInspection, botRevision, refresh: refreshTargets, ...targets }: Props) {
+export function Schedules({ selected, onSelect, openSource, openMemory, openSuggestions, openInspection, botRevision, refresh: refreshTargets, ...targets }: Props) {
   const [revision, refresh] = useReducer(n => n + 1, 0);
   const [botRefresh, refreshBots] = useReducer(n => n + 1, 0);
-  const [editing, setEditing] = useState<boolean | InspectionGrant>(typeof selected === "object" ? selected : false);
+  const [editing, setEditing] = useState<boolean | InspectionGrant>(false);
   const plans = useCatalog<Schedule>(schedulesPath, revision);
   const bots = useCatalog<Bot>(api + "/bots", botRevision + botRefresh);
   const choices: ScheduleChoices = {
@@ -89,8 +90,10 @@ export function Schedules({ selected, onSelect, openSource, openMemory, openInsp
   const active = plans.data?.some(plan => plan.active_run_id);
   const loading = plans.revision !== revision;
 
-  useEffect(() => {
-    if (typeof selected === "object") onSelect(undefined);
+  useLayoutEffect(() => {
+    if (typeof selected !== "object") return;
+    setEditing(selected);
+    onSelect(undefined);
   }, [selected, onSelect]);
 
   useEffect(() => {
@@ -133,6 +136,8 @@ export function Schedules({ selected, onSelect, openSource, openMemory, openInsp
       <Button variant="ghost" size="sm" aria-label="刷新计划" disabled={loading}
         onClick={() => { refresh(); choices.refresh(); }}><Icon name="refresh" size={15} />刷新</Button>
       <ScheduleDeadLetters onPlan={showPlan} />
+      {openSuggestions && <Button variant="secondary" size="sm" aria-haspopup="dialog"
+        onClick={event => openSuggestions(event.currentTarget)}>主动建议</Button>}
       <Button variant="primary" ref={create} onClick={() => setEditing(true)}><Icon name="plus" size={15} />新建计划</Button>
     </>} />
     {bots.error && <AlertBanner size="sm" variant="danger" title={<span id={botError}>Bot 列表读取失败，{bots.error}</span>}

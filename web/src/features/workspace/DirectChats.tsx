@@ -6,7 +6,7 @@ import { sameModel } from "../../api/executorSwitch";
 import { useCatalog, useQuery } from "../../api/queries";
 import type { Bot, BotModel, BranchInput, BranchSource, DirectChat, DirectChatInput, Message, Project, ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
-import { DialogSurface, useDialogEntry } from "../../ui/Dialog";
+import { DialogSurface } from "../../ui/Dialog";
 import { Select } from "../../ui/Select";
 import { Input } from "../../ui/Input";
 import { AlertBanner } from "../../ui/Alert";
@@ -209,16 +209,6 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
       </footer>
     </form>}
   </DialogSurface>, document.body);
-}
-
-export function NewDirectButton({ list, projects }: { list: DirectList; projects?: Project[] }) {
-  const [trigger, setTrigger, key] = useDialogEntry<HTMLButtonElement>();
-  return <>
-    <Button type="button" variant="icon" aria-label="新建私聊" data-tip="私聊"
-      onClick={event => setTrigger(event.currentTarget)}><Icon name="plus" size={15} /></Button>
-    {trigger && <NewDirectChat key={key} list={list} projects={projects}
-      returnFocus={() => trigger.focus({ preventScroll: true })} close={() => setTrigger(undefined)} />}
-  </>;
 }
 
 export function DirectHeader({ chat }: { chat?: DirectChat }) {

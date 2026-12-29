@@ -454,7 +454,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [documentTarget, page]);
 
   useEffect(() => {
-    if (suggestions?.report && page !== "schedules") setSuggestions(undefined);
+    if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
   useEffect(() => cancelSearch, []);
@@ -1102,9 +1102,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
-    <button type="button" className="notification-button" aria-haspopup="dialog" onClick={event => setSuggestions({ trigger: event.currentTarget })}>
-      <Icon name="brain" size={15} /><span className="inbox-trigger-label">主动建议</span>
-    </button>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={`${journalHint}，${journalItem.reminder} 项`}
       data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
@@ -1133,6 +1130,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+      openSuggestions={trigger => setSuggestions({ trigger })}
       openInspection={(report, trigger) => setSuggestions({ report, trigger })}
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
@@ -1177,9 +1175,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       {!treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
         aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
-        {channel ? <h2 className="channel-name">
-          <Icon name="hash" size={16} /><span>{channel.name}</span>
-        </h2> : <h2>{project?.name ?? "项目"}</h2>}
+        {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? "项目"}</h2>}
         {scopeArchived && <Badge size="sm">已归档</Badge>}
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
@@ -1375,8 +1371,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onSchedule={grant => {
             setSuggestions(undefined);
             selectSchedule(grant);
-            setPanel(undefined);
-            setPage("schedules");
           }}
           onAccepted={() => { invalidate("task"); invalidate("message"); }}
           onLocate={({ project_id, channel_id, task_id, message_id }) => {

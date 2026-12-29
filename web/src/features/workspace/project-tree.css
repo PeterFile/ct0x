@@ -65,22 +65,13 @@
   gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
-.project-tree .tree-tabs {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-3);
-  align-items: center;
-}
-.tree-tabs [role=tabpanel] { grid-column: 1 / -1; }
-.tree-tabs .ui-tabs-strip { grid-area: 1 / 1; justify-self: start; }
-.tree-tabs > .icon-button { grid-area: 1 / 2; justify-self: end; }
-.tree-tabs [role=tab] { min-width: 48px; }
-.tree-tabs button:focus-visible, .tree-group-header:focus-visible, .ws-shell .sidebar-toggle:focus-visible {
+.tree-views { width: 100%; margin-bottom: var(--space-3); }
+.tree-group-header:focus-visible, .ws-shell .sidebar-toggle:focus-visible {
   box-shadow: none;
   outline: 1px solid var(--color-secondary);
   outline-offset: -1px;
 }
-.project-tree :is(.tree-back, .tree-more, .tree-projects-link, .tree-bot) {
+.project-tree :is(.tree-back, .tree-more, .tree-projects-link, .tree-new-direct, .tree-bot) {
   min-height: 2rem;
   padding: 0 var(--space-2);
   background: transparent;
@@ -89,7 +80,7 @@
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
-.tree-tabs .tree-bot[aria-current=page] {
+.project-tree .tree-bot[aria-current=page] {
   color: var(--color-heading);
   background: var(--color-selected);
 }
@@ -98,7 +89,7 @@
   color: var(--color-heading);
 }
 .project-tree .tree-back { font-size: var(--text-small); color: var(--color-heading); }
-.tree-more, .tree-projects-link, .tree-bot {
+.tree-more, .tree-projects-link, .tree-new-direct, .tree-bot {
   justify-content: flex-start;
   width: 100%;
   gap: var(--space-2);
@@ -106,7 +97,7 @@
 .project-tree .tree-more { padding-inline-start: calc(var(--space-4) + var(--space-2)); color: var(--color-muted); }
 .project-tree .tree-projects-link { font-size: var(--text-small); }
 .tree-projects-link svg:last-child { margin-inline-start: auto; }
-.tree-tabs .tree-bot { min-height: 48px; text-align: start; }
+.project-tree .tree-bot { min-height: 48px; text-align: start; }
 .tree-bot > span:last-child, .tree-bot small, .tree-search [role=option] span, .tree-search [role=option] small {
   display: block;
   min-width: 0;
@@ -155,6 +146,8 @@
   text-overflow: ellipsis;
 }
 .tree-project-icon, .tree-chevron { flex: none; color: var(--color-muted); }
+.tree-group-header:not(:hover, :focus-visible) .tree-chevron,
+:is(.tree-archive, .archived-projects) > summary:not(:hover, :focus-visible) svg { opacity: 0; }
 .tree-chevron { transition: transform var(--motion-duration) var(--motion-ease); }
 .tree-project-button[aria-expanded=true] .tree-chevron { transform: rotate(180deg); }
 .tree-disclosure::details-content {
@@ -164,8 +157,8 @@
 .tree-empty { padding: var(--space-1) 0 var(--space-1) var(--space-6); }
 .tree-search .tree-empty { padding: 0 var(--space-4) var(--space-4); }
 .tree-project { --tree-action: 24px; --tree-header: 2rem; }
-.tree-project:has(> .tree-project-actions) .tree-group-header > span { margin-inline-end: var(--tree-action); }
-.tree-project:has(> .tree-project-actions > button + button) .tree-group-header > span { margin-inline-end: calc(2 * var(--tree-action) + 1px); }
+.tree-project:has(> .tree-project-actions) .tree-chevron { margin-inline-start: var(--tree-action); }
+.tree-project:has(> .tree-project-actions > button + button) .tree-chevron { margin-inline-start: calc(2 * var(--tree-action) + 1px); }
 .tree-project-actions {
   position: absolute;
   inset: 0 calc(var(--space-2) + 14px + var(--space-1)) auto auto;
@@ -235,7 +228,7 @@
 .tree-search [role=option][aria-selected=true] { background: var(--color-selected-strong); }
 .tree-search > p { padding: 0 var(--space-4) var(--space-4); font-size: var(--text-compact); }
 @media (forced-colors: active) {
-  .tree-search [aria-selected=true], .tree-tabs [aria-selected=true], .tree-scope-row[data-selected=true] {
+  .tree-search [aria-selected=true], .tree-scope-row[data-selected=true] {
     outline: 1px solid Highlight;
     outline-offset: -1px;
   }
@@ -322,8 +315,8 @@
   border-radius: 0 0 0 6px;
 }
 .tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
-.tree-channel > .tree-title { flex: 1; }
-.tree-channel > :first-child { flex: none; }
+.tree-channel > .tree-title { flex: 1; min-width: 0; }
+.tree-channel > :first-child:not(.tree-title) { flex: none; }
 .tree-channel small:not(.inbox-unread, .notification-count) { flex: none; font-size: var(--text-meta); line-height: 17px; }
 .tree-channel :is(.inbox-unread, .notification-count),
 .tree-project-button .inbox-unread {
@@ -448,10 +441,10 @@
 }
 @media (pointer: coarse) {
   .tree-project { --tree-action: 36px; --tree-header: 44px; }
-  .tree-channel, .tree-project-button, .tree-tabs [role=tab], .project-tree .button-link, .tree-search [role=option] {
+  .tree-channel, .tree-project-button, .project-tree .button-link, .tree-search [role=option] {
     min-height: 44px;
   }
-  .tree-scope-row .channel-settings, .tree-project-actions .icon-button, .tree-toolbar .icon-button, .tree-tabs > .icon-button { width: 36px; height: 40px; }
+  .tree-scope-row .channel-settings, .tree-project-actions .icon-button, .tree-toolbar .icon-button { width: 36px; height: 40px; }
 }
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .tree-scope-row:not(:hover, :focus-within) .channel-settings {

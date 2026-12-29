@@ -256,7 +256,7 @@ export function SubareaBar({ task, context, channelName, onDetails }: {
   const action = task?.pause_state === "paused" ? "resume" : "pause";
   return <section aria-label="当前子区" className="subarea-bar">
     <Button type="button" variant="link" className="subarea-parent" aria-label="返回主频道" onClick={() => context.onOpen()}>
-      <Icon name="back" size={16} /><Icon name="hash" size={16} /><span>{channelName ?? "主频道"}</span>
+      <Icon name="back" size={16} /><span>{channelName ?? "主频道"}</span>
     </Button>
     {task ? <>
       <SubareaStatusIcon task={task} members={context.members} />

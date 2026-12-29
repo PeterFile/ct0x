@@ -4,7 +4,14 @@ async page => {
   const center = client => client.getByRole("dialog", { name: "主动建议", exact: true });
   const finding = client => center(client).getByRole("article", { name: "补齐库存校验" });
   const accept = client => button(finding(client), "采纳并创建任务，指派「主动巡检」开工");
-  const entry = client => button(client, "主动建议");
+  const settings = client => client.getByRole("dialog", { name: "工作区设置", exact: true });
+  const entry = client => button(settings(client), "主动建议");
+  const schedules = async client => {
+    const activate = item => client === touch ? item.tap() : item.click();
+    await activate(button(client, "工作区设置"));
+    if (client === touch) await settings(client).locator('[aria-controls="settings-navigation"]').tap();
+    await activate(button(settings(client), "定时工作"));
+  };
   const read = async path => page.evaluate(async path => {
     const response = await fetch("/api/v1" + path);
     if (!response.ok) throw Error("读取验收记录失败 " + path + " " + response.status);
@@ -46,13 +53,16 @@ async page => {
     await chat.fill("原频道尚未发送的检查清单");
     const before = await snapshot();
     if (before.tasks.length || (await read("/me/look-around/grants")).length) throw Error("夹具应从没有任务和授权的项目开始");
+    if (await button(page, "主动建议").count()) throw Error("侧栏仍有主动建议");
+    await schedules(page);
     await entry(page).press("Enter");
     await center(page).getByText("暂无待审阅的建议").waitFor();
     await page.keyboard.press("Escape");
     await center(page).waitFor({ state: "hidden" });
-    if (!await entry(page).evaluate(node => node === document.activeElement) || await chat.inputValue() !== "原频道尚未发送的检查清单") {
-      throw Error("关闭主动建议未保留草稿和回焦");
-    }
+    if (!await entry(page).evaluate(node => node === document.activeElement)) throw Error("关闭主动建议未回到原入口");
+    await button(settings(page), "关闭设置，返回聊天").click();
+    if (await chat.inputValue() !== "原频道尚未发送的检查清单") throw Error("查看主动建议丢失了频道草稿");
+    await schedules(page);
     await entry(page).click();
     await button(center(page), "巡检与授权").click();
     const authorize = async (name, firstGrant = false) => {
@@ -98,6 +108,7 @@ async page => {
     await page.screenshot({ animations: "disabled", path: "inspections.png" });
     await button(center(page), "返回建议").click();
     await touch.goto(new URL("/", page.url()).href);
+    await schedules(touch);
     await entry(touch).tap();
     for (const client of [page, touch]) {
       await finding(client).getByText(/发现 2 次/).waitFor();
