@@ -1,7 +1,6 @@
 import { useId } from "react";
 import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { connectionModelRef } from "../ConnectionModelSelect";
-import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Form } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
@@ -23,7 +22,7 @@ export type ConnectionDraft = {
 export function ProviderConnection({ status, write, draft, onChange, unchecked }: {
   status: ProviderStatus; write: Write; draft?: ConnectionDraft; onChange: (draft?: ConnectionDraft) => void; unchecked?: boolean;
 }) {
-  const effectId = useId(), riskId = useId(), resetId = useId();
+  const effectId = useId(), resetId = useId();
   const name = status.display_name || status.id;
   const path = configurationPath(status.id);
   const notice = write.path === path && write.feedback;
@@ -44,12 +43,6 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
   const setup = status.install === "missing" || status.install === "incompatible";
   const blocked = write.busy || (!automatic && (!provider || !model));
   const effect = automatic ? saved ? "清除指定模型，恢复自动" : "重检默认模型" : "保存指定模型";
-  const local = models.filter(item => item.local_http);
-  const localDefault = local.some(item => connectionModelRef(item) === connectionModelRef(standard));
-  const risk = automatic ? localDefault && "默认模型使用本地 HTTP。" :
-    local.some(item => item.provider === provider && item.model === model) ? "所选模型使用本地 HTTP。" :
-    manual && local.length > 0 && "部分候选使用本地 HTTP，请核对手填模型的服务。";
-  const resetRisk = saved && localDefault && !automatic;
 
   const grouped = new Map<string, typeof models>();
   for (const item of models) {
@@ -70,7 +63,6 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       options: entries.map(item => ({
         value: connectionModelRef(item),
         label: connectionModelRef(item),
-        description: item.local_http ? "本地 HTTP" : undefined,
         icon: providerBrand(`vendor:${vendor}`)
           ? <ProviderIcon identity={`vendor:${vendor}`} />
           : undefined,
@@ -118,21 +110,16 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
           name="model" required={!automatic} disabled={disabled} value={fields.model}
           onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
       </div>}
-      {(risk || resetRisk) && <AlertBanner id={riskId} size="sm" variant="warning"
-        title={`${risk || ""}${resetRisk ? "恢复自动后，默认模型使用本地 HTTP。" : ""}`}>
-        HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台无法验证服务进程身份。
-      </AlertBanner>}
       <div className="connection-actions">
         <span id={effectId} className="sr-only">{effect}</span>
         {saved && <>
           <span id={resetId} className="sr-only">立即生效，清除指定模型</span>
           <Button type="button" variant="secondary" size="sm" disabled={write.busy}
-            aria-describedby={localDefault ? `${resetId} ${riskId}` : resetId} onClick={() => void connect()}>
+            aria-describedby={resetId} onClick={() => void connect()}>
             恢复自动选择
           </Button>
         </>}
-        <Button type="submit" variant="primary" size="sm" disabled={blocked}
-          aria-describedby={risk ? `${effectId} ${riskId}` : effectId}>
+        <Button type="submit" variant="primary" size="sm" disabled={blocked} aria-describedby={effectId}>
           {setup ? "保存配置" : "检测并连接"}
         </Button>
       </div>
