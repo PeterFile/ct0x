@@ -13,13 +13,14 @@ import { Icon } from "../../Icon";
 import { ContextMenu } from "../../ui/ContextMenu";
 import { DialogSurface, useDialogEntry } from "../../ui/Dialog";
 import { Input } from "../../ui/Input";
+import { formatShortTime } from "../../ui/format";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
 import { BotPortrait } from "../members/Bots";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { ConversationGroup, ConversationSearch, conversationRows, type ConversationRow } from "./Conversations";
-import { NewDirectChat, type DirectList } from "./DirectChats";
+import type { DirectList } from "./DirectChats";
 
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
@@ -85,6 +86,16 @@ function channelLocation(channel: Channel) {
   return channelPath({ project_id: channel.project_id, channel_id: channel.id });
 }
 
+function botMessageTime(iso?: string) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return null;
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - date.setHours(0, 0, 0, 0)) / 86400000);
+  const label = days === 0 ? formatShortTime(iso) : days === 1 ? "昨天" :
+    days > 1 && days < 7 ? "周" + "日一二三四五六"[date.getDay()] : `${date.getMonth() + 1}/${date.getDate()}`;
+  return <time dateTime={iso}>{label}</time>;
+}
+
 export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, quickCreate, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
@@ -127,6 +138,19 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   const [savingPin, setSavingPin] = useState(false);
   const [openingBot, setOpeningBot] = useState(false);
   const bots = conversations?.bots ?? [];
+  const botRows = useMemo(() => {
+    if (view !== "bots" || !conversations) return [];
+    const times = new Map<string, string>();
+    for (const item of conversations.items) {
+      if (item.direct_chat_id && item.last_message_at) times.set(item.direct_chat_id, item.last_message_at);
+    }
+    const unread = new Map(direct?.chats?.map(chat => [chat.id, chat.unread]));
+    return conversations.bots.map(bot => ({
+      bot,
+      time: bot.primary_chat_id && times.get(bot.primary_chat_id),
+      unread: bot.primary_chat_id ? unread.get(bot.primary_chat_id) ?? 0 : 0,
+    }));
+  }, [view, conversations, direct?.chats]);
   const loading = !conversations || !projects || !!direct && !direct.chats;
   const failed = conversationError || direct?.error || (error ? "部分项目或频道暂时无法读取" : undefined);
   const modal = useRef<HTMLDialogElement>(null);
@@ -134,7 +158,6 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   const [creation, setCreation, formKey] = useDialogEntry<{ form: "folder" | "project" | "channel"; channelProject?: Project; origin?: string }>();
   const { form, channelProject, origin } = creation ?? {};
   const [createTrigger, setCreateTrigger] = useState<HTMLElement>();
-  const [directTrigger, setDirectTrigger, directKey] = useDialogEntry<HTMLButtonElement>();
   const [settings, setSettings, settingsKey] = useDialogEntry<Settings>();
   const [rootPath, setRootPath] = useState("");
   const nameField = useRef<HTMLInputElement>(null);
@@ -275,9 +298,9 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
   async function openBot(bot: BotConversation) {
     if (!direct || openingBot) return;
     if (bot.primary_unavailable) return setMenuError("主会话所属项目暂不可用，请先检查项目状态。");
+    setMenuError("");
     if (bot.primary_chat_id) return direct.open(bot.primary_chat_id);
     setOpeningBot(true);
-    setMenuError("");
     try {
       const chat = await request<DirectChat>(`${api}/bots/${encodeURIComponent(bot.id)}/primary-chat`, { method: "POST", body: {} });
       direct.refresh();
@@ -486,26 +509,24 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
               <Icon name="folder" size={16} />项目<Icon name="chevronRight" size={14} />
             </Button>
           </> : <>
-            {direct && <Button variant="link" className="tree-new-direct" aria-haspopup="dialog"
-              onClick={event => setDirectTrigger(event.currentTarget)}>新建私聊</Button>}
-            {bots.map(bot => <Button variant="link" className="tree-bot" aria-label={bot.name} key={bot.id}
+            {botRows.map(({ bot, time, unread }) => <Button variant="link" className="tree-bot" aria-label={bot.name} key={bot.id}
               aria-current={bot.primary_chat_id && bot.primary_chat_id === direct?.current ? "page" : undefined}
-              aria-description={bot.primary_unavailable ? "主会话暂不可用" : bot.last_message}
+              aria-description={bot.primary_unavailable ? "主会话暂不可用" :
+                [unread && `${unread} 条未读`, bot.last_message].filter(Boolean).join("，") || undefined}
+              data-unread={unread > 0 || undefined}
               disabled={openingBot} onClick={() => void openBot(bot)}>
-              <BotPortrait bot={bot} size={28} /><span>{bot.name}{bot.last_message && <small>{bot.last_message}</small>}</span>
+              <span className="tree-bot-avatar"><BotPortrait bot={bot} size={56} /></span>
+              <span className="tree-bot-copy">
+                <span>{bot.name}</span>
+                {botMessageTime(time)}
+                {bot.last_message && <small>{bot.last_message}</small>}
+              </span>
             </Button>)}
             {!loading && !failed && !bots.length && <EmptyState compact announce={false} className="tree-empty" title="暂无 Bot" />}
           </>}
         </>}
       </nav>
     </div>
-    {direct && directTrigger && <NewDirectChat key={directKey} projects={projects}
-      list={{ ...direct, open: id => {
-        setView("chats");
-        setCollapsed(previous => ({ ...previous, recent: false }));
-        direct.open(id);
-      } }}
-      returnFocus={() => directTrigger.focus({ preventScroll: true })} close={() => setDirectTrigger(undefined)} />}
     {channelMenu && <ContextMenu
       key={channelMenu.channel.id}
       x={channelMenu.x}

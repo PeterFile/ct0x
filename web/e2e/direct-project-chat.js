@@ -2,19 +2,15 @@ async page => {
   page.setDefaultTimeout(15000);
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("Bot", page.getByRole("group", { name: "会话导航" })).click();
-  await button("新建私聊").click();
-  const modal = page.getByRole("dialog", { name: "新建私聊" });
-  await button("林星", modal).click();
-  await modal.getByLabel("私聊名称", { exact: true }).fill("十二月数据");
-  await modal.getByRole("combobox", { name: "关联项目", exact: true }).selectOption({ label: "月报项目" });
-  await modal.getByText(/不会授予项目写入权限/).waitFor();
+  const views = page.getByRole("group", { name: "会话导航" });
+  await button("Bot", views).click();
+  await button("林星", page.locator("#project-list")).click();
+  await page.getByRole("heading", { name: "十二月数据", exact: true }).waitFor();
+  await page.getByText("林星 · 月报项目", { exact: true }).waitFor();
   await page.screenshot({ path: "bind-1440.png", animations: "disabled" });
-  const [response] = await Promise.all([
-    page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/direct-chats")),
-    button("开始私聊", modal).click(),
-  ]);
-  const chat = await response.json();
+  await button("会话", views).click();
+  const response = await page.request.get(new URL("/api/v1/direct-chats", page.url()).href);
+  const { items: [chat] } = await response.json();
   if (!response.ok() || !chat.project_id || chat.project_name !== "月报项目") throw Error("项目绑定不符");
   const field = page.getByRole("textbox", { name: "消息", exact: true });
   await field.fill("这份报表怎么汇总？");
