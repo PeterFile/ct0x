@@ -1,4 +1,4 @@
-import { useId, type MouseEventHandler, type ReactNode } from "react";
+import { type MouseEventHandler, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReduce } from "./useReduce";
 import "./notices.css";
@@ -33,37 +33,19 @@ export interface EmptyStateProps {
 const focusRing = "outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]";
 const ease = [0.22, 1, 0.36, 1] as const;
 
-const AI_DOTS = [1.5, 5.75, 10, 14.25, 18.5];
-const AI_GROUPS: [number, number][][] = [
-  [[0, 2], [1, 1], [1, 3], [2, 0], [2, 4], [3, 1], [3, 3], [4, 2]],
-  [[0, 0], [1, 1], [3, 3], [4, 4], [0, 4], [1, 3], [3, 1], [4, 0]],
-  [[1, 1], [1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2], [3, 3]],
-  [[0, 2], [1, 2], [3, 2], [4, 2], [2, 0], [2, 1], [2, 3], [2, 4]],
-];
-const AI_KEYFRAMES =
-  "@keyframes ai-loader-0{0%,17.5%{opacity:1}25%,92.5%{opacity:0}100%{opacity:1}}@keyframes ai-loader-1{0%,17.5%{opacity:0}25%,42.5%{opacity:1}50%,100%{opacity:0}}@keyframes ai-loader-2{0%,42.5%{opacity:0}50%,67.5%{opacity:1}75%,100%{opacity:0}}@keyframes ai-loader-3{0%,67.5%{opacity:0}75%,92.5%{opacity:1}100%{opacity:0}}";
-function AiLoader({ reduce, size = 16 }: { reduce: boolean; size?: number }) {
-  const gid = `${useId().replace(/[^\w-]/g, "")}-ai`;
+function ActionSpinner({ reduce, size = 16 }: { reduce: boolean; size?: number }) {
   return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 20 20" className="shrink-0">
-      <defs>
-        <linearGradient className="empty-loader" id={gid} x1="0" y1="0" x2="20" y2="20" gradientUnits="userSpaceOnUse">
-          <stop />
-          <stop offset="1" />
-        </linearGradient>
-      </defs>
-      {!reduce && <style>{AI_KEYFRAMES}</style>}
-      <g fill="currentColor" className="opacity-[0.12] dark:opacity-10">
-        {AI_DOTS.flatMap((y) => AI_DOTS.map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r={1.5} />))}
-      </g>
-      {AI_GROUPS.map((g, i) => (
-        <g key={i} fill={`url(#${gid})`} opacity={i ? 0 : 1} style={reduce ? undefined : { animation: `ai-loader-${i} 0.8s linear infinite` }}>
-          {g.map(([r, c]) => (
-            <circle key={`${r}-${c}`} cx={AI_DOTS[c]} cy={AI_DOTS[r]} r={1.5} />
-          ))}
-        </g>
-      ))}
-      <circle cx={10} cy={10} r={1.5} fill={`url(#${gid})`} />
+    <svg
+      viewBox="0 0 20 20"
+      width={size}
+      height={size}
+      fill="none"
+      aria-hidden
+      className="shrink-0"
+      style={{ animation: reduce ? "none" : "ui-button-turn 0.75s linear infinite" }}
+    >
+      <circle cx="10" cy="10" r="7.25" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+      <path d="M17.25 10A7.25 7.25 0 0 0 10 2.75" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }
@@ -71,14 +53,14 @@ function AiLoader({ reduce, size = 16 }: { reduce: boolean; size?: number }) {
 function ActionButton({ action, kind, size, reduce }: { action: EmptyStateAction; kind: "primary" | "secondary"; size: "sm" | "md"; reduce: boolean }) {
   const look =
     kind === "primary"
-      ? "bg-[image:var(--grad-primary)] text-[var(--inverse-fg)] shadow-[var(--shadow-btn-primary)] hover:before:bg-[var(--inverse-fg)]"
+      ? "bg-inverse text-[var(--inverse-fg)] hover:before:bg-[var(--inverse-fg)]"
       : "bg-surface text-fg shadow-[var(--shadow-btn-secondary)] dark:bg-raised relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 hover:before:bg-fg";
   const box = `relative isolate inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-normal wrap-anywhere text-center font-medium before:absolute before:inset-0 before:-z-10 before:rounded-[inherit] before:opacity-0 before:transition-opacity aria-busy:cursor-progress [&_svg]:size-4 ${
-    size === "sm" ? "min-h-8 rounded-[16px] px-3 py-1.5 text-[13px] leading-[18px]" : "min-h-9 rounded-[18px] px-3.5 py-2 text-[14px] leading-5"
+    size === "sm" ? "min-h-8 rounded-[7px] px-3 py-1.5 text-[13px] leading-[18px]" : "min-h-9 rounded-[7px] px-3.5 py-2 text-[14px] leading-5"
   } ${look} ${focusRing}`;
   const body = (
     <>
-      {action.loading ? <AiLoader reduce={reduce} /> : action.icon}
+      {action.loading ? <ActionSpinner reduce={reduce} /> : action.icon}
       {action.label}
     </>
   );
@@ -119,13 +101,15 @@ export function EmptyState({
   const inline = compact && (primaryAction || secondaryAction);
   const layout = compact
     ? `${inline ? "flex-wrap" : "flex-col"} gap-2 ${center ? "py-3" : "py-1"}`
-    : size === "sm" ? "flex-col max-w-[320px] gap-1.5" : "flex-col max-w-[400px] gap-2";
+    : center
+      ? size === "sm" ? "flex-col max-w-[360px] gap-1.5" : "flex-col max-w-[440px] gap-2"
+      : size === "sm" ? "flex-col gap-1.5" : "flex-col gap-2";
   const heading = compact ? "text-[13px] leading-5 text-fg-muted" :
     `font-medium tracking-[-0.01em] text-fg ${size === "sm" ? "text-[15px] leading-[22px]" : "text-[17px] leading-6"}`;
   const rise = (i: number) =>
     reduce
-      ? { initial: false as const, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0 } }
-      : { initial: { opacity: 0, y: 8, filter: "blur(4px)" }, animate: { opacity: 1, y: 0, filter: "blur(0px)" }, transition: { duration: 0.42, ease, delay: i * 0.06 } };
+      ? { initial: false as const, animate: { opacity: 1, y: 0 }, transition: { duration: 0 } }
+      : { initial: { opacity: 0, y: 4 }, animate: { opacity: 1, y: 0 }, transition: { duration: 0.2, ease, delay: i * 0.03 } };
 
   return (
     <div

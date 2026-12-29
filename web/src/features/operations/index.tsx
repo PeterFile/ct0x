@@ -13,9 +13,9 @@ import { Providers, Reconcile, Runs } from "./runtime";
 import { Sessions } from "./Sessions";
 import "./operations.css";
 
-const Accounts = deferredPage("账号与额度", () => import("../accounts/Accounts"));
-const WorkspaceUsage = deferredPage("工作区用量", () => import("../usage/WorkspaceUsage"));
-const TerminalRuns = deferredPage("终端", () => import("./terminal").then(module => ({ default: module.TerminalRuns })));
+const Accounts = deferredPage("账号与额度", () => import("../accounts/Accounts"), "accounts");
+const WorkspaceUsage = deferredPage("工作区用量", () => import("../usage/WorkspaceUsage"), "usage");
+const TerminalRuns = deferredPage("终端", () => import("./terminal").then(module => ({ default: module.TerminalRuns })), "detail");
 
 const sections = {
   tasks: ["任务", Tasks, "channel"],
@@ -47,8 +47,15 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const pageName = section === "skills" && context.scope ? "项目技能" : title;
   const resource = context.scope && (section === "changes" || section === "experiences" || section === "skills");
   const close = closeLabel ?? `关闭${pageName}`;
+  const feedback = section !== "reconcile" && section !== "providers"
+    ? (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)
+    : null;
+  const globalView = required === "global" && !context.scope && !onClose && !navigation;
   return <div className="ops" data-section={section}>
-    <PageHeader className="ops-header" rowClassName="ops-title"
+    {globalView ? <>
+      <h2 className="sr-only">{pageName}</h2>
+      {feedback}
+    </> : <PageHeader className="ops-header" rowClassName="ops-title"
       title={navigation ?? <>
         <Icon name={section} />
         <h2>{pageName}</h2>
@@ -56,9 +63,8 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
       </>}
       actions={onClose && <Button type="button" variant="icon" onClick={onClose} aria-label={close}
         aria-description={resource ? pageName : undefined}><Icon name="close" /></Button>}>
-      {section !== "reconcile" && section !== "providers" &&
-        (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)}
-    </PageHeader>
+      {feedback}
+    </PageHeader>}
     <div className="ops-body" tabIndex={-1}>
       {resource && context.readOnly && <p className="resource-archive" role="status">
         {context.archivedScope === "project" ? "项目" : "频道"}已归档，历史记录只读。

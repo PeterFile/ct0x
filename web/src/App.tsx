@@ -781,7 +781,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     { id: "schedules", label: "定时工作" },
     { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
-    { id: "journal", label: "写入待确认", reminder: queued ? String(queued) : undefined },
+    ...(queued || page === "journal" ? [{ id: "journal" as const, label: "写入待确认", reminder: queued ? String(queued) : undefined }] : []),
   ];
 
   const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
@@ -1022,7 +1022,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
+    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
       notifications={notifications} onOpenMembers={path ? openMembers : undefined} workspace={workspace.data?.name} projects={availableProjects}

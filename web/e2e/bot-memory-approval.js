@@ -1,7 +1,7 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "dialog", "工作区设置");
+  const settings = by(page, "region", "工作区设置");
   const button = (name, host = settings) => by(host, "button", name);
   const row = content => settings.getByRole("article").filter({ hasText: content });
   const editor = by(settings, "textbox", "记忆内容");
@@ -79,7 +79,7 @@ async page => {
   };
   const close = async () => {
     await size(1440);
-    await button("关闭设置，返回聊天").click();
+    await button("返回工作区").click();
     await settings.waitFor({ state: "hidden" });
   };
   const inspectSource = async (item, candidate) => {
@@ -190,7 +190,7 @@ async page => {
   await observer.goto(new URL("/", page.url()).href);
   await button("项目", observer).click();
   await button("群", observer).click();
-  const second = by(observer, "dialog", "工作区设置");
+  const second = by(observer, "region", "工作区设置");
   await button("工作区设置", observer).click();
   await button("Bot 管理", second).click();
   await button("Bot 文档", by(second, "article", "林星")).click();

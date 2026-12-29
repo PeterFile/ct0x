@@ -93,7 +93,7 @@ async (page, checkAvatarFrames) => {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await show.waitFor();
-    await page.getByRole("button", { name: "关闭设置，返回聊天", exact: true }).click();
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
     await input.waitFor();
     if (await input.inputValue() !== draft) throw new Error("从追踪返回后草稿丢失");
     return { metrics: values, phases: receipt.phases.length, toolDurationMs: seconds * 1000 };

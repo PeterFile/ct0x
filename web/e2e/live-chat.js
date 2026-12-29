@@ -105,7 +105,7 @@ async (page, checkAvatarFrames) => {
   await page.getByRole("navigation", { name: "工作区导航" }).getByRole("button", { name: "Agent 运行日志" }).click();
   await page.getByRole("heading", { name: "Agent 运行日志" }).waitFor();
   await page.screenshot({ path: "journal-mobile.png" });
-  await page.getByRole("button", { name: "关闭设置，返回聊天", exact: true }).click();
+  await page.getByRole("button", { name: "返回工作区", exact: true }).click();
   if (await input.inputValue() !== "稍后补充的草稿") throw new Error("navigation lost the draft");
 
   await fixture("disconnect-events");

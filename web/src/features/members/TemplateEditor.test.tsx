@@ -23,14 +23,13 @@ const model = /^选择 Agent/;
 function open(create = false) {
   const onMutation = vi.fn();
   const onNavigate = vi.fn();
-  const onList = vi.fn();
   const onChat = vi.fn();
   render(<AppShell projectsVisible layout="full" pane="chat" pageId="profiles" chat={null} context={null} projects={null} status="live"
     page={<Profiles profiles={[profile]} providers={providers} onMutation={onMutation} />}
     navigation={[{ id: "profiles", label: "预设模板" }, { id: "usage", label: "工作区用量" }]}
-    onNavigate={onNavigate} onList={onList} onChat={onChat} />);
+    onNavigate={onNavigate} onChat={onChat} />);
   click(create ? "新建模板" : "编辑模板");
-  return { onMutation, onNavigate, onList, onChat };
+  return { onMutation, onNavigate, onChat };
 }
 
 afterEach(() => {
@@ -79,7 +78,7 @@ it("模板按字段关联缺失项，一次列全，保留已填内容，选择�
 it("现有模板取消修改会恢复来源，导航和设置关闭先保留原稿再由用户决定", () => {
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
-  const { onNavigate, onChat, onList } = open();
+  const { onNavigate, onChat } = open();
   expect(button("移除 csv")).toBeVisible();
   expect(button("移除 review")).toBeVisible();
   expect(field("技能")).toHaveValue("");
@@ -88,7 +87,7 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
   type("角色", profile.role);
   expect(screen.queryByText("未保存")).toBeNull();
   type("角色", "第二版");
-  for (const target of ["项目", "关闭设置，返回聊天", "工作区用量", "返回模板列表"]) {
+  for (const target of ["返回工作区", "工作区用量", "返回模板列表"]) {
     click(target);
     expect(button("继续编辑")).toHaveFocus();
     expect(field("名称")).toBeDisabled();
@@ -97,7 +96,6 @@ it("现有模板取消修改会恢复来源，导航和设置关闭先保留原�
     expect(field("角色")).toHaveValue("第二版");
   }
   expect(onChat).not.toHaveBeenCalled();
-  expect(onList).not.toHaveBeenCalled();
   expect(onNavigate).not.toHaveBeenCalled();
   fireEvent.keyDown(field("名称"), { key: "Escape", isComposing: true });
   expect(screen.queryByText("放弃修改")).toBeNull();
@@ -159,7 +157,7 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
   expect(button("返回模板列表")).toBeDisabled();
   expect(field("角色")).toBeDisabled();
   click("工作区用量");
-  click("关闭设置，返回聊天");
+  click("返回工作区");
   expect(onNavigate).not.toHaveBeenCalled();
   expect(onChat).not.toHaveBeenCalled();
   await act(async () => finish(Response.json({ error: { message: "名称冲突", code: "conflict" } }, { status: 409 })));
@@ -171,7 +169,7 @@ it("提交期间不切走，拒绝保留内容，错对象只允许原键原样�
   expect(retry).toHaveFocus();
   expect(field("名称")).toBeDisabled();
   expect(onMutation).not.toHaveBeenCalled();
-  expect(within(screen.getByRole("dialog")).getByRole("alert")).toHaveTextContent("回执与原请求不符");
+  expect(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("alert")).toHaveTextContent("回执与原请求不符");
   fireEvent.click(retry);
   await waitFor(() => expect(onMutation).toHaveBeenCalledOnce());
   expect(send).toHaveBeenCalledTimes(3);

@@ -125,10 +125,9 @@ describe("design tokens and base cascade", () => {
     }
   });
 
-  it("keeps fills solid outside primary actions, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
+  it("keeps fills solid, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
     for (const file of cssFiles) {
       let fills = file.source;
-      if (file.name === "tokens.css") fills = fills.replace(/--grad-primary:\s*linear-gradient\(/, "");
       if (file.name === "features/chat/chat.css") {
         fills = fills.replace(/mask-image:\s*linear-gradient\(var\(--color-panel\)(?: \d+%)?, transparent(?: \d+%)?\);/g, "");
       }
@@ -277,8 +276,8 @@ describe("design tokens and base cascade", () => {
     const shellSource = readFileSync(resolve(root, "shell/shell.css"), "utf8");
     const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
 
-    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("background: var(--color-panel);");
-    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);");
+    expect(extractCssBlock(shellSource, ".ws-settings")).toContain("background: var(--color-panel);");
+    expect(extractCssBlock(shellSource, ".ws-settings")).toContain("grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);");
     expect(extractCssBlock(shellSource, ".ws-settings > header")).toContain("height: var(--header-height);");
     const navBlock = extractCssBlock(shellSource, ".ws-settings-nav");
     expect(navBlock).toContain("width: var(--settings-nav-width);");

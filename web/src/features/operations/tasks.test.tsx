@@ -611,7 +611,6 @@ it("任务筛选框按 Escape 仅清空筛选且不关闭右侧栏，输入法�
       layout="full"
       navigation={[]}
       onNavigate={vi.fn()}
-      onList={vi.fn()}
       onChat={onChat}
     />,
   );

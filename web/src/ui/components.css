@@ -33,8 +33,6 @@
   --color-warning: var(--warning);
   --color-warning-soft: var(--warning-soft);
   --color-warning-text: var(--warning-text);
-  --background-image-button: var(--grad-primary);
-  --shadow-button-primary: var(--shadow-btn-primary);
   --shadow-button-secondary: var(--shadow-btn-secondary);
   --shadow-ui-card: var(--shadow-card);
   --shadow-ui-field: var(--shadow-control);
