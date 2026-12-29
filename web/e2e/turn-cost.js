@@ -6,7 +6,7 @@ async page => {
   await page.setViewportSize({ width: 1360, height: 940 });
   await button(page, "工作区设置").click();
   await button(page, "工作区用量").click();
-  await button(usage, "全部").click();
+  await button(usage, "全部日期").click();
   await summary.getByText(included, { exact: true }).waitFor();
   await summary.getByText("$0.50", { exact: true }).waitFor();
   await summary.getByText("1 条", { exact: true }).waitFor();
@@ -22,12 +22,18 @@ async page => {
   await button(page, "Agent 运行日志").click();
   const list = page.getByRole("region", { name: "运行列表" });
   await button(list, /^已完成/).click();
+  const traced = page.waitForResponse(response => response.ok() && new URL(response.url()).pathname.endsWith("/trace"));
   await button(page, "查看追踪").click();
   const trace = page.getByRole("dialog", { name: "追踪" });
   await trace.getByText("估算 $0.50", { exact: true }).waitFor();
   await trace.getByText(included, { exact: true }).waitFor();
-  await button(trace, /second/).click();
-  await trace.getByLabel("步骤详情").getByText("未知", { exact: true }).waitFor();
+  const graph = await (await traced).json();
+  const calls = graph.runs.find(run => run.id === graph.run_id)?.usage_calls;
+  const second = calls?.find(call => call.model === "second");
+  if (calls?.length !== 2 || second?.cost_basis !== "unknown" || second.cost_usd != null) {
+    throw Error("整轮差额被误分配给未报价的调用");
+  }
+  await trace.getByText("未知 1 条", { exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   if (await trace.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error("窄屏追踪费用说明越界");
   await page.screenshot({ path: "cost-trace.png" });

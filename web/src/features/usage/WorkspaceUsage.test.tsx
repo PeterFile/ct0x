@@ -92,6 +92,36 @@ it("顶层在用量统计与预算与价格两个页签间切换，并将 tab �
   }
 });
 
+it.each(["已连接", "离线", "连接停滞"])("从链接进入用量时只读一次，后续更新仍会刷新，%s", async state => {
+  vi.useFakeTimers();
+  history.replaceState(null, "", "/#aw?page=usage&rank=channel&range=all");
+  try {
+    const request = vi.fn().mockResolvedValue(report);
+    const context = { revision: 0, members: [], request };
+    const view = render(<WorkspaceUsage context={{ ...context, usageConnecting: true }} />);
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByText("正在读取用量…")).toBeInTheDocument();
+    expect(screen.queryByText("当前范围没有用量记录。")).toBeNull();
+    const revision = state === "已连接" ? 1 : 0;
+    if (state === "连接停滞") {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    } else {
+      view.rerender(<WorkspaceUsage context={{ ...context, revision, usageConnecting: false }} />);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/api/v1/me/usage?limit=20", expect.anything());
+    expect(screen.getByLabelText("排行维度")).toHaveValue("channel");
+    await act(async () => {
+      view.rerender(<WorkspaceUsage context={{ ...context, revision: revision + 1, usageConnecting: false }} />);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    history.replaceState(null, "", "/");
+    vi.useRealTimers();
+  }
+});
+
 it("初次加载渲染 usage 骨架屏而非纯文本，无费用数据时整块隐藏费用区", async () => {
   let release!: (value: UsageReport) => void;
   const { container } = openUsage(() => new Promise<UsageReport>(resolve => { release = resolve; }));
@@ -261,8 +291,9 @@ it("重名矩形图保留项目路径与前缀区分、不含序号前缀，点�
   fireEvent.click(tiles[1]);
   expect(queries.at(-1)?.get("member_id")).toBe(second.id);
   expect(await screen.findByRole("button", { name: /移除.*小雨 abcde1238/ })).toBeVisible();
-  expect(within(screen.getByRole("listbox", { name: "成员 Token 占比" })).getAllByRole("option")[1]).toHaveAttribute("aria-selected", "true");
-  fireEvent.click(within(screen.getByRole("listbox", { name: "成员 Token 占比" })).getAllByRole("option")[0]);
+  const refreshed = within(await screen.findByRole("listbox", { name: "成员 Token 占比" })).getAllByRole("option");
+  expect(refreshed[1]).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(refreshed[0]);
   expect(queries.at(-1)?.getAll("member_id")).toEqual([first.id]);
   expect(queries).toHaveLength(3);
 });

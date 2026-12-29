@@ -224,10 +224,18 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, [initial]);
+  const [readWhileConnecting, setReadWhileConnecting] = useState(false);
+  const waiting = context.usageConnecting && !readWhileConnecting;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setReadWhileConnecting(true), 500);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const before = history.at(-1);
   const basePath = ledgerPath(period, selection) + (before ? "&before=" + encodeURIComponent(before) : "");
-  const path = tab === "usage" ? basePath : "";
-  const { data: reportData, error: readError, loading, retry } = useRead<UsageReport>(context, path);
+  const path = tab === "usage" && !waiting ? basePath : "";
+  const { data: reportData, error: readError, loading: reading, retry } = useRead<UsageReport>(context, path);
+  const loading = waiting || reading;
   const mismatch = reportData?.items?.some(row => row.direct_chat_id && (row.channel_id || row.member_id || row.task_id ||
     selection.channel || selection.member || selection.task || selection.project && selection.project.id !== row.project_id));
   const data = mismatch ? undefined : reportData;

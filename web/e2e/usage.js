@@ -36,17 +36,26 @@ async page => {
   const other = await page.context().browser().newPage();
   const requests = [];
   other.on("request", request => {
-    if (new URL(request.url()).pathname.startsWith("/api/v1/me/usage")) requests.push(request.method());
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/me/usage")) requests.push([request.method(), url.searchParams.get("from"), url.searchParams.get("to")]);
   });
+  const checkReads = count => {
+    if (requests.length !== count || requests.some(([method, from, to]) =>
+      method !== "GET" || from !== dates.get("from") || to !== dates.get("to"))) {
+      throw Error("用量请求次数或日期有误：" + JSON.stringify(requests));
+    }
+  };
   try {
     await other.goto(shared);
     const restored = other.getByLabel("排行维度");
     await restored.waitFor();
     const restoredParams = new URLSearchParams(new URL(other.url()).hash.slice(4));
     if (await restored.inputValue() !== "channel" || restoredParams.get("from") !== dates.get("from")) throw Error("新会话没有恢复用量条件");
+    checkReads(1);
     await other.reload();
     await restored.waitFor();
-    if (await restored.inputValue() !== "channel" || requests.join() !== "GET,GET") throw Error("刷新后用量读取次数或排行维度有误");
+    if (await restored.inputValue() !== "channel") throw Error("刷新后排行维度有误");
+    checkReads(2);
   } finally {
     await other.close();
   }
@@ -167,11 +176,18 @@ async page => {
   await ledger.getByText("小雨 atlas/large").first().click();
   await ledger.getByText("2,410", { exact: true }).waitFor();
   const timestamp = ledger.locator("details[open] time").first();
+  await timestamp.evaluate(async node => {
+    await Promise.allSettled(node.closest("details").getAnimations({ subtree: true }).map(animation => animation.finished));
+    node.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await timestamp.click();
   const raw = await timestamp.getAttribute("datetime");
   if (!raw || !report.items.some(row => row.time === raw)) throw Error("明细时间不是原记录时间");
-  await page.getByRole("tooltip").filter({ hasText: raw }).waitFor();
+  const hint = page.getByRole("tooltip").filter({ hasText: raw });
+  await hint.waitFor();
   await page.keyboard.press("Escape");
+  await hint.waitFor({ state: "hidden" });
   if (!await timestamp.isVisible() || !await usage.isVisible()) throw Error("关闭时间提示时退出了明细");
   await ledger.getByText("账号 本机配置", { exact: true }).first().waitFor();
   await button(ledger, "查看答复").waitFor();
