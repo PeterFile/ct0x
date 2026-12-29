@@ -1,4 +1,4 @@
-import type { TerminalFrame, TerminalRun } from "../../api/types";
+import type { TerminalControl, TerminalFrame, TerminalRun } from "../../api/types";
 
 const frameLimit = 8192;
 export const terminalChunk = 4096;
@@ -26,10 +26,17 @@ function validOffset(offset: unknown): offset is number {
   return typeof offset === "number" && Number.isSafeInteger(offset) && offset >= 0;
 }
 
+export function validControl(value: TerminalControl) {
+  return value && typeof value.stream_id === "string" && !!value.stream_id && validOffset(value.generation) &&
+    typeof value.can_control === "boolean" && typeof value.mine === "boolean" && typeof value.controlled === "boolean" &&
+    (!value.mine || value.controlled && value.can_control && Number.isFinite(Date.parse(value.expires_at ?? "")));
+}
+
 function parseTerminalFrame(payload: string, run: TerminalRun) {
   const value = JSON.parse(payload) as TerminalFrame;
   if (!value?.run || value.run.id !== run.id || value.run.project_id !== run.project_id ||
       value.run.channel_id !== run.channel_id || !Object.hasOwn(terminalStates, value.run.state) ||
+      value.control !== undefined && !validControl(value.control) ||
       !validOffset(value.offset) || !validOffset(value.next) || !validOffset(value.input_sequence) ||
       typeof value.run.updated_at !== "string" || (value.data !== undefined && typeof value.data !== "string")) {
     throw new Error("终端数据不完整。");
@@ -40,16 +47,18 @@ function parseTerminalFrame(payload: string, run: TerminalRun) {
 }
 
 export async function readTerminal(
-  url: string, after: number, run: TerminalRun, signal: AbortSignal,
+  url: string, windowId: string, after: number, run: TerminalRun, signal: AbortSignal,
   consume: (frame: TerminalFrame, bytes: Uint8Array) => Promise<void>,
 ) {
   const response = await fetch(`${url}/events?after=${after}`, {
-    signal, mode: "same-origin", redirect: "error", headers: { Accept: "text/event-stream" },
+    signal, mode: "same-origin", redirect: "error", headers: { Accept: "text/event-stream", "X-CT0X-Terminal-Window": windowId },
   });
   if (!response.ok || !response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
     throw new Error("无法连接终端。");
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  const stop = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", stop, { once: true });
   let pending = "";
   try {
     while (!signal.aborted) {
@@ -69,6 +78,7 @@ export async function readTerminal(
       if (pending.length > frameLimit) throw new Error("终端数据帧超出大小限制。");
     }
   } finally {
+    signal.removeEventListener("abort", stop);
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }

@@ -387,3 +387,21 @@ func TestTruncatedWriteKeepsResponseHeaders(t *testing.T) {
 		t.Fatal("回执中断未被识别或写入已重复")
 	}
 }
+
+func TestTerminalWindowHeadersStayOnThePairedConnection(t *testing.T) {
+	p := paired(t, issue(t, nil, ""), shell.ServerName, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-CT0X-Terminal-Window") != "window" || r.Header.Get("X-CT0X-Terminal-Stream") != "stream" ||
+			r.Header.Get("X-CT0X-Terminal-Generation") != "3" || r.Header.Get("X-CT0X-Settings") != "" || r.Header.Get("X-Device-ID") != "" {
+			t.Error("客户端未按终端窗口传递控制信息或允许伪造身份")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	v := open(t, &p)
+	req := request(t, v, "POST", "api/v1/projects/p/channels/c/terminal-runs/run/input", "{}")
+	req.Header.Set("X-CT0X-Terminal-Window", "window")
+	req.Header.Set("X-CT0X-Terminal-Stream", "stream")
+	req.Header.Set("X-CT0X-Terminal-Generation", "3")
+	req.Header.Set("X-CT0X-Settings", "1")
+	req.Header.Set("X-Device-ID", "fake")
+	send(t, req, http.StatusNoContent)
+}

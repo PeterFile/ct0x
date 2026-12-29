@@ -1201,7 +1201,23 @@ export interface TerminalRun extends Scope {
   updated_at: Timestamp;
 }
 
+export interface TerminalControl {
+  stream_id: string;
+  generation: number;
+  controlled: boolean;
+  mine: boolean;
+  can_control: boolean;
+  expires_at?: Timestamp;
+}
+
+export interface TerminalProof {
+  window_id: string;
+  stream_id: string;
+  generation: number;
+}
+
 export interface TerminalFrame {
+  control?: TerminalControl;
   run: TerminalRun;
   offset: number;
   next: number;

@@ -19,6 +19,7 @@ import { useWorkspaceChanges } from "../changes/useWorkspaceChanges";
 import { DecisionCard } from "../inbox/Inbox";
 import { inboxReadBody } from "../inbox/inboxData";
 import { usePage, useWrite, type Write } from "../operations/shared";
+import OperationsPanel from "../operations";
 import { RemoteTasks } from "./RemoteTasks";
 import "./remote-actions.css";
 
@@ -61,7 +62,10 @@ function ActionDrawer({ trigger, onClose, ...props }: Props & { trigger: HTMLEle
     })} /> },
   ];
   if (scope?.channel_id) {
+    const terminalRevision = Math.max(eventRevision(props.changes, "terminal"), eventRevision(props.changes, "terminal", scope));
     items.push({ value: "tasks", label: "任务", content: <RemoteTasks {...panel} scope={scope} /> },
+      { value: "terminal", label: "终端", content: <OperationsPanel section="terminal" request={request} scope={scope}
+        members={[]} revision={revision + terminalRevision} readOnly={props.readOnly} terminalOffline={!online} /> },
       { value: "changes", label: "工作区变更", content: <Files projectId={scope.project_id} changes={props.changes} online={online} /> });
   }
   return <Drawer {...dialog} className="remote-actions" trigger={trigger} title="待办与操作">
