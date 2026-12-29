@@ -4,6 +4,7 @@
   --color-inset: #101012;
   --color-aside: #131315;
   --color-panel: #161618;
+  --color-chat-header: color-mix(in srgb, var(--color-panel) 86%, transparent);
   --color-surface: #1c1c1f;
   --color-composer: #202024;
   --color-composer-shell: #282828;

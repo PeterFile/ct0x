@@ -19,7 +19,7 @@ it("浏览和管理模板时区分 Agent、模型及推理级别，缺失目录�
   }
   verify();
   rerender(<Members {...props} path="/channel" members={[]} onMention={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   verify();
 });

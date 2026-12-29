@@ -162,7 +162,7 @@ export function Bots({ providers, revision, templateRevision, onMutation, initia
         {!loading && !bots.error && !options.length && <EmptyState announce={false} align="start" size="sm" headingAs="p"
           variant={filtering ? "no-results" : "first-use"} compact={filtering}
           title={filtering ? "没有匹配的 Bot" : "暂无 Bot"}
-          description={!filtering && "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。"} />}
+          description={!filtering && "在这里创建 Bot，再从频道顶部的成员列表中选择「添加 Bot」。各频道可单独设置角色和模型。"} />}
         {!!options.length && <div className="profile-list">
           <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>默认 Agent、模型与推理级别</span></div>
           {options.map(bot => <article className="profile-row" key={bot.id} aria-label={bot.name}>

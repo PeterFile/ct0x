@@ -143,10 +143,13 @@ async page => {
   await button(tabs, "任务").waitFor();
   if (await button(page, "频道待办").count()) throw Error("仍有单独的频道待办入口");
   await page.screenshot({ path: "sidebar-mobile.png" });
-  await button(tabs, "频道管理").click();
-  await button(page, "频道设置").click();
-  const settings = page.getByRole("dialog", { name: "频道设置" });
-  await button(settings, "关闭弹窗").click();
+  await button(tabs, "频道设置").click();
+  const settings = page.locator("#channel-context");
+  await settings.getByLabel("默认接话人").waitFor();
+  if (await settings.getByRole("textbox", { name: /名称/ }).inputValue() !== "群" ||
+      await settings.getByRole("button", { name: /^成员头像/ }).count()) throw Error("频道设置应直接显示当前频道表单");
+  await button(settings, "归档与删除").click();
+  await button(page.getByRole("dialog", { name: "频道设置" }), "关闭弹窗").click();
   await button(page, "返回聊天").click();
   await page.setViewportSize({ width: 1864, height: 946 });
   await button(page, "子区").click();
@@ -156,7 +159,7 @@ async page => {
   await split.waitFor();
   await split.getByRole("form", { name: "发到 整理导出", exact: true }).waitFor();
   await page.locator("#channel-chat").getByRole("form", { name: "发到 #群", exact: true }).waitFor();
-  for (const name of ["频道侧栏", "频道管理"]) {
+  for (const name of ["频道侧栏", "频道设置"]) {
     await button(page, name).click();
     await page.locator("#channel-context").waitFor();
     await page.screenshot({ path: name + ".png" });
@@ -195,6 +198,6 @@ async page => {
   await page.getByRole("separator", { name: "调整子区宽度" }).press("Enter");
   await reloadWidths(areaWidth, sidebarWidth);
   await button(split, "关闭子区").click();
-  if (!await page.locator("#channel-context").isVisible()) throw Error("关闭子区时误关成员面板");
+  if (!await page.locator("#channel-context").isVisible()) throw Error("关闭子区时误关频道设置");
   return "subareas-e2e passed";
 }

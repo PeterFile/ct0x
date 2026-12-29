@@ -127,7 +127,11 @@ describe("design tokens and base cascade", () => {
 
   it("keeps fills solid outside primary actions, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
     for (const file of cssFiles) {
-      const fills = file.name === "tokens.css" ? file.source.replace(/--grad-primary:\s*linear-gradient\(/, "") : file.source;
+      let fills = file.source;
+      if (file.name === "tokens.css") fills = fills.replace(/--grad-primary:\s*linear-gradient\(/, "");
+      if (file.name === "features/chat/chat.css") {
+        fills = fills.replace(/mask-image:\s*linear-gradient\(var\(--color-panel\)(?: \d+%)?, transparent(?: \d+%)?\);/g, "");
+      }
       expect(fills, file.name).not.toMatch(/(?:linear|radial|conic)-gradient\(/i);
       expect(file.source, file.name).not.toMatch(/\btext-transform\s*:\s*uppercase\b/i);
       expect(file.source, file.name).not.toMatch(/\bbox-shadow\s*:[^;]*\binset\s+-?[23]px\s+0\s+var\(--color-/);

@@ -10,6 +10,33 @@
   background: var(--color-panel);
 }
 
+@media (forced-colors: none) {
+  .im-chat > .discussion-feed:first-child:has(> .message-history:first-child),
+  .im-subarea-split-header + .discussion-feed:has(> .message-history:first-child) {
+    position: relative;
+    margin-block-start: calc(-1 * var(--header-height));
+    & > .message-history {
+      padding-block-start: var(--header-height);
+      scroll-padding-block-start: calc(var(--header-height) + 28px);
+    }
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: calc(var(--header-height) + var(--space-4));
+      z-index: 2;
+      pointer-events: none;
+      backdrop-filter: blur(3px);
+      mask-image: linear-gradient(var(--color-panel) 45%, transparent);
+    }
+    &::after {
+      background: var(--color-chat-header);
+      backdrop-filter: blur(12px);
+      mask-image: linear-gradient(var(--color-panel) 12%, transparent 92%);
+    }
+  }
+}
+
 .message-history {
   min-height: 0;
   overflow-y: auto;

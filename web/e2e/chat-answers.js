@@ -23,11 +23,11 @@ async page => {
   await question.waitFor();
   await page.getByRole("status", { name: "待我处理：2" }).waitFor();
   const panel = page.getByRole("complementary", { name: "频道详情" });
+  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
   const waiting = page.getByRole("menu").getByRole("group", { name: "待答问题" });
   async function openQuestions() {
-    await button(page, "频道侧栏").click();
-    await button(page, "频道管理").click();
-    await panel.getByRole("button", { name: /^成员头像 导出成员/ }).click();
+    await page.getByRole("button", { name: /^频道成员/ }).click();
+    await members.getByRole("button", { name: /^成员头像 导出成员/ }).click();
     await waiting.getByRole("menuitem", { name: "是否另外备份？" }).waitFor();
   }
   await openQuestions();
@@ -80,7 +80,7 @@ async page => {
   if (await waiting.getByRole("menuitem").count() !== 1) throw Error("成员面板仍列出已回答的问题");
   await page.screenshot({ path: "member-remaining.png" });
   await page.keyboard.press("Escape");
-  await button(panel, "返回聊天").click();
+  await button(members, "关闭成员列表").click();
   await button(page, "展开侧栏").click();
   await button(page, "收件箱").click();
   const inbox = page.getByRole("dialog", { name: "收件箱" });

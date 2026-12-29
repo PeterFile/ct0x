@@ -136,9 +136,8 @@ async page => {
   await button("关闭设置，返回聊天").click();
   await settings.waitFor({ state: "hidden" });
   await page.reload();
-  await by(page, "button", "频道侧栏").click();
-  const panel = page.locator("#channel-context");
-  await by(panel, "button", "频道管理").click();
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
   await panel.getByRole("button", { name: /^成员头像 林星/ }).press("Enter");
   await by(page, "menuitem", "Bot 文档").press("Enter");
   for (const [kind, expected] of [["USER", preference], ["SOUL", style], ["MEMORY", original]]) {

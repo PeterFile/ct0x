@@ -50,6 +50,7 @@ export function useIconTips() {
     }
 
     function enter(event: PointerEvent | FocusEvent) {
+      if (activatedAt && event.type === "pointerover") return;
       if (!(event.target instanceof Element)) return;
       if ("pointerType" in event && (event.pointerType === "touch" || event.buttons)) return;
       if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
@@ -61,6 +62,7 @@ export function useIconTips() {
     }
 
     function leave(event: PointerEvent | FocusEvent) {
+      if (activatedAt && event.type === "pointerout") return;
       if (!anchor || !(event.target instanceof Node) || !anchor.contains(event.target)) return;
       if (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) return;
       hide();

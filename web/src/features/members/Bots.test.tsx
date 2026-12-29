@@ -50,7 +50,7 @@ it("进入模板选择才读取模板，退出后恢复 Bot 搜索和创建入�
 it("Bot 名录只在首次使用时提供创建引导，筛选无匹配时保留搜索焦点", async () => {
   vi.stubGlobal("fetch", async () => page([]));
   open();
-  const hint = "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。";
+  const hint = "在这里创建 Bot，再从频道顶部的成员列表中选择「添加 Bot」。各频道可单独设置角色和模型。";
   expect(await screen.findByText(hint)).toBeVisible();
   const search = screen.getByRole("searchbox", { name: "搜索 Bot" });
   search.focus();

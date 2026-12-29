@@ -1,4 +1,3 @@
-import { createPortal } from "react-dom";
 import { Fragment, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
@@ -311,14 +310,13 @@ function RosterText({ text, name }: { text: string; name?: boolean }) {
     }}>{text}</span>;
 }
 
-export function Members({ actions: actionHost, path, channelName, members, profiles, providers, catalog, botRevision, error, loading, onRetry, onMention, onMutation }: {
+export function Members({ path, channelName, members, profiles, providers, catalog, botRevision, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
   botRevision?: number;
   catalog?: TemplateCatalog;
   channelName?: string;
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
-  actions?: HTMLElement | null;
 }) {
   const [editor, setEditor, editorKey] = useDialogEntry<Editor | "bots">();
   const [addMenuOpen, setAddMenuOpen] = useState(false);
@@ -386,11 +384,9 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   useLayoutEffect(() => {
     const heading = formerHeading.current;
     if (!heading || typeof IntersectionObserver === "undefined") return;
-    const root = heading.closest(".im-context");
-    const header = root?.querySelector(".im-context-header")?.clientHeight ?? 0;
     const observer = new IntersectionObserver(([entry]) => {
       setHeadingVisible(entry.isIntersecting && entry.intersectionRatio >= 0.99);
-    }, { root, rootMargin: `-${header}px 0px 0px`, threshold: 0.99 });
+    }, { root: heading.closest(".member-directory"), threshold: 0.99 });
     observer.observe(heading);
     return () => observer.disconnect();
   }, [active.length, former.length]);
@@ -425,17 +421,16 @@ export function Members({ actions: actionHost, path, channelName, members, profi
   const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
   const add = <DropdownMenu
     portal
-    placement="bottom"
-    align={actionHost ? "end" : "start"}
+    placement="top"
+    align="end"
+    className="member-add-menu"
     width={200}
     menuLabel="添加成员"
     open={addMenuOpen}
     onOpenChange={setAddMenuOpen}
     disabled={busy || readOnly}
-    trigger={<Button ref={addTrigger} type="button" variant={empty ? "link" : "icon"} className={empty ? "member-add" : undefined}
-      data-tip={empty ? undefined : "添加"}
-      aria-label="添加成员" aria-description={blocked}>
-      <Icon name="invite" size={17} />{empty && "添加成员"}
+    trigger={<Button ref={addTrigger} type="button" variant="ghost" className="member-add" aria-description={blocked}>
+      <Icon name="invite" size={17} />添加 Bot
     </Button>}
     groups={[{
       items: [
@@ -445,8 +440,7 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       ],
     }]}
   />;
-  return <div className="member-directory">
-    {actionHost ? createPortal(add, actionHost) : add}
+  return <><div className="member-directory">
     {loading && <p role="status">正在读取频道成员…</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
     {error && <AlertBanner variant="danger" size="sm"
@@ -536,8 +530,8 @@ export function Members({ actions: actionHost, path, channelName, members, profi
       </article>
     </Fragment>)}
     {empty && <EmptyState size="sm" headingAs="p" className="people-empty" announce={false} title="暂无频道成员"
-      description={readOnly ? "频道已归档，成员名单只读。" : "点添加成员，可从空白开始、浏览模板或选用已有 Bot。"} />}
-  </div>;
+      description={readOnly ? "频道已归档，成员名单只读。" : "可从空白开始、浏览模板或选用已有 Bot。"} />}
+  </div>{add}</>;
 }
 
 function TemplateRole({ role, name }: { role: string; name: string }) {

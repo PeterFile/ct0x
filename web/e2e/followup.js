@@ -69,9 +69,8 @@ async page => {
   await timeline.getByText("已独立汇总订单。", { exact: true }).waitFor();
   await page.screenshot({ path: "independent.png" });
   await button(area, "返回主频道").click();
-  await button(page, "频道侧栏").click();
-  await button(page, "频道管理").click();
-  const panel = page.getByRole("complementary", { name: "频道详情" });
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
   await panel.getByRole("button", { name: /^成员头像 小李/ }).click({ button: "right" });
   await page.getByRole("menuitem", { name: "将小李移出频道" }).click();
   if (!await button(panel, "取消").evaluate(node => node === document.activeElement)) throw Error("移出成员默认焦点不安全");
@@ -82,6 +81,7 @@ async page => {
   await former.waitFor();
   if (!await former.getByRole("button", { name: /^成员头像 小李/ }).isDisabled() ||
       await former.getByRole("button", { name: /成员操作|设置/ }).count()) throw Error("已退出成员仍可操作");
+  await button(panel, "关闭成员列表").click();
   await timeline.getByRole("button", { name: /导出字段.*已完成/ }).click();
   const blocked = "继续修改导出字段，增加金额列";
   await send(blocked);
