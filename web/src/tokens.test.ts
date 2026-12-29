@@ -283,10 +283,11 @@ describe("design tokens and base cascade", () => {
 
     const providerHeading = extractCssBlock(operationsSource, ".ops-provider-group-head > h3");
     expect(providerHeading).toContain("font-size: var(--text-compact);");
-    const providerMark = extractCssBlock(operationsSource, ".ops-provider-mark");
-    expect(providerMark).toContain("background: transparent;");
-    expect(providerMark).toContain("border: 0;");
-    expect(extractCssBlock(operationsSource, ".ops-provider-mark::before")).toContain("width: 6px;");
+    const providerIcon = extractCssBlock(operationsSource, ".ops-provider-icon");
+    expect(providerIcon).toContain("background: transparent;");
+    expect(providerIcon).toContain("border: 0;");
+    expect(providerIcon).toContain("border-radius: var(--radius-sm);");
+    expect(operationsSource).not.toContain(".ops-provider-mark");
   });
 
   it("defines a progressive concentric radius ladder with superellipse enhancement and round fallback", () => {

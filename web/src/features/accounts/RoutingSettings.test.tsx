@@ -1,5 +1,5 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
 import type { ApiRequest, RequestOptions } from "../../api/client";
 import { routingPath, type MemberRouting, type RoutingPolicy } from "../../api/routing";
@@ -7,6 +7,10 @@ import type { ProviderStatus } from "../../api/types";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
+
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+});
 
 const primary: ProviderAccount = {
   provider_id: "codex", id: "one", label: "工作账号", paused: false, default: true, priority: 1, login_command: "",
@@ -49,6 +53,17 @@ async function click(name: string) {
   fireEvent.click(button);
 }
 
+async function openRoutingTab() {
+  const tab = await screen.findByRole("tab", { name: "自动切换" });
+  fireEvent.click(tab);
+}
+
+async function addFromMenu(buttonName: string, itemName: string) {
+  await click(buttonName);
+  const item = await screen.findByRole("menuitem", { name: itemName });
+  fireEvent.click(item);
+}
+
 it("切换设置读取失败时允许重读，读到空名单才显示无可设置成员", async () => {
   const routing = vi.fn().mockRejectedValueOnce(new Error()).mockResolvedValue({ items: [] });
   const request = async (path: string) => {
@@ -58,37 +73,39 @@ it("切换设置读取失败时允许重读，读到空名单才显示无可设�
     throw new Error(path);
   };
   render(<OperationsPanel section="accounts" members={[]} revision={0} request={request as ApiRequest} />);
-  await click("选择成员");
+  await act(() => vi.dynamicImportSettled());
+  await openRoutingTab();
   expect(await screen.findByRole("alert")).toHaveTextContent("切换设置读取失败");
   expect(screen.queryByText("暂无可设置的本机成员。")).toBeNull();
   await click("重新读取切换设置");
   const empty = await screen.findByText("暂无可设置的本机成员。");
   expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
   expect(screen.queryByRole("button", { name: "保存切换设置" })).toBeNull();
-  await click("收起");
-  expect(empty).not.toBeInTheDocument();
 });
 
-it("从账号成员名单设置备用顺序，排除主账号及无效账号，只保存显式选中的模型", async () => {
+it("从账号成员名单跳至自动切换标签页并按项目分组展示成员，排除无效账号且只保存显式选中的模型", async () => {
+  window.history.replaceState(null, "", "#aw?page=accounts");
   const request = show();
+  await act(() => vi.dynamicImportSettled());
   fireEvent.click(await screen.findByText("1 位成员使用此账号"));
   await click("设置小海的自动切换");
+  expect(window.location.hash).toBe("#aw?page=accounts&tab=routing&owner=m");
   expect(await screen.findByText(/主账号周额度用尽/)).toBeVisible();
-  expect(screen.getByRole("combobox", { name: "成员" })).toHaveValue("m");
+  const memberSelect = screen.getByRole("combobox", { name: "成员" });
+  expect(memberSelect).toHaveValue("m");
+  const group = memberSelect.querySelector('optgroup[label="研发"]');
+  expect(group).toBeInTheDocument();
+  expect(within(memberSelect).getByRole("option", { name: "小海 #日常" })).toBeVisible();
+  expect(screen.getByText("首选").parentElement?.querySelector(".ops-provider-icon")).toBeInTheDocument();
   const auto = screen.getByLabelText("自动切换备用账号");
   expect(auto).not.toBeChecked();
   fireEvent.click(auto);
   expect(screen.getByRole("button", { name: "保存切换设置" })).toBeDisabled();
-  const chooser = screen.getByRole("combobox", { name: "添加备用账号" });
-  expect(within(chooser).getAllByRole("option").map(o => o.textContent)).toEqual(["添加备用账号…", "个人", "团队"]);
-  await change("添加备用账号", "two");
-  await change("添加备用账号", "three");
+  await addFromMenu("添加备用账号", "个人");
+  await addFromMenu("添加备用账号", "团队");
   await click("上移团队");
   fireEvent.click(screen.getByLabelText("自动切换备用服务商"));
-  const providers = await screen.findByRole("combobox", { name: "添加备用服务商" });
-  expect(within(providers).getAllByRole("option")).toHaveLength(2);
-  expect(within(providers).getByRole("option", { name: "轨道 订阅" })).toBeVisible();
-  await change("添加备用服务商", "four");
+  await addFromMenu("添加备用服务商", "轨道 订阅");
   await change("备用模型", "a");
   await change("推理等级", "high");
   await change("备用模型", "b");
@@ -108,7 +125,8 @@ it("备用模型支持连接候选和手填值，修改时清空原推理等级"
     ...driver, capabilities: { ...driver.capabilities, connection_config: true },
     connection: { candidates: [{ provider: "vendor", model: "family/large" }] },
   });
-  await click("选择成员");
+  await act(() => vi.dynamicImportSettled());
+  await openRoutingTab();
   await change("成员", "m");
   const model = screen.getByLabelText<HTMLInputElement>("备用模型");
   expect(model.list?.options[0].value).toBe("vendor/family/large");
@@ -125,7 +143,8 @@ it("备用模型支持连接候选和手填值，修改时清空原推理等级"
 
 it("取消不影响已保存顺序，关闭时清空对应备用账号", async () => {
   const request = show({ ...member, auto_account: true, accounts: ["two"] });
-  await click("选择成员");
+  await act(() => vi.dynamicImportSettled());
+  await openRoutingTab();
   await change("成员", "m");
   await click("移除个人");
   await click("取消");
@@ -146,9 +165,10 @@ it("新的成员事件保留草稿，已改变的策略版本阻止覆盖", asyn
   const panel = (revision: number) =>
     <OperationsPanel section="accounts" members={[]} revision={revision} request={request as ApiRequest} />;
   const app = render(panel(0));
-  await click("选择成员");
+  await act(() => vi.dynamicImportSettled());
+  await openRoutingTab();
   fireEvent.click(await screen.findByLabelText("自动切换备用账号"));
-  await change("添加备用账号", "two");
+  await addFromMenu("添加备用账号", "个人");
   current = { ...current, last_switch: "已切换至个人" };
   app.rerender(panel(1));
   expect(await screen.findByText(/已切换至个人/)).toBeVisible();
@@ -159,4 +179,36 @@ it("新的成员事件保留草稿，已改变的策略版本阻止覆盖", asyn
   expect(screen.getByRole("button", { name: "保存切换设置" })).toBeDisabled();
   await click("取消");
   expect(screen.getByLabelText("自动切换备用账号")).not.toBeChecked();
+});
+
+it.each(["stay", "accounts", "another"])("保存回执只结束本次编辑，不会覆盖等待期间的导航 %s", async destination => {
+  window.history.replaceState(null, "", "#aw?page=accounts&tab=routing");
+  let finish!: () => void;
+  const request = async (path: string, options?: RequestOptions) => {
+    if (path === "/api/v1/providers") return [accountDriver("codex", "Codex")];
+    if (path === accountsPath) return [primary, { ...primary, id: "two", label: "个人", default: false, assignments: [] }];
+    if (path !== routingPath) throw new Error(path);
+    if (options?.method === "PUT") await new Promise<void>(resolve => { finish = resolve; });
+    return { items: [member, { ...member, member_id: "other", name: "另一位" }] };
+  };
+  render(<OperationsPanel section="accounts" members={[]} revision={0} request={request as ApiRequest} />);
+  await act(() => vi.dynamicImportSettled());
+  fireEvent.click(await screen.findByLabelText("自动切换备用账号"));
+  await addFromMenu("添加备用账号", "个人");
+  await click("保存切换设置");
+  if (destination === "accounts") fireEvent.click(screen.getByRole("tab", { name: "账号与额度" }));
+  if (destination === "another") {
+    window.history.replaceState(null, "", "#aw?page=accounts&tab=routing&owner=other");
+    fireEvent.popState(window);
+  }
+  await act(async () => finish());
+  await screen.findByText(/已保存自动切换设置/);
+  if (destination === "accounts") {
+    expect(window.location.hash).toBe("#aw?page=accounts");
+    expect(screen.getByRole("tab", { name: "账号与额度" })).toHaveAttribute("aria-selected", "true");
+  } else {
+    const expected = destination === "another" ? "other" : "m";
+    expect(window.location.hash).toBe("#aw?page=accounts&tab=routing&owner=" + expected);
+    expect(screen.getByRole("combobox", { name: "成员" })).toHaveValue(expected);
+  }
 });
