@@ -125,3 +125,45 @@
   color: var(--fg-subtle);
   font-size: var(--text-meta);
 }
+
+button.msg-link-trigger {
+  width: 24px;
+  height: 24px;
+  vertical-align: middle;
+  color: inherit;
+}
+
+.msg-link-preview.ui-layer {
+  --layer-from: scale(.78);
+  --link-spring: 240ms ease-out;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  .msg-link-preview[open]:not([data-exiting], [data-reduce]) {
+    transition: transform var(--link-spring), opacity 170ms ease-out;
+  }
+}
+
+.msg-link-preview .msg-hover-url {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.msg-link-preview .ui-layer-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-link);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .message-history {
+    transition: scale 180ms ease-out, filter 180ms ease-out;
+  }
+
+  .message-history.previewing-link {
+    scale: .95;
+    filter: blur(2px);
+  }
+}

@@ -1,9 +1,14 @@
-import { isValidElement, type ReactElement, type ReactNode } from "react";
+import { isValidElement, useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { spring } from "motion/react";
 import type { Member, MessageReference, Task } from "../../api/types";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { Badge } from "../../ui/Badge";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { HoverCard } from "../../ui/HoverCard";
+import { useReduce } from "../../ui/useReduce";
 import { statusTone } from "../../ui/format";
 import { useMemberActivity } from "../members/MemberActivity";
 import { TaskMark } from "../operations/StatusMark";
@@ -242,49 +247,109 @@ export function TaskHoverCard({
   );
 }
 
+function LinkDetails({ info, full }: { info: ExternalLinkAnalysis; full?: boolean }) {
+  return (
+    <div className="msg-hover-card">
+      <div className="msg-hover-title-row">
+        <span className="msg-hover-icon" aria-hidden="true">
+          <Icon name="globe" size={15} />
+        </span>
+        <strong className="msg-hover-title">{info.host}</strong>
+        <Badge size="sm" tone={info.insecure ? "warning" : "neutral"}>
+          {info.protocol === "https:" ? "HTTPS" : "HTTP"}
+        </Badge>
+      </div>
+      <code className="msg-hover-url">{full ? info.href : info.path}</code>
+      {info.mismatchWarning && (
+        <p className="msg-hover-warning" role="note">
+          <Icon name="alertTriangle" size={14} />
+          <span>{info.mismatchWarning}</span>
+        </p>
+      )}
+      {info.insecure && (
+        <p className="msg-hover-note">未加密连接（http）</p>
+      )}
+    </div>
+  );
+}
+
+type LinkOrigin = { trigger: HTMLButtonElement; x: number; y: number };
+const linkSpring = String(spring({ keyframes: [0, 1], stiffness: 600, damping: 26 }));
+
+function LinkPreview({ info, origin, onClose }: {
+  info: ExternalLinkAnalysis;
+  origin: LinkOrigin;
+  onClose: () => void;
+}) {
+  const layer = useDialogExit(onClose);
+  const title = useRef<HTMLHeadingElement>(null);
+  const reduce = useReduce();
+  const { trigger, x, y } = origin;
+  useLayoutEffect(() => {
+    if (!layer.open || reduce) return;
+    const history = trigger.closest(".message-history");
+    history?.classList.add("previewing-link");
+    return () => history?.classList.remove("previewing-link");
+  }, [layer.open, reduce, trigger]);
+
+  return createPortal(
+    <Dialog {...layer} trigger={trigger} title="链接预览" closeLabel="关闭预览"
+      className="msg-link-preview" icon={false} headingRef={title} initialFocus={title}
+      style={{
+        "--link-spring": linkSpring,
+        transformOrigin: `calc(50% - 50vw + ${x}px) calc(50% - 50vh + ${y}px)`,
+      } as React.CSSProperties}
+      footer={<a href={info.href} target="_blank" rel="noopener noreferrer">在新标签页打开<Icon name="external" size={14} /></a>}>
+      <LinkDetails info={info} full />
+    </Dialog>,
+    document.body,
+  );
+}
+
 export function LinkHoverCard({
   href,
   children,
+  inPlan,
 }: {
   href: string;
+  inPlan: boolean;
   children: ReactNode;
 }) {
+  const [origin, setOrigin, key] = useDialogEntry<LinkOrigin>();
   const visibleText = extractNodeText(children);
   const info = analyzeExternalLink(href, visibleText);
   const anchor = <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
   if (!info) return anchor;
 
-  return (
+  const card = (
     <HoverCard
       portal
       placement="bottom"
       align="start"
       width={304}
+      disabled={!!origin}
       aria-label={`外部链接预览 ${info.host}`}
       className="msg-hover-surface"
       trigger={anchor}
     >
-      <div className="msg-hover-card">
-        <div className="msg-hover-title-row">
-          <span className="msg-hover-icon" aria-hidden="true">
-            <Icon name="globe" size={15} />
-          </span>
-          <strong className="msg-hover-title">{info.host}</strong>
-          <Badge size="sm" tone={info.insecure ? "warning" : "neutral"}>
-            {info.protocol === "https:" ? "HTTPS" : "HTTP"}
-          </Badge>
-        </div>
-        <code className="msg-hover-url">{info.path}</code>
-        {info.mismatchWarning && (
-          <p className="msg-hover-warning" role="note">
-            <Icon name="alertTriangle" size={14} />
-            <span>{info.mismatchWarning}</span>
-          </p>
-        )}
-        {info.insecure && (
-          <p className="msg-hover-note">未加密连接（http）</p>
-        )}
-      </div>
+      <LinkDetails info={info} />
     </HoverCard>
   );
+  if (inPlan) return card;
+  return <>
+    {card}
+    <Button variant="icon" className="msg-link-trigger" aria-label={`预览链接 ${info.host}`}
+      aria-haspopup="dialog" data-tip="预览" onClick={event => {
+        const trigger = event.currentTarget;
+        const box = trigger.getBoundingClientRect();
+        setOrigin({
+          trigger,
+          x: event.detail ? event.clientX : box.left + box.width / 2,
+          y: event.detail ? event.clientY : box.top + box.height / 2,
+        });
+      }}>
+      <Icon name="expand" size={14} />
+    </Button>
+    {origin && <LinkPreview key={key} info={info} origin={origin} onClose={() => setOrigin(undefined)} />}
+  </>;
 }
