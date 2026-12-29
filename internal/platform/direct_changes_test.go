@@ -153,6 +153,11 @@ func TestChatProjectIsolatesSeparateMessages(t *testing.T) {
 		t.Fatalf("相同结果被重复归属 %+v %v", rows, err)
 	}
 	file := rows.Items[0].Files[0]
+	early := artifactsByRun(t, f, first.id.TurnID)["shared"]
+	latest := artifactsByRun(t, f, second.id.TurnID)["shared"]
+	if early.ArtifactID != latest.ArtifactID || latest.Version != 2 || latest.Attribution != "isolated" || latest.FileKey != file.Key || artifactText(t, f, early.ID, "") != "A\nunchanged\nB\nunchanged\nc\n" || artifactText(t, f, latest.ID, "") != projectFileText(t, root, "shared") {
+		t.Fatalf("并发写入历史没有保留实际合并结果 %+v %+v", early, latest)
+	}
 	patch, err := f.s.ChangeFile(f.ctx, f.scope.ProjectID, second.id.TurnID, file.Key)
 	if err != nil || file.Additions != 1 || !strings.Contains(patch.Patch, "+C") || strings.Contains(patch.Patch, "+A") || strings.Contains(patch.Patch, "+B") {
 		t.Fatalf("第二人应只计入自己新增的修改 %q %v", patch.Patch, err)

@@ -164,7 +164,7 @@ func routeHandler(routes []Route) (http.Handler, error) {
 				mux.ServeHTTP(w, r)
 				return
 			}
-			if pattern == worktreePatchPath || pattern == worktreeThreeWayPath || pattern == worktreeThreeWayDiffPath || pattern == worktreeDiscardPath || pattern == worktreePublicationPath {
+			if pattern == artifactContentPath || pattern == worktreePatchPath || pattern == worktreeThreeWayPath || pattern == worktreeThreeWayDiffPath || pattern == worktreeDiscardPath || pattern == worktreePublicationPath {
 				timeout = worktreePatchTimeout
 			}
 		}

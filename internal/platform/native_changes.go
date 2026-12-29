@@ -79,9 +79,12 @@ func (s *Service) captureNativeChanges(ctx context.Context, job run, receipt dom
 		slog.Warn("无法采集原生执行后的目录证据", "attempt_id", job.attempt.ID)
 		return empty
 	}
-	files, partial, err := workspacefs.NativeFileChanges(ctx, before, after, job.nativeBefore, &samples)
+	files, partial, sources, err := workspacefs.NativeFileChanges(ctx, before, after, job.nativeBefore, &samples)
 	if err != nil || len(files) == 0 {
 		return empty
+	}
+	for _, files := range sources {
+		job.artifacts.files(job, nil, files, "native", "observed")
 	}
 	return domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.turn.MemberID,
 		Source: "native", Files: files, Partial: partial}
