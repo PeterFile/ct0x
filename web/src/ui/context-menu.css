@@ -1,7 +1,7 @@
 .context-menu {
   position: fixed;
   z-index: var(--layer-popover);
-  min-width: 188px;
+  min-width: min(188px, 100vw - 16px);
   max-width: min(260px, 100vw - 16px);
   max-height: calc(100dvh - 16px);
   overflow: auto;
@@ -24,11 +24,22 @@
   margin: 4px 2px;
   background: var(--color-rule);
 }
+.context-menu-row {
+  display: flex;
+  border-radius: var(--radius-sm);
+}
+.context-menu-row[data-open] {
+  background: var(--color-hover);
+}
+.context-menu[data-child] .context-menu-row:not([data-open]) > .context-menu-item:hover:not(:focus-visible) {
+  background: transparent;
+}
 .context-menu-item {
   display: flex;
   align-items: center;
   justify-content: flex-start;
   width: 100%;
+  min-width: 0;
   min-height: 32px;
   padding: 6px 8px;
   gap: 10px;
@@ -85,20 +96,57 @@
   font-weight: var(--weight-normal);
   color: var(--color-muted);
 }
+.context-menu-more {
+  flex: none;
+  width: 32px;
+  justify-content: center;
+}
+.context-menu[data-child-side="left"] [data-open] .context-menu-more svg {
+  transform: rotate(180deg);
+}
+.context-submenu {
+  position: fixed;
+  z-index: var(--layer-popover);
+  width: max-content;
+}
+.context-submenu::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  right: 100%;
+  width: 6px;
+}
+.context-submenu[data-side="left"]::before {
+  left: 100%;
+  right: auto;
+}
+.context-submenu .context-menu {
+  position: relative;
+}
 @media (pointer: coarse) {
-  .context-menu-item {
-    min-height: 44px;
-  }
+  .context-menu-more { width: 44px; }
+  .context-menu-item { min-height: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .context-menu {
-    transform-origin: top left;
-    animation: context-menu-pop var(--motion-fast) var(--motion-ease);
+  .context-menu:not([data-reduce]) {
+    --context-menu-enter: translateY(-6px) scale(.96, .86);
+    animation: context-menu-pop 360ms cubic-bezier(.2, 1.45, .35, 1), context-menu-fade 170ms ease-out;
+  }
+  .context-menu[data-side="top"]:not([data-reduce]) {
+    --context-menu-enter: translateY(6px) scale(.96, .86);
+  }
+  .context-submenu[data-side="right"] .context-menu:not([data-reduce]) {
+    transform-origin: left top;
+    --context-menu-enter: translateX(-8px) scale(.88, .98);
+  }
+  .context-submenu[data-side="left"] .context-menu:not([data-reduce]) {
+    transform-origin: right top;
+    --context-menu-enter: translateX(8px) scale(.88, .98);
   }
   @keyframes context-menu-pop {
-    from {
-      opacity: 0;
-      transform: scale(0.96);
-    }
+    from { transform: var(--context-menu-enter); }
+  }
+  @keyframes context-menu-fade {
+    from { opacity: 0; }
   }
 }
