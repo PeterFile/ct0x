@@ -408,6 +408,10 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
   const locale = useLocale();
   const labels = useMemo(() => recipientNames(members), [members, locale]);
   const names = useMemo(() => memberLabels(members), [members, locale]);
+  function rosterName(id: string) {
+    const { roster, suffix, identifier } = names.get(id)!;
+    return suffix && !identifier ? `${roster} ${suffix}` : roster;
+  }
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;
@@ -492,7 +496,7 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
         <MemberAvatar member={member} displayName={names.get(member.id)!.roster} size={40} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
           {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)!.roster} onRecipient={() => onMention(member.id)}>
-            <MemberName id={member.id}>{names.get(member.id)!.roster}</MemberName>
+            <MemberName id={member.id}>{rosterName(member.id)}</MemberName>
           </MemberNameTrigger> : <RosterText text={names.get(member.id)!.roster} name />}
           {member.status === "left" && !headingVisible && <span className="roster-left">{t("已退出")}</span>}
           {member.status === "active" && progress(member)}
@@ -514,7 +518,7 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
               setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
             }}><Icon name="more" size={16} /></Button>
           <button type="button" disabled={busy} className="roster-remove"
-            aria-label={t("将{0}移出频道", names.get(member.id)!.roster)}
+            aria-label={t("将{0}移出频道", rosterName(member.id))}
             onClick={event => {
               if (action) return;
               actionTrigger.current = event.currentTarget;
@@ -535,7 +539,7 @@ export function Members({ path, channel, members, profiles, providers, catalog, 
           <div className="button-row">
             <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={closeAction}>{t("取消")}</Button>
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
-              {t("确认移出{0}", member.name || t("成员"))}
+              {t("确认移出{0}", rosterName(member.id))}
             </Button>
           </div>
         </div>}
