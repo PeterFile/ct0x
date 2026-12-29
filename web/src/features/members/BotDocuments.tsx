@@ -61,6 +61,7 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
   const modified = [...dirty, ...waiting].join("、");
   const tooLarge = new TextEncoder().encode(content).byteLength > 65536;
   const locked = !!pending || !!readError;
+  const showComparison = conflict && !readError;
   const changed = confirmation && confirmation.kind !== "exit" && confirmation.revision !== disk?.revision;
 
   useLayoutEffect(() => {
@@ -156,13 +157,13 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
           {disk.missing && !conflict && <p className="document-purpose">文件已删除</p>}
           {history && <DocumentHistory key={disk.revision} bot={bot.id} disk={disk} disabled={locked}
             restore={target => setConfirmation({ kind: "restore", target, revision: disk.revision })} />}
-          {conflict && <AlertBanner size="sm" variant="warning" title={<>
+          {showComparison && <AlertBanner size="sm" variant="warning" title={<>
             {disk.missing ? "磁盘文件已删除。" : "磁盘内容已变更。"}
             {draft ? "草稿已保留。请在编辑框中合并修改，或使用磁盘内容。" : "请核对磁盘内容。"}
             {disk.conflict && "可在版本历史中查看冲突副本。"}
           </>} />}
           <div className="document-editors">
-            {conflict && <Textarea label="磁盘内容" rows={10} autoGrow={false} readOnly value={disk.content}
+            {showComparison && <Textarea label="磁盘内容" rows={10} autoGrow={false} readOnly value={disk.content}
               placeholder={disk.missing ? "文件已删除" : "空文件"} />}
             <Textarea ref={editor} aria-label={name + " 内容"} rows={10} autoGrow={false} spellCheck={false} autoComplete="off"
               value={content.replace(/\r\n?/g, "\n")} placeholder="在此编辑 Markdown 原文" readOnly={!!pending}
@@ -171,7 +172,8 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
           {!busy && (result?.kind === "error" || result?.kind === "pending") &&
             <AlertBanner size="sm" variant="danger" title={<>{result.message}{pending && " 原请求仅在本次编辑期间保留。"}</>} />}
           <p className="document-purpose">{purposes[kind]}适用内容会发送到执行主机和所选模型，请勿填写密钥。</p>
-          <TechnicalFacts label="文件详情" rows={[["文件路径", disk.path], ["当前版本", <DocumentVersion file={disk} hideMissing />]]} />
+          <TechnicalFacts label="文件详情" rows={[["文件路径", disk.path],
+            [readError ? "上次读取版本" : "当前版本", <DocumentVersion file={disk} hideMissing />]]} />
           {!confirmation && <div className="button-row document-actions">
             <span role="status">{busy ? "正在保存…" : result?.kind === "saved" ? result.message : ""}</span>
             {pending ? <Button type="button" variant="primary" onClick={() => save("retry")}>重试原请求</Button> :

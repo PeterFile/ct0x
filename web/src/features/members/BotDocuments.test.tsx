@@ -151,6 +151,10 @@ it("自动核对更新干净的文档，保留正在编辑的草稿，再次变�
 });
 
 it.each([409, 412])("过期写入 %i 后重读失败仍保留草稿，重试核对后可选用磁盘版本", async status => {
+  let failRead: (response: Response) => void;
+  const checking = new Promise<Response>(resolve => { failRead = resolve; });
+  let finishRetry: (response: Response) => void;
+  const retry = new Promise<Response>(resolve => { finishRetry = resolve; });
   let written = false;
   let offline = true;
   const editor = await open((_, init) => {
@@ -159,15 +163,33 @@ it.each([409, 412])("过期写入 %i 后重读失败仍保留草稿，重试核�
       return error(status);
     }
     if (!written) return Response.json(initial);
-    return offline ? error(503) : Response.json({ ...initial, revision: "r2", content: "磁盘修改", origin: "disk" });
+    return offline ? checking : retry;
   });
   edit("不要丢失");
   click("保存文档");
-  await screen.findByText(/文档暂不可用/);
+  await screen.findByText("正在核对最新磁盘版本…");
+  expect(screen.queryByLabelText("磁盘内容")).toBeNull();
   expect(editor).toHaveValue("不要丢失");
+  await act(async () => { failRead(error(503)); });
+  await screen.findByText(/文档暂不可用/);
+  expect(screen.queryByLabelText("磁盘内容")).toBeNull();
+  fireEvent.click(screen.getByText("文件详情"));
+  expect(screen.getByText("上次读取版本")).toBeVisible();
+  expect(editor).toHaveValue("不要丢失");
+  expect(button("使用磁盘内容")).toBeDisabled();
+  expect(button("保存合并结果")).toBeDisabled();
+  click("使用磁盘内容");
+  expect(screen.queryByRole("button", { name: "确认使用磁盘内容" })).toBeNull();
   offline = false;
   click("重新读取文档");
+  expect(editor).toHaveValue("不要丢失");
+  expect(button("使用磁盘内容")).toBeDisabled();
+  expect(button("保存合并结果")).toBeDisabled();
+  expect(screen.queryByLabelText("磁盘内容")).toBeNull();
+  await act(async () => { finishRetry(Response.json({ ...initial, revision: "r2", content: "磁盘修改", origin: "disk" })); });
   expect(await screen.findByLabelText("磁盘内容")).toHaveValue("磁盘修改");
+  expect(screen.getByText("当前版本")).toBeVisible();
+  expect(editor).toHaveValue("不要丢失");
   click("使用磁盘内容");
   expect(editor).toHaveValue("不要丢失");
   click("确认使用磁盘内容");
