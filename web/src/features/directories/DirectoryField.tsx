@@ -1,3 +1,4 @@
+import { t } from "../../i18n/remote";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertBanner } from "../../ui/Alert";
@@ -27,8 +28,8 @@ export function DirectoryField({ label, path, onSelect, disabled, hintText, read
   const [trigger, setTrigger, key] = useDialogEntry<HTMLElement>();
   const hint = useId();
   return <div className="directory-field" data-selected-path={!!path || undefined}>
-    <Textarea label={label + "（必选）"} rows={1} autoGrow={false} readOnly aria-required="true"
-      disabled={disabled} value={path} placeholder="尚未选择"
+    <Textarea label={t("{0}（必选）", label)} rows={1} autoGrow={false} readOnly aria-required="true"
+      disabled={disabled} value={path} placeholder={t("尚未选择")}
       aria-haspopup="dialog" aria-describedby={hint} onClick={event => setTrigger(event.currentTarget)}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.key !== "Enter" && event.key !== " ") return;
@@ -36,12 +37,12 @@ export function DirectoryField({ label, path, onSelect, disabled, hintText, read
         setTrigger(event.currentTarget);
       }} />
     <Button type="button" variant="secondary" disabled={disabled} aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>
-      <Icon name="folder" size={16} /> 浏览本机目录
+      <Icon name="folder" size={16} /> {t("浏览本机目录")}
     </Button>
     <p id={hint} className="directory-hint">
-      {hintText ?? <>{!path && "请选择本机目录。"}主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。</>}
+      {hintText ?? <>{!path && t("请选择本机目录。")}{t("主频道的小改动会直接写入此文件夹。文件和命令权限由所选 CLI 管理。")}</>}
     </p>
-    <span aria-live="polite" className="sr-only">{path && `已选择目录 ${path}`}</span>
+    <span aria-live="polite" className="sr-only">{path && t("已选择目录 {0}", path)}</span>
     {trigger && createPortal(<DirectoryPicker key={key} trigger={trigger} initialPath={path || undefined} onSelect={onSelect} read={read}
       onClose={() => setTrigger(undefined)} />, document.body)}
   </div>;
@@ -59,9 +60,9 @@ type DirectoryView = { state: "loading" } | { state: "error"; message: string } 
 
 function browseError(error: unknown) {
   if (error instanceof ApiError) {
-    if (error.status === 400) return "请输入完整且准确的本机目录路径。";
-    if (error.status === 403) return "此目录不可浏览。";
-    if (error.status === 404) return "目录不存在或无法按此路径打开。";
+    if (error.status === 400) return t("请输入完整且准确的本机目录路径。");
+    if (error.status === 403) return t("此目录不可浏览。");
+    if (error.status === 404) return t("目录不存在或无法按此路径打开。");
   }
   return errorText(error);
 }
@@ -118,21 +119,21 @@ export function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read 
   const address = addressDraft ?? page?.path ?? target.path ?? "";
   const canSelect = page?.selectable && address === page.path;
   const edited = page && address !== page.path;
-  const reason = view.state === "loading" ? "正在读取目录…" : view.state === "error" ? view.message :
-    !view.page.selectable ? "当前目录仅供浏览，不能选择。" : undefined;
+  const reason = view.state === "loading" ? t("正在读取目录…") : view.state === "error" ? view.message :
+    !view.page.selectable ? t("当前目录仅供浏览，不能选择。") : undefined;
 
   const footer = <>
     {page && reason && <span className="directory-reason" id={reasonId}>{reason}</span>}
-    <Button variant="secondary" onClick={trigger ? dialog.onDismiss : onClose}>取消</Button>
+    <Button variant="secondary" onClick={trigger ? dialog.onDismiss : onClose}>{t("取消")}</Button>
     <Button disabled={!canSelect} aria-describedby={reason ? reasonId : edited ? locationId : undefined} onClick={() => {
       if (!canSelect) return;
       onSelect(page.path);
       if (trigger) dialog.onDismiss();
-    }}>选择当前目录</Button>
+    }}>{t("选择当前目录")}</Button>
   </>;
   const content = <>
     <div className="directory-picker-location">
-      <Input label="绝对路径" ref={addressInput} value={address} maxLength={2048} autoComplete="off" spellCheck={false}
+      <Input label={t("绝对路径")} ref={addressInput} value={address} maxLength={2048} autoComplete="off" spellCheck={false}
         aria-describedby={edited ? locationId : undefined}
         onFocus={event => { if (!opening.current) setAddressDraft(event.currentTarget.value); }}
         onPointerDown={event => { if (view.state === "loading") setAddressDraft(event.currentTarget.value); }}
@@ -145,36 +146,36 @@ export function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read 
             if (address) visit(address);
           }
         }} />
-      <Button type="button" variant="secondary" disabled={!address} onClick={() => visit(address)}>前往</Button>
+      <Button type="button" variant="secondary" disabled={!address} onClick={() => visit(address)}>{t("前往")}</Button>
     </div>
     <div className="directory-picker-nav">
       <Button type="button" variant="ghost" size="sm" disabled={!page?.parent_path} onClick={() => visit(page?.parent_path)}>
-        <Icon name="up" size={15} /> 上一级
+        <Icon name="up" size={15} /> {t("上一级")}
       </Button>
-      <Button type="button" variant="ghost" size="sm" onClick={() => visit()}>个人目录</Button>
+      <Button type="button" variant="ghost" size="sm" onClick={() => visit()}>{t("个人目录")}</Button>
     </div>
-    {page && <Breadcrumbs aria-label="目录层级" items={trail.map(path => ({
+    {page && <Breadcrumbs aria-label={t("目录层级")} items={trail.map(path => ({
       id: path, label: path.slice(path.lastIndexOf("/") + 1) || "/",
     }))} onNavigate={(_, index) => visit(trail[index])} />}
     {view.state === "loading" && <p id={reasonId} role="status">{reason}</p>}
     {view.state === "error" && <AlertBanner id={reasonId} variant="danger" size="sm" title={reason} />}
     {page && <>
       <span id={locationId} className={edited ? "directory-picker-path" : "sr-only"}>
-        {edited && "当前显示 "}<bdi>{page.path}</bdi>{edited && "，点「前往」读取新路径。"}
+        {edited && t("当前显示 ")}<bdi>{page.path}</bdi>{edited && t("，点「前往」读取新路径。")}
       </span>
-      {page.items.length ? <ul aria-label="子目录" className="directory-picker-list">
+      {page.items.length ? <ul aria-label={t("子目录")} className="directory-picker-list">
         {page.items.map(item => <li key={item.path}>
           <button type="button" onClick={() => visit(item.path)}><Icon name="folder" size={18} />{item.name}</button>
         </li>)}
-      </ul> : !page.truncated && <EmptyState compact announce={false} variant="no-results" title="没有可浏览的子目录。" />}
-      {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
+      </ul> : !page.truncated && <EmptyState compact announce={false} variant="no-results" title={t("没有可浏览的子目录。")} />}
+      {page.truncated && <small>{t("只显示部分目录。可输入完整路径直接前往。")}</small>}
     </>}
   </>;
 
-  return trigger ? <Dialog {...dialog} trigger={trigger} initialFocus={addressInput} title="选择本机目录" closeLabel={false}
+  return trigger ? <Dialog {...dialog} trigger={trigger} initialFocus={addressInput} title={t("选择本机目录")} closeLabel={false}
     className="directory-picker" bodyClassName="directory-picker-body" footer={footer}>{content}</Dialog> :
-    <section className="directory-picker-body" aria-label="选择本机目录">
-      <h3>选择本机目录</h3>
+    <section className="directory-picker-body" aria-label={t("选择本机目录")}>
+      <h3>{t("选择本机目录")}</h3>
       {content}
       <div className="button-row">{footer}</div>
     </section>;

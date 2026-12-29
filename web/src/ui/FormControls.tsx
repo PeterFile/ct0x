@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Icon } from "../Icon";
 import { Button } from "./Button";
@@ -57,7 +58,7 @@ export function Search({ scope, label, action, keyword, onSearch, showScope = tr
         }
       }}
       trailing={<>
-        {(draft || keyword) && <Button variant="ghost" size="xs" className="size-7 px-0" aria-label={`清除${scope}搜索`}
+        {(draft || keyword) && <Button variant="ghost" size="xs" className="size-7 px-0" aria-label={t("清除{0}搜索", scope)}
           onClick={() => submit("")}><Icon name="close" size={14} /></Button>}
         <Button type="submit" variant="ghost" size="xs" className="size-7 px-0" aria-label={action}><Icon name="search" size={16} /></Button>
       </>} />

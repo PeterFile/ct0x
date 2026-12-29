@@ -56,7 +56,10 @@ export function useRead<T>(path: string, revision: number, read: (path: string, 
       if (!signal.aborted) setResult({ path, revision: current, data });
     } catch (error) {
       if (!signal.aborted) {
-        setResult(previous => ({ path, revision: current, data: previous.path === path ? previous.data : undefined, error: errorText(error) }));
+        setResult(previous => ({
+          path, revision: current, data: previous.path === path ? previous.data : undefined,
+          get error() { return errorText(error); },
+        }));
       }
       throw error;
     }

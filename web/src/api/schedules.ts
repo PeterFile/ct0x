@@ -1,3 +1,4 @@
+import { t } from "../i18n/remote";
 import type { Write } from "./client";
 import { validBranchSource, validId } from "./directChats";
 import type { BranchSource } from "./types";
@@ -67,8 +68,18 @@ export type ScheduleRun = {
 };
 
 export type ScheduleFailure = { run: ScheduleRun; schedule: Schedule; archived_at?: string };
-export const scheduleActions = { pause: "暂停", resume: "恢复", disable: "停用" };
-export const scheduleResults = { running: "执行中", unknown: "结果待核对", failed: "执行失败", succeeded: "已完成", skipped: "已跳过" };
+export const scheduleActions = {
+  get pause() { return t("暂停"); },
+  get resume() { return t("恢复"); },
+  get disable() { return t("停用"); },
+};
+export const scheduleResults = {
+  get running() { return t("执行中"); },
+  get unknown() { return t("结果待核对"); },
+  get failed() { return t("执行失败"); },
+  get succeeded() { return t("已完成"); },
+  get skipped() { return t("已跳过"); },
+};
 
 function matchesRule(rule: ScheduleRule, saved: ScheduleRule) {
   if (rule.kind !== saved?.kind) return false;

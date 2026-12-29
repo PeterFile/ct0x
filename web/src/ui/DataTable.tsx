@@ -1,6 +1,7 @@
+import { t } from "../i18n/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, Minus, Search } from "lucide-react";
-import { Pagination } from "./Pagination";
+import { Pagination, pageTotal } from "./Pagination";
 import { TableScroll } from "./TableScroll";
 import { useReduce } from "./useReduce";
 import "./data-table.css";
@@ -82,7 +83,7 @@ function updateChecks<T>(selection: Extract<Selection<T>, { mode: "multiple" }>,
 }
 
 export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": labelledBy, rows, rowKey, columns,
-  actions, rowActions, empty = "暂无数据", minWidth, search, sort, selection, pagination }: DataTableProps<T>) {
+  actions, rowActions, empty = t("暂无数据"), minWidth, search, sort, selection, pagination }: DataTableProps<T>) {
   const table = useRef<HTMLTableElement>(null);
   const radioName = useId();
   const reduce = useReduce();
@@ -139,11 +140,11 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
   return <div className="ui-kit ui-data-table" data-reduced={reduce || undefined}>
     {(search || actions || count > 0) && <div className="ui-table-toolbar">
       {count > 0 ? <>
-        <span role="status">已选 {count} 项</span>
-        <button type="button" className="ui-table-clear" onClick={clear}>取消选择</button>
+        <span role="status">{t("已选 {0} 项", count)}</span>
+        <button type="button" className="ui-table-clear" onClick={clear}>{t("取消选择")}</button>
       </> : search && <div className="ui-kit ui-field ui-table-search">
         <Search size={16} aria-hidden />
-        <input type="search" aria-label={search.placeholder ?? "搜索"} placeholder={search.placeholder ?? "搜索"}
+        <input type="search" aria-label={search.placeholder ?? t("搜索")} placeholder={search.placeholder ?? t("搜索")}
           value={draft ?? search.value} onCompositionStart={event => setDraft(event.currentTarget.value)}
           onCompositionEnd={event => { setDraft(undefined); changeQuery(event.currentTarget.value); }}
           onChange={event => {
@@ -163,9 +164,9 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
           </colgroup>
           <thead><tr>
             {selection && <th scope="col">
-              {multiple ? <RowSelector label="全选本页" checked={all} disabled={!selectable.length}
+              {multiple ? <RowSelector label={t("全选本页")} checked={all} disabled={!selectable.length}
                 mixed={checked > 0 && !all} onChange={() => updateChecks(multiple, selectable, all)} /> :
-                <span className="sr-only">选择</span>}
+                <span className="sr-only">{t("选择")}</span>}
             </th>}
             {columns.map(column => {
               const direction = column.key === order?.column ? order.direction : undefined;
@@ -178,7 +179,7 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
                   </button> : column.header}
               </th>;
             })}
-            {rowActions && <th scope="col"><span className="sr-only">操作</span></th>}
+            {rowActions && <th scope="col"><span className="sr-only">{t("操作")}</span></th>}
           </tr></thead>
           <tbody>
             {visible.map(row => {
@@ -208,7 +209,8 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
       </div>
     </TableScroll>
     {pagination && <div className="ui-table-footer">
-      <span role="status">{filtered.length ? start + 1 : 0}–{start + visible.length}，共 {filtered.length} {pagination.itemLabel ?? "条"}</span>
+      <span role="status">{t("{0}，{1}", `${filtered.length ? start + 1 : 0}–${start + visible.length}`,
+        pageTotal(filtered.length, pagination.itemLabel))}</span>
       <Pagination className="ui-table-pager" pageSizes={[]} showRange={false} page={page} pageSize={size} total={filtered.length} onPageChange={pagination.onPageChange} />
     </div>}
   </div>;

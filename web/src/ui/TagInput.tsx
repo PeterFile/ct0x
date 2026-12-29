@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useId, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { CircleAlert, X } from "lucide-react";
@@ -40,7 +41,7 @@ function RemoveChip({ name, bad, remove }: { name: string; bad: boolean; remove:
   const present = useIsPresent();
   return <button
     type="button"
-    aria-label={`移除 ${name}`}
+    aria-label={t("移除 {0}", name)}
     disabled={!present}
     onMouseDown={event => event.preventDefault()}
     onClick={remove}
@@ -63,7 +64,7 @@ export function ChipInput({
   validate,
   avatars = true,
   label,
-  placeholder = "输入邮箱地址…",
+  placeholder = t("输入邮箱地址…"),
   hint,
   error,
   disabled = false,
@@ -131,15 +132,15 @@ export function ChipInput({
     const next = [...chips];
     const added: string[] = [];
     for (const part of raw) {
-      const t = part.trim();
-      if (!t) continue;
-      const person = suggestions.find((s) => key(s.value) === key(t) || (s.label && key(s.label) === key(t)));
-      const v = person?.value ?? t;
+      const text = part.trim();
+      if (!text) continue;
+      const person = suggestions.find((s) => key(s.value) === key(text) || (s.label && key(s.label) === key(text)));
+      const v = person?.value ?? text;
       if (!allowDuplicates && next.some((c) => key(c) === key(v))) {
         setFlash(key(v));
         clearTimeout(flashTimer.current);
         flashTimer.current = setTimeout(() => setFlash(null), 700);
-        setSaid(`${nameOf(v)} 已添加`);
+        setSaid(t("{0} 已添加", nameOf(v)));
         continue;
       }
       next.push(v);
@@ -147,7 +148,7 @@ export function ChipInput({
     }
     if (added.length) {
       commit(next);
-      setSaid(`已添加 ${added.map(nameOf).join("、")}`);
+      setSaid(t("已添加 {0}", added.map(nameOf).join(t("、"))));
     }
     setText(draft);
     setSelected(null);
@@ -158,7 +159,7 @@ export function ChipInput({
     const v = chips[i];
     if (v === undefined) return;
     commit(chips.filter((_, j) => j !== i));
-    setSaid(`已移除 ${nameOf(v)}`);
+    setSaid(t("已移除 {0}", nameOf(v)));
     setSelected(null);
     inputRef.current?.focus();
   };
@@ -194,17 +195,17 @@ export function ChipInput({
     } else if (e.key === "Backspace" && atStart && chips.length) {
       e.preventDefault();
       setSelected(chips.length - 1);
-      setSaid(`${nameOf(chips[chips.length - 1])} 已选中，按退格键移除。`);
+      setSaid(t("{0} 已选中，按退格键移除。", nameOf(chips[chips.length - 1])));
     } else if (e.key === "ArrowLeft" && atStart && chips.length) {
       e.preventDefault();
       const i = selected === null ? chips.length - 1 : Math.max(0, selected - 1);
       setSelected(i);
-      setSaid(`${nameOf(chips[i])} 已选中，按退格键移除。`);
+      setSaid(t("{0} 已选中，按退格键移除。", nameOf(chips[i])));
     } else if (e.key === "ArrowRight" && selected !== null) {
       e.preventDefault();
       const i = selected + 1 < chips.length ? selected + 1 : null;
       setSelected(i);
-      if (i !== null) setSaid(`${nameOf(chips[i])} 已选中，按退格键移除。`);
+      if (i !== null) setSaid(t("{0} 已选中，按退格键移除。", nameOf(chips[i])));
     } else if (selected !== null && e.key.length === 1) setSelected(null);
   };
 
@@ -281,7 +282,7 @@ export function ChipInput({
                     </span>
                   )}
                   <span className="truncate">{name}</span>
-                  {bad && <span className="sr-only">，{validate ? "格式无效" : "邮箱地址无效"}</span>}
+                  {bad && <span className="sr-only">{validate ? t("，格式无效") : t("，邮箱地址无效")}</span>}
                   {!disabled && <RemoveChip name={name} bad={bad} remove={() => remove(i)} />}
                 </FieldPop>
               );
@@ -333,7 +334,7 @@ export function ChipInput({
               onMouseDown={(e) => e.preventDefault()}
               className="absolute inset-x-0 top-[calc(100%+6px)] z-30 origin-top rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
             >
-              <div role="listbox" id={listId} aria-label="建议" className="flex flex-col gap-0.5">
+              <div role="listbox" id={listId} aria-label={t("建议")} className="flex flex-col gap-0.5">
                 {matches.map((s, i) => (
                   <div
                     key={s.value}

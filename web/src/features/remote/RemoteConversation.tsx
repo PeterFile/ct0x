@@ -1,3 +1,4 @@
+import { t } from "../../i18n/remote";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { api, errorText, pendingWrites, query, request, type Write } from "../../api/client";
 import { branchesPath, directPath } from "../../api/directChats";
@@ -60,7 +61,7 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
     if (disabled) return;
     const source: BranchSource = row.scope ? { ...row.scope, message_id: message.id } : { direct_chat_id: row.chat.id, message_id: message.id };
     if (pendingBranch(pendingWrites(), row, message.id)) {
-      setFailure("已有分支写入待确认，请先核对结果。");
+      setFailure(t("已有分支写入待确认，请先核对结果。"));
       return;
     }
     setBusy(true);
@@ -77,12 +78,12 @@ function Branch({ row, bots, message, online, writes, close, open }: Pick<Props,
       setBusy(false);
     }
   }
-  return <Dialog {...dialog} title="从此消息创建分支" busy={busy} bodyClassName="ws-stack"
-    description={"复制「" + row.title + "」中截至这条消息的历史。不会重发消息，附件只保留名称。"}
-    footer={<Button disabled={disabled} loading={busy} onClick={() => void create()}>创建分支</Button>}>
-    <label>接手的 Bot<Select disabled={busy} value={bot} options={bots.map(item => ({ label: item.name, value: item.id }))}
+  return <Dialog {...dialog} title={t("从此消息创建分支")} busy={busy} bodyClassName="ws-stack"
+    description={t("复制「{0}」中截至这条消息的历史。不会重发消息，附件只保留名称。", row.title)}
+    footer={<Button disabled={disabled} loading={busy} onClick={() => void create()}>{t("创建分支")}</Button>}>
+    <label>{t("接手的 Bot")}<Select disabled={busy} value={bot} options={bots.map(item => ({ label: item.name, value: item.id }))}
       onChange={event => setBot(event.currentTarget.value)} /></label>
-    <Input label="分支名称（可选）" value={title} onValueChange={setTitle} disabled={busy} maxLength={120} />
+    <Input label={t("分支名称（可选）")} value={title} onValueChange={setTitle} disabled={busy} maxLength={120} />
     {failure && <p role="alert">{failure}</p>}
   </Dialog>;
 }
@@ -111,16 +112,16 @@ function Activity({ row, events, names, revision, settled }: Pick<Props, "row" |
   }, [direct, snapshot.error, settled]);
 
   if (!online) return null;
-  if (snapshot.error || runs.error) return <p role="alert">无法读取运行状态，{snapshot.error || runs.error}</p>;
+  if (snapshot.error || runs.error) return <p role="alert">{t("无法读取运行状态，{0}", snapshot.error || runs.error)}</p>;
   const live = [...activity.values()].filter(run => !run.closed && !run.subarea_id);
-  if (live.length) return <div className="client-progress" aria-label="当前运行">
+  if (live.length) return <div className="client-progress" aria-label={t("当前运行")}>
     {live.map(run => <div key={run.turn_id} data-turn={run.turn_id}>
       <span>{names.get(run.member_id)?.recipient} {liveStatusLabel(run, activityFresh)}</span>
       {run.text && <p>{run.text}</p>}
     </div>)}
   </div>;
   if (direct?.state && direct.state !== "succeeded") return <div className="client-progress" data-turn={direct.turn_id}>
-    <span>{chat?.bot_name} {direct.state === "queued" ? "排队中" : runStates[direct.state]}</span>
+    <span>{chat?.bot_name} {direct.state === "queued" ? t("排队中") : runStates[direct.state]}</span>
     {direct.state === "running" && direct.text && <p>{direct.text}</p>}
   </div>;
   const active = runs.data?.items?.filter(run => ["starting", "running", "cancel_requested"].includes(run.state));
@@ -147,7 +148,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
   const pin = api + "/conversations/pin";
   const matchesPin = (write: Write) => write.path === pin && write.method === "PUT" &&
     inConversation(row, write.body as Partial<Scope> | undefined);
-  const pinLabel = pinned ? "取消置顶" : "置顶会话";
+  const pinLabel = pinned ? t("取消置顶") : t("置顶会话");
 
   useLayoutEffect(() => { timeline.list.current?.focus({ preventScroll: true }); }, [timeline.list]);
   useEffect(() => {
@@ -159,7 +160,7 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
           target.through_message_id === through && inConversation(row, target)))) return;
     lastRead.current = through;
     void request(read, { method: "POST", body: inboxReadBody([inbox]) })
-      .catch(error => setFailure("已读位置更新失败，" + errorText(error)));
+      .catch(error => setFailure(t("已读位置更新失败，{0}", errorText(error))));
   }, [online, readOnly, inbox, row, through, feed.items, timeline.reading, writes]);
 
   async function togglePin() {
@@ -176,31 +177,31 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
 
   return <section className="client-reader" aria-label={row.title}>
     <header>
-      <Button variant="icon" aria-label="返回会话列表" data-tip="返回" onClick={back}><Icon name="back" size={18} /></Button>
+      <Button variant="icon" aria-label={t("返回会话列表")} data-tip={t("返回")} onClick={back}><Icon name="back" size={18} /></Button>
       <h2>{row.title}</h2><small>{row.detail}</small>
-      <Button variant="icon" aria-label={pinLabel} data-tip={pinned ? "取消" : "置顶"} disabled={!online || readOnly || writes.some(matchesPin)}
+      <Button variant="icon" aria-label={pinLabel} data-tip={pinned ? t("取消") : t("置顶")} disabled={!online || readOnly || writes.some(matchesPin)}
         onClick={() => void togglePin()}><Icon name={pinned ? "pinOff" : "pin"} size={16} /></Button>
       <RemoteActions scope={scope} chatId={chat?.id} changes={changes} online={online} readOnly={readOnly} onSelect={onSelect} />
     </header>
-    <div role="region" aria-label="消息时间线" tabIndex={0} ref={timeline.list} onScroll={timeline.rememberScroll}>
+    <div role="region" aria-label={t("消息时间线")} tabIndex={0} ref={timeline.list} onScroll={timeline.rememberScroll}>
       <div ref={timeline.stream}>
-        {chat?.branch && <p className="client-origin">分支来源 · {chat.branch.source_title}</p>}
-        {feed.failure && <EmptyState compact variant="error" title={feed.failure} primaryAction={{ label: "重试", onClick: feed.retry }} />}
-        {!feed.failure && !feed.ready && <p role="status">正在读取消息…</p>}
-        {!feed.failure && feed.ready && !feed.items.length && <EmptyState title="暂无消息" />}
+        {chat?.branch && <p className="client-origin">{t("分支来源 · {0}", chat.branch.source_title)}</p>}
+        {feed.failure && <EmptyState compact variant="error" title={feed.failure} primaryAction={{ label: t("重试"), onClick: feed.retry }} />}
+        {!feed.failure && !feed.ready && <p role="status">{t("正在读取消息…")}</p>}
+        {!feed.failure && feed.ready && !feed.items.length && <EmptyState title={t("暂无消息")} />}
         {feed.items.map((message, index) => {
           const gap = feed.gaps.get(message.sequence);
           const prev = feed.items[index - 1];
           const grouped = prev && !gap && prev.sender_id === message.sender_id && prev.inherited_author === message.inherited_author &&
             prev.source_kind === message.source_kind && prev.created_at?.slice(0, 10) === message.created_at?.slice(0, 10);
           const kind = message.sender_id === "user" ? "user" : message.source_kind === "platform" ? "system" : "member";
-          const author = message.inherited_author || (kind === "user" ? "我" : kind === "system" ? "系统" :
+          const author = message.inherited_author || (kind === "user" ? t("我") : kind === "system" ? t("系统") :
             chat?.bot_name || names.get(message.sender_id)?.recipient || message.sender_id);
           const route = message.route;
           const outcomes = route && routeDelivery(route).outcomes;
           return <Fragment key={message.id}>
             {gap && <Button variant="link" disabled={!online || !!feed.paging} onClick={() => void feed.loadPage(gap)}>
-              {feed.gapFailures.get(gap) || (gap.after_sequence ? "加载中间消息" : "查看更早消息")}
+              {feed.gapFailures.get(gap) || (gap.after_sequence ? t("加载中间消息") : t("查看更早消息"))}
             </Button>}
             <article data-message={message.id} data-grouped={!!grouped}>
               {!grouped && <div className="client-author">
@@ -210,9 +211,9 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
               </div>}
               <MessageContent staticLinks path={path} content={message.content} names={names} recipients={message.recipient_member_ids}
                 onPreview={!readOnly && online ? setPreview : undefined} />
-              {route && <small>{route.status === "pending" ? "正在安排" : routeText(route, undefined, false, false).text}</small>}
+              {route && <small>{route.status === "pending" ? t("正在安排") : routeText(route, undefined, false, false).text}</small>}
               {!!outcomes?.length && <DeliveryOutcomes outcomes={outcomes} names={names} />}
-              {!readOnly && <Button variant="icon" className="client-branch" aria-label="从此消息创建分支" data-tip="建分支"
+              {!readOnly && <Button variant="icon" className="client-branch" aria-label={t("从此消息创建分支")} data-tip={t("建分支")}
                 disabled={!online || !bots.length || pendingBranch(writes, row, message.id)} onClick={() => setBranch(message)}>
                 <Icon name="reply" size={15} />
               </Button>}
@@ -224,10 +225,10 @@ export function RemoteConversation({ row, bots, events, writes, uploads, notice,
     <div className="discussion-composer">
       {notice && <p role="status">{notice}</p>}
       {failure && <p role="alert">{failure}</p>}
-      {members.error && <p role="alert">无法读取频道成员，{members.error}</p>}
+      {members.error && <p role="alert">{t("无法读取频道成员，{0}", members.error)}</p>}
       {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
-      {!timeline.following && <Button variant="link" onClick={timeline.latest}>返回最新消息</Button>}
-      {readOnly ? <p className="channel-read-only" role="status">{chat ? "关联项目已永久删除。此私聊仅保留只读历史。" : "项目或频道当前只读，仅可查看历史。"}</p> : <>
+      {!timeline.following && <Button variant="link" onClick={timeline.latest}>{t("返回最新消息")}</Button>}
+      {readOnly ? <p className="channel-read-only" role="status">{chat ? t("关联项目已永久删除。此私聊仅保留只读历史。") : t("项目或频道当前只读，仅可查看历史。")}</p> : <>
         <Activity row={row} events={events} names={names} revision={version} settled={reload} />
         <RemoteComposer path={path} online={online} writes={writes} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
           sent={message => {

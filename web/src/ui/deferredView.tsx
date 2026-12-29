@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentType } from "react";
 import { Button } from "./Button";
 import "./deferred-view.css";
@@ -27,7 +28,7 @@ export function deferredView<Props>(load: () => Promise<View<Props>>) {
 }
 
 export function deferredDialog<Props extends { onClose: () => void }>(
-  title: string,
+  title: string | (() => string),
   load: () => Promise<View<Props>>,
   options?: { showPending?: boolean },
 ) {
@@ -63,6 +64,7 @@ export function deferredDialog<Props extends { onClose: () => void }>(
       trigger.current?.focus({ preventScroll: true });
       action();
     }
+    const name = typeof title === "string" ? title : title();
     return <span className="deferred-dialog" role={view === null ? "alert" : "status"}
       tabIndex={-1} ref={failure} onKeyDown={event => {
         if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -71,10 +73,10 @@ export function deferredDialog<Props extends { onClose: () => void }>(
         finish(props.onClose);
       }}>
       {view === null ? <>
-        <span>{title}载入失败。</span>
-        <Button type="button" variant="link" onClick={() => finish(retry)}>重新载入</Button>
-      </> : <span>正在打开{title}…</span>}
-      <Button type="button" variant="link" onClick={() => finish(props.onClose)}>取消</Button>
+        <span>{t("{0}载入失败。", name)}</span>
+        <Button type="button" variant="link" onClick={() => finish(retry)}>{t("重新载入")}</Button>
+      </> : <span>{t("正在打开{0}…", name)}</span>}
+      <Button type="button" variant="link" onClick={() => finish(props.onClose)}>{t("取消")}</Button>
     </span>;
   };
 }

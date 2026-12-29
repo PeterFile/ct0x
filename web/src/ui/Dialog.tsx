@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import {
   useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState,
   type ComponentProps, type MouseEvent, type ReactNode, type Ref, type RefObject,
@@ -183,7 +184,7 @@ export function DialogSurface({
 }
 
 export function Dialog({
-  title, description, icon, tone = "default", closeLabel = "关闭", className = "", headingRef,
+  title, description, icon, tone = "default", closeLabel = t("关闭"), className = "", headingRef,
   bodyRef, bodyClassName = "", children, footer, ...props
 }: DialogProps) {
   const headingId = useId();

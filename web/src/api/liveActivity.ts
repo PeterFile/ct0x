@@ -1,3 +1,4 @@
+import { t } from "../i18n/remote";
 import type { RunState } from "./types";
 
 const phases = ["thinking", "responding", "working", "awaiting_receipt", "checking_receipt"] as const;
@@ -143,22 +144,23 @@ const platformActions = new Map(Object.entries({
   propose_memory: "提交记忆建议",
   search_skills: "搜索技能", load_skill: "加载技能",
   create_skill_draft: "创建技能草稿",
-}));
+} as const));
 
 export function publicTool({ index, kind, state, name, summary, detail, error, source, operation, sequence }: LiveTool): LiveTool {
   if (!source && name) {
     const legacy = name.replace(/^mcp__aw_member__/, "");
     if (platformActions.has(legacy) && (legacy !== name || kind === "connector")) operation = legacy;
   }
+  const action = operation && platformActions.get(operation);
   if (operation === "propose_memory") {
-    return { index, kind, state, source, operation, sequence, name: platformActions.get(operation) };
+    return { index, kind, state, source, operation, sequence, get name() { return t("提交记忆建议"); } };
   }
   const cleanDetail = publicDetail(detail, 240);
   const cleanError = state === "failed" ? publicError(error, 320) : undefined;
-  const action = operation && platformActions.get(operation);
   if (action && source !== "native") {
-    return { index, kind, state, source, operation, sequence, name: action,
-      summary: state === "failed" && operation === "send_message" ? "未能确认送达" : undefined,
+    return { index, kind, state, source, operation, sequence,
+      get name() { return t(action); },
+      get summary() { return state === "failed" && operation === "send_message" ? t("未能确认送达") : undefined; },
       detail: cleanDetail, error: cleanError };
   }
   if (name === "commandExecution" || name === "fileChange" || name === kind) name = undefined;

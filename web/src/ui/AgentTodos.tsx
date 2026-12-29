@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useState, type ReactNode } from "react";
 import { Check, CircleAlert, CircleMinus } from "lucide-react";
 import { Disclosure } from "./Accordion";
@@ -36,25 +37,25 @@ export type CompactTodo = TodoLine & {
   | { icon: ReactNode; selected: boolean; onSelect: () => void }
 );
 
-const defaultLabels = {
-  showChanges: "显示变更",
-  added: "新增",
-  split: "拆分",
-  dropped: "移除",
-  pending: "待开始",
-  running: "进行中",
-  waiting: "等待你处理",
-  done: "已完成",
-  progress: (total: number) => `/ ${total} 项已完成`,
-  steps: (done: number, total: number) => `${done} / ${total} 步`,
-};
+const defaultLabels = () => ({
+  showChanges: t("显示变更"),
+  added: t("新增"),
+  split: t("拆分"),
+  dropped: t("移除"),
+  pending: t("待开始"),
+  running: t("进行中"),
+  waiting: t("等待你处理"),
+  done: t("已完成"),
+  progress: (total: number) => t("/ {0} 项已完成", total),
+  steps: (done: number, total: number) => t("{0} / {1} 步", done, total),
+});
 
 type CardProps = {
   variant?: "card";
   title: string;
   subtitle?: string;
   items: readonly AgentTodo[];
-  labels?: Partial<typeof defaultLabels>;
+  labels?: Partial<ReturnType<typeof defaultLabels>>;
   showChanges?: boolean;
   onShowChangesChange?: (show: boolean) => void;
   expandedId?: string | null;
@@ -85,7 +86,7 @@ function TodoCard({ items, title, subtitle, labels, showChanges, onShowChangesCh
   const [expanded, setExpanded] = useState<string | null>(null);
   const changes = showChanges ?? show;
   const active = expandedId === undefined ? expanded : expandedId;
-  const copy = { ...defaultLabels, ...labels };
+  const copy = { ...defaultLabels(), ...labels };
   const current = items.filter(item => item.state !== "dropped");
   const done = current.filter(item => item.state === "done").length;
   const state = current.some(item => item.state === "running") ? "running"
@@ -127,7 +128,7 @@ function TodoCard({ items, title, subtitle, labels, showChanges, onShowChangesCh
         const showReason = changes && (!joined || open);
         const steps = agent && copy.steps(agent.steps.filter(step => step.state === "done").length, agent.steps.length);
         const description = [copy[state], item.message, showReason && change?.reason, agent?.name, steps,
-          typeof item.time === "string" && item.time].filter(Boolean).join("，");
+          typeof item.time === "string" && item.time].filter(Boolean).join(t("，"));
         const head = <>
           <TodoTitle item={item} />
           {item.message && <span className="ui-todo-message">{item.message}</span>}

@@ -149,3 +149,25 @@ it("远端只使用当前会话与原文件的附件回执，不把二进制文�
   expect(client.pendingWrites()).toEqual([]);
   expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
 });
+
+it("仅使用当前设备的语言，保存语言失败不阻止待核记录写入", async () => {
+  const key = "aw:v1:locale";
+  localStorage.setItem(key, '"zh-CN"');
+  const client = await open({ ...stored, [key]: '"en-US"' });
+  const { getLocale, restoreLocale, setLocale } = await import("../i18n");
+  restoreLocale();
+  expect(getLocale()).toBe("en-US");
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 500 }));
+  await expect(setLocale("zh-CN")).resolves.toBe(false);
+  expect(fetch).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({
+    method: "PUT", body: JSON.stringify({ key, value: '"zh-CN"' }),
+  }));
+  expect(getLocale()).toBe("zh-CN");
+  expect(client.pendingWrites()).toEqual([write]);
+  vi.mocked(fetch).mockResolvedValueOnce(confirmed());
+  await client.writeLocal(journal, [write]);
+  expect(fetch).toHaveBeenLastCalledWith(endpoint, expect.objectContaining({
+    method: "PUT", body: JSON.stringify({ key: journal, value: stored[journal] }),
+  }));
+  expect(localStorage.getItem(key)).toBe('"zh-CN"');
+});

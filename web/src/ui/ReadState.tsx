@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useId, type ReactNode } from "react";
 import { AlertBanner } from "./Alert";
 import { EmptyState } from "./EmptyState";
@@ -30,15 +31,15 @@ export function Data({ data, error, children, label, empty, retry, loading, skel
     !loading && !error && isEmptyData(data);
   return <>
     {error && <AlertBanner variant="danger"
-      title={<span id={failureId}>{label && (data === undefined ? `${label}读取失败：` : `${label}更新失败，显示上次结果：`)}<span>{error}</span></span>}
+      title={<span id={failureId}>{label && (data === undefined ? t("{0}读取失败：", label) : t("{0}更新失败，显示上次结果：", label))}<span>{error}</span></span>}
       action={retry && {
-        label: loading ? "正在读取…" : `重新读取${label ?? ""}`,
+        label: loading ? t("正在读取…") : t("重新读取{0}", label ?? "").trimEnd(),
         onClick: retry, disabled: loading, describedBy: failureId,
       }} />}
     {data !== undefined ? (
       showEmpty ? (typeof empty === "string" ? <EmptyState variant="no-results" size="sm" title={empty} className="mx-auto py-3" /> : empty) : children
     ) : !error && (skeleton ? <div className="read-skeleton" data-kind={skeleton}>
-      <p className="sr-only" role="status">正在读取{label}…</p>
+      <p className="sr-only" role="status">{label ? t("正在读取{0}…", label) : t("正在读取…")}</p>
       <div className="read-skeleton-bars" aria-hidden="true">
         {skeleton === "rows" ? <>
           <span className="read-skeleton-bar" data-size="wide" />
@@ -59,6 +60,6 @@ export function Data({ data, error, children, label, empty, retry, loading, skel
           <span className="read-skeleton-bar" data-size="medium" />
         </>}
       </div>
-    </div> : <p role="status">正在读取{label}…</p>)}
+    </div> : <p role="status">{label ? t("正在读取{0}…", label) : t("正在读取…")}</p>)}
   </>;
 }

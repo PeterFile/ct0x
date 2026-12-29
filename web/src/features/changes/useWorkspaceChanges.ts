@@ -1,7 +1,8 @@
+import { errorMessage, t } from "../../i18n/remote";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { watchStreamConnection } from "../../api/events";
 import type { WorkspaceChanges } from "../../api/types";
-import { id, type ApiRequest } from "../operations/shared";
+import { failure, id, type ApiRequest } from "../operations/shared";
 
 export type WorkspaceChangesState = {
   data?: WorkspaceChanges;
@@ -137,13 +138,12 @@ export function useWorkspaceChanges({
       },
       cause => {
         if (controller.signal.aborted || frame !== frameRef.current) return;
-        const message = typeof cause === "object" && cause !== null && "problem" in cause
-          ? (cause as { problem?: { message?: string } }).problem?.message || "无法读取变更。"
-          : "无法读取变更。";
+        const message = failure(cause).problem?.message;
+        const description = message ? errorMessage(message) : t("无法读取变更。");
         setState(previous => ({
           projectId,
           data: previous.projectId === projectId ? previous.data : undefined,
-          error: message,
+          error: description,
           settledRevision: revision,
           settledAttempt: attempt,
           animate: false,

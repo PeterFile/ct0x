@@ -1,3 +1,4 @@
+import { errorMessage, t } from "../../i18n/remote";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type { ChangeFilePage, WorkspaceFileChange, WorkspaceFileContent } from "../../api/types";
@@ -6,7 +7,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { DialogSurface, useDialogExit } from "../../ui/Dialog";
 import { SegmentedControl } from "../../ui/SegmentedControl";
-import { id, query, type ApiRequest } from "../operations/shared";
+import { failure, id, query, type ApiRequest } from "../operations/shared";
 import { splitFilePath } from "./DiffStat";
 import { Patch } from "./Patch";
 import "../operations/worktree-review.css";
@@ -41,13 +42,13 @@ export function WorkspaceFileDialog({
         const endpoint = query(`/api/v1/projects/${id(projectId)}/workspace-changes/file`, { path: file.path, run_id: file.run_id });
         return request<WorkspaceFileContent>(endpoint, { signal: controller.signal });
       }
-      if (!file.run_id || !file.key || !file.tree_id) throw new Error("工作树文件标识缺失");
+      if (!file.run_id || !file.key || !file.tree_id) throw new Error(t("工作树文件标识缺失"));
       const endpoint = query(`/api/v1/projects/${id(projectId)}/changes/${id(file.run_id)}/file`, { key: file.key, content: "1" });
       const page = await request<ChangeFilePage>(endpoint, { signal: controller.signal });
       const row = page.file;
       if (!row || row.key !== file.key || row.path !== file.path || row.run_id !== file.run_id ||
           row.tree_id !== file.tree_id || row.repository_id !== file.repository_id) {
-        throw new Error("工作树文件与所选变更不一致");
+        throw new Error(t("工作树文件与所选变更不一致"));
       }
       return {
         path: row.path,
@@ -71,10 +72,9 @@ export function WorkspaceFileDialog({
       },
       cause => {
         if (controller.signal.aborted) return;
-        const message = typeof cause === "object" && cause !== null && "problem" in cause
-          ? (cause as { problem?: { message?: string } }).problem?.message || "无法读取文件内容。"
-          : "无法读取文件内容。";
-        setResult({ error: message, loading: false });
+        const message = failure(cause).problem?.message;
+        const description = message ? errorMessage(message) : t("无法读取文件内容。");
+        setResult({ error: description, loading: false });
       },
     );
     return () => controller.abort();
@@ -94,7 +94,7 @@ export function WorkspaceFileDialog({
     <DialogSurface {...dialog}
       trigger={trigger?.current}
       className="ui-dialog workspace-file-dialog"
-      aria-label={`查看文件 ${repository}${file.path}`}
+      aria-label={t("查看文件 {0}{1}", repository, file.path)}
     >
       <div className="workspace-file-layout">
         <header className="ui-dialog-header workspace-file-header">
@@ -105,32 +105,32 @@ export function WorkspaceFileDialog({
               <span>{name}</span>
             </h2>
           </div>
-          {hasContent && hasDiff && <SegmentedControl compact label="视图切换" className="workspace-file-tabs"
+          {hasContent && hasDiff && <SegmentedControl compact label={t("视图切换")} className="workspace-file-tabs"
             value={tab} onChange={setTab} items={[
-              { value: "content", label: "文件内容" },
-              { value: "diff", label: "完整差异" },
+              { value: "content", label: t("文件内容") },
+              { value: "diff", label: t("完整差异") },
             ]} />}
-          <Button type="button" variant="icon" aria-label="关闭文件" onClick={dialog.onDismiss}>
+          <Button type="button" variant="icon" aria-label={t("关闭文件")} onClick={dialog.onDismiss}>
             <Icon name="close" size={16} />
           </Button>
         </header>
         <div className="workspace-file-body" tabIndex={0}>
-          {result.loading && <p className="workspace-file-state" role="status">正在读取文件…</p>}
+          {result.loading && <p className="workspace-file-state" role="status">{t("正在读取文件…")}</p>}
           {result.error && <AlertBanner size="sm" variant="danger" className="workspace-file-state" title={result.error}
-            action={{ label: "重试", onClick: () => setAttempt(n => n + 1) }} />}
+            action={{ label: t("重试"), onClick: () => setAttempt(n => n + 1) }} />}
           {!result.loading && !result.error && result.data && <>
             {unavailable && <p className="workspace-file-notice" role="status">
-              {hasDiff ? "无法核对工作副本，仅显示已保存的差异。" : "无法核对工作副本，也没有已保存的差异。"}
+              {hasDiff ? t("无法核对工作副本，仅显示已保存的差异。") : t("无法核对工作副本，也没有已保存的差异。")}
             </p>}
-            {result.data.binary ? <p className="workspace-file-state">二进制文件，无法显示文本内容。</p> :
+            {result.data.binary ? <p className="workspace-file-state">{t("二进制文件，无法显示文本内容。")}</p> :
               tab === "diff" && hasDiff ? <div className="worktree-review-diff workspace-file-diff">
                 <Patch data={{ patch: result.data.patch!, partial: result.data.partial }} />
               </div> :
               unavailable ? null :
-              result.data.deleted ? <p className="workspace-file-state">该文件已从工作区删除。</p> :
+              result.data.deleted ? <p className="workspace-file-state">{t("该文件已从工作区删除。")}</p> :
               <div className="workspace-file-code">
-                {result.data.truncated && <p className="workspace-file-notice">文件较大，仅展示前段内容。</p>}
-                {lines.length === 0 ? <p className="workspace-file-state">空文件</p> :
+                {result.data.truncated && <p className="workspace-file-notice">{t("文件较大，仅展示前段内容。")}</p>}
+                {lines.length === 0 ? <p className="workspace-file-state">{t("空文件")}</p> :
                   <table className="workspace-file-table">
                     <tbody>
                       {lines.map((line, index) => <tr key={index}>

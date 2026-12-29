@@ -1,3 +1,5 @@
+import { getLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { AnimatePresence, animate, motion, useInView } from "motion/react";
 import { ArrowDownRight, ArrowRight, ArrowUpRight } from "lucide-react";
@@ -66,7 +68,7 @@ export function StatCard(props: StatCardProps | StatDefinition) {
 function AnimatedStatCard({
   label,
   value,
-  format = (v) => Math.round(v).toLocaleString("zh-CN"),
+  format = (v) => Math.round(v).toLocaleString(getLocale()),
   delta,
   deltaLabel,
   goodDirection = "up",
@@ -169,15 +171,14 @@ function AnimatedStatCard({
   const deltaText = deltaLabel ?? (delta === undefined ? "" : `${Math.abs(delta).toFixed(1)}%`);
 
   const pointText = (i: number) => {
-    const name = labels?.[i] ?? `第 ${i + 1} 个点`;
+    const name = labels?.[i] ?? t("第 {0} 个点", i + 1);
     const now = i < data.length ? format(data[i]) : null;
-    const before = previous && i < previous.length ? `上期 ${format(previous[i])}` : null;
-    return `${name}，${[now, before].filter(Boolean).join("，")}`;
+    const before = previous && i < previous.length ? t("上期 {0}", format(previous[i])) : null;
+    return [name, now, before].filter(Boolean).join(t("，"));
   };
-  const summary =
-    data.length > 0
-      ? `${label}趋势，${format(data[0])} 至 ${format(data[last])}${previous?.length ? `，上期 ${format(previous[0])} 至 ${format(previous[previous.length - 1])}` : ""}。`
-      : label;
+  const summary = !data.length ? label : previous?.length
+    ? t("{0}趋势，{1} 至 {2}，上期 {3} 至 {4}。", label, format(data[0]), format(data[last]), format(previous[0]), format(previous[previous.length - 1]))
+    : t("{0}趋势，{1} 至 {2}。", label, format(data[0]), format(data[last]));
 
   const indexAt = (e: PointerEvent<HTMLDivElement>) => {
     const r = (e.currentTarget.parentElement ?? e.currentTarget).getBoundingClientRect();
@@ -212,7 +213,7 @@ function AnimatedStatCard({
               {dir && (
                 <span className={`inline-flex items-center gap-0.5 font-medium tabular-nums ${tone}`}>
                   <Arrow size={16} strokeWidth={1.5} aria-hidden />
-                  <span className="sr-only">{dir === "up" ? "上升" : dir === "down" ? "下降" : "持平"}</span>
+                  <span className="sr-only">{dir === "up" ? t("上升") : dir === "down" ? t("下降") : t("持平")}</span>
                   {deltaText}
                 </span>
               )}
@@ -228,7 +229,7 @@ function AnimatedStatCard({
               transition={reduce ? { duration: 0 } : fastSpring}
               className="flex items-center gap-2.5 whitespace-nowrap tabular-nums"
             >
-              <span className="truncate font-medium text-fg">{labels?.[active] ?? `第 ${active + 1} 个点`}</span>
+              <span className="truncate font-medium text-fg">{labels?.[active] ?? t("第 {0} 个点", active + 1)}</span>
               {previous && active < previous.length && (
                 <span className="inline-flex items-center gap-1.5 text-fg-muted">
                   <svg width="12" height="2" aria-hidden className="overflow-visible">
@@ -304,7 +305,7 @@ function AnimatedStatCard({
           <div
             role="slider"
             tabIndex={0}
-            aria-label={`${label}，逐点查看`}
+            aria-label={t("{0}，逐点查看", label)}
             aria-valuemin={0}
             aria-valuemax={n - 1}
             aria-valuenow={at}
@@ -322,7 +323,7 @@ function AnimatedStatCard({
             className={`absolute -inset-x-1 -inset-y-1 cursor-crosshair touch-pan-y rounded-ui-control ${focusRing}`}
           />
           <span id={`${uid}-hint`} className="sr-only">
-            使用左右方向键逐点查看，按 Home 或 End 跳到首尾，按 Esc 退出预览。
+            {t("使用左右方向键逐点查看，按 Home 或 End 跳到首尾，按 Esc 退出预览。")}
           </span>
         </div>
       )}

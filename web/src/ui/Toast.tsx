@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode, type Ref } from "react";
 import { AnimatePresence, motion, MotionConfig, useIsPresent } from "motion/react";
 import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
@@ -51,7 +52,7 @@ function ToastCard({ item, compact, paused, depth, layer, onDismiss, ref }: {
   onDismiss: ToastProps["onDismiss"];
   ref?: Ref<HTMLDivElement>;
 }) {
-  const { id, variant = "default", title, description, action, dismissible = true, dismissLabel = "关闭通知" } = item;
+  const { id, variant = "default", title, description, action, dismissible = true, dismissLabel = t("关闭通知") } = item;
   const heading = useId();
   const reduce = useReduce();
   const present = useIsPresent();
@@ -142,7 +143,7 @@ export function Toast({ items, onDismiss, compact = false, className = "" }: Toa
 
   return <div ref={stack} className={`ui-kit toast-stack ${className}`}
     role={items.length > 1 ? "group" : undefined}
-    aria-label={items.length > 1 ? "通知列表" : undefined}
+    aria-label={items.length > 1 ? t("通知列表") : undefined}
     tabIndex={items.length > 1 && items[0].dismissible === false && !items[0].action ? 0 : undefined}
     data-compact={compact || undefined}
     data-expanded={expanded || undefined}

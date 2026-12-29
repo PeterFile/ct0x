@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { motion } from "motion/react";
 import { spring, useReduce } from "./useReduce";
@@ -191,37 +192,37 @@ export function Tabs<T extends string>({
           transition={indicatorMove}
         />
       )}
-      {items.map((t) => {
-        const on = t.value === current;
+      {items.map((item) => {
+        const on = item.value === current;
         const inside = (
           <>
-            {t.icon && <span className="flex shrink-0">{t.icon}</span>}
-            <span className={vertical ? "min-w-0 flex-1 truncate text-left" : "whitespace-nowrap"}>{t.label}</span>
-            {t.count !== undefined && (
-              <span aria-hidden className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-current/10 px-1.5 text-xs font-medium tabular-nums">{t.count}</span>
+            {item.icon && <span className="flex shrink-0">{item.icon}</span>}
+            <span className={vertical ? "min-w-0 flex-1 truncate text-left" : "whitespace-nowrap"}>{item.label}</span>
+            {item.count !== undefined && (
+              <span aria-hidden className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-current/10 px-1.5 text-xs font-medium tabular-nums">{item.count}</span>
             )}
           </>
         );
         const shared = {
           type: "button" as const,
           role: "tab",
-          id: `${id}-tab-${t.value}`,
+          id: `${id}-tab-${item.value}`,
           "aria-selected": on,
-          "aria-label": t.label,
-          "aria-description": t.count === undefined ? undefined : `${t.count} 项`,
-          "aria-controls": hasPanel(t) ? `${id}-panel-${t.value}` : undefined,
-          tabIndex: t.value === tabStop ? 0 : -1,
-          onFocus: () => setFocused(t.value),
-          disabled: t.disabled,
-          "data-value": t.value,
-          onClick: () => select(t.value),
+          "aria-label": item.label,
+          "aria-description": item.count === undefined ? undefined : t("{0} 项", item.count),
+          "aria-controls": hasPanel(item) ? `${id}-panel-${item.value}` : undefined,
+          tabIndex: item.value === tabStop ? 0 : -1,
+          onFocus: () => setFocused(item.value),
+          disabled: item.disabled,
+          "data-value": item.value,
+          onClick: () => select(item.value),
         };
 
         if (variant === "underline") {
           return (
-            <button key={t.value} {...shared} className={`group relative flex ${s.h} ${stretch ? "flex-1" : "shrink-0"} items-center justify-center rounded-ui-control font-medium disabled:opacity-50 ${focusRing}`}>
+            <button key={item.value} {...shared} className={`group relative flex ${s.h} ${stretch ? "flex-1" : "shrink-0"} items-center justify-center rounded-ui-control font-medium disabled:opacity-50 ${focusRing}`}>
               <span
-                className={`flex ${s.box} ${s.gap} ${s.text} items-center rounded-ui-control transition-colors ${on ? "text-fg" : "text-fg-muted"} ${t.disabled ? "" : "group-hover:bg-fg/5"}`}
+                className={`flex ${s.box} ${s.gap} ${s.text} items-center rounded-ui-control transition-colors ${on ? "text-fg" : "text-fg-muted"} ${item.disabled ? "" : "group-hover:bg-fg/5"}`}
               >
                 {inside}
               </span>
@@ -233,7 +234,7 @@ export function Tabs<T extends string>({
         if (variant === "pill") {
           return (
             <button
-              key={t.value}
+              key={item.value}
               {...shared}
               className={`relative flex ${s.pill} ${stretch ? "flex-1" : "shrink-0"} items-center justify-center rounded-full ${s.text} font-medium transition-colors duration-200 disabled:opacity-50 ${focusRing} ${
                 on ? "text-fg" : "text-fg-muted enabled:hover:text-fg"
@@ -247,7 +248,7 @@ export function Tabs<T extends string>({
 
         return (
           <button
-            key={t.value}
+            key={item.value}
             {...shared}
             className={`relative flex ${s.h} w-full ${s.row} items-center rounded-ui-control ${s.text} font-medium transition-colors disabled:opacity-50 ${focusRing} ${
               on ? "text-fg" : "text-fg-muted enabled:hover:bg-fg/5"

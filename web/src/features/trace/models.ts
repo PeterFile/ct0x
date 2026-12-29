@@ -1,8 +1,10 @@
+import { getLocale } from "../../i18n";
+import { t } from "../../i18n/ui";
 import type { AgentRun, RunState, Scope } from "../../api/types";
 import { totalTokens as tokenSum, type UsageCall, type UsageTokens, type UsageTotals } from "../../api/usage";
 import { money, turnCostNotes } from "../usage/costs";
 
-const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" };
+const prices = { actual: "实报", estimated: "估算", subscription: "订阅等价" } as const;
 type Basis = keyof typeof prices;
 
 export interface TraceStats {
@@ -70,29 +72,29 @@ export function hasRelations(graph?: RunTrace) {
 }
 
 export function publicModel(model?: string) {
-  return model && model.length <= 128 && /^[a-z0-9][a-z0-9_.+-]*([:/][a-z0-9][a-z0-9_.+-]*)*$/i.test(model) ? model : "未知模型";
+  return model && model.length <= 128 && /^[a-z0-9][a-z0-9_.+-]*([:/][a-z0-9][a-z0-9_.+-]*)*$/i.test(model) ? model : t("未知模型");
 }
 
 export function tokenCount(value: number) {
-  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString("zh-CN") : "未知";
+  return Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString(getLocale()) : t("未知");
 }
 
 export function totalTokens(value: UsageTokens) {
   const parts = [value.input, value.output, value.cache_read, value.cache_write];
-  return parts.every(part => Number.isSafeInteger(part) && part >= 0) ? tokenCount(tokenSum(value)) : "未知";
+  return parts.every(part => Number.isSafeInteger(part) && part >= 0) ? tokenCount(tokenSum(value)) : t("未知");
 }
 
 function amount(basis: Basis, price: number) {
-  return Object.hasOwn(prices, basis) && Number.isFinite(price) && price >= 0 ? prices[basis] + " " + money(price) : "未知";
+  return Object.hasOwn(prices, basis) && Number.isFinite(price) && price >= 0 ? t(prices[basis]) + " " + money(price) : t("未知");
 }
 
 export function callCost(call: UsageCall) {
-  return call.cost_basis === "unknown" ? "未知" : amount(call.cost_basis, call.cost_usd);
+  return call.cost_basis === "unknown" ? t("未知") : amount(call.cost_basis, call.cost_usd);
 }
 
 function recorded(value: number, incomplete: boolean) {
   if (!incomplete) return tokenCount(value);
-  return value > 0 && Number.isSafeInteger(value) ? "≥ " + tokenCount(value) : "未知";
+  return value > 0 && Number.isSafeInteger(value) ? "≥ " + tokenCount(value) : t("未知");
 }
 
 export function modelMetrics(stats: TraceStats) {
@@ -107,18 +109,18 @@ export function modelMetrics(stats: TraceStats) {
         costs.push(amount(basis, value));
       }
     }
-    if (usage.unknown_costs) costs.push("未知 " + tokenCount(usage.unknown_costs) + " 条");
+    if (usage.unknown_costs) costs.push(t("未知 {0} 条", tokenCount(usage.unknown_costs)));
   }
   return {
     stats,
-    total: known ? totalTokens(usage) : "未知",
-    input: known ? tokenCount(usage.input) : "未知",
-    output: known ? tokenCount(usage.output) : "未知",
-    read: known ? tokenCount(usage.cache_read) : "未知",
-    write: known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : "未知",
-    calls: usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : "未知",
+    total: known ? totalTokens(usage) : t("未知"),
+    input: known ? tokenCount(usage.input) : t("未知"),
+    output: known ? tokenCount(usage.output) : t("未知"),
+    read: known ? tokenCount(usage.cache_read) : t("未知"),
+    write: known ? recorded(usage.cache_write, usage.unknown_cache_writes > 0) : t("未知"),
+    calls: usage.calls ? recorded(usage.calls, incomplete || usage.aggregates > 0) : t("未知"),
     tools: recorded(stats.tool_calls, stats.incomplete_tool_runs > 0),
-    costs: costs.length ? costs : ["未知"],
+    costs: costs.length ? costs : [t("未知")],
     notes: turnCostNotes(usage.turn_costs),
     failedTools: recorded(stats.failed_tools, stats.incomplete_tool_runs > 0),
     failedRuns: tokenCount(stats.failed_runs),

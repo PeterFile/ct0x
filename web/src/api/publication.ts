@@ -1,7 +1,12 @@
+import { t } from "../i18n/remote";
 import type { Attempt, Scope } from "./types";
 
 export const publicationActions = {
-  push: "推送分支", create: "创建 PR", merge: "合并 PR", refresh: "刷新 GitHub 状态", import: "导回未解决评论",
+  get push() { return t("推送分支"); },
+  get create() { return t("创建 PR"); },
+  get merge() { return t("合并 PR"); },
+  get refresh() { return t("刷新 GitHub 状态"); },
+  get import() { return t("导回未解决评论"); },
 };
 export type PublicationAction = keyof typeof publicationActions;
 export type RemoteAction = Exclude<PublicationAction, "refresh" | "import">;

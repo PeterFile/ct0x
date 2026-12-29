@@ -1,3 +1,4 @@
+import { t } from "../../i18n/remote";
 import { useId, useMemo, useRef, useState } from "react";
 import { HoverCard, HoverCardGroup } from "../../ui/HoverCard";
 import { deferredDialog } from "../../ui/deferredView";
@@ -9,7 +10,7 @@ import { knownLines } from "./ChangeSummary";
 import { DiffStat, SignedCounts } from "./DiffStat";
 import "./changes.css";
 
-const ChangesDialog = deferredDialog("变更", () => import("./ChangesDialog"));
+const ChangesDialog = deferredDialog(() => t("变更"), () => import("./ChangesDialog"));
 
 export type ChatChangesProps = {
   run: RunChanges;
@@ -54,7 +55,7 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
   }
 
   return <>
-    <section className="chat-changes" data-expanded={expanded || undefined} aria-label={`变更文件，共 ${run.files.length} 个`}>
+    <section className="chat-changes" data-expanded={expanded || undefined} aria-label={t("变更文件，共 {0} 个", run.files.length)}>
       <button
         type="button"
         className="chat-changes-toggle"
@@ -64,13 +65,13 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
       >
         <span className="chat-changes-heading">
           <Icon name="fileCode" size={16} className="chat-changes-icon" />
-          <span className="chat-changes-title">变更文件</span>
+          <span className="chat-changes-title">{t("变更文件")}</span>
           <span className="chat-changes-count">{run.files.length}</span>
-          {run.partial && <Badge size="sm" tone="warning">部分记录</Badge>}
+          {run.partial && <Badge size="sm" tone="warning">{t("部分记录")}</Badge>}
         </span>
         <span className="chat-changes-summary">
           {totals.known ? <SignedCounts additions={totals.additions} deletions={totals.deletions} /> :
-            totals.unknown ? <Badge size="sm">行数未知</Badge> : null}
+            totals.unknown ? <Badge size="sm">{t("行数未知")}</Badge> : null}
           <Icon name="down" size={14} className="chat-changes-chevron" />
         </span>
       </button>
@@ -92,21 +93,21 @@ export function ChatChanges({ run, onLocate, onSelectFile }: ChatChangesProps) {
                   {file.path}
                 </span>
                 <span className="chat-changes-metrics">
-                  {file.binary ? <Badge size="sm">二进制</Badge> :
+                  {file.binary ? <Badge size="sm">{t("二进制")}</Badge> :
                     knownLines(file) ? <>
                       <SignedCounts additions={file.additions} deletions={file.deletions} />
                       <DiffStat additions={file.additions} deletions={file.deletions} scale="ratio" />
-                    </> : <Badge size="sm">行数未知</Badge>}
+                    </> : <Badge size="sm">{t("行数未知")}</Badge>}
                 </span>
               </button>;
               return <li key={file.key} className="chat-changes-item">
-                {expanded ? <HoverCard trigger={row} aria-label="文件变更预览" disabled={!!dialogFile}
+                {expanded ? <HoverCard trigger={row} aria-label={t("文件变更预览")} disabled={!!dialogFile}
                   width={320} openDelay={500} closeDelay={200}>
                   <div className="chat-changes-preview">
                     <strong>{label}</strong>
-                    <span>{file.binary ? "二进制" : knownLines(file)
+                    <span>{file.binary ? t("二进制") : knownLines(file)
                       ? <SignedCounts additions={file.additions} deletions={file.deletions} />
-                      : "行数未知"}</span>
+                      : t("行数未知")}</span>
                   </div>
                 </HoverCard> : row}
               </li>;

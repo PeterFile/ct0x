@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Plus, Search, X } from "lucide-react";
@@ -24,16 +25,18 @@ export type FilterValue<Key extends string = string> = {
   filters: Partial<Record<Key, readonly string[]>>;
 };
 
-const labels = {
-  add: "筛选",
-  addTitle: "添加筛选",
-  reset: "全部重置",
-  separator: "、",
-  clear: "清空",
-  apply: "应用",
-  selected: (count: number) => `已选 ${count} 项`,
-  results: (matched: number, total: number) => `匹配 ${matched} 项，共 ${total} 项`,
-};
+const defaultLabels = () => ({
+  add: t("筛选"),
+  addTitle: t("添加筛选"),
+  reset: t("全部重置"),
+  separator: t("、"),
+  clear: t("清空"),
+  apply: t("应用"),
+  selected: (count: number) => t("已选 {0} 项", count),
+  results: (matched: number, total: number) => t("匹配 {0} 项，共 {1} 项", matched, total),
+});
+
+type Labels = ReturnType<typeof defaultLabels>;
 
 export type FilterBarProps<Key extends string = string> = {
   definitions: readonly FilterDefinition<Key>[];
@@ -45,10 +48,10 @@ export type FilterBarProps<Key extends string = string> = {
   searchRef?: RefObject<HTMLInputElement | null>;
   results?: { matched: number; total: number };
   disabled?: boolean;
-  labels?: Partial<typeof labels>;
+  labels?: Partial<Labels>;
 };
 
-function ResultCount({ matched, total, format }: { matched: number; total: number; format: typeof labels.results }) {
+function ResultCount({ matched, total, format }: { matched: number; total: number; format: Labels["results"] }) {
   const reduce = useReduce();
   const count = useSpring(matched, spring);
   const text = useTransform(count, value => format(Math.max(0, Math.min(total, Math.round(value))), total));
@@ -155,7 +158,7 @@ function FilterChoices({ definition, selected, onApply, text }: {
   definition: FilterDefinition;
   selected: readonly string[];
   onApply: (selected: readonly string[]) => void;
-  text: typeof labels;
+  text: Labels;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(selected);
@@ -165,7 +168,7 @@ function FilterChoices({ definition, selected, onApply, text }: {
   const tabStop = definition.single ? options.find(item => draft.includes(item.value)) ?? options[0] : undefined;
   return <>
     <Input ref={input} className="filter-search" leadingIcon={<Search size={16} aria-hidden />}
-      type="search" aria-label={"搜索" + definition.label} placeholder={definition.placeholder ?? "搜索" + definition.label + "…"}
+      type="search" aria-label={t("搜索{0}", definition.label)} placeholder={definition.placeholder ?? t("搜索{0}", definition.label) + "…"}
       value={search} onValueChange={setSearch} />
     <div className="filter-options" role={definition.single ? "radiogroup" : "group"} aria-label={definition.label}>
       {options.map(({ value, label, count }) => {
@@ -179,7 +182,7 @@ function FilterChoices({ definition, selected, onApply, text }: {
           {count !== undefined && <span className="filter-count">{count}</span>}
         </button>;
       })}
-      {!options.length && <span className="filter-empty">没有匹配的选项</span>}
+      {!options.length && <span className="filter-empty">{t("没有匹配的选项")}</span>}
     </div>
     <div className="filter-actions">
       <span aria-live="polite">{text.selected(draft.length)}</span>
@@ -190,9 +193,9 @@ function FilterChoices({ definition, selected, onApply, text }: {
   </>;
 }
 
-export function FilterBar<Key extends string>({ definitions, value, onChange, results, label = "筛选", searchLabel = "搜索",
+export function FilterBar<Key extends string>({ definitions, value, onChange, results, label = t("筛选"), searchLabel = t("搜索"),
   placeholder = searchLabel, searchRef, disabled, labels: overrides }: FilterBarProps<Key>) {
-  const text = { ...labels, ...overrides };
+  const text = { ...defaultLabels(), ...overrides };
   const input = useRef<HTMLInputElement>(null);
   const search = searchRef ?? input;
   const [composition, setComposition] = useState<string | null>(null);
@@ -249,7 +252,7 @@ export function FilterBar<Key extends string>({ definitions, value, onChange, re
           updateSearch("");
         }
       }}
-      trailing={value.search && <button type="button" aria-label="清空搜索" className="filter-dismiss"
+      trailing={value.search && <button type="button" aria-label={t("清空搜索")} className="filter-dismiss"
         onClick={() => { updateSearch(""); search.current?.focus(); }}><X size={16} aria-hidden /></button>} />
     {visible.map(item => {
       const selected = value.filters[item.id] ?? [];
@@ -262,7 +265,7 @@ export function FilterBar<Key extends string>({ definitions, value, onChange, re
           {!selected.length && item.icon}{item.label}
           {selected.length ? <span title={summary}>{summary}</span> : <ChevronDown size={14} aria-hidden />}
         </button>
-        {!!selected.length && <button type="button" className="filter-dismiss" aria-label={"移除" + item.label + "筛选"}
+        {!!selected.length && <button type="button" className="filter-dismiss" aria-label={t("移除{0}筛选", item.label)}
           onClick={event => {
             const trigger = event.currentTarget.previousElementSibling;
             if (trigger instanceof HTMLButtonElement) trigger.focus();

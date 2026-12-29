@@ -1,3 +1,4 @@
+import { t } from "../../i18n/remote";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { checkRemoteWrite, subscribeJournal, unconfirmedWrites } from "../../api/client";
 import { Button } from "../../ui/Button";
@@ -36,9 +37,9 @@ export function RemoteWrites({ online }: { online: boolean }) {
 
   if (!count) return null;
   return <div className="client-writes">
-    <span role="status">{count} 笔写入待确认</span>
+    <span role="status">{t("{0} 笔写入待确认", count)}</span>
     <Button variant="link" disabled={!online || checking} onClick={() => setRetry(n => n + 1)}>
-      {online && checking ? "正在核对…" : "核对结果"}
+      {online && checking ? t("正在核对…") : t("核对结果")}
     </Button>
   </div>;
 }
