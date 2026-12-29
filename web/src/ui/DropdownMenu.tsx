@@ -17,6 +17,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, Search } from "lucide-react";
+import { ScrollRail } from "./ScrollRail";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { usePanelEntrance } from "./usePanelEntrance";
 import { useOnePress } from "./useOnePress";
@@ -471,6 +472,7 @@ function DropdownMenuPanel({
           if (!normalizedQuery) setActiveId(null);
         }}
       >
+        <ScrollRail mode="menu" />
         {visibleGroups.length === 0 ? (
           <div className="ui-dropdown-empty" role="status">{emptyText}</div>
         ) : (

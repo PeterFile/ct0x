@@ -250,3 +250,30 @@ it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索�
     "/channel/history?q=%E8%AE%A2%E5%8D%95&fuzzy=1&before=c2&limit=50",
   ]);
 });
+
+it("搜索标记预览当前命中上下文，复用子区跳转及选中记录", async () => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly update: () => void) {}
+    observe() { observers.add(this.update); }
+    disconnect() { observers.delete(this.update); }
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const item: Message = { project_id: "p", channel_id: "c", created_at: "2026-12-01T00:00:00Z", id: "m", sequence: 2,
+    source_kind: "member", sender_id: "a", content: "核对预算", subarea_id: "s" };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [item] })));
+  const locate = vi.fn();
+  const sessions = new Map<string, HistorySession>();
+  render(<HistorySearch path="/channel" revision={1} onJump={vi.fn()} onLocate={locate}
+    sessions={sessions} request={{ term: "预算", ticket: 1 }} />);
+  await screen.findByText("预算", { selector: "mark" });
+  const list = screen.getByRole("region", { name: "搜索结果" });
+  Object.defineProperties(list, { clientHeight: { value: 200 }, scrollHeight: { value: 800 } });
+  act(() => { observers.forEach(update => update()); });
+  const mark = screen.getByRole("button", { name: "跳转到第 1 条搜索结果" });
+  fireEvent.focus(mark);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("核对预算");
+  fireEvent.click(mark);
+  expect(locate).toHaveBeenCalledExactlyOnceWith(item);
+  expect(sessions.get("/channel")?.selected).toBe(item.id);
+});

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type R
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
 import { usePanelEntrance } from "../../ui/usePanelEntrance";
 import { Button } from "../../ui/Button";
+import { ScrollRail } from "../../ui/ScrollRail";
 import "./composer-popover.css";
 
 export interface ComposerPopoverItem {
@@ -239,6 +240,7 @@ export function ComposerPopover({
         className="composer-popover-scroll"
         style={scrollHeightPx ? { height: `${scrollHeightPx}px` } : undefined}
       >
+        <ScrollRail mode="menu" />
         <div ref={itemsRef} className="composer-popover-items">
           {open && (
             <div
