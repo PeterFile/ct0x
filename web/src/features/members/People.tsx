@@ -34,7 +34,7 @@ function MemberSkills({ skills, onChange }: { skills?: string[]; onChange: () =>
   return open ? <SkillInput skills={skills} onChange={onChange} autoFocus={!skills?.length} /> : <>
     <input type="hidden" name="skills" value="" />
     <Button type="button" variant="link" className="member-skills" onClick={() => setOpen(true)}>
-      <Icon name="plus" size={14} />添加技能（选填）
+      <Icon name="plus" size={14} />添加技能
     </Button>
   </>;
 }

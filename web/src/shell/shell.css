@@ -105,6 +105,18 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   color: var(--color-heading);
 }
 .ws-connection-pill { margin-inline-start: auto; }
+.bot-home {
+  position: relative;
+  grid-area: 2 / 2;
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(20px, 4vh, 44px) clamp(16px, 4vw, 48px);
+  background: var(--color-panel);
+  scrollbar-gutter: stable both-edges;
+}
+.bot-home > .sidebar-toggle { position: absolute; inset: 6px auto auto 8px; }
+.bot-home:has(> .sidebar-toggle) { padding-top: max(44px, 4vh); }
+.bot-home > .bot-library { max-width: var(--settings-width); margin-inline: auto; }
 .ws-main {
   grid-area: 2 / 2;
   display: grid;
@@ -547,7 +559,7 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
 }
 @media (width < 44rem) {
   .ws-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .ws-sidebar, .ws-main, .ws-shell[data-context] .ws-main { grid-area: 2 / 1; grid-template-columns: minmax(0, 1fr); border: 0; }
+  .ws-sidebar, .ws-main, .bot-home, .ws-shell[data-context] .ws-main { grid-area: 2 / 1; grid-template-columns: minmax(0, 1fr); border: 0; }
   .ws-utility { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .im-chat-header { padding-inline: 6px 8px; gap: 3px; }
   .im-chat-summary { gap: 4px; }

@@ -163,7 +163,7 @@ export function NewDirectChat({ list, projects, branch, close, returnFocus }: {
       {recovery ?? <BotChoices items={bots.data} providers={providers.data ?? []} loading={loading} error={bots.error}
         retry={refresh} onChoose={item => { worktree.expire(); setBotId(item.id); setModel(undefined); setFailure(""); }} />}
       {!recovery && !loading && !bots.error && !bots.data?.length && <Button type="button" variant="secondary"
-        onClick={() => { setLeaving("navigate"); list.manageBots(); }}>打开 Bot 管理</Button>}
+        onClick={() => { setLeaving("navigate"); list.manageBots(); }}>新建 Bot</Button>}
     </div> : <form className="tree-modal-form" onSubmit={create}>
       <div className="ui-dialog-body ws-form">
         {description}

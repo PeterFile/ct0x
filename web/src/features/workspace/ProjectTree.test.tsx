@@ -34,6 +34,87 @@ afterEach(() => {
   localStorage.clear();
 });
 
+function botTree() {
+  const direct = { chats: [], open: vi.fn(), refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(),
+    botRevision: 0, projectRevision: 0, providerRevision: 0 };
+  const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn(), onBotTarget: vi.fn() };
+  const conversations = { bots: [{ id: "round", name: "小圆", avatar: { shape: "cloud", tint: "blue" } }], items: [{ channel: channels[0], pinned: false }] };
+  const tree = (botVisit = 0, leaveBot?: (action: () => void) => void) => <Tree {...actions} direct={direct}
+    projects={projects} conversations={conversations} quickCreate={<button>新建</button>} botVisit={botVisit} leaveBot={leaveBot} />;
+  return { tree, ...actions, direct };
+}
+
+it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通刷新保持会话选择", () => {
+  const { tree, onBotTarget } = botTree();
+  const { rerender } = render(tree());
+  const button = (name: string) => screen.getByRole("button", { name });
+  expect(button("新建")).toBeVisible();
+  fireEvent.click(button("Bot"));
+  expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
+  fireEvent.click(button("新建 Bot"));
+  fireEvent.click(button("从模板创建"));
+  expect(onBotTarget.mock.calls).toEqual([[{ kind: "new" }], [{ kind: "copy" }]]);
+  fireEvent.click(button("会话"));
+  expect(button("新建")).toBeVisible();
+  rerender(tree(1));
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("会话"));
+  rerender(tree(1));
+  expect(button("会话")).toHaveAttribute("aria-pressed", "true");
+  rerender(tree(2));
+  expect(button("新建 Bot")).toBeVisible();
+});
+
+it("行尾菜单、右键与键盘都能管理 Bot，不创建主聊，退出菜单恢复焦点", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const { tree, onBotTarget, direct } = botTree();
+  render(tree(1));
+  const row = screen.getByRole("button", { name: "小圆" });
+  const more = screen.getByRole("button", { name: "管理 小圆" });
+  fireEvent.click(more);
+  const edit = screen.getByRole("menuitem", { name: "编辑 Bot" });
+  expect(edit).toHaveFocus();
+  fireEvent.click(edit);
+  expect(more).toHaveFocus();
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(row).toHaveFocus();
+  expect(onBotTarget.mock.calls).toEqual([[{ kind: "edit", id: "round" }], [{ kind: "documents", id: "round" }]]);
+  expect(send).not.toHaveBeenCalled();
+  expect(direct.open).not.toHaveBeenCalled();
+});
+
+it("保留 Bot 草稿时不切换页签、搜索跳转或新建主聊，确认离开才提交", async () => {
+  const send = vi.fn(async () => Response.json({ id: "chat", bot_id: "round" }));
+  vi.stubGlobal("fetch", send);
+  const { tree, onChannel, onProject, direct } = botTree();
+  const leave = vi.fn<(action: () => void) => void>();
+  render(tree(1, leave));
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("会话"));
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  for (const name of ["架构评审", "核心平台", "小圆"]) {
+    fireEvent.click(button("搜索"));
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+  expect(onChannel).not.toHaveBeenCalled();
+  expect(onProject).not.toHaveBeenCalled();
+  fireEvent.contextMenu(button("小圆"));
+  fireEvent.click(button("小圆"));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect(direct.open).not.toHaveBeenCalled();
+  expect(leave).toHaveBeenCalledTimes(5);
+  await act(async () => leave.mock.calls.at(-1)![0]());
+  await vi.waitFor(() => expect(direct.open).toHaveBeenCalledExactlyOnceWith("chat"));
+  expect(send).toHaveBeenCalledExactlyOnceWith("/api/v1/bots/round/primary-chat", expect.objectContaining({ method: "POST" }));
+});
+
 function footerLabels(dialog: HTMLElement) {
   const footer = dialog.querySelector("footer")!;
   return within(footer as HTMLElement).getAllByRole("button").map(button => button.textContent || button.getAttribute("aria-label"));
