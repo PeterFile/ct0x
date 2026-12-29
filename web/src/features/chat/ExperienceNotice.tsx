@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
@@ -32,9 +33,9 @@ export function verifiedShare(message: Message, item?: ExperienceShare) {
 
 export function ExperienceNotice({ item, open }: { item: ExperienceShare; open: (page: ExperiencePage) => void }) {
   return <div className="experience-notice">
-    <p>项目经验「{item.problem}」已排队发给{item.recipient}</p>
-    <Button type="button" variant="link" onClick={() => open(item)}>查看经验</Button>
-    <Disclosure variant="plain" className="notice-details" label="查看原请求">
+    <p>{t("项目经验「{0}」已排队发给{1}", item.problem, item.recipient)}</p>
+    <Button type="button" variant="link" onClick={() => open(item)}>{t("查看经验")}</Button>
+    <Disclosure variant="plain" className="notice-details" label={t("查看原请求")}>
       <p>{item.message.content}</p>
     </Disclosure>
   </div>;

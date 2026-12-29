@@ -1,3 +1,4 @@
+import { t } from "../../i18n/members";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { viewParams } from "../../viewLink";
 import { documentLink, updateCatalog } from "./catalogLink";
@@ -59,8 +60,8 @@ export function useBotDocuments(bot: string, initialMemory = false) {
   const pending = result?.kind === "pending" ? result.write : undefined;
   const waiting = kinds.filter(key => files[key]?.result?.kind === "pending").map(key => documentNames[key]);
   const dirty = kinds.filter(key => files[key]?.draft && files[key]?.result?.kind !== "pending").map(key => documentNames[key]);
-  if (memory?.result?.kind === "pending") waiting.push("记忆条目");
-  else if (memory?.draft && changedMemory(memory.draft)) dirty.push("记忆条目");
+  if (memory?.result?.kind === "pending") waiting.push(t("记忆条目"));
+  else if (memory?.draft && changedMemory(memory.draft)) dirty.push(t("记忆条目"));
   const warnOnClose = !!(dirty.length || waiting.length || busy);
   const conflict = !!disk && (disk.conflict || result?.kind === "stale" || !!draft && draft.base.revision !== disk.revision);
 
@@ -105,7 +106,7 @@ export function useBotDocuments(bot: string, initialMemory = false) {
         });
       } catch (error) {
         if (controller.signal.aborted) return;
-        if (managing) setMemory(current => current && { ...current, readError: "记忆读取失败，" + errorText(error) });
+        if (managing) setMemory(current => current && { ...current, readError: t("记忆读取失败，{0}", errorText(error)) });
         else update(current => ({ ...current, readError: errorText(error) }));
       } finally {
         if (reading.current === controller) reading.current = null;
@@ -169,14 +170,14 @@ export function useBotDocuments(bot: string, initialMemory = false) {
     if (!write) return;
     return writing(async () => {
       const saved = await writeDocument(bot, kind, write);
-      const message = "restore_revision" in write.body ? "已恢复历史版本" : "文档已保存";
+      const message = "restore_revision" in write.body ? t("已恢复历史版本") : t("文档已保存");
       update(() => ({ disk: saved, result: { kind: "saved", message } }));
       if (action === "retry") reload();
     }).catch(error => {
       const status = error instanceof ApiError ? error.status : 0;
       const message = errorText(error);
       if (status === 409 || status === 412) {
-        update(current => ({ ...current, result: { kind: "stale" }, readError: "正在核对最新磁盘版本…" }));
+        update(current => ({ ...current, result: { kind: "stale" }, readError: t("正在核对最新磁盘版本…") }));
         reload();
       } else {
         update(current => ({ ...current, result: status >= 400 && status < 500 ?
@@ -224,16 +225,16 @@ export function useBotDocuments(bot: string, initialMemory = false) {
       const saved = await writeMemory(bot, write);
       const body = write.body;
       const removed = body.action === "remove" && memory.disk?.items.find(item => item.id === body.id);
-      const messages = { approve: "已批准为参考", reject: "已拒绝建议", save: "记忆已保存", resolve: "记忆已核对",
-        organize: body.action === "organize" ? "已整理 " + body.selections.length + " 条记忆，可撤销上次操作。" : "",
-        remove: removed && removed.source && !removed.revoked ? "已撤销批准" : "记忆已删除", undo: "已撤销上次操作" };
+      const messages = { approve: t("已批准为参考"), reject: t("已拒绝建议"), save: t("记忆已保存"), resolve: t("记忆已核对"),
+        organize: body.action === "organize" ? t("已整理 {0} 条记忆，可撤销上次操作。", body.selections.length) : "",
+        remove: removed && removed.source && !removed.revoked ? t("已撤销批准") : t("记忆已删除"), undo: t("已撤销上次操作") };
       setMemory({ disk: saved, result: { kind: "saved", message: messages[write.body.action] } });
       if (action === "retry") reload();
     }).catch(error => {
       const status = error instanceof ApiError ? error.status : 0;
       const message = errorText(error);
       const stale = status === 409 || status === 412;
-      setMemory(current => current && { ...current, readError: stale ? "正在核对最新磁盘版本…" : current.readError,
+      setMemory(current => current && { ...current, readError: stale ? t("正在核对最新磁盘版本…") : current.readError,
         preview: stale && current.preview ? { ...current.preview, stale: true } : current.preview,
         result: status >= 400 && status < 500 ? { kind: "error", message } : { kind: "pending", message, write } });
       if (stale) reload();

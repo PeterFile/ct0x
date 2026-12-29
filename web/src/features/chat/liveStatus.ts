@@ -1,32 +1,33 @@
+import { t } from "../../i18n/chat";
 import type { LiveRunActivity } from "../../api/liveActivity";
 
 export const statuses = {
-  starting: "正在准备",
-  running: "执行中",
-  cancel_requested: "等待停止回执",
-  unknown: "运行结果待核对",
-  not_started: "运行未能启动",
+  get starting() { return t("正在准备"); },
+  get running() { return t("执行中"); },
+  get cancel_requested() { return t("等待停止回执"); },
+  get unknown() { return t("运行结果待核对"); },
+  get not_started() { return t("运行未能启动"); },
   succeeded: "",
-  failed: "运行失败",
-  aborted: "已停止",
-  truncated: "回复未完成",
-  failed_reconciled: "运行失败",
-  aborted_after_crash: "已停止",
+  get failed() { return t("运行失败"); },
+  get aborted() { return t("已停止"); },
+  get truncated() { return t("回复未完成"); },
+  get failed_reconciled() { return t("运行失败"); },
+  get aborted_after_crash() { return t("已停止"); },
 };
 
 export const phases = {
-  thinking: "正在思考",
-  responding: "正在回复",
-  working: "正在执行",
-  awaiting_receipt: "执行中，等待提供方回执",
-  checking_receipt: "正在核对执行回执",
+  get thinking() { return t("正在思考"); },
+  get responding() { return t("正在回复"); },
+  get working() { return t("正在执行"); },
+  get awaiting_receipt() { return t("执行中，等待提供方回执"); },
+  get checking_receipt() { return t("正在核对执行回执"); },
 };
 
 export function liveStatusLabel(run: LiveRunActivity, fresh: boolean, waiting = false) {
   if (run.state === "cancel_requested" || (!run.closed && waiting)) return statuses.cancel_requested;
-  if (!fresh && !run.closed) return "正在恢复运行进度";
+  if (!fresh && !run.closed) return t("正在恢复运行进度");
   if (run.phase && (run.phase !== "thinking" || run.state !== "starting")) return phases[run.phase];
-  return run.state ? statuses[run.state] : "正在同步进度";
+  return run.state ? statuses[run.state] : t("正在同步进度");
 }
 
 const endings = {
@@ -38,11 +39,11 @@ const endings = {
 export function liveReceipt(run: LiveRunActivity, reason?: string) {
   const state = run.state;
   if (state === "unknown" && reason === "请核对原运行。在确认前，执行锁会保留。") {
-    return { label: "结果未知，核实前保留执行锁。", reason: undefined };
+    return { label: t("结果未知，核实前保留执行锁。"), reason: undefined };
   }
   if (state === "not_started" || state === "failed" || state === "truncated") {
     const [label, fallback] = endings[state];
-    return { label, reason: !reason?.trim() || reason === fallback || reason === label ? "请查看运行日志" : reason };
+    return { label: t(label), reason: !reason?.trim() || reason === fallback || reason === label ? t("请查看运行日志") : reason };
   }
   return { label: liveStatusLabel(run, true), reason };
 }

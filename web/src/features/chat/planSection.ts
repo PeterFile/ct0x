@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import type { ElementContent, Root } from "hast";
 
 function hasText(node: ElementContent): boolean {
@@ -21,7 +22,7 @@ export function planSection() {
     if (!section.some((node, index) => index > 0 && hasText(node))) return;
     section.forEach(markPlanLinks);
     tree.children.splice(0, section.length, {
-      type: "element", tagName: "section", properties: { ariaLabel: "方案" }, children: section,
+      type: "element", tagName: "section", properties: { ariaLabel: t("方案") }, children: section,
     });
   };
 }

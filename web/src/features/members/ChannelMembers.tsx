@@ -1,3 +1,4 @@
+import { t } from "../../i18n/members";
 import { useEffect, useRef, type ComponentProps } from "react";
 import { AvatarGroup } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -18,17 +19,17 @@ export function ChannelMembers({ open, onOpenChange, ...roster }: ChannelMembers
   const trigger = useRef<HTMLButtonElement>(null);
   const { actions, fallback } = useMemberActivity();
   const people = roster.members.filter(member => member.status === "active")
-    .map(({ id, name }) => ({ id, name: open ? undefined : name || "未命名成员", mood: (actions.get(id) ?? fallback).mood }));
-  const label = !people.length && (roster.loading || roster.error) ? "频道成员" : `频道成员，共 ${people.length} 人`;
+    .map(({ id, name }) => ({ id, name: open ? undefined : name || t("未命名成员"), mood: (actions.get(id) ?? fallback).mood }));
+  const label = !people.length && (roster.loading || roster.error) ? t("频道成员") : t("频道成员，共 {0} 人", people.length);
 
   useEffect(() => {
     if (open) trigger.current?.focus({ preventScroll: true });
   }, [open]);
 
-  return <Popover portal title="频道成员" className="channel-members-popover" align="end" width={336} gap={6} arrow={false}
-    showClose closeLabel="关闭成员列表" initialFocus="panel" isNestedOverlay={open ? inMemberOverlay : undefined}
+  return <Popover portal title={t("频道成员")} className="channel-members-popover" align="end" width={336} gap={6} arrow={false}
+    showClose closeLabel={t("关闭成员列表")} initialFocus="panel" isNestedOverlay={open ? inMemberOverlay : undefined}
     open={open} onOpenChange={onOpenChange}
-    trigger={<button ref={trigger} type="button" className="channel-members-trigger" aria-label={label} data-tip="成员">
+    trigger={<button ref={trigger} type="button" className="channel-members-trigger" aria-label={label} data-tip={t("成员")}>
       {people.length ? <AvatarGroup people={people} size={28} /> : <Icon name="members" size={18} />}
     </button>}>
     <Members {...roster} />

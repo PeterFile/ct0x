@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "../../ui/Button";
@@ -94,15 +95,15 @@ export function SelectionToolbar({ list, onCopy }: {
     setExcerpt(undefined);
     onCopy(content);
   }
-  return createPortal(<div ref={toolbar} role="toolbar" aria-label="选文操作" className="selection-toolbar"
+  return createPortal(<div ref={toolbar} role="toolbar" aria-label={t("选文操作")} className="selection-toolbar"
     data-animate={!reduce || undefined} onMouseDown={event => event.preventDefault()}
     onKeyDown={event => {
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
       event.currentTarget.querySelector<HTMLButtonElement>("button:not(:focus)")?.focus({ preventScroll: true });
     }}>
-    <Button variant="ghost" shape="rounded" size="xs" onClick={() => copy(text)}>复制选文</Button>
+    <Button variant="ghost" shape="rounded" size="xs" onClick={() => copy(text)}>{t("复制选文")}</Button>
     <Button variant="ghost" shape="rounded" size="xs"
-      onClick={() => copy(text.replace(/\r\n?/g, "\n").replace(/^/gm, "> "))}>复制为引用</Button>
+      onClick={() => copy(text.replace(/\r\n?/g, "\n").replace(/^/gm, "> "))}>{t("复制为引用")}</Button>
   </div>, list.current?.closest("dialog[open]") ?? document.body);
 }

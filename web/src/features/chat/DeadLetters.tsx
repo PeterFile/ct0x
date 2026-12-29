@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { CircleDot, Layers, User } from "lucide-react";
 import { Icon } from "../../Icon";
@@ -20,11 +21,8 @@ import { ScheduleFailures } from "../schedules/ScheduleFailures";
 import { recipientNames, type RecipientNames } from "./mentions";
 import "./dead-letters.css";
 
-const states = { open: "待处理", replayed: "已请求重放", archived: "已归档" };
-const stages = { route: "未能安排", delivery: "未能投递", recovery: "结果待核对" };
-
-const stateOptions = (Object.keys(states) as DeadLetter["state"][]).map(value => ({ value, label: states[value] }));
-const stageOptions = (Object.keys(stages) as DeadLetter["stage"][]).map(value => ({ value, label: stages[value] }));
+const states = { open: "待处理", replayed: "已请求重放", archived: "已归档" } as const;
+const stages = { route: "未能安排", delivery: "未能投递", recovery: "结果待核对" } as const;
 
 type Props = {
   path: string;
@@ -42,7 +40,7 @@ type Props = {
 };
 
 function recipients(names: RecipientNames, ids?: string[]) {
-  return ids?.map(id => names.get(id)?.recipient ?? "成员 " + id).join("、") || "自动安排";
+  return ids?.map(id => names.get(id)?.recipient ?? t("成员 {0}", id)).join(t("、")) || t("自动安排");
 }
 
 function Original({ text }: { text: string }) {
@@ -51,7 +49,7 @@ function Original({ text }: { text: string }) {
   return <p className="dead-letter-original">
     {expanded || text === excerpt ? text : excerpt + "…"}
     {text !== excerpt && <Button type="button" variant="link" aria-expanded={expanded}
-      onClick={() => setExpanded(!expanded)}>{expanded ? "收起原文" : "展开原文"}</Button>}
+      onClick={() => setExpanded(!expanded)}>{expanded ? t("收起原文") : t("展开原文")}</Button>}
   </p>;
 }
 
@@ -68,8 +66,8 @@ function Reassign({ letter, names, members, disabled, cancel, submit }: {
   const available = members.filter(member => member.status === "active" && (!member.task_id || member.task_id === letter.message.task_id));
   const missing = selected.some(id => !available.some(member => member.id === id));
   return <fieldset className="dead-letter-editor" disabled={disabled}>
-    <legend>改派给{multiple && "（可多选）"}</legend>
-    {!available.length && <p>暂无可选收件人。请先检查频道成员。</p>}
+    <legend>{t("改派给")}{multiple && t("（可多选）")}</legend>
+    {!available.length && <p>{t("暂无可选收件人。请先检查频道成员。")}</p>}
     <div>{available.map(member => <label key={member.id}>
       <input type={multiple ? "checkbox" : "radio"} name="recipient" checked={selected.includes(member.id)}
         disabled={selected.length >= 64 && !selected.includes(member.id)}
@@ -77,11 +75,11 @@ function Reassign({ letter, names, members, disabled, cancel, submit }: {
           selected.filter(id => id !== member.id))} />
       {recipients(names, [member.id])}
     </label>)}</div>
-    {selected.length >= 64 && <p>一次最多改派给 64 位成员。</p>}
-    {missing && <p role="alert">所选成员已不可用，请取消后重新选择。</p>}
+    {selected.length >= 64 && <p>{t("一次最多改派给 64 位成员。")}</p>}
+    {missing && <p role="alert">{t("所选成员已不可用，请取消后重新选择。")}</p>}
     <div className="button-row">
-      <Button type="button" variant="secondary" onClick={cancel}>取消改派</Button>
-      <Button type="button" variant="primary" disabled={!selected.length || missing} onClick={() => submit(selected)}>改派并重放</Button>
+      <Button type="button" variant="secondary" onClick={cancel}>{t("取消改派")}</Button>
+      <Button type="button" variant="primary" disabled={!selected.length || missing} onClick={() => submit(selected)}>{t("改派并重放")}</Button>
     </div>
   </fieldset>;
 }
@@ -115,14 +113,14 @@ function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, on
   }, [trigger, fallback]);
 
   return <DialogSurface open ref={dialog} trigger={trigger} initialFocus={search} dismissOnBackdrop={false}
-    className="ui-dialog dead-letters" aria-label="死信中心" onDismiss={schedules ? onClose : onCancel}>
+    className="ui-dialog dead-letters" aria-label={t("死信中心")} onDismiss={schedules ? onClose : onCancel}>
     <header className="ui-dialog-header">
-      <h2>死信中心</h2>
-      <span>{schedules ? "整个工作区" : channelName && "#" + channelName}</span>
-      <Button type="button" variant="icon" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></Button>
+      <h2>{t("死信中心")}</h2>
+      <span>{schedules ? t("整个工作区") : channelName && "#" + channelName}</span>
+      <Button type="button" variant="icon" aria-label={t("关闭死信中心")} data-tip={t("关闭")} onClick={onClose}><Icon name="close" size={16} /></Button>
     </header>
-    {onPlan && <SegmentedControl compact className="dead-letter-sources" label="死信来源" value={source}
-      items={[{ value: "channel", label: "频道消息", disabled: busy }, { value: "schedules", label: "定时工作", disabled: busy }]}
+    {onPlan && <SegmentedControl compact className="dead-letter-sources" label={t("死信来源")} value={source}
+      items={[{ value: "channel", label: t("频道消息"), disabled: busy }, { value: "schedules", label: t("定时工作"), disabled: busy }]}
       onChange={setSource} />}
     {schedules ? <ScheduleFailures inline={false} onPlan={id => { onClose(); schedules(id); }} /> : children}
   </DialogSurface>;
@@ -147,7 +145,7 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
   const loading = !("revision" in page) || page.revision !== revision + refresh;
   const items = page.data?.items ?? [];
   const wrongScope = items.some(item => channelPath(item.message) !== path || (filter.message_id && item.message.id !== filter.message_id));
-  const error = wrongScope ? "收到其他位置的记录，请重新读取。" : page.error;
+  const error = wrongScope ? t("收到其他位置的记录，请重新读取。") : page.error;
   const disabled = readOnly || write.busy || loading || !!error;
   const open = items.filter(item => item.state === "open");
   const batch = open.filter(item => selected.includes(item.id));
@@ -184,17 +182,17 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       const items = (entry.body as DeadLetterInput)?.items;
       return !Array.isArray(items) || items.some(item => letters.some(letter => letter.id === item?.id));
     })) {
-      setIssue("有处理结果尚未确认。请先到「写入待确认」核对原请求。");
+      setIssue(t("有处理结果尚未确认。请先到「写入待确认」核对原请求。"));
       return;
     }
     setIssue("");
     const result = await write.send<DeadLetterResult>(target, "POST", body, {
-      action: action === "archive" ? "归档" : "重放", target: letters.length + " 条死信",
+      action: action === "archive" ? t("归档") : t("重放"), target: t("{0} 条死信", letters.length),
       receipt: response => response.items.map(item => {
         const original = letters.find(letter => letter.id === item.id)!;
         markMessageUpdated(path, original.message.id);
         const source = letters.length === 1 ? "" : "#" + original.message.sequence + " " + recipients(names, original.recipient_member_ids) + "　";
-        return source + (item.status === "skipped" ? "未处理。" : "") + item.detail;
+        return source + (item.status === "skipped" ? t("未处理。") : "") + item.detail;
       }).join("\n"),
     });
     if (result) {
@@ -204,14 +202,16 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
     }
   }
 
+  const stateOptions = (Object.keys(states) as DeadLetter["state"][]).map(value => ({ value, label: t(states[value]) }));
+  const stageOptions = (Object.keys(stages) as DeadLetter["stage"][]).map(value => ({ value, label: t(stages[value]) }));
   return <DeadLetterDialog trigger={trigger} fallback={fallback} channelName={channelName} onPlan={onPlan}
     onClose={onClose} onCancel={editingCurrent ? cancelEdit : onClose} busy={write.busy || editingCurrent} search={search}>
     <div className="ui-dialog-body" ref={channelBody}>
-      <FilterBar label="筛选死信" searchLabel="搜索死信" placeholder="搜索原文或失败原因" searchRef={search} disabled={write.busy}
+      <FilterBar label={t("筛选死信")} searchLabel={t("搜索死信")} placeholder={t("搜索原文或失败原因")} searchRef={search} disabled={write.busy}
         definitions={[
-          { id: "state", label: "状态", single: true, icon: <CircleDot size={16} aria-hidden />, options: stateOptions },
-          { id: "stage", label: "阶段", single: true, icon: <Layers size={16} aria-hidden />, options: stageOptions },
-          { id: "recipient_member_id", label: "收件人", single: true, optional: true, icon: <User size={16} aria-hidden />,
+          { id: "state", label: t("状态"), single: true, icon: <CircleDot size={16} aria-hidden />, options: stateOptions },
+          { id: "stage", label: t("阶段"), single: true, icon: <Layers size={16} aria-hidden />, options: stageOptions },
+          { id: "recipient_member_id", label: t("收件人"), single: true, optional: true, icon: <User size={16} aria-hidden />,
             options: members.map(member => ({ value: member.id, label: recipients(names, [member.id]) })) },
         ]}
         value={{ search: filter.q ?? "", filters: {
@@ -225,44 +225,44 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
           stage: stageOptions.find(item => item.value === filters.stage?.[0])?.value,
           recipient_member_id: filters.recipient_member_id?.[0],
         })} />
-      {filter.message_id && <p>仅显示这一条消息的记录。<Button type="button" variant="link" disabled={write.busy}
-        onClick={() => change({ state: "open" })}>查看全频道</Button></p>}
-      {error && <AlertBanner size="sm" variant="danger" title={<>死信读取失败。{error}</>} action={{ label: "重新读取", onClick: () => setRefresh(n => n + 1), disabled: loading }} />}
-      {loading && <p role="status">{page.data ? "正在刷新死信…" : "正在读取死信…"}</p>}
+      {filter.message_id && <p>{t("仅显示这一条消息的记录。")}<Button type="button" variant="link" disabled={write.busy}
+        onClick={() => change({ state: "open" })}>{t("查看全频道")}</Button></p>}
+      {error && <AlertBanner size="sm" variant="danger" title={<>{t("死信读取失败。")}{error}</>} action={{ label: t("重新读取"), onClick: () => setRefresh(n => n + 1), disabled: loading }} />}
+      {loading && <p role="status">{page.data ? t("正在刷新死信…") : t("正在读取死信…")}</p>}
       {!wrongScope && items.map(letter => {
         const { message, turn_id: turn } = letter;
         const target = recipients(names, letter.recipient_member_ids);
         const actionable = !readOnly && letter.state === "open";
         const review = letter.stage === "recovery" && members.find(member => member.id === letter.recipient_member_ids?.[0]);
         const checked = actionable && selected.includes(letter.id);
-        return <article key={letter.id} aria-label={`消息 #${message.sequence} · ${target}`} data-selected={checked}>
+        return <article key={letter.id} aria-label={t("消息 #{0} · {1}", message.sequence, target)} data-selected={checked}>
           <header>
-            {actionable && <input type="checkbox" aria-label={`选择消息 #${message.sequence} · ${target}`} checked={checked}
+            {actionable && <input type="checkbox" aria-label={t("选择消息 #{0} · {1}", message.sequence, target)} checked={checked}
               disabled={disabled} onChange={event => setSelected(event.target.checked ? [...selected, letter.id] : selected.filter(id => id !== letter.id))} />}
             <strong>{target}</strong>
             {timestamp(letter.failed_at)}
           </header>
           <Original text={message.content} />
-          <p><span>{stages[letter.stage]} · {states[letter.state]}</span>　{letter.reason}</p>
+          <p><span>{t(stages[letter.stage])} · {t(states[letter.state])}</span>　{letter.reason}</p>
           {letter.advice && <p>{letter.advice}</p>}
-          <Disclosure label="重试历史">
+          <Disclosure label={t("重试历史")}>
             <ol>
-              <li>{timestamp(message.created_at)} 发送原消息 #{message.sequence}</li>
+              <li>{timestamp(message.created_at)} {t("发送原消息 #{0}", message.sequence)}</li>
               {letter.history?.map((step, index) => <li key={index}>{timestamp(step.at)} {step.detail}
                 {!!step.recipient_member_ids?.length && " · " + recipients(names, step.recipient_member_ids)}</li>)}
             </ol>
           </Disclosure>
           <div className="dead-letter-actions">
-            <Button type="button" variant="link" onClick={() => { onClose(); onLocate(message); }}>定位原消息</Button>
+            <Button type="button" variant="link" onClick={() => { onClose(); onLocate(message); }}>{t("定位原消息")}</Button>
             {actionable && <>
-              {turn && review && work && <Button type="button" variant="secondary" size="sm" onClick={() => { onClose(); work.onRun(review, turn, "reconcile"); }}>核对原运行</Button>}
-              {canReplay(letter) && <Button type="button" variant="secondary" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("replay", [letter])}>重放</Button>}
+              {turn && review && work && <Button type="button" variant="secondary" size="sm" onClick={() => { onClose(); work.onRun(review, turn, "reconcile"); }}>{t("核对原运行")}</Button>}
+              {canReplay(letter) && <Button type="button" variant="secondary" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("replay", [letter])}>{t("重放")}</Button>}
               {canReassign(letter) && <Button type="button" variant="secondary" size="sm" disabled={disabled}
                 aria-expanded={editing === letter.id} onClick={event => {
                   editTrigger.current = event.currentTarget;
                   setEditing(editing === letter.id ? "" : letter.id);
-                }}>改派</Button>}
-              <Button type="button" variant="ghost" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("archive", [letter])}>归档</Button>
+                }}>{t("改派")}</Button>}
+              <Button type="button" variant="ghost" size="sm" disabled={disabled || editingCurrent} onClick={() => void resolve("archive", [letter])}>{t("归档")}</Button>
             </>}
           </div>
           {editingCurrent && editing === letter.id &&
@@ -271,8 +271,8 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
         </article>;
       })}
       {!error && !loading && !items.length && <EmptyState compact announce={false} variant={firstPage ? "first-use" : "no-results"}
-        title={firstPage ? "暂无待处理的死信" : "没有匹配的死信"} />}
-      {(!!cursors.length || !!next) && <CursorPagination aria-label="死信分页" disabled={write.busy}
+        title={firstPage ? t("暂无待处理的死信") : t("没有匹配的死信")} />}
+      {(!!cursors.length || !!next) && <CursorPagination aria-label={t("死信分页")} disabled={write.busy}
         previous={{ disabled: !cursors.length, onClick: () => change(filter, cursors.slice(0, -1)) }}
         next={{ disabled: loading || !!error || !next, onClick: () => next && change(filter, [...cursors, next]) }} />}
     </div>
@@ -280,14 +280,14 @@ export function DeadLetters({ path, trigger, fallback, messageId, channelName, m
       {issue ? <p role="alert">{issue}</p> : write.feedback}
       {!readOnly && !!open.length && !wrongScope && <div className="dead-letter-actions">
         <label><input type="checkbox" disabled={disabled} checked={batch.length === open.length}
-          onChange={event => setSelected(event.target.checked ? open.map(item => item.id) : [])} />全选本页{batch.length ? `（${batch.length}）` : ""}</label>
+          onChange={event => setSelected(event.target.checked ? open.map(item => item.id) : [])} />{t("全选本页")}{batch.length ? t("（{0}）", batch.length) : ""}</label>
         <Button type="button" variant="ghost" size="sm" disabled={disabled || editingCurrent || !batch.length}
-          onClick={() => void resolve("archive", batch)}>批量归档</Button>
+          onClick={() => void resolve("archive", batch)}>{t("批量归档")}</Button>
         <Button type="button" variant="primary" size="sm" disabled={disabled || editingCurrent || !batch.length || !batch.every(canReplay)}
-          onClick={() => void resolve("replay", batch)}>批量重放</Button>
+          onClick={() => void resolve("replay", batch)}>{t("批量重放")}</Button>
       </div>}
-      {readOnly ? "频道已归档，仅供查看。" : batch.some(letter => !canReplay(letter))
-        ? "已选记录中有无法直接重放的消息，请先取消勾选。" : "归档会保留原消息和历史。重放后可在原消息处核对接收情况。"}
+      {readOnly ? t("频道已归档，仅供查看。") : batch.some(letter => !canReplay(letter))
+        ? t("已选记录中有无法直接重放的消息，请先取消勾选。") : t("归档会保留原消息和历史。重放后可在原消息处核对接收情况。")}
     </footer>
   </DeadLetterDialog>;
 }

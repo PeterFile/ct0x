@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
 import { scrollRevealMs } from "../../ui/scrollThumb";
@@ -30,7 +31,7 @@ export async function readSourceMessage(source: BranchSource, project: string | 
   if (page.items?.length !== 1 || page.next_cursor || !message || message.id !== source.message_id ||
       !inChat(message, path) || message.subarea_id !== source.subarea_id || (message.project_id ?? "") !== (project ?? "") ||
       !Number.isSafeInteger(message.sequence) || message.sequence <= 0) {
-    throw new ApiError(404, { code: "not_found", message: "原消息已不可用。" });
+    throw new ApiError(404, { code: "not_found", message: t("原消息已不可用。") });
   }
   return message;
 }
@@ -38,7 +39,7 @@ export async function readSourceMessage(source: BranchSource, project: string | 
 export async function history(path: string, values: HistoryQuery, signal?: AbortSignal) {
   const page = await request<Page<Message>>(query(path, { limit, ...values }), { signal });
   if (path.startsWith(directChatsPath) && page.items?.some(item => !inDirectChat(item, path.slice(0, -"/messages".length)))) {
-    throw new ApiError(0, { code: "unavailable", message: "收到的消息与当前私聊不符。" });
+    throw new ApiError(0, { code: "unavailable", message: t("收到的消息与当前私聊不符。") });
   }
   return page;
 }
@@ -379,12 +380,12 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
         return loadAround(source, controller.signal);
       }
       setLocated("");
-      setFailure({ id: missing, reason: "无法定位该消息。" });
+      setFailure({ id: missing, reason: t("无法定位该消息。") });
       setTarget(null);
     }).catch(error => {
       if (controller.signal.aborted) return;
       setLocated("");
-      setFailure({ id: missing, reason: "原消息读取失败：" + errorText(error) });
+      setFailure({ id: missing, reason: t("原消息读取失败：") + errorText(error) });
       setTarget(null);
     });
     return () => controller.abort();

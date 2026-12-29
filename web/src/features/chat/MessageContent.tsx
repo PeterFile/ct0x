@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n";
+import { t } from "../../i18n/chat";
 import { isValidElement, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -39,7 +41,7 @@ function previewURL(path: string, url?: string) {
 function readableText(node: Nodes): string {
   switch (node.type) {
     case "text": case "code": case "inlineCode": return node.value;
-    case "image": case "imageReference": return node.alt || "图片";
+    case "image": case "imageReference": return node.alt || t("图片");
     case "break": return " ";
     case "root": case "blockquote": case "list": case "listItem": case "table": case "tableRow":
       return node.children.map(readableText).filter(Boolean).join(" ");
@@ -49,7 +51,7 @@ function readableText(node: Nodes): string {
 
 export function plainMessageExcerpt(content: string) {
   const complete = content.replace(/(\]\(\/api\/v1\/[^\s()]*)$/i, "$1)");
-  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/(?:projects|direct-chats)\/[^\s)]*/gi, "附件").replace(/[\r\n]+/g, " ").trim();
+  return readableText(markdown.parse(complete)).replace(/\/api\/v1\/(?:projects|direct-chats)\/[^\s)]*/gi, t("附件")).replace(/[\r\n]+/g, " ").trim();
 }
 
 function webURL(url?: string) {
@@ -107,7 +109,7 @@ function MessageTable({ children }: { children?: ReactNode }) {
 
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   const block = useScrollableContent<HTMLPreElement>(children);
-  const [feedback, setFeedback] = useState<{ text: string; label: string }>();
+  const [feedback, setFeedback] = useState<{ text: string; copied: boolean }>();
 
   useEffect(() => {
     const text = block.current?.textContent;
@@ -117,24 +119,23 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   async function copy() {
     const text = block.current?.textContent;
     if (typeof text !== "string") return;
-    let label = "已复制";
+    let copied = true;
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      label = "复制失败，重试";
+      copied = false;
     }
-    if (block.current?.textContent === text) setFeedback({ text, label });
+    if (block.current?.textContent === text) setFeedback({ text, copied });
   }
 
-  const label = feedback?.label ?? "复制代码";
-  const copied = label === "已复制";
+  const label = !feedback ? t("复制代码") : feedback.copied ? t("已复制") : t("复制失败，重试");
   const language = codeLanguage(children);
 
   return <div className="chat-code-block">
     <div className="chat-code-header">
-      <span>{language || "代码"}</span>
+      <span>{language || t("代码")}</span>
       <Button type="button" variant="ghost" size="xs" onClick={() => void copy()} aria-live="polite">
-        <Icon name={copied ? "check" : "copy"} size={14} />{label}
+        <Icon name={feedback?.copied ? "check" : "copy"} size={14} />{label}
       </Button>
     </div>
     <pre ref={block}>{children}</pre>
@@ -169,6 +170,7 @@ export const MessageContent = memo(function MessageContent({
   path: string;
   onPreview?: (reference: PreviewReference) => void;
 }) {
+  useLocale();
   const showPreviews = Boolean(hoverPreviews && !staticLinks);
   const taskReferences = useMemo(() => {
     const map = new Map<string, TaskReferenceItem>();
@@ -193,7 +195,7 @@ export const MessageContent = memo(function MessageContent({
         a: ({ href, children, node }) => {
           const preview = previewURL(path, href);
           if (preview) {
-            const name = typeof children === "string" && children !== href ? children : "附件";
+            const name = typeof children === "string" && children !== href ? children : t("附件");
             return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
           }
           if (staticLinks) return <span>{children}</span>;
@@ -208,7 +210,7 @@ export const MessageContent = memo(function MessageContent({
           const memberId = (props as Record<string, unknown>)["data-member-id"];
           const member = showPreviews && typeof memberId === "string" ? members?.get(memberId) : undefined;
           if (!member || typeof memberId !== "string") return <mark {...props}>{children}</mark>;
-          const displayName = names?.get(memberId)?.recipient ?? member.name ?? "成员";
+          const displayName = names?.get(memberId)?.recipient ?? member.name ?? t("成员");
           return (
             <MemberHoverCard
               member={member}
@@ -233,7 +235,7 @@ export const MessageContent = memo(function MessageContent({
           );
         },
         img: ({ src, alt }) => {
-          const name = alt || "图片";
+          const name = alt || t("图片");
           const preview = previewURL(path, typeof src === "string" ? src : undefined);
           if (preview && onPreview) return <PreviewButton url={preview} name={name} onPreview={onPreview} />;
           return <span>{name}</span>;
@@ -263,7 +265,7 @@ function previewData(content: FileContent): PreviewData {
     const url = URL.createObjectURL(new Blob([content.content], { type: "text/plain; charset=utf-8" }));
     return { url, text: content.content.slice(0, maximumText), image: false, cropped: content.content.length > maximumText };
   }
-  if (content.encoding !== "base64") throw new Error("无法识别附件编码");
+  if (content.encoding !== "base64") throw new Error(t("无法识别附件编码"));
   const binary = atob(content.content);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -301,19 +303,19 @@ export function FilePreview({ reference, onClose }: {
     };
   }, [reference.url, attempt]);
 
-  return createPortal(<Dialog {...layer} className="chat-file-preview" title={reference.name} closeLabel="关闭预览"
+  return createPortal(<Dialog {...layer} className="chat-file-preview" title={reference.name} closeLabel={t("关闭预览")}
     headingRef={title} initialFocus={title} bodyClassName="chat-file-content" onClose={() => reading.current?.abort()}
     footer={preview && <>
-      {preview.cropped && <span className="muted">仅显示文件开头</span>}
-      <a href={preview.url} download={reference.name}>下载附件</a>
+      {preview.cropped && <span className="muted">{t("仅显示文件开头")}</span>}
+      <a href={preview.url} download={reference.name}>{t("下载附件")}</a>
     </>}>
-    {error && <AlertBanner size="sm" variant="danger" title={<>附件读取失败　{error}</>} action={{ label: "重新读取附件", onClick: () => {
+    {error && <AlertBanner size="sm" variant="danger" title={<>{t("附件读取失败")}　{error}</>} action={{ label: t("重新读取附件"), onClick: () => {
         setError("");
         setAttempt(n => n + 1);
       } }} />}
-    {!error && !preview && <p role="status">正在读取附件…</p>}
+    {!error && !preview && <p role="status">{t("正在读取附件…")}</p>}
     {preview?.image && !imageFailed && <img src={preview.url} alt={reference.name} onError={() => setImageFailed(true)} />}
-    {preview?.text !== undefined && <pre tabIndex={0}>{preview.text || "空文件"}</pre>}
-    {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>此附件无法预览</p>}
+    {preview?.text !== undefined && <pre tabIndex={0}>{preview.text || t("空文件")}</pre>}
+    {preview && (imageFailed || (!preview.image && preview.text === undefined)) && <p>{t("此附件无法预览")}</p>}
   </Dialog>, document.body);
 }

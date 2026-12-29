@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
+import { setLocale } from "../../i18n";
 import { AgentDirectory, ModelFields } from "./ModelFields";
 
 const base: ProviderStatus = {
@@ -144,4 +145,26 @@ it("默认和手动型号均无 HTTP 提醒，手动输入只在应用时去空�
   fireEvent.click(trigger());
   expect(button(/local\/new\/version.*当前选择.*不在当前目录/)).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/已保存/)).toBeNull();
+});
+
+it("切换语言只翻译模型选项，不改服务商名称、未应用选择或表单值", () => {
+  const view = () => <form aria-label="成员"><ModelFields providers={[base]}
+    initial={{ provider_id: "local", model: "group/model-first", thinking_level: "off" }} /></form>;
+  const { rerender } = render(view());
+  fireEvent.click(trigger());
+  fireEvent.click(button("高"));
+  try {
+    setLocale("en-US");
+    rerender(view());
+    expect(button("本机助手")).toHaveAccessibleDescription("Not installed");
+    expect(button("High")).toHaveAttribute("aria-pressed", "true");
+    expect(button("Off")).toHaveAttribute("aria-pressed", "false");
+    expect(fields()).toMatchObject({ provider: "local", model: "group/model-first", thinking: "off" });
+    fireEvent.click(button("Apply selection"));
+    expect(fields()).toMatchObject({ provider: "local", model: "group/model-first", thinking: "high" });
+  } finally {
+    setLocale("zh-CN");
+  }
+  rerender(view());
+  expect(trigger()).toHaveTextContent("本机助手 group/model-first 高");
 });

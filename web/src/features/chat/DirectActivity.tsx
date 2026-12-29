@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { errorText, pendingWrites, request } from "../../api/client";
@@ -17,7 +18,7 @@ import { StreamingMessage } from "./StreamingMessage";
 const statuses = {
   queued: "排队中", starting: "正在启动", running: "生成中", succeeded: "已结束",
   failed: "执行失败", aborted: "执行中断", unknown: "执行结果未知",
-};
+} as const;
 
 function ReconcileDirect({ chat, turn, fresh, onSettled }: {
   chat: DirectChat; turn: string; fresh: boolean; onSettled: (turn: string) => void;
@@ -55,18 +56,18 @@ function ReconcileDirect({ chat, turn, fresh, onSettled }: {
     <Button ref={trigger} type="button" variant="link" className="live-review" disabled={!fresh} onClick={() => {
       dialog.current?.showModal();
       cancel.current?.focus();
-    }}>核对私聊执行</Button>
-    {createPortal(<Dialog ref={dialog} title="核对私聊执行" closeLabel={false} bodyClassName="ws-stack"
+    }}>{t("核对私聊执行")}</Button>
+    {createPortal(<Dialog ref={dialog} title={t("核对私聊执行")} closeLabel={false} bodyClassName="ws-stack"
       busy={busy} dismissOnBackdrop={false} onCancel={event => { event.preventDefault(); close(); }}
       footer={<>
-        <Button ref={cancel} variant="secondary" disabled={busy} onClick={close}>取消</Button>
+        <Button ref={cancel} variant="secondary" disabled={busy} onClick={close}>{t("取消")}</Button>
         <Button variant="destructive" disabled={busy || !fresh} loading={busy} onClick={confirm}>
-          {busy ? "正在核对…" : "确认标记为失败"}
+          {busy ? t("正在核对…") : t("确认标记为失败")}
         </Button>
       </>}>
       <strong className="scope-confirm-name">{chat.title} · {chat.bot_name}</strong>
-      <p>{directReconcileWarning}</p>
-      <small className="scope-confirm-name">原轮次　{turn}</small>
+      <p>{t(directReconcileWarning)}</p>
+      <small className="scope-confirm-name">{t("原轮次")}　{turn}</small>
       {failure && <p role="alert">{failure}</p>}
     </Dialog>, document.body)}
   </div>;
@@ -112,11 +113,11 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
     messages.some(message => message.id === publishedId && message.source_kind === "platform");
   const showRun = state && state !== "succeeded" && !published && (!confirmed || confirmed !== data.turn_id);
   if (!visible || !error && !confirmed && !showRun) return null;
-  return <section className="live-activity" aria-label="当前运行">
+  return <section className="live-activity" aria-label={t("当前运行")}>
     {confirmed && <Toast compact className="history-state" items={[{
-      id: confirmed, title: "已将本轮标记为失败，未重发原消息。", variant: "info", dismissible: false,
+      id: confirmed, title: t("已将本轮标记为失败，未重发原消息。"), variant: "info", dismissible: false,
     }]} onDismiss={() => setConfirmed("")} />}
-    {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>私聊活动读取失败，{error}</>} action={{ label: "重新读取", onClick: poll }} />}
+    {error && <AlertBanner size="sm" variant="danger" className="history-state" title={<>{t("私聊活动读取失败，")}{error}</>} action={{ label: t("重新读取"), onClick: poll }} />}
     {showRun && <article className="live-run" data-turn={data.turn_id} data-state={state} data-compact={!data.text}>
       <div>
         <header>
@@ -124,7 +125,7 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
             {data.text && <Avatar id={chat.bot_id} size={32} />}
             <span className="message-author">
               <MemberName id={chat.bot_id} tinted>{chat.bot_name}</MemberName>
-              <small role="status">{error ? "上次状态" : waiting ? "等待回答" : statuses[state]}</small>
+              <small role="status">{error ? t("上次状态") : waiting ? t("等待回答") : t(statuses[state])}</small>
             </span>
           </span>
         </header>
@@ -158,13 +159,13 @@ export function DirectRead({ chat, timeline, messages, refresh }: {
       through.current = message.sequence;
       const body = { through_message_id: message.id };
       if (pendingWrites().some(write => write.path === path && (write.body as DirectChat)?.through_message_id === message.id)) {
-        setError("已读位置待确认，请到「写入待确认」核对。");
+        setError(t("已读位置待确认，请到「写入待确认」核对。"));
         return;
       }
       void request(path, { method: "POST", body }).then(() => {
         setError("");
         refresh();
-      }, reason => setError("已读位置更新失败，" + errorText(reason)));
+      }, reason => setError(t("已读位置更新失败，") + errorText(reason)));
     }
     if (typeof IntersectionObserver === "undefined") {
       if (reading) mark(messages.at(-1)!);

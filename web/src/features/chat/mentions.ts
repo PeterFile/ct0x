@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import type { Element, ElementContent, Root } from "hast";
 import type { Member, MessageReference } from "../../api/types";
 
@@ -14,7 +15,7 @@ export function recipientNames(members: Member[]): RecipientNames {
     }
   }
   return new Map(members.map(member => {
-    const name = member.name || "成员";
+    const name = member.name || t("成员");
     const shared = !member.name || counts.get(name) !== 1;
     const role = member.role ? name + " " + member.role : name;
     const label = shared && (!member.role || counts.get(role) !== 1) ? role + " " + member.id : role;
@@ -62,10 +63,10 @@ export function highlightMentions(ids: readonly string[], names: RecipientNames)
     }
     visit(tree);
     if (!remaining.size) return;
-    tree.children.unshift({ type: "element", tagName: "div", properties: { className: ["message-mentions"], ariaLabel: "收件人" },
+    tree.children.unshift({ type: "element", tagName: "div", properties: { className: ["message-mentions"], ariaLabel: t("收件人") },
       children: [...remaining].map(id => {
         const name = names.get(id);
-        const label = name ? name.recipient + (name.active ? "" : "（已退出）") : "成员 " + id;
+        const label = name ? name.recipient + (name.active ? "" : t("（已退出）")) : t("成员 {0}", id);
         return { type: "element", tagName: "span", properties: {}, children: [{ type: "text", value: "@" + label }] };
       }) });
   };

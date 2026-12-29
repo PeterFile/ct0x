@@ -1,3 +1,4 @@
+import { t } from "../../i18n/members";
 import { useLayoutEffect, useReducer, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { api, errorText, pendingWrites, request, type Write } from "../../api/client";
 import type { AgentProfile, Bot, BotInput, ProfileInput, ProviderStatus } from "../../api/types";
@@ -13,8 +14,8 @@ import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
 
 export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
-  return <ChipInput name="skills" label="技能" aria-label="技能"
-    placeholder="例如 go, sqlite, review" autoFocus={autoFocus}
+  return <ChipInput name="skills" label={t("技能")} aria-label={t("技能")}
+    placeholder={t("例如 go, sqlite, review")} autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
     defaultValue={skills} onValueChange={onChange} />;
 }
@@ -135,33 +136,33 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       leave(close);
     }}>
     <div className="template-heading">
-      <h2>{record ? "编辑" : "新建"}{bot ? " Bot" : "模板"}</h2>
-      {pending ? <span>保存待确认</span> : dirty && !busy && <span>未保存</span>}
+      <h2>{record ? bot ? t("编辑 Bot") : t("编辑模板") : bot ? t("新建 Bot") : t("新建模板")}</h2>
+      {pending ? <span>{t("保存待确认")}</span> : dirty && !busy && <span>{t("未保存")}</span>}
     </div>
-    <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? "Bot 资料" : "模板资料"}>
+    <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? t("Bot 资料") : t("模板资料")}>
       {original && <BotAppearance draft={avatar ?? original} onChange={setAvatar}
         onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} />}
-      <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
-        aria-label="名称" aria-required="true" placeholder={bot ? undefined : "例如：后端工程师"} defaultValue={profile?.name}
-        error={invalid.name && (bot ? "请输入 Bot 名称。" : "请输入模板名称。")} />
-      <Textarea name="role" label={<>角色<span className="ws-required" aria-hidden="true"> *</span></>}
-        aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
-        defaultValue={profile?.role} error={invalid.role && (bot ? "请输入 Bot 角色。" : "请输入模板角色。")} />
+      <Input name="name" autoFocus label={<>{t("名称")}<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label={t("名称")} aria-required="true" placeholder={bot ? undefined : t("例如：后端工程师")} defaultValue={profile?.name}
+        error={invalid.name && (bot ? t("请输入 Bot 名称。") : t("请输入模板名称。"))} />
+      <Textarea name="role" label={<>{t("角色")}<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label={t("角色")} aria-required="true" placeholder={t("描述职责、偏好与协作边界")}
+        defaultValue={profile?.role} error={invalid.role && (bot ? t("请输入 Bot 角色。") : t("请输入模板角色。"))} />
       <ModelFields providers={providers} initial={profile} owner={profile?.id} invalid={invalid.agent} onApply={changed} withAccount={!bot} />
       <SkillInput skills={profile?.skills} onChange={changed} />
     </fieldset>
     {!pending && blocked}
-    {failure && <div role="alert" className="template-failure">{failure}{pending && " 原请求见「写入待确认」。"}</div>}
+    {failure && <div role="alert" className="template-failure">{failure}{pending && t(" 原请求见「写入待确认」。")}</div>}
     {exit ? <div className="template-exit">
-      <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" : bot ? "离开会放弃本次 Bot 修改。" : "离开会放弃本次模板修改。"}</p>
+      <p role="alert">{pending ? t("退出后，原请求仍保留在「写入待确认」。") : bot ? t("离开会放弃本次 Bot 修改。") : t("离开会放弃本次模板修改。")}</p>
       <div className="button-row">
-        <Button type="button" ref={keep} variant="secondary" onClick={continueEditing}>{pending ? "留在此处" : "继续编辑"}</Button>
-        <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={exit}>{pending ? "退出编辑" : "放弃修改"}</Button>
+        <Button type="button" ref={keep} variant="secondary" onClick={continueEditing}>{pending ? t("留在此处") : t("继续编辑")}</Button>
+        <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={exit}>{pending ? t("退出编辑") : t("放弃修改")}</Button>
       </div>
     </div> : <div className="button-row">
-      <Button type="button" ref={cancel} variant="secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</Button>
+      <Button type="button" ref={cancel} variant="secondary" disabled={busy} onClick={() => leave(close)}>{bot ? t("返回 Bot 列表") : t("返回模板列表")}</Button>
       <Button type="submit" ref={submitButton} variant="primary" disabled={busy || !!blocked && !pending}>
-        {busy ? "正在保存…" : pending ? "原样重试" : record ? "保存更改" : bot ? "创建 Bot" : "创建模板"}
+        {busy ? t("正在保存…") : pending ? t("原样重试") : record ? t("保存更改") : bot ? t("创建 Bot") : t("创建模板")}
       </Button>
     </div>}
   </form>;

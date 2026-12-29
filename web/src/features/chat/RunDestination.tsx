@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useState } from "react";
 import { api, query } from "../../api/client";
 import type { LiveRunActivity } from "../../api/liveActivity";
@@ -63,21 +64,21 @@ export function RunDestination({ destination, targets, area, member, tasks, name
   const { options, selected, steerable, ended, ambiguous } = destination;
   if (!area && !member) return null;
   if (targets.failed) return <AlertBanner size="sm" variant="danger" className="composer-feedback"
-    title="暂时无法核对当前运行，草稿已保留。" action={{ label: "重新核对运行", onClick: targets.retry, disabled: targets.loading }} />;
-  if (targets.loading && !options.length) return <div className="composer-arranging" role="status">正在核对当前运行…</div>;
+    title={t("暂时无法核对当前运行，草稿已保留。")} action={{ label: t("重新核对运行"), onClick: targets.retry, disabled: targets.loading }} />;
+  if (targets.loading && !options.length) return <div className="composer-arranging" role="status">{t("正在核对当前运行…")}</div>;
   if (!options.length && !ended) return null;
-  return <div className="run-destination" role="group" aria-label="运行中消息">
-    <Select aria-label="消息目标" value={ended || ambiguous ? "choose" : selected?.turn_id ?? ""}
+  return <div className="run-destination" role="group" aria-label={t("运行中消息")}>
+    <Select aria-label={t("消息目标")} value={ended || ambiguous ? "choose" : selected?.turn_id ?? ""}
       onChange={event => onChoose(event.currentTarget.value)}>
-      {(ended || ambiguous) && <option value="choose" disabled>{ended ? "原运行已结束，请重新选择" : "请选择要跟进的任务"}</option>}
+      {(ended || ambiguous) && <option value="choose" disabled>{ended ? t("原运行已结束，请重新选择") : t("请选择要跟进的任务")}</option>}
       {options.map(item => <option key={item.turn_id} value={item.turn_id}>
-        {name(item.member_id)} · {area ? item.delegated ? "当前委派" : "负责人当前运行" : tasks?.get(item.task_id)?.title ?? "任务 " + item.task_id}
+        {name(item.member_id)} · {area ? item.delegated ? t("当前委派") : t("负责人当前运行") : tasks?.get(item.task_id)?.title ?? t("任务 ") + item.task_id}
       </option>)}
-      <option value="">{area ? "子区消息" : "普通聊天"}</option>
+      <option value="">{area ? t("子区消息") : t("普通聊天")}</option>
     </Select>
     {selected && (steerable && plain ?
-      <Button variant="link" type="button" aria-description="将这条消息发给当前运行，不等本轮结束"
-        disabled={disabled} onClick={() => onSteer(selected.turn_id)}>立即插话</Button> :
-      <span>{steerable ? "仅纯文本可插话" : "本轮暂不支持插话"}</span>)}
+      <Button variant="link" type="button" aria-description={t("将这条消息发给当前运行，不等本轮结束")}
+        disabled={disabled} onClick={() => onSteer(selected.turn_id)}>{t("立即插话")}</Button> :
+      <span>{steerable ? t("仅纯文本可插话") : t("本轮暂不支持插话")}</span>)}
   </div>;
 }

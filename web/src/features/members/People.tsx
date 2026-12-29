@@ -1,6 +1,8 @@
+import { t } from "../../i18n/members";
 import { Fragment, useContext, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { ModelFields } from "./ModelFields";
 import { Avatar, defaultAppearance, MemberName, readAvatarDraft, saveAppearance, type Appearance } from "../../Avatar";
+import { useLocale } from "../../i18n";
 import { memberLabels } from "../../memberLabels";
 import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
@@ -34,7 +36,7 @@ function MemberSkills({ skills, onChange }: { skills?: string[]; onChange: () =>
   return open ? <SkillInput skills={skills} onChange={onChange} autoFocus={!skills?.length} /> : <>
     <input type="hidden" name="skills" value="" />
     <Button type="button" variant="link" className="member-skills" onClick={() => setOpen(true)}>
-      <Icon name="plus" size={14} />添加技能
+      <Icon name="plus" size={14} />{t("添加技能")}
     </Button>
   </>;
 }
@@ -183,7 +185,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
     onMutation();
   }
 
-  const title = editor === "avatar-error" ? "成员已保存" : editing ? "编辑成员" : editor === "browse" ? "浏览模板" : "添加成员";
+  const title = editor === "avatar-error" ? t("成员已保存") : editing ? t("编辑成员") : editor === "browse" ? t("浏览模板") : t("添加成员");
   const term = search.trim().toLowerCase();
   const options = !browsing || catalog?.loading || catalog?.error ? [] : profiles.filter(item => !item.archived_at &&
     [item.name, item.role, item.provider_id, item.model, providers.find(agent => agent.id === item.provider_id)?.display_name]
@@ -192,7 +194,7 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
   const groups = new Map<string, AgentProfile[]>();
   for (const item of options) {
     const vendor = item.model?.includes("/") ? item.model.split("/")[0] : "";
-    const key = [item.provider_id, vendor].filter(Boolean).join(" ") || "其他";
+    const key = [item.provider_id, vendor].filter(Boolean).join(" ") || t("其他");
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(item);
   }
@@ -205,19 +207,19 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
     }}>
     <header><h3>{title}</h3>
       {!browsing && editor !== "avatar-error" && !busy && (pending || dirty) &&
-        <span className="people-hint">{pending ? "保存待确认" : "未保存"}</span>}
-      <Button type="button" ref={closeButton} variant={replacing ? "link" : "icon"} aria-label={replacing ? "返回成员表单" : "关闭"}
-        disabled={busy} onClick={leave}>{replacing ? "返回成员表单" : <Icon name="close" />}</Button>
+        <span className="people-hint">{pending ? t("保存待确认") : t("未保存")}</span>}
+      <Button type="button" ref={closeButton} variant={replacing ? "link" : "icon"} aria-label={replacing ? t("返回成员表单") : t("关闭")}
+        disabled={busy} onClick={leave}>{replacing ? t("返回成员表单") : <Icon name="close" />}</Button>
     </header>
-    {editor === "avatar-error" && <p role="alert"><span className="sr-only">成员已保存，</span>头像未存入此浏览器。请检查本地存储权限，再到成员资料重选头像。</p>}
+    {editor === "avatar-error" && <p role="alert"><span className="sr-only">{t("成员已保存，")}</span>{t("头像未存入此浏览器。请检查本地存储权限，再到成员资料重选头像。")}</p>}
     {browsing && <div className="bot-templates">
-      <Input type="search" aria-label="搜索模板" placeholder="搜索名称、角色、服务商 ID 或模型" value={search}
+      <Input type="search" aria-label={t("搜索模板")} placeholder={t("搜索名称、角色、服务商 ID 或模型")} value={search}
         onKeyDown={event => {
           if (event.key !== "Enter" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || options.length !== 1) return;
           event.preventDefault();
           selectTemplate(options[0]);
         }} onValueChange={setSearch} />
-      {replacing && <p className="template-warning">选用模板或从空白开始会重填资料，并重置头像草稿。</p>}
+      {replacing && <p className="template-warning">{t("选用模板或从空白开始会重填资料，并重置头像草稿。")}</p>}
       <div className="template-results">
         {[...groups].map(([group, items]) => <div key={group} role="group" aria-label={group}>
           {groups.size > 1 && <small>{group}</small>}
@@ -230,13 +232,13 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
             </span>
           </button>)}
         </div>)}
-        {catalog?.loading ? <p role="status">正在读取模板…</p> :
-          catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板读取失败，${catalog.error}`}
-            action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
+        {catalog?.loading ? <p role="status">{t("正在读取模板…")}</p> :
+          catalog?.error ? <AlertBanner size="sm" variant="danger" title={t("模板读取失败，{0}", catalog.error)}
+            action={{ label: t("重新读取模板"), onClick: catalog.retry }} /> :
           !options.length && <EmptyState compact variant={term ? "no-results" : "first-use"}
-            title={term ? "没有匹配的模板" : "暂无可用模板"} />}
+            title={term ? t("没有匹配的模板") : t("暂无可用模板")} />}
       </div>
-      <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />从空白开始</Button>
+      <Button type="button" variant="ghost" onClick={() => selectTemplate()}><Icon name="plus" />{t("从空白开始")}</Button>
     </div>}
     {editor !== "avatar-error" && (!browsing || replacing) && <form hidden={browsing} key={generation} ref={form}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -261,29 +263,29 @@ function MemberForm({ initial, path, profiles, providers, catalog, trigger, onCl
       if (body.profile_id && !body.thinking_level) body.use_runner_thinking_level = true;
       void save(body);
     }}>
-      {selected && unavailable && (catalog?.loading ? <p role="status">正在核对模板…</p> :
-        catalog?.error ? <AlertBanner size="sm" variant="danger" title={`模板核对失败，${catalog.error}`}
-          action={{ label: "重新读取模板", onClick: catalog.retry }} /> :
-        <p role="alert">{current ? "预设模板已更新" : "预设模板已不可用"}，请更换模板或从空白开始。</p>)}
-      <fieldset disabled={busy || !!pending || leaving} aria-label="成员资料">
+      {selected && unavailable && (catalog?.loading ? <p role="status">{t("正在核对模板…")}</p> :
+        catalog?.error ? <AlertBanner size="sm" variant="danger" title={t("模板核对失败，{0}", catalog.error)}
+          action={{ label: t("重新读取模板"), onClick: catalog.retry }} /> :
+        <p role="alert">{current ? t("预设模板已更新") : t("预设模板已不可用")}{t("，请更换模板或从空白开始。")}</p>)}
+      <fieldset disabled={busy || !!pending || leaving} aria-label={t("成员资料")}>
         <IdentityFields name={item?.name} draft={avatar ?? originalAvatar ?? defaultAppearance(selected?.id ?? "bot")}
           automatic={!editing && !avatar} onChange={setAvatar} busy={busy} invalid={invalid.name}
           onReset={() => setAvatar(editing ? defaultAppearance(editing.id) : undefined)} />
-        <Textarea name="role" label={<>角色<span className="muted">（选填）</span></>}
-          aria-label="角色" placeholder="描述职责、偏好与协作边界" defaultValue={item?.role} minRows={2} />
+        <Textarea name="role" label={<>{t("角色")}<span className="muted">{t("（选填）")}</span></>}
+          aria-label={t("角色")} placeholder={t("描述职责、偏好与协作边界")} defaultValue={item?.role} minRows={2} />
         <ModelFields providers={providers} initial={item} owner={item?.id} invalid={invalid.agent} onApply={changed} />
         <MemberSkills skills={item?.skills} onChange={changed} />
       </fieldset>
-      {failure && <p role="alert">{failure}<br />{pending ? "请先核对成员名单，原请求见「写入待确认」。" : "请核对后再保存。"}</p>}
+      {failure && <p role="alert">{failure}<br />{pending ? t("请先核对成员名单，原请求见「写入待确认」。") : t("请核对后再保存。")}</p>}
       {leaving ? <div className="template-exit">
-        <p role="alert">{pending ? "退出后，原请求仍保留在「写入待确认」。" + (avatar ? "头像草稿会丢失。" : "") : "退出会放弃本次成员修改。"}</p>
+        <p role="alert">{pending ? t("退出后，原请求仍保留在「写入待确认」。") + (avatar ? t("头像草稿会丢失。") : "") : t("退出会放弃本次成员修改。")}</p>
         <div className="button-row">
-          <Button type="button" variant="secondary" ref={keep} onClick={leave}>{pending ? "留在此处" : "继续编辑"}</Button>
-          <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={close}>{pending ? "退出编辑" : "放弃修改"}</Button>
+          <Button type="button" variant="secondary" ref={keep} onClick={leave}>{pending ? t("留在此处") : t("继续编辑")}</Button>
+          <Button type="button" variant={pending ? "secondary" : "destructive"} onClick={close}>{pending ? t("退出编辑") : t("放弃修改")}</Button>
         </div>
       </div> : <div className="button-row">
-        {selected && !pending && <Button type="button" variant="secondary" ref={back} disabled={busy} onClick={() => setEditor("browse")}>更换模板</Button>}
-        <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable}>{busy ? "正在保存…" : pending ? "原样重试" : "保存成员"}</Button>
+        {selected && !pending && <Button type="button" variant="secondary" ref={back} disabled={busy} onClick={() => setEditor("browse")}>{t("更换模板")}</Button>}
+        <Button type="submit" variant="primary" ref={submit} disabled={busy || unavailable}>{busy ? t("正在保存…") : pending ? t("原样重试") : t("保存成员")}</Button>
       </div>}
     </form>}
   </DialogSurface>;
@@ -403,13 +405,14 @@ export function Members({ path, channelName, members, profiles, providers, catal
   }, [members, menu, target, action, readOnly]);
 
   const { actions, fallback, runs, fresh } = useMemberActivity();
-  const labels = useMemo(() => recipientNames(members), [members]);
-  const names = useMemo(() => memberLabels(members), [members]);
+  const locale = useLocale();
+  const labels = useMemo(() => recipientNames(members), [members, locale]);
+  const names = useMemo(() => memberLabels(members), [members, locale]);
   function progress(member: Member) {
     const action = actions.get(member.id);
     if (!action) return;
     const activeRuns = [...runs.values()].filter(run => !run.closed && run.member_id === member.id);
-    const label = labels.get(member.id)?.recipient ?? "成员";
+    const label = labels.get(member.id)?.recipient ?? t("成员");
     const tone = statusTone(action.mood === "question" ? "waiting" : action.mood);
     return <>
       {(!activeRuns.length || action.mood === "question" || action.mood === "blocked" || action.mood === "unknown") &&
@@ -419,57 +422,57 @@ export function Members({ path, channelName, members, profiles, providers, catal
     </>;
   }
 
-  const blocked = readOnly ? "频道已归档，不能添加成员" : busy ? "正在移出成员" : undefined;
+  const blocked = readOnly ? t("频道已归档，不能添加成员") : busy ? t("正在移出成员") : undefined;
   const add = <DropdownMenu
     portal
     placement="top"
     align="end"
     className="member-add-menu"
     width={200}
-    menuLabel="添加成员"
+    menuLabel={t("添加成员")}
     open={addMenuOpen}
     onOpenChange={setAddMenuOpen}
     disabled={busy || readOnly}
     trigger={<Button ref={addTrigger} type="button" variant="ghost" className="member-add" aria-description={blocked}>
-      <Icon name="invite" size={17} />添加 Bot
+      <Icon name="invite" size={17} />{t("添加 Bot")}
     </Button>}
     groups={[{
       items: [
-        { id: "blank", label: "从空白开始", opensDialog: true, icon: <Icon name="plus" size={16} />, onSelect: () => openFromAdd("create") },
-        { id: "templates", label: "浏览模板", opensDialog: true, icon: <Icon name="profiles" size={16} />, onSelect: () => openFromAdd("browse") },
-        { id: "bots", label: "选用已有 Bot", opensDialog: true, icon: <Icon name="bots" size={16} />, onSelect: () => openFromAdd("bots") },
+        { id: "blank", label: t("从空白开始"), opensDialog: true, icon: <Icon name="plus" size={16} />, onSelect: () => openFromAdd("create") },
+        { id: "templates", label: t("浏览模板"), opensDialog: true, icon: <Icon name="profiles" size={16} />, onSelect: () => openFromAdd("browse") },
+        { id: "bots", label: t("选用已有 Bot"), opensDialog: true, icon: <Icon name="bots" size={16} />, onSelect: () => openFromAdd("bots") },
       ],
     }]}
   />;
   return <><div className="member-directory">
-    {loading && <p role="status">正在读取频道成员…</p>}
+    {loading && <p role="status">{t("正在读取频道成员…")}</p>}
     {active.length > 0 && fallback.mood === "unknown" && <p role="status" className="muted">{fallback.label}</p>}
     {error && <AlertBanner variant="danger" size="sm"
-      title={`${members.length ? "成员更新失败，显示上次结果" : "成员读取失败"}：${error}`}
-      action={onRetry && { label: "重新读取成员", onClick: onRetry }} />}
+      title={t(members.length ? "成员更新失败，显示上次结果：{0}" : "成员读取失败：{0}", error)}
+      action={onRetry && { label: t("重新读取成员"), onClick: onRetry }} />}
     {!editor && !action && failure && <p role="alert">{failure}</p>}
     {editor && !readOnly && (typeof editor === "string" || active.some(member => member.id === editor.id)) &&
       <MemberEditor key={editorKey} trigger={actionTrigger.current} initial={editor} path={path} profiles={profiles} providers={providers} catalog={catalog}
         members={active} botRevision={botRevision}
         onMutation={onMutation} onClose={() => setEditor(undefined)} />}
     {menu && target && !readOnly && !busy && !action && <ContextMenu anchor={actionTrigger.current} x={menu.x} y={menu.y}
-      heading={labels.get(target.id)?.recipient} label={(target.name || "成员") + " 快捷操作"} groups={[
-      target.task_id ? [] : [{ id: "mention", label: "提及", hint: "加入主聊天窗草稿", icon: "at", onSelect: () => onMention(target.id) }],
+      heading={labels.get(target.id)?.recipient} label={t("{0} 快捷操作", target.name || t("成员"))} groups={[
+      target.task_id ? [] : [{ id: "mention", label: t("提及"), hint: t("加入主聊天窗草稿"), icon: "at", onSelect: () => onMention(target.id) }],
       [
-        { id: "edit", label: "编辑" + (target.name || "成员"), icon: "edit", onSelect: () => open(target) },
-        ...(!target.bot_id ? [{ id: "avatar", label: "更换头像", icon: "profiles" as const, hint: "仅此浏览器", onSelect: () => openAction(target.id, "avatar") }] : []),
+        { id: "edit", label: t("编辑{0}", target.name || t("成员")), icon: "edit", onSelect: () => open(target) },
+        ...(!target.bot_id ? [{ id: "avatar", label: t("更换头像"), icon: "profiles" as const, hint: t("仅此浏览器"), onSelect: () => openAction(target.id, "avatar") }] : []),
       ],
-      [{ id: "leave", label: "将" + (target.name || "该成员") + "移出频道", icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
+      [{ id: "leave", label: t("将{0}移出频道", target.name || t("该成员")), icon: "removeMember", danger: true, onSelect: () => openAction(target.id, "leave") }],
     ]} onClose={reason => {
       setMenu(undefined);
       if (reason === "escape") actionTrigger.current?.focus({ preventScroll: true });
     }} />}
     {[...active, ...former].map((member, index) => <Fragment key={member.id}>
       {(index === 0 || index === active.length) && <h3 ref={member.status === "left" ? formerHeading : undefined}>
-        {member.status === "active" ? `已加入 ${active.length}` : `已退出 ${former.length}`}
+        {member.status === "active" ? t("已加入 {0}", active.length) : t("已退出 {0}", former.length)}
       </h3>}
       <article className="member-row" data-status={member.status}
-        aria-label={member.status === "left" ? `${names.get(member.id)!.roster} 已退出` : undefined}
+        aria-label={member.status === "left" ? t("{0} 已退出", names.get(member.id)!.roster) : undefined}
         onContextMenuCapture={event => {
           if (member.status !== "active" || readOnly || busy || action) return;
           event.preventDefault();
@@ -491,18 +494,18 @@ export function Members({ path, channelName, members, profiles, providers, catal
           {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)!.roster} onRecipient={() => onMention(member.id)}>
             <MemberName id={member.id}>{names.get(member.id)!.roster}</MemberName>
           </MemberNameTrigger> : <RosterText text={names.get(member.id)!.roster} name />}
-          {member.status === "left" && !headingVisible && <span className="roster-left">已退出</span>}
+          {member.status === "left" && !headingVisible && <span className="roster-left">{t("已退出")}</span>}
           {member.status === "active" && progress(member)}
           {member.role && <RosterText text={member.role} />}
         </div>
         {member.status === "active" && !readOnly && <div className="roster-actions">
-          <Button type="button" variant="icon" aria-haspopup="dialog" aria-label={`设置 ${member.name || "成员"} 的 Agent`}
-            data-tip="设置" disabled={busy}
+          <Button type="button" variant="icon" aria-haspopup="dialog" aria-label={t("设置 {0} 的 Agent", member.name || t("成员"))}
+            data-tip={t("设置")} disabled={busy}
             onClick={event => { actionTrigger.current = event.currentTarget; open(member); }}>
             <Icon name="settings" size={15} />
           </Button>
           <Button type="button" variant="icon" aria-haspopup="menu" aria-expanded={menu?.id === member.id}
-            aria-label={`成员操作 ${labels.get(member.id)?.recipient}`} data-tip="更多" disabled={busy}
+            aria-label={t("成员操作 {0}", labels.get(member.id)?.recipient)} data-tip={t("更多")} disabled={busy}
             aria-disabled={!!action} onClick={event => {
               if (action) return;
               if (menu?.id === member.id) return setMenu(undefined);
@@ -518,20 +521,21 @@ export function Members({ path, channelName, members, profiles, providers, catal
           event.stopPropagation();
           if (!busy) closeAction();
         }}>
-          <p>确认将{labels.get(member.id)?.recipient}移出{channelName ? `「${channelName}」频道` : "频道"}？</p>
-          <p>{member.lifecycle === "temporary" && "此成员为临时成员。"}{member.name || "该成员"}负责的未完任务可能进入待交接，待执行的委派可能停止。</p>
+          <p>{channelName ? t("确认将{0}移出「{1}」频道？", labels.get(member.id)?.recipient ?? "", channelName) :
+            t("确认将{0}移出频道？", labels.get(member.id)?.recipient ?? "")}</p>
+          <p>{member.lifecycle === "temporary" && t("此成员为临时成员。")}{t("{0}负责的未完任务可能进入待交接，待执行的委派可能停止。", member.name || t("该成员"))}</p>
           {failure && <p role="alert">{failure}</p>}
           <div className="button-row">
-            <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={closeAction}>取消</Button>
+            <Button type="button" variant="secondary" autoFocus disabled={busy} onClick={closeAction}>{t("取消")}</Button>
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<Member>(`${path}/members/${encodeURIComponent(member.id)}`, { method: "DELETE" }))}>
-              确认移出{member.name || "成员"}
+              {t("确认移出{0}", member.name || t("成员"))}
             </Button>
           </div>
         </div>}
       </article>
     </Fragment>)}
-    {empty && <EmptyState size="sm" headingAs="p" className="people-empty" announce={false} title="暂无频道成员"
-      description={readOnly ? "频道已归档，成员名单只读。" : "可从空白开始、浏览模板或选用已有 Bot。"} />}
+    {empty && <EmptyState size="sm" headingAs="p" className="people-empty" announce={false} title={t("暂无频道成员")}
+      description={readOnly ? t("频道已归档，成员名单只读。") : t("可从空白开始、浏览模板或选用已有 Bot。")} />}
   </div>{add}</>;
 }
 
@@ -552,7 +556,7 @@ function TemplateRole({ role, name }: { role: string; name: string }) {
   }, [first, role, expanded]);
   return <p data-expanded={expanded}><span ref={content}>{expanded ? role : first}</span>
     {(clipped || first !== role) && <Button type="button" variant="link" aria-expanded={expanded} aria-description={name}
-      onClick={() => setExpanded(current => !current)}>{expanded ? "收起角色" : "展开角色"}</Button>}
+      onClick={() => setExpanded(current => !current)}>{expanded ? t("收起角色") : t("展开角色")}</Button>}
   </p>;
 }
 
@@ -631,24 +635,24 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
 
   return <div className="workspace-page ws-stack profiles">
     {!editor && !!shown?.length && <div className="page-heading profile-list-heading">
-      <Input className="catalog-search" type="search" aria-label="搜索模板" placeholder="搜索名称、角色或模型"
+      <Input className="catalog-search" type="search" aria-label={t("搜索模板")} placeholder={t("搜索名称、角色或模型")}
         leadingIcon={<Icon name="search" size={16} />} clearable value={link.query} disabled={busy}
         onValueChange={value => { setArchiving(""); setFailure(""); link.setQuery(value); }} />
       <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}>
-        <Icon name="plus" size={16} />新建模板
+        <Icon name="plus" size={16} />{t("新建模板")}
       </Button>
     </div>}
-    <div className="ws-stack catalog-results" ref={results} role="group" aria-label="预设模板列表" tabIndex={-1}>
+    <div className="ws-stack catalog-results" ref={results} role="group" aria-label={t("预设模板列表")} tabIndex={-1}>
       {error && <AlertBanner variant="danger" size="sm"
-        title={`模板读取失败：${error}${profiles ? " 当前列表可能未更新。" : ""}`}
-        action={{ label: updating ? "正在读取…" : "重新读取模板", disabled: updating || busy, onClick: () => {
+        title={t("模板读取失败：{0}{1}", error, profiles ? t(" 当前列表可能未更新。") : "")}
+        action={{ label: updating ? t("正在读取…") : t("重新读取模板"), disabled: updating || busy, onClick: () => {
           results.current?.focus({ preventScroll: true });
           onMutation();
         } }} />}
       {editor && <ProfileEditor kind="template" record={editing} providers={providers}
         close={() => open(null)} saved={() => { link.setQuery(""); open(null); onMutation(); }} />}
       {!editor && !!shown?.length && !matches.length && <EmptyState compact announce={false}
-        variant="no-results" title="没有匹配的模板" secondaryAction={{ label: "清除筛选", onClick: () => link.setQuery("") }} />}
+        variant="no-results" title={t("没有匹配的模板")} secondaryAction={{ label: t("清除筛选"), onClick: () => link.setQuery("") }} />}
       {!editor && !!matches.length && <div className="profile-list">
         {matches.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
           data-archived={!!profile.archived_at} data-confirming={archiving === profile.id || undefined}>
@@ -661,37 +665,37 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           <div className="profile-provider">
             <ProfileSummary profile={profile} providers={providers} />
           </div>
-          {profile.archived_at ? <span className="profile-archived"><Badge>已归档</Badge></span> : <div className="member-actions">
-            <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
-              data-tip="归档" disabled={busy} onClick={event => {
+          {profile.archived_at ? <span className="profile-archived"><Badge>{t("已归档")}</Badge></span> : <div className="member-actions">
+            <Button variant="icon" aria-label={t("归档")} aria-description={profile.name} aria-expanded={archiving === profile.id}
+              data-tip={t("归档")} disabled={busy} onClick={event => {
                 if (archiving === profile.id) return dismissArchive();
                 source.current = event.currentTarget;
                 setFailure("");
                 setArchiving(profile.id);
               }}><Icon name="archive" size={17} /></Button>
-            <Button variant="icon" className="profile-edit" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
-              data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="chevronRight" size={17} /></Button>
+            <Button variant="icon" className="profile-edit" ref={returning === profile.id ? editTrigger : undefined} aria-label={t("编辑模板")} aria-description={profile.name}
+              data-tip={t("编辑")} disabled={busy} onClick={() => open(profile)}><Icon name="chevronRight" size={17} /></Button>
           </div>}
           {archiving === profile.id && !profile.archived_at && <div className="people-confirm" role="group"
             ref={confirmation} tabIndex={-1} aria-busy={busy}
-            aria-label={"归档模板「" + profile.name + "」"} onKeyDown={event => {
+            aria-label={t("归档模板「{0}」", profile.name)} onKeyDown={event => {
               if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               event.preventDefault();
               event.stopPropagation();
               if (!busy) dismissArchive();
             }}>
-            {failure ? <p role="alert">归档「{profile.name}」时出错：{failure}</p> : <p>归档「{profile.name}」？</p>}
-            <p>归档后，添加成员时将无法再选择此模板。</p>
+            {failure ? <p role="alert">{t("归档「{0}」时出错：{1}", profile.name, failure)}</p> : <p>{t("归档「{0}」？", profile.name)}</p>}
+            <p>{t("归档后，添加成员时将无法再选择此模板。")}</p>
             <div className="button-row">
-              <Button type="button" variant="secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>取消</Button>
-              <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>确认归档</Button>
+              <Button type="button" variant="secondary" ref={cancel} disabled={busy} onClick={dismissArchive}>{t("取消")}</Button>
+              <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(() => request<AgentProfile>(`${path}/${encodeURIComponent(profile.id)}`, { method: "DELETE" }))}>{t("确认归档")}</Button>
             </div>
           </div>}
         </article>)}
       </div>}
-      {!editor && !error && !profiles && <Data label="预设模板" skeleton="rows" data={undefined} />}
-      {!editor && !error && shown?.length === 0 && <EmptyState announce={false} title="暂无预设模板"
-        primaryAction={{ label: "新建模板", onClick: () => open("create") }} />}
+      {!editor && !error && !profiles && <Data label={t("预设模板")} skeleton="rows" data={undefined} />}
+      {!editor && !error && shown?.length === 0 && <EmptyState announce={false} title={t("暂无预设模板")}
+        primaryAction={{ label: t("新建模板"), onClick: () => open("create") }} />}
     </div>
   </div>;
 }

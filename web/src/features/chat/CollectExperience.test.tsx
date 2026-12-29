@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { stubDialogMethods } from "../../test/dialog";
 import type { Message } from "../../api/types";
+import { setLocale } from "../../i18n";
 import { ExperienceSelection } from "./CollectExperience";
 
 const items = ["用户原话", "保留列顺序", "无关讨论"].map((content, index): Message => ({
@@ -18,6 +19,29 @@ const receipt = (original_message_id: string, source = items) => Response.json({
   id: "saved-" + original_message_id, project_id: "project", channel_id: "channel", original_message_id,
   problem: "频道原话 · " + new Date(source[Number(original_message_id)].created_at).toLocaleString("zh-CN"),
   decision: source[Number(original_message_id)].content, component: "项目", applicable_version: "未指定",
+});
+
+it("切换英文后仍用原始请求核对未确认收录", async () => {
+  stubDialogMethods();
+  const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(receipt("1"));
+  vi.stubGlobal("fetch", save);
+  const open = () => render(<ExperienceSelection message={items[1]} items={items} close={vi.fn()} />);
+  const view = open();
+  fireEvent.click(screen.getByRole("button", { name: "确认收录 1 条" }));
+  await screen.findByRole("alert");
+  view.unmount();
+  await setLocale("en-US");
+  try {
+    open();
+    fireEvent.click(screen.getByRole("button", { name: "Save selected (1)" }));
+    await screen.findByRole("button", { name: "Done" });
+    const [first, second] = save.mock.calls.map(([, init]) => init);
+    expect(second.body).toBe(first.body);
+    expect(new Headers(second.headers).get("Idempotency-Key")).toBe(new Headers(first.headers).get("Idempotency-Key"));
+    expect(new Headers(second.headers).get("Idempotency-Key")).toBeTruthy();
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
 });
 
 it("只收录勾选的原话，取消不保存也不产生待答", async () => {

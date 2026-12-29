@@ -1,3 +1,5 @@
+import { byLocale, useLocale } from "../../i18n";
+import { t } from "../../i18n/chat";
 import { memo, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -15,10 +17,10 @@ import { plainMessageExcerpt } from "./MessageContent";
 import { usePanelEntrance } from "../../ui/usePanelEntrance";
 import "./history-search.css";
 
-const sourceLabels: Record<Message["source_kind"], string> = {
+const sourceLabels = {
   local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
-};
-const timestamp = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
+} as const satisfies Record<Message["source_kind"], string>;
+const timestamp = byLocale(locale => new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }));
 const searchDebounceMs = 200;
 const maxFullMatches = 12;
 const maxTermMatches = 6;
@@ -147,6 +149,7 @@ function findHighlightRanges(text: string, search: string): HighlightRange[] {
 }
 
 const Excerpt = memo(function Excerpt({ content, search }: { content: string; search: string }) {
+  useLocale();
   const text = plainMessageExcerpt(content);
   const ranges = findHighlightRanges(text, search);
   if (!ranges.length) {
@@ -265,13 +268,13 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   }, [ready, restored, page]);
 
   const different = search !== undefined && search !== input.trim();
-  const title = channelName ? `搜索 #${channelName}` : "搜索历史";
-  const queryLabel = different ? search || "最近消息" : "";
+  const title = channelName ? t("搜索 #{0}", channelName) : t("搜索历史");
+  const queryLabel = different ? search || t("最近消息") : "";
   const count = data?.items?.length ?? 0;
   const paged = Boolean(before || data?.next_cursor);
-  const empty = paged ? "本页没有匹配消息" : "没有匹配消息";
-  const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : ""
-    : search !== undefined && !error ? "正在搜索…" : "";
+  const empty = paged ? t("本页没有匹配消息") : t("没有匹配消息");
+  const summary = data ? count ? t("{0}{1} 条结果", paged ? t("本页 ") : "", count) : ""
+    : search !== undefined && !error ? t("正在搜索…") : "";
   const refreshing = "revision" in result && result.revision !== queryRevision;
   return <div ref={panel} className="history-search"
     onKeyDown={event => {
@@ -285,7 +288,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     <header className="history-header">
       <h2>{title}{queryLabel && <span tabIndex={0}> {queryLabel}</span>}</h2>
       {summary && <p role="status">{summary}</p>}
-      {onClose && <Button type="button" variant="icon" aria-label="关闭搜索，保留输入"
+      {onClose && <Button type="button" variant="icon" aria-label={t("关闭搜索，保留输入")}
         onClick={onClose}><Icon name="close" size={16} /></Button>}
     </header>
     <form role="search" onSubmit={event => {
@@ -296,7 +299,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
       if (term === search && !before) retry();
       show({ search: term, cursors: [] });
     }}>
-      <Input ref={inputRef} name="q" type="search" aria-label="搜索历史" placeholder="搜索频道消息" autoFocus
+      <Input ref={inputRef} name="q" type="search" aria-label={t("搜索历史")} placeholder={t("搜索频道消息")} autoFocus
         value={input}
         onCompositionStart={() => {
           composing.current = true;
@@ -316,19 +319,19 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           cancelDebounce();
           if (!composing.current) scheduleSearch(next);
         }}
-        trailing={input && <Button key="clear" type="button" variant="icon" aria-label="清除搜索" onClick={event => {
+        trailing={input && <Button key="clear" type="button" variant="icon" aria-label={t("清除搜索")} onClick={event => {
           event.currentTarget.form?.querySelector("input")?.focus();
           clearInput();
         }}><Icon name="close" size={16} /></Button>} />
-      {!input && <Button key="submit" type="submit" variant="ghost" className="history-recent"><Icon name="search" size={14} />最近消息</Button>}
+      {!input && <Button key="submit" type="submit" variant="ghost" className="history-recent"><Icon name="search" size={14} />{t("最近消息")}</Button>}
     </form>
-    <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
+    <div ref={results} className="history-results ws-stack" role="region" aria-label={t("搜索结果")}
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
       <ScrollRail key={search} mode="hit" marks={searchMarks} />
       {error && <AlertBanner size="sm" variant="danger"
-        title={<>{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</>}
-        action={{ label: refreshing ? "正在重试…" : "重试搜索", onClick: retry, disabled: refreshing }} />}
-      {search === undefined && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
+        title={<>{data ? t("结果未刷新，显示上次内容") : t("搜索失败")}{t("：")}{error}</>}
+        action={{ label: refreshing ? t("正在重试…") : t("重试搜索"), onClick: retry, disabled: refreshing }} />}
+      {search === undefined && <p className="history-empty">{t("含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。")}</p>}
       {data && <>
         {data.items?.length ? <>
           {data.items.map(message => {
@@ -347,17 +350,17 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
               <Avatar id={sender} size={28} kind={kind} />
               <span>
                 <span className="history-author">
-                  <MemberName id={kind === "member" ? sender : undefined} distinguish>{name || sourceLabels[source]}</MemberName>
-                  <small>{message.subarea_id ? tasks?.get(message.subarea_id)?.title ?? "子区" : "主频道"}</small>
-                  <time dateTime={message.created_at}>{timestamp.format(new Date(message.created_at))}</time>
-                  <span className="history-jump"><span className="sr-only">跳转到原消息</span><Icon name="back" size={14} /></span>
+                  <MemberName id={kind === "member" ? sender : undefined} distinguish>{name || t(sourceLabels[source])}</MemberName>
+                  <small>{message.subarea_id ? tasks?.get(message.subarea_id)?.title ?? t("子区") : t("主频道")}</small>
+                  <time dateTime={message.created_at}>{timestamp().format(new Date(message.created_at))}</time>
+                  <span className="history-jump"><span className="sr-only">{t("跳转到原消息")}</span><Icon name="back" size={14} /></span>
                 </span>
                 <span className="history-excerpt"><Excerpt content={excerpt} search={search ?? ""} /></span>
               </span>
             </button>;
           })}
         </> : <EmptyState compact variant="no-results" className="px-2" title={empty} />}
-        {page && <CursorPagination aria-label="搜索结果分页"
+        {page && <CursorPagination aria-label={t("搜索结果分页")}
           previous={before ? { onClick: () => show({ ...page, cursors: page.cursors.slice(0, -1) }) } : undefined}
           next={data.next_cursor ? { onClick: () => show({ ...page, cursors: [...page.cursors, data.next_cursor] }) } : undefined} />}
       </>}
