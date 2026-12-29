@@ -75,7 +75,7 @@
   outline: 1px solid var(--color-secondary);
   outline-offset: -1px;
 }
-.project-tree :is(.tree-back, .tree-more, .tree-projects-link, .tree-new-direct, .tree-bot) {
+.project-tree :is(.tree-back, .tree-more, .tree-projects-link, .tree-bot) {
   min-height: 2rem;
   padding: 0 var(--space-2);
   background: transparent;
@@ -84,16 +84,12 @@
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
-.project-tree .tree-bot[aria-current=page] {
-  color: var(--color-heading);
-  background: var(--color-selected);
-}
-.project-tree button.button-link:hover:not(:disabled), .tree-bot:hover {
+.project-tree button.button-link:hover:not(:disabled) {
   background: var(--color-hover);
   color: var(--color-heading);
 }
 .project-tree .tree-back { font-size: var(--text-small); color: var(--color-heading); }
-.tree-more, .tree-projects-link, .tree-new-direct, .tree-bot {
+.tree-more, .tree-projects-link, .tree-bot {
   justify-content: flex-start;
   width: 100%;
   gap: var(--space-2);
@@ -101,8 +97,48 @@
 .project-tree .tree-more { padding-inline-start: calc(var(--space-4) + var(--space-2)); color: var(--color-muted); }
 .project-tree .tree-projects-link { font-size: var(--text-small); }
 .tree-projects-link svg:last-child { margin-inline-start: auto; }
-.project-tree .tree-bot { min-height: 48px; text-align: start; }
-.tree-bot > span:last-child, .tree-bot small, .tree-search [role=option] span, .tree-search [role=option] small {
+.project-tree button.tree-bot {
+  display: flex;
+  min-height: 56px;
+  margin-inline-start: var(--space-1);
+  text-align: start;
+  border-radius: var(--radius-overlay);
+  color: var(--color-heading);
+  font-size: var(--text-small);
+  font-weight: var(--weight-normal);
+}
+.tree-bot + .tree-bot { margin-top: 1.5px; }
+.project-tree button.tree-bot[aria-current=page] { background: var(--color-hover-strong); }
+.tree-bot-avatar {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+}
+.tree-bot[data-unread] .tree-bot-avatar::after {
+  content: "";
+  position: absolute;
+  inset: 6px 6px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-danger);
+  outline: 1px solid transparent;
+  box-shadow: 0 0 0 1.5px var(--color-aside);
+}
+.tree-bot-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px var(--space-2);
+}
+.tree-bot-copy > span, .tree-bot small, .tree-search [role=option] span, .tree-search [role=option] small {
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -114,7 +150,11 @@
   font-weight: var(--weight-normal);
   color: var(--color-muted);
 }
-.tree-bot small { margin-top: 2px; }
+.tree-bot small {
+  grid-column: 1 / -1;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
 .tree-group {
   position: relative;
   margin-block-end: var(--space-4);
@@ -318,9 +358,8 @@
   border-width: 0 0 1.5px 1.5px;
   border-radius: 0 0 0 6px;
 }
-.tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
+.tree-channel svg { flex: none; color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
 .tree-channel > .tree-title { flex: 1; min-width: 0; }
-.tree-channel > :first-child:not(.tree-title) { flex: none; }
 .tree-channel small:not(.inbox-unread, .notification-count) { flex: none; font-size: var(--text-meta); line-height: 17px; }
 .tree-channel :is(.inbox-unread, .notification-count),
 .tree-project-button .inbox-unread {
@@ -343,7 +382,7 @@
   row-gap: 0;
   padding-block: 3px;
 }
-.tree-channel:not([data-branch]):has(small ~ small) > .tree-title { flex-basis: calc(100% - 26px); }
+.tree-channel:not([data-branch]):has(small ~ small) > .tree-title { flex-basis: 100%; }
 .channel-draft { color: var(--color-accent); font-weight: var(--weight-medium); }
 .tree-scope-row:is([data-pending=true], [data-unread="true"]) .tree-channel {
   color: var(--color-heading);
