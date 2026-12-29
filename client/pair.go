@@ -22,11 +22,13 @@ import (
 	"unicode/utf8"
 
 	"agentworkspace/client/shell"
+	"agentworkspace/internal/remote/mesh"
 )
 
 type network struct {
 	valid    func(string) bool
 	discover func(context.Context, []byte) ([]string, error)
+	open     func(context.Context, mesh.Grant) (meshNode, error)
 }
 
 type invitation struct {
@@ -122,84 +124,4 @@ func (n network) enroll(ctx context.Context, e *enrollment) (host, error) {
 		return host{}, errors.New("主机返回的设备证书无效")
 	}
 	return host{Root: e.code.Root, Address: e.code.Address, Certificate: result.Certificate, Device: e.device.ID}, nil
-}
-
-func (c *client) dial(ctx context.Context, cfg *tls.Config, h host) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	defer cancel()
-	dial := func(address string) (net.Conn, error) {
-		if !c.links.valid(address) {
-			return nil, unreachable
-		}
-		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 3 * time.Second}, Config: cfg}
-		return d.DialContext(ctx, "tcp4", address)
-	}
-	id := fingerprint(h.Root)
-	c.mu.Lock()
-	current := c.book.Hosts[id]
-	active := c.book.Active == id && current.Device == h.Device
-	c.mu.Unlock()
-	if !active || ctx.Err() != nil {
-		return nil, unreachable
-	}
-	if conn, err := dial(current.Address); err == nil {
-		return conn, nil
-	}
-	c.mu.Lock()
-	if ready := c.finding; ready != nil || c.book.Hosts[id].Address != current.Address {
-		c.mu.Unlock()
-		if ready != nil {
-			select {
-			case <-ctx.Done():
-				return nil, unreachable
-			case <-ready:
-			}
-		}
-		c.mu.Lock()
-		updated := c.book.Hosts[id]
-		same := c.book.Active == id && updated.Device == h.Device
-		c.mu.Unlock()
-		if !same || updated.Address == current.Address {
-			return nil, unreachable
-		}
-		return dial(updated.Address)
-	}
-	c.finding = make(chan struct{})
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		close(c.finding)
-		c.finding = nil
-		c.mu.Unlock()
-	}()
-	addresses, err := c.links.discover(ctx, h.Root)
-	if err != nil {
-		return nil, unreachable
-	}
-	for _, addr := range addresses {
-		if ctx.Err() != nil {
-			break
-		}
-		if addr == current.Address {
-			continue
-		}
-		conn, err := dial(addr)
-		if err != nil {
-			continue
-		}
-		c.mu.Lock()
-		if c.book.Active != id || c.book.Hosts[id].Device != h.Device || ctx.Err() != nil {
-			c.mu.Unlock()
-			conn.Close()
-			return nil, unreachable
-		}
-		current.Address = addr
-		c.book.Hosts[id] = current
-		if c.save() != nil {
-			c.warning = "未能保存主机的新地址，下次连接将重新查找"
-		}
-		c.mu.Unlock()
-		return conn, nil
-	}
-	return nil, unreachable
 }

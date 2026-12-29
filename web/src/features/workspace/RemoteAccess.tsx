@@ -3,6 +3,7 @@ import { Icon } from "../../Icon";
 import { AlertBanner } from "../../ui/Alert";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Input } from "../../ui/Input";
 import { PageHeader } from "../../ui/PageHeader";
 import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
@@ -12,8 +13,10 @@ import "./remote-access.css";
 
 type Device = { id: string; name: string; last_seen?: string; workspace?: boolean };
 type Invitation = { invitation_id: string; qr: string; expires_at: string };
+type PublicAccess = { enabled: boolean; restart_pending?: boolean; bootstrap?: string; stun?: string; error?: string };
 type Status = {
   enabled: boolean;
+  public?: PublicAccess;
   terminal_control?: boolean;
   interface: string;
   interfaces: { name: string; address: string }[];
@@ -25,6 +28,8 @@ type Status = {
 };
 type Command =
   | { action: "enable"; interface: string }
+  | { action: "enable_public"; bootstrap: string; stun: string; acknowledge: true }
+  | { action: "disable_public" }
   | { action: "disable" | "invite" | "allow_terminal" | "deny_terminal" }
   | { action: "cancel"; invitation_id: string }
   | { action: "approve" | "approve_workspace" | "reject"; invitation_id: string; id: string }
@@ -78,6 +83,64 @@ function PairedDevice({ device, busy, remove }: { device: Device; busy: boolean;
     </div> : <Button size="sm" variant="secondary" disabled={busy} aria-label={"移除 " + device.name}
       onClick={() => setConfirm(true)}>移除</Button>}
   </article>;
+}
+
+function validEndpoint(value: string) {
+  const match = /^((?:\d{1,3}\.){3}\d{1,3}):([1-9]\d{0,4})$/.exec(value);
+  return match && Number(match[2]) <= 65535 && match[1].split(".").every(part => Number(part) <= 255 && String(Number(part)) === part);
+}
+
+function PublicConnection({ config, busy, canEnable, change }: {
+  config: PublicAccess; busy: boolean; canEnable: boolean; change: (command: Command) => void;
+}) {
+  const [draft, setDraft] = useState<{ bootstrap: string; stun: string; acknowledge: boolean }>();
+  const bootstrap = draft?.bootstrap.trim() ?? "";
+  const stun = draft?.stun.trim() ? draft.stun.split(",").map(value => value.trim()) : [];
+  const validNode = bootstrap.startsWith("tcp://") && validEndpoint(bootstrap.slice(6));
+  const validStun = stun.length <= 2 && stun.every(validEndpoint);
+  const paused = config.restart_pending;
+  const configured = config.enabled || paused;
+  return <section className="ws-stack remote-public" aria-label="公网直连">
+    <div className="remote-access-row">
+      <div>
+        <h2>公网直连 <Badge size="sm" dot tone={paused || config.error ? "warning" : config.enabled ? "success" : "neutral"}>
+          {paused ? "已暂停" : config.enabled ? "已开启" : "已关闭"}
+        </Badge></h2>
+        {paused ? <p>公网直连当前未运行，下次启动时会自动尝试开启。取消后不影响局域网设置和已配对的设备。</p> :
+          <p>已配对设备优先使用局域网，离开后尝试直连。网络受限时可能无法连接，不会自动使用中继。</p>}
+        {!configured && !canEnable && !busy && <p>请先开启局域网访问并确认网络可用。</p>}
+      </div>
+      {configured ? <Button variant="secondary" size="sm" disabled={busy}
+        onClick={() => change({ action: "disable_public" })}>{paused ? "取消公网自动开启" : "关闭公网直连"}</Button> :
+        !draft && <Button variant="secondary" size="sm" disabled={!canEnable}
+          onClick={() => setDraft({ bootstrap: "", stun: "", acknowledge: false })}>设置公网直连</Button>}
+    </div>
+    {config.error && <AlertBanner variant="warning" title={config.error} />}
+    {config.enabled && <>
+      <div>引导节点<code dir="ltr">{config.bootstrap}</code></div>
+      {config.stun && <div>自管 STUN<code dir="ltr">{config.stun}</code></div>}
+    </>}
+    {(config.enabled || draft) && <p>开启或更换节点后，请让已配对设备回到局域网更新配置。更换节点需先关闭公网直连。</p>}
+    {draft && <>
+      <Input label="引导节点" placeholder="tcp://公网IPv4:端口" value={draft.bootstrap} autoComplete="off" autoCapitalize="none"
+        spellCheck={false} disabled={!canEnable} onValueChange={value => setDraft({ ...draft, bootstrap: value, acknowledge: false })}
+        error={draft.acknowledge && !validNode ? "请按 tcp://公网IPv4:端口 填写引导节点。" : undefined} />
+      <Input label="自管 STUN（可选）" placeholder="公网IPv4:端口" value={draft.stun} autoComplete="off" spellCheck={false}
+        disabled={!canEnable} onValueChange={value => setDraft({ ...draft, stun: value, acknowledge: false })}
+        hint="可填一到两个 TCP STUN 地址，用英文逗号分隔。"
+        error={draft.acknowledge && !validStun ? "请按 公网IPv4:端口 填写，最多两个，用英文逗号分隔。" : undefined} />
+      <p>引导节点和 STUN 服务协助设备发现彼此，第三方运营者可看到双方的公网 IP、端口和连接时间。请只填写可信节点。</p>
+      <label className="remote-access-match"><input type="checkbox" checked={draft.acknowledge} disabled={!canEnable}
+        onChange={event => setDraft({ ...draft, acknowledge: event.currentTarget.checked })} />我已了解并同意共享上述网络信息</label>
+      <div className="button-row">
+        <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
+        <Button disabled={!canEnable || !draft.acknowledge || !validNode || !validStun} onClick={() => {
+          setDraft({ ...draft, acknowledge: false });
+          change({ action: "enable_public", bootstrap, stun: stun.join(","), acknowledge: true });
+        }}>开启公网直连</Button>
+      </div>
+    </>}
+  </section>;
 }
 
 export function RemoteAccess() {
@@ -177,8 +240,8 @@ export function RemoteAccess() {
             <h2>局域网访问 <Badge size="sm" dot tone={waiting ? "warning" : status.enabled ? "success" : "neutral"}>
               {waiting ? "等待恢复" : status.enabled ? "已开启" : "已关闭"}
             </Badge></h2>
-            <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。公网访问已关闭。</p>
-            {status.enabled && <p>关闭后将断开所有远程连接，保留已配对的设备。</p>}
+            <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。</p>
+            {status.enabled && <p>关闭后将同时关闭公网直连，断开所有远程连接，保留已配对的设备。</p>}
           </div>
           <Switch aria-label="局域网访问" checked={status.enabled} disabled={busy || !status.enabled && (!ready || !!readError)}
             onCheckedChange={on => change(on ? { action: "enable", interface: network } : { action: "disable" })} />
@@ -226,6 +289,9 @@ export function RemoteAccess() {
               onClick={() => change({ action: "invite" })}>添加设备</Button>
           </>}
         </section>}
+        {status.public && <PublicConnection key={status.public.enabled || status.public.restart_pending ? "configured" : status.enabled ? "setup" : "disabled"}
+          config={status.public}
+          busy={busy} canEnable={status.enabled && !waiting && !locked} change={change} />}
         <section className="ws-stack" aria-label="已配对设备">
           <h2>已配对设备</h2>
           {!devices.length && <p>暂无已配对设备</p>}

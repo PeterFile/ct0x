@@ -98,8 +98,15 @@ func (r testRoot) server(pair bool, fn http.HandlerFunc) *httptest.Server {
 
 func (r testRoot) service(name string) *httptest.Server {
 	return r.server(false, func(w http.ResponseWriter, req *http.Request) {
-		if req.URL.Path != "/api/v1/conversations" || req.Host != shell.ServerName || req.Header.Get("Cookie") != "" || len(req.TLS.VerifiedChains) == 0 {
+		if req.Host != shell.ServerName || req.Header.Get("Cookie") != "" || len(req.TLS.VerifiedChains) == 0 {
 			r.t.Error("业务请求身份有误")
+		}
+		if req.URL.Path == "/_ct0x/path" && req.Method == http.MethodGet {
+			http.NotFound(w, req)
+			return
+		}
+		if req.URL.Path != "/api/v1/conversations" {
+			r.t.Error("收到意外的业务请求")
 		}
 		io.WriteString(w, name)
 	})
