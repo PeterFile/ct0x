@@ -318,9 +318,8 @@
   border-width: 0 0 1.5px 1.5px;
   border-radius: 0 0 0 6px;
 }
-.tree-channel svg { color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
+.tree-channel svg { flex: none; color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
 .tree-channel > .tree-title { flex: 1; min-width: 0; }
-.tree-channel > :first-child:not(.tree-title) { flex: none; }
 .tree-channel small:not(.inbox-unread, .notification-count) { flex: none; font-size: var(--text-meta); line-height: 17px; }
 .tree-channel :is(.inbox-unread, .notification-count),
 .tree-project-button .inbox-unread {
@@ -343,7 +342,7 @@
   row-gap: 0;
   padding-block: 3px;
 }
-.tree-channel:not([data-branch]):has(small ~ small) > .tree-title { flex-basis: calc(100% - 26px); }
+.tree-channel:not([data-branch]):has(small ~ small) > .tree-title { flex-basis: 100%; }
 .channel-draft { color: var(--color-accent); font-weight: var(--weight-medium); }
 .tree-scope-row:is([data-pending=true], [data-unread="true"]) .tree-channel {
   color: var(--color-heading);

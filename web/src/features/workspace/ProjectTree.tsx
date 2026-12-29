@@ -339,9 +339,8 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
             openMenu(event.currentTarget, rect.left + 16, rect.bottom);
           }}
           onClick={() => openRow(row)}>
-          {chat ? <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={18} /> :
-            archived && <Icon name="archive" size={13} />}
           <span className="tree-title">{name}</span>
+          {archived && <Icon name="archive" size={13} />}
           {chat?.branch && <small>分支</small>}
           {chat?.read_only && <small>只读</small>}
           {(chatDraft || taskDraft) && <small className="channel-draft">草稿</small>}
@@ -410,7 +409,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     return <ConversationGroup label={kind === "recent" ? "最近会话" : "置顶"} icon={kind === "recent" ? "journal" : "pin"}
       expanded={!collapsed[kind]} onToggle={() => setCollapsed(previous => ({ ...previous, [kind]: !previous[kind] }))}>
       {entries.length ? <div className="tree-guide">{entries.map(renderRow)}</div> : !loading && !failed &&
-        <EmptyState compact announce={false} className="tree-empty" title={kind === "recent" ? "暂无最近会话" : "暂无置顶会话"} />}
+        <EmptyState compact announce={false} className="tree-empty" title="暂无最近会话" />}
       {more && <Button variant="link" className="tree-more" onClick={() => {
         if (recentLimit === 10) return openDrill("all");
         restoreFocus.current = ".tree-group:last-of-type .tree-entry:nth-child(6) .tree-channel";
@@ -480,7 +479,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
           <SegmentedControl<"chats" | "bots"> label="会话导航" className="tree-views" activeRef={activeView}
             value={view} onChange={setView} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]} />
           {view === "chats" ? <>
-            {renderGroup("pinned", pinned)}
+            {pinned.length > 0 && renderGroup("pinned", pinned)}
             {renderGroup("recent", recent)}
             <Button variant="link" className="tree-projects-link" onClick={() => openDrill("projects")}>
               <Icon name="folder" size={16} />项目<Icon name="chevronRight" size={14} />
