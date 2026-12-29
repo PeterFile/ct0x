@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
@@ -44,9 +45,9 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
   const write = useWrite(context.request, () => setLocalRevision(previous => previous + 1));
   const [title, View, required] = sections[section];
   const missing = required !== "global" && !hasScope(context.scope, required);
-  const pageName = section === "skills" && context.scope ? "项目技能" : title;
+  const pageName = section === "skills" && context.scope ? t("项目技能") : t(title);
   const resource = context.scope && (section === "changes" || section === "experiences" || section === "skills");
-  const close = closeLabel ?? `关闭${pageName}`;
+  const close = closeLabel ?? t("关闭{0}", pageName);
   const feedback = section !== "reconcile" && section !== "providers"
     ? (feedbackSlot ? createPortal(write.feedback, feedbackSlot) : write.feedback)
     : null;
@@ -67,10 +68,10 @@ function OperationsView({ navigation, section, onClose, closeLabel, ...context }
     </PageHeader>}
     <div className="ops-body" tabIndex={-1}>
       {resource && context.readOnly && <p className="resource-archive" role="status">
-        {context.archivedScope === "project" ? "项目" : "频道"}已归档，历史记录只读。
+        {context.archivedScope === "project" ? t("项目已归档，历史记录只读。") : t("频道已归档，历史记录只读。")}
       </p>}
       {!missing && section === "changes" && <ResourceScope context={context} crossChannel />}
-      {missing ? <p>{required === "channel" ? "请先打开频道。" : "请先打开项目。"}</p> :
+      {missing ? <p>{required === "channel" ? t("请先打开频道。") : t("请先打开项目。")}</p> :
         <View context={{ ...context, feedbackSlot: setFeedbackSlot, revision: context.revision + localRevision }} write={write} />}
     </div>
   </div>;

@@ -1,3 +1,5 @@
+import { t } from "../../i18n/tasks";
+import { getLocale, useLocale } from "../../i18n";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon, type IconName } from "../../Icon";
@@ -74,7 +76,7 @@ const execution: Record<string, string> = {
   delivered: "已回报", handback: "已回交", delivery: "已交付", blocked: "受阻",
 };
 
-const REPORT_BADGES: Record<string, string> = {
+const REPORT_BADGES: Record<string, Parameters<typeof t>[0]> = {
   delivered: "已回报",
   handback: "已回交",
   outcome_partial: "阶段报告",
@@ -139,9 +141,10 @@ export function localDateKey(iso?: string): string {
 
 export function formatDateDivider(iso?: string, now = new Date()): string {
   const date = validDate(iso);
-  if (!date) return "时间未检测";
+  if (!date) return t("时间未检测");
   const monthDay = `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
-  return date.getFullYear() === now.getFullYear() ? monthDay : `${date.getFullYear()}/${monthDay}`;
+  if (date.getFullYear() === now.getFullYear()) return monthDay;
+  return getLocale() === "en-US" ? `${monthDay}/${date.getFullYear()}` : `${date.getFullYear()}/${monthDay}`;
 }
 
 export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
@@ -199,7 +202,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           tone: "brand",
           previous: row.previous,
           actor: row.actor,
-          actionLabel: "负责人交接",
+          actionLabel: t("负责人交接"),
         });
         break;
       case "delegated": {
@@ -228,7 +231,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           icon: "send",
           actor: row.actor,
           target: row.target,
-          actionLabel: matchedIndex >= 0 ? "委派并启动" : "委派",
+          actionLabel: matchedIndex >= 0 ? t("委派并启动") : t("委派"),
           subject: firstLineSummary(row.body),
         });
         break;
@@ -243,7 +246,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "started",
           icon: "resume",
           actor: row.actor,
-          actionLabel: "开始执行",
+          actionLabel: t("开始执行"),
         });
         break;
       case "retry":
@@ -255,7 +258,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "retry",
           icon: "resume",
           actor: row.actor,
-          actionLabel: "重新开始执行",
+          actionLabel: t("重新开始执行"),
         });
         break;
       case "progress":
@@ -266,7 +269,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "progress",
           icon: "runs",
           actor: row.actor,
-          actionLabel: "更新了进度",
+          actionLabel: t("更新了进度"),
           subject: firstLineSummary(row.body),
         });
         break;
@@ -278,7 +281,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "pause_requested",
           icon: "pause",
           actor: row.actor,
-          actionLabel: "请求暂停",
+          actionLabel: t("请求暂停"),
         });
         break;
       case "resumed":
@@ -289,7 +292,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "resumed",
           icon: "resume",
           actor: row.actor,
-          actionLabel: "恢复了任务",
+          actionLabel: t("恢复了任务"),
         });
         break;
       case "cancel_requested":
@@ -300,7 +303,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "cancel_requested",
           icon: "stop",
           actor: row.actor,
-          actionLabel: "收到取消请求",
+          actionLabel: t("收到取消请求"),
           subject: firstLineSummary(row.body),
           tone: "warning",
         });
@@ -315,7 +318,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "handover_request",
           icon: "reconcile",
           actor: row.actor,
-          actionLabel: "发起了交接请求",
+          actionLabel: t("发起了交接请求"),
           subject: firstLineSummary(row.body),
           tone: "warning",
         });
@@ -330,7 +333,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
             sourceKind: "completed",
             icon: "check",
             actor: row.actor,
-            actionLabel: "任务已完成",
+            actionLabel: t("任务已完成"),
             tone: "success",
           });
         } else {
@@ -341,9 +344,9 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
             sourceKind: "completed",
             actor: row.actor,
             tone: "success",
-            badge: "已完成",
-            title: "任务已完成",
-            body: body || "本轮任务已全部完成。",
+            badge: t("已完成"),
+            title: t("任务已完成"),
+            body: body || t("本轮任务已全部完成。"),
           });
         }
         break;
@@ -357,8 +360,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: row.kind,
           actor: row.actor,
           tone: "danger",
-          badge: "执行失败",
-          body: body || (row.kind === "failed_reconciled" ? "已确认本轮执行失败。" : "本轮执行失败。"),
+          badge: t("执行失败"),
+          body: body || (row.kind === "failed_reconciled" ? t("已确认本轮执行失败。") : t("本轮执行失败。")),
           run: row.run,
           failed: true,
         });
@@ -372,8 +375,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "not_started",
           actor: row.actor,
           tone: "danger",
-          badge: "未能启动",
-          body: body || "本轮未能启动执行。",
+          badge: t("未能启动"),
+          body: body || t("本轮未能启动执行。"),
           run: row.run,
           failed: true,
         });
@@ -388,8 +391,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: row.kind,
           actor: row.actor,
           tone: "danger",
-          badge: "执行中断",
-          body: body || "本轮执行已中断。",
+          badge: t("执行中断"),
+          body: body || t("本轮执行已中断。"),
           run: row.run,
         });
         break;
@@ -402,8 +405,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "truncated",
           actor: row.actor,
           tone: "danger",
-          badge: "输出截断",
-          body: body || "本轮输出被截断。",
+          badge: t("输出截断"),
+          body: body || t("本轮输出被截断。"),
           run: row.run,
         });
         break;
@@ -416,8 +419,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "unknown",
           actor: row.actor,
           tone: "warning",
-          badge: "待核对",
-          body: body || "本轮未返回终态回执，待人工核对。",
+          badge: t("待核对"),
+          body: body || t("本轮未返回终态回执，待人工核对。"),
           run: row.run,
           reconcilable: true,
         });
@@ -432,8 +435,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: row.kind,
           actor: row.actor,
           tone: "warning",
-          badge: "已受阻",
-          body: body || "执行受阻，需要介入处理。",
+          badge: t("已受阻"),
+          body: body || t("执行受阻，需要介入处理。"),
           run: row.run,
           report: row.kind === "outcome_blocked",
         });
@@ -449,8 +452,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "question",
           actor: row.actor,
           tone: "warning",
-          badge: "待确认",
-          body: body || "提出了待确认问题。",
+          badge: t("待确认"),
+          body: body || t("提出了待确认问题。"),
           run: row.run,
         });
         break;
@@ -466,8 +469,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: row.kind,
           actor: row.actor,
           tone: "success",
-          badge: row.kind === "delivery" ? "最终产出" : "完成报告",
-          body: body || "已交回本轮结果。",
+          badge: row.kind === "delivery" ? t("最终产出") : t("完成报告"),
+          body: body || t("已交回本轮结果。"),
           run: row.run,
           report: true,
         });
@@ -484,8 +487,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: row.kind,
           actor: row.actor,
           tone: "neutral",
-          badge: REPORT_BADGES[row.kind],
-          body: body || "已交回阶段产出。",
+          badge: t(REPORT_BADGES[row.kind]),
+          body: body || t("已交回阶段产出。"),
           run: row.run,
           report: true,
         });
@@ -504,7 +507,7 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "succeeded",
           actor: row.actor,
           tone: "neutral",
-          badge: "阶段产出",
+          badge: t("阶段产出"),
           body,
           run: row.run,
           report: false,
@@ -522,8 +525,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "answer",
           actor: row.actor,
           tone: "brand",
-          badge: row.actor === "user" ? "你的答复" : "已答复",
-          body: body || "已回复确认。",
+          badge: row.actor === "user" ? t("你的答复") : t("已答复"),
+          body: body || t("已回复确认。"),
           replyQuote,
         });
         break;
@@ -539,8 +542,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "handover_response",
           actor: row.actor,
           tone: "brand",
-          badge: "交接决定",
-          body: body || "已回应交接请求。",
+          badge: t("交接决定"),
+          body: body || t("已回应交接请求。"),
           replyQuote,
         });
         break;
@@ -554,8 +557,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "input",
           actor: row.actor,
           tone: "brand",
-          badge: "补充要求",
-          body: body || "补充了任务要求。",
+          badge: t("补充要求"),
+          body: body || t("补充了任务要求。"),
         });
         break;
       case "task_reopened":
@@ -568,8 +571,8 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "task_reopened",
           actor: row.actor,
           tone: "brand",
-          badge: "继续工作",
-          body: body || "要求继续推进任务。",
+          badge: t("继续工作"),
+          body: body || t("要求继续推进任务。"),
         });
         break;
       case "stopped":
@@ -581,9 +584,9 @@ export function buildTimelineEntries(rows: ActivityRow[]): TimelineEntry[] {
           sourceKind: "stopped",
           actor: row.actor,
           tone: "danger",
-          badge: "已停止",
-          title: !row.actor ? "任务已停止" : undefined,
-          body: body || "任务已手动停止。",
+          badge: t("已停止"),
+          title: !row.actor ? t("任务已停止") : undefined,
+          body: body || t("任务已手动停止。"),
         });
         break;
     }
@@ -648,8 +651,8 @@ function TimeButton({ at }: { at: string }) {
   const when = validDate(at);
   const stamp = when ? formatDateTime(at) : "";
   const short = when ? formatShortTime(at) : "";
-  if (!stamp) return <small className="task-event-time-missing">时间未检测</small>;
-  return <Button type="button" variant="link" className="task-event-time" aria-label={`发生于 ${stamp}`} data-tip={stamp} data-tip-on-click>
+  if (!stamp) return <small className="task-event-time-missing">{t("时间未检测")}</small>;
+  return <Button type="button" variant="link" className="task-event-time" aria-label={t("发生于 {0}", stamp)} data-tip={stamp} data-tip-on-click>
     <time dateTime={at}>{short}</time>
   </Button>;
 }
@@ -660,11 +663,11 @@ function TriggerRow({ entry, roster, names }: {
   names: ReturnType<typeof recipientNames>;
 }) {
   function inlinePerson(id: string) {
-    if (!isMember(id)) return <span className="task-trigger-actor">{id === "user" ? "你" : "系统"}</span>;
+    if (!isMember(id)) return <span className="task-trigger-actor">{id === "user" ? t("你") : t("系统")}</span>;
     const person = roster.get(id);
-    if (!person) return <span className="task-trigger-actor">成员不可见</span>;
+    if (!person) return <span className="task-trigger-actor">{t("成员不可见")}</span>;
     const name = names.get(id)?.recipient;
-    return <MemberProfileTrigger member={person} label={`查看成员 ${name}`}>
+    return <MemberProfileTrigger member={person} label={t("查看成员 {0}", name)}>
       <MemberName id={id}>{name}</MemberName>
     </MemberProfileTrigger>;
   }
@@ -677,7 +680,7 @@ function TriggerRow({ entry, roster, names }: {
       <div className="task-trigger-line">
         <div className="task-trigger-copy">
           {entry.previous && entry.actor ? <span className="owner-transfer">
-            负责人交接 {inlinePerson(entry.previous)} <span aria-hidden="true">→</span><span className="sr-only">交给</span> {inlinePerson(entry.actor)}
+            {t("负责人交接")} {inlinePerson(entry.previous)} <span aria-hidden="true">→</span><span className="sr-only">{t("交给")}</span> {inlinePerson(entry.actor)}
           </span> : <>
             {entry.actor && inlinePerson(entry.actor)}
             <span className="task-trigger-action">{entry.actionLabel}</span>
@@ -714,29 +717,29 @@ function CardRow({ entry, roster, names }: {
     || (!!entry.report && expanded && !!openRun);
 
   function actorText(id: string) {
-    if (id === "user") return "你";
-    if (!isMember(id)) return "系统";
-    return names.get(id)?.recipient ?? "成员不可见";
+    if (id === "user") return t("你");
+    if (!isMember(id)) return t("系统");
+    return names.get(id)?.recipient ?? t("成员不可见");
   }
 
   function cardIdentity() {
     if (isMember(actor)) {
       if (member) {
         const name = names.get(actor)?.recipient;
-        return <MemberProfileTrigger member={member} label={`查看成员 ${name}`}>
+        return <MemberProfileTrigger member={member} label={t("查看成员 {0}", name)}>
           <Avatar id={actor} size={20} />
           <MemberName id={actor}>{name}</MemberName>
         </MemberProfileTrigger>;
       }
       return <span className="task-timeline-card-actor">
         <Avatar id={actor} size={20} kind="system" />
-        <strong className="task-timeline-card-title">成员不可见</strong>
+        <strong className="task-timeline-card-title">{t("成员不可见")}</strong>
       </span>;
     }
     if (actor === "user") {
       return <span className="task-timeline-card-actor">
         <Avatar id="user" size={20} kind="user" />
-        <strong className="task-timeline-card-title">你</strong>
+        <strong className="task-timeline-card-title">{t("你")}</strong>
       </span>;
     }
     const iconName: IconName = entry.sourceKind === "completed" ? "check"
@@ -745,7 +748,7 @@ function CardRow({ entry, roster, names }: {
       <span className="task-timeline-card-icon" aria-hidden="true">
         <Icon name={iconName} size={15} />
       </span>
-      <strong className="task-timeline-card-title">{entry.title ?? "系统"}</strong>
+      <strong className="task-timeline-card-title">{entry.title ?? t("系统")}</strong>
     </span>;
   }
 
@@ -763,7 +766,7 @@ function CardRow({ entry, roster, names }: {
         <TimeButton at={entry.at} />
       </div>
       {entry.replyQuote && <blockquote className="task-timeline-quote">
-        {entry.replyQuote.actor && <span className="task-timeline-quote-actor">{actorText(entry.replyQuote.actor)}：</span>}
+        {entry.replyQuote.actor && <span className="task-timeline-quote-actor">{t("{0}：", actorText(entry.replyQuote.actor))}</span>}
         <span>{entry.replyQuote.text}</span>
       </blockquote>}
       <p className="task-timeline-card-body" data-clamped={toggleable ? String(!expanded) : undefined}>
@@ -772,22 +775,22 @@ function CardRow({ entry, roster, names }: {
       {hasActions && <div className="task-timeline-card-actions">
         {toggleable && <Button type="button" variant="link" className="task-event-action" aria-expanded={expanded}
           aria-describedby={description} onClick={() => setExpanded(current => !current)}>
-          {expanded ? "收起" : entry.report ? "查看报告" : "展开全文"}
+          {expanded ? t("收起") : entry.report ? t("查看报告") : t("展开全文")}
         </Button>}
         {entry.reconcilable && reconcileRun && openRun && <>
           <Button type="button" variant="link" className="task-event-action" aria-describedby={description} onClick={reconcileRun}>
-            核对
+            {t("核对")}
           </Button>
           <Button type="button" variant="link" className="task-event-action" aria-describedby={description} onClick={openRun}>
-            查看记录
+            {t("查看记录")}
           </Button>
         </>}
         {entry.failed && openRun && <Button type="button" variant="link" className="task-event-action"
-          aria-describedby={description} onClick={openRun}>查看失败详情</Button>}
+          aria-describedby={description} onClick={openRun}>{t("查看失败详情")}</Button>}
         {showAbnormalRecord && openRun && <Button type="button" variant="link" className="task-event-action"
-          aria-describedby={description} onClick={openRun}>查看记录</Button>}
+          aria-describedby={description} onClick={openRun}>{t("查看记录")}</Button>}
         {entry.report && expanded && openRun && <Button type="button" variant="link" className="task-event-action"
-          aria-describedby={description} onClick={openRun}>查看记录</Button>}
+          aria-describedby={description} onClick={openRun}>{t("查看记录")}</Button>}
       </div>}
     </div>
   </li>;
@@ -804,7 +807,8 @@ export function TaskTimeline({ activity, context }: Props) {
     if (saved?.row.isConnected) saved.panel.scrollTop += saved.row.getBoundingClientRect().top - saved.y;
   }, [visibleCount]);
 
-  const entries = useMemo(() => buildTimelineEntries(activity.rows), [activity.rows]);
+  const locale = useLocale();
+  const entries = useMemo(() => buildTimelineEntries(activity.rows), [activity.rows, locale]);
 
   if (!entries.length) return null;
 
@@ -821,12 +825,12 @@ export function TaskTimeline({ activity, context }: Props) {
     setVisibleCount(count => count + PAGE_SIZE);
   }
 
-  return <div ref={container} className="task-timeline" role="region" aria-label="任务活动">
+  return <div ref={container} className="task-timeline" role="region" aria-label={t("任务活动")}>
     <div className="task-timeline-header">
-      <h4 className="task-activity-heading">活动 <span>{entries.length}</span></h4>
+      <h4 className="task-activity-heading">{t("活动")} <span>{entries.length}</span></h4>
     </div>
     {hasMore && <Button type="button" variant="link" className="task-timeline-more" onClick={loadMore}>
-      查看更早的活动
+      {t("查看更早的活动")}
     </Button>}
     {groups.map(group => <div key={group.dateKey} className="task-timeline-day">
       <div className="task-timeline-date" role="heading" aria-level={5}>

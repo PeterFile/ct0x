@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
@@ -19,7 +20,7 @@ type Graph = ReturnType<typeof indexTasks>;
 function ReopenNotice({ warnings }: { warnings?: TaskDependencyWarning[] }) {
   if (!warnings?.length) return null;
   return <p role="status" className="dependency-warning">
-    上游任务{warnings.map(item => `「${item.title}」`).join("、")}已重开。本任务沿用原结论，不会自动重跑。
+    {t("上游任务{0}已重开。本任务沿用原结论，不会自动重跑。", warnings.map(item => t("「{0}」", item.title)).join(t("、")))}
   </p>;
 }
 
@@ -49,22 +50,24 @@ export function TaskDependencies({ task, context, write }: Props) {
   const current = graph.tasks.get(task.id);
   const pending = current && waiting ? blockers(current, graph) : [];
   const failed = task.status === "dependency_failed";
-  const names = pending.slice(0, 2).map(item => `「${item.title}」${failed ? taskStatusLabel(item) : ""}`).join("、") +
-    (pending.length > 2 ? `等 ${pending.length} 项` : "");
+  const titles = pending.slice(0, 2).map(item => failed
+    ? t("「{0}」{1}", item.title, taskStatusLabel(item))
+    : t("「{0}」", item.title)).join(t("、"));
+  const names = pending.length > 2 ? t("{0}等 {1} 项", titles, pending.length) : titles;
   return <div className="task-dependencies">
     <Button type="button" variant="link" aria-haspopup="dialog" aria-expanded={open}
       onClick={event => {
         if (open && !waiting) read.retry();
         setTrigger(event.currentTarget);
-      }}>任务依赖图</Button>
+      }}>{t("任务依赖图")}</Button>
     {names && <span>{failed
-      ? `${names}。可在图中恢复任务或调整依赖。`
-      : `正在等待${names}完成。`}</span>}
-    {waiting && !open && <Data {...read} label="前置任务">{null}</Data>}
-    {task.status === "blocked" && !task.pause_state && <span>任务自身受阻，请查看子区中的执行记录。</span>}
-    {!context.readOnly && task.status === "failed" && task.active_attempt_id && <span>可在依赖图中重试本任务。</span>}
+      ? t("{0}。可在图中恢复任务或调整依赖。", names)
+      : t("正在等待{0}完成。", names)}</span>}
+    {waiting && !open && <Data {...read} label={t("前置任务")}>{null}</Data>}
+    {task.status === "blocked" && !task.pause_state && <span>{t("任务自身受阻，请查看子区中的执行记录。")}</span>}
+    {!context.readOnly && task.status === "failed" && task.active_attempt_id && <span>{t("可在依赖图中重试本任务。")}</span>}
     {!context.readOnly && task.status === "stopped" && task.cancelled_at && task.assignee_member_id &&
-      <span>可在依赖图中恢复本任务。</span>}
+      <span>{t("可在依赖图中恢复本任务。")}</span>}
     <ReopenNotice warnings={task.warnings} />
     {trigger && <DependencyDialog key={key} trigger={trigger} context={context} task={task} write={write} graph={graph} read={read}
       onClose={() => setTrigger(undefined)} />}
@@ -101,7 +104,7 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
 
   async function save() {
     if (!draft || stale || cycle || locked || read.loading || !editable) return;
-    const result = await write.send<Task>(path + "/dependencies", "PUT", draft, "依赖已保存", read.retry);
+    const result = await write.send<Task>(path + "/dependencies", "PUT", draft, t("依赖已保存"), read.retry);
     if (result) edit(undefined);
   }
 
@@ -110,7 +113,7 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
     : current?.status === "stopped" && current.cancelled_at && current.assignee_member_id
       ? { cancelled_at: current.cancelled_at } : undefined;
 
-  return createPortal(<DialogSurface {...dialog} className="ui-dialog task-graph-dialog" aria-label="任务依赖图"
+  return createPortal(<DialogSurface {...dialog} className="ui-dialog task-graph-dialog" aria-label={t("任务依赖图")}
     trigger={trigger} busy={write.busy} onDismiss={close}
     onClose={() => { if (feedback) write.dismiss(); }}
     onKeyDown={event => {
@@ -120,21 +123,21 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
       else close();
     }}>
     <header className="ui-dialog-header">
-      <h2>任务依赖图</h2>
-      <Button variant="icon" type="button" aria-label="关闭任务依赖图" disabled={write.busy} onClick={close}>
+      <h2>{t("任务依赖图")}</h2>
+      <Button variant="icon" type="button" aria-label={t("关闭任务依赖图")} disabled={write.busy} onClick={close}>
         <Icon name="close" size={16} />
       </Button>
     </header>
     <div className="ui-dialog-body" aria-busy={read.loading}>
-      <Data {...read} label="任务依赖图">
+      <Data {...read} label={t("任务依赖图")}>
         {current ? <div className="dependency-layout">
           <div className="dependency-branch">
-            <label>查看任务
-              <Select aria-label="查看任务" value={selected} onChange={event => choose(event.target.value)} disabled={write.busy || !!draft}>
+            <label>{t("查看任务")}
+              <Select aria-label={t("查看任务")} value={selected} onChange={event => choose(event.target.value)} disabled={write.busy || !!draft}>
                 {read.data?.nodes.map(node => <option key={node.id} value={node.id}>{node.title}</option>)}
               </Select>
             </label>
-            <p>箭头从前置任务指向下游任务</p>
+            <p>{t("箭头从前置任务指向下游任务")}</p>
             <TaskDependencyMap graph={graph} selected={selected} disabled={write.busy || !!draft} onSelect={choose} />
           </div>
           <div className="dependency-editor">
@@ -142,14 +145,14 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
             <p>{taskStatusLabel(current)}</p>
             <ReopenNotice warnings={current.warnings} />
             {restore && !context.readOnly && <>
-              <p>{current.status === "failed" ? "原负责人将重试这项任务。" : "恢复后由原负责人继续工作。"}</p>
+              <p>{current.status === "failed" ? t("原负责人将重试这项任务。") : t("恢复后由原负责人继续工作。")}</p>
               <Button type="button" variant="primary" disabled={locked || read.loading}
-                onClick={() => void write.send<Task>(path + "/restore", "POST", restore, "已提交恢复请求", read.retry)}>
-                {current.status === "failed" ? "重试任务" : "恢复任务"}
+                onClick={() => void write.send<Task>(path + "/restore", "POST", restore, t("已提交恢复请求"), read.retry)}>
+                {current.status === "failed" ? t("重试任务") : t("恢复任务")}
               </Button>
             </>}
-            {current.status === "blocked" && <p>任务自身受阻，请在子区查看交付情况。</p>}
-            <h4>前置任务</h4>
+            {current.status === "blocked" && <p>{t("任务自身受阻，请在子区查看交付情况。")}</p>}
+            <h4>{t("前置任务")}</h4>
             {editable ? <>
               <DependencyChoices key={selected} nodes={(read.data?.nodes ?? []).filter(item => item.id !== selected)}
                 selected={choices} disabled={locked || stale || discard} descendants={descendants} onChange={depends_on => {
@@ -157,31 +160,31 @@ function DependencyDialog({ context, task, write, graph, read, trigger, onClose 
                   const expected = draft?.expected ?? current.depends_on;
                   edit(sameDependencies(depends_on, expected) ? undefined : { expected, depends_on });
                 }} />
-              {cycle && <p role="alert">这些任务会形成环，请移除下游任务。</p>}
+              {cycle && <p role="alert">{t("这些任务会形成环，请移除下游任务。")}</p>}
               {draft && !stale && !cycle && <p>{choices.every(id => graph.tasks.get(id)?.status === "completed")
-                ? "保存后任务可立即开始。" : "全部前置任务完成后自动开始。"}</p>}
+                ? t("保存后任务可立即开始。") : t("全部前置任务完成后自动开始。")}</p>}
             </> : <>
               {current.depends_on.length ? current.depends_on.map(parent => <Button key={parent} type="button"
                 disabled={write.busy || !!draft} variant="link" onClick={() => choose(parent)}>
                 {graph.tasks.get(parent)?.title}
-              </Button>) : <p>没有前置任务</p>}
-              <p>{context.readOnly ? "频道已归档，依赖只读。" : "当前任务不能更改前置任务。"}</p>
+              </Button>) : <p>{t("没有前置任务")}</p>}
+              <p>{context.readOnly ? t("频道已归档，依赖只读。") : t("当前任务不能更改前置任务。")}</p>
             </>}
-            {stale && <p role="alert">任务或依赖已变更。请取消编辑后再核对。</p>}
+            {stale && <p role="alert">{t("任务或依赖已变更。请取消编辑后再核对。")}</p>}
           </div>
-        </div> : <p role="alert">依赖图中找不到此任务，请重新打开任务详情。</p>}
+        </div> : <p role="alert">{t("依赖图中找不到此任务，请重新打开任务详情。")}</p>}
       </Data>
     </div>
     {feedback && <div className="dependency-feedback" ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     {(editable || draft) && <footer className="ui-dialog-footer">
       {discard ? <>
-        <span>放弃未保存的依赖修改？</span>
-        <Button variant="secondary" type="button" onClick={() => setDiscard(false)}>继续编辑</Button>
-        <Button type="button" variant="destructive" disabled={write.busy} onClick={dialog.onDismiss}>放弃修改</Button>
+        <span>{t("放弃未保存的依赖修改？")}</span>
+        <Button variant="secondary" type="button" onClick={() => setDiscard(false)}>{t("继续编辑")}</Button>
+        <Button type="button" variant="destructive" disabled={write.busy} onClick={dialog.onDismiss}>{t("放弃修改")}</Button>
       </> : <>
-        {draft && <Button type="button" variant="ghost" disabled={write.busy} onClick={() => edit(undefined)}>取消编辑</Button>}
+        {draft && <Button type="button" variant="ghost" disabled={write.busy} onClick={() => edit(undefined)}>{t("取消编辑")}</Button>}
         <Button type="button" variant="primary" onClick={() => void save()}
-          disabled={!draft || !editable || stale || cycle || locked || read.loading}>保存依赖</Button>
+          disabled={!draft || !editable || stale || cycle || locked || read.loading}>{t("保存依赖")}</Button>
       </>}
     </footer>}
   </DialogSurface>, document.body);

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { Disclosure } from "../../ui/Accordion";
 import { AlertBanner } from "../../ui/Alert";
@@ -32,8 +33,8 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const members = memberOptions(people);
   const person = assignee && recipientNames(people).get(assignee);
   const missing = !!assignee && !person;
-  const unavailable = context.loadingMembers ? "正在核对成员…" : "原成员不可用";
-  const owner = person ? person.recipient : missing ? unavailable : "频道默认接话人";
+  const unavailable = context.loadingMembers ? t("正在核对成员…") : t("原成员不可用");
+  const owner = person ? person.recipient : missing ? unavailable : t("频道默认接话人");
   const repositories = useTaskRepositories(context.taskProject, path, context.request, draft);
   const canSubmit = !!draft.title.trim() && !missing && !context.readOnly && !repositories.blocked;
   const waiting = !!draft.depends_on?.length;
@@ -46,7 +47,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   const sent = JSON.stringify(body);
   const pending = pendingWrites().filter(item => item.path === path && item.method === "POST");
   const same = pending.some(item => JSON.stringify(item.body) === sent);
-  const summary = [draft.description?.trim() && "已填说明", draft.kind === "coding" && "编码", missing && unavailable].filter(Boolean).join(" ");
+  const summary = [draft.description?.trim() && t("已填说明"), draft.kind === "coding" && t("编码"), missing && unavailable].filter(Boolean).join(" ");
 
   useLayoutEffect(() => {
     const panel = form.current?.closest<HTMLElement>(".task-panel > .ops, #channel-context");
@@ -73,7 +74,7 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
   async function submit() {
     if (write.busy || !canSubmit || composing.current || discard.current?.open) return;
     change({ submitted: sent });
-    const result = await write.send<Task>(path, "POST", body, task => `子区已创建 ${task.title}`);
+    const result = await write.send<Task>(path, "POST", body, task => t("子区已创建 {0}", task.title));
     if (result && drafts.clear(path, body) && form.current) onSelect(result.id);
   }
 
@@ -88,8 +89,8 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
     onSubmit={event => { event.preventDefault(); void submit(); }}>
     <div className="task-create-goal">
       <div className="ws-field">
-        <div><label htmlFor={target}>任务目标</label> <small>必填</small></div>
-        <Input id={target} ref={goal} name="title" value={draft.title} required placeholder="要完成什么？"
+        <div><label htmlFor={target}>{t("任务目标")}</label> <small>{t("必填")}</small></div>
+        <Input id={target} ref={goal} name="title" value={draft.title} required placeholder={t("要完成什么？")}
           onChange={event => change({ title: event.target.value })} />
       </div>
       <TaskSourceLink context={context} source={draft.source} />
@@ -102,20 +103,20 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
         goal.current?.focus();
       }} />
       <div className="task-create-hint">
-        <span>负责人 {owner}</span>
-        <span>{waiting ? "前置任务全部完成后自动开始" : "创建后在子区开始工作"}</span>
+        <span>{t("负责人 {0}", owner)}</span>
+        <span>{waiting ? t("前置任务全部完成后自动开始") : t("创建后在子区开始工作")}</span>
       </div>
     </div>
     <Disclosure variant="plain" className="task-create-options" open={!!draft.showOptions}
       onOpenChange={showOptions => change({ showOptions, submitted: draft.submitted })}
-      label={<><span>说明、类型和负责人</span>{!draft.showOptions && summary && <small>{summary}</small>}</>}>
+      label={<><span>{t("说明、类型和负责人")}</span>{!draft.showOptions && summary && <small>{summary}</small>}</>}>
       <div className="task-create-options-body">
-        <Textarea label="说明与约束" name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} />
-        <SelectField name="kind" label="任务类型" options={[["general", "通用"], ["coding", "编码"]]} selected={draft.kind ?? "general"}
+        <Textarea label={t("说明与约束")} name="description" value={draft.description ?? ""} onChange={event => change({ description: event.target.value })} />
+        <SelectField name="kind" label={t("任务类型")} options={[["general", t("通用")], ["coding", t("编码")]]} selected={draft.kind ?? "general"}
           onChange={kind => change({ kind: kind === "coding" ? "coding" : "general" })} />
-        <small>{draft.repository_ids?.length ? "选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。" :
-          "独立工作树用于分开编辑。文件和命令权限由 CLI 管理。"}</small>
-        <PeoplePicker people={people} name="assignee_member_id" label="负责成员" selected={assignee ?? ""} placeholder="频道默认接话人"
+        <small>{draft.repository_ids?.length ? t("选仓任务需要支持系统沙箱的执行器。可逐仓审阅和合回改动。") :
+          t("独立工作树用于分开编辑。文件和命令权限由 CLI 管理。")}</small>
+        <PeoplePicker people={people} name="assignee_member_id" label={t("负责成员")} selected={assignee ?? ""} placeholder={t("频道默认接话人")}
           options={missing ? [[assignee!, unavailable], ...members] : members}
           onChange={id => change({ assignee_member_id: id })} />
       </div>
@@ -125,30 +126,34 @@ export function CreateTaskForm({ context, write, path, drafts, onSelect }: {
     <TaskDependencyField path={channelPath(context.scope!)} request={context.request} revision={context.revision}
       selected={draft.depends_on ?? []} disabled={write.busy} onChange={depends_on => change({ depends_on })} />
     {missing && !context.loadingMembers && <AlertBanner variant="danger" size="sm"
-      title="负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。" />}
+      title={t("负责成员已不可用，请在「说明、类型和负责人」中重新选择或改用频道默认接话人。")} />}
     {!write.busy && pending.length > 0 && <p role="status" className="task-create-pending">
-      {same ? "原请求尚未确认，可原样重试。" : "本频道有待确认的创建请求。使用当前草稿将另建子区。"}可在「写入待确认」中核对。
+      {same ? t("原请求尚未确认，可原样重试。可在「写入待确认」中核对。") : t("本频道有待确认的创建请求。使用当前草稿将另建子区。可在「写入待确认」中核对。")}
     </p>}
     <div className="button-row task-create-actions">
       {hasTaskContent(draft) && <Button ref={discardTrigger} type="button" variant="ghost" className="task-discard-trigger" disabled={write.busy} onClick={() => {
         discard.current?.showModal();
         keep.current?.focus();
-      }}>丢弃草稿</Button>}
-      {!draft.title.trim() && <small>请填写任务目标</small>}
-      <Submit busy={write.busy || !canSubmit} label={(same && !write.busy ? "重试" : "") + (waiting ? "创建并等待前置" : "创建并开始")} primary />
+      }}>{t("丢弃草稿")}</Button>}
+      {!draft.title.trim() && <small>{t("请填写任务目标")}</small>}
+      <Submit busy={write.busy || !canSubmit} label={same && !write.busy
+        ? waiting ? t("重试创建并等待前置") : t("重试创建并开始")
+        : waiting ? t("创建并等待前置") : t("创建并开始")} primary />
     </div>
-    <Dialog ref={discard} tone="danger" title="丢弃任务草稿？" aria-label="丢弃任务草稿" closeLabel="关闭丢弃草稿"
-      description={<>只清除{context.taskChannelName ? `「${context.taskChannelName}」频道` : "本频道"}的任务草稿。丢弃后无法恢复。聊天草稿将保留。</>} busy={write.busy}
+    <Dialog ref={discard} tone="danger" title={t("丢弃任务草稿？")} aria-label={t("丢弃任务草稿")} closeLabel={t("关闭丢弃草稿")}
+      description={context.taskChannelName
+        ? t("只清除「{0}」频道的任务草稿。丢弃后无法恢复。聊天草稿将保留。", context.taskChannelName)
+        : t("只清除本频道的任务草稿。丢弃后无法恢复。聊天草稿将保留。")} busy={write.busy}
       onCancel={event => { if (composing.current) event.preventDefault(); }}
       onKeyDown={event => { if (event.key === "Escape" && composing.current) event.preventDefault(); }}
       onClose={() => { discardTrigger.current?.focus({ preventScroll: true }); }}
       footer={<>
-        <Button variant="secondary" ref={keep} disabled={write.busy} onClick={() => discard.current?.close()}>继续编辑</Button>
+        <Button variant="secondary" ref={keep} disabled={write.busy} onClick={() => discard.current?.close()}>{t("继续编辑")}</Button>
         <Button variant="destructive" disabled={write.busy} onClick={() => {
           discard.current?.close();
           drafts.clear(path);
           onSelect();
-        }}>确认丢弃</Button>
+        }}>{t("确认丢弃")}</Button>
       </>} />
   </form>;
 }

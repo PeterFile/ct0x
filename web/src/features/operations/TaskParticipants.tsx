@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useState } from "react";
 import { Popover } from "../../ui/Popover";
 import { Avatar, AvatarGroup, MemberName } from "../../Avatar";
@@ -13,18 +14,23 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import "./task-participants.css";
 
-const participantStates: Partial<Record<string, MarkState>> = {
+const participantStates = {
   执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
   已回报: "completed", 已交付: "completed", 已回交: "transferred", 受阻: "blocked", 待核对: "awaiting_review",
   等待依赖: "queued", 等待子委派: "queued", 未交回: "blocked", 已停止: "stopped",
   已终止: "stopped", 已中断: "stopped", 未启动: "queued", 输出截断: "partial", 取消中: "stopped",
-};
+  执行结束: undefined, 负责人: undefined,
+} satisfies Record<string, MarkState | undefined>;
+
+function isParticipantState(status: string): status is keyof typeof participantStates {
+  return Object.hasOwn(participantStates, status);
+}
 
 export type ParticipantEntry = {
   id: string;
   member?: Member;
   name?: string;
-  role: "负责人" | "协作成员";
+  role: string;
   status: string;
   mark?: MarkState;
 };
@@ -50,14 +56,14 @@ export function buildParticipants(
   const ownerId = task.assignee_member_id;
   const entries = Array.from(activity.members, ([id, status]): ParticipantEntry => {
     const member = roster.get(id);
-    const role = id === ownerId ? "负责人" : "协作成员";
+    const known = isParticipantState(status);
     return {
       id,
       member,
       name: member ? names.get(id)?.recipient : undefined,
-      role,
-      status,
-      mark: participantStates[status],
+      role: id === ownerId ? t("负责人") : t("协作成员"),
+      status: known ? t(status) : status,
+      mark: known ? participantStates[status] : undefined,
     };
   });
   if (ownerId) {
@@ -79,14 +85,14 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
 
   const mood = taskStatusMood(task);
 
-  return <div className="task-participants" role="group" aria-label="参与成员">
-    <Popover portal aria-label="参与成员" className="participant-popover" align="start" width={268} gap={6} arrow={false}
+  return <div className="task-participants" role="group" aria-label={t("参与成员")}>
+    <Popover portal aria-label={t("参与成员")} className="participant-popover" align="start" width={268} gap={6} arrow={false}
       initialFocus="panel" open={open} onOpenChange={next => setOpenTaskId(next ? task.id : null)} isNestedOverlay={inNestedOverlay}
       trigger={
-        <button type="button" className="participant-stack-trigger" aria-label={`查看参与成员，共 ${entries.length} 人`}>
+        <button type="button" className="participant-stack-trigger" aria-label={t("查看参与成员，共 {0} 人", entries.length)}>
           <AvatarGroup people={entries.map(({ id, member, name }) => ({
             id,
-            name: open ? undefined : name ?? "成员不可见",
+            name: open ? undefined : name ?? t("成员不可见"),
             kind: member ? "member" : "system",
             mood: member ? mood : undefined,
             once: member ? task.id : undefined,
@@ -96,13 +102,13 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
       {({ close }) => <>
         <div className="participant-popover-header">
           <div className="participant-popover-title">
-            <h4>参与成员</h4>
+            <h4>{t("参与成员")}</h4>
             <Badge size="sm">{entries.length}</Badge>
           </div>
           <Button
             type="button"
             variant="icon" className="participant-popover-close"
-            aria-label="关闭参与成员列表"
+            aria-label={t("关闭参与成员列表")}
             onClick={close}
           >
             <Icon name="close" size={14} />
@@ -117,10 +123,10 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
                   <Avatar id={entry.id} size={22} kind="system" />
                   {entry.mark && <StatusMark state={entry.mark} />}
                 </span>
-                <span className="task-member-missing">{entry.role} 成员不可见{detail}</span>
+                <span className="task-member-missing">{t("{0} 成员不可见{1}", entry.role, detail)}</span>
               </li>;
             }
-            const name = entry.name ?? (entry.member.name || "成员");
+            const name = entry.name ?? (entry.member.name || t("成员"));
             const statusText = entry.status === entry.role ? "" : entry.status;
             return <li key={entry.id} className="participant-popover-item">
               <MemberProfileTrigger member={entry.member} label={entry.role + " " + name + detail}>

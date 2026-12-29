@@ -1,3 +1,4 @@
+import { setLocale } from "../../i18n";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites, request } from "../../api/client";
@@ -72,6 +73,24 @@ function mount(handle?: (call: Call) => Response | undefined, projectError?: str
 }
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+it("英文界面的建议筛选仍按原有状态查询并保留项目名称", async () => {
+  await setLocale("en-US");
+  try {
+    const statuses: string[] = [];
+    const { writes } = mount(({ path, params }) => {
+      if (path === suggestionsPath) statuses.push(params.get("status")!);
+    });
+    await screen.findByText("No suggestions pending review");
+    expect(screen.getByRole("option", { name: "清单" })).toBeInTheDocument();
+    fireEvent.click(tab("Deferred"));
+    await screen.findByText("No deferred suggestions");
+    expect(statuses).toEqual(["pending", "deferred"]);
+    expect(writes).toHaveLength(0);
+  } finally {
+    await setLocale("zh-CN");
+  }
+});
 
 it("项目、Bot 和频道错误分别播报，切换建议状态保留项目和静默空结果", async () => {
   const { writes } = mount(({ path }) => {

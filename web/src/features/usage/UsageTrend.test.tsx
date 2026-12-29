@@ -1,3 +1,4 @@
+import { setLocale } from "../../i18n";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { UsageTotals } from "../../api/usage";
@@ -101,4 +102,17 @@ it("全零时仍显示基线上的方点，区间内部缺日则与两侧断开"
   expect(points[1]).toHaveAccessibleName("2026-09-04 至 2026-09-06，0 Token，仅含 2 天记录");
   expect(points[1].querySelector("line")).toBeNull();
   expect(container.querySelectorAll("line")).toHaveLength(7);
+});
+
+it("英文趋势图切换日期时仍提交原始日期", async () => {
+  await setLocale("en-US");
+  try {
+    const onChange = vi.fn();
+    render(<UsageTrend days={[day("2026-12-20", 12650)]} onChange={onChange} />);
+    expect(screen.getByRole("region", { name: "Usage trend" })).toHaveTextContent("Token trend");
+    fireEvent.click(screen.getByRole("button", { name: "2026-12-20, 12,650 Token" }));
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-20", to: "2026-12-20" });
+  } finally {
+    await setLocale("zh-CN");
+  }
 });

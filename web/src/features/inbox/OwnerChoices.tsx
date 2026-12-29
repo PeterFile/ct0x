@@ -1,9 +1,10 @@
+import { t } from "../../i18n/schedules";
 import { useId } from "react";
 import type { AnswerInput, Decision, DecisionQuestion, Member } from "../../api/types";
 
 export function ownerPrompt(question: DecisionQuestion) {
   if (question.action === "choose_owner" && question.text === "没有可用的负责人，请检查成员和 Agent。" &&
-      !question.options?.some(option => option.effect === "assign")) return "没有可用的负责人，请检查频道成员和 Agent。";
+      !question.options?.some(option => option.effect === "assign")) return t("没有可用的负责人，请检查频道成员和 Agent。");
   return question.text;
 }
 
@@ -33,7 +34,7 @@ export function RequestedWork({ question }: { question: DecisionQuestion }) {
   const summary = task?.title && lines.some(text => text?.split("\n").includes("目标摘要：" + task.title));
   if (!task?.title && !lines.length) return null;
   return <div className="owner-context">
-    {task?.title && !summary && <p><span>拟办工作</span> {task.title}</p>}
+    {task?.title && !summary && <p><span>{t("拟办工作")}</span> {task.title}</p>}
     {lines.map((text, index) => <p key={index} className="decision-facts">{text}</p>)}
   </div>;
 }
@@ -48,16 +49,16 @@ export function OwnerChoices({ decision, members, selected, onSelect, failure }:
   const hasWorker = choices.some(({ option }) => option.effect === "assign");
   const stale = selected >= 0 && !choices.some(choice => choice.index === selected);
   return <fieldset disabled={!onSelect} aria-label={ownerPrompt(question)} className="owner-choices">
-    <legend className="sr-only">负责人或继续讨论</legend>
-    {failure ? <p role="alert">{failure}</p> : stale ? <p role="alert">原选择已不可用，请重新选择。</p> :
+    <legend className="sr-only">{t("负责人或继续讨论")}</legend>
+    {failure ? <p role="alert">{failure}</p> : stale ? <p role="alert">{t("原选择已不可用，请重新选择。")}</p> :
       !hasWorker && question.options?.some(option => option.effect === "assign") &&
-      <p role="alert">原候选成员已不可用，请核对频道成员和 Agent。</p>}
-    {hasWorker && <p id={hint}>选定成员并发送答复后，将分派任务。</p>}
+      <p role="alert">{t("原候选成员已不可用，请核对频道成员和 Agent。")}</p>}
+    {hasWorker && <p id={hint}>{t("选定成员并发送答复后，将分派任务。")}</p>}
     {choices.map(({ option, index }) => <label key={index} className="decision-option">
       <input type="radio" name="option" checked={selected === index} aria-describedby={option.effect === "assign" ? hint : undefined}
         onChange={() => onSelect?.(index)} />
-      <span>{choiceLabel(question, index)}{question.recommended === index && <strong>（建议）</strong>}
-        {option.effect === "dismiss" && option.label !== "继续讨论" && <small>继续讨论</small>}
+      <span>{choiceLabel(question, index)}{question.recommended === index && <strong>{t("（建议）")}</strong>}
+        {option.effect === "dismiss" && option.label !== "继续讨论" && <small>{t("继续讨论")}</small>}
       </span>
     </label>)}
   </fieldset>;

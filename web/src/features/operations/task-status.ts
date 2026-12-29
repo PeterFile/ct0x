@@ -1,10 +1,19 @@
+import { t } from "../../i18n/tasks";
 import type { AvatarMood } from "../../Avatar";
 import type { Task, TaskStatus } from "../../api/types";
 
 export const taskStates: Record<TaskStatus, string> = {
-  waiting_dependencies: "等待前置", dependency_failed: "前置失败",
-  queued: "待开始", running: "进行中", waiting_answer: "等待你", blocked: "已受阻", partial: "部分完成", awaiting_review: "部分完成 待审阅",
-  completed: "已完成", stopped: "已停止", failed: "执行失败",
+  get waiting_dependencies() { return t("等待前置"); },
+  get dependency_failed() { return t("前置失败"); },
+  get queued() { return t("待开始"); },
+  get running() { return t("进行中"); },
+  get waiting_answer() { return t("等待你"); },
+  get blocked() { return t("已受阻"); },
+  get partial() { return t("部分完成"); },
+  get awaiting_review() { return t("部分完成 待审阅"); },
+  get completed() { return t("已完成"); },
+  get stopped() { return t("已停止"); },
+  get failed() { return t("执行失败"); },
 };
 
 export function taskStatusState(task: Pick<Task, "pause_state" | "status">) {
@@ -14,8 +23,8 @@ export function taskStatusState(task: Pick<Task, "pause_state" | "status">) {
 }
 
 export function taskStatusLabel(task: Pick<Task, "pause_state" | "status">) {
-  if (task.pause_state === "requested") return "已请求暂停";
-  if (task.pause_state === "paused") return "已暂停";
+  if (task.pause_state === "requested") return t("已请求暂停");
+  if (task.pause_state === "paused") return t("已暂停");
   return taskStates[task.status];
 }
 

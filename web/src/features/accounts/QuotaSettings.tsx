@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useContext, useEffect, useId, useRef, useState } from "react";
 import { providerName, type ProviderAccount } from "../../api/accounts";
 import { quotasPath, type QuotaAlert, type QuotaReport } from "../../api/quotas";
@@ -24,17 +25,17 @@ function AlertRow({ alert, report, providers, write }: { alert: QuotaAlert; repo
   const state = useContext(Quotas);
   const titleId = useId();
   const item = report.items?.find(q => q.provider_id === alert.provider_id && q.account_id === alert.account_id);
-  const label = providerName(providers, alert.provider_id) + " " + (item?.label || "本机配置") + " " + quotaWindowName(alert.key);
+  const label = providerName(providers, alert.provider_id) + " " + (item?.label || t("本机配置")) + " " + quotaWindowName(alert.key);
   return <AlertBanner
     size="sm"
     variant={alert.threshold === 100 ? "danger" : "warning"}
-    title={<span id={titleId}>{label}已用 {percent(alert.used_percent)}，{alert.threshold === 100 ? "额度已耗尽" : `达到 ${alert.threshold}% 提醒线`}</span>}
+    title={<span id={titleId}>{t("{0}已用 {1}，{2}", label, percent(alert.used_percent), alert.threshold === 100 ? t("额度已耗尽") : t("达到 {0}% 提醒线", alert.threshold))}</span>}
     action={{
-      label: "知道了",
+      label: t("知道了"),
       disabled: write.busy,
       describedBy: titleId,
       onClick: async () => {
-        if (await write.send(quotasPath + "/dismiss", "POST", { id: alert.id }, "已关闭本次提醒。")) state?.reload();
+        if (await write.send(quotasPath + "/dismiss", "POST", { id: alert.id }, t("已关闭本次提醒。"))) state?.reload();
       },
     }}
   />;
@@ -85,21 +86,21 @@ export function useQuotaEditor(write: Write) {
 
 export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; editor: NonNullable<ReturnType<typeof useQuotaEditor>> }) {
   const { state: { data, error, reload }, write, disabled, monitoring, threshold, save } = editor;
-  return <Data data={data} error={error} label="额度" retry={reload} skeleton="rows">
-    {data && <section aria-label="额度监控" className="quota-settings">
+  return <Data data={data} error={error} label={t("额度")} retry={reload} skeleton="rows">
+    {data && <section aria-label={t("额度监控")} className="quota-settings">
       <div className="quota-controls">
         <Switch
           checked={monitoring}
           disabled={disabled}
-          label="额度低时提醒"
-          aria-description={monitoring ? "同一周期达到提醒线、95% 和 100% 时各提醒一次。" : "开启后自动刷新并提醒，关闭时仍可手动刷新。"}
+          label={t("额度低时提醒")}
+          aria-description={monitoring ? t("同一周期达到提醒线、95% 和 100% 时各提醒一次。") : t("开启后自动刷新并提醒，关闭时仍可手动刷新。")}
           onCheckedChange={checked => void save({ monitoring: checked, threshold })}
         />
         {monitoring && <div className="quota-threshold">
-          <span>已用达到</span>
+          <span>{t("已用达到")}</span>
           <NumberInput
             name="threshold"
-            aria-label="已用达到 % 时提醒"
+            aria-label={t("已用达到 % 时提醒")}
             unit="%"
             size="sm"
             disabled={disabled}
@@ -113,7 +114,7 @@ export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; 
               void save({ monitoring, threshold: next });
             }}
           />
-          <span>时提醒</span>
+          <span>{t("时提醒")}</span>
         </div>}
       </div>
       {monitoring && data.alerts?.map(alert => <AlertRow key={alert.id} alert={alert} report={data} providers={providers} write={write} />)}
@@ -121,7 +122,7 @@ export function QuotaSettings({ providers, editor }: { providers: DriverSpec[]; 
   </Data>;
 }
 
-const statuses = { ok: "", unknown: "暂未取得额度", login: "请重新登录", unsupported: "暂不支持查询额度" };
+const statuses = { ok: "", unknown: "暂未取得额度", login: "请重新登录", unsupported: "暂不支持查询额度" } as const;
 
 export function AccountUsage({ provider, account, write }: { provider: DriverSpec; account?: ProviderAccount; write: Write }) {
   const state = useContext(Quotas);
@@ -136,51 +137,51 @@ export function AccountUsage({ provider, account, write }: { provider: DriverSpe
     return () => window.clearInterval(timer);
   }, [hasReset]);
   if (!state?.data || !item) return null;
-  const label = (provider.display_name || provider.id) + " " + (account?.label || "本机配置");
+  const label = (provider.display_name || provider.id) + " " + (account?.label || t("本机配置"));
   const stale = Boolean(item.stale || state.error);
   const info = formatQuotaDetails(item, { includePlan: true });
   const threshold = state.data.threshold;
-  const statusText = statuses[item.status];
-  const captionText = [!account && "本机配置", statusText].filter(Boolean).join(" ");
+  const statusText = item.status === "ok" ? "" : t(statuses[item.status]);
+  const captionText = [!account && t("本机配置"), statusText].filter(Boolean).join(" ");
   const canRefresh = Boolean(provider.capabilities.quota) && item.status !== "unsupported";
 
   async function refresh() {
     const target = { provider_id: provider.id, account_id: account?.id ?? "" };
-    const result = await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, "已检查" + label + "的额度。");
+    const result = await write.send<QuotaReport>(quotasPath + "/refresh", "POST", target, t("已检查{0}的额度。", label));
     if (result) state?.reload();
   }
 
   return <div
     className={"quota-details" + (account ? "" : " quota-host")}
     role="group"
-    aria-label={label + "额度"}
-    aria-description={item.updated_at ? `更新于 ${formatDateTime(item.updated_at)}` : undefined}
+    aria-label={t("{0}额度", label)}
+    aria-description={item.updated_at ? t("更新于 {0}", formatDateTime(item.updated_at)) : undefined}
   >
     {(captionText || (stale && item.updated_at) || canRefresh) && <div className="quota-caption">
       <small>
         {captionText}
         {stale && item.updated_at && <>
           {captionText ? " " : ""}
-          <span>上次数据 </span>
+          <span>{t("上次数据 ")}</span>
           <TimeHint at={item.updated_at} short />
         </>}
       </small>
       {canRefresh && <Button type="button" variant="link" onClick={refresh}
-        disabled={write.busy} aria-label={"刷新" + label + "额度"}>刷新额度</Button>}
+        disabled={write.busy} aria-label={t("刷新{0}额度", label)}>{t("刷新额度")}</Button>}
     </div>}
-    {item.ordinary_usage_allowed === false && <span className="quota-unavailable">普通额度不可用</span>}
+    {item.ordinary_usage_allowed === false && <span className="quota-unavailable">{t("普通额度不可用")}</span>}
     {reportedWindows(item).map(w => {
       const title = quotaWindowName(w.key);
       const countdown = w.resets_at ? formatResetCountdown(w.resets_at, now) : undefined;
       return <div className="quota-window" key={w.key} data-low={w.used_percent >= threshold} data-spent={w.used_percent >= 100}>
         <span>{title}</span>
-        <Progress role="meter" aria-label={title + "剩余额度"} showValue={false} size="sm"
+        <Progress role="meter" aria-label={t("{0}剩余额度", title)} showValue={false} size="sm"
           tone={w.used_percent >= 100 ? "danger" : w.used_percent >= threshold ? "warning" : "accent"}
-          value={quotaRemainingPercent(w)} aria-valuetext={"已用 " + percent(w.used_percent) + "，剩余 " + remaining(w)} />
-        <span>剩余 {remaining(w)}</span>
+          value={quotaRemainingPercent(w)} aria-valuetext={t("已用 {0}，剩余 {1}", percent(w.used_percent), remaining(w))} />
+        <span>{t("剩余 {0}", remaining(w))}</span>
         {countdown ? (countdown.expired
           ? <span className="quota-reset-expired">{countdown.text}</span>
-          : <time dateTime={w.resets_at}>距重置 {countdown.text}</time>) : <span />}
+          : <time dateTime={w.resets_at}>{t("距重置 {0}", countdown.text)}</time>) : <span />}
       </div>;
     })}
     {info && <small>{info}</small>}

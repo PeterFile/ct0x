@@ -1,3 +1,4 @@
+import { t } from "../../i18n/schedules";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -31,10 +32,12 @@ import { QuestionCard, restoreQuestionDraft, type QuestionDraft } from "./Questi
 import { useAnswerPlace, type AnswerPlace } from "./AnswerWorkspace";
 import "./inbox.css";
 
-const labels: Record<Decision["kind"], string> = { decision: "业务决定", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" };
+const labels = { decision: "业务决定", unblock: "解除阻塞", clarification: "澄清", handover: "任务交接" } as const;
 const effects: Record<string, string> = {
-  dismiss: "继续讨论", cancel: "取消任务", handover: "任务交接",
-  continue_work: "继续工作",
+  get dismiss() { return t("继续讨论"); },
+  get cancel() { return t("取消任务"); },
+  get handover() { return t("任务交接"); },
+  get continue_work() { return t("继续工作"); },
 };
 const initial = { text: "", option: "", member: "", permanent: false, question: undefined as QuestionDraft | undefined };
 function readDraft(key: string, decision: Decision) {
@@ -64,7 +67,7 @@ export function useDecisionExpiry(deadline: number) {
 function DecisionTime({ value }: { value: string }) {
   const [expanded, setExpanded] = useState(false);
   return <Button type="button" variant="link" className="decision-time" aria-expanded={expanded}
-    aria-label={`创建于 ${formatDateTime(value)}`} onClick={() => setExpanded(!expanded)}>
+    aria-label={t("创建于 {0}", formatDateTime(value))} onClick={() => setExpanded(!expanded)}>
     <time dateTime={value}>{expanded ? formatDateTime(value) : formatShortDateTime(value)}</time>
   </Button>;
 }
@@ -85,7 +88,7 @@ function receiptSummary(decision: Decision) {
   if (decision.kind === "decision" && !decision.question.action && outcome && note?.startsWith(outcome + "，")) {
     note = note.slice(outcome.length + 1);
   }
-  const stages = { saved: "答复已保存", received: "答复已接收", resumed: "工作已恢复" };
+  const stages = { saved: t("答复已保存"), received: t("答复已接收"), resumed: t("工作已恢复") };
   return [stages[decision.answer_progress ?? "saved"], outcome,
     note === decision.question.options?.[index]?.label ? undefined : note].filter(Boolean).join(" ");
 }
@@ -124,7 +127,7 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
     return () => window.removeEventListener(localKey, synchronize);
   }, [localKey, decision]);
   const [sending, setSending] = useState(false);
-  const [failure, setFailure] = useState("");
+  const [failureReason, setFailure] = useState("");
   const [lookup, setLookup] = useState(0);
   const [saved, setSaved] = useState<Decision>();
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -138,7 +141,8 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
   const receipt = decision.status === "open" && saved?.id === decision.id && saved.version === decision.version ? saved : decision;
   const question = decision.question;
   const owner = question.action === "choose_owner";
-  const reselect = owner && failure === "原成员暂时无法接单，请重新选择负责人";
+  const reselect = owner && failureReason === "原成员暂时无法接单，请重新选择负责人";
+  const failure = reselect ? t("原成员暂时无法接单，请重新选择负责人") : failureReason;
   const prompt = question.action === "native_reply" ? questionTitle(question, draft.question?.index) : ownerPrompt(question);
   const handover = decision.kind === "handover";
   const unavailable = new Set(decision.unavailable_option_indices);
@@ -186,17 +190,18 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
   const canAnswer = transfer ? !transfer.stale && validHandover(decision, handoverBody, roster) :
     owner ? validOwnerChoice(decision, handoverBody, roster) : !!(text || selectedOption);
   const target = chosenMember && transfer?.names.get(chosenMember)?.recipient;
-  const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? "确认取消后，任务将终止。" :
-    selectedOption?.effect === "dismiss" ? "答复后保留当前负责人。" :
-      target ? `交给${target}接手${permanent ? "并转为固定成员" : ""}，答复时将核验接手资格。` : "答复时将核验接手资格。");
+  const consequence = transfer && canAnswer && (selectedOption?.effect === "cancel" ? t("确认取消后，任务将终止。") :
+    selectedOption?.effect === "dismiss" ? t("答复后保留当前负责人。") :
+      target ? permanent ? t("交给{0}接手并转为固定成员，答复时将核验接手资格。", target) :
+        t("交给{0}接手，答复时将核验接手资格。", target) : t("答复时将核验接手资格。"));
   const busy = sending || editor.saving;
-  const waitingLabel = waiting && !busy && !pending && !expired && !invalid && receipt.status === "open" ? "等待回答" : undefined;
+  const waitingLabel = waiting && !busy && !pending && !expired && !invalid && receipt.status === "open" ? t("等待回答") : undefined;
   const privateChat = decision.relay === "direct_chat";
   const authorId = privateChat ? decision.bot_id : decision.author_member_id;
   const kind = privateChat ? "member" : authorId === "user" ? "user" : !authorId || authorId === "platform" ? "system" : "member";
-  const author = privateChat ? decision.author_name || direct?.bot_name || "Bot" : kind === "system" ? "平台" : kind === "user" ? "你" :
-    members?.find(member => member.id === authorId)?.name || decision.author_name || "频道成员";
-  const origin = privateChat ? ["私聊 " + (direct?.title || decision.direct_chat_title), direct?.project_name || decision.project_name].filter(Boolean).join(" / ") :
+  const author = privateChat ? decision.author_name || direct?.bot_name || "Bot" : kind === "system" ? t("平台") : kind === "user" ? t("你") :
+    members?.find(member => member.id === authorId)?.name || decision.author_name || t("频道成员");
+  const origin = privateChat ? [t("私聊 {0}", direct?.title || decision.direct_chat_title), direct?.project_name || decision.project_name].filter(Boolean).join(" / ") :
     [receipt.project_name ?? decision.project_name, receipt.channel_name ?? decision.channel_name].filter(Boolean).join(" / ");
 
   function update(next: typeof draft) {
@@ -239,7 +244,7 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         ...(privateChat && { answerOrigin: { bot_id: decision.bot_id, project_id: decision.project_id, author_turn_id: decision.author_turn_id } }),
       });
       if (!confirmedAnswer(path, body, result, decision) || (owner && !confirmReceipt?.(result))) {
-        setFailure("服务尚未确认作答。");
+        setFailure(t("服务尚未确认作答。"));
         return;
       }
       if (body.chat_source) clearSentAnswer(path, body);
@@ -248,15 +253,16 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
       window.dispatchEvent(new CustomEvent(localKey, { detail: result }));
       onAnswer(result);
     } catch (error) {
-      setFailure(error instanceof ApiError && !error.status && pendingDecisionAnswer(decision, pendingWrites()) ? "" : errorText(error));
       if (owner && error instanceof ApiError && error.status === 412 && error.message === "原成员暂时无法接单，请重新选择负责人") {
+        setFailure(error.message);
         update({ ...draft, option: "" });
         onAnswer();
         return;
       }
+      setFailure(error instanceof ApiError && !error.status && pendingDecisionAnswer(decision, pendingWrites()) ? "" : errorText(error));
       if (error instanceof ApiError && [403, 404, 409, 412].includes(error.status)) {
         setInvalid(true);
-        onAnswer(undefined, "本次答复未生效，请核对最新事项和已答回执。" + errorText(error));
+        onAnswer(undefined, t("本次答复未生效，请核对最新事项和已答回执。{0}", errorText(error)));
       }
     } finally {
       setSending(false);
@@ -266,19 +272,20 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
 
   const inbox = place === "inbox";
   const list = place === "list" && collapsed;
-  const location = decision.subarea_id ? areaName ? `子区 ${areaName}` : "来自子区" : "主频道";
-  const answerLink = `到${privateChat ? "私聊" : "频道"}${pending || invalid || expired || readFailed ? "核对" : "作答"}`;
-  const receiptLink = !receipt.answer_message_id ? "查看原提问" : privateChat ? "查看私聊答复" : "查看原频道答复";
+  const location = decision.subarea_id ? areaName ? t("子区 {0}", areaName) : t("来自子区") : t("主频道");
+  const answerLink = pending || invalid || expired || readFailed ?
+    (privateChat ? t("到私聊核对") : t("到频道核对")) : (privateChat ? t("到私聊作答") : t("到频道作答"));
+  const receiptLink = !receipt.answer_message_id ? t("查看原提问") : privateChat ? t("查看私聊答复") : t("查看原频道答复");
   function edit() {
     onChoose?.();
     editor.edit();
   }
   const source = (origin || onOrigin || onOriginal) && <header className="decision-origin">
-    {reminder && <strong className="inbox-reminder">本次提醒</strong>}
+    {reminder && <strong className="inbox-reminder">{t("本次提醒")}</strong>}
     {privateChat ? <span>{origin}</span> : list ? <span>{location}</span> :
-      inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || "来自子区" : "主频道"}</span> :
+      inbox && decision.channel_id ? <span aria-description={origin}>{decision.subarea_id ? areaName || t("来自子区") : t("主频道")}</span> :
       origin && <span><Icon name={decision.channel_id ? "hash" : "folder"} size={16} />{origin}</span>}
-    {onOriginal && <Button type="button" variant="link" onClick={onOriginal}>查看原提问</Button>}
+    {onOriginal && <Button type="button" variant="link" onClick={onOriginal}>{t("查看原提问")}</Button>}
     {onOrigin && (!onOriginal || !answered || receipt.answer_message_id && receipt.answer_message_id !== decision.source_message_id) &&
       <Button type="button" variant="link" onClick={() => onOrigin(receipt)}>
       {answered ? receiptLink : answerLink}
@@ -289,9 +296,9 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
     const part = draft.question;
     const choices = part?.answers.flatMap((answer, index) => answer.option_ids?.map(id =>
       question.items?.[index]?.options.find(option => option.id === id)?.label).filter(Boolean) ?? []);
-    const selection = (selectedOption && choiceLabel(question, optionIndex)) || choices?.join("、") || target;
+    const selection = (selectedOption && choiceLabel(question, optionIndex)) || choices?.join(t("、")) || target;
     const unsent = selection || chosenMember || text || part?.text.trim() || part?.answers.some(answer => answer.text?.trim());
-    const state = busy ? "正在发送答复…" : pending ? "答复待确认" : unsent ? [selection, "未发送"].filter(Boolean).join(" ") : waitingLabel ?? "待答";
+    const state = busy ? t("正在发送答复…") : pending ? t("答复待确认") : unsent ? [selection, t("未发送")].filter(Boolean).join(" ") : waitingLabel ?? t("待答");
     const chooseTitle = !pending && (inbox || list && !editor.duplicate);
     const locate = editor.locate && !onOriginal && (place === "task" || place === "list" || place === "summary");
     return <Card ref={card} tabIndex={-1} className="decision-card decision-compact" aria-label={inbox || list ? origin : undefined}>
@@ -299,16 +306,16 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
       <div className="decision-compact-row">
         {place !== "channel" && place !== "subarea" && <span className="decision-compact-author">{author}</span>}
         {list && <span className="decision-location">{location}</span>}
-        {(question.permission || handover) && <span className="decision-risk">{question.permission ? "单次操作确认" : "任务交接"}</span>}
-        {chooseTitle ? <button type="button" className="decision-title" aria-description={list ? "展开并在侧栏作答" : "展开并在收件箱作答"}
+        {(question.permission || handover) && <span className="decision-risk">{question.permission ? t("单次操作确认") : t("任务交接")}</span>}
+        {chooseTitle ? <button type="button" className="decision-title" aria-description={list ? t("展开并在侧栏作答") : t("展开并在收件箱作答")}
           disabled={busy} onClick={edit}>{prompt}<Icon name="down" size={14} /></button> :
           <strong>{prompt}</strong>}
         <span className="decision-compact-state">{state}</span>
       </div>
       {(!chooseTitle || locate) && <div className="decision-compact-actions">
-        {locate && <Button type="button" variant="link" onClick={editor.locate}>定位原题</Button>}
+        {locate && <Button type="button" variant="link" onClick={editor.locate}>{t("定位原题")}</Button>}
         {!chooseTitle && <Button type="button" variant="link" disabled={busy} onClick={edit}>
-          {pending ? "核对原答复" : editor.duplicate ? "在此作答" : "作答"}
+          {pending ? t("核对原答复") : editor.duplicate ? t("在此作答") : t("作答")}
         </Button>}
       </div>}
       {failure && <p role="alert">{failure}</p>}
@@ -316,12 +323,12 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
   }
   const versionNeeded = !!pending || invalid || handover;
   const metadata = <div className="decision-metadata">
-    {versionNeeded && <span>事项版本 {decision.version}</span>}
-    {versionNeeded && decision.task_revision !== undefined && <span>任务版本 {decision.task_revision}</span>}
+    {versionNeeded && <span>{t("事项版本 {0}", decision.version)}</span>}
+    {versionNeeded && decision.task_revision !== undefined && <span>{t("任务版本 {0}", decision.task_revision)}</span>}
     <TechnicalFacts rows={[
-      ["私聊 ID", privateChat ? decision.direct_chat_id : undefined],
-      ["事项 ID", decision.id], ["项目 ID", decision.project_id], ["频道 ID", decision.channel_id], ["任务 ID", decision.task_id],
-      ["事项版本", versionNeeded ? undefined : decision.version], ["任务版本", versionNeeded ? undefined : decision.task_revision],
+      [t("私聊 ID"), privateChat ? decision.direct_chat_id : undefined],
+      [t("事项 ID"), decision.id], [t("项目 ID"), decision.project_id], [t("频道 ID"), decision.channel_id], [t("任务 ID"), decision.task_id],
+      [t("事项版本"), versionNeeded ? undefined : decision.version], [t("任务版本"), versionNeeded ? undefined : decision.task_revision],
     ]} />
   </div>;
   const identity = <div className="decision-author">
@@ -330,7 +337,7 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         <Avatar id={authorId || decision.id} kind={kind} size={20} />}
       <MemberName id={kind === "member" ? authorId : undefined} distinguish>{author}</MemberName>
     </>}
-    <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? "CLI 操作确认" : privateChat ? "私聊提问" : labels[decision.kind]}</span>
+    <span className="decision-kind" data-permission={question.permission || undefined}>{question.permission ? t("CLI 操作确认") : privateChat ? t("私聊提问") : t(labels[decision.kind])}</span>
     {(!inline || answered) && decision.created_at && <DecisionTime value={decision.created_at} />}
     {(!inline || versionNeeded) && (!answered || detailsOpen) && metadata}
   </div>;
@@ -351,14 +358,14 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         <h3>{prompt}</h3><span>{waitingLabel}</span>
       </div> : <h3 tabIndex={inbox ? -1 : undefined}>{transfer?.question ?? prompt}</h3>}
       {transfer?.scope && !answered && <p className="handover-scope">{transfer.scope}</p>}
-      {transfer?.stale && !answered && <p role="alert">任务版本或状态已变化，请核对最新任务和交接事项。</p>}
-      {original.error && !answered && <p role="alert">任务读取失败　{original.error}</p>}
+      {transfer?.stale && !answered && <p role="alert">{t("任务版本或状态已变化，请核对最新任务和交接事项。")}</p>}
+      {original.error && !answered && <p role="alert">{t("任务读取失败　{0}", original.error)}</p>}
       {!owner && question.facts && (!question.permission || !answered) && <p className="decision-facts">{question.facts}</p>}
       {receipt.answers?.length ? <p className="question-answers">{receipt.answer_text}</p> : null}
       {(expired || invalid) && !answered && <div>
-        <p role="status">{expired ? "问题已过期，无法作答。" : "问题已失效，请核对最新事项。"}</p>
+        <p role="status">{expired ? t("问题已过期，无法作答。") : t("问题已失效，请核对最新事项。")}</p>
         {pendingAnswer ? <OriginalAnswer decision={decision} input={pendingAnswer} members={members} /> :
-          (draft.text || selectedOption) && <p className="decision-facts">未发送　{[selectedOption?.label, draft.text].filter(Boolean).join(" ")}</p>}
+          (draft.text || selectedOption) && <p className="decision-facts">{t("未发送　{0}", [selectedOption?.label, draft.text].filter(Boolean).join(" "))}</p>}
       </div>}
       {receipt.status === "open" && !expired && !invalid && (busy ? <>
         {owner ? <>
@@ -366,17 +373,17 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
           {(pendingAnswer?.text || draft.text) && <p>{pendingAnswer?.text || draft.text}</p>}
         </> : <p>{pendingAnswer ? answerSummary(pendingAnswer, question) : [selectedOption?.label || target, draft.text].filter(Boolean).join(" ")}</p>}
         {consequence && <p>{consequence}</p>}
-        <p role="status">正在发送答复…</p>
+        <p role="status">{t("正在发送答复…")}</p>
       </> : pendingAnswer ?
         <OriginalAnswer decision={decision} members={roster} input={pendingAnswer} inChat={inline}
           onRetry={transfer?.stale ? undefined : () => void sendAnswer(pendingAnswer)} /> :
         <form className="ws-form decision-form" onFocusCapture={editor.retain} onSubmit={event => { event.preventDefault(); void answer(); }}>
         {owner && <OwnerChoices decision={decision} members={roster} selected={optionIndex} failure={reselect ? failure : undefined}
           onSelect={index => { setFailure(""); update({ ...draft, option: String(index), member: "" }); }} />}
-        {!handover && !owner && !!question.options?.length && <fieldset aria-label={question.text}><legend className="sr-only">选项</legend>
+        {!handover && !owner && !!question.options?.length && <fieldset aria-label={question.text}><legend className="sr-only">{t("选项")}</legend>
           {question.options.map((option, index) => unavailable.has(index) ? null : <label key={index} className="decision-option">
             <input type="radio" name="option" checked={optionIndex === index} onChange={() => update({ ...draft, option: String(index), member: "" })} />
-            <span>{option.label}{question.recommended === index && <strong>（建议）</strong>}
+            <span>{option.label}{question.recommended === index && <strong>{t("（建议）")}</strong>}
               {option.effect && (effects[option.effect] ?? option.effect) !== option.label && question.action !== "handover_task" &&
                 <small>{effects[option.effect] ?? option.effect}</small>}</span>
           </label>)}
@@ -384,22 +391,22 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
         {transfer && <HandoverChoices decision={decision} info={transfer} draft={draft} members={roster}
           loading={load && choices.revision !== decision.version + lookup} error={choices.error}
           load={() => setLookup(previous => previous + 1)} update={values => update({ ...draft, ...values })} />}
-        <Textarea className="answer-note" aria-label="答复" autoGrow={false} rows={question.options?.length ? 1 : 3}
-          label={owner ? "补充说明（选填）" : handover ? "交接补充（选填）" : question.options?.length ? draft.text && "补充或另答" : "答复"}
-          placeholder={owner ? undefined : handover ? "补充交接说明" : question.options?.length ? "补充或另答" : "写下你的答复"}
+        <Textarea className="answer-note" aria-label={t("答复")} autoGrow={false} rows={question.options?.length ? 1 : 3}
+          label={owner ? t("补充说明（选填）") : handover ? t("交接补充（选填）") : question.options?.length ? draft.text && t("补充或另答") : t("答复")}
+          placeholder={owner ? undefined : handover ? t("补充交接说明") : question.options?.length ? t("补充或另答") : t("写下你的答复")}
           value={draft.text} onValueChange={text => update({ ...draft, text })} />
         {consequence && selectedOption?.effect !== "cancel" && <p className="handover-consequence">{consequence}</p>}
         {handover && (draft.option !== "" || draft.member) && !canAnswer && !transfer?.stale &&
-          <p role="alert">请重新核对接手人和当前选项。</p>}
+          <p role="alert">{t("请重新核对接手人和当前选项。")}</p>}
         <div className="button-row">
           {(selectedOption || (owner && draft.option !== "") || (handover && (draft.member || draft.option !== ""))) && <Button type="button" variant="link" className="decision-clear"
-            onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>清除选择</Button>}
+            onClick={() => update({ ...draft, member: "", option: "", permanent: false })}>{t("清除选择")}</Button>}
           {selectedOption?.effect === "cancel" && handover
-            ? <Button type="submit" variant="destructive" disabled={!canAnswer}>确认取消任务</Button>
-            : <Button type="submit" variant="primary" disabled={!canAnswer}>确认答复</Button>}
+            ? <Button type="submit" variant="destructive" disabled={!canAnswer}>{t("确认取消任务")}</Button>
+            : <Button type="submit" variant="primary" disabled={!canAnswer}>{t("确认答复")}</Button>}
         </div>
       </form>)}
-      {receipt.status === "withdrawn" && <p className="muted">事项已撤回</p>}
+      {receipt.status === "withdrawn" && <p className="muted">{t("事项已撤回")}</p>}
       {failure && !reselect && <p role="alert">{failure}</p>}
     </div>
   );
@@ -410,8 +417,8 @@ export function DecisionCard({ decision, direct, unavailable: readFailed, task, 
       chevron={false} label={<>
         <Icon name="check" size={14} />
         <span role="status">{receiptSummary(receipt)}</span>
-        {receipt.answered_at && <time dateTime={receipt.answered_at}>答复于 {detailsOpen ?
-          formatDateTime(receipt.answered_at) : formatShortDateTime(receipt.answered_at)}</time>}
+        {receipt.answered_at && <time dateTime={receipt.answered_at}>{t("答复于 {0}", detailsOpen ?
+          formatDateTime(receipt.answered_at) : formatShortDateTime(receipt.answered_at))}</time>}
         <Icon name="down" size={14} />
       </>}>
       {body}
@@ -428,7 +435,7 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
   const heading = useRef<HTMLElement>(null);
   const receipts = usePage<Decision>({ members: [], request, revision }, open ? query(`${api}/me/pending-decisions`, {
     project_id: scope.project_id, channel_id: scope.channel_id, status: "answered",
-  }) : "", undefined, false, "下一页回执", "回到回执首页");
+  }) : "", undefined, false, t("下一页回执"), t("回到回执首页"));
   const page = useRef(receipts.before);
   useLayoutEffect(() => {
     if (page.current === receipts.before) return;
@@ -441,13 +448,13 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
     item.status === "answered" && item.id);
   const mismatch = items?.length !== receipts.data?.items.length;
   return <Disclosure variant="plain" className="channel-receipts" onToggle={event => setOpen(event.currentTarget.open)}
-    chevron={false} summaryProps={{ ref: heading }} label={<><Icon name="down" size={14} />本频道已答回执</>}>
+    chevron={false} summaryProps={{ ref: heading }} label={<><Icon name="down" size={14} />{t("本频道已答回执")}</>}>
     {open && <>
-      <Data {...receipts} label="频道答复回执">
-        {mismatch && <AlertBanner size="sm" variant="warning" title="有回执与当前频道或答复状态不符，已隐藏。"
-          action={{ label: "重新读取频道答复回执", disabled: receipts.loading, onClick: receipts.retry }} />}
+      <Data {...receipts} label={t("频道答复回执")}>
+        {mismatch && <AlertBanner size="sm" variant="warning" title={t("有回执与当前频道或答复状态不符，已隐藏。")}
+          action={{ label: t("重新读取频道答复回执"), disabled: receipts.loading, onClick: receipts.retry }} />}
         {!mismatch && !items?.length && <EmptyState compact announce={false} variant="no-results"
-          title={receipts.before || receipts.data?.next_cursor ? "本页没有已答回执" : "暂无已答回执"} />}
+          title={receipts.before || receipts.data?.next_cursor ? t("本页没有已答回执") : t("暂无已答回执")} />}
         {items?.map(item => <DecisionCard key={item.id + ":" + item.version} decision={item} members={members} collapsed
           onOriginal={item.source_message_id ? () => onOriginal(item) : undefined}
           onOrigin={item.answer_message_id ? onOrigin : undefined} onAnswer={onAnswer} />)}
@@ -457,8 +464,8 @@ export function ChannelReceipts({ scope, revision, members, onOrigin, onOriginal
   </Disclosure>;
 }
 
-const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处理", answered: "已答回执" };
-const empty = { unread: "暂无未读消息", mentions: "暂无未读提及", pending: "暂无待决事项", answered: "暂无已答回执" };
+const tabs = { unread: "未读消息", mentions: "提及", pending: "待我处理", answered: "已答回执" } as const;
+const empty = { unread: "暂无未读消息", mentions: "暂无未读提及", pending: "暂无待决事项", answered: "暂无已答回执" } as const;
 
 type InboxProps = {
   activeTab?: InboxTab;
@@ -504,16 +511,16 @@ function InboxDecisions({ row, target, reminder, onChoose, summary, onAnswer, on
 export function InboxTrigger({ count, summary, open, onOpen, unreadError, decisionError }: {
   count: number; summary: InboxSummary; open: boolean; onOpen: () => void; unreadError?: string; decisionError?: string;
 }) {
-  const label = [unreadError ? "未读消息读取失败" : `未读消息 ${summary.unread} 条`, decisionError ? "待答读取失败" : `待我处理 ${count} 项`].join("，");
-  return <button type="button" className="notification-button inbox-trigger" aria-label="收件箱"
+  const label = [unreadError ? t("未读消息读取失败") : t("未读消息 {0} 条", summary.unread), decisionError ? t("待答读取失败") : t("待我处理 {0} 项", count)].join(t("，"));
+  return <button type="button" className="notification-button inbox-trigger" aria-label={t("收件箱")}
     aria-description={label} data-route="inbox" aria-haspopup="dialog" aria-expanded={open}
     onMouseDown={event => event.preventDefault()} onClick={onOpen}>
     <Icon name="inbox" size={16} />
-    <span className="inbox-trigger-label">收件箱</span>
-    {unreadError ? <span className="inbox-unread">未读未知</span> : summary.unread > 0 &&
-      <span className="inbox-unread" role="status" aria-live="off" aria-label={`未读消息：${summary.unread}`}>未读 {summary.unread}</span>}
-    {decisionError ? <span className="notification-count">待答未知</span> : count > 0 &&
-      <span className="notification-count" role="status" aria-live="off" aria-label={`待我处理：${count}`}>待答 {count}</span>}
+    <span className="inbox-trigger-label">{t("收件箱")}</span>
+    {unreadError ? <span className="inbox-unread">{t("未读未知")}</span> : summary.unread > 0 &&
+      <span className="inbox-unread" role="status" aria-live="off" aria-label={t("未读消息：{0}", summary.unread)}>{t("未读 {0}", summary.unread)}</span>}
+    {decisionError ? <span className="notification-count">{t("待答未知")}</span> : count > 0 &&
+      <span className="notification-count" role="status" aria-live="off" aria-label={t("待我处理：{0}", count)}>{t("待答 {0}", count)}</span>}
   </button>;
 }
 
@@ -536,10 +543,10 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
     return () => observer.disconnect();
   }, [open]);
   const { project_name: project, channel_name: name, subarea_name: area } = row.origin;
-  const label = row.direct ? "私聊 " + row.direct.title : [project, name, area].filter(Boolean).join(" / ");
-  const count = row.count ? (tab === "answered" ? `本页 ${row.count}` : row.count) : "写入待确认";
-  const detail = !row.count ? "写入待确认" : tab === "answered" ? `本页 ${row.count} 项` :
-    row.waiting ? `${row.count} 项可答，${row.waiting} 项待确认` : `${row.count} 项`;
+  const label = row.direct ? t("私聊 {0}", row.direct.title) : [project, name, area].filter(Boolean).join(" / ");
+  const count = row.count ? (tab === "answered" ? t("本页 {0}", row.count) : row.count) : t("写入待确认");
+  const detail = !row.count ? t("写入待确认") : tab === "answered" ? t("本页 {0} 项", row.count) :
+    row.waiting ? t("{0} 项可答，{1} 项待确认", row.count, row.waiting) : t("{0} 项", row.count);
   return <div className="inbox-channel" ref={container}>
     <div className="inbox-row">
       <button type="button" className="inbox-expand" aria-label={label} aria-expanded={open}
@@ -548,12 +555,12 @@ function ChannelRow({ row, tab, expanded, busy, onMark, children }: {
         {row.direct ? <>
           <BotPortrait bot={{ id: row.direct.bot_id, avatar: row.direct.bot_avatar }} size={20} />
           <strong>{[row.direct.title, row.direct.bot_name, row.direct.project_name].filter(Boolean).join(" · ")}</strong>
-        </> : <strong>{!name && <Icon name="folder" size={14} />}{name || project || "未命名项目"}{area && " " + area}</strong>}
+        </> : <strong>{!name && <Icon name="folder" size={14} />}{name || project || t("未命名项目")}{area && " " + area}</strong>}
         <span className="inbox-count" data-waiting={!!row.waiting || undefined}>{count}
-          {row.count > 0 && row.waiting > 0 && ` 可答 ${row.waiting} 待确认`}</span>
+          {row.count > 0 && row.waiting > 0 && t(" 可答 {0} 待确认", row.waiting)}</span>
       </button>
-      {onMark && <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={busy} aria-label={`标为已读 ${label}`} onClick={onMark}>
-        <Icon name="check" size={14} />标为已读
+      {onMark && <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={busy} aria-label={t("标为已读 {0}", label)} onClick={onMark}>
+        <Icon name="check" size={14} />{t("标为已读")}
       </Button>}
     </div>
     {open && <div className="inbox-detail">{children}</div>}
@@ -595,7 +602,7 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
   }, [result]);
   const totals = { unread: summary.unread, mentions: summary.mentions, pending: count, answered: 0 };
   const categories = (Object.keys(tabs) as InboxTab[]).map(value => ({
-    value, label: tabs[value], count: totals[value] || undefined,
+    value, label: t(tabs[value]), count: totals[value] || undefined,
   }));
 
   const [prior] = useState(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body
@@ -618,12 +625,12 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
       ...(channels.length ? [{ path: `${api}/me/inbox/read`, body: inboxReadBody(channels) }] : []),
       ...chats.map(chat => ({ path: directPath(chat.id) + "/read", body: { through_message_id: chat.last_message_id } })),
     ];
-    const label = !source ? "全部未读消息" : "bot_id" in source ? "私聊 " + source.title :
+    const label = !source ? t("全部未读消息") : "bot_id" in source ? t("私聊 {0}", source.title) :
       [source.project_name, source.channel_name, source.subarea_name].filter(Boolean).join(" / ");
     setMark(label);
     setResult(undefined);
     for (const { path, body } of targets) {
-      const saved = await write.send(path, "POST", body, source ? `${label} 已标为已读` : "已标为已读", error => {
+      const saved = await write.send(path, "POST", body, source ? t("{0} 已标为已读", label) : t("已标为已读"), error => {
         setResult(error instanceof ApiError && (!error.status || error.status >= 500) ? "unknown" : "failed");
         if (error instanceof ApiError && [403, 404, 409].includes(error.status)) onRead();
       });
@@ -637,47 +644,47 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     ? Array.from(sections, ([project, section]) => ({ id: "project-" + project, label: section.name, count: section.count }))
     : [];
   if (sources.length && direct.length) {
-    sources.unshift({ id: "direct", label: "私聊", count: direct.reduce((sum, chat) => sum + chat.unread, 0) });
+    sources.unshift({ id: "direct", label: t("私聊"), count: direct.reduce((sum, chat) => sum + chat.unread, 0) });
   }
   const selectedSource = sources.length > 1 && sources.some(group => group.id === source) ? source : "all";
   if (source !== selectedSource) setSource(selectedSource);
   const visibleSections = Array.from(sections).filter(([project]) => selectedSource === "all" || selectedSource === "project-" + project);
   const content = <>
-    {messages && (write.busy ? <p role="status">正在标为已读　{mark}</p> : result && <>
+    {messages && (write.busy ? <p role="status">{t("正在标为已读　{0}", mark)}</p> : result && <>
       {write.feedback}
-      {result === "unknown" && <p>可到工作区设置的「写入待确认」核对原已读范围。</p>}
+      {result === "unknown" && <p>{t("可到工作区设置的「写入待确认」核对原已读范围。")}</p>}
     </>)}
-    {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={"私聊未读消息读取失败，" + directError} />}
-    {direct.length > 0 && (selectedSource === "all" || selectedSource === "direct") && <section className="inbox-project" aria-label="私聊">
-      <h2><strong>私聊</strong></h2>
+    {tab === "unread" && directError && <AlertBanner size="sm" variant="danger" title={t("私聊未读消息读取失败，{0}", directError)} />}
+    {direct.length > 0 && (selectedSource === "all" || selectedSource === "direct") && <section className="inbox-project" aria-label={t("私聊")}>
+      <h2><strong>{t("私聊")}</strong></h2>
       {direct.map(chat => <div className="inbox-row" key={chat.id}>
-        <button type="button" className="inbox-expand" aria-label={`私聊 ${chat.title}`}
-          aria-description={`${chat.bot_name}，${chat.unread} 条未读`}
+        <button type="button" className="inbox-expand" aria-label={t("私聊 {0}", chat.title)}
+          aria-description={t("{0}，{1} 条未读", chat.bot_name, chat.unread)}
           onClick={() => onDirect?.(chat.id, chat.first_unread_message_id ?? chat.last_message_id!)}>
           <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />
           <strong>{chat.title}</strong>
           <span className="inbox-count">{chat.unread}</span>
         </button>
-        <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={write.busy} aria-label={`标为已读 私聊 ${chat.title}`}
-          onClick={() => void markRead(chat)}><Icon name="check" size={14} />标为已读</Button>
+        <Button type="button" variant="ghost" size="xs" className="inbox-mark" disabled={write.busy} aria-label={t("标为已读 私聊 {0}", chat.title)}
+          onClick={() => void markRead(chat)}><Icon name="check" size={14} />{t("标为已读")}</Button>
       </div>)}
     </section>}
-    {!messages && directError && <AlertBanner size="sm" variant="danger" title="私聊读取失败，暂时无法核对私聊问题。"
-      action={onRefresh ? { label: "重新读取私聊", onClick: onRefresh } : undefined} />}
-    <Data data={messages ? !loading || undefined : decisions} error={failure} label={tabs[tab]}
+    {!messages && directError && <AlertBanner size="sm" variant="danger" title={t("私聊读取失败，暂时无法核对私聊问题。")}
+      action={onRefresh ? { label: t("重新读取私聊"), onClick: onRefresh } : undefined} />}
+    <Data data={messages ? !loading || undefined : decisions} error={failure} label={t(tabs[tab])}
       retry={tab === "answered" ? receipts.retry : tab === "pending" ? onRefresh : undefined} loading={receipts.loading}>
-      {missing && <p className="inbox-missing" role="status">未找到原版本的问题。请查待答或已答回执。</p>}
+      {missing && <p className="inbox-missing" role="status">{t("未找到原版本的问题。请查待答或已答回执。")}</p>}
       {!failure && !missing && sections.size === 0 && !direct.length && !(tab !== "mentions" && directError) &&
         <EmptyState compact announce={false} variant="no-results" align="center" className="inbox-empty"
-          title={tab === "answered" && receipts.before ? "本页没有已答回执" : empty[tab]} />}
+          title={tab === "answered" && receipts.before ? t("本页没有已答回执") : t(empty[tab])} />}
       {!failure && visibleSections.map(([project, section]) => <section key={project} className="inbox-project" aria-label={section.name}>
         <h2>
           <span className="inbox-avatar" aria-hidden="true" style={{ backgroundColor: marks.get(project)?.color }}>
             {project === directChatsPath ? <Icon name="thread" size={15} /> : marks.get(project)?.text ?? section.name.slice(0, 2)}
           </span>
           <strong tabIndex={0}>{section.name}</strong>
-          {section.waiting > 0 ? <span>可答 {section.count} 答复待确认 {section.waiting}</span> :
-            sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" && "本页 "}{section.count}</span>}
+          {section.waiting > 0 ? <span>{t("可答 {0} 答复待确认 {1}", section.count, section.waiting)}</span> :
+            sections.size > 1 && section.rows.size > 1 && <span>{tab === "answered" ? t("本页 {0}", section.count) : section.count}</span>}
         </h2>
         {Array.from(section.rows, ([path, row]) => {
           const channel = summary.byPath.get(path);
@@ -699,21 +706,21 @@ export function Inbox({ items, count, waiting, error, revision, receiptRevision 
     </Data>
   </>;
 
-  return <DialogSurface open ref={dialog} trigger={prior} className="inbox-popover" aria-label="收件箱" onDismiss={onClose}>
+  return <DialogSurface open ref={dialog} trigger={prior} className="inbox-popover" aria-label={t("收件箱")} onDismiss={onClose}>
     <div className="inbox-panel">
       <header>
-        <h1>收件箱</h1>
+        <h1>{t("收件箱")}</h1>
         {tab === "unread" && selectedSource === "all" && summary.unread > 0 && !failure && !directError && <Button type="button" variant="ghost" size="xs" className="inbox-all" disabled={write.busy}
-          onClick={() => void markRead()}><Icon name="check" size={14} />全部标为已读</Button>}
-        <Button type="button" variant="icon" aria-label="关闭收件箱" onClick={onClose}><Icon name="close" size={18} /></Button>
+          onClick={() => void markRead()}><Icon name="check" size={14} />{t("全部标为已读")}</Button>}
+        <Button type="button" variant="icon" aria-label={t("关闭收件箱")} onClick={onClose}><Icon name="close" size={18} /></Button>
       </header>
-      <Tabs label="收件箱分类" items={categories} value={tab} feedback={feedback} size="sm" layout="stretch" activationMode="manual"
+      <Tabs label={t("收件箱分类")} items={categories} value={tab} feedback={feedback} size="sm" layout="stretch" activationMode="manual"
         className="inbox-tabs" panelClassName="inbox-scroll" onValueChange={value => {
           if (value !== tab) clearTarget();
           setTab(value);
         }}>
         {tab === "unread" ?
-          <InboxTriage title="未读来源" groups={sources} activeCategory={selectedSource} onCategoryChange={setSource}
+          <InboxTriage title={t("未读来源")} groups={sources} activeCategory={selectedSource} onCategoryChange={setSource}
             className="inbox-sources">{content}</InboxTriage> : content}
       </Tabs>
     </div>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import { Icon } from "../../Icon";
@@ -45,7 +46,7 @@ export function personChoices({ people, options, groupModels }: Pick<Props, "peo
     const duplicate = (counts.get(title) ?? 0) > 1;
     const suffix = id.slice(-8);
     const identity = duplicate || !title ? repeated.has(suffix) ? id : suffix : undefined;
-    const display = title || "未命名成员";
+    const display = title || t("未命名成员");
     const text = [display, groupModels && model, duplicate && person?.role, identity].filter(Boolean).join(" ");
     return { id, text, detail, title: display, group, identity, available: !!person };
   });
@@ -147,13 +148,13 @@ export function PeoplePicker(props: Props) {
       <Select id={field} ref={native} name={name} value={value} autoFocus={autoFocus} required={required} onFocus={close}
         onChange={event => choose(event.currentTarget.value)}>
         {placeholder && <option value="">{placeholder}</option>}
-        {value && !items.some(item => item.id === value) && <option disabled value={value}>原选择不可用</option>}
+        {value && !items.some(item => item.id === value) && <option disabled value={value}>{t("原选择不可用")}</option>}
         {Array.from(groups, ([group, entries]) => group ?
           <optgroup key={group} label={group}>{entries.map(option)}</optgroup> : entries.map(option))}
       </Select>
     </div>
-    <Button type="button" variant="icon" className="picker-search" ref={trigger} aria-expanded={open} aria-label={`搜索${label}`}
-      data-tip="搜索" data-tip-side="above" aria-description="按名称或角色搜索"
+    <Button type="button" variant="icon" className="picker-search" ref={trigger} aria-expanded={open} aria-label={t("搜索{0}", label)}
+      data-tip={t("搜索")} data-tip-side="above" aria-description={t("按名称或角色搜索")}
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         if (open) return close();
@@ -161,8 +162,8 @@ export function PeoplePicker(props: Props) {
         setQuery("");
       }}><Icon name="search" size={15} /></Button>
     {open && <div className="picker-panel" ref={panel}>
-      <div className="picker-current">{label} {items.find(item => item.id === value)?.text ?? (value ? "原选择不可用" : placeholder ?? "未选择")}</div>
-      <Input role="combobox" aria-label={`搜索${label}`} autoFocus autoComplete="off" placeholder="输入名称或角色"
+      <div className="picker-current">{label} {items.find(item => item.id === value)?.text ?? (value ? t("原选择不可用") : placeholder ?? t("未选择"))}</div>
+      <Input role="combobox" aria-label={t("搜索{0}", label)} autoFocus autoComplete="off" placeholder={t("输入名称或角色")}
         aria-controls={list} aria-expanded="true" aria-autocomplete="list" aria-activedescendant={current && list + "-" + index}
         value={query} onValueChange={text => {
           setHighlight(results(text)[0]?.id ?? "");
@@ -190,13 +191,13 @@ export function PeoplePicker(props: Props) {
           onMouseMove={() => setHighlight(item.id)}
           onMouseDown={event => event.preventDefault()} onClick={() => choose(item.id)}>
           <Avatar id={item.id} size={28} />
-          <span>{item.title}<small>{item.detail || "未填写角色"}</small>{item.identity && <small>{item.identity}</small>}</span>
+          <span>{item.title}<small>{item.detail || t("未填写角色")}</small>{item.identity && <small>{item.identity}</small>}</span>
           {item.id === value && <Icon name="check" size={16} />}
         </div>)}
       </div>
       {!matches.length ? <EmptyState size="sm" variant="no-results" align="start" headingAs="h4"
-        title={!items.length && props.emptyLabel || "没有符合条件的候选。"} /> :
-        highlight && !current && <p role="status">原候选已不可用，请重新选择。</p>}
+        title={!items.length && props.emptyLabel || t("没有符合条件的候选。")} /> :
+        highlight && !current && <p role="status">{t("原候选已不可用，请重新选择。")}</p>}
     </div>}
   </div>;
 }

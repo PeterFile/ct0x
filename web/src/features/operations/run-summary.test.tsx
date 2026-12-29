@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { setLocale } from "../../i18n";
 import { RunSummary } from "./RunSummary";
 import type { ApiRequest } from "./shared";
 
@@ -189,4 +190,21 @@ it("重试时撤下旧错误，播报详情读取进度，重读不匹配不显�
   expect(detail.queryByText("本轮状态")).toBeNull();
   expect(detail.queryByRole("button", { name: "查看追踪" })).toBeNull();
   expect(reads).toBe(2);
+});
+
+it("切换语言会更新执行说明和信任边界，保留成员名称与原始回执", async () => {
+  const receipt = { state: "failed" as const, reason: "原回执\n终态未确定", process };
+  const record = { ...execution, state: "unknown" as const, reason: "服务重启，等待执行对账", receipt };
+  const view = render(<RunSummary run={record} />);
+  expect(screen.getByText("服务重启，执行结果待核对。")).toBeVisible();
+  try {
+    await setLocale("en-US");
+    view.rerender(<RunSummary run={record} />);
+    expect(screen.getByText("Trusted local execution")).toBeVisible();
+    expect(screen.getByText("The service restarted. Verify the result.")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "小林" })).toBeVisible();
+    expect(screen.getByText("Receipt notes").nextElementSibling?.textContent).toBe(receipt.reason);
+  } finally {
+    await setLocale("zh-CN");
+  }
 });

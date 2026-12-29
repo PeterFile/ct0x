@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ApiError, pendingWrites, subscribeJournal } from "../../api/client";
@@ -28,7 +29,7 @@ type Props = {
 
 type Entry = { attempt: Attempt; round: number; tree: WorktreeCopy };
 
-const copyNames = { original: "原始副本", current: "当前副本", superseded: "历史副本", pending: "待确认副本" };
+const copyNames = { original: "原始副本", current: "当前副本", superseded: "历史副本", pending: "待确认副本" } as const;
 
 function taskTrees(task: Task, attempts: Attempt[]) {
   const rows: Entry[] = [];
@@ -63,14 +64,14 @@ export default function TaskWorktrees({ task, path, context, write, refreshing, 
   const attempts = useCatalog<Attempt>(path + "/attempts", revision, context.request);
   const loading = attempts.revision !== revision;
   const trees = attempts.data && taskTrees(task, attempts.data);
-  const error = attempts.data && !trees ? "执行记录与当前任务不符。" : attempts.error;
+  const error = attempts.data && !trees ? t("执行记录与当前任务不符。") : attempts.error;
   const stale = loading || refreshing || !!error;
 
   return createPortal(<Dialog {...dialog} trigger={trigger.current} className="task-worktrees" busy={write.busy}
-    title="任务工作树" description={task.title} closeLabel="关闭任务工作树">
-    {loading && trees && <p role="status">正在刷新工作树…</p>}
-    <Data data={trees?.rows} error={error} loading={loading} label="工作树" retry={() => refresh(n => n + 1)}
-      empty="本任务暂无工作树。">
+    title={t("任务工作树")} description={task.title} closeLabel={t("关闭任务工作树")}>
+    {loading && trees && <p role="status">{t("正在刷新工作树…")}</p>}
+    <Data data={trees?.rows} error={error} loading={loading} label={t("工作树")} retry={() => refresh(n => n + 1)}
+      empty={t("本任务暂无工作树。")}>
       {trees?.rows.map(entry => <WorktreeRow key={JSON.stringify([entry.attempt.id, entry.tree.repository_id, entry.tree.id])}
         {...entry} repositories={trees.repositories} task={task} context={context} write={write} stale={stale}
           refresh={() => refresh(n => n + 1)} />)}
@@ -99,10 +100,10 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
   const running = !["succeeded", "failed", "not_started", "aborted", "truncated", "failed_reconciled", "aborted_after_crash"].includes(attempt.state);
   const member = context.members.find(member => member.id === attempt.actor_id);
   const updated = formatDateTime(attempt.updated_at);
-  const copy = tree.copy && copyNames[tree.copy];
+  const copy = tree.copy && t(copyNames[tree.copy]);
   const base = tree.sync?.target_commit ?? tree.worktree?.base_commit;
-  const title = [`第 ${round} 轮`, tree.name, member?.name, copy, copy && base?.slice(0, 10)].filter(Boolean).join(" · ");
-  const byline = [`第 ${round} 轮`, member?.name].filter(Boolean).join(" · ");
+  const title = [t("第 {0} 轮", round), tree.name, member?.name, copy, copy && base?.slice(0, 10)].filter(Boolean).join(" · ");
+  const byline = [t("第 {0} 轮", round), member?.name].filter(Boolean).join(" · ");
   const blocked = context.readOnly || stale || running || !active;
   const confirming = action?.kind === "release" && action.revision === context.revision && action.updated === attempt.updated_at;
   const close = () => setAction(undefined);
@@ -111,12 +112,12 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
     if (blocked || write.busy || (body ? action?.kind !== "discard" || pending && pending !== discard : !confirming || pending)) return;
     const owner = tree.repository_id || tree.copy ? worktreeOwner(attempt, tree) : undefined;
     const result = await write.send<Attempt>(body ? discard : release, "POST", body, {
-      target: taskTitle + " · " + title, action: body ? "丢弃工作树" : "安全释放工作树", worktreeOwner: owner,
+      target: taskTitle + " · " + title, action: body ? t("丢弃工作树") : t("安全释放工作树"), worktreeOwner: owner,
       receipt: receipt => {
         if (!releasedWorktree(receipt, tree.id, owner ?? attempt)) {
-          throw new ApiError(0, { code: "unavailable", message: "尚未收到本轮工作树已释放的回执。" });
+          throw new ApiError(0, { code: "unavailable", message: t("尚未收到本轮工作树已释放的回执。") });
         }
-        return body ? "更新于 " + updated + "，本轮工作树已丢弃。" : "工作树已释放。";
+        return body ? t("更新于 {0}，本轮工作树已丢弃。", updated) : t("工作树已释放。");
       },
     }, onError);
     if (result) setReleased(true);
@@ -124,42 +125,42 @@ function WorktreeRow({ attempt, tree, round, repositories, task, context, write,
   }
 
   if (!tree.worktree) return <article aria-label={title}>
-    <div className="task-worktree-heading"><strong>{tree.name} · 尚未创建</strong><span>{runStates[attempt.state]}</span></div>
+    <div className="task-worktree-heading"><strong>{tree.name} {t("· 尚未创建")}</strong><span>{runStates[attempt.state]}</span></div>
     <p>{byline}</p>
   </article>;
-  return <article aria-label={title + " · 执行 " + attempt.id}>
+  return <article aria-label={t("{0} · 执行 {1}", title, attempt.id)}>
     <div className="task-worktree-heading">
-      <strong>{tree.name || "工作树"} · {copy && copy + " · "}{active ? running ? "使用中" : "已保留" : "已释放"}</strong>
-      <span>{runStates[attempt.state]} · 任务版本 {attempt.task_revision}</span>
+      <strong>{tree.name || t("工作树")} · {copy && copy + " · "}{active ? running ? t("使用中") : t("已保留") : t("已释放")}</strong>
+      <span>{runStates[attempt.state]} · {t("任务版本 {0}", attempt.task_revision)}</span>
     </div>
-    <p>{byline}{copy && base && <> · 基线 <code>{base.slice(0, 10)}</code></>} · <time dateTime={attempt.updated_at}>更新于 {updated}</time></p>
-    {active && tree.copy === "pending" && <p role="status">同步尚未确认。请在「写入待确认」重试原请求，或核对后清理此副本。</p>}
-    <Disclosure label="执行标识">
-      <div>执行 <code>{attempt.id}</code></div>
-      {tree.repository_id && <><div>仓库 <code>{tree.repository_id}</code></div><div>工作树 <code>{tree.id}</code></div></>}
+    <p>{byline}{copy && base && <> · {t("基线")} <code>{base.slice(0, 10)}</code></>} · <time dateTime={attempt.updated_at}>{t("更新于 {0}", updated)}</time></p>
+    {active && tree.copy === "pending" && <p role="status">{t("同步尚未确认。请在「写入待确认」重试原请求，或核对后清理此副本。")}</p>}
+    <Disclosure label={t("执行标识")}>
+      <div>{t("执行")} <code>{attempt.id}</code></div>
+      {tree.repository_id && <><div>{t("仓库")} <code>{tree.repository_id}</code></div><div>{t("工作树")} <code>{tree.id}</code></div></>}
     </Disclosure>
     {write.path?.startsWith(endpoint + "/") && <div ref={context.feedbackSlot}>{!context.feedbackSlot && write.feedback}</div>}
     <div className="button-row">
       {active && tree.copy !== "pending" && <Button type="button" variant="secondary" disabled={write.busy || stale}
-        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>查看本轮变更</Button>}
+        onClick={event => setAction({ kind: "review", trigger: event.currentTarget })}>{t("查看本轮变更")}</Button>}
       {tree.copy !== "pending" && <Button type="button" variant="secondary" disabled={write.busy || stale}
-        onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>GitHub 发布</Button>}
+        onClick={event => setAction({ kind: "publication", trigger: event.currentTarget })}>{t("GitHub 发布")}</Button>}
       {!blocked && !confirming && <>
         <Button type="button" variant="ghost" disabled={write.busy || !!pending}
-          onClick={() => setAction({ kind: "release", revision: context.revision, updated: attempt.updated_at })}>安全释放工作树</Button>
+          onClick={() => setAction({ kind: "release", revision: context.revision, updated: attempt.updated_at })}>{t("安全释放工作树")}</Button>
         <Button type="button" variant="destructive" className="task-worktree-discard" disabled={write.busy || (!!pending && pending !== discard)}
-          onClick={event => setAction({ kind: "discard", trigger: event.currentTarget })}>丢弃工作树 · 先核对范围</Button>
+          onClick={event => setAction({ kind: "discard", trigger: event.currentTarget })}>{t("丢弃工作树 · 先核对范围")}</Button>
       </>}
     </div>
     {confirming && !blocked && <>
-      <p>检查通过后移除本轮工作树。若存在尚未合回的改动，将保留工作树。</p>
+      <p>{t("检查通过后移除本轮工作树。若存在尚未合回的改动，将保留工作树。")}</p>
       <div className="button-row">
-        <Button variant="secondary" type="button" disabled={write.busy} onClick={close}>取消</Button>
-        <Button type="button" variant="primary" disabled={write.busy || !!pending} onClick={() => void removeTree(null)}>确认安全释放</Button>
+        <Button variant="secondary" type="button" disabled={write.busy} onClick={close}>{t("取消")}</Button>
+        <Button type="button" variant="primary" disabled={write.busy || !!pending} onClick={() => void removeTree(null)}>{t("确认安全释放")}</Button>
       </div>
     </>}
-    {pending && !write.busy && <p role="status">{pending === publication ? "发布结果待核对，请打开「GitHub 发布」。" :
-      "本轮有写入尚未确认，请到「写入待确认」核对原请求。"}</p>}
+    {pending && !write.busy && <p role="status">{pending === publication ? t("发布结果待核对，请打开「GitHub 发布」。") :
+      t("本轮有写入尚未确认，请到「写入待确认」核对原请求。")}</p>}
     {action?.kind === "publication" && <WorktreePublicationDialog key={publication + ":" + actionKey} endpoint={endpoint + "/worktree"}
       repositories={repositories} tree={tree}
       attempt={attempt} task={task} identifier={title} context={context} write={write} stale={stale} pending={pending}

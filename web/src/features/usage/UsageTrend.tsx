@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useState } from "react";
 import { totalTokens, type UsageReport } from "../../api/usage";
 import { Chart } from "../../ui/Chart";
@@ -24,7 +25,7 @@ function intervals(days: UsageReport["days"]) {
 }
 
 function intervalLabel({ from, to }: Period) {
-  return from === to ? from : from + " 至 " + to;
+  return from === to ? from : t("{0} 至 {1}", from, to);
 }
 
 function shortLabel({ from, to }: Period, sameYear: boolean) {
@@ -38,7 +39,7 @@ function incomplete(period: Interval) {
 }
 
 function coverage(period: Interval) {
-  return incomplete(period) ? "仅含 " + period.days + " 天记录" : "";
+  return incomplete(period) ? t("仅含 {0} 天记录", period.days) : "";
 }
 
 export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onChange: (value: Period) => void }) {
@@ -51,10 +52,10 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   const last = periods[periods.length - 1].to;
   const sameYear = first.slice(0, 4) === last.slice(0, 4);
   const amount = (period: Interval) => count(period.tokens) + " Token";
-  const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join("，");
-  return <Chart aria-label="用量趋势" className="usage-trend" label={<h3>Token 趋势</h3>}
+  const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join(t("，"));
+  return <Chart aria-label={t("用量趋势")} className="usage-trend" label={<h3>{t("Token 趋势")}</h3>}
     value={amount(active)} description={<>
-      <span>{periods.length > 1 ? (active === peak ? "峰值区间 " : "预览区间 ") : ""}<span>{intervalLabel(active)}</span></span>
+      <span>{periods.length > 1 ? (active === peak ? t("峰值区间 ") : t("预览区间 ")) : ""}<span>{intervalLabel(active)}</span></span>
       {coverage(active) && <small>{coverage(active)}</small>}
     </>}
     startLabel={first} endLabel={first === last ? "" : last}

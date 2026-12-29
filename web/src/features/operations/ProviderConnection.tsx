@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useId } from "react";
 import type { ConnectionModel, ProviderStatus } from "../../api/types";
 import { connectionModelRef } from "../ConnectionModelSelect";
@@ -42,7 +43,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
   const disabled = write.busy && write.path === path;
   const setup = status.install === "missing" || status.install === "incompatible";
   const blocked = write.busy || (!automatic && (!provider || !model));
-  const effect = automatic ? saved ? "清除指定模型，恢复自动" : "重检默认模型" : "保存指定模型";
+  const effect = automatic ? saved ? t("清除指定模型，恢复自动") : t("重检默认模型") : t("保存指定模型");
 
   const grouped = new Map<string, typeof models>();
   for (const item of models) {
@@ -53,7 +54,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
   const selectOptions: (SelectOption | SelectGroup)[] = [
     {
       value: "",
-      label: standard ? `自动选择（${connectionModelRef(standard)}）` : "自动选择",
+      label: standard ? t("自动选择（{0}）", connectionModelRef(standard)) : t("自动选择"),
       icon: standard && providerBrand(`vendor:${standard.provider}`)
         ? <ProviderIcon identity={`vendor:${standard.provider}`} />
         : undefined,
@@ -68,7 +69,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
           : undefined,
       })),
     })),
-    { value: "manual", label: "手动填写" },
+    { value: "manual", label: t("手动填写") },
   ];
 
   function edit(next: ConnectionDraft) {
@@ -83,10 +84,10 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
 
   async function connect(choice?: ConnectionModel) {
     if (write.busy) return;
-    const receipt = choice ? `已保存 ${name} 模型选择。` :
-      saved ? `已恢复 ${name} 自动选择。` : `已请求重新检测 ${name} 默认模型。`;
+    const receipt = choice ? t("已保存 {0} 模型选择。", name) :
+      saved ? t("已恢复 {0} 自动选择。", name) : t("已请求重新检测 {0} 默认模型。", name);
     const result = await write.send<ConnectionModel>(path, "POST", choice || {}, {
-      target: name, action: choice ? "保存指定模型" : saved ? "恢复自动选择" : "重检默认模型", receipt,
+      target: name, action: choice ? t("保存指定模型") : saved ? t("恢复自动选择") : t("重检默认模型"), receipt,
     });
     if (result) onChange();
   }
@@ -98,33 +99,33 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       if (provider && model) return connect({ provider, model });
     }}>
       {!!models.length && <label>
-        <span>模型选择{changed && <small>未保存</small>}</span>
-        <Select name="selection" aria-label="模型选择" disabled={disabled} value={manual ? "manual" : selection}
+        <span>{t("模型选择")}{changed && <small>{t("未保存")}</small>}</span>
+        <Select name="selection" aria-label={t("模型选择")} disabled={disabled} value={manual ? "manual" : selection}
           options={selectOptions} onChange={event => select(event.currentTarget.value)} />
       </label>}
       {manual && <div className="connection-fields">
-        <Input label={<span>厂商{!models.length && changed && <small>未保存</small>}</span>}
-          name="provider" aria-label="厂商" required={!automatic} disabled={disabled} value={fields.provider}
+        <Input label={<span>{t("厂商")}{!models.length && changed && <small>{t("未保存")}</small>}</span>}
+          name="provider" aria-label={t("厂商")} required={!automatic} disabled={disabled} value={fields.provider}
           onChange={event => edit({ selection: "manual", fields: { ...fields, provider: event.currentTarget.value } })} />
-        <Input label="模型 ID"
+        <Input label={t("模型 ID")}
           name="model" required={!automatic} disabled={disabled} value={fields.model}
           onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
       </div>}
       <div className="connection-actions">
         <span id={effectId} className="sr-only">{effect}</span>
         {saved && <>
-          <span id={resetId} className="sr-only">立即生效，清除指定模型</span>
+          <span id={resetId} className="sr-only">{t("立即生效，清除指定模型")}</span>
           <Button type="button" variant="secondary" size="sm" disabled={write.busy}
             aria-describedby={resetId} onClick={() => void connect()}>
-            恢复自动选择
+            {t("恢复自动选择")}
           </Button>
         </>}
         <Button type="submit" variant="primary" size="sm" disabled={blocked} aria-describedby={effectId}>
-          {setup ? "保存配置" : "检测并连接"}
+          {setup ? t("保存配置") : t("检测并连接")}
         </Button>
       </div>
       {unchecked && !changed && (!notice || write.confirmed) ?
-        <p className="connection-status" role="status">模型选择已保存，检测尚未完成。</p> : notice}
+        <p className="connection-status" role="status">{t("模型选择已保存，检测尚未完成。")}</p> : notice}
     </Form>
   </div>;
 }

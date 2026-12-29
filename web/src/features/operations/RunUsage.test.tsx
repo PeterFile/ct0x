@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import { setLocale } from "../../i18n";
 import type { Usage } from "../../api/types";
 import { RunUsage } from "./RunUsage";
 
@@ -63,4 +64,21 @@ it("同名技能按快照分列，全长校验值与来源可复制，缺失来�
   expect(within(items[1]).getByText(two.content_sha256)).toBeVisible();
   expect(within(items[1]).queryByText("来源")).toBeNull();
   expect(screen.queryByRole("link")).toBeNull();
+});
+
+it("切换语言保留展开的首次调用对照和用量数据", async () => {
+  const run = { receipt: { usage: cumulative, first_call_usage: first } };
+  const view = render(<RunUsage run={run} />);
+  fireEvent.click(screen.getByRole("button", { name: "首次调用" }));
+  try {
+    await setLocale("en-US");
+    view.rerender(<RunUsage run={run} />);
+    expect(screen.getByRole("button", { name: "First call" })).toHaveAttribute("aria-expanded", "true");
+    const table = within(screen.getByRole("table", { name: "Usage for this run" }));
+    expect(table.getByRole("row", { name: "Cache hit rate 79.2% No input tokens" })).toBeVisible();
+  } finally {
+    await setLocale("zh-CN");
+  }
+  view.rerender(<RunUsage run={run} />);
+  expect(screen.getByRole("row", { name: "缓存命中率 79.2% 无输入 Token" })).toBeVisible();
 });

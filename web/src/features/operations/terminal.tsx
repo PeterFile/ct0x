@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
@@ -50,7 +51,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   const [selected, select] = useState<{ id: string; launch?: Launch }>();
   const [observed, observe] = useState<TerminalRun>();
   const [preparing, prepare] = useState(false);
-  const [failure, warn] = useState("");
+  const [failure, warn] = useState<Parameters<typeof t>[0]>();
   const opening = useRef<AbortController | undefined>(undefined);
   const main = useRef<HTMLElement>(null);
   const pending = usePending(path);
@@ -61,7 +62,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   const items = (runs.data ?? []).map(run => observed?.id === run.id ? latestTerminal(run, observed) : run);
   if (observed && !items.some(item => item.id === observed.id)) items.unshift(observed);
   const viewed = items.find(item => item.id === selected?.id) ?? items.find(item => !terminalFinished(item)) ?? items[0];
-  const name = (run: TerminalRun) => providers.find(provider => provider.id === run.provider_id)?.display_name ?? "终端程序";
+  const name = (run: TerminalRun) => providers.find(provider => provider.id === run.provider_id)?.display_name ?? t("终端程序");
   const url = viewed ? `${path}/${id(viewed.id)}` : "";
   const unavailable = context.readOnly || !catalog.data?.can_control || !!catalog.error;
   const disabled = unavailable || !!context.terminalOffline;
@@ -79,7 +80,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
     opening.current = abort;
     prepare(true);
     markMissing(undefined);
-    warn("");
+    warn(undefined);
     try {
       const receipt = await checkReceipt(path, pending, abort.signal);
       if (abort.signal.aborted) return;
@@ -103,7 +104,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
     const abort = new AbortController();
     opening.current = abort;
     prepare(true);
-    warn("");
+    warn(undefined);
     try {
       const grant = await sendTerminalControl<TerminalControl>(path + "/control", "POST", { action: "prepare", window_id }, abort.signal);
       if (abort.signal.aborted) return;
@@ -112,7 +113,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
       const run = await write.send<TerminalRun>(path, "POST", { provider_id, rows: 24, cols: 80 }, {
         terminal: { window_id, stream_id: grant.stream_id, generation: grant.generation }, signal: abort.signal,
         key: pending ? crypto.randomUUID() : undefined,
-        target: "终端", action: "启动终端", receipt: "",
+        target: t("终端"), action: t("启动终端"), receipt: "",
       });
       if (run && !abort.signal.aborted) { select({ id: run.id, launch: { windowId: window_id, issuedAt } }); observe(run); }
     } catch {
@@ -124,30 +125,30 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   }
 
   return <div className="terminal-layout">
-    {context.readOnly ? <p className="muted" role="status">已归档，终端只读，无法启动、操作或输入。</p> :
-      <Data data={catalog.data} error={catalog.error} label="终端程序" retry={catalog.retry} loading={catalog.loading}>
-        {!catalog.data?.can_control ? <p className="muted" role="status">当前仅可旁观。请在主机的远程访问设置中允许控制终端。</p> :
-          !options.length ? <EmptyState compact announce={false} variant="no-results" title="暂无可用的终端程序。" /> :
+    {context.readOnly ? <p className="muted" role="status">{t("已归档，终端只读，无法启动、操作或输入。")}</p> :
+      <Data data={catalog.data} error={catalog.error} label={t("终端程序")} retry={catalog.retry} loading={catalog.loading}>
+        {!catalog.data?.can_control ? <p className="muted" role="status">{t("当前仅可旁观。请在主机的远程访问设置中允许控制终端。")}</p> :
+          !options.length ? <EmptyState compact announce={false} variant="no-results" title={t("暂无可用的终端程序。")} /> :
             (!pending || another) && <Form onSubmit={start}>
-              {another && <Check name="review" label="我已核对终端运行记录，确认需要另启一个终端" required />}
-              <SelectField label="终端程序" name="provider" options={options} required />
-              <Submit label={another ? "另启新终端" : "接管并启动"} busy={preparing || write.busy || disabled} primary />
+              {another && <Check name="review" label={t("我已核对终端运行记录，确认需要另启一个终端")} required />}
+              <SelectField label={t("终端程序")} name="provider" options={options} required />
+              <Submit label={another ? t("另启新终端") : t("接管并启动")} busy={preparing || write.busy || disabled} primary />
             </Form>}
       </Data>}
     {pending && !write.busy && <div className="button-row">
-      <span role="status">{another ? "未查到回执，原终端可能已启动。另启会保留原请求。" : "启动结果待确认，请核对终端运行记录。"}</span>
-      <Button type="button" variant="secondary" disabled={preparing || runs.loading} onClick={() => void checkStart()}>核对启动结果</Button>
+      <span role="status">{another ? t("未查到回执，原终端可能已启动。另启会保留原请求。") : t("启动结果待确认，请核对终端运行记录。")}</span>
+      <Button type="button" variant="secondary" disabled={preparing || runs.loading} onClick={() => void checkStart()}>{t("核对启动结果")}</Button>
     </div>}
-    {failure && <p role="alert">{failure}</p>}
-    {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
+    {failure && <p role="alert">{t(failure)}</p>}
+    {viewed && <section ref={main} className="terminal-main" aria-label={t("当前终端")}>
       <TerminalSurface key={url + (selected?.launch?.windowId ?? "")} url={url} run={viewed} name={name(viewed)} onRun={observe}
         launch={viewed.id === selected?.id ? selected.launch : undefined} write={write}
         readOnly={context.readOnly} request={context.request} />
     </section>}
-    <aside className="terminal-sidebar" aria-label="终端运行记录">
-      <Data data={runs.data} error={runs.error} label="终端运行记录" retry={runs.retry} loading={runs.loading}>
+    <aside className="terminal-sidebar" aria-label={t("终端运行记录")}>
+      <Data data={runs.data} error={runs.error} label={t("终端运行记录")} retry={runs.retry} loading={runs.loading}>
         {items.length ? <>
-          <h4>终端运行记录</h4>
+          <h4>{t("终端运行记录")}</h4>
           <ul className="terminal-list">
             {items.map(run => <li key={run.id}><button type="button" aria-pressed={viewed?.id === run.id}
               onClick={() => {
@@ -159,7 +160,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
             </button></li>)}
           </ul>
         </> : <EmptyState compact align="center" announce={false} icon={<Icon name="terminal" size={32} />}
-          title="本频道暂无终端运行。" />}
+          title={t("本频道暂无终端运行。")} />}
       </Data>
     </aside>
   </div>;
@@ -192,7 +193,7 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
   reported.current = latestTerminal(reported.current, run);
   const [connection, connect] = useState<"connecting" | "live" | "reconnecting" | "ended">("connecting");
   const [gap, showGap] = useState(false);
-  const [notice, warn] = useState("");
+  const [notice, warn] = useState<Parameters<typeof t>[0]>();
   const [access, setAccess] = useState<TerminalAccess>();
   const control = useRef<ReturnType<typeof terminalControl> | undefined>(undefined);
   const startingWindow = useRef(launch);
@@ -204,7 +205,7 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
   async function checkCommand(path: string, key: string, lease: TerminalOwner) {
     const query = { key, lease };
     setReview(query);
-    warn("");
+    warn(undefined);
     try {
       const receipt = await checkReceipt(path, key, lease.signal);
       if (!currentOwner(lease)) return;
@@ -235,7 +236,7 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
     setReview(undefined);
     const result = await write.send<TerminalRun>(path, "POST", {}, {
       terminal: lease.proof, signal: lease.signal, key: key ? crypto.randomUUID() : undefined,
-      target: name, action: action === "cancel" ? "取消运行" : "核对退出状态", receipt: "",
+      target: name, action: action === "cancel" ? t("取消运行") : t("核对退出状态"), receipt: "",
     });
     if (lease.signal.aborted) return;
     if (result) onRun(result);
@@ -263,7 +264,7 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
     terminal.loadAddon(fit);
     const suppress = [0, 1, 2, 8, 52].map(code => terminal.parser.registerOscHandler(code, () => true));
     terminal.open(element);
-    terminal.textarea?.setAttribute("aria-label", "终端输入");
+    terminal.textarea?.setAttribute("aria-label", t("终端输入"));
     if (terminal.textarea) terminal.textarea.readOnly = true;
     terminal.options.disableStdin = true;
 
@@ -390,7 +391,7 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
       updateInput();
       if (frame.gap) showGap(true);
       if (frame.offset > cursor) {
-        if (!frame.gap) throw new Error("终端数据偏移不连续。");
+        if (!frame.gap) throw new Error(t("终端数据偏移不连续。"));
         terminal.reset();
         cursor = frame.offset;
       }
@@ -470,14 +471,14 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
     if (!canCommand(action, run)) return null;
     const cancel = action === "cancel";
     const check = key && !reviewed(key, run);
-    const label = cancel ? "取消运行" : "核对退出状态";
+    const label = cancel ? t("取消运行") : t("核对退出状态");
     return <Button type="button" variant={cancel && !check ? "destructive" : "secondary"}
       disabled={disabled || review?.lease === access?.owner && !review?.run} onClick={() => void command(action, key)}>
-      {check ? (cancel ? "核对取消回执" : "核对退出回执") : key ? "再次" + label : label}
+      {check ? (cancel ? t("核对取消回执") : t("核对退出回执")) : key ? t("再次{0}", label) : label}
     </Button>;
   }
   const controlAction = (action: "take" | "release" | "revoke") => {
-    warn("");
+    warn(undefined);
     void control.current?.act(action);
   };
 
@@ -485,30 +486,30 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, reque
     <header className="terminal-toolbar">
       <div>
         <h3><Icon name="terminal" size={18} /> {name}</h3>
-        <Badge role="status" className="terminal-state" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}{run.exit_code === undefined ? "" : ` 退出码 ${run.exit_code}`}</Badge>
-        {live && <span className="muted">{mine ? "本窗口控制中" : access?.controlled ? "其他窗口控制中" : "正在旁观"}</span>}
+        <Badge role="status" className="terminal-state" data-state={run.state} data-tone={statusTone(run.state)}>{terminalStates[run.state]}{run.exit_code === undefined ? "" : t(" 退出码 {0}", run.exit_code)}</Badge>
+        {live && <span className="muted">{mine ? t("本窗口控制中") : access?.controlled ? t("其他窗口控制中") : t("正在旁观")}</span>}
         {run.reason && <p className="muted">{run.reason}</p>}
       </div>
       {live && access?.canControl && <div className="button-row">
         {mine ? <>
-          <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("release")}>放弃控制</Button>
+          <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("release")}>{t("放弃控制")}</Button>
           {commandButton("reconcile", pendingReconcile)}
           {commandButton("cancel", pendingCancel)}
         </> : <>
           {!isClient && access.controlled &&
-            <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("revoke")}>收回控制</Button>}
-          <Button type="button" variant="primary" disabled={disabled} onClick={() => controlAction("take")}>接管终端</Button>
+            <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("revoke")}>{t("收回控制")}</Button>}
+          <Button type="button" variant="primary" disabled={disabled} onClick={() => controlAction("take")}>{t("接管终端")}</Button>
         </>}
       </div>}
     </header>
     <div className="terminal-surface">
-      {connection === "connecting" && <p className="muted" role="status">正在连接终端…</p>}
-      {connection === "reconnecting" && <p className="muted" role="status">终端连接中断，正在重连…</p>}
-      {gap && <p className="muted" role="status">较早的终端输出已截断。</p>}
+      {connection === "connecting" && <p className="muted" role="status">{t("正在连接终端…")}</p>}
+      {connection === "reconnecting" && <p className="muted" role="status">{t("终端连接中断，正在重连…")}</p>}
+      {gap && <p className="muted" role="status">{t("较早的终端输出已截断。")}</p>}
       {mine && ((pendingCancel && reviewed(pendingCancel, run)) || (pendingReconcile && reviewed(pendingReconcile, run))) &&
-        <p className="muted" role="status">未查到回执，已刷新运行状态。再次操作会保留原请求。</p>}
-      {notice && <p role="alert">{notice}</p>}
-      <div className="terminal-screen" ref={host} aria-label="终端屏幕" role="region" />
+        <p className="muted" role="status">{t("未查到回执，已刷新运行状态。再次操作会保留原请求。")}</p>}
+      {notice && <p role="alert">{t(notice)}</p>}
+      <div className="terminal-screen" ref={host} aria-label={t("终端屏幕")} role="region" />
     </div>
   </>;
 }

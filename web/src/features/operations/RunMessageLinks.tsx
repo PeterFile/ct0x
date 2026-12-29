@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { useEffect, useRef, useState } from "react";
 import type { AgentRun, Message } from "../../api/types";
 import { measuredRun, type MeasuredRun, type RunTrace } from "../trace/models";
@@ -25,7 +26,7 @@ export function RunMessageLinks({ run, context, measurement }: Props) {
   const { project_id, channel_id } = run;
   const { onMessageJump } = context;
   if (!onMessageJump || !project_id || !channel_id || !run.member_id) return null;
-  if (state === "unavailable") return <p role="alert">消息来源或查看权限已变化，无法定位。</p>;
+  if (state === "unavailable") return <p role="alert">{t("消息来源或查看权限已变化，无法定位。")}</p>;
   const targets = destinations(run, measurement);
   if (!targets.trigger && !targets.reply) return null;
 
@@ -52,11 +53,11 @@ export function RunMessageLinks({ run, context, measurement }: Props) {
     onMessageJump?.({ project_id, channel_id, message_id: message.id, subarea_id: message.subarea_id });
   }
 
-  return <div className="ops-actions run-message-links" role="group" aria-label="本轮消息">
-    {targets.trigger && <Button type="button" variant="ghost" size="sm" disabled={!!state} onClick={() => void locate("trigger")}>定位触发消息</Button>}
+  return <div className="ops-actions run-message-links" role="group" aria-label={t("本轮消息")}>
+    {targets.trigger && <Button type="button" variant="ghost" size="sm" disabled={!!state} onClick={() => void locate("trigger")}>{t("定位触发消息")}</Button>}
     {targets.reply && <Button type="button" variant="ghost" size="sm" disabled={!!state} onClick={() => void locate("reply")}>
-      {run.reply ? "定位成员回复" : "定位最近发言"}
+      {run.reply ? t("定位成员回复") : t("定位最近发言")}
     </Button>}
-    {state && <span role="status">正在核对来源…</span>}
+    {state && <span role="status">{t("正在核对来源…")}</span>}
   </div>;
 }

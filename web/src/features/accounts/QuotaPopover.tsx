@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { providerName } from "../../api/accounts";
 import type { AccountQuota, QuotaAlert, QuotaReport, QuotaWindow } from "../../api/quotas";
@@ -161,12 +162,12 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
 }
 
 function unavailableLabel(item: AccountQuota) {
-  if (item.paused) return "已暂停";
-  if (item.status === "login") return "请重新登录";
-  if (item.ordinary_usage_allowed === false) return "普通额度不可用";
-  if (item.status === "unsupported") return "暂不支持额度";
-  if (item.stale) return "数据已过期";
-  return "点击刷新额度";
+  if (item.paused) return t("已暂停");
+  if (item.status === "login") return t("请重新登录");
+  if (item.ordinary_usage_allowed === false) return t("普通额度不可用");
+  if (item.status === "unsupported") return t("暂不支持额度");
+  if (item.stale) return t("数据已过期");
+  return t("点击刷新额度");
 }
 
 function initialExpandedSet(entries: QuotaEntry[]) {
@@ -238,7 +239,7 @@ export function QuotaPopover({
   }
 
   const retry = {
-    label: "重试",
+    label: t("重试"),
     onClick: () => {
       focusPanel();
       onRetry();
@@ -254,8 +255,8 @@ export function QuotaPopover({
     <div ref={rootRef} className="quota-popover-inner">
       <header className="quota-popover-header">
         <div className="quota-popover-title">
-          <strong>使用量</strong>
-          <span>{report && !report.monitoring ? "监控已暂停" : "所有服务商"}</span>
+          <strong>{t("使用量")}</strong>
+          <span>{report && !report.monitoring ? t("监控已暂停") : t("所有服务商")}</span>
         </div>
         <div className="quota-popover-tools">
           {refreshable && (
@@ -263,8 +264,8 @@ export function QuotaPopover({
               type="button"
               variant="icon"
               className="quota-refresh-button"
-              aria-label="刷新全部额度"
-              data-tip="刷新"
+              aria-label={t("刷新全部额度")}
+              data-tip={t("刷新")}
               disabled={refreshingAll}
               data-spinning={refreshingAll || undefined}
               onClick={onRefreshAll}
@@ -275,8 +276,8 @@ export function QuotaPopover({
           <Button
             type="button"
             variant="icon"
-            aria-label="账号与额度设置"
-            data-tip="设置"
+            aria-label={t("账号与额度设置")}
+            data-tip={t("设置")}
             onClick={() => jump("accounts")}
           >
             <Icon name="sliders" size={14} />
@@ -292,7 +293,7 @@ export function QuotaPopover({
             className="quota-popover-error"
             title={refreshError}
             dismissible
-            dismissLabel="关闭刷新错误"
+            dismissLabel={t("关闭刷新错误")}
             onOpenChange={open => {
               if (!open) {
                 focusPanel();
@@ -304,15 +305,15 @@ export function QuotaPopover({
 
         {error && entries.length > 0 && (
           <AlertBanner size="sm" variant="danger" className="quota-popover-error"
-            title={`额度信息更新失败，显示上次结果：${error}`} action={retry} />
+            title={t("额度信息更新失败，显示上次结果：{0}", error)} action={retry} />
         )}
         {error && !entries.length ? (
           <EmptyState compact variant="error" className="quota-popover-empty"
-            title={`无法读取额度信息：${error}`} primaryAction={retry} />
+            title={t("无法读取额度信息：{0}", error)} primaryAction={retry} />
         ) : !report ? (
-          <p className="quota-popover-empty" role="status">正在读取额度…</p>
+          <p className="quota-popover-empty" role="status">{t("正在读取额度…")}</p>
         ) : entries.length === 0 ? (
-          <EmptyState compact announce={false} className="quota-popover-empty" title="暂无支持额度查询的服务商。" />
+          <EmptyState compact announce={false} className="quota-popover-empty" title={t("暂无支持额度查询的服务商。")} />
         ) : (
           <div className="quota-provider-list">
             {entries.map(entry => {
@@ -326,7 +327,7 @@ export function QuotaPopover({
               const footnote = formatQuotaDetails(entry.item, { extraCount: entry.extraCount });
 
               if (!hasWindows) {
-                const actionText = isRefreshing ? "正在刷新…" : unavailableLabel(entry.item);
+                const actionText = isRefreshing ? t("正在刷新…") : unavailableLabel(entry.item);
                 const canClickRefresh = entry.canRefresh && (entry.item.status === "unknown" || entry.item.stale);
                 return (
                   <div key={entry.providerId} className="quota-provider-row quota-provider-compact">
@@ -339,8 +340,8 @@ export function QuotaPopover({
                           type="button"
                           variant="icon"
                           className="quota-provider-refresh quota-refresh-button"
-                          aria-label={`刷新 ${entry.name} 额度`}
-                          data-tip="刷新"
+                          aria-label={t("刷新 {0} 额度", entry.name)}
+                          data-tip={t("刷新")}
                           disabled={isRefreshing}
                           data-spinning={isRefreshing || undefined}
                           onClick={() => onRefreshEntry(entry)}
@@ -372,7 +373,7 @@ export function QuotaPopover({
               const summaryRem = entry.externalRemaining ?? entry.lowestRemaining;
 
               return (
-                <section key={entry.providerId} className="quota-provider-row" data-expanded={isExpanded || undefined} aria-label={`${entry.name}额度`}>
+                <section key={entry.providerId} className="quota-provider-row" data-expanded={isExpanded || undefined} aria-label={t("{0}额度", entry.name)}>
                   <div className="quota-provider-head">
                     <button
                       type="button"
@@ -400,7 +401,7 @@ export function QuotaPopover({
                         </span>
                       ) : (
                         <span className="quota-provider-head-end">
-                          {entry.item.stale && <Badge size="sm" tone="warning">上次数据</Badge>}
+                          {entry.item.stale && <Badge size="sm" tone="warning">{t("上次数据")}</Badge>}
                           <Icon name="down" size={13} className="quota-chevron" />
                         </span>
                       )}
@@ -410,8 +411,8 @@ export function QuotaPopover({
                         type="button"
                         variant="icon"
                         className="quota-provider-refresh quota-provider-refresh-inline quota-refresh-button"
-                        aria-label={`刷新 ${entry.name} 额度`}
-                        data-tip="刷新"
+                        aria-label={t("刷新 {0} 额度", entry.name)}
+                        data-tip={t("刷新")}
                         disabled={isRefreshing}
                         data-spinning={isRefreshing || undefined}
                         onClick={() => onRefreshEntry(entry)}
@@ -424,7 +425,7 @@ export function QuotaPopover({
                   {isExpanded && (
                     <div className="quota-provider-windows">
                       {entry.item.ordinary_usage_allowed === false && (
-                        <p className="quota-provider-warning">普通额度不可用</p>
+                        <p className="quota-provider-warning">{t("普通额度不可用")}</p>
                       )}
                       {entry.windows.map(window => {
                         const rem = quotaRemainingPercent(window);
@@ -450,16 +451,16 @@ export function QuotaPopover({
                                 <ProgressPercent value={rem} className="quota-window-pct" />
                                 <span className="quota-window-label">{labelText}</span>
                                 {delta !== undefined && (
-                                  <Badge size="sm" tone="success" className="quota-recovered-tag">+{formatDelta(delta)}% 已恢复</Badge>
+                                  <Badge size="sm" tone="success" className="quota-recovered-tag">{t("+{0}% 已恢复", formatDelta(delta))}</Badge>
                                 )}
                               </span>
                               <span className="quota-window-reset">
                                 {indeterminate ? (
-                                  <span className="quota-reset-pending">正在确认恢复…</span>
+                                  <span className="quota-reset-pending">{t("正在确认恢复…")}</span>
                                 ) : countdown?.expired ? (
-                                  <span className="quota-reset-pending">待确认恢复</span>
+                                  <span className="quota-reset-pending">{t("待确认恢复")}</span>
                                 ) : countdown ? (
-                                  <time dateTime={window.resets_at}>距重置 {countdown.text}</time>
+                                  <time dateTime={window.resets_at}>{t("距重置 {0}", countdown.text)}</time>
                                 ) : null}
                               </span>
                             </div>
@@ -474,7 +475,7 @@ export function QuotaPopover({
                               indeterminate={indeterminate}
                               recovery={recovery}
                               aria-label={accessibleName}
-                              valueText={`剩余 ${formatRemainingPercent(rem)}${countdown ? (countdown.expired ? "，待确认恢复" : `，距重置 ${countdown.text}`) : ""}`}
+                              valueText={t("剩余 {0}{1}", formatRemainingPercent(rem), countdown ? (countdown.expired ? t("，待确认恢复") : t("，距重置 {0}", countdown.text)) : "")}
                             />
                           </div>
                         );
@@ -491,11 +492,11 @@ export function QuotaPopover({
 
       <footer className="quota-popover-footer">
         <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("usage")}>
-          <span>使用详情</span>
+          <span>{t("使用详情")}</span>
           <Icon name="chevronRight" size={14} />
         </Button>
         <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("accounts")}>
-          <span>管理账号与额度</span>
+          <span>{t("管理账号与额度")}</span>
           <Icon name="chevronRight" size={14} />
         </Button>
       </footer>

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import "./collaboration-record.css";
@@ -19,7 +20,7 @@ export function RecordText({ text }: { text: string }) {
   return <div>
     <p ref={ref} className="ops-prose task-collab-text" data-clamped={!open}>{text}</p>
     {clipped && <Button type="button" variant="link" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {open ? "收起全文" : "展开全文"}
+      {open ? t("收起全文") : t("展开全文")}
     </Button>}
   </div>;
 }

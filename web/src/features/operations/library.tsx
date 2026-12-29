@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { PromoteSkill, SkillEditor } from "./SkillForms";
 import { SkillImport } from "./SkillImport";
@@ -77,12 +78,12 @@ function SkillDetail({ context, write, selected, onSaved }: ViewProps & { select
   const skill = record && record.id === selected &&
     (!record.project_id || record.project_id === context.scope?.project_id) &&
     (!record.channel_id || record.channel_id === context.scope?.channel_id) ? record : undefined;
-  const error = record && !skill ? "技能内容与所选项目或当前范围不符。" : detail.error;
+  const error = record && !skill ? t("技能内容与所选项目或当前范围不符。") : detail.error;
   function handleSaved(savedId: string) {
     if (savedId === selected) detail.retry();
     onSaved(savedId);
   }
-  return <Data {...detail} label="技能详情" skeleton="detail" data={skill} error={error}>{skill && <>
+  return <Data {...detail} label={t("技能详情")} skeleton="detail" data={skill} error={error}>{skill && <>
     <SkillRecord skill={skill} key={skill.id} />
     {importKind(skill) && <SkillImport key={JSON.stringify([skill.id, skill.commit, context.readOnly])} context={context}
       write={write} skill={skill} refreshing={detail.loading} onSaved={handleSaved} />}
@@ -176,9 +177,9 @@ function GlobalSkills({ context, write }: ViewProps) {
   }
 
   if (selected !== undefined) {
-    return <section className="skill-subview" aria-label="技能详情" tabIndex={-1} ref={detailRef}>
+    return <section className="skill-subview" aria-label={t("技能详情")} tabIndex={-1} ref={detailRef}>
       <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={() => openSkill(undefined)}>
-        <Icon name="back" size={14} />返回技能库
+        <Icon name="back" size={14} />{t("返回技能库")}
       </Button>
       {selected === importView ? <SkillImport context={context} write={write} onSaved={showSaved} /> :
         <SkillDetail key={selected} context={context} write={write} selected={selected} onSaved={showSaved} />}
@@ -188,14 +189,14 @@ function GlobalSkills({ context, write }: ViewProps) {
   const emptyAll = skills.data !== undefined && items.length === 0 && !keyword && !skills.before && !skills.error;
   const showToolbar = !emptyAll && (skills.data !== undefined || !!keyword || !!skills.before);
 
-  return <section className="skill-index" aria-label="技能列表" tabIndex={-1} ref={listRef}>
+  return <section className="skill-index" aria-label={t("技能列表")} tabIndex={-1} ref={listRef}>
     {showToolbar && <div className="skill-toolbar">
-      <form role="search" aria-label="技能库" className="skill-search-form" onSubmit={event => {
+      <form role="search" aria-label={t("技能库")} className="skill-search-form" onSubmit={event => {
         event.preventDefault();
         if (!composing.current) applySearch(draft.trim(), true);
       }}>
         <Input ref={searchRef} type="search" size="sm" leadingIcon={<Icon name="search" size={14} />}
-          clearable placeholder="搜索技能" aria-label="搜索技能" name="q" value={draft}
+          clearable placeholder={t("搜索技能")} aria-label={t("搜索技能")} name="q" value={draft}
           onCompositionStart={() => {
             composing.current = true;
             if (debounce.current) {
@@ -229,15 +230,15 @@ function GlobalSkills({ context, write }: ViewProps) {
           }} />
       </form>
       <Button ref={importRef} type="button" variant="primary" size="sm"
-        disabled={context.readOnly || write.busy} onClick={() => openSkill(importView)}>导入技能</Button>
+        disabled={context.readOnly || write.busy} onClick={() => openSkill(importView)}>{t("导入技能")}</Button>
     </div>}
-    <Data {...skills} label="技能列表" skeleton="rows">
-      {emptyAll ? <EmptyState className="skill-empty" title="暂无技能"
-        primaryAction={context.readOnly ? undefined : { label: "导入技能", onClick: () => openSkill(importView) }} /> :
-        items.length === 0 ? <EmptyState variant="no-results" size="sm" className="skill-empty" title="没有匹配的技能"
-          secondaryAction={{ label: "清除筛选", onClick: () => { setDraft(""); applySearch(""); searchRef.current?.focus(); } }} /> :
+    <Data {...skills} label={t("技能列表")} skeleton="rows">
+      {emptyAll ? <EmptyState className="skill-empty" title={t("暂无技能")}
+        primaryAction={context.readOnly ? undefined : { label: t("导入技能"), onClick: () => openSkill(importView) }} /> :
+        items.length === 0 ? <EmptyState variant="no-results" size="sm" className="skill-empty" title={t("没有匹配的技能")}
+          secondaryAction={{ label: t("清除筛选"), onClick: () => { setDraft(""); applySearch(""); searchRef.current?.focus(); } }} /> :
         <PickList items={items} selected={selected} onPick={item => openSkill(item.id)} itemLabel={skillLabel}
-          render={renderSkillRow} empty="暂无技能" />}
+          render={renderSkillRow} empty={t("暂无技能")} />}
     </Data>
     {skills.controls}
   </section>;
@@ -259,24 +260,24 @@ function ScopedSkills({ context, write }: ViewProps) {
   }
   const editor = useSkillDraft(context.scope, context.skillDrafts);
   const dirty = !!(editor.draft.name || editor.draft.content);
-  const status = editor.draft.pending ? (write.busy ? undefined : "等待回执") :
-    editor.draft.submitted ? "结果待确认" : editor.draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
+  const status = editor.draft.pending ? (write.busy ? undefined : t("等待回执")) :
+    editor.draft.submitted ? t("结果待确认") : editor.draft.rejected ? t("未保存") : dirty ? t("尚未保存") : undefined;
   function showSaved(savedId: string) {
     setSelected(current => current === selected ? savedId : current);
   }
-  return <RecordView listLabel="技能列表" detailLabel="技能详情" createLabel={context.scope?.channel_id ? "新建技能草稿" : undefined}
+  return <RecordView listLabel={t("技能列表")} detailLabel={t("技能详情")} createLabel={context.scope?.channel_id ? t("新建技能草稿") : undefined}
     toolbar={<>
       {context.scope && <ResourceScope context={context} />}
       <Button type="button" size="sm" variant="secondary"
-        disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>导入技能</Button>
+        disabled={context.readOnly || write.busy} onClick={() => setSelected(importView)}>{t("导入技能")}</Button>
     </>} showCreateLabel createDisabled={context.readOnly}
     createStatus={status}
     selected={selected} onSelect={setSelected} list={<>
-      <Search scope="项目技能" showScope={false} label="搜索技能" action="搜索技能"
+      <Search scope={t("项目技能")} showScope={false} label={t("搜索技能")} action={t("搜索技能")}
         keyword={keyword} onSearch={search} />
-      <Data {...skills} label="技能列表" skeleton="rows">
+      <Data {...skills} label={t("技能列表")} skeleton="rows">
         <PickList items={skills.data?.items ?? []} selected={selected} onPick={item => setSelected(item.id)} itemLabel={skillLabel}
-          render={renderSkillRow} empty={keyword ? "没有匹配的技能" : "暂无技能"} />
+          render={renderSkillRow} empty={keyword ? t("没有匹配的技能") : t("暂无技能")} />
       </Data>
       {skills.controls}
     </>}>
@@ -302,14 +303,14 @@ export function Experiences({ context, write }: ViewProps) {
   }, [selected]);
   const editor = useExperienceDraft(scope, context.experienceDrafts);
   const { draft, dirty } = editor;
-  const status = draft.pending ? "等待回执" : draft.submitted ? "结果待确认" :
-    draft.rejected ? "未保存" : dirty ? "尚未保存" : undefined;
+  const status = draft.pending ? t("等待回执") : draft.submitted ? t("结果待确认") :
+    draft.rejected ? t("未保存") : dirty ? t("尚未保存") : undefined;
   const experiences = usePage<ProjectExperience>(context, query(path, { channel_id: scope.channel_id, q: keyword }),
-    context.experiencePage?.before, false, "下一页经验", "回到经验首页");
+    context.experiencePage?.before, false, t("下一页经验"), t("回到经验首页"));
   const rows = experiences.data?.items.filter(experience => experience.project_id === scope.project_id &&
     (!scope.channel_id || experience.channel_id === scope.channel_id));
   const item = rows?.find(experience => experience.id === selected);
-  const empty = keyword ? "本页没有匹配的项目经验。" : "本页暂无可见的项目经验。";
+  const empty = keyword ? t("本页没有匹配的项目经验。") : t("本页暂无可见的项目经验。");
   function search(q: string) {
     if (q === keyword) {
       experiences.first();
@@ -318,27 +319,27 @@ export function Experiences({ context, write }: ViewProps) {
     setKeyword(q);
     setSelected(undefined);
   }
-  const create = dirty && selected !== null && !context.readOnly ? "继续编辑经验" : "新建经验";
-  return <RecordView listLabel="经验列表" detailLabel="经验详情" createLabel={scope.channel_id ? create : undefined} createStatus={status}
+  const create = dirty && selected !== null && !context.readOnly ? t("继续编辑经验") : t("新建经验");
+  return <RecordView listLabel={t("经验列表")} detailLabel={t("经验详情")} createLabel={scope.channel_id ? create : undefined} createStatus={status}
     toolbar={<ResourceScope context={context} />} showCreateLabel createDisabled={context.readOnly}
     selected={selected} onSelect={next => {
       if (next === null && !dirty) write.dismiss();
       setSelected(next);
     }} list={<>
-      <Search scope="项目经验" showScope={false} label="问题、组件或版本" action="搜索项目经验" keyword={keyword} onSearch={search} />
-      {!selected && <Data {...experiences} label="项目经验">{null}</Data>}
+      <Search scope={t("项目经验")} showScope={false} label={t("问题、组件或版本")} action={t("搜索项目经验")} keyword={keyword} onSearch={search} />
+      {!selected && <Data {...experiences} label={t("项目经验")}>{null}</Data>}
       {rows && (rows.length ? <p role="status" className="sr-only">
-        {`本页${keyword ? "匹配" : "可见"} ${rows.length} 条项目经验。`}
+        {keyword ? t("本页匹配 {0} 条项目经验。", rows.length) : t("本页可见 {0} 条项目经验。", rows.length)}
       </p> : <EmptyState compact variant="no-results" title={empty} />)}
       {!!rows?.length && <PickList items={rows} selected={selected} onPick={record => setSelected(record.id)}
         render={record => <>
           <span>{record.problem}</span>
           {record.applicable_version && !(record.applicable_version === "未指定" && record.component === "项目" &&
             record.problem.startsWith("频道原话 · ")) && <small>{record.applicable_version}</small>}
-          {record.retired_at && <Badge className="experience-retired" size="sm" tone="warning">已停用</Badge>}
+          {record.retired_at && <Badge className="experience-retired" size="sm" tone="warning">{t("已停用")}</Badge>}
         </>} empty={empty} />}
       {experiences.controls}
-      {!scope.channel_id && <p className="muted">打开来源频道后登记经验。</p>}
+      {!scope.channel_id && <p className="muted">{t("打开来源频道后登记经验。")}</p>}
     </>}>
     {selected === null && scope.channel_id ? <ExperienceEditor context={context} write={write} scope={scope} path={path}
       editor={editor} onLeave={() => setSelected(undefined)} onSaved={record => {
@@ -348,10 +349,10 @@ export function Experiences({ context, write }: ViewProps) {
         setSelected(record.id);
       }}>
       <ProvenanceFields scope={scope} context={context} selection={draft} onChange={editor.edit} />
-    </ExperienceEditor> : <Data {...experiences} label="项目经验">
+    </ExperienceEditor> : <Data {...experiences} label={t("项目经验")}>
       {item ? <ExperienceDetails key={item.id} item={item} path={path} context={context} write={write}
         origin={{ keyword, before: experiences.before }} /> :
-        <p>当前页没有此经验，请返回列表重新选择。</p>}
+        <p>{t("当前页没有此经验，请返回列表重新选择。")}</p>}
     </Data>}
   </RecordView>;
 }
@@ -366,7 +367,7 @@ function SourceSelect<T extends { id: string }>({ name, label, items, selected, 
   const options = selected && !items.some(item => item.id === selected.id) ? [selected, ...items] : items;
   return <label>{label}<Select name={name} value={selected?.id ?? ""} required={required}
     onChange={event => onPick(options.find(item => item.id === event.currentTarget.value))}>
-    <option value="">请选择</option>
+    <option value="">{t("请选择")}</option>
     {options.map(item => <option key={item.id} value={item.id}>{describe(item)}</option>)}
   </Select></label>;
 }
@@ -381,14 +382,14 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
   const { task, report } = selection ?? local;
   const change = onChange ?? setLocal;
   const [cleared, setCleared] = useState(false);
-  const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "", undefined, false, "下一页任务", "回到任务首页");
+  const tasks = usePage<Task>(context, opened ? channel + "/tasks" : "", undefined, false, t("下一页任务"), t("回到任务首页"));
   const reports = usePage<WorkReport>(context, task ? channel + "/tasks/" + id(task.id) + "/reports" : "",
-    undefined, false, "下一页报告", "回到报告首页");
+    undefined, false, t("下一页报告"), t("回到报告首页"));
   const matches = (item: Scope) => item.project_id === scope.project_id && item.channel_id === scope.channel_id;
   const choices = (tasks.data?.items ?? []).filter(matches);
   const options = (reports.data?.items ?? []).filter(item => matches(item) && item.task_id === task?.id);
-  const taskError = tasks.error || (tasks.data?.items.length && !choices.length ? "任务与当前频道不符。" : undefined);
-  const reportError = reports.error || (reports.data?.items.length && !options.length ? "报告与当前任务不符。" : undefined);
+  const taskError = tasks.error || (tasks.data?.items.length && !choices.length ? t("任务与当前频道不符。") : undefined);
+  const reportError = reports.error || (reports.data?.items.length && !options.length ? t("报告与当前任务不符。") : undefined);
   const unresolved = taskError || tasks.nextFailed || reportError || reports.nextFailed;
   function describe(item: WorkReport) {
     const text = Array.from(item.report.trim().replace(/\s+/g, " "));
@@ -400,26 +401,26 @@ function ProvenanceFields({ scope, context, selection, onChange }: {
       setOpened(true);
       setExpanded(open);
     }} label={<>
-      关联任务与报告<small>（选填）</small>
+      {t("关联任务与报告")}<small>{t("（选填）")}</small>
       {!expanded && task && <span>{task.title}{report && " " + describe(report)}</span>}
-      {!expanded && unresolved && <span className="work-error">有未核实的关联</span>}
+      {!expanded && unresolved && <span className="work-error">{t("有未核实的关联")}</span>}
     </>}>
     {opened && <div className="experience-work-fields">
-      <SourceSelect name="task_id" label="来源任务" items={choices} selected={task} describe={item => item.title}
+      <SourceSelect name="task_id" label={t("来源任务")} items={choices} selected={task} describe={item => item.title}
         onPick={item => {
           if (item?.id === task?.id) return;
           change({ task: item, report: undefined });
           setCleared(!!report);
         }} />
-      <Data {...tasks} data={taskError ? undefined : tasks.data} error={taskError} label="来源任务">{null}</Data>
+      <Data {...tasks} data={taskError ? undefined : tasks.data} error={taskError} label={t("来源任务")}>{null}</Data>
       {tasks.controls}
-      {cleared && <p role="status">已清除上个任务的报告。</p>}
+      {cleared && <p role="status">{t("已清除上个任务的报告。")}</p>}
       {task && <>
-        <SourceSelect name="report_id" label="任务报告" items={options} selected={report}
+        <SourceSelect name="report_id" label={t("任务报告")} items={options} selected={report}
           onPick={item => { change({ task, report: item }); setCleared(false); }} describe={describe} />
-        <Data {...reports} data={reportError ? undefined : reports.data} error={reportError} label="任务报告">
+        <Data {...reports} data={reportError ? undefined : reports.data} error={reportError} label={t("任务报告")}>
           {!reports.loading && !options.length && <EmptyState compact announce={false} variant="no-results"
-            title={report ? "此页没有任务报告，仍保留已选报告。" : "此页没有任务报告，可以只关联任务。"} />}
+            title={report ? t("此页没有任务报告，仍保留已选报告。") : t("此页没有任务报告，可以只关联任务。")} />}
         </Data>
         {reports.controls}
       </>}
@@ -442,9 +443,9 @@ function RetireExperience({ item, path, scope, context, write }: ViewProps & { i
   const [opened, setOpened] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [orderError, setOrderError] = useState(false);
-  const reference = item.confirmation_message_id ? "确认消息" : item.memory_source?.system_receipt ? "系统确认记录" : "原始消息";
-  const subject = `「${item.problem}」（${item.applicable_version || "当前版本"}）`;
-  return <Disclosure variant="plain" className="experience-retire" label="停用经验" summaryProps={{ className: "danger" }}
+  const reference = item.confirmation_message_id ? t("确认消息") : item.memory_source?.system_receipt ? t("系统确认记录") : t("原始消息");
+  const subject = t("「{0}」（{1}）", item.problem, item.applicable_version || t("当前版本"));
+  return <Disclosure variant="plain" className="experience-retire" label={t("停用经验")} summaryProps={{ className: "danger" }}
     open={expanded} onOpenChange={open => {
       setOpened(true);
       setExpanded(open);
@@ -459,16 +460,16 @@ function RetireExperience({ item, path, scope, context, write }: ViewProps & { i
       if (!body.retirement_message_id) return;
       setOrderError(false);
       return write.send<ProjectExperience>(path + "/" + id(item.id) + "/retire", "POST", body, {
-        target: subject, action: "停用经验", experienceChannel: item.channel_id, receipt: "经验已停用，来源与原结论仍可查看。",
+        target: subject, action: t("停用经验"), experienceChannel: item.channel_id, receipt: t("经验已停用，来源与原结论仍可查看。"),
       }, error => setOrderError(failure(error).status === 412));
     }}>
       <ExperienceMessages scope={scope} context={context} retiring />
-      <Field label="替代版本（选填）" name="replacement_version" />
+      <Field label={t("替代版本（选填）")} name="replacement_version" />
       <ProvenanceFields scope={scope} context={context} />
-      <p className="experience-impact">将停用{subject}。来源与原结论仍可查看。</p>
-      {orderError ? <p role="alert">未停用。请核对决定消息是否晚于{reference}。</p> :
-        <p className="experience-order">停用决定须晚于{reference}。</p>}
-      <Submit label="确认停用经验" busy={write.busy} tone="danger-solid" />
+      <p className="experience-impact">{t("将停用{0}。来源与原结论仍可查看。", subject)}</p>
+      {orderError ? <p role="alert">{t("未停用。请核对决定消息是否晚于{0}。", reference)}</p> :
+        <p className="experience-order">{t("停用决定须晚于{0}。", reference)}</p>}
+      <Submit label={t("确认停用经验")} busy={write.busy} tone="danger-solid" />
     </Form>}
   </Disclosure>;
 }
@@ -477,40 +478,40 @@ function ShareExperience({ item, scope, path, context, write, origin }: DetailPr
   const [selected, setSelected] = useState("");
   const [notice, setNotice] = useState<{ id: string; person: string }>();
   const local = !!scope.channel_id && scope.project_id === context.scope?.project_id && scope.channel_id === context.scope.channel_id;
-  const channel = local && context.taskChannelName ? "#" + context.taskChannelName : "频道 " + item.channel_id;
+  const channel = local && context.taskChannelName ? "#" + context.taskChannelName : t("频道 {0}", item.channel_id);
   const people = local ? context.members.filter(member => member.status === "active" && !member.task_id &&
     member.project_id === scope.project_id && member.channel_id === scope.channel_id) : [];
   const recipients = memberOptions(people);
   const recipient = personChoices({ people, options: recipients }).find(person => person.id === selected);
   const invalid = !!selected && !recipient;
-  const empty = !local ? "请回到来源频道选择成员。" : "本频道暂无可接收经验的成员。";
-  return <Disclosure variant="plain" className="experience-share" label="发送经验给成员">
+  const empty = !local ? t("请回到来源频道选择成员。") : t("本频道暂无可接收经验的成员。");
+  return <Disclosure variant="plain" className="experience-share" label={t("发送经验给成员")}>
     <Form readOnly={!!context.readOnly || write.busy} onSubmit={async data => {
       if (!recipient || context.loadingMembers || value(data, "recipient_member_id") !== recipient.id) return;
       setNotice(undefined);
       const body: ShareExperienceInput = { channel_id: item.channel_id, recipient_member_id: recipient.id };
       const result = await write.send<MessageResult>(path + "/" + id(item.id) + "/share", "POST", body, {
-        target: "「" + item.problem + "」 " + channel + " → " + recipient.text,
-        action: "发送经验", receipt: "所选经验已排队投递。",
+        target: t("「{0}」 {1} → {2}", item.problem, channel, recipient.text),
+        action: t("发送经验"), receipt: t("所选经验已排队投递。"),
       });
       if (result?.message?.id) {
         setNotice({ id: result.message.id, person: recipient.text });
         context.onShare?.({ ...origin, id: item.id, message: result.message, problem: item.problem, recipient: recipient.text });
       }
     }}>
-      <p className="experience-destination">投递频道 <strong>{channel}</strong></p>
-      {item.retired_at && <p className="experience-share-warning">这条经验已停用。发送时仍需核实接收成员能否查看来源。</p>}
-      <PeoplePicker name="recipient_member_id" label="接收成员" people={people} options={recipients} placeholder="选择来源频道成员"
+      <p className="experience-destination">{t("投递频道")} <strong>{channel}</strong></p>
+      {item.retired_at && <p className="experience-share-warning">{t("这条经验已停用。发送时仍需核实接收成员能否查看来源。")}</p>}
+      <PeoplePicker name="recipient_member_id" label={t("接收成员")} people={people} options={recipients} placeholder={t("选择来源频道成员")}
         selected={selected} onChange={setSelected} emptyLabel={empty} required />
-      {context.loadingMembers ? <p role="status">正在核对接收成员…</p> :
-        invalid ? <p role="alert">原接收成员已不可用，请重新选择。</p> :
+      {context.loadingMembers ? <p role="status">{t("正在核对接收成员…")}</p> :
+        invalid ? <p role="alert">{t("原接收成员已不可用，请重新选择。")}</p> :
           !recipients.length && <p role="status">{empty}</p>}
-      <Submit label="发送此经验" busy={write.busy || !!context.loadingMembers || !recipient} primary />
+      <Submit label={t("发送此经验")} busy={write.busy || !!context.loadingMembers || !recipient} primary />
     </Form>
     {notice && context.onMessageJump && <Button type="button" variant="link"
-      aria-label={"查看投递给" + notice.person + "的通知"}
+      aria-label={t("查看投递给{0}的通知", notice.person)}
       onClick={() => context.onMessageJump?.({ project_id: item.project_id, channel_id: item.channel_id, message_id: notice.id })}>
-      查看投递通知
+      {t("查看投递通知")}
     </Button>}
   </Disclosure>;
 }

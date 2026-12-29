@@ -1,15 +1,16 @@
+import { t } from "../../i18n/ops";
 import type { TerminalControl, TerminalFrame, TerminalRun } from "../../api/types";
 
 const frameLimit = 8192;
 export const terminalChunk = 4096;
 export const terminalStates = {
-  starting: "准备中",
-  running: "运行中",
-  cancel_requested: "取消中",
-  cancelled: "已取消",
-  exited: "已退出",
-  failed: "启动或运行失败",
-  unknown: "待对账",
+  get starting() { return t("准备中"); },
+  get running() { return t("运行中"); },
+  get cancel_requested() { return t("取消中"); },
+  get cancelled() { return t("已取消"); },
+  get exited() { return t("已退出"); },
+  get failed() { return t("启动或运行失败"); },
+  get unknown() { return t("待对账"); },
 } as const;
 
 export function terminalFinished({ state }: TerminalRun) {
@@ -39,10 +40,10 @@ function parseTerminalFrame(payload: string, run: TerminalRun) {
       value.control !== undefined && !validControl(value.control) ||
       !validOffset(value.offset) || !validOffset(value.next) || !validOffset(value.input_sequence) ||
       typeof value.run.updated_at !== "string" || (value.data !== undefined && typeof value.data !== "string")) {
-    throw new Error("终端数据不完整。");
+    throw new Error(t("终端数据不完整。"));
   }
   const bytes = Uint8Array.from(atob(value.data ?? ""), byte => byte.charCodeAt(0));
-  if (bytes.length > terminalChunk || value.next !== value.offset + bytes.length) throw new Error("终端数据长度不一致。");
+  if (bytes.length > terminalChunk || value.next !== value.offset + bytes.length) throw new Error(t("终端数据长度不一致。"));
   return { frame: value, bytes };
 }
 
@@ -54,7 +55,7 @@ export async function readTerminal(
     signal, mode: "same-origin", redirect: "error", headers: { Accept: "text/event-stream", "X-CT0X-Terminal-Window": windowId },
   });
   if (!response.ok || !response.body || !response.headers.get("Content-Type")?.startsWith("text/event-stream")) {
-    throw new Error("无法连接终端。");
+    throw new Error(t("无法连接终端。"));
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   const stop = () => { void reader.cancel().catch(() => {}); };
@@ -67,7 +68,7 @@ export async function readTerminal(
       pending += value;
       let end: RegExpExecArray | null;
       while ((end = /\r?\n\r?\n/.exec(pending)) !== null && !signal.aborted) {
-        if (end.index > frameLimit) throw new Error("终端数据帧超出大小限制。");
+        if (end.index > frameLimit) throw new Error(t("终端数据帧超出大小限制。"));
         const lines = pending.slice(0, end.index).split(/\r?\n/);
         pending = pending.slice(end.index + end[0].length);
         if (!lines.includes("event: terminal")) continue;
@@ -75,7 +76,7 @@ export async function readTerminal(
         const { frame, bytes } = parseTerminalFrame(data, run);
         await consume(frame, bytes);
       }
-      if (pending.length > frameLimit) throw new Error("终端数据帧超出大小限制。");
+      if (pending.length > frameLimit) throw new Error(t("终端数据帧超出大小限制。"));
     }
   } finally {
     signal.removeEventListener("abort", stop);

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/schedules";
 import { channelPath, streamKey } from "../../api/client";
 import { inQuestionChat } from "../../api/answers";
 import { directChatsPath, directPath } from "../../api/directChats";
@@ -18,7 +19,7 @@ export function questionTitle(question: DecisionQuestion, index = 0) {
 
 export function questionSummary(question: DecisionQuestion) {
   const title = questionTitle(question);
-  return !question.permission && question.items && question.items.length > 1 ? `${title} 共 ${question.items.length} 题` : title;
+  return !question.permission && question.items && question.items.length > 1 ? t("{0} 共 {1} 题", title, question.items.length) : title;
 }
 
 export function matchesQuestionMessage(message: Message, decision: Decision, retiredChatId?: string) {
@@ -90,7 +91,7 @@ export function groupInbox(tab: InboxTab, summary: InboxSummary, decisions: Deci
     if (decision?.relay === "direct_chat" && (!inQuestionChat(decision, direct) || decision.status !== (tab === "answered" ? "answered" : "open"))) return;
     const id = direct ? directChatsPath : origin.project_id;
     const path = direct ? directPath(direct.id) : streamKey(channelPath(origin), decision ? undefined : origin.subarea_id);
-    const group = sections.get(id) ?? { name: direct ? "私聊" : origin.project_name || "未命名项目", count: 0, waiting: 0, rows: new Map<string, InboxRow>() };
+    const group = sections.get(id) ?? { name: direct ? t("私聊") : origin.project_name || t("未命名项目"), count: 0, waiting: 0, rows: new Map<string, InboxRow>() };
     const row: InboxRow = group.rows.get(path) ?? { origin, direct, count: 0, waiting: 0, decisions: [] };
     if (decision) row.decisions.push(decision);
     if (decision && !count) {

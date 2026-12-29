@@ -1,3 +1,5 @@
+import { t } from "../../i18n/ops";
+import { byLocale } from "../../i18n";
 import { useId, useState, type Ref } from "react";
 import { Icon } from "../../Icon";
 import type { ExecutionReceipt, SkillSnapshot, Usage } from "../../api/types";
@@ -9,20 +11,20 @@ import { DataTable, type DataTableColumn } from "../../ui/DataTable";
 import { Facts } from "../../ui/RecordDisplay";
 import "./run-usage.css";
 
-const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 1 });
-const counts = new Intl.NumberFormat("zh-CN");
+const percent = byLocale(locale => new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 }));
+const counts = byLocale(locale => new Intl.NumberFormat(locale));
 
 function value(count: number) {
-  return Number.isSafeInteger(count) && count >= 0 ? counts.format(count) : "未知";
+  return Number.isSafeInteger(count) && count >= 0 ? counts().format(count) : t("未知");
 }
 
 function rate({ input_tokens: input, cache_read_tokens: read }: Usage) {
-  if (!Number.isSafeInteger(input)) return "未知";
-  if (input <= 0) return "无输入 Token";
-  return Number.isSafeInteger(read) && read >= 0 && read <= input ? percent.format(read / input) : "未知";
+  if (!Number.isSafeInteger(input)) return t("未知");
+  if (input <= 0) return t("无输入 Token");
+  return Number.isSafeInteger(read) && read >= 0 && read <= input ? percent().format(read / input) : t("未知");
 }
 
-type Metric = [string, (usage: Usage) => string];
+type Metric = [Parameters<typeof t>[0], (usage: Usage) => string];
 
 const metrics: Metric[] = [
   ["输入 Token", usage => value(usage.input_tokens)],
@@ -44,33 +46,33 @@ export function RunUsage({ run, heading }: { run: RunRecord; heading?: Ref<HTMLH
   const first = run.receipt?.first_call_usage;
   const comparison = first && (!total || expanded) ? first : undefined;
   const columns: DataTableColumn<Metric>[] = [
-    { key: "metric", header: "指标", rowHeader: true, cell: ([label]) => label },
+    { key: "metric", header: t("指标"), rowHeader: true, cell: ([label]) => t(label) },
   ];
-  if (total) columns.push({ key: "total", header: "累计", align: "right", cell: ([, display]) => display(total) });
-  if (comparison) columns.push({ key: "first", header: "首次调用", align: "right", cell: ([, display]) => display(comparison) });
+  if (total) columns.push({ key: "total", header: t("累计"), align: "right", cell: ([, display]) => display(total) });
+  if (comparison) columns.push({ key: "first", header: t("首次调用"), align: "right", cell: ([, display]) => display(comparison) });
   return <>
     <div className="run-usage">
       <div className="run-usage-title">
-        <h3 ref={heading} tabIndex={-1} id={title}>本轮用量</h3>
+        <h3 ref={heading} tabIndex={-1} id={title}>{t("本轮用量")}</h3>
         {first && total && <Button type="button" variant="link" aria-controls={table}
           aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
-          首次调用<Icon name="down" size={14} />
+          {t("首次调用")}<Icon name="down" size={14} />
         </Button>}
-        {!first && <span>首次调用未提供</span>}
+        {!first && <span>{t("首次调用未提供")}</span>}
       </div>
-      {!total && <p className="muted">回执未提供累计用量。</p>}
+      {!total && <p className="muted">{t("回执未提供累计用量。")}</p>}
       {(total || comparison) && <DataTable id={table} aria-labelledby={title} rows={metrics}
         columns={columns} rowKey={([label]) => label} />}
     </div>
-    <Disclosure className="run-skills" label="本轮技能快照">
+    <Disclosure className="run-skills" label={t("本轮技能快照")}>
       {run.skills?.length ? run.skills.map(skill => <article key={skill.id}>
         <h4>{skill.name}</h4>
         {skill.description && <RecordText text={skill.description} />}
         <Facts rows={[
-          ["快照 ID", <code>{skill.id}</code>], ["SHA-256", <code>{skill.content_sha256}</code>],
-          ["来源", skill.source_uri && <code>{skill.source_uri}</code>],
+          [t("快照 ID"), <code>{skill.id}</code>], ["SHA-256", <code>{skill.content_sha256}</code>],
+          [t("来源"), skill.source_uri && <code>{skill.source_uri}</code>],
         ]} />
-      </article>) : <EmptyState compact announce={false} variant="no-results" title="没有已记录的技能快照。" />}
+      </article>) : <EmptyState compact announce={false} variant="no-results" title={t("没有已记录的技能快照。")} />}
     </Disclosure>
   </>;
 }

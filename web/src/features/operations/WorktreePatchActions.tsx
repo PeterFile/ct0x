@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "../../ui/Button";
 import { Icon } from "../../Icon";
@@ -45,13 +46,13 @@ export function WorktreePatchActions({ url }: { url: string }) {
       try {
         patch = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
       } catch {
-        setStatus("补丁含非 UTF-8 内容，请导出原文件。");
+        setStatus(t("补丁含非 UTF-8 内容，请导出原文件。"));
         return;
       }
       await navigator.clipboard.writeText(patch);
-      if (!controller.signal.aborted) setStatus("补丁已复制。");
+      if (!controller.signal.aborted) setStatus(t("补丁已复制。"));
     } catch {
-      if (!controller.signal.aborted) setStatus("无法复制补丁，请重试或导出文件。");
+      if (!controller.signal.aborted) setStatus(t("无法复制补丁，请重试或导出文件。"));
     } finally {
       if (request.current === controller) {
         request.current = undefined;
@@ -70,12 +71,12 @@ export function WorktreePatchActions({ url }: { url: string }) {
       dismiss();
     }}>
       <Button type="button" variant="ghost" className="worktree-patch-trigger" ref={trigger} aria-expanded={open}
-        aria-controls={controls} onClick={() => setOpen(value => !value)}>{copying ? "正在复制…" : "补丁"}<Icon name="down" size={14} /></Button>
-      <div id={controls} role="group" aria-label="本次审阅版本的补丁" data-open={open}>
+        aria-controls={controls} onClick={() => setOpen(value => !value)}>{copying ? t("正在复制…") : t("补丁")}<Icon name="down" size={14} /></Button>
+      <div id={controls} role="group" aria-label={t("本次审阅版本的补丁")} data-open={open}>
         <a className="worktree-patch-download" href={url} download="worktree.patch" onClick={dismiss}
-          aria-description="下载本次审阅版本的补丁文件">导出 .patch</a>
+          aria-description={t("下载本次审阅版本的补丁文件")}>{t("导出 .patch")}</a>
         <Button type="button" variant="ghost" onClick={() => void copy()} disabled={copying}>
-          <Icon name="copy" size={15} />{copying ? "正在复制…" : "复制补丁"}
+          <Icon name="copy" size={15} />{copying ? t("正在复制…") : t("复制补丁")}
         </Button>
       </div>
     </div>

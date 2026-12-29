@@ -1,3 +1,5 @@
+import { errorMessage } from "../../i18n/remote";
+import { t } from "../../i18n/ops";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
@@ -66,9 +68,10 @@ export function failure(error: unknown): ApiError {
 
 function errorText(error: unknown) {
   const { status, problem } = failure(error);
-  if (status === 412) return problem?.message || "进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。";
-  if (status === 428) return problem?.message || "请核对原生执行变更后再次确认。";
-  return problem?.message || "请求未取得确认，请重试。";
+  if (problem?.message) return errorMessage(problem.message);
+  if (status === 412) return t("进程身份或写入证据已变化，未完成对账。请重新读取证据后核对。");
+  if (status === 428) return t("请核对原生执行变更后再次确认。");
+  return t("请求未取得确认，请重试。");
 }
 
 export const id = encodeURIComponent;
@@ -95,7 +98,7 @@ export function useRead<T>(context: Pick<PanelContext, "request" | "revision">, 
   const fresh = policy === true;
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ path: string; revision: number; attempt: number; data: T }>();
-  const [error, setError] = useState<{ path: string; revision: number; attempt: number; text: string; status?: number }>();
+  const [error, setError] = useState<{ path: string; revision: number; attempt: number; problem?: ApiError["problem"]; status?: number }>();
   const { request, revision } = context;
   useEffect(() => {
     if (!path) {
@@ -114,9 +117,9 @@ export function useRead<T>(context: Pick<PanelContext, "request" | "revision">, 
       },
       cause => {
         if (controller.signal.aborted) return;
-        const { status } = failure(cause);
+        const { status, problem } = failure(cause);
         if (policy !== "retain" || (status && status < 500)) setResult(undefined);
-        setError({ path, revision, attempt, text: errorText(cause), status });
+        setError({ path, revision, attempt, problem, status });
       },
     );
     return () => controller.abort();
@@ -126,13 +129,13 @@ export function useRead<T>(context: Pick<PanelContext, "request" | "revision">, 
   const loading = !!path && !(settled?.path === path && settled.revision === revision && settled.attempt === attempt);
   return {
     data: result && result.path === path && (!fresh || result.revision === revision) ? result.data : undefined,
-    error: failed?.text, status: failed?.status, loading,
+    error: failed && errorText(failed), status: failed?.status, loading,
     retry: () => { if (!loading && path) setAttempt(n => n + 1); },
   };
 }
 
 export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelContext, path: string, initialBefore?: string, fresh = false,
-  nextLabel = "下一页", firstLabel = "回到第一页", paginationLabel = "分页") {
+  nextLabel = t("下一页"), firstLabel = t("回到第一页"), paginationLabel = t("分页")) {
   type Position = { path: string; cursors: string[]; previous?: { data: Result; before?: string; revision: number } };
   const [page, setPage] = useState<Position>(() => ({ path, cursors: initialBefore ? [initialBefore] : [] }));
   const current: Position = page.path === path ? page : { path, cursors: [] };
@@ -160,10 +163,10 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
   const first = () => setPage({ path, cursors: [] });
   const firstControl = before && <CursorPagination aria-label={paginationLabel} first={{ label: firstLabel, onClick: first }} />;
   const controls = retain ? <div className="button-row">
-    {result.loading ? <span role="status">{target ? "正在读取下一页…" : "正在返回第一页…"}</span> :
+    {result.loading ? <span role="status">{target ? t("正在读取下一页…") : t("正在返回第一页…")}</span> :
       <AlertBanner size="sm" variant="danger" className="w-full"
-        title={<>{target ? "下一页" : "第一页"}读取失败，仍显示原页：{result.error}</>}
-        action={{ label: "重试翻页", onClick: result.retry }} />}
+        title={t("{0}读取失败，仍显示原页：{1}", target ? t("下一页") : t("第一页"), result.error)}
+        action={{ label: t("重试翻页"), onClick: result.retry }} />}
   </div> : <CursorPagination aria-label={paginationLabel} disabled={result.loading}
     first={before ? { label: firstLabel, onClick: () => navigate([]) } : undefined}
     next={next ? { label: nextLabel, onClick: () => navigate([...current.cursors, next]) } : undefined} />;
@@ -201,7 +204,7 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     const notice = typeof success === "object" ? success : undefined;
     const receipt = typeof success === "object" ? success.receipt : success;
     const operation = { id: String(++sequence.current), path, target: notice?.target };
-    setStatus({ ...operation, variant: "loading", text: notice ? notice.action + "，等待回执…" : "正在等待服务端回执…" });
+    setStatus({ ...operation, variant: "loading", text: notice ? t("{0}，等待回执…", notice.action) : t("正在等待服务端回执…") });
     try {
       const result = await request<T>(path, {
         method, body,
@@ -222,8 +225,8 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
       return result;
     } catch (error) {
       const reason = errorText(error);
-      const unknown = failure(error).status === 0 && !reason.includes("写入待确认");
-      const text = notice ? notice.action + " " + reason + (unknown ? "请在「写入待确认」核对原请求。" : "") : reason;
+      const unknown = failure(error).status === 0 && !reason.includes("写入待确认") && !reason.includes(t("写入待确认"));
+      const text = notice ? notice.action + " " + reason + (unknown ? t("请在「写入待确认」核对原请求。") : "") : reason;
       setStatus({ ...operation, variant: "error", text });
       onError?.(error);
       if (failure(error).status === 412) refresh();
@@ -248,9 +251,9 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
 export type Write = ReturnType<typeof useWrite>;
 
 export function ResourceScope({ context, crossChannel }: { context: PanelContext; crossChannel?: boolean }) {
-  const project = context.projectName || "当前项目";
-  const channel = context.taskChannelName ? "#" + context.taskChannelName : "当前频道";
-  const label = project + " " + (crossChannel ? "跨频道" : context.scope?.channel_id ? channel + " 可见" : "项目内可见");
+  const project = context.projectName || t("当前项目");
+  const channel = context.taskChannelName ? "#" + context.taskChannelName : t("当前频道");
+  const label = project + " " + (crossChannel ? t("跨频道") : context.scope?.channel_id ? t("{0} 可见", channel) : t("项目内可见"));
   const text = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
@@ -267,7 +270,7 @@ export function ResourceScope({ context, crossChannel }: { context: PanelContext
   return <p className="resource-scope" data-expanded={expanded}>
     <span ref={text}>{label}</span>
     {clipped && <Button type="button" variant="link" aria-expanded={expanded}
-      onClick={() => setExpanded(current => !current)}>{expanded ? "收起范围" : crossChannel ? "跨频道范围" : "完整可见范围"}</Button>}
+      onClick={() => setExpanded(current => !current)}>{expanded ? t("收起范围") : crossChannel ? t("跨频道范围") : t("完整可见范围")}</Button>}
   </p>;
 }
 

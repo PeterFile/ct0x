@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
@@ -60,7 +61,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
     if (closed.current || write.busy || refreshing || composing.current || pending()) return;
     const message = reason.trim();
     const receipt = await write.send<Task>(endpoint, "POST", message ? { reason: message } : {},
-      result => `任务状态：${taskStates[result.status]}。执行资源以各轮终态回执为准。`);
+      result => t("任务状态：{0}。执行资源以各轮终态回执为准。", taskStates[result.status]));
     if (receipt) {
       setReason("");
       close(true);
@@ -76,7 +77,7 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
       initialFocus={cancelButton}
       busy={write.busy}
       className="ui-dialog task-stop-dialog"
-      aria-label="停止任务"
+      aria-label={t("停止任务")}
       aria-describedby={summaryId}
       onDismiss={close}
       onClose={() => { if (open) close(); }}
@@ -88,26 +89,26 @@ export function StopTaskDialog({ open, task, path, write, refreshing, feedbackSl
       }}
     >
       <header className="ui-dialog-header">
-        <h3>停止任务</h3>
-        <Button type="button" variant="icon" aria-label="关闭停止任务" disabled={write.busy} onClick={() => close()}>
+        <h3>{t("停止任务")}</h3>
+        <Button type="button" variant="icon" aria-label={t("关闭停止任务")} disabled={write.busy} onClick={() => close()}>
           <Icon name="close" size={16} />
         </Button>
       </header>
       <div className="ui-dialog-body task-stop">
-        <strong>停止整个“{task.title}”任务</strong>
-        <p id={summaryId}>将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。</p>
-        <Textarea label="停止原因（选填）" autoGrow={false}
+        <strong>{t("停止整个“{0}”任务", task.title)}</strong>
+        <p id={summaryId}>{t("将撤销当前委托、取消分派，并向相关活动轮次请求取消。执行资源以各轮终态回执为准。")}</p>
+        <Textarea label={t("停止原因（选填）")} autoGrow={false}
           name="reason" rows={2} value={reason} readOnly={write.busy || unknown}
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={() => { composing.current = false; }}
           onChange={event => setReason(event.target.value)} />
         {showFeedback && <div ref={slotRef} className="task-stop-feedback">{!feedbackSlot && write.feedback}</div>}
-        {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原停止请求。</p>}
+        {unknown && !write.busy && <p role="status">{t("请在设置的「写入待确认」核对原停止请求。")}</p>}
       </div>
       <footer className="ui-dialog-footer">
-        <Button ref={cancelButton} type="button" variant="secondary" disabled={write.busy} onClick={() => close()}>取消</Button>
+        <Button ref={cancelButton} type="button" variant="secondary" disabled={write.busy} onClick={() => close()}>{t("取消")}</Button>
         <Button type="button" variant="destructive" disabled={write.busy || refreshing || unknown} onClick={() => void confirm()}>
-          确认停止任务
+          {t("确认停止任务")}
         </Button>
       </footer>
     </DialogSurface>,

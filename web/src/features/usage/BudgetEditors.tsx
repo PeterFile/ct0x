@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
@@ -8,7 +9,12 @@ import { Select } from "../../ui/Select";
 import { query, useRead, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 
-export const scopes = { workspace: "工作区月预算", project: "项目月预算", member: "成员日预算", task: "任务总预算" };
+export const scopes = {
+  get workspace() { return t("工作区月预算"); },
+  get project() { return t("项目月预算"); },
+  get member() { return t("成员日预算"); },
+  get task() { return t("任务总预算"); },
+};
 
 export function targetLabels(items: readonly { id: string; label: string }[]) {
   const groups = new Map<string, string[]>();
@@ -42,14 +48,14 @@ export function limitName(limit: BudgetUsage, labels?: ReadonlyMap<string, strin
 }
 
 export function rateName(rate: Pick<BudgetRate, "provider_id" | "model">) {
-  return rate.provider_id + " " + (rate.model || "默认模型");
+  return rate.provider_id + " " + (rate.model || t("默认模型"));
 }
 
 export const amount = { min: 0, max: 1000000, step: 0.000001, required: true };
 const tokens = { min: 1, max: 10000000, step: 1, required: true };
 
 function Targets({ context, scope }: { context: PanelContext; scope: Exclude<BudgetScope, "workspace"> }) {
-  const label = { project: "项目", member: "成员", task: "任务" }[scope];
+  const label = { project: t("项目"), member: t("成员"), task: t("任务") }[scope];
   const list = useId();
   const input = useRef<HTMLInputElement>(null);
   const active = useRef<HTMLDivElement>(null);
@@ -67,7 +73,7 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
   const suffix = selected && suffixes.get(selected.id);
   const index = items.findIndex(item => item.id === highlight);
   useLayoutEffect(() => {
-    input.current?.setCustomValidity(selected ? "" : "请从列表中选择" + label + "。");
+    input.current?.setCustomValidity(selected ? "" : t("请从列表中选择{0}。", label));
   }, [selected?.id, label]);
   useLayoutEffect(() => {
     active.current?.scrollIntoView?.({ block: "nearest" });
@@ -82,7 +88,7 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
     <div className="budget-target" onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setHighlight(undefined);
     }}>
-      <Input ref={input} label={label} role="combobox" autoComplete="off" placeholder={"搜索" + label} required clearable
+      <Input ref={input} label={label} role="combobox" autoComplete="off" placeholder={t("搜索{0}", label)} required clearable
         aria-expanded={open} aria-autocomplete="list" aria-controls={open ? list : undefined}
         aria-activedescendant={index >= 0 ? list + "-" + index : undefined}
         aria-describedby={suffix ? list + "-suffix" : undefined} value={selected?.label ?? field.search}
@@ -108,14 +114,14 @@ function Targets({ context, scope }: { context: PanelContext; scope: Exclude<Bud
         }} />
       <input type="hidden" name="target_id" value={selected?.id ?? ""} />
       {open && <div className="budget-choices" onMouseDown={event => event.preventDefault()}>
-        <div role="listbox" id={list} aria-label={label + "候选"} aria-busy={targets.loading}>
+        <div role="listbox" id={list} aria-label={t("{0}候选", label)} aria-busy={targets.loading}>
           {items.map((item, i) => <div role="option" key={item.id} id={list + "-" + i} aria-selected={item.id === selected?.id}
             ref={index === i ? active : undefined} data-highlight={index === i} onClick={() => choose(item.id)}>
             {item.label}{suffixes.has(item.id) && <> <code>{suffixes.get(item.id)}</code></>}
           </div>)}
         </div>
         <Data {...targets} label={label}>
-          {!items.length && <p role="status">没有匹配的{label}</p>}
+          {!items.length && <p role="status">{t("没有匹配的{0}", label)}</p>}
         </Data>
       </div>}
     </div>
@@ -127,12 +133,12 @@ export function LimitFields({ context, initial }: { context: PanelContext; initi
   const [scope, setScope] = useState<BudgetScope>("workspace");
   return <>
     {initial ? <strong>{limitName(initial)}</strong> : <>
-      <label>预算范围<Select name="scope" value={scope} onChange={e => setScope(e.target.value as BudgetScope)}>
+      <label>{t("预算范围")}<Select name="scope" value={scope} onChange={e => setScope(e.target.value as BudgetScope)}>
         {Object.entries(scopes).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
       </Select></label>
       {scope !== "workspace" && <Targets key={scope} context={context} scope={scope} />}
     </>}
-    <NumberInput label="预算上限（美元）" {...amount} min={amount.step} name="limit_usd" defaultValue={initial?.limit_usd} />
+    <NumberInput label={t("预算上限（美元）")} {...amount} min={amount.step} name="limit_usd" defaultValue={initial?.limit_usd} />
   </>;
 }
 
@@ -143,19 +149,19 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
   const models = selected?.models?.length ? selected.models.map(model => model.id) : connectionCandidates(selected).map(connectionModelRef);
   return <>
     {initial ? <strong className="budget-wide">{rateName(initial)}</strong> : <>
-      <Data {...providers} label="服务商">
-        <label>服务商<Select required name="provider_id" value={provider} onChange={e => setProvider(e.target.value)}>
-          <option value="" disabled>选择服务商</option>
+      <Data {...providers} label={t("服务商")}>
+        <label>{t("服务商")}<Select required name="provider_id" value={provider} onChange={e => setProvider(e.target.value)}>
+          <option value="" disabled>{t("选择服务商")}</option>
           {providers.data?.filter(p => p.transport !== "pty" || p.pty_agent).map(p =>
             <option key={p.id} value={p.id}>{p.display_name || p.id}</option>)}
         </Select></label>
       </Data>
-      <Input label="模型名称" key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" />
+      <Input label={t("模型名称")} key={provider} list="budget-models" name="model" placeholder={t("留空使用默认模型")} />
       <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
     </>}
-    <NumberInput label="输入单价（美元 / 百万 Token）" {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} />
-    <NumberInput label="输出单价（美元 / 百万 Token）" {...amount} name="output_usd_per_million" defaultValue={initial?.output_usd_per_million} />
-    <NumberInput label="每轮预计输入 Token" {...tokens} name="input_tokens" defaultValue={initial?.input_tokens} />
-    <NumberInput label="每轮预计输出 Token" {...tokens} name="output_tokens" defaultValue={initial?.output_tokens} />
+    <NumberInput label={t("输入单价（美元 / 百万 Token）")} {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} />
+    <NumberInput label={t("输出单价（美元 / 百万 Token）")} {...amount} name="output_usd_per_million" defaultValue={initial?.output_usd_per_million} />
+    <NumberInput label={t("每轮预计输入 Token")} {...tokens} name="input_tokens" defaultValue={initial?.input_tokens} />
+    <NumberInput label={t("每轮预计输出 Token")} {...tokens} name="output_tokens" defaultValue={initial?.output_tokens} />
   </>;
 }
