@@ -53,6 +53,27 @@ func (s *Service) refreshSkills(ctx context.Context, state skillScanState) {
 	}
 }
 
+func (s *Service) registerBundledSkills(ctx context.Context) error {
+	snapshots, err := skills.Bundled()
+	if err != nil {
+		return err
+	}
+	root := skills.Root{ID: "ct0x", Source: domain.BuiltinSkill}
+	current := skillScan{versions: make(map[string]string)}
+	records := make([]domain.SkillSnapshot, 0, len(snapshots))
+	for _, snapshot := range snapshots {
+		record, err := s.saveArchive(snapshot)
+		if err != nil {
+			return err
+		}
+		record.SourceURI = scannedSkillURI(root.Scope, root.ID, record.Name)
+		current.versions[record.SourceURI] = snapshot.Version()
+		records = append(records, record)
+	}
+	_, err = s.commitSkillScan(ctx, root, current, records)
+	return err
+}
+
 func (s *Service) scanSkillCatalog(ctx context.Context, state skillScanState) error {
 	specs, known := s.DriverSpecs()
 	var native []skills.Root

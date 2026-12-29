@@ -366,8 +366,8 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
 .ws-settings-nav kbd { margin-inline-start: auto; font: var(--text-micro) var(--font-ui); color: var(--color-secondary); }
 .workspace-link > button {
   width: 100%;
-  min-height: 0;
-  height: 30px;
+  min-height: 30px;
+  white-space: normal;
   padding: 0 8px;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -408,6 +408,24 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   overscroll-behavior: contain;
 }
 .ws-global > * { max-width: var(--settings-width); margin-inline: auto; }
+.settings-language {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  margin-top: var(--space-5);
+  padding-bottom: var(--space-5);
+  border-bottom: var(--border-rule);
+}
+.settings-language > :first-child { flex: 1 1 20rem; }
+.settings-language > :last-child { flex: 0 1 12rem; }
+.settings-language h2 { font-size: var(--text-body); }
+.settings-language p {
+  margin-top: var(--space-1);
+  color: var(--color-secondary);
+  font-size: var(--text-small);
+}
+.settings-language [role="alert"] { color: var(--color-danger); }
 .ws-notices {
   grid-area: 1 / 1 / 2 / -1;
   min-width: 0;

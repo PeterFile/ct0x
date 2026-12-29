@@ -4,23 +4,16 @@ import { Icon } from "../Icon";
 import type { Member } from "../api/types";
 import { useMemberActivity } from "../features/members/MemberActivity";
 import { ChannelSettings } from "../features/workspace/ScopeSettings";
-import { translator, useLocale } from "../i18n";
+import { useLocale } from "../i18n";
+import { memberTab, t } from "../i18n/shell";
 import { Button } from "../ui/Button";
 import { DropdownMenu } from "../ui/DropdownMenu";
 import { moveButtonFocus } from "../ui/Tabs";
 import "./channel-profile.css";
 
-const t = translator({
-  "详情": "Details", "资料库": "Library", "成员": "Members", "频道侧栏": "Channel sidebar", "查看成员": "View members",
-  "资料分类": "Library filters", "项目经验": "Project experience", "项目技能": "Project skills", "经验": "Experience", "技能": "Skills",
-  "更多频道操作": "More channel actions", "会话": "Sessions", "终端": "Terminal", "项目变更": "Project changes",
-  "归档与删除": "Archive and delete", "恢复与删除": "Restore and delete", "删除频道": "Delete channel",
-  "可答 {0}": "{0} to answer",
-});
-
 const tools = { sessions: "会话", terminal: "终端", changes: "项目变更" } as const;
 const library = { experiences: "项目经验", skills: "项目技能" } as const;
-const tabs = { tasks: "详情", experiences: "资料库", members: "成员" } as const;
+const tabs = { tasks: () => t("详情"), experiences: () => t("资料库"), members: () => memberTab("成员") } as const;
 
 export type SidebarPanel = keyof typeof tools | keyof typeof tabs | keyof typeof library;
 
@@ -45,10 +38,10 @@ export function ChannelProfile({ panel, people, anchor, pending, pendingLabel, o
   const active = panel === "skills" ? "experiences" : panel;
   const navigation = <nav className="channel-tabs" aria-label={t("频道侧栏")} onKeyDown={moveButtonFocus}>
     {Object.entries(tabs).map(([id, label]) => <button type="button" key={id} aria-pressed={active === id}
-      aria-label={t(label)} aria-description={id === "tasks" ? pendingLabel : undefined}
+      aria-label={label()} aria-description={id === "tasks" ? pendingLabel : undefined}
       onClick={event => {
         if (active !== id) onSelect(id as keyof typeof tabs, document.activeElement === event.currentTarget ? "tabs" : undefined);
-      }}>{t(label)}
+      }}>{label()}
       {id === "tasks" && pending > 0 && <span className="channel-tab-count" aria-hidden="true">{t("可答 {0}", pending)}</span>}
     </button>)}
   </nav>;

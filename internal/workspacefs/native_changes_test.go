@@ -48,7 +48,7 @@ func TestNativeFileChangesPatchRoundTrip(t *testing.T) {
 	write(root.Path, "former-file/child", "new child")
 	after, err := CaptureNativeInventoryWithSamples(t.Context(), nativeTestBinding, []NativeInventoryRoot{root}, &b)
 	must(t, err)
-	files, partial, err := NativeFileChanges(t.Context(), before, after, &a, &b)
+	files, partial, _, err := NativeFileChanges(t.Context(), before, after, &a, &b)
 	must(t, err)
 	if partial || len(files) != 9 {
 		t.Fatalf("变更记录不完整 %+v", files)
@@ -97,7 +97,7 @@ func TestNativeFileChangesLimitsAndScope(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(roots[0].Path, "large"), []byte(strings.Repeat("x", maxSampleBytes+1)), 0600))
 	newInventory, err := CaptureNativeInventoryWithSamples(t.Context(), nativeTestBinding, roots, &current)
 	must(t, err)
-	files, partial, err := NativeFileChanges(t.Context(), old, newInventory, &prior, &current)
+	files, partial, _, err := NativeFileChanges(t.Context(), old, newInventory, &prior, &current)
 	must(t, err)
 	if !partial || len(files) != 3 {
 		t.Fatalf("未隔离私有内容或大文件 %+v", files)
