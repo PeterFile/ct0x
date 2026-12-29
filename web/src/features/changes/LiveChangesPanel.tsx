@@ -1,4 +1,5 @@
 import { errorMessage, t } from "../../i18n/remote";
+import { ArtifactLink } from "../artifacts/ArtifactNavigation";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   DiffPreview,
@@ -142,6 +143,8 @@ function RowPreview({
   return <div className="live-changes-preview-body">
     <div className="live-changes-preview-bar">
       <span className="live-changes-preview-label">{label}</span>
+      {expanded && file.run_id && !isActiveAction(file.action) && file.action !== "reverted" &&
+        <ArtifactLink target={{ project_id: projectId, run_id: file.run_id, file_key: file.key }}>{t("查看产物")}</ArtifactLink>}
       <Button
         type="button"
         variant="secondary" size="xs" className="live-changes-open-btn"
@@ -372,6 +375,7 @@ export function LiveChangesView({
             </Badge>}
           </div>
           <p className="live-changes-totals">
+            <ArtifactLink target={{ project_id: projectId }}>{t("项目产物")}</ArtifactLink>
             {totals.count > 0 ? <>
               <span>{t("{0} 个文件已变更", totals.count)}</span>
               <span className="live-changes-sep" aria-hidden="true">·</span>

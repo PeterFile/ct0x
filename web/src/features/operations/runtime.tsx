@@ -1,4 +1,5 @@
 import { t } from "../../i18n/ops";
+import { ArtifactLink } from "../artifacts/ArtifactNavigation";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { OpenTrace } from "../trace/OpenTrace";
 import { runTrace } from "../trace/trace";
@@ -589,6 +590,8 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
       </>}
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
+    {!tracing && run.project_id && run.channel_id &&
+      <ArtifactLink target={{ project_id: run.project_id, channel_id: run.channel_id, run_id: run.id }}>{t("本轮产物")}</ArtifactLink>}
     {!tracing && <RunFiles run={run} files={files} />}
     {tracing && (verified ?
       <OpenTrace trigger={direct ? timeline : entry} run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
