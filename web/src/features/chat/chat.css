@@ -1,7 +1,7 @@
 .discussion-feed {
-  position: relative;
   --reading-edge: clamp(var(--space-3), 4cqi, var(--space-5));
   --column-width: min(100%, var(--reading-width), 100cqi - 2 * var(--reading-edge));
+  position: relative;
   flex: 1;
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
