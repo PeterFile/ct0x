@@ -2,6 +2,7 @@ package mesh
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"io"
 	"net"
@@ -28,21 +29,13 @@ type wire struct {
 	responded   bool
 }
 
-func (nw *network) connected(local, peer uint32) bool {
-	nw.mu.Lock()
-	defer nw.mu.Unlock()
-	for c := range nw.live {
-		if c.local == local && c.peer == peer {
-			return true
-		}
-	}
-	return false
-}
-
 func (c *wire) Close() error {
 	c.network.mu.Lock()
 	c.closed = true
 	delete(c.network.live, c)
+	if c.network.manual == c {
+		c.network.manual = nil
+	}
 	c.network.mu.Unlock()
 	return c.Conn.Close()
 }
@@ -63,6 +56,9 @@ func (c *wire) size(header []byte, outgoing bool) (int, error) {
 }
 
 func (c *wire) allow(frame []byte, outgoing bool) (bool, error) {
+	if c.purpose == platform.TCPConnectManual && frame[12] == 1 {
+		return c.allowRelay(frame, outgoing), nil
+	}
 	c.network.mu.Lock()
 	defer c.network.mu.Unlock()
 	if c.closed {
@@ -87,7 +83,7 @@ func (c *wire) allow(frame []byte, outgoing bool) (bool, error) {
 	}
 	switch frame[12] {
 	case 2:
-		if c.purpose != platform.TCPConnectManual {
+		if c.purpose != platform.TCPConnectManual || c.network.relay != nil {
 			if from == 0 || to != 0 || *source != 0 || from == *dest {
 				return false, errDenied
 			}
@@ -107,6 +103,25 @@ func (c *wire) allow(frame []byte, outgoing bool) (bool, error) {
 	default:
 		return false, errDenied
 	}
+}
+
+func (c *wire) allowRelay(frame []byte, outgoing bool) bool {
+	if c.network.relay == nil || frame[13] != 1 || frame[14] != 1 {
+		return false
+	}
+	local, peer := binary.LittleEndian.Uint32(frame[4:]), binary.LittleEndian.Uint32(frame[8:])
+	if !outgoing {
+		local, peer = peer, local
+	}
+	c.network.mu.Lock()
+	active := !c.closed && c.network.manual == c && c.local == local && c.peer != 0 && peer != c.peer
+	c.network.mu.Unlock()
+	if !active || local == 0 || peer == 0 || local == peer {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), frameTimeout)
+	defer cancel()
+	return c.network.relay(ctx, peer) == (path{peer, c})
 }
 
 func (c *wire) readFrame() ([]byte, error) {

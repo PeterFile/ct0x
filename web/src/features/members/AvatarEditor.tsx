@@ -4,9 +4,9 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "../../Avatar";
 
-export function IdentityFields({ name, draft, automatic, onChange, onReset, busy, invalid, workspace }: {
+export function IdentityFields({ name, draft, automatic, onChange, onReset, busy, invalid }: {
   name?: string; draft: Appearance; automatic?: boolean; onChange: (value: Appearance) => void; onReset: () => void;
-  busy: boolean; invalid: boolean; workspace?: boolean;
+  busy: boolean; invalid: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -32,10 +32,10 @@ export function IdentityFields({ name, draft, automatic, onChange, onReset, busy
     </button>
     <div className="bot-name">
       <Input name="name" label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
-        aria-label="名称" aria-required="true" readOnly={busy} defaultValue={name} autoFocus={workspace}
-        error={invalid && (workspace ? "请输入 Bot 名称。" : "请输入成员名称。")} />
+        aria-label="名称" aria-required="true" readOnly={busy} defaultValue={name}
+        error={invalid && "请输入成员名称。"} />
       <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
-        label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + (workspace ? "头像保存在工作区" : "头像仅存此浏览器")}</small>
+        label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + "头像仅存此浏览器"}</small>
     </div>
     {open && <div className="avatar-editor">
       <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
@@ -47,27 +47,47 @@ export function IdentityFields({ name, draft, automatic, onChange, onReset, busy
   </div>;
 }
 
-export function AvatarOptions({ draft, automatic, disabled, onChange }: {
+export function BotAppearance({ draft, onChange, onReset }: {
+  draft: Appearance; onChange: (value: Appearance) => void; onReset: () => void;
+}) {
+  const { shape, tint } = resolveAppearance(draft);
+  return <div className="avatar-editor bot-appearance">
+    <div className="bot-preview">
+      <span role="img" data-tint={tint.id} aria-label={`预览 ${tint.name}${shape.name}`}><Portrait appearance={draft} size={80} /></span>
+      <Button variant="icon" aria-label="恢复默认头像" data-tip="恢复" onClick={onReset}>
+        <Icon name="refresh" size={14} />
+      </Button>
+    </div>
+    <AvatarOptions draft={draft} inline onChange={onChange} />
+  </div>;
+}
+
+function AvatarOptions({ draft, automatic, disabled, onChange, inline }: {
+  inline?: boolean;
   draft: Appearance; automatic?: boolean; disabled?: boolean; onChange: (value: Appearance) => void;
 }) {
   const { shape, tint } = draft;
+  const fixed = shape.id === "pumpkin";
+  const selected = resolveAppearance(draft).tint;
+  const colors = (inline || !fixed) && <fieldset className="avatar-tints" disabled={disabled || fixed}>
+    <legend className={inline ? "sr-only" : undefined}>颜色</legend>
+    <div>{tints.map(item => <label key={item.id}>
+      <input type="radio" name="tint" aria-label={item.name}
+        checked={!automatic && selected === item} onChange={() => onChange({ shape, tint: item })} />
+      <span data-tint={item.id} style={{ backgroundColor: item.color }} />
+    </label>)}</div>
+  </fieldset>;
   return <>
+    {inline && colors}
     <fieldset disabled={disabled} data-tint={tint.id}>
-      <legend>造型</legend>
+      <legend className={inline ? "sr-only" : undefined}>造型</legend>
       <div>{shapes.map(item => <label key={item.id}>
-        <input type="radio" name="shape" autoFocus={automatic ? item === shapes[0] : shape === item} aria-label={item.name}
+        <input type="radio" name="shape" autoFocus={!inline && (automatic ? item === shapes[0] : shape === item)} aria-label={item.name}
           checked={!automatic && shape === item} onChange={() => onChange({ shape: item, tint })} />
         <Portrait appearance={{ shape: item, tint }} size={32} />
       </label>)}</div>
     </fieldset>
-    {shape.id !== "pumpkin" && <fieldset className="avatar-tints" disabled={disabled}>
-      <legend>颜色</legend>
-      <div>{tints.map(item => <label key={item.id}>
-        <input type="radio" name="tint" aria-label={item.name}
-          checked={!automatic && tint === item} onChange={() => onChange({ shape, tint: item })} />
-        <span data-tint={item.id} style={{ backgroundColor: item.color }} />
-      </label>)}</div>
-    </fieldset>}
+    {!inline && colors}
   </>;
 }
 

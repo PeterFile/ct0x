@@ -17,25 +17,44 @@ import (
 var (
 	identityFailure = errors.New("无法验证主机或设备身份，请在局域网检查配对")
 	grantFailure    = errors.New("公网配置不可用，请在局域网重新同步")
-	directFailure   = errors.New("暂时无法直连，请检查主机和网络，或回到同一局域网")
+	directFailure   = errors.New("暂时无法直连，请检查主机和网络，或回到同一局域网同步配置")
+	relayFailure    = errors.New("暂时无法通过公网连接，请检查主机和自管中继，或回到同一局域网同步配置")
 )
 
 type meshNode interface {
 	Dial(context.Context) (net.Conn, error)
 	Direct(context.Context) bool
+	Path(context.Context) string
 	Close() error
+}
+
+type publicMode struct {
+	epoch string
+	relay bool
+}
+
+func (m publicMode) offline() error {
+	if m.relay {
+		return relayFailure
+	}
+	return directFailure
 }
 
 type endpoint struct {
 	address string
 	node    meshNode
-	epoch   string
+	path    string
+	mode    publicMode
 }
 
-func (e endpoint) direct(ctx context.Context) bool {
+func (e endpoint) meshPath(ctx context.Context) string {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	return e.node.Direct(ctx) && ctx.Err() == nil
+	path := e.node.Path(ctx)
+	if ctx.Err() != nil {
+		return ""
+	}
+	return path
 }
 
 func (s *control) dial(ctx context.Context, e endpoint) (net.Conn, error) {
@@ -44,8 +63,8 @@ func (s *control) dial(ctx context.Context, e endpoint) (net.Conn, error) {
 	var raw net.Conn
 	var err error
 	if e.node != nil {
-		if !e.direct(ctx) {
-			return nil, directFailure
+		if e.meshPath(ctx) != e.path {
+			return nil, e.mode.offline()
 		}
 		raw, err = e.node.Dial(ctx)
 	} else {
@@ -76,9 +95,9 @@ func (s *control) dial(ctx context.Context, e endpoint) (net.Conn, error) {
 		raw.Close()
 		return nil, identityFailure
 	}
-	if e.node != nil && !e.direct(ctx) {
+	if e.node != nil && e.meshPath(ctx) != e.path {
 		raw.Close()
-		return nil, directFailure
+		return nil, e.mode.offline()
 	}
 	return conn, nil
 }
@@ -93,7 +112,7 @@ func probeFailure(err error) error {
 		return identityFailure
 	}
 	var op *net.OpError
-	if errors.Is(err, unreachable) || errors.Is(err, directFailure) ||
+	if errors.Is(err, unreachable) || errors.Is(err, directFailure) || errors.Is(err, relayFailure) ||
 		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) ||
 		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.As(err, &op) && (op.Op == "read" || op.Op == "write") {
@@ -136,7 +155,7 @@ func readProbe(ctx context.Context, t *http.Transport, path string, data any) er
 
 var errLegacy = errors.New("主机仅支持局域网")
 
-func (s *control) probe(ctx context.Context, e endpoint, expectedEpoch string) (mesh.Grant, error) {
+func (s *control) probe(ctx context.Context, e endpoint) (mesh.Grant, error) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	t := &http.Transport{DialTLSContext: func(context.Context, string, string) (net.Conn, error) {
@@ -146,6 +165,7 @@ func (s *control) probe(ctx context.Context, e endpoint, expectedEpoch string) (
 	var result struct {
 		Path  string
 		Epoch *string
+		Relay bool
 	}
 	var zero mesh.Grant
 	err := readProbe(ctx, t, "path", &result)
@@ -161,12 +181,16 @@ func (s *control) probe(ctx context.Context, e endpoint, expectedEpoch string) (
 	if result.Epoch == nil {
 		return zero, identityFailure
 	}
+	mode := publicMode{epoch: *result.Epoch, relay: result.Relay}
 	if e.node != nil {
-		if result.Path != "direct" || expectedEpoch == "" || *result.Epoch != expectedEpoch {
+		if result.Path != "direct" {
 			return zero, identityFailure
 		}
-		if !e.direct(ctx) {
-			return zero, directFailure
+		if mode.epoch == "" || mode != e.mode {
+			return zero, grantFailure
+		}
+		if e.meshPath(ctx) != e.path {
+			return zero, e.mode.offline()
 		}
 		return zero, nil
 	}
@@ -175,7 +199,7 @@ func (s *control) probe(ctx context.Context, e endpoint, expectedEpoch string) (
 	}
 	var g mesh.Grant
 	err = readProbe(ctx, t, "network", &g)
-	if err == unreachable && expectedEpoch != "" && *result.Epoch == expectedEpoch {
+	if err == unreachable && mode.epoch != "" && mode == e.mode {
 		return zero, unreachable
 	}
 	if err == errLegacy {
@@ -184,7 +208,7 @@ func (s *control) probe(ctx context.Context, e endpoint, expectedEpoch string) (
 	if err == identityFailure {
 		return zero, identityFailure
 	}
-	if err != nil || g.Epoch != *result.Epoch || g != zero && !validGrant(g) {
+	if err != nil || g.Epoch != mode.epoch || g.Relay != mode.relay || g != zero && !validGrant(g) {
 		return zero, grantFailure
 	}
 	return g, nil
@@ -194,18 +218,18 @@ func validGrant(g mesh.Grant) bool {
 	return g.Address != mesh.HostIP && mesh.Validate(g) == nil
 }
 
-func (s *control) findLAN(ctx context.Context, h host, cachedEpoch string) (endpoint, mesh.Grant, error) {
+func (s *control) findLAN(ctx context.Context, h host, cached publicMode) (endpoint, mesh.Grant, error) {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	tried := make(map[string]bool)
 	failure := unreachable
 	try := func(address string) (endpoint, mesh.Grant, error) {
-		e := endpoint{address: address}
+		e := endpoint{address: address, path: "lan", mode: cached}
 		if tried[address] || ctx.Err() != nil {
 			return e, mesh.Grant{}, unreachable
 		}
 		tried[address] = true
-		g, err := s.probe(ctx, e, cachedEpoch)
+		g, err := s.probe(ctx, e)
 		if err == identityFailure {
 			failure = identityFailure
 		}

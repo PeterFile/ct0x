@@ -184,7 +184,7 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
         action={{ label: "重新读取", describedBy: readError, onClick: () => { refresh(); choices.refresh(); } }} /> :
         loading ? <p role="status">正在读取执行目标…</p> :
         !projects?.length ? <p role="status">暂无可用项目，请先创建项目。</p> :
-        fresh && !bots?.length ? <p role="status">请先在设置中创建 Bot。</p> :
+        fresh && !bots?.length ? <p role="status">请先在侧栏的 Bot 页签新建。</p> :
         !fresh && project && !channels?.length ? <p role="status">该项目暂无可用频道，可选择每次新开频道。</p> :
         channel && !members?.length ? <p role="status">该频道暂无可用成员。</p> :
         existingTask && detail.data?.retry_executor_switch ? <AlertBanner size="sm" variant="warning" title="该任务正在等待切换执行工具，请先到子区处理。" /> :

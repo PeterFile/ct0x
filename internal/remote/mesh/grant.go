@@ -12,6 +12,7 @@ type Grant struct {
 	Epoch     string `json:"epoch"`
 	Bootstrap string `json:"bootstrap"`
 	STUN      string `json:"stun"`
+	Relay     bool   `json:"relay,omitempty"`
 	Name      string `json:"name"`
 	Secret    string `json:"secret"`
 	Address   string `json:"address"`
@@ -94,7 +95,7 @@ func validate(g Grant) (endpoints, error) {
 			return endpoints{}, errors.New("公网配置无效，请回到局域网重新连接")
 		}
 	}
-	if g.Epoch == g.Name || g.Epoch == g.Secret || g.Name == g.Secret {
+	if g.Epoch == g.Name || g.Epoch == g.Secret || g.Name == g.Secret || g.Relay && g.STUN != "" {
 		return endpoints{}, errors.New("公网配置无效，请回到局域网重新连接")
 	}
 	ip, err := netip.ParseAddr(g.Address)

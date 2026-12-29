@@ -13,7 +13,7 @@ import "./remote.css";
 type Host = { id: string; name: string };
 type Status = {
   active?: string; hosts: Host[]; pending?: Host; error?: string; camera: boolean;
-  path?: "lan" | "direct" | "connecting" | "unreachable"; path_error?: string;
+  path?: "lan" | "direct" | "relay" | "connecting" | "unreachable"; path_error?: string;
 };
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
@@ -27,13 +27,21 @@ async function readAccess(signal: AbortSignal) {
   }
 }
 
+function pathLabel(status: Status, checking: boolean) {
+  if (status.path === "unreachable") return "主机不可达";
+  if (checking || status.path === "connecting") return "正在重连";
+  if (status.path === "lan") return "局域网";
+  if (status.path_error) return "路径待确认";
+  if (status.path === "direct") return "公网直连";
+  if (status.path === "relay") return "自管中继";
+  return "路径待确认";
+}
+
 function Connection({ status, checking }: { status: Status; checking: boolean }) {
   if (!status.path) return null;
-  const label = status.path === "unreachable" ? "主机不可达" : checking || status.path === "connecting" ? "正在重连" :
-    status.path === "lan" ? "局域网" : status.path === "direct" && !status.path_error ? "公网直连" : "路径待确认";
   const reason = status.path_error || (status.path === "unreachable" ? "请检查主机是否在线，或回到局域网更新配置。" : "");
   return <>
-    <span className="client-path" role="status">{label}</span>
+    <span className="client-path" role="status">{pathLabel(status, checking)}</span>
     {reason && <span className="client-path-detail">{reason}</span>}
   </>;
 }

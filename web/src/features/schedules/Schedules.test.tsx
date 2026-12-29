@@ -99,10 +99,10 @@ it("没有可用 Bot 时，新建私聊和频道计划都提示先创建 Bot", a
   mount(() => page([]), () => page([]));
   await screen.findByText("暂无定时工作");
   click("新建计划");
-  expect(await screen.findByText("请先在设置中创建 Bot。")).toBeVisible();
+  expect(await screen.findByText("请先在侧栏的 Bot 页签新建。")).toBeVisible();
   expect(button("创建计划")).toBeDisabled();
   field("执行内容", "new_channel");
-  expect(screen.getByText("请先在设置中创建 Bot。")).toBeVisible();
+  expect(screen.getByText("请先在侧栏的 Bot 页签新建。")).toBeVisible();
   expect(button("创建计划")).toBeDisabled();
 });
 
