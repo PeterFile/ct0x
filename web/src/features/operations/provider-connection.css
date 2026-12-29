@@ -13,8 +13,8 @@
 .provider-connection dt, .connection-reset > span { color: var(--color-muted); }
 .provider-connection dd { overflow-wrap: anywhere; }
 .provider-connection .connection-limit, .connection-actions { color: var(--color-secondary); }
-.provider-connection .connection-limit, .provider-connection .connection-risk { font-size: var(--text-compact); }
-.provider-connection .connection-risk, .provider-connection small { color: var(--color-warning); }
+.provider-connection .connection-limit { font-size: var(--text-compact); }
+.provider-connection small { color: var(--color-warning); }
 .provider-connection label small { font-size: var(--text-meta); margin-inline-start: var(--space-2); }
 .connection-fields {
   display: grid;

@@ -19,7 +19,7 @@ export type ConnectionDraft = {
 export function ProviderConnection({ status, write, draft, onChange, unchecked }: {
   status: ProviderStatus; write: Write; draft?: ConnectionDraft; onChange: (draft?: ConnectionDraft) => void; unchecked?: boolean;
 }) {
-  const effectId = useId(), riskId = useId(), resetId = useId();
+  const effectId = useId(), resetId = useId();
   const name = status.display_name || status.id;
   const path = configurationPath(status.id);
   const notice = write.path === path && write.feedback;
@@ -41,12 +41,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
     status.install === "incompatible" ? "运行前请更换为兼容版本。" : "";
   const blocked = write.busy || (!automatic && (!provider || !model));
   const effect = automatic ? saved ? "清除指定模型，恢复自动" : "重检默认模型" : "保存指定模型";
-  const local = models.filter(item => item.local_http);
-  const localDefault = local.some(item => connectionModelRef(item) === connectionModelRef(standard));
-  const risk = automatic ? localDefault && "默认模型使用本地 HTTP。" :
-    local.some(item => item.provider === provider && item.model === model) ? "所选模型使用本地 HTTP。" :
-    manual && local.length > 0 && "部分候选使用本地 HTTP，请核对手填模型的服务。";
-  const resetRisk = saved && localDefault && !automatic;
+
   function edit(next: ConnectionDraft) {
     onChange(next);
     if (notice) write.dismiss();
@@ -84,14 +79,12 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
           name="model" required={!automatic} disabled={disabled} value={fields.model}
           onChange={event => edit({ selection: "manual", fields: { ...fields, model: event.currentTarget.value } })} />
       </div>}
-      {(risk || resetRisk) && <p id={riskId} className="connection-risk">{risk}{resetRisk && "恢复自动后，默认模型使用本地 HTTP。"}HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台无法验证服务进程身份。</p>}
       <p className="connection-limit">{setup}本地检测只核对配置。
         {status.capabilities.machine_model ? "模型响应与后台选人分别在实际使用后核验。" : "模型是否响应需在实际运行后核验。"}
       </p>
       <div className="connection-actions">
         <span id={effectId}>{effect}</span>
-        <Button type="submit" variant="primary" shape="rounded" disabled={blocked}
-          aria-describedby={risk ? effectId + " " + riskId : effectId}>
+        <Button type="submit" variant="primary" shape="rounded" disabled={blocked} aria-describedby={effectId}>
           {setup ? `保存 ${name} 配置` : `检测并连接 ${name}`}
         </Button>
       </div>
@@ -100,7 +93,7 @@ export function ProviderConnection({ status, write, draft, onChange, unchecked }
       {saved && <div className="connection-actions connection-reset">
         <span id={resetId}>立即生效，清除指定模型</span>
         <Button type="button" variant="secondary" disabled={write.busy}
-          aria-describedby={localDefault ? resetId + " " + riskId : resetId} onClick={() => void connect()}>恢复自动选择</Button>
+          aria-describedby={resetId} onClick={() => void connect()}>恢复自动选择</Button>
       </div>}
     </Form>
   </div>;
