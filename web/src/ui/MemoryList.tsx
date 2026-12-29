@@ -21,7 +21,8 @@ export type MemoryListItem = {
 
 export type MemoryListProps = {
   title: string;
-  count: string;
+  count?: string;
+  actions?: ReactNode;
   items: readonly MemoryListItem[];
   search: { value: string; onChange: (value: string) => void; label?: string };
   pause?: { checked: boolean; onChange: (value: boolean) => void; message: string; label?: string };
@@ -32,7 +33,7 @@ export type MemoryListProps = {
   first?: Ref<HTMLElement>;
 };
 
-export function MemoryList({ title, count, items, search, pause, edit, onRemove, undo, pagination, first }: MemoryListProps) {
+export function MemoryList({ title, count, actions, items, search, pause, edit, onRemove, undo, pagination, first }: MemoryListProps) {
   const reduce = useReduce();
   const [draft, setDraft] = useState<{ id: string; text: string }>();
   const input = useRef<HTMLInputElement>(null);
@@ -54,22 +55,25 @@ export function MemoryList({ title, count, items, search, pause, edit, onRemove,
 
   return <section className="ui-kit ui-memory-list" aria-label={title}
     data-reduce={reduce || undefined} data-paused={pause?.checked || undefined}>
-    <header>
+    {(count || pause) && <header>
       <div><h3>{title}</h3><span>{count}</span></div>
       {pause && <Switch label={pause.label ?? "暂停记忆"} side="left" checked={pause.checked} onCheckedChange={pause.onChange} />}
-    </header>
+    </header>}
     {pause && <div className="ui-memory-list-notice" aria-hidden={!pause.checked}>
       <div><p role="status">{pause.message}</p></div>
     </div>}
-    <Input className="ui-memory-list-search" role="searchbox" ref={input} variant="filled" clearable
-      autoComplete="off" spellCheck={false} aria-label={search.label ?? "搜索记忆"} placeholder={search.label ?? "搜索记忆"}
-      leadingIcon={<Search size={16} strokeWidth={1.5} />} value={search.value} onValueChange={search.onChange}
-      disabled={active} onKeyDown={event => {
-        if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !search.value) return;
-        event.preventDefault();
-        event.stopPropagation();
-        search.onChange("");
-      }} />
+    <div className="flex flex-wrap items-center gap-2">
+      <Input className="ui-memory-list-search flex-[1_1_12rem]" role="searchbox" ref={input} variant="filled" clearable
+        autoComplete="off" spellCheck={false} aria-label={search.label ?? "搜索记忆"} placeholder={search.label ?? "搜索记忆"}
+        leadingIcon={<Search size={16} strokeWidth={1.5} />} value={search.value} onValueChange={search.onChange}
+        disabled={active} onKeyDown={event => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !search.value) return;
+          event.preventDefault();
+          event.stopPropagation();
+          search.onChange("");
+        }} />
+      {actions}
+    </div>
     {pagination}
     <div className="ui-memory-list-items">
       {!items.length && <p role="status">{search.value ? "未找到匹配的记忆" : "暂无记忆"}</p>}

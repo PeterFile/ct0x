@@ -6,7 +6,6 @@ import { activeMemory, confirmPromotion, previewPromotion, type PromotionFields,
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
-import { Dialog, useDialogExit } from "../../ui/Dialog";
 import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { Select } from "../../ui/Select";
 import { Textarea } from "../../ui/Textarea";
@@ -24,7 +23,6 @@ type Props = {
   reload: () => void;
   exit: RefObject<(() => void) | null>;
   close: () => void;
-  returnFocus: () => void;
 };
 
 const labels = { problem: "问题", decision: "确认的结论", component: "适用组件",
@@ -40,7 +38,7 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
 }) {
   function field(name: keyof typeof labels, rows?: number) {
     const required = name !== "conditions";
-    const props = { name, label: labels[name] + (required ? "" : "（选填）"), "aria-label": labels[name], required,
+    const props = { name, label: labels[name], "aria-label": labels[name], required,
       value: draft[name] ?? "", autoComplete: "off", spellCheck: false,
       onValueChange: (value: string) => edit({ ...draft, [name]: value }) };
     return rows ? <Textarea rows={rows} autoGrow={false} {...props} /> : <Input {...props} />;
@@ -81,7 +79,7 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
 }
 
 function Destination({ preview }: { preview: PromotionPreview }) {
-  return <strong><bdi>{preview.project_name}</bdi> · #<bdi>{preview.channel_name}</bdi></strong>;
+  return <strong><bdi>{preview.project_name}</bdi> <bdi>#{preview.channel_name}</bdi></strong>;
 }
 
 function PublicFields({ preview }: { preview: PromotionPreview }) {
@@ -97,9 +95,8 @@ function PublicFields({ preview }: { preview: PromotionPreview }) {
   </>;
 }
 
-export function MemoryPromotion({ initial, disk, readError, reload, exit, close, returnFocus }: Props) {
-  const dialog = useDialogExit(close);
-  const body = useRef<HTMLDivElement>(null);
+export function MemoryPromotion({ initial, disk, readError, reload, exit, close }: Props) {
+  const body = useRef<HTMLElement>(null);
   const focus = useRef<HTMLButtonElement>(null);
   const [source, setSource] = useState(initial);
   const [draft, setDraft] = useState(() => formFields(initial.item));
@@ -129,16 +126,16 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
   }, [step.kind, discard, source.revision]);
 
   useLayoutEffect(() => {
-    if (dialog.open) exit.current = cancel;
+    exit.current = cancel;
     return () => { exit.current = null; };
   });
 
   useEffect(() => {
-    if (!dirty || !dialog.open) return;
+    if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty, dialog.open]);
+  }, [dirty]);
 
   useEffect(() => () => {
     if (step.kind === "loading") step.controller.abort();
@@ -152,7 +149,7 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
     }
     if (discard) setDiscard(false);
     else if (dirty) setDiscard(true);
-    else dialog.onDismiss();
+    else close();
   }
 
   function fail(error: unknown) {
@@ -197,13 +194,27 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
     scopes.retry();
   }
 
-  return <Dialog {...dialog} title="提升为项目经验" className="memory-promotion" closeLabel={false}
-    bodyRef={body} bodyClassName="ws-stack" dismissOnBackdrop={false} busy={saving} onDismiss={cancel} onClose={returnFocus}
+  return <section className="memory-promotion ws-stack" aria-label="提升为项目经验" ref={body} aria-busy={saving}
     onKeyDown={event => {
-      if (event.key !== "Escape" || event.target instanceof HTMLSelectElement) return;
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+      event.stopPropagation();
+      if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLOptionElement) return;
       event.preventDefault();
       cancel();
-    }} footer={<>
+    }}>
+    <h3>提升为项目经验</h3>
+    {saved ? <p role="status">已提升为项目经验。可在 <Destination preview={step.preview} /> 的「项目经验」中查看或停用。</p> :
+      discard ? <p role="alert">{pending ? "写入结果尚未确认。退出后无法重试原请求，请先到目标频道核对项目经验。" :
+        "将放弃这份项目经验草稿，不会更改记忆或在频道留言。"}</p> : <>
+      {preview ? <PublicFields preview={preview} /> :
+        <PromotionForm source={source.item} draft={draft} scopes={scopes} disabled={step.kind === "loading"}
+          edit={fields => { setDraft(fields); setStep({ kind: "edit" }); }} />}
+      <TechnicalFacts label="查看来源与目标标识" rows={[
+        ["Bot ID", source.bot], ["记忆 ID", source.item.id], ["来源版本", source.item.source_revision],
+        ["项目 ID", preview?.project_id ?? draft.project_id], ["频道 ID", preview?.channel_id ?? draft.channel_id],
+      ]} />
+    </>}
+    <footer className="ws-stack">
       {!discard && !saved && <>
         {preview && <p className="promotion-impact">{preview.notice ?
           <>确认后，将在 <strong>#{preview.channel_name}</strong> 留下一条系统确认记录，不会唤醒成员。<bdi>{preview.notice}</bdi></> :
@@ -218,9 +229,9 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
               保留草稿并按最新版本编辑</Button></> : "原条目已不可用，请复制草稿后取消。"}</div>)}
       </>}
       <div className="button-row" key={discard ? "discard" : step.kind}>
-        {saved ? <Button ref={focus} onClick={dialog.onDismiss}>完成</Button> : discard ? <>
+        {saved ? <Button ref={focus} onClick={close}>完成</Button> : discard ? <>
           <Button variant="secondary" ref={focus} onClick={cancel}>继续编辑</Button>
-          <Button variant="destructive" onClick={dialog.onDismiss}>{pending ? "放弃重试并退出" : "放弃草稿"}</Button>
+          <Button variant="destructive" onClick={close}>{pending ? "放弃重试并退出" : "放弃草稿"}</Button>
         </> : <>
           <Button variant="ghost" disabled={saving} onClick={cancel}>取消</Button>
           {pending ? <Button ref={focus} onClick={confirm}>重试原请求</Button> : preview ? <>
@@ -232,17 +243,6 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close,
             {step.kind === "loading" ? "正在预览…" : "预览提升"}</Button>}
         </>}
       </div>
-    </>}>
-    {saved ? <p role="status">已提升为项目经验。可在 <Destination preview={step.preview} /> 的「项目经验」中查看或停用。</p> :
-      discard ? <p role="alert">{pending ? "写入结果尚未确认。退出后无法重试原请求，请先到目标频道核对项目经验。" :
-        "将放弃这份项目经验草稿，不会更改记忆或在频道留言。"}</p> : <>
-      {preview ? <PublicFields preview={preview} /> :
-        <PromotionForm source={source.item} draft={draft} scopes={scopes} disabled={step.kind === "loading"}
-          edit={fields => { setDraft(fields); setStep({ kind: "edit" }); }} />}
-      <TechnicalFacts label="查看来源与目标标识" rows={[
-        ["Bot ID", source.bot], ["记忆 ID", source.item.id], ["来源版本", source.item.source_revision],
-        ["项目 ID", preview?.project_id ?? draft.project_id], ["频道 ID", preview?.channel_id ?? draft.channel_id],
-      ]} />
-    </>}
-  </Dialog>;
+    </footer>
+  </section>;
 }

@@ -5,11 +5,10 @@ import { levels } from "./ModelFields";
 export function ProfileSummary({ profile, providers, showId }: { profile: BotModel; providers: ProviderStatus[]; showId?: boolean }) {
   const name = providers.find(provider => provider.id === profile.provider_id)?.display_name;
   const level = profile.thinking_level;
-  const model = profile.model || "默认模型";
-  const strength = level ? levels.get(level) ?? level : "默认推理";
+  const strength = level ? levels.get(level) ?? level : undefined;
   const provider = showId && name && name.toLowerCase() !== profile.provider_id.toLowerCase()
     ? name + " (" + profile.provider_id + ")" : name || profile.provider_id;
-  const label = [provider, model, strength].join(" ");
+  const label = [provider, profile.model, strength].filter(Boolean).join(" ");
   return <span className="profile-summary">
     <ProviderIcon identity={`agent:${profile.provider_id}`} fallback="terminal" />
     <span>{label}</span>

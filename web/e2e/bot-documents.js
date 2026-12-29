@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const settings = by(page, "region", "工作区设置");
   const button = name => by(settings, "button", name);
-  const tab = kind => by(settings, "tab", kind + ".md");
+  const tab = kind => by(settings, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
   const editor = kind => by(settings, "textbox", kind + ".md 内容");
   const memory = editor("MEMORY");
   const disk = by(settings, "textbox", "磁盘内容");
@@ -62,7 +62,7 @@ async page => {
   await by(page, "button", "项目").click();
   await by(page, "button", "群").click();
   await by(page, "button", "工作区设置").click();
-  await button("Bot 管理").click();
+  await button("Bot 与模板").click();
   await by(by(settings, "article", "林星"), "button", "Bot 文档").press("Enter");
   await editor("USER").waitFor();
   await page.setViewportSize({ width: 390, height: 820 });

@@ -32,11 +32,11 @@ it("进入模板选择才读取模板，退出后恢复 Bot 搜索和创建入�
   const templates = vi.fn(() => page([]));
   vi.stubGlobal("fetch", async (url: string) => url.startsWith(path + "?") ? page([bot]) : templates());
   open();
-  expect(screen.getByRole("heading", { level: 1, name: "Bot 管理" })).toBeVisible();
+  expect(await screen.findByRole("group", { name: "Bot 名录" })).toBeVisible();
   await screen.findByRole("article", { name: "复核" });
   fireEvent.change(screen.getByRole("searchbox", { name: "搜索 Bot" }), { target: { value: "复核" } });
   expect(templates).not.toHaveBeenCalled();
-  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "从模板创建" }));
   expect(screen.getByRole("heading", { level: 2, name: "从模板创建" })).toBeVisible();
   expect(screen.getByRole("searchbox", { name: "搜索模板" })).toHaveFocus();
   expect(screen.queryByRole("button", { name: "新建 Bot" })).toBeNull();
@@ -50,20 +50,27 @@ it("进入模板选择才读取模板，退出后恢复 Bot 搜索和创建入�
 it("Bot 名录只在首次使用时提供创建引导，筛选无匹配时保留搜索焦点", async () => {
   vi.stubGlobal("fetch", async () => page([]));
   open();
-  const hint = "在这里创建 Bot，再到频道的「添加成员」中选用。各频道可单独设置角色和模型。";
-  expect(await screen.findByText(hint)).toBeVisible();
-  const search = screen.getByRole("searchbox", { name: "搜索 Bot" });
+  expect(await screen.findByText("暂无 Bot")).toBeVisible();
+  expect(screen.queryByRole("searchbox", { name: "搜索 Bot" })).toBeNull();
+  expect(screen.getByRole("button", { name: "从模板创建" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "新建 Bot" })).toBeVisible();
+});
+
+it("筛选无匹配时保留搜索焦点，可清除筛选", async () => {
+  vi.stubGlobal("fetch", async () => page([bot]));
+  open();
+  const search = await screen.findByRole("searchbox", { name: "搜索 Bot" });
   search.focus();
-  fireEvent.change(search, { target: { value: "资料" } });
+  fireEvent.change(search, { target: { value: "未命中" } });
   expect(screen.getByText("没有匹配的 Bot")).toBeVisible();
-  expect(screen.queryByText(hint)).toBeNull();
   expect(search).toHaveFocus();
-  fireEvent.change(search, { target: { value: " " } });
-  expect(screen.getByText(hint)).toBeVisible();
+  click("清除筛选");
+  expect(search).toHaveValue("");
+  expect(screen.getByRole("article", { name: bot.name })).toBeVisible();
 });
 
 it.each([
-  [false, " Bot", "暂无可选 Bot，请先在工作区设置的「Bot 管理」中新建。"],
+  [false, " Bot", "暂无可选 Bot，请先在工作区设置的「Bot 与模板」中新建。"],
   [true, "模板", "暂无可用模板"],
 ] as const)("选择器区分加载、重试和无匹配，重试不会提交所在表单，模板=%s", (template, label, empty) => {
   const submit = vi.fn();
@@ -100,18 +107,20 @@ it.each([false, true])("重试时焦点留在结果区，主动移开后响应�
   const bots = vi.fn(() => page([]));
   vi.stubGlobal("fetch", async (url: string) => template && url.startsWith(path + "?") ? bots() : read());
   open();
-  if (template) click("从模板创建");
+  if (template) fireEvent.click(await screen.findByRole("button", { name: "从模板创建" }));
   const button = await screen.findByRole("button", { name: template ? "重新读取模板" : "重新读取 Bot" });
   button.focus();
   fireEvent.click(button);
   const results = screen.getByRole("group", { name: template ? "模板选择结果" : "Bot 名录" });
   expect(results).toHaveFocus();
   expect(within(results).getByRole("status")).toHaveTextContent("正在读取");
-  const search = screen.getByRole("searchbox", { name: template ? "搜索模板" : "搜索 Bot" });
-  search.focus();
+  const outside = document.createElement("button");
+  document.body.append(outside);
+  outside.focus();
   finish(page([bot]));
   await screen.findByRole(template ? "button" : "article", { name: bot.name });
-  expect(search).toHaveFocus();
+  expect(outside).toHaveFocus();
+  outside.remove();
   expect(read).toHaveBeenCalledTimes(2);
   expect(bots).toHaveBeenCalledTimes(template ? 1 : 0);
 });
@@ -122,7 +131,7 @@ it("模板重试成功后连续确认不会误选，按 Escape 返回 Bot 列表
     .mockResolvedValueOnce(page([bot]));
   vi.stubGlobal("fetch", async (url: string) => url.startsWith(path + "?") ? page([]) : templates());
   open();
-  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "从模板创建" }));
   const retry = await screen.findByRole("button", { name: "重新读取模板" });
   retry.focus();
   fireEvent.click(retry);
@@ -147,7 +156,7 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   const save = open();
   await screen.findByText("暂无 Bot");
   click("新建 Bot");
-  click("保存 Bot");
+  click("创建 Bot");
   expect(screen.getByLabelText("名称")).toHaveFocus();
   expect(screen.getAllByRole("alert")).toHaveLength(3);
   type("名称", " 复核 ");
@@ -161,7 +170,7 @@ it("空白创建 Bot 时校验必填项，工作区头像与技能随资料保�
   click("本地测试");
   click("应用选择");
   expect(screen.queryByRole("button", { name: /选择账号/ })).toBeNull();
-  click("保存 Bot");
+  click("创建 Bot");
   await screen.findByText("原样重试");
   expect(screen.getByLabelText("角色")).toBeDisabled();
   expect(pendingWrites()).toHaveLength(1);
@@ -193,7 +202,7 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
     return Response.json({ ...bot, ...body });
   });
   const save = open();
-  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "从模板创建" }));
   fireEvent.click(await screen.findByRole("button", { name: "预设复核" }));
   expect(screen.getByLabelText("名称")).toHaveValue("预设复核");
   expect(screen.getByRole("button", { name: "移除 sql" })).toBeVisible();
@@ -205,7 +214,7 @@ it("从模板新建 Bot 支持清空默认模型和技能，不带入账号、�
   click(/^选择 Agent/);
   click(/^沿用 Agent 默认模型/);
   click("应用选择");
-  click("保存 Bot");
+  click("创建 Bot");
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(writes).toEqual([{ name: "预设复核", role: bot.role, provider_id: "test", template_profile_id: "s1",
     avatar: expect.objectContaining({ shape: expect.any(String), tint: expect.any(String) }),
@@ -240,7 +249,7 @@ it("读取失败后可重试、翻页查找并编辑 Bot，拒绝错误回执，
   fireEvent.keyDown(screen.getByRole("radio", { name: "南瓜" }), { key: "Escape" });
   expect(screen.getByRole("button", { name: "选择头像" })).toHaveFocus();
   expect(screen.getByText("未保存")).toBeVisible();
-  click("保存 Bot");
+  click("保存更改");
   expect(await screen.findByRole("alert")).toHaveTextContent("回执与原请求不符");
   expect(save).not.toHaveBeenCalled();
   const [write] = pendingWrites();
@@ -264,14 +273,14 @@ it("新建过程中模板被归档时保留输入并阻止按过期模板提交"
   });
   const view = (revision: number) => <Bots providers={providers} revision={0} templateRevision={revision} onMutation={vi.fn()} />;
   const { rerender } = render(view(1));
-  click("从模板创建");
+  fireEvent.click(await screen.findByRole("button", { name: "从模板创建" }));
   fireEvent.click(await screen.findByRole("button", { name: "复核模板" }));
   type("名称", "复核二组");
   archived = true;
   rerender(view(2));
   expect(await screen.findByRole("alert")).toHaveTextContent("模板已变更或不可用");
   expect(screen.getByLabelText("名称")).toHaveValue("复核二组");
-  expect(screen.getByRole("button", { name: "保存 Bot" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "创建 Bot" })).toBeDisabled();
   click("返回 Bot 列表");
   click("放弃修改");
   expect(screen.getByRole("button", { name: "从模板创建" })).toHaveFocus();
@@ -293,12 +302,50 @@ it("重名冲突后保留草稿，修改名称后可重新提交", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "编辑 Bot" }));
   type("名称", "复核二组");
   type("角色", "补充来源");
-  click("保存 Bot");
+  click("保存更改");
   expect(await screen.findByRole("alert")).toHaveTextContent("同名 Bot");
   expect(screen.getByLabelText("角色")).toHaveValue("补充来源");
   expect(pendingWrites()).toHaveLength(0);
   type("名称", "复核三组");
-  click("保存 Bot");
+  click("保存更改");
   await waitFor(() => expect(save).toHaveBeenCalledOnce());
   expect(writes).toEqual(["复核二组", "复核三组"]);
+});
+
+it("刷新后恢复筛选、编辑目标与记忆审核页，不把已编辑内容写入链接", async () => {
+  const reads: string[] = [];
+  const writes: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (init.method !== "GET") writes.push(url);
+    reads.push(url);
+    if (url.startsWith(path + "?")) return page([bot]);
+    if (url === path + "/" + bot.id + "/memory") return Response.json({ bot_id: bot.id, revision: "v1", items: [] });
+    if (url.includes("/candidates?")) return Response.json({ items: [], pending_count: 0 });
+    return page([]);
+  });
+  history.replaceState(null, "", "/#aw?page=bots&bot=reviewer&q=review");
+  try {
+    const props = { providers, revision: 0, templateRevision: 0, onMutation: vi.fn() };
+    const current = render(<Bots {...props} />);
+    expect(await screen.findByLabelText("名称")).toHaveValue(bot.name);
+    type("名称", "私密草稿");
+    expect(decodeURIComponent(location.hash)).not.toContain("私密草稿");
+    click("返回 Bot 列表");
+    click("放弃修改");
+    expect(screen.getByRole("searchbox", { name: "搜索 Bot" })).toHaveValue("review");
+    expect(location.hash).not.toContain("bot=");
+    current.unmount();
+    history.replaceState(null, "", "/#aw?page=bots&bot=reviewer&doc=memory&view=approved&before=saved");
+    render(<Bots {...props} />);
+    expect(await screen.findByText("暂无已批准的建议")).toBeVisible();
+    expect(reads.some(url => url.includes("before=saved") && url.includes("status=approved"))).toBe(true);
+    click("记忆条目");
+    expect(location.hash).toContain("view=entries");
+    expect(location.hash).not.toContain("before=");
+    click("返回 Bot 列表");
+    expect(location.hash).toBe("#aw?page=bots");
+    expect(writes).toEqual([]);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
 });

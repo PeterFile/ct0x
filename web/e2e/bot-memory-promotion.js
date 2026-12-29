@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const button = (name, host = page) => by(host, "button", name);
   const settings = by(page, "region", "工作区设置");
-  const dialog = by(page, "dialog", "提升为项目经验");
+  const dialog = by(page, "region", "提升为项目经验");
   const field = name => dialog.getByLabel(name, { exact: true });
   const row = text => settings.getByRole("article").filter({ hasText: text });
   const timeline = by(page, "region", "消息时间线");
@@ -33,7 +33,7 @@ async page => {
       const box = el.getBoundingClientRect();
       const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
       if (!el.contains(hit) || box.top < 0 || box.bottom > innerHeight) return "重要提示或操作不可见";
-      const root = el.closest('dialog,[role="dialog"],[aria-label="经验详情"]') ?? el;
+      const root = el.closest('[aria-label="提升为项目经验"],[aria-label="经验详情"]') ?? el;
       if (document.documentElement.scrollWidth > innerWidth || root.scrollWidth > root.clientWidth ||
           box.left < 0 || box.right > innerWidth) return "横向溢出";
     });
@@ -52,9 +52,9 @@ async page => {
     if (width === 390) await button("展开侧栏").click();
     await button("工作区设置").click();
     if (width === 390) await settings.locator('[aria-controls="settings-navigation"]').click();
-    await button("Bot 管理", settings).click();
+    await button("Bot 与模板", settings).click();
     await button("Bot 文档", by(settings, "article", "林星")).click();
-    await by(settings, "tab", "MEMORY.md").click();
+    await by(settings, "tab", "记忆").click();
     const [loaded] = await Promise.all([
       page.waitForResponse(r => /^\/api\/v1\/bots\/[^/]+\/memory$/.test(new URL(r.url()).pathname) && r.ok()),
       button("管理记忆", settings).click(),

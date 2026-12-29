@@ -36,18 +36,20 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
     return Response.json(kind === "user" ? initial : { ...initial, kind, bot_id: bot.id, content: "只属于校对" });
   });
   expect(user).toHaveValue("使用中文\n");
+  expect(screen.getByText(initial.path)).not.toBeVisible();
+  fireEvent.click(screen.getByText("文件详情"));
   expect(screen.getByText(initial.path)).toBeVisible();
   click("复制路径");
   expect(writeText).toHaveBeenCalledWith(initial.path);
   expect(await screen.findByText("已复制路径")).toBeVisible();
   edit("用户草稿");
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(false);
-  select("MEMORY.md");
+  select("记忆");
   expect(await screen.findByLabelText("MEMORY.md 内容")).toHaveValue("只属于校对");
   edit("记忆草稿", "MEMORY.md");
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByLabelText("SOUL.md 内容");
-  select("USER.md");
+  select("用户偏好");
   expect(screen.getByLabelText("USER.md 内容")).toHaveValue("用户草稿");
   fireEvent.keyDown(screen.getByLabelText("USER.md 内容"), { key: "Escape", isComposing: true });
   expect(screen.queryByText("放弃修改")).toBeNull();
@@ -56,7 +58,7 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
   expect(button("继续编辑")).toHaveFocus();
   expect(button("放弃修改")).toHaveAttribute("data-variant", "destructive");
   click("继续编辑");
-  select("MEMORY.md");
+  select("记忆");
   expect(screen.getByLabelText("MEMORY.md 内容")).toHaveValue("记忆草稿");
   fireEvent.keyDown(screen.getByLabelText("MEMORY.md 内容"), { key: "Escape" });
   click("放弃修改");
@@ -81,9 +83,9 @@ it("未确认写入只留在内存，切换文件后仍可原样重试，保留�
   click("保存文档");
   await screen.findByText("重试原请求");
   expect(screen.getByLabelText("USER.md 内容")).toHaveAttribute("readonly");
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByText("另一份文档");
-  select("USER.md");
+  select("用户偏好");
   click("重试原请求");
   expect(await screen.findByRole("alert")).toHaveTextContent("回执");
   click("重试原请求");
@@ -202,14 +204,14 @@ it("历史重试只读当前页，空页可返回最新版本且保留文档草�
 it("翻页对照冲突副本，确认恢复前保留草稿，恢复使用历史版本号和最新磁盘版本号", async () => {
   const writes: unknown[] = [];
   const recovered = { ...initial, revision: "r0", content: "旧内容\n", origin: "conflict" };
+  const restored = { ...recovered, revision: "r2", origin: "restore", restore_revision: "r0" };
   await open((path, init) => {
     if (path.startsWith(root + "user/versions?")) return Response.json(path.includes("before=older") ?
       { items: [recovered], next_cursor: "" } : { items: [initial], next_cursor: "older" });
     if (init.method === "PUT") {
       writes.push(JSON.parse(String(init.body)));
-      return Response.json({ ...recovered, revision: "r2", origin: "restore", restore_revision: "r0" });
     }
-    return Response.json({ ...initial, conflict: true });
+    return Response.json(writes.length ? restored : { ...initial, conflict: true });
   });
   edit("暂存内容");
   click("版本历史");
@@ -222,6 +224,7 @@ it("翻页对照冲突副本，确认恢复前保留草稿，恢复使用历史�
   expect(screen.getByLabelText("USER.md 内容")).toHaveValue("暂存内容");
   click("确认恢复");
   await screen.findByText("已恢复历史版本");
+  await act(async () => { fireEvent.focus(window); });
   expect(writes).toEqual([{ base_revision: "r1", restore_revision: "r0", resolve_conflict: true }]);
   expect(screen.getByLabelText("USER.md 内容")).toHaveValue("旧内容\n");
   expect(screen.getByText("恢复自")).toHaveTextContent("恢复自 r0");
@@ -286,7 +289,7 @@ it("拒绝不属于当前 Bot 的读取和版本，错误不会伪装成空文�
     if (path.includes("/versions?")) return Response.json({ items: [wrong] });
     return Response.json(rejected ? wrong : { ...wrong, bot_id: bot.id, content: "本 Bot 的记忆" });
   });
-  select("MEMORY.md");
+  select("记忆");
   expect(await screen.findByRole("alert")).toHaveTextContent("文档与所选文件不符");
   expect(screen.queryByLabelText("MEMORY.md 内容")).toBeNull();
   rejected = false;

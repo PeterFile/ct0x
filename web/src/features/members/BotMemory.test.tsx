@@ -36,9 +36,9 @@ async function open(handle: (init: RequestInit) => Response | Promise<Response>,
       path: "/本机/" + kind + ".md", revision, content: items.map(entry => entry.content).join("\n") });
   });
   render(<SettingsExit.Provider value={guard}><BotDocuments bot={bot} close={leave} /></SettingsExit.Provider>);
-  select("MEMORY.md");
+  select("记忆");
   await screen.findByLabelText("MEMORY.md 内容");
-  click("管理记忆");
+  await act(async () => { click("管理记忆"); });
   return { leave, exit: () => act(() => guard.current?.(leave)) };
 }
 
@@ -62,8 +62,8 @@ it("手写记忆按项目和频道限制，保存前显示变更，保留来源�
   }, () => disk);
   const row = await screen.findByRole("article", { name: "记忆 1" });
   expect(row).toHaveTextContent("此 Bot 跨频道");
-  expect(row).toHaveTextContent("长期有效");
-  expect(row).toHaveTextContent(/磁盘编辑.*来源版本 v1/);
+  expect(row).not.toHaveTextContent("长期有效");
+  expect(row).toHaveTextContent(/磁盘编辑.*来源版本\s*v1/);
   click("编辑记忆");
   expect(screen.getByLabelText("记忆内容")).toHaveFocus();
   expect(screen.getByLabelText("适用频道")).toBeDisabled();
@@ -83,7 +83,7 @@ it("手写记忆按项目和频道限制，保存前显示变更，保留来源�
   click("确认保存");
   const saved = await screen.findByRole("article", { name: "记忆 1" });
   expect(saved).toHaveTextContent("已过期");
-  expect(saved).toHaveTextContent("项目 产品 · 频道 写作");
+  expect(saved).toHaveTextContent("项目 产品 频道 写作");
   expect(writes).toEqual([{ action: "save", id: "m", base_revision: "v1", content: "  保留缩进  \n和空格  ",
     project_id: "p", channel_id: "c", expires_at: new Date("2024-01-01T12:30").toISOString() }]);
   click("编辑原文");
@@ -144,12 +144,12 @@ it("记忆草稿和未确认请求跨标签保留，设置退出与刷新有保�
   expect(button("重试原请求")).toHaveFocus();
   expect(screen.getByLabelText("记忆内容")).toBeDisabled();
   expect(button("编辑原文")).toBeDisabled();
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByLabelText("SOUL.md 内容");
   click("返回 Bot 列表");
   expect(screen.getByRole("alert")).toHaveTextContent(/记忆条目.*尚未确认/);
   click("继续编辑");
-  select("MEMORY.md");
+  select("记忆");
   expect(screen.getByLabelText("记忆内容")).toHaveValue("个人经历");
   expect(beforeUnload()).toBe(false);
   click("重试原请求");
@@ -256,7 +256,7 @@ it("删除和撤销需要核对，等待结果期间禁止重复写入，撤销�
     disk = { ...original, revision: "v3" };
     return Response.json(disk);
   });
-  await screen.findByText("项目 产品 · 频道 写作");
+  await screen.findByText("项目 产品 频道 写作");
   click("删除记忆");
   expect(screen.getByRole("alert")).toHaveTextContent(/频道 写作.*周报保留周末/);
   expect(button("取消")).toHaveFocus();
@@ -275,7 +275,7 @@ it("删除和撤销需要核对，等待结果期间禁止重复写入，撤销�
   click("确认撤销");
   const restored = await screen.findByRole("article");
   expect(within(restored).getByText("已过期")).toBeVisible();
-  expect(restored).toHaveTextContent("项目 产品 · 频道 写作");
+  expect(restored).toHaveTextContent("项目 产品 频道 写作");
   expect(writes[1]).toEqual({ base_revision: "v2", action: "undo" });
 });
 
@@ -368,7 +368,7 @@ it("原文待确认时禁止切换，重试成功后重新读取条目，丢弃�
     return Response.json({ ...raw, revision: disk.revision, ...disk.items[0] });
   });
   render(<BotDocuments bot={bot} close={vi.fn()} />);
-  select("MEMORY.md");
+  select("记忆");
   await screen.findByLabelText("MEMORY.md 内容");
   change("MEMORY.md 内容", "修改后的偏好");
   click("保存文档");
@@ -379,7 +379,7 @@ it("原文待确认时禁止切换，重试成功后重新读取条目，丢弃�
   click("管理记忆");
   const row = await screen.findByRole("article");
   await act(async () => { finish(failure(503)); });
-  expect(row).toHaveTextContent(/修改后的偏好.*来源版本 v2/);
+  expect(row).toHaveTextContent(/修改后的偏好.*来源版本\s*v2/);
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -452,7 +452,7 @@ it("整理预览列出双方来源，只预选重复项，可取消、部分整�
   for (const source of within(copy).getAllByText("查看来源")) fireEvent.click(source);
   expect(within(copy).getByText("首次核对的出处")).toBeVisible();
   expect(within(copy).getByText("另一条独立出处")).toBeVisible();
-  expect(copy).toHaveTextContent("项目 产品 · 频道 写作");
+  expect(copy).toHaveTextContent("项目 产品 频道 写作");
   expect(screen.getByRole("region", { name: "整理预览" })).toHaveTextContent("审核记录");
   fireEvent.click(checkbox("重复记忆 3"));
   fireEvent.click(checkbox("重复记忆 4"));
@@ -462,9 +462,9 @@ it("整理预览列出双方来源，只预选重复项，可取消、部分整�
   click("整理记忆");
   fireEvent.click(checkbox("重复记忆 4"));
   fireEvent.click(checkbox("过期记忆 1"));
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByLabelText("SOUL.md 内容");
-  select("MEMORY.md");
+  select("记忆");
   expect(checkbox("重复记忆 4")).not.toBeChecked();
   expect(checkbox("过期记忆 1")).toBeChecked();
   expect(writes).toEqual([]);
@@ -527,18 +527,18 @@ it("网络恢复后继续整理选择，同版本建议撤回时不能提交，�
   click("重新读取记忆");
   await waitFor(() => expect(button("确认整理")).toBeEnabled());
   expect(checkbox("过期记忆 1")).toBeChecked();
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByLabelText("SOUL.md 内容");
   change("SOUL.md 内容", "仍在编辑的角色");
   disk = { ...batch, organization: undefined };
-  select("MEMORY.md");
+  select("记忆");
   await screen.findByText(/已保留原选择/);
   expect(button("确认整理")).toBeDisabled();
   expect(checkbox("过期记忆 1")).toBeChecked();
   click("取消整理");
   expect(screen.queryByRole("button", { name: "整理记忆" })).toBeNull();
   expect(button("新增记忆")).toHaveFocus();
-  select("SOUL.md");
+  select("角色设定");
   expect(screen.getByLabelText("SOUL.md 内容")).toHaveValue("仍在编辑的角色");
 });
 
@@ -659,7 +659,7 @@ it("跨页搜索只匹配记忆正文，保留原编号、适用范围、编辑�
   expect(screen.queryByText("Weekly 核对")).toBeNull();
   fireEvent.change(search, { target: { value: " weekly " } });
   const last = screen.getByRole("article", { name: "记忆 51" });
-  await within(last).findByText("项目 产品 · 频道 写作");
+  await within(last).findByText("项目 产品 频道 写作");
   expect(screen.getByText("匹配 1 条，共 51 条")).toBeVisible();
   expect(screen.queryByText("下一页")).toBeNull();
   click("编辑记忆");

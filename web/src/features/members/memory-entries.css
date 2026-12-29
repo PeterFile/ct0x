@@ -74,3 +74,16 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.memory-entries .ui-memory-list {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.memory-entries .ui-memory-list-items { margin: var(--space-3) 0 0; }
+.memory-entries .ui-memory-list-items article {
+  background: transparent;
+  border-radius: 0;
+  padding: var(--space-3) 0;
+  border-top: var(--border-rule);
+}
+.memory-entries .button-row { justify-content: flex-end; }

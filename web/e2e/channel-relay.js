@@ -22,7 +22,8 @@ async page => {
     ] });
   });
   await button("工作区设置").click();
-  await button("预设模板").click();
+  await button("Bot 与模板").click();
+  await page.getByRole("tab", { name: "预设模板" }).click();
   const settings = page.getByRole("region", { name: "工作区设置" });
   const search = settings.getByRole("searchbox", { name: "查找设置项" });
   const style = el => {
@@ -52,7 +53,7 @@ async page => {
   await settings.getByRole("textbox", { name: "角色", exact: true }).fill("检查列名和数据类型");
   const saveProfile = page.waitForResponse(response => response.request().method() === "POST" &&
     new URL(response.url()).pathname === "/api/v1/agent-profiles" && response.status() === 201);
-  await button("保存模板").click();
+  await button("创建模板").click();
   const created = await (await saveProfile).json();
   if (!created.id || created.name !== templateName || created.provider_id !== "codex" ||
       created.model !== "atlas-mini" || created.thinking_level !== "low") throw Error("模板保存值不符");

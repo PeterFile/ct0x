@@ -518,7 +518,7 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   type("私聊草稿");
   fireEvent.click(button("工作区设置"));
   const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-  fireEvent.click(settings.getByRole("button", { name: "Bot 管理" }));
+  fireEvent.click(settings.getByRole("button", { name: "Bot 与模板" }));
   expect(location.hash).toContain("direct=" + a);
   await back();
   await back();

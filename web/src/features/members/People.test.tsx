@@ -108,7 +108,7 @@ it.each(["成员", "模板"])("编辑%s时不再选择或回传旧工具", async
     render(<Profiles profiles={[profile]} providers={[]} onMutation={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "编辑模板" }));
   }
-  const button = screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存模板" });
+  const button = screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存更改" });
   expect(screen.queryByText("工具权限")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
   fireEvent.click(button);
@@ -538,7 +538,7 @@ it("切换模板或恢复默认时清除新成员的头像草稿，保存后自�
   pick("更换模板");
   pick(/蓝鲸/);
   expect(screen.getByLabelText("名称")).toHaveFocus();
-  expect(screen.getByText("自动头像示例，保存成员后自动分配")).toBeVisible();
+  expect(screen.getByRole("button", { name: "选择头像" })).toHaveAccessibleDescription("自动头像示例，保存成员后自动分配");
   pick("选择头像");
   choose("爱心");
   pick("恢复默认头像");
@@ -645,7 +645,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const search = pickerSearch();
   expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
-  expect(search).toHaveFocus();
+  await waitFor(() => expect(search).toHaveFocus());
   expect(screen.queryByRole("button", { name: /终端/ })).toBeNull();
   fireEvent.keyDown(search, { key: "ArrowDown" });
   const first = screen.getByRole("button", { name: "Pi" });
@@ -664,7 +664,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   fireEvent.keyDown(pickerSearch(), { key: "Enter", isComposing: true });
   expect(pickerSearch()).toHaveValue("PI");
   fireEvent.keyDown(pickerSearch(), { key: "Escape" });
-  expect(screen.queryByRole("dialog", { name: "选择 Agent 和模型" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择 Agent 和模型" })).toBeNull());
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveTextContent("Codex");
   expect(save).not.toHaveBeenCalled();
@@ -691,7 +691,7 @@ it("Pi 模板可覆盖模型或沿用 Agent 设置，切换 Agent 不带入旧�
     pick("Pi");
     pick(model || "沿用 Agent 默认模型");
     pick("应用选择");
-    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存更改" }));
     await screen.findByRole("button", { name: "编辑模板" });
     expect(JSON.parse(String(save.mock.calls.at(-1)?.[1].body))).toMatchObject({ model, provider_id: "pi" });
   }
@@ -859,7 +859,7 @@ it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提
   expect(pickerTrigger()).toHaveTextContent("Atlas 高");
   fireEvent.click(pickerTrigger());
   pick("Pi");
-  expect(screen.getByRole("button", { name: "沿用默认" })).toBeDisabled();
+  expect(screen.queryByRole("group", { name: "推理级别" })).toBeNull();
   pick("local/demo");
   expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
   pick(/自定义模型/);
@@ -913,7 +913,7 @@ it.each(["成员", "模板"])("只为%s选择同一 Agent 的可用账号，保�
   expect(within(picker).getByRole("option", { name: /丙/ })).toBeDisabled();
   expect(within(picker).queryByRole("option", { name: /丁/ })).toBeNull();
   fireEvent.change(picker, { target: { value: "second" } });
-  fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存模板" }));
+  fireEvent.click(screen.getByRole("button", { name: kind === "成员" ? "保存成员" : "保存更改" }));
   await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(fetcher.mock.calls[1][1].body)).account_policy).toEqual({ account_id: "second", auth_revision: 3 });
 });

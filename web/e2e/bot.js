@@ -37,9 +37,9 @@ async page => {
   };
   const chooseAvatar = async (shape, tint) => {
     await button(settings, "选择头像").click();
-    await by(settings, "radio", shape).check();
-    await by(settings, "radio", tint).check();
-    await button(settings, "收起头像选项").click();
+    await by(page, "radio", shape).check();
+    await by(page, "radio", tint).check();
+    await button(page, "收起头像选项").click();
     await by(settings, "img", "预览 " + tint + shape).waitFor();
   };
   const chooseModel = async (host, model) => {
@@ -59,7 +59,7 @@ async page => {
   const article = name => by(settings, "article", name);
   const openBots = async () => {
     await button(page, "工作区设置").click();
-    await button(settings, "Bot 管理").click();
+    await button(settings, "Bot 与模板").click();
   };
   const closeSettings = () => button(settings, "返回工作区").click();
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -76,7 +76,7 @@ async page => {
   await field(settings, "名称").fill(name);
   await chooseAvatar("星星", "蓝色");
   for (const width of [1440, 1200, 900, 390]) await capture("bot-form", width, workspace);
-  const saveBot = button(settings, "保存 Bot");
+  const saveBot = button(settings, "创建 Bot");
   const bot = await save(saveBot, "POST", "/api/v1/bots");
   if (!bot.id || !bot.workspace_id || !bot.template_profile_id || bot.name !== name || bot.role !== role ||
       bot.provider_id !== "test" || bot.model !== "proofread" || bot.skills?.join() !== "review" ||
@@ -92,15 +92,15 @@ async page => {
   await article("小叶").waitFor();
   await capture("bots", 390, workspace);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button(settings, "预设模板").click();
+  await by(settings, "tab", "预设模板").click();
   await button(article("资料校对"), "编辑模板").click();
   await field(settings, "角色").fill("只查新稿");
   await button(settings, "移除 review").click();
   await field(settings, "技能").fill("draft");
-  const template = await save(button(settings, "保存模板"), "PUT", "/agent-profiles/" + bot.template_profile_id);
+  const template = await save(button(settings, "保存更改"), "PUT", "/agent-profiles/" + bot.template_profile_id);
   if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");
   await article("资料校对").waitFor();
-  await button(settings, "Bot 管理").click();
+  await by(settings, "tab", "Bot").click();
   await article(name).waitFor();
   await page.reload();
   await article(name).getByText(role, { exact: true }).waitFor();
@@ -204,7 +204,7 @@ async page => {
   const renamed = "林青";
   await field(settings, "名称").fill(renamed);
   await chooseAvatar("叶子", "绿色");
-  const updated = await save(saveBot, "PUT", "/bots/" + bot.id);
+  const updated = await save(button(settings, "保存更改"), "PUT", "/bots/" + bot.id);
   if (updated.id !== bot.id || updated.name !== renamed || updated.avatar?.shape !== "leaf" ||
       updated.avatar.tint !== "green") throw Error("修改 Bot 身份或头像失败");
   await article(renamed).waitFor();

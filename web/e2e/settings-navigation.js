@@ -85,7 +85,7 @@ async page => {
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) throw Error("页面横向溢出");
       if (width === 390) {
         await switcher.press("Enter");
-        await button("预设模板", nav).waitFor();
+        await button("Bot 与模板", nav).waitFor();
         await query.fill("无匹配");
         if (!(await query.boundingBox())?.width) throw Error("清除按钮挤占窄屏设置搜索框");
         await query.press("Escape");
@@ -116,7 +116,7 @@ async page => {
     if (label === "技能" && await list.getByLabel("技能关键词").inputValue() !== "整理") throw Error("返回丢失查询");
   }
   await size(390);
-  for (const name of ["预设模板", "服务商"]) {
+  for (const name of ["Bot 与模板", "服务商"]) {
     await switcher.click();
     await button(name, nav).click();
     await nav.waitFor({ state: "hidden" });

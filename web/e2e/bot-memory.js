@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const settings = by(page, "region", "工作区设置");
   const button = (name, host = settings) => by(host, "button", name);
-  const tab = kind => by(settings, "tab", kind + ".md");
+  const tab = kind => by(settings, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
   const raw = by(settings, "textbox", "MEMORY.md 内容");
   const list = settings.getByLabel("记忆条目", { exact: true });
   const row = text => list.getByRole("article").filter({ hasText: text });
@@ -15,7 +15,7 @@ async page => {
   const external = "周报保留修订后的页码。";
   const draft = note + "附上引用日期。";
   const merged = external + "附上引用日期。";
-  const scope = "项目 测试 · 频道 群";
+  const scope = "项目 测试 频道 群";
 
   const capture = async (stage, width, target) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -42,6 +42,8 @@ async page => {
   const checkRow = async (content, range, source, revision, ...labels) => {
     const item = row(content);
     await item.filter({ hasText: revision }).filter({ hasText: range }).waitFor();
+    const facts = item.getByText("版本详情", { exact: true });
+    if (!await item.getByText(revision, { exact: true }).isVisible()) await facts.click();
     const text = await item.innerText();
     for (const label of [range, source, "来源版本", revision, ...labels]) {
       if (!text.includes(label)) throw Error("记忆条目未显示" + label);
@@ -64,7 +66,7 @@ async page => {
       throw Error("记忆操作回执中的正文、范围、来源或期限不符");
     }
     await editor.waitFor({ state: "hidden" });
-    await checkRow(content, channelID ? scope : "项目 测试", "界面编辑", item.source_revision, expiresAt ? "已过期" : "长期有效");
+    await checkRow(content, channelID ? scope : "项目 测试", "界面编辑", item.source_revision, ...(expiresAt ? ["已过期"] : []));
     return saved.revision;
   };
 
@@ -72,7 +74,7 @@ async page => {
   await button("项目", page).click();
   await button("群", page).click();
   await button("工作区设置", page).click();
-  await button("Bot 管理").click();
+  await button("Bot 与模板").click();
   await button("Bot 文档", by(settings, "article", "林星")).click();
   const [initial] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/documents/memory") && r.ok()),
@@ -83,7 +85,7 @@ async page => {
     throw Error("MEMORY.md 没有按原文读取磁盘上的手写段落");
   }
   await button("管理记忆").click();
-  await checkRow(note, "此 Bot 跨频道", "磁盘编辑", file.revision, "长期有效");
+  await checkRow(note, "此 Bot 跨频道", "磁盘编辑", file.revision);
   const edit = button("编辑记忆", row(note));
   await capture("handwritten", 1440, edit);
   await edit.click();

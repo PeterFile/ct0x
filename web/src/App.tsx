@@ -18,7 +18,7 @@ import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
 import { Input } from "./ui/Input";
-import { moveButtonFocus } from "./ui/Tabs";
+import { moveButtonFocus, Tabs } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
@@ -850,8 +850,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
     { id: "remote", label: "远程访问" },
     { id: "schedules", label: "定时工作" },
-    { id: "bots", label: "Bot 管理" },
-    { id: "profiles", label: "预设模板" },
+    { id: "bots", label: "Bot 与模板" },
     ...(queued || page === "journal" ? [{ id: "journal" as const, label: "写入待确认", reminder: queued ? String(queued) : undefined }] : []),
   ];
 
@@ -1087,7 +1086,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
   </> : null;
-  const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
+  const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page === "profiles" ? "bots" : page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
     chatLabel={directId ? "私聊" : undefined}
@@ -1095,7 +1094,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onChat={() => showWorkspace("chat")}
+    onNavigate={id => {
+      if (page === "profiles" && id === "bots") return;
+      setFocusedRun(undefined);
+      setPage(id as GlobalPage);
+      setPanel(undefined);
+    }} onChat={() => showWorkspace("chat")}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
       notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
@@ -1118,11 +1122,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
       }}
       openMemory={bot => { setDocumentTarget({ bot, memory: true, trigger: document.activeElement }); setPage("bots"); }} /> :
-      page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} initialMemory={documentTarget?.memory}
-      revision={revision("bot")} templateRevision={revision("agent_profile")}
-      onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
-      page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
-      updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
+      page === "bots" || page === "profiles" ? <Tabs label="Bot 与模板" size="sm" focusPanel={false}
+        value={page} activationMode="manual" onValueChange={next => {
+          if (exit.current) exit.current(() => setPage(next));
+          else setPage(next);
+        }} items={[
+          { value: "bots", label: "Bot", content: <Bots providers={providers.data ?? []}
+            initialDocuments={documentTarget?.bot} initialMemory={documentTarget?.memory}
+            revision={revision("bot")} templateRevision={revision("agent_profile")}
+            onMutation={() => { invalidate("bot"); invalidate("member"); }} /> },
+          { value: "profiles", label: "预设模板", content: <Profiles profiles={profiles.data} providers={providers.data ?? []}
+            error={profiles.error} updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> },
+        ]} /> :
       page === "remote" ? <RemoteAccess /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}

@@ -22,7 +22,7 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   const refresh = vi.fn();
   const props = { providers: [], onMutation: refresh };
   const { rerender } = render(<Profiles {...props} />);
-  expect(screen.getByRole("heading", { level: 1, name: "预设模板" })).toBeVisible();
+  expect(screen.queryByRole("searchbox")).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("正在读取预设模板");
   rerender(<Profiles {...props} error="服务未响应" />);
   expect(screen.getByRole("alert")).toHaveTextContent("服务未响应");
@@ -37,7 +37,11 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   rerender(<Profiles {...props} profiles={[first, second]} error="服务未响应" />);
   expect(screen.getByRole("group", { name: "预设模板列表" })).toHaveFocus();
   expect(screen.getByRole("alert")).toHaveTextContent("当前列表可能未更新");
-  expect(screen.getByText("2 个模板")).toBeVisible();
+  const filter = screen.getByRole("searchbox", { name: "搜索模板" });
+  fireEvent.change(filter, { target: { value: "复核" } });
+  expect(screen.queryByRole("article", { name: "小林" })).toBeNull();
+  expect(row("复核").getByText("核对新材料")).toBeVisible();
+  fireEvent.change(filter, { target: { value: "" } });
   expect(row("小林").getByText("local private/id retained")).toBeVisible();
   expect(archive("小林")).toHaveAccessibleDescription("小林");
   expect(row("复核").getByRole("button", { name: "编辑模板" })).toHaveAccessibleDescription("复核");
@@ -96,7 +100,7 @@ it("错误模板、缺时间或无效时间不能清账，只有同一目标的�
   fireEvent.click(confirm);
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   expect(screen.queryByRole("article", { name: "小林" })).toBeNull();
-  expect(screen.getByText("1 个模板")).toBeVisible();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
   expect(screen.getByRole("button", { name: "新建模板" })).toHaveFocus();
   expect(pendingWrites()).toEqual([]);
   const keys = save.mock.calls.map(([url, init]) => {

@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState } from "react";
+import { documentLink, updateCatalog } from "./catalogLink";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
 import { readMemory, sameMemoryItem, writeMemory, type BotMemory, type CandidateQuery, type MemoryAction,
@@ -35,10 +36,18 @@ function editingContent(value: string, base: string) {
 }
 
 export function useBotDocuments(bot: string, initialMemory = false) {
-  const [kind, select] = useState<DocumentKind>(initialMemory ? "memory" : "user");
+  const [initial] = useState(() => documentLink(bot));
+  const [kind, select] = useState<DocumentKind>(initialMemory ? "memory" : initial?.kind ?? "user");
   const [files, setFiles] = useState<Partial<Record<DocumentKind, FileState>>>({});
-  const [memory, setMemory] = useState<MemoryState | undefined>(initialMemory ? {} : undefined);
+  const [memory, setMemory] = useState<MemoryState | undefined>(() =>
+    initialMemory ? {} : initial?.manage ? { view: initial.view } : undefined);
   const managing = kind === "memory" && !!memory;
+  const view = managing ? memory.view?.status ?? "entries" : kind === "memory" ? "raw" : undefined;
+  const before = managing ? memory.view?.before : undefined;
+  useEffect(() => {
+    updateCatalog("bots", { bot, doc: kind, view, before,
+      ...(view !== "entries" && { memoryPage: undefined }) });
+  }, [bot, kind, view, before]);
   const [refresh, reload] = useReducer(value => value + 1, 0);
   const [busy, setBusy] = useState(false);
   const reading = useRef<AbortController | null>(null);

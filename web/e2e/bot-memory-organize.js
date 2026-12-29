@@ -15,7 +15,7 @@ async page => {
   const shift = checkbox("过期记忆 4");
   const approved = checkbox("重复记忆 5");
   const meeting = checkbox("过期记忆 7");
-  const scope = "项目 测试 · 频道 群";
+  const scope = "项目 测试 频道 群";
   const errors = [];
   let writes = 0;
   page.on("pageerror", error => errors.push(error.message));
@@ -52,11 +52,11 @@ async page => {
   await button("项目", page).click();
   await button("群", page).click();
   await button("工作区设置", page).click();
-  await button("Bot 管理").click();
+  await button("Bot 与模板").click();
   await button("Bot 文档", by(settings, "article", "林星")).click();
   const [raw] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/documents/memory") && r.ok()),
-    by(settings, "tab", "MEMORY.md").click(),
+    by(settings, "tab", "记忆").click(),
   ]);
   const file = await raw.json();
   const path = "/api/v1/bots/" + encodeURIComponent(file.bot_id);
@@ -168,7 +168,7 @@ async page => {
     await row(remaining.length).filter({ hasText: oldMeeting.content }).filter({ hasText: "已过期" }).waitFor();
     await button("已批准").click();
     const archived = by(entries, "article", "已批准 1");
-    await archived.filter({ hasText: "曾批准 · 当前记忆中无此条目" }).waitFor();
+    await archived.filter({ hasText: "曾批准，当前记忆中无此条目" }).waitFor();
     await inspectSource(archived);
     await button("记忆条目").click();
     await undo.click();

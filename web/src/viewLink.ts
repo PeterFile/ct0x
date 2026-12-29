@@ -40,7 +40,8 @@ function readMessage(params: URLSearchParams) {
 }
 
 export function readView(params = viewParams()) {
-  const page = pages.find(key => key === params.get("page"));
+  const requested = pages.find(key => key === params.get("page"));
+  const page = requested === "bots" && params.get("tab") === "profiles" ? "profiles" : requested;
   const panel = !page ? panels.find(key => key === params.get("panel")) : undefined;
   const source = !page && !panel ? readMessage(params) : undefined;
   const project = source?.project_id ?? (panel && objectId(params.get("project")));
@@ -52,6 +53,11 @@ export function readView(params = viewParams()) {
 }
 
 export function viewLink(params: URLSearchParams) {
+  if (params.get("page") === "profiles") {
+    params = new URLSearchParams(params);
+    params.set("page", "bots");
+    params.set("tab", "profiles");
+  }
   return location.pathname + location.search + (params.size ? "#aw?" + params : "");
 }
 

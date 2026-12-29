@@ -1,30 +1,40 @@
 import { useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { MemoryAction, MemoryItem } from "../../api/botMemory";
 import { Button } from "../../ui/Button";
+import { updateCatalog } from "./catalogLink";
+import { viewParams } from "../../viewLink";
 import { Pagination } from "../../ui/Pagination";
 import type { MemoryPreview } from "./useBotDocuments";
 import "./memory-organization.css";
 
 const pageSize = 50;
 
-export function useMemoryPage<T>(items: T[]) {
-  const [page, setPage] = useState(0);
+export function useMemoryPage<T>(items: T[], linked = false) {
+  const [page, setPage] = useState(() => {
+    const value = linked ? Number(viewParams().get("memoryPage")) : 0;
+    return Number.isSafeInteger(value) && value > 0 ? value - 1 : 0;
+  });
   const first = useRef<HTMLElement>(null);
   const summary = useRef<HTMLSpanElement>(null);
   const pages = Math.ceil(items.length / pageSize);
   const current = Math.max(0, Math.min(page, pages - 1));
   const start = current * pageSize;
 
+  function select(next: number) {
+    if (linked) updateCatalog("bots", { memoryPage: next > 1 ? String(next) : undefined });
+    setPage(next - 1);
+  }
+
   function move(next: number) {
     first.current?.scrollIntoView?.({ block: "center" });
     summary.current?.focus();
-    setPage(next - 1);
+    select(next);
   }
 
   const controls = pages > 1 && <Pagination variant="compact" aria-label="记忆分页" total={items.length}
     page={current + 1} pageSize={pageSize} onPageChange={move}
     compactSummary={<span role="status" tabIndex={-1} ref={summary}>第 {current + 1} / {pages} 页，共 {items.length} 条</span>} />;
-  return { start, first, controls, visible: items.slice(start, start + pageSize), reset: () => setPage(0) };
+  return { start, first, controls, visible: items.slice(start, start + pageSize), reset: () => select(1) };
 }
 
 type Props = {

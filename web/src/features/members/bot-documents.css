@@ -13,30 +13,28 @@
 .bot-documents :is(.page-heading, .button-row) button { min-height: var(--control-height); }
 .bot-documents .document-tabs { gap: var(--space-3); }
 .document-tabs > .ui-tabs-strip { margin-inline: var(--space-1); }
-.document-tabs [role=tab] { font-family: var(--font-mono); }
+.document-heading { flex-wrap: wrap; }
+.document-heading h2 { flex: 1; min-width: 5rem; }
+.document-heading .document-location { display: flex; gap: var(--space-1); }
+.document-heading .document-location [role=status] { align-self: center; }
 .document-purpose, .document-location, .document-version, .document-unsaved, .document-actions > span {
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
-.document-location, .document-version {
+.document-version {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-3);
   min-width: 0;
 }
-.document-location code, .document-version code {
+.document-version code {
   font: var(--text-meta) var(--font-mono);
   background: none;
   border: 0;
   padding: 0;
   user-select: all;
 }
-.document-location {
-  gap: var(--space-1);
-  margin-block: calc(-1 * var(--space-1));
-}
-.document-location code { max-width: calc(100% - 2.5rem); }
 .document-version { font-size: var(--text-meta); }
 .document-version > span { min-width: 0; }
 .document-version time { font-variant-numeric: tabular-nums; }
@@ -79,7 +77,7 @@
   gap: var(--space-3);
 }
 .document-editors textarea {
-  font: var(--text-small)/var(--leading-chat) var(--font-mono);
+  font: var(--text-small)/var(--leading-chat) var(--font-ui);
   color: var(--color-text);
   min-height: var(--control-height);
   resize: vertical;
@@ -95,3 +93,18 @@
 @media (pointer: coarse) {
   .bot-documents :is(.page-heading, .button-row, .document-versions) button, .document-tabs [role=tab] { min-height: 44px; }
 }
+.bot-documents .ui-accordion.technical-facts {
+  background: transparent;
+  border-radius: var(--radius-control);
+}
+.bot-documents .ui-accordion.technical-facts > summary {
+  width: fit-content;
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+  font-weight: var(--weight-normal);
+  gap: var(--space-1);
+}
+.bot-documents .ui-accordion.technical-facts > summary > svg { width: 14px; }
+.bot-documents .ui-accordion.technical-facts + .technical-facts { margin: 0; }
