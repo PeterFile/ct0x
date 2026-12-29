@@ -225,7 +225,7 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   for (const span of mentionBar.querySelectorAll("span")) {
     fireEvent.pointerEnter(span, { pointerType: "mouse", buttons: 0 });
   }
-  act(() => vi.advanceTimersByTime(400));
+  act(() => vi.advanceTimersByTime(600));
   expect(screen.queryByRole("dialog")).toBeNull();
 
   const codeElements = container.querySelectorAll("code, pre");
@@ -238,7 +238,7 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   fireEvent.click(inlineMark);
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.pointerEnter(inlineMark, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   const memberCard = screen.getByRole("dialog", { name: "成员预览 林青" });
   expect(memberCard).toHaveTextContent("前端架构");
   expect(memberCard).toHaveTextContent("codex");
@@ -253,7 +253,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   ]);
   fireEvent.pointerLeave(inlineMark, { pointerType: "mouse" });
   fireEvent.pointerEnter(taskNodes[0], { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
   const taskCard = screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" });
   expect(taskCard).toHaveTextContent("进行中");
@@ -267,7 +266,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   expect(phishLink).toHaveAttribute("target", "_blank");
   fireEvent.pointerLeave(taskNodes[0], { pointerType: "mouse" });
   fireEvent.pointerEnter(phishLink, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   const linkCard = screen.getByRole("dialog", { name: "外部链接预览 evil.test" });
   expect(linkCard).toHaveTextContent("HTTPS");
   expect(linkCard).toHaveTextContent("/login");
@@ -278,7 +276,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   const httpLink = screen.getByRole("link", { name: "纯文本入口" });
   fireEvent.pointerLeave(phishLink, { pointerType: "mouse" });
   fireEvent.pointerEnter(httpLink, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   const httpCard = screen.getByRole("dialog", { name: "外部链接预览 legacy.example.org" });
   expect(httpCard).toHaveTextContent("HTTP");
   expect(httpCard).toHaveTextContent("未加密连接（http）");
@@ -379,7 +376,7 @@ it("staticLinks 为 true 时不挂载任何 HoverCard，且未打开卡片时 Me
 
   const mention = view.container.querySelector('mark[data-member-id="m1"]')!;
   fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("空闲");
   view.rerender(<Harness tick={3} offline={true} />);
   expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("连接中断，当前动作未知");
@@ -395,4 +392,51 @@ it("禁用外链时只允许预览同会话附件", () => {
   expect(screen.getAllByRole("button")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "文档" }));
   expect(onPreview).toHaveBeenCalledWith({ url, name: "文档" });
+});
+
+it("预览链接时只解析实际地址和风险，保留原链接及关闭后的焦点", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const href = "http://target.example/a?mode=read#intro";
+  render(<MessageContent path="/channel" hoverPreviews content={`[https://shown.example/guide](${href})`} />);
+  const link = screen.getByRole("link", { name: "https://shown.example/guide" });
+  expect(link).toHaveAttribute("href", href);
+  expect(link).toHaveAttribute("target", "_blank");
+  const trigger = screen.getByRole("button", { name: "预览链接 target.example" });
+  fireEvent.click(trigger, { detail: 1, clientX: 120, clientY: 200 });
+  const dialog = screen.getByRole("dialog", { name: "链接预览" });
+  expect(dialog).toHaveTextContent(href);
+  expect(dialog).toHaveTextContent("显示域名（shown.example）与实际目标域名不一致");
+  expect(dialog).toHaveTextContent("未加密连接");
+  expect(within(dialog).getByRole("heading")).toHaveFocus();
+  const open = within(dialog).getByRole("link", { name: "在新标签页打开" });
+  expect(open).toHaveAttribute("href", href);
+  expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  expect(open).toHaveAttribute("target", "_blank");
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭预览" }));
+  expect(dialog).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it("仅在启用消息预览的有效网页链接旁提供预览入口", () => {
+  const content = "[文档](https://example.test/guide) [页内](#section) [无效](javascript:alert)";
+  const view = render(<MessageContent path="/channel" hoverPreviews content={content} />);
+  expect(screen.getAllByRole("button", { name: /^预览链接/ })).toHaveLength(1);
+  view.rerender(<MessageContent path="/channel" content={content} />);
+  expect(screen.queryByRole("button", { name: /^预览链接/ })).toBeNull();
+  view.rerender(<MessageContent path="/channel" hoverPreviews staticLinks content={content} />);
+  expect(screen.queryByRole("button", { name: /^预览链接/ })).toBeNull();
+});
+
+it("方案内链接只读悬浮，后续章节仍能展开链接预览", () => {
+  const content = "## 方案\n\n1. 参照[规范](https://example.test/plan)\n\n## 其他\n\n[参考](https://example.test/more)";
+  render(<MessageContent path="/channel" discussion hoverPreviews content={content} />);
+  const plan = within(screen.getByRole("region", { name: "方案" }));
+  expect(plan.queryByRole("button")).toBeNull();
+  const link = plan.getByRole("link", { name: "规范" });
+  act(() => link.focus());
+  expect(screen.getByRole("dialog", { name: "外部链接预览 example.test" })).toHaveTextContent("/plan");
+  fireEvent.click(screen.getByRole("button", { name: "预览链接 example.test" }));
+  expect(screen.getByRole("dialog", { name: "链接预览" })).toHaveTextContent("https://example.test/more");
 });

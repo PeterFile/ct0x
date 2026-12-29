@@ -1,8 +1,13 @@
 async page => {
   const button = name => page.getByRole("button", { name, exact: true });
   const input = name => page.getByRole("textbox", { name, exact: true });
+  const tab = name => page.getByRole("tab", { name, exact: true });
+  const checkDialog = async () => {
+    if (!await settings.evaluate(node => node.matches("dialog:modal") && !node.querySelector("dialog") &&
+        document.querySelectorAll("dialog:modal").length === 1)) throw Error("仓库与目录选择应复用项目设置弹窗");
+  };
   const capture = async path => {
-    if (await page.locator("dialog:modal").count() !== 1) throw Error("同一时间应只有一个弹窗");
+    await checkDialog();
     if (await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("dialog:modal, dialog:modal .ui-dialog-body")]
       .some(el => el.scrollWidth > el.clientWidth + 1))) throw Error("页面或弹窗出现横向溢出");
     await page.screenshot({ path });
@@ -10,20 +15,32 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("项目").click();
   await button("管理项目 测试").click();
-  const root = await input("简介（可选）").inputValue();
-  await input("简介（可选）").fill("待保存的项目简介");
-  await button("管理仓库").click();
+  const settings = await page.getByRole("dialog", { name: "项目设置" }).elementHandle();
+  const root = await input("简介").inputValue();
+  const archiveHelp = button("归档说明");
+  await archiveHelp.press("Enter");
+  const tip = page.getByRole("tooltip");
+  await tip.filter({ hasText: "归档后历史只读，可在此恢复" }).waitFor();
+  await archiveHelp.press("Escape");
+  await tip.waitFor({ state: "hidden" });
+  await checkDialog();
+  await input("简介").fill("待保存的项目简介");
+  await archiveHelp.click();
+  await tip.filter({ hasText: "归档不会保存上面的修改" }).waitFor();
+  await tab("Git 仓库").click();
   await page.getByText("尚未添加仓库", { exact: true }).waitFor();
   await button("添加仓库").click();
-  const transparent = await input("仓库名称").evaluate(node => {
-    const drawer = node.closest("dialog");
-    return Number(getComputedStyle(drawer).opacity) < 1 ||
-      drawer.getAnimations().some(animation => !animation.effect.pseudoElement && animation.transitionProperty === "opacity");
-  });
-  if (transparent) throw Error("仓库抽屉滑入时应遮挡后方内容");
+  await checkDialog();
   await input("仓库名称").fill("用户端");
   await button("浏览本机目录").click();
   await page.getByRole("navigation", { name: "目录层级" }).waitFor();
+  await checkDialog();
+  await page.keyboard.press("Escape");
+  await button("浏览本机目录").waitFor();
+  if (!await button("浏览本机目录").evaluate(node => node === document.activeElement)) throw Error("未恢复目录选择焦点");
+  await button("浏览本机目录").click();
+  await page.getByRole("navigation", { name: "目录层级" }).waitFor();
+  await capture("desktop-directory.png");
   await input("绝对路径").fill(root);
   await button("前往").click();
   await page.getByText(root, { exact: true }).waitFor({ state: "attached" });
@@ -36,6 +53,8 @@ async page => {
   await page.getByRole("checkbox").check();
   await button("信任此脚本").click();
   await page.getByText("已信任当前内容", { exact: true }).waitFor();
+  await page.setViewportSize({ width: 900, height: 720 });
+  await capture("medium-trusted.png");
   await page.setViewportSize({ width: 390, height: 844 });
   await capture("narrow-trusted.png");
   await button("撤销信任").click();
@@ -43,17 +62,7 @@ async page => {
   if (await button("信任此脚本").isEnabled()) throw Error("撤销后仍保留旧确认");
   await input("仓库名称").fill("新版用户端");
   await button("保存仓库设置").click();
-  const [overlap] = await Promise.all([
-    page.evaluate(() => new Promise(resolve => {
-      const drawer = document.querySelector("dialog:modal");
-      drawer.addEventListener("close", () => {
-        const mask = getComputedStyle(drawer, "::backdrop");
-        resolve(!!document.querySelector("dialog:modal") && Number(mask.opacity) > 0);
-      }, { once: true });
-    })),
-    button("返回仓库列表").click(),
-  ]);
-  if (overlap) throw Error("恢复仓库列表后，编辑抽屉仍有一层可见遮罩");
+  await button("返回仓库列表").click();
   await button("管理仓库 新版用户端").waitFor();
   await capture("narrow-list.png");
   await button("管理仓库 新版用户端").click();
@@ -61,8 +70,9 @@ async page => {
   await capture("narrow-remove.png");
   await button("确认移除").click();
   await page.getByText("尚未添加仓库", { exact: true }).waitFor();
-  await button("返回项目设置").click();
-  if (await input("简介（可选）").inputValue() !== "待保存的项目简介" ||
-      !await button("管理仓库").evaluate(el => el === document.activeElement)) throw Error("未恢复项目草稿或焦点");
+  await tab("基本设置").click();
+  await checkDialog();
+  if (await input("简介").inputValue() !== "待保存的项目简介" ||
+      !await tab("基本设置").evaluate(el => el === document.activeElement)) throw Error("未恢复项目草稿或焦点");
   return "repositories-e2e passed";
 }

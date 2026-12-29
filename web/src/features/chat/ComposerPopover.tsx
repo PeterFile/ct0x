@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
+import { usePanelEntrance } from "../../ui/usePanelEntrance";
 import { Button } from "../../ui/Button";
+import { ScrollRail } from "../../ui/ScrollRail";
 import "./composer-popover.css";
 
 export interface ComposerPopoverItem {
@@ -52,12 +54,6 @@ const exitDurationMs = 135;
 const maxScrollHeightPx = 254;
 const popoverWidthPx = 312;
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
-
 function ReturnKeyGlyph() {
   return (
     <svg className="composer-popover-return" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -99,7 +95,7 @@ export function ComposerPopover({
   const [clampedLeft, setClampedLeft] = useState(anchorLeft);
   const [highlightVisible, setHighlightVisible] = useState(false);
 
-  const reduced = prefersReducedMotion();
+  const reduced = usePanelEntrance(containerRef, open, placement === "above" ? "top" : "bottom");
 
   const nonEmptyGroups = useMemo(
     () => groups.filter(group => group.items.length > 0),
@@ -128,6 +124,7 @@ export function ComposerPopover({
     };
   }
 
+  if (exiting && reduced) setExiting(false);
   if (open !== prevOpen) {
     setPrevOpen(open);
     if (!open && !reduced && lastSnapshotRef.current && lastSnapshotRef.current.groups.length > 0) {
@@ -232,6 +229,7 @@ export function ComposerPopover({
       role={open ? "group" : undefined}
       aria-label={open ? snapshot.ariaLabel : undefined}
       aria-hidden={open ? undefined : true}
+      data-reduce={reduced || undefined}
       data-state={open ? "open" : "closing"}
       data-placement={snapshot.placement}
       style={{ "--popover-x": `${open ? clampedLeft : snapshot.anchorLeft}px` } as React.CSSProperties}
@@ -242,6 +240,7 @@ export function ComposerPopover({
         className="composer-popover-scroll"
         style={scrollHeightPx ? { height: `${scrollHeightPx}px` } : undefined}
       >
+        <ScrollRail mode="menu" />
         <div ref={itemsRef} className="composer-popover-items">
           {open && (
             <div

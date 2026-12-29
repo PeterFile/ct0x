@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { TerminalControl, TerminalRun } from "../../api/types";
 import { checkRemoteWrite, pendingWrites, request } from "../../api/client";
+import { AppShell } from "../../shell/AppShell";
 import OperationsPanel from "./index";
 
 vi.mock("@xterm/addon-fit", () => ({
@@ -74,6 +75,38 @@ function feed() {
     close: () => controller.close(),
   };
 }
+
+it("打开设置断开终端控制，返回时重新旁观原运行", async () => {
+  const streams = [feed(), feed()];
+  const windows: string[] = [];
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/terminal-runs/options")) return Response.json(catalog);
+    if (url === base(channel)) return Response.json([running]);
+    if (url.includes("/events?after=")) {
+      windows.push(new Headers(init?.headers).get("X-CT0X-Terminal-Window")!);
+      return streams[windows.length - 1].response();
+    }
+    throw new Error("Unexpected route");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const shell = (pageId?: string) => <AppShell layout="full" pane="chat" status="live" navigation={[]}
+    projectsVisible projects={null} chat={null} context={panel()} contextId="terminal"
+    pageId={pageId} page={null} onChat={vi.fn()} onNavigate={vi.fn()} />;
+  const view = render(shell());
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => expect(windows).toHaveLength(1));
+  act(() => streams[0].frame(running, 0, "before", { control: control(1) }));
+  expect(await screen.findByText("before")).toBeVisible();
+  view.rerender(shell("providers"));
+  await waitFor(() => expect(streams[0].cancel).toHaveBeenCalledOnce());
+  view.rerender(shell());
+  await waitFor(() => expect(windows).toHaveLength(2));
+  expect(windows[1]).not.toBe(windows[0]);
+  act(() => streams[1].frame(running, 0, "after", { control: control(1) }));
+  expect(await screen.findByText("after")).toBeVisible();
+  expect(screen.getByLabelText("终端输入")).toHaveProperty("readOnly", true);
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+});
 
 it("starts an installed terminal and restricts playback to the selected channel without cancelling on leave", async () => {
   const source = feed();

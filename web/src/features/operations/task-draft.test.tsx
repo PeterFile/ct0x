@@ -251,7 +251,9 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   expect(fixture.writes[0]).toMatchObject({ body: { kind: "coding", assignee_member_id: "one",
     depends_on: ["upstream"], repository_ids: ["web", "studio"] } });
   expect(fixture.writes[1]).toEqual(fixture.writes[0]);
-  click("关闭设置，返回聊天");
+  click("返回工作区");
+  expect(screen.getByRole("region", { name: "新建任务" })).toBeVisible();
+  click("关闭详情");
   click("频道侧栏");
   expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "接口仓" })).not.toBeChecked();
@@ -356,7 +358,9 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].body).not.toHaveProperty("requirement");
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
   expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
-  click("关闭设置，返回聊天");
+  click("返回工作区");
+  expect(screen.getByLabelText("任务目标")).toHaveValue(edited ? "修改后的目标" : "");
+  click("关闭详情");
   click("频道侧栏");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
   else expect(screen.queryByLabelText("任务目标")).toBeNull();

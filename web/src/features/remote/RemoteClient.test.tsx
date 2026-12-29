@@ -31,6 +31,7 @@ function fixture(initial: object = selected, workspace = false, legacy = false) 
   const fetch = vi.fn(async (url: string, options?: RequestInit): Promise<Response> => {
     calls.push(url);
     if (url === control + "status") return Response.json(state.status);
+    if (url === control + "visibility" && options?.method === "POST") return new Response(null, { status: 204 });
     if (url === control + "scan" || url === control + "import") {
       state.status = { ...initial, pending };
       return new Response(null, { status: 202 });
@@ -159,6 +160,152 @@ it("退后台停止刷新，回前台重验时主机拒绝访问会清空详情"
   visibility(false);
   await waitFor(() => expect(screen.queryByText("分支消息")).toBeNull());
   expect((await screen.findAllByText(/主机拒绝访问/)).length).toBeGreaterThan(0);
+});
+
+it("只读设备切到后台停止路径刷新，回到前台重新确认路径，主机列表也显示当前路径", async () => {
+  const { state, fetch, calls } = fixture({ ...selected, path: "direct" });
+  fireEvent.click(await screen.findByText("校对"));
+  await screen.findByText("分支消息");
+  expect(screen.getByText("公网直连")).toBeVisible();
+  expect(screen.queryByLabelText("发送")).toBeNull();
+  visibility(true);
+  await waitFor(() => expect(fetch).toHaveBeenCalledWith(control + "visibility", expect.objectContaining({
+    method: "POST", mode: "same-origin", redirect: "error", body: JSON.stringify({ visible: false }),
+  })));
+  const count = calls.length;
+  vi.useFakeTimers();
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(calls).toHaveLength(count);
+  vi.useRealTimers();
+  state.status = { ...selected, path: "lan" };
+  visibility(false);
+  expect(await screen.findByText("局域网")).toBeVisible();
+  expect(screen.queryByText("公网直连")).toBeNull();
+  expect(screen.getByText("分支消息")).toBeVisible();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "POST").map(([url, init]) => [url, JSON.parse(String(init?.body))]))
+    .toEqual([true, false, true].map(visible => [control + "visibility", { visible }]));
+  fireEvent.click(screen.getByText("切换主机"));
+  expect(screen.getByRole("button", { name: /家里的主机/ })).toHaveTextContent("局域网");
+  expect(screen.getByRole("button", { name: "书房" })).not.toHaveTextContent("局域网");
+  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
+});
+
+it("只读页与主机列表仅在路径确认后显示自管中继，授权标记和错误状态不能代替实际路径", async () => {
+  vi.useFakeTimers();
+  let app!: ReturnType<typeof fixture>;
+  await act(async () => { app = fixture({ ...selected, path: "direct", relay: true }); });
+  await act(async () => { fireEvent.click(screen.getByText("校对")); });
+  expect(screen.getByText("公网直连")).toBeVisible();
+  expect(screen.queryByText("自管中继")).toBeNull();
+  const reason = "公网配置不一致，请回到局域网更新配置。";
+  app.state.status = { ...selected, path: "relay", path_error: reason };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText("路径待确认")).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.queryByText("自管中继")).toBeNull();
+  app.state.status = { ...selected, path: "relay" };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText("自管中继")).toBeVisible();
+  expect(screen.queryByText(reason)).toBeNull();
+  expect(screen.getByText("分支消息")).toBeVisible();
+  expect(screen.queryByLabelText("发送")).toBeNull();
+  fireEvent.click(screen.getByText("切换主机"));
+  expect(screen.getByRole("button", { name: /家里的主机/ })).toHaveTextContent("自管中继");
+  expect(screen.getByRole("button", { name: "书房" })).not.toHaveTextContent("自管中继");
+});
+
+it("会话在中继、直连和局域网之间切换时保留草稿，断流后不沿用旧的中继状态", async () => {
+  vi.useFakeTimers();
+  let app!: ReturnType<typeof fixture>;
+  await act(async () => { app = fixture({ ...selected, path: "relay" }, true); });
+  await act(async () => { app.streams[0].onopen?.(); });
+  await act(async () => { fireEvent.click(screen.getByText("校对")); });
+  const input = screen.getByLabelText("消息内容");
+  fireEvent.change(input, { target: { value: "未发送草稿" } });
+  expect(screen.getByText("自管中继")).toBeVisible();
+  for (const [route, label] of [["direct", "公网直连"], ["lan", "局域网"], ["relay", "自管中继"]]) {
+    app.state.status = { ...selected, path: route };
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByLabelText("消息内容")).toBe(input);
+    expect(input).toHaveValue("未发送草稿");
+  }
+  expect(app.streams).toHaveLength(1);
+  act(() => app.streams[0].onerror?.());
+  expect(screen.queryByText("自管中继")).toBeNull();
+  expect(screen.getByText("正在重连")).toBeVisible();
+  expect(screen.getByLabelText("发送")).toBeDisabled();
+  expect(app.fetch.mock.calls.filter(([url, options]) => url.startsWith("/api/") && options?.method !== "GET")).toEqual([]);
+});
+
+it("只读设备回前台时主机尚未恢复，重连后停留在原来的历史页", async () => {
+  vi.useFakeTimers();
+  let app!: ReturnType<typeof fixture>;
+  await act(async () => { app = fixture({ ...selected, path: "lan" }); });
+  await act(async () => { fireEvent.click(screen.getByText("校对")); });
+  await act(async () => { fireEvent.click(screen.getByText("查看更早消息")); });
+  const timeline = screen.getByRole("region", { name: "消息时间线" });
+  const upstream = app.fetch.getMockImplementation()!;
+  app.fetch.mockImplementation(async (url, options) =>
+    url.startsWith("/api/") ? new Response(null, { status: 502 }) : upstream(url, options));
+  await act(async () => { visibility(true); visibility(false); });
+  expect(screen.getByText("正在重连")).toBeVisible();
+  expect(within(timeline).getByText("原会话消息")).toBeVisible();
+  app.fetch.mockImplementation(upstream);
+  app.state.status = { ...selected, path: "direct" };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText("公网直连")).toBeVisible();
+  expect(screen.getByRole("region", { name: "消息时间线" })).toBe(timeline);
+  expect(within(timeline).getByText("原会话消息")).toBeVisible();
+  expect(screen.queryByText("分支消息")).toBeNull();
+});
+
+it("前台轮询只更新路径，重连失败显示原因，恢复后保留当前会话和草稿", async () => {
+  vi.useFakeTimers();
+  let app!: ReturnType<typeof fixture>;
+  await act(async () => { app = fixture({ ...selected, path: "lan" }, true); });
+  await act(async () => { app.streams[0].onopen?.(); });
+  await act(async () => { fireEvent.click(screen.getByText("校对")); });
+  const input = screen.getByLabelText("消息内容");
+  fireEvent.change(input, { target: { value: "跨网草稿" } });
+  expect(screen.getByText("局域网")).toBeVisible();
+  const reason = "暂时无法直连，请回到局域网更新配置。";
+  app.state.status = { ...selected, path: "unreachable", path_error: reason };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText("主机不可达")).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  expect(screen.queryByText("公网直连")).toBeNull();
+  app.state.status = { ...selected, path: "direct" };
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(screen.getByText("公网直连")).toBeVisible();
+  expect(screen.queryByText(reason)).toBeNull();
+  expect(screen.getByLabelText("消息内容")).toBe(input);
+  expect(input).toHaveValue("跨网草稿");
+  expect(app.streams).toHaveLength(1);
+  expect(app.fetch.mock.calls.filter(([url, options]) => url.startsWith("/api/") && options?.method !== "GET")).toEqual([]);
+  act(() => app.streams[0].onerror?.());
+  expect(screen.queryByText("公网直连")).toBeNull();
+  expect(screen.getByText("正在重连")).toBeVisible();
+  expect(screen.getByLabelText("发送")).toBeDisabled();
+});
+
+it("初次连接失败时显示路径与恢复办法，未知路径不冒充公网直连", async () => {
+  const reason = "无法验证主机身份，请先检查配对状态。";
+  let status = { ...selected, path: "unreachable", path_error: reason };
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === control + "status") return Response.json(status);
+    if (url === control + "visibility") return new Response(null, { status: 204 });
+    return new Response(null, { status: 502 });
+  }));
+  render(<RemoteClient />);
+  await waitFor(() => expect(screen.getByText("连接中断，正在重连")).toBeVisible());
+  expect(screen.getByText("主机不可达")).toBeVisible();
+  expect(screen.getByText(reason)).toBeVisible();
+  status = { ...selected, path: "unknown", path_error: "" };
+  visibility(false);
+  await waitFor(() => expect(screen.queryByText(reason)).toBeNull());
+  expect(screen.queryByText("公网直连")).toBeNull();
+  expect(screen.getByRole("button", { name: "重试" })).toBeEnabled();
 });
 
 it("切换主机先清空旧会话，等待新窗口，旧页面不能显示新身份", async () => {

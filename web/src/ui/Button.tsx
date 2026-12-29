@@ -30,7 +30,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   link: "button-link",
   icon: "icon-button",
   primary:
-    "bg-button text-inverse-fg shadow-button-primary before:bg-inverse-fg active:before:opacity-[0.14]",
+    "bg-inverse text-inverse-fg before:bg-inverse-fg active:before:opacity-[0.14]",
   secondary: "bg-surface text-fg shadow-button-secondary dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 before:bg-fg active:before:opacity-[0.08]",
   outline:
     "bg-surface text-fg shadow-[0_0_0_1px_var(--border-soft)] before:bg-fg active:before:opacity-[0.08] dark:bg-transparent dark:shadow-[0_0_0_1px_var(--border)]",
@@ -58,7 +58,7 @@ export function Button({
   ref,
   variant = "primary",
   size = "md",
-  shape = "pill",
+  shape = "rounded",
   loading = false,
   leadingIcon,
   trailingIcon,

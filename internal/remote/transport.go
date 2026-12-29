@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -45,18 +46,26 @@ type endpoint struct {
 
 func (e *endpoint) stop(except *peer) {
 	e.stopped = true
-	e.Close()
 	for _, p := range e.peers {
 		if p != except {
 			p.close()
 		}
 	}
+	e.Close()
 }
 
-func (m *Manager) serve(ln net.Listener, inv *invitation) *endpoint {
+func (e *endpoint) revoke(id string) {
+	for _, p := range e.peers {
+		if p.id == id {
+			p.close()
+		}
+	}
+}
+
+func (m *Manager) serve(ln net.Listener, ca *authority, inv *invitation) *endpoint {
 	e := &endpoint{Listener: ln, peers: make(map[net.Conn]*peer)}
 	options := &tls.Config{
-		Certificates: []tls.Certificate{m.host.ca.server},
+		Certificates: []tls.Certificate{ca.server},
 		MinVersion:   tls.VersionTLS13, SessionTicketsDisabled: true,
 	}
 	srv := &http.Server{
@@ -73,8 +82,8 @@ func (m *Manager) serve(ln net.Listener, inv *invitation) *endpoint {
 	} else {
 		options.ClientAuth = tls.RequireAndVerifyClientCert
 		options.ClientCAs = x509.NewCertPool()
-		options.ClientCAs.AddCert(m.host.ca.root)
-		srv.Handler = http.HandlerFunc(m.authorize)
+		options.ClientCAs.AddCert(ca.root)
+		srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { m.authorize(w, r, e) })
 	}
 	srv.ConnContext = func(ctx context.Context, c net.Conn) context.Context {
 		m.mu.Lock()
@@ -131,16 +140,29 @@ func (m *Manager) serve(ln net.Listener, inv *invitation) *endpoint {
 			if d.Leaf != digest(leaf.Raw) {
 				return errors.New("设备尚未登记或已移除")
 			}
+			if a := m.public; a != nil && a.api == e && a.grant.Relay &&
+				(d.Address == 0 || d.RelayEpoch != a.grant.Epoch) {
+				return errors.New("公网设置已更改，请回到局域网重新同步")
+			}
 			p.id = d.ID
 			return nil
 		}
 		return cfg, nil
 	}
-	go srv.Serve(tls.NewListener(ln, options))
+	go func() {
+		srv.Serve(tls.NewListener(ln, options))
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.public != nil && m.public.api == e {
+			e.stop(nil)
+			m.public.api = nil
+			m.publicError = publicUnavailable
+		}
+	}()
 	return e
 }
 
-func (m *Manager) authorize(w http.ResponseWriter, r *http.Request) {
+func (m *Manager) authorize(w http.ResponseWriter, r *http.Request, e *endpoint) {
 	p, _ := r.Context().Value(peerKey{}).(*peer)
 	if p == nil || r.Host != serverName || r.TLS == nil || len(r.TLS.PeerCertificates) == 0 || r.URL.IsAbs() {
 		http.Error(w, "设备连接无效", http.StatusForbidden)
@@ -150,21 +172,28 @@ func (m *Manager) authorize(w http.ResponseWriter, r *http.Request) {
 	d := m.state.Devices[p.id]
 	leaf := r.TLS.PeerCertificates[0]
 	now := time.Now()
-	allowed := m.host != nil && m.host.api.peers[p.raw] == p && r.Context().Err() == nil &&
+	local := m.host != nil && m.host.api == e
+	direct := m.public != nil && m.public.api == e
+	allowed := (local || direct) && !e.stopped && e.peers[p.raw] == p && r.Context().Err() == nil &&
 		d.Leaf == digest(leaf.Raw) && now.Before(leaf.NotAfter) && !now.Before(leaf.NotBefore)
-	if allowed {
-		m.active.Add(1)
-		last, _ := time.Parse(time.RFC3339, d.LastSeen)
-		if now.Sub(last) >= time.Minute {
-			d.LastSeen = now.UTC().Format(time.RFC3339)
-			m.store(d)
-		}
-	}
-	m.mu.Unlock()
 	if !allowed {
+		m.mu.Unlock()
 		http.Error(w, "设备未登记或已移除", http.StatusForbidden)
 		return
 	}
+	m.active.Add(1)
 	defer m.active.Done()
+	last, _ := time.Parse(time.RFC3339, d.LastSeen)
+	if now.Sub(last) >= time.Minute {
+		d.LastSeen = now.UTC().Format(time.RFC3339)
+		m.store(d)
+	}
+	if strings.HasPrefix(r.URL.Path, "/_ct0x") {
+		result, err := m.probe(r, local, d)
+		m.mu.Unlock()
+		writeProbe(w, result, err)
+		return
+	}
+	m.mu.Unlock()
 	m.business.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, d.device)))
 }

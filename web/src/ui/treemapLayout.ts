@@ -9,7 +9,7 @@ export type TreemapNode = {
 type Rect = { left: number; top: number; width: number; height: number };
 type Tile = Rect & { node: TreemapNode; share: number; tone: number; nested: boolean; parent: boolean };
 
-const gap = 2.5;
+const gap = 4;
 
 function inset(offset: number, size: number, extent: number) {
   const spacing = Math.min(gap, size / 3);

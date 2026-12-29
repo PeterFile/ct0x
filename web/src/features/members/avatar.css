@@ -75,7 +75,7 @@
   width: 100%;
   min-height: 32px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-overlay) - 7px);
   gap: 8px;
   text-align: left;
   white-space: normal;
@@ -162,6 +162,7 @@
   left: 0;
   padding: 4px;
   border-radius: 50%;
+  corner-shape: round;
   color: var(--color-heading);
   background: var(--color-floating);
   box-shadow: 0 0 0 2px var(--color-panel);
@@ -499,7 +500,7 @@
   min-width: 0;
   padding: 10px;
   border: var(--border-rule);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   background: var(--color-inset);
 }
 .avatar-preview { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -525,7 +526,7 @@
   display: grid;
   place-items: center;
   min-height: 36px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
@@ -553,6 +554,7 @@
   width: 22px;
   height: 22px;
   border-radius: 50%;
+  corner-shape: round;
 }
 .avatar-editor .avatar-tints span[data-tint=black] { border: 1px solid var(--color-muted); }
 .avatar-editor .avatar-tints :checked + span {
@@ -581,7 +583,39 @@
   color: var(--color-heading);
 }
 
-.active-avatar { display: inline-flex; flex: none; border-radius: 50%; }
+.avatar-editor.bot-appearance {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.bot-preview { position: relative; justify-self: center; }
+.bot-preview .avatar-art { display: block; }
+.bot-preview .icon-button {
+  position: absolute;
+  inset-inline-start: 100%;
+  bottom: 0;
+  padding: 0;
+}
+.bot-appearance fieldset > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  margin: 0;
+}
+.bot-appearance label { width: 34px; }
+.bot-appearance .avatar-tints label { width: 30px; }
+.bot-appearance .avatar-tints span { width: 21px; height: 21px; }
+@container (width < 22rem) {
+  .bot-appearance .avatar-tints label { width: 44px; }
+}
+@media (pointer: coarse) {
+  .bot-appearance :is(label, .icon-button), .bot-appearance .avatar-tints label { width: 44px; }
+}
+
+.active-avatar { display: inline-flex; flex: none; border-radius: 50%; corner-shape: round; }
 button.active-avatar { min-height: 0; padding: 0; border: 0; background: transparent; }
 button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: transparent; }
 .live-run .message-heading > :is(.active-avatar, .member-avatar-menu) { margin-top: 0; align-self: center; }

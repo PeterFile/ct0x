@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,11 +26,13 @@ type label struct {
 }
 
 type status struct {
-	Active  string  `json:"active,omitempty"`
-	Hosts   []label `json:"hosts"`
-	Pending *label  `json:"pending,omitempty"`
-	Error   string  `json:"error,omitempty"`
-	Camera  bool    `json:"camera"`
+	Active    string  `json:"active,omitempty"`
+	Hosts     []label `json:"hosts"`
+	Pending   *label  `json:"pending,omitempty"`
+	Error     string  `json:"error,omitempty"`
+	Camera    bool    `json:"camera"`
+	Path      string  `json:"path,omitempty"`
+	PathError string  `json:"path_error,omitempty"`
 }
 
 type operation struct {
@@ -41,15 +44,16 @@ type control struct {
 	*client
 	life   context.Context
 	active string
+	device string
+	tls    *tls.Config
+	watch  *pathWatch
 	lock   sync.Mutex
 	busy   *operation
 }
 
 func (s *control) status() status {
 	s.lock.Lock()
-	defer s.lock.Unlock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := status{Active: s.active, Hosts: []label{}, Error: s.warning, Camera: runtime.GOOS == "ios" || runtime.GOOS == "android"}
 	if s.busy != nil {
 		out.Pending = s.busy.pending
@@ -60,6 +64,11 @@ func (s *control) status() status {
 			name += " · " + address.Addr().String()
 		}
 		out.Hosts = append(out.Hosts, label{ID: id, Name: name})
+	}
+	s.mu.Unlock()
+	s.lock.Unlock()
+	if s.active != "" {
+		out.Path, out.PathError = s.pathStatus()
 	}
 	sort.Slice(out.Hosts, func(i, j int) bool { return out.Hosts[i].ID < out.Hosts[j].ID })
 	return out
@@ -82,6 +91,20 @@ func (s *control) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		fail(405, "此操作不可用")
+		return
+	}
+	if action == "visibility" {
+		var in struct {
+			Visible *bool `json:"visible"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Visible == nil {
+			fail(400, "请求内容无效")
+			return
+		}
+		s.visibility(*in.Visible)
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	s.lock.Lock()
@@ -205,8 +228,9 @@ func (c *client) newControl(h host) (*control, context.CancelFunc) {
 	s := &control{client: c, life: life}
 	if h.Device != "" {
 		s.active = fingerprint(h.Root)
+		s.device = h.Device
 	}
-	return s, cancel
+	return s, func() { cancel(); s.visibility(false) }
 }
 
 func (c *client) open(ctx context.Context, h host, private ed25519.PrivateKey) error {
@@ -216,7 +240,7 @@ func (c *client) open(ctx context.Context, h host, private ed25519.PrivateKey) e
 	var profile *shell.Profile
 	var err error
 	if h.Device != "" {
-		profile, err = c.profile(s.life, h, private)
+		profile, err = s.profile(h, private)
 		if err != nil {
 			cancel()
 			return err
@@ -234,6 +258,7 @@ func (c *client) open(ctx context.Context, h host, private ed25519.PrivateKey) e
 		err = ctx.Err()
 	}
 	if err == nil {
+		s.visibility(true)
 		err = c.show(view, cancel)
 	}
 	if err != nil {
@@ -243,19 +268,26 @@ func (c *client) open(ctx context.Context, h host, private ed25519.PrivateKey) e
 	return err
 }
 
+func secretOptions() mygo.SecretOptions {
+	return mygo.SecretOptions{ThisDeviceOnly: runtime.GOOS == "ios" || runtime.GOOS == "android"}
+}
+
 func (c *client) activate(h host, private ed25519.PrivateKey) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if private != nil {
-		if err := c.keys.Set(h.key(), private.Seed(), mygo.SecretOptions{ThisDeviceOnly: runtime.GOOS == "ios" || runtime.GOOS == "android"}); err != nil {
+		if err := c.keys.Set(h.key(), private.Seed(), secretOptions()); err != nil {
 			return errors.New("无法保存到系统安全存储，请在主机移除此设备后重试")
 		}
 	}
 	id := fingerprint(h.Root)
-	c.mu.Lock()
 	old, had := c.book.Hosts[id]
 	active := c.book.Active
-	if private == nil && active == id {
-		c.mu.Unlock()
-		return nil
+	if private == nil {
+		if active == id {
+			return nil
+		}
+		h = old
 	}
 	c.book.Active = id
 	c.book.Hosts[id] = h
@@ -268,7 +300,6 @@ func (c *client) activate(h host, private ed25519.PrivateKey) error {
 			delete(c.book.Hosts, id)
 		}
 	}
-	c.mu.Unlock()
 	if err != nil {
 		if private != nil {
 			c.keys.Delete(h.key())
@@ -277,6 +308,7 @@ func (c *client) activate(h host, private ed25519.PrivateKey) error {
 	}
 	if private != nil && had && old.Device != h.Device {
 		c.keys.Delete(old.key())
+		c.keys.Delete(old.networkKey())
 	}
 	return nil
 }

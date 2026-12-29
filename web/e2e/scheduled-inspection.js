@@ -1,6 +1,9 @@
 async page => {
   const touch = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
   const errors = [];
+  const openDialogs = client => client.locator(
+    'dialog[open], dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible, [aria-modal="true"]:visible',
+  );
   const plans = "/api/v1/schedules";
   const grants = "/api/v1/me/look-around/grants";
   const reports = "/api/v1/me/look-around/inspections";
@@ -9,8 +12,8 @@ async page => {
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
   const button = (root, name) => by(root, "button", name);
   const suggestions = by(page, "dialog", "主动建议");
-  const settings = client => by(client, "dialog", "工作区设置");
-  const result = client => by(client, "dialog", "巡检结果");
+  const settings = client => by(client, "region", "工作区设置");
+  const result = client => by(settings(client), "region", "巡检结果");
   const row = (client, title) => by(settings(client), "article", title);
   const field = (client, label) => settings(client).getByLabel(label, { exact: true });
   const select = (client, name) => by(settings(client), "combobox", name);
@@ -71,7 +74,8 @@ async page => {
   };
   const create = async (client, title, grant) => {
     const dialog = settings(client);
-    await dialog.getByText("test / inspection-model", { exact: true }).waitFor();
+    await dialog.getByText("test", { exact: true }).waitFor();
+    await dialog.getByText("inspection-model", { exact: true }).waitFor();
     await dialog.getByText(/工作区月预算.*10.00/).waitFor();
     await dialog.getByText(/只读检查项目任务.*采纳前不会改文件/).waitFor();
     if (await select(client, "执行内容").inputValue() !== "inspection" || await select(client, "巡检授权").inputValue() !== grant.id ||
@@ -79,6 +83,7 @@ async page => {
     await field(client, "计划名称").fill(title);
     await select(client, "重复方式").selectOption("interval");
     await field(client, "间隔分钟数").fill("180");
+    await field(client, "间隔分钟数").blur();
     await dialog.getByText(/预计执行时间/).waitFor();
     const save = button(dialog, "创建计划");
     if (client === page) {
@@ -98,7 +103,7 @@ async page => {
     const detail = row(client, plan.title);
     const path = plans + "/" + plan.id + "/runs";
     const run = await request(client, "POST", path, button(detail, "立即执行"));
-    await detail.getByText(/手动 · 已完成/).waitFor();
+    await detail.getByText("已完成", { exact: true }).waitFor();
     const saved = (await read(path)).items;
     if (saved.length !== 1 || saved[0].id !== run.id || !saved[0].inspection_id ||
         saved[0].schedule_id !== plan.id || saved[0].message_id || saved[0].direct_chat_id) throw Error("巡检执行记录关联错误");
@@ -111,12 +116,13 @@ async page => {
         item.added !== added || item.found !== 1 || item.actual_usd !== 0.01 || report.suggestions.length !== 1 || !hit) {
       throw Error("历史打开了其他巡检或遗漏去重后的建议");
     }
-    const dialog = result(client);
-    await focus(by(dialog, "heading", "巡检结果"), "巡检结果标题");
-    await dialog.getByText(client === page ? "主动巡检 · 已完成" : "库存复核员 · 已完成", { exact: true }).waitFor();
-    await dialog.getByText(new RegExp("发现 1 项 · 新增 " + added + " 项 · 检查 1 条线索、1 个文件")).waitFor();
-    await dialog.getByText(/实际费用.*0.01/).waitFor();
-    const finding = by(dialog, "article", "补齐库存校验");
+    if (await openDialogs(client).count()) throw Error("巡检结果不应打开弹窗");
+    const panel = result(client);
+    await focus(by(panel, "heading", "巡检结果"), "巡检结果标题");
+    await panel.getByText(client === page ? /^主动巡检\s*已完成$/ : /^库存复核员\s*已完成$/).waitFor();
+    await panel.getByText(new RegExp("发现 1 项，新增 " + added + " 项。检查 1 条线索、1 个文件")).waitFor();
+    await panel.getByText(/实际费用.*0.01/).waitFor();
+    const finding = by(panel, "article", "补齐库存校验");
     await finding.getByText(/由「主动巡检」提出/).waitFor();
     const accept = button(finding, "采纳并创建任务，指派「主动巡检」开工");
     await accept.waitFor();
@@ -158,7 +164,7 @@ async page => {
     await page.keyboard.press("Escape");
     await result(page).waitFor({ state: "hidden" });
     await focus(firstResult.link, "查看巡检结果");
-    await button(settings(page), "关闭设置，返回聊天").click();
+    await button(settings(page), "返回工作区").click();
     if (await draft.inputValue() !== "待确认的库存草稿") throw Error("安排巡检丢失了频道草稿");
 
     await touch.goto(new URL("/", page.url()).href);
@@ -170,28 +176,26 @@ async page => {
     await select(touch, "执行内容").selectOption("inspection");
     await field(touch, "计划名称").fill(secondTitle);
     const selector = select(touch, "巡检授权");
-    await selector.getByRole("option", { name: "测试 · 库存复核员" }).waitFor({ state: "attached" });
+    await selector.locator("option").filter({ hasText: "测试（库存复核员）" }).waitFor({ state: "attached" });
     if (await selector.inputValue() || !await button(settings(touch), "创建计划").isDisabled()) throw Error("未经选择就使用了已有授权");
     await selector.selectOption(second.id);
     const other = await create(touch, secondTitle, second);
     const duplicate = await execute(touch, other, 0);
     if (duplicate.hit.id !== firstResult.hit.id || duplicate.hit.seen_count !== 2 || duplicate.hit.bot_id !== first.bot_id ||
         duplicate.hit.original_grant_id !== first.id) throw Error("后续巡检覆盖了原提议者");
-    const locate = button(duplicate.finding, "定位代码待办");
-    await locate.tap();
-    const code = by(touch, "dialog", "代码待办");
-    await code.getByText("stock.go:3", { exact: true }).waitFor();
+    const disclosure = duplicate.finding.getByText("查看代码片段", { exact: true });
+    await disclosure.tap();
+    const code = by(duplicate.finding, "region", "待办源码");
     await code.locator('[aria-current="location"]').filter({ hasText: "检查负库存" }).waitFor();
-    await touch.keyboard.press("Escape");
-    await code.waitFor({ state: "hidden" });
-    await focus(locate, "定位代码待办");
+    if (await openDialogs(touch).count()) throw Error("代码片段不应打开弹窗");
+    await focus(disclosure, "代码片段入口");
     const deferred = await request(touch, "POST", "/api/v1/me/suggestions/" + duplicate.hit.id + "/actions", button(duplicate.finding, "延后 24 小时"));
     const until = duplicate.finding.getByText(/^延后至/).locator("time");
     await until.waitFor();
     if (deferred.status !== "deferred" || deferred.id !== duplicate.hit.id || await until.getAttribute("datetime") !== deferred.until) {
       throw Error("延后建议回执或期限与当前建议不符");
     }
-    await button(result(touch), "关闭巡检结果").tap();
+    await button(result(touch), "返回计划").tap();
     await focus(duplicate.link, "触屏历史入口");
 
     await button(page, "工作区设置").click();
@@ -206,7 +210,7 @@ async page => {
     await suggestions.getByText("授权其他 Bot", { exact: true }).click();
     const renewed = await authorize("主动巡检");
     if (renewed.bot_id !== first.bot_id || renewed.id === first.id) throw Error("再次授权没有生成独立授权");
-    await button(settings(touch), "刷新计划").tap();
+    await touch.evaluate(() => window.dispatchEvent(new Event("focus")));
     const old = row(touch, firstTitle);
     await old.getByText("已暂停", { exact: true }).waitFor();
     await button(old, firstTitle).tap();
@@ -216,7 +220,7 @@ async page => {
     await button(old, "查看巡检结果").tap();
     const hidden = by(result(touch), "article", "原建议已不可访问");
     await hidden.waitFor();
-    if (await button(hidden, "定位代码待办").count() || await hidden.getByText(/stock[.]go/).count()) throw Error("原建议在重新确认前泄露依据");
+    if (await hidden.getByText("查看代码片段").count() || await hidden.getByText(/stock[.]go/).count()) throw Error("原建议在重新确认前泄露依据");
     await button(hidden, "重新确认原 Bot").tap();
     await result(touch).getByText("重新确认「主动巡检」", { exact: true }).waitFor();
     await button(result(touch), "返回巡检结果").tap();

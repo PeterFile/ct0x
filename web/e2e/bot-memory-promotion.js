@@ -2,10 +2,10 @@ async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const button = (name, host = page) => by(host, "button", name);
-  const settings = by(page, "dialog", "工作区设置");
+  const home = by(page, "region", "Bot 工作区");
   const dialog = by(page, "dialog", "提升为项目经验");
   const field = name => dialog.getByLabel(name, { exact: true });
-  const row = text => settings.getByRole("article").filter({ hasText: text });
+  const row = text => home.getByRole("article").filter({ hasText: text });
   const timeline = by(page, "region", "消息时间线");
   const notice = "已确认一条来自 Bot 记忆的项目经验。";
   const canceled = "尚未确认的试排方案。";
@@ -50,14 +50,14 @@ async page => {
     await composer.waitFor();
     const origin = await timeline.getByRole("article").filter({ hasText: "核对报告页码" }).getAttribute("data-message");
     if (width === 390) await button("展开侧栏").click();
-    await button("工作区设置").click();
-    if (width === 390) await settings.locator('[aria-controls="settings-navigation"]').click();
-    await button("Bot 管理", settings).click();
-    await button("Bot 文档", by(settings, "article", "林星")).click();
-    await by(settings, "tab", "MEMORY.md").click();
+    await button("返回会话").click();
+    await button("Bot").click();
+    await button("管理 林星").click();
+    await by(page, "menuitem", "Bot 文档").click();
+    await by(home, "tab", "MEMORY.md").click();
     const [loaded] = await Promise.all([
       page.waitForResponse(r => /^\/api\/v1\/bots\/[^/]+\/memory$/.test(new URL(r.url()).pathname) && r.ok()),
-      button("管理记忆", settings).click(),
+      button("管理记忆", home).click(),
     ]);
     const memory = await loaded.json();
     const path = new URL(loaded.url()).pathname + "/promotions";
@@ -177,7 +177,13 @@ async page => {
       saved.push({ record, source, fields });
       await verify();
     }
-    await button("关闭设置，返回聊天", settings).click();
+    await button("返回 Bot 列表", home).click();
+    await home.waitFor({ state: "hidden" });
+    if (width === 390) await button("折叠侧栏").click();
+    else {
+      await button("会话").click();
+      await button("项目").click();
+    }
     await composer.waitFor();
     await timeline.getByText(notice, { exact: true }).waitFor();
     for (const { record, source, fields } of saved) {

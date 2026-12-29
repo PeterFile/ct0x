@@ -63,7 +63,7 @@ async page => {
   await capture("verify-390", verify);
   await verify.click();
   await frame.getByText("本浏览器暂无待确认的写入", { exact: true }).waitFor();
-  await button("关闭设置，返回聊天").click();
+  await button("返回工作区").click();
   const history = page.getByRole("region", { name: "消息时间线" });
   const receipt = history.getByText(/^工作已恢复/);
   await receipt.waitFor();

@@ -16,8 +16,8 @@ const error = (status: number) => Response.json({ error: { message: "文档暂�
 async function open(handle: (path: string, init: RequestInit) => Response | Promise<Response>) {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) =>
     path.startsWith("/api/v1/bots?") ? Response.json({ items: [bot] }) : handle(path, init));
-  render(<Bots providers={[]} revision={0} templateRevision={0} onMutation={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Bot 文档" }));
+  const { unmount } = render(<Bots target={{ kind: "documents", id: bot.id }} providers={[]} revision={0}
+    templateRevision={0} onMutation={vi.fn()} close={() => unmount()} />);
   return screen.findByLabelText<HTMLTextAreaElement>("USER.md 内容");
 }
 
@@ -28,7 +28,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存文件并把焦点还给入口", async () => {
+it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存文件，放弃后关闭文档", async () => {
   const writeText = vi.fn();
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const user = await open(path => {
@@ -60,7 +60,7 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
   expect(screen.getByLabelText("MEMORY.md 内容")).toHaveValue("记忆草稿");
   fireEvent.keyDown(screen.getByLabelText("MEMORY.md 内容"), { key: "Escape" });
   click("放弃修改");
-  expect(button("Bot 文档")).toHaveFocus();
+  expect(screen.queryByRole("region", { name: "Bot 文档" })).toBeNull();
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
 });
 

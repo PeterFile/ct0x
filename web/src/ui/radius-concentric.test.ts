@@ -184,9 +184,9 @@ describe("shared UI kit concentric radii and corner-shape exemptions", () => {
     expect(contextPanel).toContain("padding: 5px;");
     expect(contextPanel).toContain("border: var(--border-strong);");
     expect(contextPanel).toContain("border-radius: var(--radius-card);");
-    expect(extractCssBlock(contextCss, ".context-menu-item")).toContain(
-      "border-radius: calc(var(--radius-card) - 6px);",
-    );
+    for (const selector of [".context-menu-row", ".context-menu-item"]) {
+      expect(extractCssBlock(contextCss, selector)).toContain("border-radius: calc(var(--radius-card) - 6px);");
+    }
 
     const selectCss = stripComments(readFileSync(resolve(uiRoot, "select.css"), "utf8"));
     expect(extractCssBlock(selectCss, "select.ui-kit.ui-field.ui-select")).toContain(

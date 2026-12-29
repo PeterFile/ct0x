@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, channelPath, errorText, pendingWrites, request, subscribeJournal } from "../../api/client";
 import { directChatsPath, directPath } from "../../api/directChats";
 import { eventRevision, useEvents } from "../../api/events";
@@ -80,7 +80,9 @@ function BotPicker({ bots, online, open, close }: {
   </Dialog>;
 }
 
-export function RemoteWorkspace({ host, onHosts, verify }: { host: string; onHosts: () => void; verify: () => void }) {
+export function RemoteWorkspace({ renderHost, onHosts, verify }: {
+  renderHost: (offline: boolean) => ReactNode; onHosts: () => void; verify: () => void;
+}) {
   useIconTips();
   const [selection, select] = useState("");
   const events = useEvents(extractChannelScope(selection));
@@ -125,7 +127,7 @@ export function RemoteWorkspace({ host, onHosts, verify }: { host: string; onHos
         {!current && <RemoteActions changes={changes} online={online} onSelect={select} />}
         <Button variant="link" onClick={onHosts}>切换主机</Button>
       </header>
-      <div className="client-host"><Icon name="providers" size={14} /><span>{host}</span></div>
+      {renderHost(status === "offline")}
       <nav aria-label="会话">
         {notice && data && <p role="status">{notice}</p>}
         {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />

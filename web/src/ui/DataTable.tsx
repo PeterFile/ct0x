@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, Check, Minus, Search } from "lucide-react";
 import { Pagination } from "./Pagination";
+import { TableScroll } from "./TableScroll";
 import { useReduce } from "./useReduce";
 import "./data-table.css";
 
@@ -152,7 +153,7 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
       </div>}
       <div className="ui-table-actions">{count ? selection?.actions : actions}</div>
     </div>}
-    <div className="ui-table-scroll">
+    <TableScroll className="ui-table-scroll">
       <div style={pagination ? { minHeight: `calc(40px + ${Math.min(rows.length, size)} * var(--table-row-height))` } : undefined}>
         <table id={id} ref={table} aria-label={label} aria-labelledby={labelledBy} style={{ minWidth, tableLayout: columns.some(column => column.width) ? "fixed" : "auto" }}>
           <colgroup>
@@ -205,7 +206,7 @@ export function DataTable<T>({ id, "aria-label": label, "aria-labelledby": label
           </tbody>
         </table>
       </div>
-    </div>
+    </TableScroll>
     {pagination && <div className="ui-table-footer">
       <span role="status">{filtered.length ? start + 1 : 0}–{start + visible.length}，共 {filtered.length} {pagination.itemLabel ?? "条"}</span>
       <Pagination className="ui-table-pager" pageSizes={[]} showRange={false} page={page} pageSize={size} total={filtered.length} onPageChange={pagination.onPageChange} />

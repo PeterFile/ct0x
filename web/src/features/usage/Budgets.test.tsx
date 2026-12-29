@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { budgetsPath, type BudgetReport } from "../../api/budgets";
 import type { ApiRequest } from "../operations/shared";
@@ -13,15 +13,15 @@ const report: BudgetReport = {
   pending: [{ turn_id: "turn-x", created_at: "2026-12-21T07:55:30Z", provider_id: "pi", model: "small", reserved_usd: 5 }],
 };
 
-async function open(send: (path: string, options?: Parameters<ApiRequest>[1]) => Promise<unknown>) {
-  render(<Budgets context={{ request: send as ApiRequest, members: [], revision: 1 }} />);
-  fireEvent.click(await screen.findByRole("button", { name: /本月可用 \$35.00/ }));
+async function open(send: (path: string, options?: Parameters<ApiRequest>[1]) => Promise<unknown>, readOnly?: boolean) {
+  render(<Budgets context={{ request: send as ApiRequest, members: [], revision: 1, readOnly }} />);
+  await screen.findByRole("region", { name: "当前预算" });
 }
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const enter = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
-it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦，折叠保留零金额", async () => {
+it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦，支持零金额结算", async () => {
   const pending = ["shared-1", "shared-2"].map(turn_id => ({ ...report.pending[0], turn_id }));
   const request = vi.fn().mockResolvedValue({ ...report, pending });
   await open(request);
@@ -33,11 +33,6 @@ it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦�
   expect(screen.getByText("shared-2")).toBeVisible();
   expect(screen.queryByText(/shared-1/)).toBeNull();
   expect(screen.getByText(/无法撤销/)).toBeVisible();
-  enter("实际费用（美元）", "0");
-  press(/预算与价格/);
-  expect(input).not.toBeVisible();
-  press(/预算与价格/);
-  expect(input).toHaveValue(0);
   press("取消");
   const reopened = screen.getAllByRole("button", { name: "核对费用" });
   expect(reopened[1]).toHaveFocus();
@@ -51,19 +46,58 @@ it("同一时刻相同预留的两轮结算按执行编号定位，取消还焦�
 
 it("同名同频道且编号前缀重叠时显示完整标识，改动搜索不会误用上一个目标", async () => {
   const members = ["shared-prefix-1", "shared-prefix-2"].map(id => ({ id, name: "小月", channel_name: "发布" }));
-  const request = vi.fn(async (path: string) => path.includes("/targets") ? { items: members } : report);
+  const request = vi.fn(async (path: string, _options?: Parameters<ApiRequest>[1]) => path.includes("/targets") ? { items: members } : report);
   await open(request);
   press("添加预算");
   enter("预算范围", "member");
-  expect(await screen.findByRole("option", { name: "小月 发布 shared-prefix-1" })).toBeInTheDocument();
-  expect(screen.getByRole("option", { name: "小月 发布 shared-prefix-2" })).toBeInTheDocument();
-  enter("选择成员", "shared-prefix-2");
+  const field = screen.getByRole("combobox", { name: "成员" });
+  fireEvent.focus(field);
+  expect(await screen.findByRole("option", { name: "小月 发布 shared-prefix-1" })).toBeVisible();
+  fireEvent.click(screen.getByRole("option", { name: "小月 发布 shared-prefix-2" }));
+  expect(field).toHaveValue("小月 发布");
+  expect(field).toHaveAccessibleDescription("shared-prefix-2");
   expect(screen.getByText("shared-prefix-2", { selector: "code" })).toBeVisible();
-  enter("搜索成员", "小月");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  enter("成员", "小月");
   await screen.findByRole("option", { name: /shared-prefix-1/ });
-  expect(screen.getByLabelText("选择成员")).toHaveValue("");
+  fireEvent.keyDown(field, { key: "Escape" });
+  expect(field).toHaveAttribute("aria-expanded", "false");
+  expect(field).toHaveValue("小月");
+  enter("预算上限（美元）", "5");
+  press("保存预算");
+  expect(field).toBeInvalid();
   expect(screen.queryByText("shared-prefix-2", { selector: "code" })).toBeNull();
-  expect(request.mock.calls.every(([path]) => path.includes("/targets") || path === budgetsPath)).toBe(true);
+  expect(request.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(false);
+});
+
+it("上次搜索的回执迟到也不会替换最新候选，切换预算范围时清除选择", async () => {
+  let finish!: (result: unknown) => void;
+  const stale = new Promise(resolve => { finish = resolve; });
+  const request = vi.fn(async (path: string) => {
+    if (!path.includes("/targets")) return report;
+    const params = new URL(path, "http://localhost").searchParams;
+    if (params.get("q") === "旧") return stale;
+    return { items: params.get("q") === "新" ? [{ id: "p2", name: "新项目" }] : [] };
+  });
+  await open(request);
+  press("添加预算");
+  enter("预算范围", "project");
+  enter("项目", "旧");
+  enter("项目", "新");
+  const choice = await screen.findByRole("option", { name: "新项目" });
+  await act(async () => {
+    finish({ items: [{ id: "p1", name: "旧项目" }] });
+    await stale;
+  });
+  expect(choice).toBeVisible();
+  expect(screen.queryByRole("option", { name: "旧项目" })).toBeNull();
+  fireEvent.click(choice);
+  expect(screen.getByRole("combobox", { name: "项目" })).toHaveValue("新项目");
+  enter("预算范围", "task");
+  const task = screen.getByRole("combobox", { name: "任务" });
+  expect(task).toHaveValue("");
+  fireEvent.focus(task);
+  expect(await screen.findByText("没有匹配的任务")).toBeVisible();
 });
 
 it("移除只针对完整编号，取消移除回到原按钮，超出额度不使用负可用金额", async () => {
@@ -71,8 +105,8 @@ it("移除只针对完整编号，取消移除回到原按钮，超出额度不�
     ...report.limits[0], scope: "member", target_id: id, target_name: "小周",
   }));
   const request = vi.fn().mockResolvedValue({ ...report, limits: [{ ...report.limits[0], remaining_usd: -1 }, ...limits] });
-  render(<Budgets context={{ request: request as ApiRequest, members: [], revision: 1 }} />);
-  fireEvent.click(await screen.findByRole("button", { name: /本月超出 \$1.00/ }));
+  await open(request);
+  expect(screen.getByText("超出 $1.00 / $50.00")).toBeVisible();
   const remove = /移除成员日预算 小周 same-member-b/;
   press(remove);
   expect(screen.getByText(/移除「成员日预算 小周 same-member-b」/)).toBeVisible();
@@ -87,6 +121,8 @@ it("分开展示实付、估算和预留，按执行标识将待核对费用结�
   await open(request);
   const view = within(screen.getByRole("region", { name: "当前预算" }));
   for (const text of ["实付 $9.00", "估算 $1.00", "预留 $5.00"]) expect(view.getByText(text)).toBeVisible();
+  expect(view.queryByText("预算占用（含估算和预留）")).toBeNull();
+  expect(view.queryByRole("button", { name: "刷新预算" })).toBeNull();
   press("核对费用");
   enter("实际费用（美元）", "0");
   press("确认结算");
@@ -95,18 +131,18 @@ it("分开展示实付、估算和预留，按执行标识将待核对费用结�
   expect(screen.queryByRole("button", { name: "核对费用" })).toBeNull();
 });
 
-it("预算逐项计入实付、估算和预留，保留微美元精度和超额，归档只读时不提供写入", async () => {
+it("预算逐项计入实付、估算和预留，唯一成员不暴露编号前缀，归档只读时不提供写入", async () => {
   const request = vi.fn().mockResolvedValue({ ...report, limits: [
     ...report.limits,
-    { scope: "member", target_id: "m", target_name: "小月", limit_usd: 0.000002,
+    { scope: "member", target_id: "m1234567890", target_name: "小月", limit_usd: 0.000002,
       actual_usd: 0.000001, estimated_usd: 0.000002, reserved_usd: 0, remaining_usd: -0.000001 },
   ] });
-  render(<Budgets context={{ request, members: [], revision: 1, readOnly: true }} />);
-  fireEvent.click(await screen.findByRole("button", { name: /本月可用/ }));
+  await open(request, true);
   const workspace = within(screen.getByRole("region", { name: "工作区月预算" }));
   expect(workspace.getByRole("meter")).toHaveAttribute("aria-valuetext", "$15.00 / $50.00");
   expect(workspace.getByText("可用 $35.00 / $50.00")).toBeVisible();
-  const member = within(screen.getByRole("region", { name: "成员日预算 小月 m" }));
+  const member = within(screen.getByRole("region", { name: "成员日预算 小月" }));
+  expect(screen.queryByText(/m1234567/)).toBeNull();
   expect(member.getByRole("meter")).toHaveAttribute("aria-valuetext", "$0.000003 / $0.000002");
   expect(member.getByRole("meter")).toHaveAttribute("aria-valuenow", "0.000002");
   expect(member.getByText("超出 $0.000001 / $0.000002")).toBeVisible();
@@ -117,18 +153,25 @@ it("预算逐项计入实付、估算和预留，保留微美元精度和超额�
   expect(request).toHaveBeenCalledOnce();
 });
 
-it("同名成员按频道区分，新增日预算保留其他预算与价格，排除报告中的金额", async () => {
+it("同名成员按频道区分且不拼接原始编号，新增日预算保留其他预算与价格", async () => {
   const request = vi.fn(async (path: string) => path.includes("/targets") ? { items: [
     { id: "m1", name: "小月", channel_name: "发版" }, { id: "m2", name: "小月", channel_name: "开发" },
   ] } : report);
   await open(request);
   press("添加预算");
   enter("预算范围", "member");
-  enter("搜索成员", "小月");
-  expect(await screen.findByRole("option", { name: /小月 开发/ })).toBeInTheDocument();
-  enter("选择成员", "m2");
+  const field = screen.getByRole("combobox", { name: "成员" });
+  enter("成员", "小月");
+  const second = await screen.findByRole("option", { name: "小月 开发" });
+  expect(request).toHaveBeenCalledWith(budgetsPath + "/targets?scope=member&q=" + encodeURIComponent("小月"), expect.anything());
+  fireEvent.keyDown(field, { key: "ArrowUp" });
+  expect(field).toHaveAttribute("aria-activedescendant", second.id);
+  fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+  expect(second).toBeVisible();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveValue("小月 开发");
   enter("预算上限（美元）", "8.2");
-  press("保存");
+  press("保存预算");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: { revision: 3,
     limits: [limit, { scope: "member", target_id: "m2", limit_usd: 8.2 }], rates: [rate] } });
   await screen.findByText("设置已保存。");
@@ -140,11 +183,11 @@ it("价格不允许全部为零，保存失败保留原始版本与草稿", asyn
   press(/编辑价格/);
   enter(/输入单价/, "0");
   enter(/输出单价/, "0");
-  press("保存");
+  press("保存价格");
   expect(screen.getByRole("alert")).toHaveTextContent("输入和输出单价不能同时为零");
   expect(request).toHaveBeenCalledTimes(1);
   enter(/输出单价/, "0.000002");
-  press("保存");
+  press("保存价格");
   expect(await screen.findByText("预算配置已变化")).toBeVisible();
   expect(screen.getByLabelText(/输出单价/)).toHaveValue(0.000002);
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
@@ -152,19 +195,23 @@ it("价格不允许全部为零，保存失败保留原始版本与草稿", asyn
   } });
 });
 
-it.each([false, true])("未设置预算与模型价格时保留付费模型说明并遵守只读限制，readOnly=%s", async readOnly => {
+it.each([false, true])("未设置预算与价格时隐藏选模区块、提供空态行动按钮并折叠说明，readOnly=%s", async readOnly => {
   const request = vi.fn().mockResolvedValue({ ...report, limits: [], rates: [], pending: [] });
-  render(<Budgets context={{ request, members: [], revision: 1, readOnly }} />);
-  fireEvent.click(await screen.findByRole("button", { name: /未设置预算/ }));
+  await open(request, readOnly);
   const budgets = within(screen.getByRole("region", { name: "当前预算" }));
   const prices = within(screen.getByRole("region", { name: "模型价格" }));
   expect(budgets.getByText("尚未限制成员执行费用。")).toBeInTheDocument();
-  expect(prices.getByText("尚未设置价格。受预算限制的付费模型需要价格才能执行。")).toBeInTheDocument();
+  expect(prices.getByText("尚未设置模型价格。")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "成员选模" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "刷新预算" })).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(budgets.getByRole("button", { name: "刷新预算" })).toBeEnabled();
   expect(!!budgets.queryByRole("button", { name: "添加预算" })).toBe(!readOnly);
   expect(!!prices.queryByRole("button", { name: "添加价格" })).toBe(!readOnly);
+  const help = screen.getByText("计费与预算说明");
+  expect(help.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(help);
+  expect(help.closest("details")).toHaveAttribute("open");
   expect(request).toHaveBeenCalledOnce();
 });
 
@@ -195,19 +242,20 @@ it("同名模型按服务商移除价格，取消后焦点回到原入口", asyn
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: { revision: 3, limits: [limit], rates: [rate] } });
 });
 
-it("按成员设置选模顺序，提交时保留其他成员的策略和预算", async () => {
+it("按成员设置选模顺序，唯一成员不暴露编号前缀，提交时保留其他成员的策略和预算", async () => {
   const another = { member_id: "m2", provider_id: "pi", strategy: "cost", options: [{ model: "small" }] };
   const config = { ...report, rates: [{ ...rate, provider_id: "orbit" }], selections: [another] };
   const request = vi.fn(async (path: string) => {
-    if (path.endsWith("routing")) return { items: [{ member_id: "m1", name: "小雨", provider_id: "orbit", providers: [] }] };
+    if (path.endsWith("routing")) return { items: [{ member_id: "m1abcdef1234", name: "小雨", provider_id: "orbit", providers: [] }] };
     if (path.endsWith("providers")) return [{ id: "orbit", install: "installed", capabilities: { quota: true, subscription_models: true },
       models: [{ id: "small" }, { id: "pro" }] }];
     return config;
   });
   await open(request);
   press("设置选模策略");
-  await screen.findByText(/小雨/);
-  enter("选择成员", "m1");
+  const option = await screen.findByRole("option", { name: "小雨" });
+  expect(option).toHaveTextContent(/^小雨$/);
+  enter("选择成员", "m1abcdef1234");
   await screen.findByLabelText("选模策略");
   enter("选模策略", "quality");
   enter("添加候选模型", "small");
@@ -227,7 +275,7 @@ it("按成员设置选模顺序，提交时保留其他成员的策略和预算"
   await screen.findByText("选模策略已保存，下一轮生效。");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
     revision: 3, limits: [limit], rates: config.rates, selections: [another, {
-      member_id: "m1", provider_id: "orbit", strategy: "quality", options: [{ model: "pro", subscription: true }, { model: "small" }],
+      member_id: "m1abcdef1234", provider_id: "orbit", strategy: "quality", options: [{ model: "pro", subscription: true }, { model: "small" }],
     }],
   } });
 });
@@ -265,16 +313,16 @@ it("修改价格的服务商后清空原模型并按新候选提交", async () =
   press("添加价格");
   await screen.findByRole("option", { name: "first" });
   enter("服务商", "first");
-  enter("模型 ID", "m1");
+  enter("模型名称", "m1");
   enter("服务商", "second");
-  const model = screen.getByLabelText<HTMLInputElement>("模型 ID");
+  const model = screen.getByLabelText<HTMLInputElement>("模型名称");
   expect(model).toHaveValue("");
   expect(Array.from(model.list!.options, item => item.value)).toEqual(["m2"]);
-  enter("模型 ID", "m2");
+  enter("模型名称", "m2");
   expect(new FormData(model.form!).getAll("model")).toEqual(["m2"]);
 });
 
-it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", async () => {
+it("模型价格和预算候选都保留新驱动的完整厂商与模型名称", async () => {
   const model = "vendor/family/large";
   const config = { ...report, rates: [{ ...rate, provider_id: "orbit", model }] };
   const request = vi.fn(async (path: string) => {
@@ -289,7 +337,7 @@ it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", a
   press("添加价格");
   await screen.findByRole("option", { name: "Orbit" });
   enter("服务商", "orbit");
-  expect(screen.getByLabelText<HTMLInputElement>("模型 ID").list?.options[0].value).toBe(model);
+  expect(screen.getByLabelText<HTMLInputElement>("模型名称").list?.options[0].value).toBe(model);
   press("取消");
   press("设置选模策略");
   await screen.findByText(/小宇/);
@@ -308,20 +356,19 @@ it("模型价格和预算候选都保留新驱动的完整厂商与模型 ID", a
 
 it("新增限额保持空白，阻止零与超过六位精度的金额，允许最小正金额", async () => {
   const request = vi.fn().mockResolvedValue({ ...report, limits: [] });
-  render(<Budgets context={{ request: request as ApiRequest, members: [], revision: 1 }} />);
-  fireEvent.click(await screen.findByRole("button", { name: /未设置预算/ }));
+  await open(request);
   press("添加预算");
   const field = screen.getByLabelText("预算上限（美元）");
   expect(field).toHaveValue(null);
   for (const value of ["", "0", "0.0000001", "1.1234567", "1000001"]) {
     fireEvent.change(field, { target: { value } });
     fireEvent.blur(field);
-    press("保存");
+    press("保存预算");
     expect(field).toBeInvalid();
     expect(request).toHaveBeenCalledOnce();
   }
   enter("预算上限（美元）", "0.000001");
-  press("保存");
+  press("保存预算");
   await screen.findByText("设置已保存。");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
     revision: 3, limits: [{ ...limit, limit_usd: 0.000001 }], rates: [rate],
@@ -336,12 +383,12 @@ it("价格中的 Token 数量必须为正整数，清空后不会把上次的值
   for (const value of ["0", "3.2", "", "10000001"]) {
     fireEvent.change(field, { target: { value } });
     fireEvent.blur(field);
-    press("保存");
+    press("保存价格");
     expect(field).toBeInvalid();
     expect(request).toHaveBeenCalledOnce();
   }
   enter("每轮预计输入 Token", "1");
-  press("保存");
+  press("保存价格");
   await screen.findByText("设置已保存。");
   expect(request).toHaveBeenCalledWith(budgetsPath, { method: "PUT", body: {
     revision: 3, limits: [limit], rates: [{ ...rate, input_tokens: 1 }],

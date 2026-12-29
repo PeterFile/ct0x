@@ -30,6 +30,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   display: grid;
   place-items: center;
   background: transparent;
@@ -285,6 +286,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: transparent;
 }
 .bot-avatar:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--color-selected-strong); }
@@ -296,6 +298,7 @@
   height: 20px;
   padding: 3px;
   border-radius: 50%;
+  corner-shape: round;
   border: var(--border-strong);
   background: var(--color-raised);
 }

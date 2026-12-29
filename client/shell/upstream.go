@@ -21,21 +21,35 @@ const ServerName = "ct0x.internal"
 const streamIdleTimeout = 30 * time.Second
 
 type Profile struct {
-	Root           *x509.Certificate
-	Device         tls.Certificate
-	DialContext    func(context.Context, string, string) (net.Conn, error)
-	DialTLSContext func(context.Context, *tls.Config) (net.Conn, error)
-	DataDir        string
+	Root        *x509.Certificate
+	Device      tls.Certificate
+	DialContext func(context.Context, string, string) (net.Conn, error)
+	Route       func(context.Context, bool) *Route
+	DataDir     string
 }
 
 type upstream struct {
+	fixed  *Route
+	choose func(context.Context, bool) *Route
+}
+
+type Route struct {
+	life        context.Context
+	cancel      context.CancelFunc
 	read, write *http.Transport
+	failed      func(error)
+}
+
+func (p *Profile) TLSConfig() *tls.Config {
+	roots := x509.NewCertPool()
+	roots.AddCert(p.Root)
+	return &tls.Config{ServerName: ServerName, RootCAs: roots, Certificates: []tls.Certificate{p.Device}, MinVersion: tls.VersionTLS13}
 }
 
 func connect(p *Profile, state *storage) (*upstream, error) {
 	invalid := errors.New("配对身份无效，请重新配对")
 	key, ok := p.Device.PrivateKey.(crypto.Signer)
-	if p.Root == nil || !p.Root.IsCA || !ok || len(p.Device.Certificate) == 0 || (p.DialContext == nil) == (p.DialTLSContext == nil) || p.DataDir == "" {
+	if p.Root == nil || !p.Root.IsCA || !ok || len(p.Device.Certificate) == 0 || (p.DialContext == nil) == (p.Route == nil) || p.DataDir == "" {
 		return nil, invalid
 	}
 	leaf, err := x509.ParseCertificate(p.Device.Certificate[0])
@@ -46,41 +60,71 @@ func connect(p *Profile, state *storage) (*upstream, error) {
 	if err != nil || !bytes.Equal(pub, leaf.RawSubjectPublicKeyInfo) {
 		return nil, invalid
 	}
-	roots := x509.NewCertPool()
-	roots.AddCert(p.Root)
-	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
+	cfg := p.TLSConfig()
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: cfg.RootCAs, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err != nil {
 		return nil, invalid
 	}
 	name := fmt.Sprintf("%x-%x.json", sha256.Sum256(p.Root.Raw), sha256.Sum256(pub))
 	if err := state.load(filepath.Join(p.DataDir, "views", name)); err != nil {
 		return nil, errors.New("无法读取此设备的客户端记录，请检查本地数据")
 	}
-	read := &http.Transport{
-		DialContext:         p.DialContext,
-		TLSClientConfig:     &tls.Config{ServerName: ServerName, RootCAs: roots, Certificates: []tls.Certificate{p.Device}, MinVersion: tls.VersionTLS13},
-		TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 90 * time.Second, IdleConnTimeout: 30 * time.Second,
+	if p.Route != nil {
+		return &upstream{choose: p.Route}, nil
 	}
-	if p.DialTLSContext != nil {
-		read.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return p.DialTLSContext(ctx, read.TLSClientConfig)
-		}
-	}
-	write := read.Clone()
-	write.DisableKeepAlives = true
-	return &upstream{read, write}, nil
+	return &upstream{fixed: newRoute(context.Background(), &http.Transport{DialContext: p.DialContext, TLSClientConfig: cfg}, nil, nil)}, nil
 }
 
-func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func NewRoute(parent context.Context, dialTLS func(context.Context) (net.Conn, error), failed func(error)) *Route {
+	return newRoute(parent, &http.Transport{}, dialTLS, failed)
+}
+
+func newRoute(parent context.Context, read *http.Transport, dialTLS func(context.Context) (net.Conn, error), failed func(error)) *Route {
+	life, cancel := context.WithCancel(parent)
+	if dialTLS != nil {
+		read.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			ctx, stop := context.WithCancel(ctx)
+			defer stop()
+			detach := context.AfterFunc(life, stop)
+			defer detach()
+			if life.Err() != nil {
+				return nil, context.Canceled
+			}
+			return dialTLS(ctx)
+		}
+	}
+	read.TLSHandshakeTimeout = 10 * time.Second
+	read.ResponseHeaderTimeout = 90 * time.Second
+	read.IdleConnTimeout = 30 * time.Second
+	write := read.Clone()
+	write.DisableKeepAlives = true
+	return &Route{life: life, cancel: cancel, read: read, write: write, failed: failed}
+}
+
+func (r *Route) Close() {
+	r.cancel()
+	r.read.CloseIdleConnections()
+	r.write.CloseIdleConnections()
+}
+
+func (s *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	u := s.fixed
+	if s.choose != nil {
+		u = s.choose(r.Context(), r.Method == http.MethodGet || r.Method == http.MethodHead)
+	}
+	if u == nil || u.life.Err() != nil {
+		http.Error(w, "无法连接已配对的主机", http.StatusBadGateway)
+		return
+	}
 	transport := u.read
-	ctx := r.Context()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	stop := context.AfterFunc(u.life, cancel)
+	defer stop()
 	var idle *time.Timer
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		transport = u.write
 	} else if r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/events") || strings.HasSuffix(r.URL.Path, "/stream")) {
 		transport.CloseIdleConnections()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
 		idle = time.AfterFunc(streamIdleTimeout, cancel)
 		defer idle.Stop()
 	}
@@ -99,6 +143,9 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	response, err := transport.RoundTrip(out)
 	if err != nil {
+		if u.failed != nil && r.Context().Err() == nil && u.life.Err() == nil {
+			u.failed(err)
+		}
 		http.Error(w, "无法连接已配对的主机", http.StatusBadGateway)
 		return
 	}
@@ -119,6 +166,9 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if _, err := io.Copy(flushingWriter{w, idle}, response.Body); err != nil {
+		if u.failed != nil && r.Context().Err() == nil && u.life.Err() == nil {
+			u.failed(err)
+		}
 		panic(http.ErrAbortHandler)
 	}
 }

@@ -1,12 +1,14 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetLimit, type BudgetPending, type BudgetRate, type BudgetReport, type BudgetScope, type BudgetUsage } from "../../api/budgets";
 import { Icon } from "../../Icon";
+import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { formatDateTime } from "../../ui/format";
 import { Form, Submit, value } from "../../ui/FormControls";
 import { NumberInput } from "../../ui/NumberInput";
 import { Data } from "../../ui/ReadState";
+import { TimeHint } from "../../ui/RecordDisplay";
 import { SpendBreakdown } from "../../ui/SpendBreakdown";
 import { useRead, useWrite, type PanelContext } from "../operations/shared";
 import { amount, LimitFields, limitName, RateFields, rateName, targetLabels } from "./BudgetEditors";
@@ -37,6 +39,10 @@ function Editor({ edit, report, context, onClose, onSave }: {
   const write = useWrite(context.request, () => setValidation(""));
   if (edit.kind === "models") return <ModelSelector {...{ context, report, onClose, onSave }} />;
   const removing = edit.kind === "removeLimit" || edit.kind === "removeRate";
+  const limitLabels = targetLabels(report.limits.filter(row => row.scope !== "workspace").map(row => ({
+    id: row.target_id,
+    label: row.scope + ":" + (row.target_name || row.target_id),
+  })));
   async function save(data: FormData) {
     setValidation("");
     if (edit.kind === "settle") {
@@ -68,11 +74,12 @@ function Editor({ edit, report, context, onClose, onSave }: {
     const result = await write.send<BudgetReport>(budgetsPath, "PUT", { revision: report.revision, limits, rates }, "设置已保存。");
     if (result) onSave(removing ? "已移除设置。" : "设置已保存。");
   }
+  const submitLabel = removing ? "确认移除" : edit.kind === "settle" ? "确认结算" : edit.kind === "limit" ? "保存预算" : "保存价格";
   return <Form onSubmit={save}>
     <fieldset className="budget-editor" disabled={write.busy}>
       {edit.kind === "limit" && <LimitFields context={context} initial={edit.initial} />}
       {edit.kind === "rate" && <RateFields context={context} initial={edit.initial} />}
-      {edit.kind === "removeLimit" && <p className="budget-wide">移除「{limitName(edit.initial)}」后，新一轮执行不再受此预算限制。</p>}
+      {edit.kind === "removeLimit" && <p className="budget-wide">移除「{limitName(edit.initial, limitLabels)}」后，新一轮执行不再受此预算限制。</p>}
       {edit.kind === "removeRate" && <p className="budget-wide">移除「{rateName(edit.initial)}」的价格后，受预算限制的成员将无法使用该模型。</p>}
       {edit.kind === "settle" && <>
         <div className="budget-wide budget-identity">
@@ -82,11 +89,9 @@ function Editor({ edit, report, context, onClose, onSave }: {
         <p className="budget-wide">请按账单填写实际费用。确认后将结算本轮预留，无法撤销。</p>
         <NumberInput label="实际费用（美元）" {...amount} name="actual_usd" autoFocus />
       </>}
-      {edit.kind === "limit" && <p className="budget-wide muted">预算生效后，按量付费的候选模型需要先设置价格。</p>}
       <div className="budget-wide button-row">
         <Button type="button" variant="secondary" onClick={onClose} autoFocus={removing}>取消</Button>
-        <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing}
-          label={removing ? "确认移除" : edit.kind === "settle" ? "确认结算" : "保存"} />
+        <Submit busy={write.busy} tone={removing ? "danger" : undefined} primary={!removing} label={submitLabel} />
       </div>
     </fieldset>
     {validation && <p role="alert">{validation}</p>}
@@ -100,18 +105,22 @@ const spending = [
   { id: "reserved", label: "预留", color: "var(--color-attention)" },
 ];
 
-function BudgetList({ report, onEdit, readOnly, onRefresh }: {
-  report: BudgetReport; onEdit: (edit: Edit) => void; readOnly?: boolean; onRefresh: () => void;
+function BudgetList({ report, onEdit, readOnly }: {
+  report: BudgetReport; onEdit: (edit: Edit) => void; readOnly?: boolean;
 }) {
   const action = (edit: Edit) => ({ "data-budget-action": actionKey(edit), onClick: () => onEdit(edit) });
-  const labels = targetLabels(report.limits.map(row => row.target_id));
+  const labels = targetLabels(report.limits.filter(row => row.scope !== "workspace").map(row => ({
+    id: row.target_id,
+    label: row.scope + ":" + (row.target_name || row.target_id),
+  })));
+  const showModelSelection = report.limits.length > 0 || report.rates.length > 0 || Boolean(report.selections?.length);
   return <>
     {!!report.pending.length && <section aria-label="待核对费用">
       <h3>待核对费用</h3>
       {report.pending.map(row => <div className="budget-row" key={row.turn_id}>
         <div>
           <strong>{rateName(row)} 预留 {money(row.reserved_usd)}</strong>
-          <p>{formatDateTime(row.created_at)} 执行 {row.turn_id}</p>
+          <p><TimeHint at={row.created_at} className="budget-time" /> 执行 {row.turn_id}</p>
         </div>
         {!readOnly && <Button type="button" variant="secondary" size="xs" aria-description={"执行 " + row.turn_id} {...action({ kind: "settle", initial: row })}>核对费用</Button>}
       </div>)}
@@ -119,14 +128,12 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
     <section aria-label="当前预算">
       <div className="budget-heading">
         <h3>当前预算</h3>
-        <div className="button-row">
-          <Button type="button" variant="secondary" size="xs" onClick={onRefresh}>刷新预算</Button>
-          {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</Button>}
-        </div>
+        {!readOnly && report.limits.length > 0 && <Button type="button" variant="secondary" size="xs" {...action({ kind: "limit" })}><Icon name="plus" size={14} />添加预算</Button>}
       </div>
-      {!report.limits.length && <EmptyState compact announce={false} title="尚未限制成员执行费用。" />}
+      {!report.limits.length && <EmptyState compact announce={false} title="尚未限制成员执行费用。"
+        primaryAction={!readOnly ? { label: "添加预算", onClick: () => onEdit({ kind: "limit" }) } : undefined} />}
       {report.limits.map(row => <div className="budget-row" key={row.scope + row.target_id}>
-        <SpendBreakdown title={limitName(row, labels)} subtitle="预算占用（含估算和预留）"
+        <SpendBreakdown icon={false} title={limitName(row, labels)}
           budget={row.limit_usd} categories={spending} formatAmount={money}
           summary={{
             remaining: row.remaining_usd,
@@ -137,16 +144,19 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
           </span>} />
         {!readOnly && <div className="button-row">
           <Button type="button" variant="secondary" size="xs" aria-label={"编辑" + limitName(row, labels)} {...action({ kind: "limit", initial: row })}>编辑</Button>
-          <Button type="button" variant="icon" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></Button>
+          <Button type="button" variant="icon" data-tip="移除" aria-label={"移除" + limitName(row, labels)} {...action({ kind: "removeLimit", initial: row })}><Icon name="trash" size={14} /></Button>
         </div>}
       </div>)}
     </section>
     <section aria-label="模型价格">
       <div className="budget-heading">
         <h3>模型价格</h3>
-        {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</Button>}
+        {!readOnly && report.rates.length > 0 && <Button type="button" variant="secondary" size="xs" {...action({ kind: "rate" })}><Icon name="plus" size={14} />添加价格</Button>}
       </div>
-      {!report.rates.length && <EmptyState compact announce={false} title="尚未设置价格。受预算限制的付费模型需要价格才能执行。" />}
+      {!report.rates.length && <EmptyState compact announce={false} title="尚未设置模型价格。"
+        description="受预算限制的付费模型需要先设置价格。"
+        primaryAction={!readOnly && report.limits.length > 0 ? { label: "添加价格", onClick: () => onEdit({ kind: "rate" }) } : undefined}
+        secondaryAction={!readOnly && !report.limits.length ? { label: "添加价格", onClick: () => onEdit({ kind: "rate" }) } : undefined} />}
       {report.rates.map(row => <div className="budget-row" key={JSON.stringify([row.provider_id, row.model])}>
         <div>
           <strong>{rateName(row)}</strong>
@@ -155,36 +165,42 @@ function BudgetList({ report, onEdit, readOnly, onRefresh }: {
         </div>
         {!readOnly && <div className="button-row">
           <Button type="button" variant="secondary" size="xs" aria-label={"编辑价格 " + rateName(row)} {...action({ kind: "rate", initial: row })}>编辑</Button>
-          <Button type="button" variant="icon" aria-label={"移除价格 " + rateName(row)} {...action({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></Button>
+          <Button type="button" variant="icon" data-tip="移除" aria-label={"移除价格 " + rateName(row)} {...action({ kind: "removeRate", initial: row })}><Icon name="trash" size={14} /></Button>
         </div>}
       </div>)}
     </section>
-    <section aria-label="成员选模">
+    {showModelSelection && <section aria-label="成员选模">
       <div className="budget-heading">
         <h3>按预算选模</h3>
         {!readOnly && <Button type="button" variant="secondary" size="xs" {...action({ kind: "models" })}>设置选模策略</Button>}
       </div>
-      <p className="muted">{report.selections?.length ? "已设置 " + report.selections.length + " 项策略。" : "默认沿用成员的固定模型。"} 可按质量顺序或预计费用选择模型。</p>
-    </section>
-    <p className="muted">按本机日历统计启用预算后的成员执行，辅助调用除外。预留金额由模型价格和预计用量计算，实际费用可能超过预算。</p>
+      <p className="muted">{report.selections?.length ? "已设置 " + report.selections.length + " 项策略。" : "默认沿用成员的固定模型。"}</p>
+    </section>}
+    <Disclosure variant="plain" className="budget-help" label="计费与预算说明">
+      <p className="muted">按本机日历统计启用预算后的成员执行，辅助调用除外。预留金额由模型价格和预计用量计算，实际费用可能超过预算。</p>
+      <p className="muted">启用预算后，按量付费的候选模型需要先设置价格；选模策略可按质量顺序或预计费用自动挑选模型。</p>
+    </Disclosure>
   </>;
 }
 
 export function Budgets({ context }: { context: PanelContext }) {
-  const [open, setOpen] = useState(false);
   const [editor, setEditor] = useState<{ edit: Edit; report: BudgetReport }>();
   const [message, setMessage] = useState("");
   const [refresh, setRefresh] = useState(0);
   const report = useRead<BudgetReport>({ ...context, revision: context.revision + refresh }, budgetsPath);
   const data = report.data;
-  const workspace = data?.limits.find(row => row.scope === "workspace");
   const section = useRef<HTMLElement>(null);
   const restore = useRef<string | null>(null);
   useLayoutEffect(() => {
     if (editor || restore.current === null || !section.current) return;
     const targets = section.current.querySelectorAll<HTMLButtonElement>("button[data-budget-action]");
     const target = Array.from(targets).find(node => node.dataset.budgetAction === restore.current);
-    (target ?? section.current.querySelector<HTMLButtonElement>(".budget-toggle"))?.focus();
+    const fallback = restore.current === "limit"
+      ? section.current.querySelector<HTMLButtonElement>('section[aria-label="当前预算"] button')
+      : restore.current === "rate"
+        ? section.current.querySelector<HTMLButtonElement>('section[aria-label="模型价格"] button')
+        : null;
+    (target ?? fallback ?? section.current.querySelector<HTMLButtonElement>("button"))?.focus();
     restore.current = null;
   }, [editor]);
   function close() {
@@ -192,22 +208,12 @@ export function Budgets({ context }: { context: PanelContext }) {
     setEditor(undefined);
   }
   return <section className="budgets" aria-label="预算管理" ref={section}>
-    <button type="button" className="budget-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span>预算与价格</span>
-      {workspace ? <strong>{workspace.remaining_usd < 0 ? "本月超出" : "本月可用"} {money(Math.abs(workspace.remaining_usd))} / {money(workspace.limit_usd)}</strong> :
-        data && <span>{data.limits.length ? data.limits.length + " 项预算" : "未设置预算"}</span>}
-      {!!data?.pending.length && <span className="budget-pending">{data.pending.length} 笔待核对</span>}
-      {report.error && <span>预算读取失败</span>}
-      <Icon name="down" size={14} />
-    </button>
-    <div hidden={!open}>
-      {editor && !context.readOnly ? <Editor {...editor} context={context} onClose={close}
-        onSave={text => { close(); setMessage(text); setRefresh(n => n + 1); }} /> :
-        open && <Data {...report} label="预算">
-          {message && <p role="status">{message}</p>}
-          {data && <BudgetList report={data} readOnly={context.readOnly || report.loading} onRefresh={report.retry}
-            onEdit={edit => { setEditor({ edit, report: data }); setMessage(""); }} />}
-        </Data>}
-    </div>
+    {editor && !context.readOnly ? <Editor {...editor} context={context} onClose={close}
+      onSave={text => { close(); setMessage(text); setRefresh(n => n + 1); }} /> :
+      <Data {...report} label="预算" skeleton="rows">
+        {message && <p role="status">{message}</p>}
+        {data && <BudgetList report={data} readOnly={context.readOnly || report.loading}
+          onEdit={edit => { setEditor({ edit, report: data }); setMessage(""); }} />}
+      </Data>}
   </section>;
 }

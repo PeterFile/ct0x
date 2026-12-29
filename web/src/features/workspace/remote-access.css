@@ -33,13 +33,19 @@
 }
 .remote-access-pair button, .remote-access-code a { justify-self: start; }
 .remote-access-match { display: flex; align-items: center; gap: 8px; }
+.remote-public .remote-access-row > button { flex: none; }
+.remote-public .button-row { justify-content: flex-end; }
+.remote-public .ui-text-control input { font-family: var(--font-mono); }
 .remote-access-code { display: flex; align-items: center; gap: var(--space-5); }
 .remote-access-code img { width: min(16rem, 48%); image-rendering: pixelated; }
 .remote-access-code a { color: var(--color-heading); text-decoration: underline; text-underline-offset: 3px; }
 .remote-access article { padding: var(--space-2) 0; }
 .remote-access article + article { border-top: var(--border-rule); padding-top: var(--space-4); }
 @container (max-width: 31rem) {
-  .remote-access-code, .remote-access article, .remote-access-row:has(select) { align-items: start; flex-direction: column; }
+  .remote-access-code, .remote-access article, .remote-access-row:has(select), .remote-public .remote-access-row {
+    align-items: start;
+    flex-direction: column;
+  }
   .remote-access-code img { width: min(16rem, 100%); align-self: center; }
   .remote-access-row > select { width: 100%; }
 }

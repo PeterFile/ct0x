@@ -8,10 +8,12 @@ from pathlib import Path
 
 
 PLATFORM_PACKAGE = "internal/platform"
+PLATFORM_SECONDS = json.loads(Path(__file__).with_name("platform_race_seconds.json").read_text())
 SPLIT_PACKAGES = {
-    PLATFORM_PACKAGE: 16,
+    PLATFORM_PACKAGE: 20,
     "internal/httpapi": 2,
     "internal/provider": 2,
+    "internal/remote/mesh": 1,
 }
 TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
 
@@ -52,9 +54,23 @@ def package_tests(package, binary=None):
     )
 
 
+def platform_groups(tests, count):
+    seconds = {name: PLATFORM_SECONDS.get(name, 3) for name in tests}
+    groups = [[] for _ in range(count)]
+    loads = [0] * count
+    for name in sorted(seconds, key=lambda name: (-seconds[name], name)):
+        index = min(range(count), key=loads.__getitem__)
+        groups[index].append(name)
+        loads[index] += seconds[name]
+    return groups
+
+
 def test_pattern(shard, tests):
-    _, index, count = shards()[shard]
-    selected = tests[index::count]
+    package, index, count = shards()[shard]
+    if package == PLATFORM_PACKAGE:
+        selected = platform_groups(tests, count)[index]
+    else:
+        selected = tests[index::count]
     if not selected:
         raise ValueError(f"竞态测试分组 {shard} 为空")
     return "^(" + "|".join(selected) + ")$"

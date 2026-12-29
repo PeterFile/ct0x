@@ -15,6 +15,14 @@ class LocalRaceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "为空"):
             go_race.test_pattern("platform-2", ["TestFirst"])
 
+    def test_mesh_runs_separately_from_remaining_packages(self):
+        remaining = {"internal/remote", "internal/remote/lan", "internal/store"}
+        packages = remaining | {"internal/remote/mesh"}
+        paths = "\n".join(str(Path.cwd() / name) for name in packages | go_race.SPLIT_PACKAGES.keys())
+        with patch("subprocess.check_output", return_value=paths):
+            self.assertCountEqual(go_race.remaining_packages(), ["./" + name for name in remaining])
+        self.assertEqual(go_race.shards()["mesh-1"], ("internal/remote/mesh", 0, 1))
+
     def test_split_packages_run_each_discovered_test_once(self):
         tests = [f"TestSubarea{i}" for i in range(27)] + ["FuzzHistory", "ExampleAnswer"]
         for package in go_race.SPLIT_PACKAGES:
@@ -25,6 +33,28 @@ class LocalRaceTest(unittest.TestCase):
                         pattern = go_race.test_pattern(shard, tests)
                         ran.extend(name for name in tests if re.search(pattern, name))
                 self.assertCountEqual(ran, tests)
+
+    def test_platform_separates_slow_tests_and_balances_new_tests(self):
+        slow = ["TestChatFileHoldGovernsTaskAdmission", "TestScheduleCatchupAndAutomaticFailure"]
+        tests = sorted(slow + [f"TestNew{i}" for i in range(15)] + [f"TestUnknown{i}" for i in range(30)])
+        groups = []
+        for shard, (package, _, _) in go_race.shards().items():
+            if package != go_race.PLATFORM_PACKAGE:
+                continue
+            pattern = go_race.test_pattern(shard, tests)
+            self.assertNotRegex("TestPublicationReviewRecovery", pattern)
+            groups.append([name for name in tests if re.search(pattern, name)])
+        self.assertIn([slow[0]], groups)
+        self.assertIn([slow[1]], groups)
+        self.assertCountEqual([name for group in groups for name in group], tests)
+        sizes = [len(group) for group in groups if group[0] not in slow]
+        self.assertLessEqual(max(sizes) - min(sizes), 1)
+
+    def test_platform_replay_is_independent_of_discovery_order(self):
+        tests = [f"TestNew{i}" for i in range(57)] + ["TestScheduleCatchupAndAutomaticFailure"]
+        for shard, (package, _, _) in go_race.shards().items():
+            if package == go_race.PLATFORM_PACKAGE:
+                self.assertEqual(go_race.test_pattern(shard, tests), go_race.test_pattern(shard, tests[::-1]))
 
     @patch("sys.platform", "linux")
     @patch.dict(os.environ, {"HOME": "/home/test"})
@@ -40,7 +70,7 @@ class LocalRaceTest(unittest.TestCase):
     @patch.dict(os.environ, {"HOME": "/host", "NVM_DIR": "/host/nvm", "XDG_CONFIG_HOME": "/host/config"})
     @patch("subprocess.run")
     def test_all_tests_run_once_and_failed_shard_can_be_replayed(self, build):
-        packages = ["internal/platform", "internal/httpapi", "internal/provider", "internal/other"]
+        packages = ["internal/platform", "internal/httpapi", "internal/provider", "internal/remote/mesh", "internal/other"]
         tests = [f"TestExample{i}" for i in range(20)] + ["ExampleCheck", "FuzzCheck"]
         caches = {"GOCACHE": "/build", "GOMODCACHE": "/modules", "GOPATH": "/go"}
         ran = []

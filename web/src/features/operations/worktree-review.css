@@ -220,12 +220,15 @@
     padding: 4px;
     gap: 2px;
     border: var(--border-strong);
-    border-radius: var(--radius-overlay);
+    border-radius: var(--radius-card);
     background: var(--color-floating);
     box-shadow: var(--shadow-modal);
   }
   .worktree-patch-actions > [data-open=false] { display: none; }
-  .worktree-patch-actions > [role=group] :is(a, button) { justify-content: flex-start; }
+  .worktree-patch-actions > [role=group] :is(a, button) {
+    justify-content: flex-start;
+    border-radius: calc(var(--radius-card) - 5px);
+  }
 }
 @media (max-width: 46rem) {
   .worktree-review-actions { flex-wrap: wrap; padding: 8px 12px; gap: 6px 8px; }

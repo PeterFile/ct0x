@@ -8,6 +8,7 @@ import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { useRead, useWrite, type PanelContext } from "../operations/shared";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
+import { targetLabels } from "./BudgetEditors";
 import { money } from "./costs";
 
 type Props = {
@@ -23,7 +24,12 @@ export function ModelSelector(props: Props) {
   const providers = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const [memberId, setMember] = useState("");
   const [alternate, setProvider] = useState("");
-  const member = routing.data?.items.find(item => item.member_id === memberId);
+  const members = routing.data?.items ?? [];
+  const suffixes = targetLabels(members.map(m => ({
+    id: m.member_id,
+    label: [m.name, m.project, m.channel].filter(Boolean).join(" "),
+  })));
+  const member = members.find(item => item.member_id === memberId);
   const backups = member?.auto_provider ? member.providers : [];
   const fallback = backups.find(row => row.provider_id === alternate);
   const provider = fallback?.provider_id ?? member?.provider_id;
@@ -36,9 +42,9 @@ export function ModelSelector(props: Props) {
     <Data {...routing} label="成员">
       <fieldset className="budget-editor">
         <label>选择成员<Select value={memberId} onChange={e => { setMember(e.target.value); setProvider(""); }}>
-          <option value="">{routing.data?.items.length ? "请选择成员" : "没有可设置的成员"}</option>
-          {routing.data?.items.map(m => <option key={m.member_id} value={m.member_id}>
-            {[m.name, m.project, m.channel, m.member_id.slice(0, 8)].join(" ")}
+          <option value="">{members.length ? "请选择成员" : "没有可设置的成员"}</option>
+          {members.map(m => <option key={m.member_id} value={m.member_id}>
+            {[m.name, m.project, m.channel, suffixes.get(m.member_id)].filter(Boolean).join(" ")}
             {report.selections?.some(p => p.member_id === m.member_id) ? " 已设置" : ""}
           </option>)}
         </Select></label>

@@ -5,14 +5,18 @@
   align-items: center;
   gap: 8px;
 }
-.ws-utility .quota-shortcut {
+.ws-utility .quota-tray > .ui-popover {
   flex: 0 1 auto;
   margin-inline-start: auto;
+  min-width: 0;
+}
+.ws-utility .quota-shortcut {
+  flex: 0 1 auto;
   min-width: 0;
   min-height: 28px;
   height: 28px;
   justify-content: center;
-  padding: 0 4px;
+  padding: 0 6px;
   border-color: transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -21,15 +25,20 @@
   font-weight: var(--weight-normal);
   font-variant-numeric: tabular-nums;
   gap: 8px;
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease);
 }
-.ws-utility .quota-shortcut:only-child {
-  margin-inline-end: auto;
+.ws-utility .quota-shortcut:hover:not(:disabled) {
+  background: var(--color-hover);
+  border-color: transparent;
+  color: var(--color-heading);
 }
-.ws-utility .quota-shortcut:hover:not(:disabled),
 .ws-utility .quota-shortcut:enabled:active,
 .ws-utility .quota-shortcut[aria-expanded="true"] {
-  background: transparent;
+  background: var(--color-hover-strong);
   border-color: transparent;
+  color: var(--color-heading);
 }
 .ws-utility .quota-shortcut:focus-visible {
   background: var(--color-selected-strong);
@@ -83,7 +92,7 @@
   width: 15px;
   height: 15px;
   object-fit: contain;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .quota-chip-value {
   font-size: var(--text-compact);
@@ -118,8 +127,15 @@
   line-height: 16px;
   font-size: var(--text-micro);
 }
+.ws-utility .quota-bar-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
 .ws-utility .quota-bar-refresh {
-  margin-inline-start: auto;
   width: 28px;
   height: 28px;
   flex: none;
@@ -134,7 +150,7 @@
     gap: 4px;
   }
   .ws-utility .quota-shortcut {
-    padding-inline: 2px;
+    padding-inline: 4px;
     gap: 6px;
   }
   .quota-tray-chips {
@@ -149,19 +165,21 @@
   animation: quota-spin 0.85s linear infinite;
 }
 
-.quota-popover {
-  position: fixed;
+.ui-popover-panel.quota-popover {
   z-index: var(--layer-popover);
-  width: min(336px, calc(100vw - 16px));
-  display: flex;
-  flex-direction: column;
   background: var(--color-floating);
   border: var(--border-strong);
   border-radius: var(--radius-overlay);
   box-shadow: var(--overlay-shadow);
   color: var(--color-text);
   overflow: hidden;
-  animation: quota-popover-in 160ms var(--motion-ease);
+}
+.ui-popover-panel.quota-popover > .ui-popover-body[data-standalone] {
+  padding: 0;
+}
+.quota-popover-inner {
+  display: flex;
+  flex-direction: column;
 }
 
 .quota-popover-header {
@@ -215,12 +233,6 @@
 .quota-popover-error {
   margin: 8px 10px 0;
 }
-.quota-refresh-issue {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
 .quota-popover-empty {
   padding: 14px;
   font-size: var(--text-compact);
@@ -267,7 +279,7 @@
 .quota-popover .ops-provider-icon svg {
   width: 16px;
   height: 16px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 
 .quota-provider-head {
@@ -483,7 +495,7 @@
   min-height: 34px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-overlay) - 7px);
   background: transparent;
   color: var(--color-heading);
   font-size: var(--text-compact);
@@ -505,10 +517,6 @@
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-@keyframes quota-popover-in {
-  from { opacity: 0; transform: translateY(6px) scale(0.985); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
-}
 @keyframes quota-recovered-in {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
@@ -521,14 +529,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .quota-refresh-button[data-spinning="true"] svg,
-  .quota-popover,
   .quota-recovered-tag,
   .quota-chip[data-recovered="true"] {
     animation: none;
   }
 }
 
-.ops .ops-body .quota-settings > form,
+.quota-controls,
 .quota-threshold,
 .quota-caption {
   display: flex;
@@ -536,26 +543,14 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-.ops .ops-body .quota-settings > form { gap: var(--space-4); }
+.quota-controls { gap: var(--space-4); }
 .quota-threshold { font-size: var(--text-compact); }
 .quota-threshold .ui-number-input { width: 140px; }
-.quota-settings small, .quota-window time {
+.quota-settings small, .quota-window time, .quota-reset-expired {
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
-.quota-settings > form > button, .quota-alert button, .quota-caption button { margin-inline-start: auto; }
-.quota-alert {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2);
-  padding: 5px var(--space-3);
-  border-radius: var(--radius-control);
-  background: var(--color-warning-soft);
-  color: var(--color-warning);
-  font-size: var(--text-compact);
-}
-.quota-alert[data-spent="true"] { background: var(--color-danger-soft); }
+.quota-caption button { margin-inline-start: auto; }
 .quota-details {
   display: grid;
   gap: var(--space-1);
@@ -573,10 +568,10 @@
 }
 .quota-window > :last-child { text-align: right; }
 .quota-window[data-low="true"] > span:nth-child(3) { color: var(--color-warning); }
-.quota-unavailable, .quota-alert[data-spent="true"], .quota-window[data-spent="true"] > span:nth-child(3) { color: var(--color-danger); }
+.quota-unavailable, .quota-window[data-spent="true"] > span:nth-child(3) { color: var(--color-danger); }
 @container operations (width < 34rem) {
   .quota-window { grid-template-columns: minmax(0, auto) minmax(28px, 1fr) auto; gap: var(--space-1) var(--space-2); }
   .quota-window > :last-child { grid-column: 1 / -1; }
   .quota-host { margin-inline-start: 0; }
-  .ops .ops-body .quota-settings > form { gap: var(--space-2); }
+  .quota-controls { gap: var(--space-2); }
 }

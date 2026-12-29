@@ -1,7 +1,7 @@
 .ui-layer.ui-drawer.remote-actions {
   width: min(28rem, calc(100vw - 16px));
   background: var(--color-panel);
-  border-radius: var(--radius-overlay);
+  border-radius: var(--radius-surface);
 }
 
 .remote-actions-body,

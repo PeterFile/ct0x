@@ -145,7 +145,7 @@ export function PickList<T extends { id: string }>({ items, selected, menuOpenId
       onKeyDown={onKeyDown && (event => onKeyDown(item, event))}>
       {icon && <Icon name={icon} />}
       <span>{render(item)}</span>
-      <Icon name="back" size={16} />
+      <Icon name="chevronRight" size={16} />
     </button></li>)}
   </ul> : <EmptyState compact announce={false} variant="no-results" title={empty}
     align={icon ? "center" : "start"} icon={icon && <Icon name={icon} size={30} />} />;
