@@ -27,7 +27,7 @@ import { peopleInput } from "./peopleInput";
 import { AvatarEditor, IdentityFields } from "./AvatarEditor";
 import { MemberAvatar, MemberNameTrigger } from "./MemberAvatar";
 import { api, channelPath, errorText, pendingWrites, request, type Write } from "../../api/client";
-import type { AgentProfile, Member, MemberInput, ProviderStatus } from "../../api/types";
+import type { AgentProfile, Channel, Member, MemberInput, ProviderStatus } from "../../api/types";
 import { statusTone } from "../../ui/format";
 import "./people.css";
 
@@ -313,11 +313,11 @@ function RosterText({ text, name }: { text: string; name?: boolean }) {
     }}>{text}</span>;
 }
 
-export function Members({ path, channelName, members, profiles, providers, catalog, botRevision, error, loading, onRetry, onMention, onMutation }: {
+export function Members({ path, channel, members, profiles, providers, catalog, botRevision, error, loading, onRetry, onMention, onMutation }: {
   loading?: boolean; onRetry?: () => void;
   botRevision?: number;
   catalog?: TemplateCatalog;
-  channelName?: string;
+  channel?: Channel;
   path: string; members: Member[]; profiles: AgentProfile[]; providers: ProviderStatus[]; error?: string;
   onMention: (id: string) => void; onMutation: () => void;
 }) {
@@ -434,7 +434,7 @@ export function Members({ path, channelName, members, profiles, providers, catal
     onOpenChange={setAddMenuOpen}
     disabled={busy || readOnly}
     trigger={<Button ref={addTrigger} type="button" variant="ghost" className="member-add" aria-description={blocked}>
-      <Icon name="invite" size={17} />{t("添加 Bot")}
+      <Icon name="plus" size={17} />{t("添加 Bot")}
     </Button>}
     groups={[{
       items: [
@@ -489,14 +489,14 @@ export function Members({ path, channelName, members, profiles, providers, catal
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu({ id: member.id, x: rect.left, y: rect.bottom });
         }}>
-        <MemberAvatar member={member} displayName={names.get(member.id)!.roster} size={28} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
+        <MemberAvatar member={member} displayName={names.get(member.id)!.roster} size={40} activity={member.status === "active" ? actions.get(member.id) ?? fallback : undefined} onRecipient={() => onMention(member.id)} />
         <div className="member-identity">
           {member.status === "active" ? <MemberNameTrigger member={member} displayName={names.get(member.id)!.roster} onRecipient={() => onMention(member.id)}>
             <MemberName id={member.id}>{names.get(member.id)!.roster}</MemberName>
           </MemberNameTrigger> : <RosterText text={names.get(member.id)!.roster} name />}
           {member.status === "left" && !headingVisible && <span className="roster-left">{t("已退出")}</span>}
           {member.status === "active" && progress(member)}
-          {member.role && <RosterText text={member.role} />}
+          {member.status === "left" && member.role && <RosterText text={member.role} />}
         </div>
         {member.status === "active" && !readOnly && <div className="roster-actions">
           <Button type="button" variant="icon" aria-haspopup="dialog" aria-label={t("设置 {0} 的 Agent", member.name || t("成员"))}
@@ -513,6 +513,13 @@ export function Members({ path, channelName, members, profiles, providers, catal
               const rect = event.currentTarget.getBoundingClientRect();
               setMenu({ id: member.id, x: rect.left, y: rect.bottom + 4 });
             }}><Icon name="more" size={16} /></Button>
+          <button type="button" disabled={busy} className="roster-remove"
+            aria-label={t("将{0}移出频道", names.get(member.id)!.roster)}
+            onClick={event => {
+              if (action) return;
+              actionTrigger.current = event.currentTarget;
+              openAction(member.id, "leave");
+            }}>{t("移出")}</button>
         </div>}
         {action?.id === member.id && !member.bot_id && member.status === "active" && action.kind === "avatar" &&
           <AvatarEditor id={member.id} onClose={closeAction} />}
@@ -521,7 +528,7 @@ export function Members({ path, channelName, members, profiles, providers, catal
           event.stopPropagation();
           if (!busy) closeAction();
         }}>
-          <p>{channelName ? t("确认将{0}移出「{1}」频道？", labels.get(member.id)?.recipient ?? "", channelName) :
+          <p>{channel ? t("确认将{0}移出「{1}」频道？", labels.get(member.id)?.recipient ?? "", channel.name) :
             t("确认将{0}移出频道？", labels.get(member.id)?.recipient ?? "")}</p>
           <p>{member.lifecycle === "temporary" && t("此成员为临时成员。")}{t("{0}负责的未完任务可能进入待交接，待执行的委派可能停止。", member.name || t("该成员"))}</p>
           {failure && <p role="alert">{failure}</p>}

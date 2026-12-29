@@ -155,7 +155,7 @@ async page => {
     if (!member.id || member.bot_id !== bot.id || member.name !== label || member.status !== "active" ||
         member.provider_id !== "test" || member.skills?.join() !== "review") throw Error("频道成员未关联原 Bot");
     await panel.getByRole("article").filter({ has: button(page, "设置 " + label + " 的 Agent") })
-      .getByText(member.role, { exact: true }).waitFor();
+      .getByRole("button", { name: "成员头像 " + label + " " + member.role, exact: true }).waitFor();
     return member;
   };
   const channel = member => "projects/" + member.project_id + "/channels/" + member.channel_id;
@@ -225,7 +225,7 @@ async page => {
   checkInherited(reset);
   await editing.waitFor({ state: "hidden" });
   await panel.getByRole("article").filter({ has: button(page, "设置 " + name + " 的 Agent") })
-    .getByText(role, { exact: true }).waitFor();
+    .getByRole("button", { name: "成员头像 " + name + " " + role, exact: true }).waitFor();
   await button(panel, "成员操作 " + name).click();
   await by(page, "menuitem", "将" + name + "移出频道").click();
   const left = await save(button(panel, "确认移出" + name), "DELETE", "/members/" + second.id);

@@ -166,7 +166,7 @@ export function AppShell({
     data-subarea-split={subareaVisible || undefined} data-sidebar={drawer ? "drawer" : projectsVisible ? "open" : "hidden"}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
-        event.target.closest(".channel-nav > button, .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
+        event.target.closest(".channel-nav > button, .channel-tabs > button, .channel-library > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
     }}
     onKeyDown={event => {
       if (searchComposing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;

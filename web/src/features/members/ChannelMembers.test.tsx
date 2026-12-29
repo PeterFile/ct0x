@@ -92,3 +92,22 @@ it("关闭名单后立即打开消息头像，名单退场不抢走资料菜单�
   expect(card).toBeVisible();
   expect(within(card).getByRole("menuitem", { name: "设为消息接收者" })).toHaveFocus();
 });
+
+it("名单移出入口先确认，取消时回到同一成员，归档后没有移出操作", async () => {
+  const request = vi.fn();
+  vi.stubGlobal("fetch", request);
+  try {
+    const { rerender } = render(<Toolbar members={[member]} initialOpen />);
+    const remove = screen.getByRole("button", { name: "将林青移出频道" });
+    fireEvent.click(remove);
+    expect(await screen.findByRole("button", { name: "确认移出林青" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(remove).toHaveFocus();
+    expect(request).not.toHaveBeenCalled();
+    rerender(<MemberWork value={{ revision: 0, readOnly: true, onMention: vi.fn(), onQuestion: vi.fn(), onTask: vi.fn(),
+      onRun: vi.fn(), onHistory: vi.fn(), onRuns: vi.fn() }}>
+      <Toolbar members={[member]} initialOpen />
+    </MemberWork>);
+    expect(screen.queryByRole("button", { name: "将林青移出频道" })).toBeNull();
+  } finally { vi.unstubAllGlobals(); }
+});

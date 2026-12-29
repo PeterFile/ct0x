@@ -516,6 +516,7 @@ export const t = translator({
   "新建任务": "New task",
   "未保存": "Unsaved",
   "筛选任务": "Filter tasks",
+  "关闭任务筛选": "Close task filter",
   "本页任务与待办": "Tasks and to-dos on this page",
   "筛选本页任务与待办": "Filter tasks and to-dos on this page",
   "本页": "This page",

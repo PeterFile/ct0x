@@ -37,6 +37,7 @@ async page => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     if (projectID) {
       await button("频道侧栏").click();
+      await button("资料库").click();
       await button("项目技能").click();
     } else {
       await button("工作区设置").click();

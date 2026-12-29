@@ -929,7 +929,7 @@ it.each(["permanent", "temporary"] as const)("名单移出 %s 成员先核对频
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...member, id: "different", status: "left" }))
     .mockResolvedValueOnce(Response.json({ ...member, status: "left" }));
   vi.stubGlobal("fetch", send);
-  render(<Members path="/api/v1/projects/p/channels/c" channelName="讨论" providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
+  render(<Members path="/api/v1/projects/p/channels/c" channel={{ id: "c", project_id: "p", name: "讨论", created_at }} providers={[]} profiles={[]} onMutation={refresh} onMention={vi.fn()}
     members={[member]} />);
   const trigger = screen.getByRole("button", { name: "成员操作 小周" });
   fireEvent.click(trigger);

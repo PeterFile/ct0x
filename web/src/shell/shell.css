@@ -541,55 +541,6 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   .ws-shell[data-subarea-split] .im-chat-header { gap: 2px; padding-inline: 6px; }
 }
 
-.ws-shell[data-context=members] .im-context-header { gap: 4px; }
-.ws-shell[data-context=members] .channel-tabs { gap: 1px; }
-.ws-shell[data-context=members] .channel-tabs > button:not([aria-pressed=true]) {
-  min-width: 24px;
-  padding: 0 4px;
-}
-.ws-shell[data-context=members] .channel-tabs > button[aria-pressed=true] {
-  padding: 0 6px;
-}
-.channel-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 1;
-  min-width: 0;
-}
-.channel-tabs > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  width: auto;
-  min-width: 26px;
-  height: 28px;
-  padding: 0 5px;
-  margin: 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-muted);
-  white-space: nowrap;
-}
-.channel-tabs > button:hover {
-  color: var(--color-heading);
-  background: var(--color-hover-strong);
-}
-.channel-tabs > button[aria-pressed=true] {
-  color: var(--color-heading);
-  background: var(--color-selected);
-  padding: 0 7px;
-  flex-shrink: 1;
-  min-width: 28px;
-}
-.channel-tab-label {
-  font-size: var(--text-compact);
-  font-weight: var(--weight-medium);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .channel-tab-count {
   color: var(--color-secondary);
   font-size: var(--text-meta);

@@ -125,7 +125,19 @@ export function Tasks({ context, write }: ViewProps) {
   const [selected, setSelected] = useState<string | null | undefined>(context.focusedTask ?? (!context.readOnly && !context.focusedDecision && pendingDraft ? null : undefined));
   const [keyword, setKeyword] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  const openFilter = useRef<HTMLButtonElement>(null);
+  const [filtering, setFiltering] = useState(false);
   const composing = useRef(false);
+
+  useLayoutEffect(() => {
+    if (filtering) search.current?.focus({ preventScroll: true });
+  }, [filtering]);
+
+  function closeFilter() {
+    setKeyword("");
+    setFiltering(false);
+    openFilter.current?.focus({ preventScroll: true });
+  }
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [taskMenu, setTaskMenu] = useState<TaskMenu | null>(null);
   const taskPath = selected ? path + "/" + id(selected) : undefined;
@@ -269,9 +281,10 @@ export function Tasks({ context, write }: ViewProps) {
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
 
-  return <><RecordView listLabel={t("任务列表")} detailLabel={selected ? t("任务详情") : t("新建任务")} createLabel={context.readOnly ? undefined : t("新建任务")} showCreateLabel={!!empty}
-    createStatus={pendingDraft ? t("未保存") : undefined} selected={selected} onSelect={setSelected} toolbar={
-      <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
+  return <><RecordView listLabel={t("任务列表")} detailLabel={selected ? t("任务详情") : t("新建任务")} createLabel={context.readOnly ? undefined : t("新建任务")}
+    createStatus={pendingDraft ? t("未保存") : undefined} selected={selected} onSelect={setSelected} toolbar={<>
+      {!filtering && <h3 className="channel-tasks-title">{t("任务")}</h3>}
+      {filtering && <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
         ref={search} type="search" aria-label={t("筛选任务")} aria-description={t("本页任务与待办")} placeholder={t("筛选本页任务与待办")} value={keyword}
         onValueChange={setKeyword}
         onCompositionStart={() => { composing.current = true; }}
@@ -282,13 +295,19 @@ export function Tasks({ context, write }: ViewProps) {
           event.preventDefault();
           event.stopPropagation();
           if (keyword) setKeyword("");
+          else closeFilter();
         }}
         trailing={keyword && <>
           <span className="task-filter-scope" aria-hidden="true">{t("本页")}</span>
           <Button type="button" variant="icon" aria-label={t("清空筛选")}
             onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
-        </>} />
-    } list={<>
+        </>} />}
+      <Button type="button" ref={openFilter} variant="icon" aria-expanded={filtering}
+        aria-label={filtering ? t("关闭任务筛选") : t("筛选任务")} data-tip={filtering ? t("关闭任务筛选") : t("筛选任务")}
+        onClick={() => filtering ? closeFilter() : setFiltering(true)}>
+        <Icon name={filtering ? "close" : "search"} size={15} />
+      </Button>
+    </>} list={<>
       {context.readOnly && <p className="muted">{t("已归档，任务只读。")}</p>}
       {initialLoading ? <Data data={undefined} label={t("任务与待办")} skeleton="rows">{null}</Data> : <>
         <Data data={todos.data} error={todos.error} label={t("待办")} retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>

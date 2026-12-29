@@ -403,7 +403,7 @@ it("从经验面板跳回聊天并定位未加载的来源消息", async () => {
     expect(await screen.findByRole("button", { name: "导出项目" })).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(await screen.findByRole("button", { name: "导出频道" }));
     fireEvent.click(await screen.findByRole("button", { name: "频道侧栏" }));
-    fireEvent.click(await screen.findByRole("button", { name: "项目经验" }));
+    fireEvent.click(await screen.findByRole("button", { name: "资料库" }));
     fireEvent.click(await screen.findByRole("button", { name: /导出问题/ }));
     fireEvent.click(screen.getByRole("button", { name: "查看原始消息" }));
     const original = await screen.findByText(source.content);

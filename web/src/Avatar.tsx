@@ -1,5 +1,5 @@
 import { t } from "./i18n/ui";
-import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode, type Ref } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
 import { avatarKey, readAppearance, resolveAppearance, storedAppearance, type Appearance } from "./portraits/appearance";
 import type { DirectChat, Member } from "./api/types";
@@ -86,7 +86,8 @@ export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: 
   </svg>;
 }
 
-export function AvatarGroup({ people, size = 32, max = 4 }: {
+export function AvatarGroup({ people, size = 32, max = 4, ref }: {
+  ref?: Ref<HTMLSpanElement>;
   people: readonly (AvatarPerson & { name?: string })[]; size?: number; max?: number;
 }) {
   if (!people.length) return null;
@@ -94,9 +95,9 @@ export function AvatarGroup({ people, size = 32, max = 4 }: {
   const extra = people.length - visible.length;
   const center = (visible.length + Number(extra > 0) - 1) / 2;
   const position = (index: number) => ({ transform: `translateX(calc(${index - center} * var(--avatar-spread)))` });
-  return <span className="avatar-group" data-tip-group aria-hidden="true" style={{ fontSize: size }}>
+  return <span ref={ref} className="avatar-group" data-tip-group aria-hidden="true" style={{ fontSize: size }}>
     {visible.map(({ name, ...person }, index) =>
-      <span key={person.id} className="avatar-group-face" data-avatar-name={name} data-kind={person.kind} style={position(index)}>
+      <span key={person.id} data-avatar-id={person.id} className="avatar-group-face" data-avatar-name={name} data-kind={person.kind} style={position(index)}>
         <Avatar {...person} size={size} />
       </span>)}
     {extra > 0 && <span className="avatar-group-count" style={position(visible.length)}>

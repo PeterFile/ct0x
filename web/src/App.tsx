@@ -17,7 +17,8 @@ import { AlertBanner } from "./ui/Alert";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
-import { moveButtonFocus } from "./ui/Tabs";
+import { ChannelProfile, type SidebarPanel } from "./shell/ChannelProfile";
+import { ChannelAvatarMotion } from "./shell/ChannelAvatarMotion";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
@@ -41,7 +42,7 @@ import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Suggestions, type InspectionDestination } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { ChannelMembers } from "./features/members/ChannelMembers";
-import { MemberEditor, Profiles } from "./features/members/People";
+import { MemberEditor, Members, Profiles } from "./features/members/People";
 import { SettingsExit } from "./shell/settingsExit";
 import { Bots, type BotTarget } from "./features/members/Bots";
 import { Schedules } from "./features/schedules/Schedules";
@@ -56,16 +57,14 @@ import { RemoteAccess } from "./features/workspace/RemoteAccess";
 import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
-import { ChannelSettings, type ChannelDraft } from "./features/workspace/ScopeSettings";
+import type { ChannelDraft } from "./features/workspace/ScopeSettings";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
-const contextPanels = { members: "频道设置", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
+const contextPanels = { members: "频道成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
-const sidebarPanels = ["tasks", "members", "sessions", "terminal", "changes", "experiences", "skills"] as const;
-type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
@@ -307,6 +306,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   function openMembers() {
     setDrawerOpen(false);
     setPane("chat");
+    if (sidebarOpen) return showSidebar("members");
     if (mobile) closeContext();
     setMembersPath(path);
   }
@@ -331,15 +331,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
-  const settingsPanel = panel === "members";
+  const rosterPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
   const [scheduleEntry, setScheduleEntry] = useState<string | InspectionGrant>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
-  const loadMembers = membersOpen || !!editMember;
+  const loadMembers = membersOpen || rosterPanel || !!editMember;
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
-  const profiles = useCatalog<AgentProfile>(page === "profiles" || membersOpen ? `${api}/agent-profiles` : "", revision("agent_profile"));
+  const profiles = useCatalog<AgentProfile>(page === "profiles" || membersOpen || rosterPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || bot || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + bindingRevision + revision("channel");
@@ -883,8 +883,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     observer.observe(element);
     return () => { observer.disconnect(); setCountVisible(false); };
   }, []);
-  const sidebarOpen = sidebarPage !== undefined && (sidebarPanels as readonly string[]).includes(sidebarPage);
-  function showSidebar(next: SidebarPanel) {
+  const sidebarPanel = rosterPanel ? "members" : scopedPage;
+  const sidebarOpen = !!sidebarPanel;
+  const avatarAnchor = useRef<HTMLSpanElement>(null);
+  const restoreNavigation = useRef<"tabs" | "library" | undefined>(undefined);
+  function showSidebar(next: SidebarPanel, focus?: "tabs" | "library") {
+    restoreNavigation.current = focus;
+    setMembersPath(undefined);
     setDrawerOpen(false);
     setFocusedTask(undefined);
     setFocusedDecision(undefined);
@@ -892,32 +897,23 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(next);
     setPane("chat");
   }
-  const sidebarNavigation = useRef<HTMLElement>(null);
-  const restoreNavigation = useRef(false);
   useLayoutEffect(() => {
-    if (!restoreNavigation.current) return;
-    restoreNavigation.current = false;
-    sidebarNavigation.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+    const target = restoreNavigation.current;
+    if (!target) return;
+    restoreNavigation.current = undefined;
+    document.querySelector<HTMLButtonElement>(`#channel-context .channel-${target} > button[aria-pressed="true"]`)?.focus({ preventScroll: true });
   }, [sidebarPage]);
-  const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
-    {sidebarPanels.map(key => {
-      const label = channelPanels[key];
-      const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
-      return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "设置" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
-        aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
-          if (sidebarPage !== key) {
-            restoreNavigation.current = document.activeElement === event.currentTarget;
-            showSidebar(key);
-          }
-        }}>
-        <Icon name={key === "members" ? "settings" : key} size={16} />
-        {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
-        {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
-          <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
-      </Button>;
-    })}
-  </nav>;
+  const roster = {
+    path, channel, botRevision: revision("bot"), members: members.data ?? emptyMembers, error: members.error,
+    loading: !members.data && !members.error, onRetry: () => invalidate("member"), profiles: profiles.data ?? [],
+    catalog: { loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") },
+    providers: providers.data ?? [], onMention: mentionMember, onMutation: () => { invalidate("member"); invalidate("decision"); },
+  };
+  const navigation = sidebarPanel && channel && <ChannelProfile panel={sidebarPanel} people={roster.members} anchor={avatarAnchor}
+    pending={sidebarPage !== "tasks" || !countVisible || unconfirmed ? pending : 0} pendingLabel={pendingLabel}
+    drafts={channelDrafts} channel={channel} path={path} parentArchived={!!project?.archived_at} onSelect={showSidebar}
+    memberRevision={revision("member", scope) + revision("policy", scope)}
+    onManage={() => manageChannel.current?.(channel)} onMutation={() => invalidate("channel")} onOpenMembers={openMembers} />;
   const decisionGroup = scopeArchived ? null : decisions.error ? <p role="alert">待答问题读取失败：{decisions.error}</p> : channelItems.length ? <>
     <div className="channel-todos">
       <Button type="button" variant="ghost" size="xs" className="channel-todos-toggle" aria-label="待答问题"
@@ -1191,12 +1187,8 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        <ChannelMembers key={`${path}:members`} path={path} channelName={channel?.name} open={membersOpen}
-          onOpenChange={open => setMembersPath(open ? path : undefined)} botRevision={revision("bot")}
-          members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
-          onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
-          catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
-          providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
+        {!sidebarOpen && <ChannelMembers key={`${path}:members`} {...roster} anchor={avatarAnchor} open={membersOpen}
+          onOpenChange={open => setMembersPath(open ? path : undefined)} />}
         <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索" aria-keyshortcuts="Control+f Meta+f"
           variant="icon" className="channel-search-trigger" aria-expanded={historyOpen}
           onClick={event => openSearch(event.currentTarget)}><Icon name="search" size={16} /></Button>
@@ -1248,7 +1240,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        {settingsPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
+        {rosterPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
           <h2>{contextPanels[contextPanel]}</h2>
         </>}
@@ -1256,9 +1248,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></Button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {settingsPanel && channel ? <ChannelSettings drafts={channelDrafts} channel={channel} path={path} parentArchived={!!project?.archived_at}
-          memberRevision={revision("member", scope) + revision("policy", scope)}
-          onManage={() => manageChannel.current?.(channel)} onMutation={() => invalidate("channel")} onOpenMembers={openMembers} /> :
+        {rosterPanel ? <Members {...roster} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           null}
       </div>
@@ -1294,6 +1284,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         <AnswerWorkspace locate={locateQuestion}>
           <ChangeVisibility>
             <QuotaMonitor revision={revision("provider")}>{shell}</QuotaMonitor>
+            {path && !page && !inbox && !bot && <ChannelAvatarMotion key={path} docked={sidebarOpen} anchor={avatarAnchor} />}
           </ChangeVisibility>
         </AnswerWorkspace>
         {suggestions && <Suggestions {...suggestions} projects={availableProjects}
