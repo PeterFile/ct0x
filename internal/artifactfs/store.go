@@ -6,6 +6,7 @@
 package artifactfs
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -155,7 +156,11 @@ func (s *Store) put(in io.Reader) (blob Blob, err error) {
 		}
 	}()
 	hash := sha256.New()
-	size, err := io.Copy(io.MultiWriter(out, hash), io.LimitReader(in, s.maxBytes+1))
+	var source io.Reader = io.LimitReader(in, s.maxBytes+1)
+	if b, ok := in.(*bytes.Reader); ok && int64(b.Len()) <= s.maxBytes {
+		source = b
+	}
+	size, err := io.Copy(io.MultiWriter(out, hash), source)
 	if err != nil {
 		return Blob{}, err
 	}

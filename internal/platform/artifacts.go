@@ -32,6 +32,9 @@ func (s *Service) storeArtifact(ctx context.Context, r io.Reader, size int64) (d
 			limit++
 		}
 		n, err := io.ReadFull(r, buffer[:limit])
+		if canceled := ctx.Err(); canceled != nil {
+			return domain.ArtifactResource{}, canceled
+		}
 		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 			return domain.ArtifactResource{}, err
 		}
@@ -44,6 +47,9 @@ func (s *Service) storeArtifact(ctx context.Context, r io.Reader, size int64) (d
 		blob, err := s.blobs.PutChunk(ctx, buffer[:n])
 		if err != nil {
 			return domain.ArtifactResource{}, err
+		}
+		if canceled := ctx.Err(); canceled != nil {
+			return domain.ArtifactResource{}, canceled
 		}
 		file.Chunks = append(file.Chunks, domain.ArtifactChunk{Hash: blob.Hash, Size: blob.Size})
 		file.Size += blob.Size
