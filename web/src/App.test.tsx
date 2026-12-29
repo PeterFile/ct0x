@@ -1936,9 +1936,12 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   for (const name of ["北辰工作室", "北辰创作室"]) {
     expect(await screen.findByRole("button", { name })).toHaveTextContent(name);
   }
-  fireEvent.click(screen.getByRole("button", { name: "管理项目 北辰工作室" }));
-  expect(await screen.findByRole("dialog", { name: "项目设置" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  const trigger = screen.getByRole("button", { name: "管理项目 北辰工作室" });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+  expect(dialog).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+  expect(trigger).toHaveFocus();
   app.unmount();
   projects.reverse();
   render(<App />);
