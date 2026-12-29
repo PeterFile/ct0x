@@ -1,6 +1,9 @@
 async page => {
   const touch = await page.context().browser().newPage({ hasTouch: true, viewport: { width: 1440, height: 900 } });
   const errors = [];
+  const openDialogs = client => client.locator(
+    'dialog[open], dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible, [aria-modal="true"]:visible',
+  );
   const plans = "/api/v1/schedules";
   const grants = "/api/v1/me/look-around/grants";
   const reports = "/api/v1/me/look-around/inspections";
@@ -113,11 +116,10 @@ async page => {
         item.added !== added || item.found !== 1 || item.actual_usd !== 0.01 || report.suggestions.length !== 1 || !hit) {
       throw Error("历史打开了其他巡检或遗漏去重后的建议");
     }
-    if (await client.locator("dialog").count()) throw Error("巡检结果不应打开嵌套弹窗");
+    if (await openDialogs(client).count()) throw Error("巡检结果不应打开弹窗");
     const panel = result(client);
     await focus(by(panel, "heading", "巡检结果"), "巡检结果标题");
-    await panel.getByText(client === page ? "主动巡检" : "库存复核员", { exact: true }).waitFor();
-    await panel.getByText("已完成", { exact: true }).waitFor();
+    await panel.getByText(client === page ? /^主动巡检\s*已完成$/ : /^库存复核员\s*已完成$/).waitFor();
     await panel.getByText(new RegExp("发现 1 项，新增 " + added + " 项。检查 1 条线索、1 个文件")).waitFor();
     await panel.getByText(/实际费用.*0.01/).waitFor();
     const finding = by(panel, "article", "补齐库存校验");
@@ -181,10 +183,12 @@ async page => {
     const duplicate = await execute(touch, other, 0);
     if (duplicate.hit.id !== firstResult.hit.id || duplicate.hit.seen_count !== 2 || duplicate.hit.bot_id !== first.bot_id ||
         duplicate.hit.original_grant_id !== first.id) throw Error("后续巡检覆盖了原提议者");
-    await duplicate.finding.getByText("查看代码片段", { exact: true }).tap();
+    const disclosure = duplicate.finding.getByText("查看代码片段", { exact: true });
+    await disclosure.tap();
     const code = by(duplicate.finding, "region", "待办源码");
     await code.locator('[aria-current="location"]').filter({ hasText: "检查负库存" }).waitFor();
-    if (await touch.locator("dialog").count()) throw Error("代码片段不应打开嵌套弹窗");
+    if (await openDialogs(touch).count()) throw Error("代码片段不应打开弹窗");
+    await focus(disclosure, "代码片段入口");
     const deferred = await request(touch, "POST", "/api/v1/me/suggestions/" + duplicate.hit.id + "/actions", button(duplicate.finding, "延后 24 小时"));
     const until = duplicate.finding.getByText(/^延后至/).locator("time");
     await until.waitFor();

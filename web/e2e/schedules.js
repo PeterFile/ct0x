@@ -1,6 +1,9 @@
 async page => {
   const base = "/api/v1/schedules";
   const errors = [];
+  const openDialogs = client => client.locator(
+    'dialog[open], dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible, [aria-modal="true"]:visible',
+  );
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
   const settings = client => by(client, "region", "工作区设置");
   const center = client => by(client, "dialog", "死信中心");
@@ -98,7 +101,10 @@ async page => {
   await tab("失败记录").click();
   const failuresPanel = by(settings(page), "region", "失败记录");
   await by(failuresPanel, "article", unavailable).getByText(/记忆版本|文档冲突/).waitFor();
-  if (await page.locator("dialog").count()) throw Error("失败记录不应再打开嵌套弹窗");
+  if (await openDialogs(page).count()) throw Error("失败记录不应打开弹窗");
+  if (!await tab("失败记录").evaluate(node => node === document.activeElement && node.getAttribute("aria-selected") === "true")) {
+    throw Error("失败记录页签未选中或失去焦点");
+  }
   if (await button("重放", failuresPanel).count()) throw Error("记忆整理失败不应进入消息重放");
   for (const width of [390, 1200]) await capture(page, "failures", button("查看计划", failuresPanel), width);
   await button("查看计划", failuresPanel).click();
@@ -171,8 +177,11 @@ async page => {
   try {
     monitor(touch);
     await touch.goto(new URL("/", page.url()).href);
-    await button("报表项目", touch).tap();
-    await button("汇总", touch).tap();
+    await button("项目", touch).tap();
+    const project = by(touch, "region", "报表项目");
+    const expand = button("报表项目", project);
+    if (await expand.getAttribute("aria-expanded") === "false") await expand.tap();
+    await button("汇总", project).tap();
     await touch.setViewportSize({ width: 390, height: 844 });
     await button("死信中心", by(touch, "navigation", "频道工具")).tap();
     await button("定时工作", center(touch)).tap();
@@ -180,7 +189,7 @@ async page => {
     await button("频道消息", center(touch)).tap();
     await center(touch).getByLabel("搜索死信", { exact: true }).waitFor();
     await button("定时工作", center(touch)).tap();
-    if (await touch.locator("dialog.dead-letters").count() !== 1) throw Error("切换死信来源时叠加了弹窗");
+    if (await openDialogs(touch).count() !== 1 || !await touch.locator("dialog.dead-letters[open]").isVisible()) throw Error("切换死信来源时叠加了弹窗");
     await capture(touch, "touch-failure", button("归档", center(touch)), 390);
     await button("归档", center(touch)).tap();
     await center(touch).getByText("暂无待处理的失败记录").waitFor();
