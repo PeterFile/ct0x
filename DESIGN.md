@@ -38,9 +38,22 @@ Group related content with alignment and spacing. Use a hairline between regions
 
 - **Text.** Use `--color-heading` for headings and the current item, `--color-text` for body copy, `--color-secondary` for explanations and `--color-muted` for timestamps and inactive navigation. On lighter popovers, use at least the secondary tone for explanations. Maintain at least 4.5:1 contrast for normal text against its actual background.
 - **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Use solid fills and static status marks. Keep gradients, glow, blinking dots and colored edge stripes out of the interface. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
-- **Edges.** Use `--border-rule` below headers and `--border-strong` around floating panels. Use 5px corners for selected rows, 7px for controls and 10px for overlays. Reserve pills for counts. Leave ordinary labels and group headings unboxed.
+- **Edges.** Use `--border-rule` below headers and `--border-strong` around floating panels. Apply `corner-shape: superellipse(1.5)` from `tokens.css` to rounded rectangular boxes, with an `@supports` fallback to `round` and slightly smaller radii (`4 / 6 / 8 / 14 / 16 / 20 / 20px`) on engines without `corner-shape`. Exempt circular elements (`50%`) and pills (`--radius-pill` or `rounded-full`) with explicit `corner-shape: round`. Reserve pills for counts and leave ordinary labels and group headings unboxed.
 
-Reference tokens in component styles. Define new colors in `tokens.css` and check them against their default, hover and focus backgrounds. Keep hex values out of component stylesheets.
+| Role | Token | Superellipse | Fallback |
+| --- | --- | --- | --- |
+| Inline code, micro chips and badges | `--radius-xs` | `5px` | `4px` |
+| Compact rows, icon buttons and tooltips | `--radius-sm` | `8px` | `6px` |
+| Buttons, fields, switches and nested options | `--radius-control` | `10px` | `8px` |
+| Cards, pickers and dropdown menus | `--radius-card` | `16px` | `14px` |
+| Popovers, toasts and floating panels | `--radius-overlay` | `18px` | `16px` |
+| Main panes and large workspaces | `--radius-surface` | `22px` | `20px` |
+| Dialogs and drawers | `--radius-modal` | `24px` | `20px` |
+| Pills, tracks and counts | `--radius-pill` | `999px` (`round`) | `999px` (`round`) |
+
+For concentric nested boxes, derive `inner radius = outer radius - inset`, where `inset = padding + outer border width`. When generous reading padding separates content from the outer edge, floor the inner radius at `--radius-sm` or `--radius-xs`.
+
+Reference color and radius tokens in component CSS and TSX. Define new colors in `tokens.css` and check them against their default, hover and focus backgrounds. Keep raw hex colors and raw pixel radii out of component stylesheets and Tailwind classes.
 
 ## Typography and density
 
@@ -165,7 +178,7 @@ Exercise the scenarios affected by the change with realistic Chinese text, paths
 4. **Input and focus.** Test icon hints, Shift+F10, pane resizing, Chinese input composition and Escape with the keyboard. Check that focus returns and candidate selection never submits. Repeat with reduced motion and forced colors. On touch, reach each essential action without hovering.
 5. **Recovery.** Disconnect and reconnect. Verify the draft and receipt. Compare a failed read with a successful empty result.
 
-The [token tests](web/src/tokens.test.ts) check dark surface ordering and text contrast. The [tooltip tests](web/src/ui/useIconTips.test.tsx) cover hint behavior. Verify wrapping, pane widths and reading position in a browser.
+The [token tests](web/src/tokens.test.ts) check dark surface ordering, text contrast, the radius ladder and corner-shape exemptions. The [tooltip tests](web/src/ui/useIconTips.test.tsx) cover hint behavior. Verify wrapping, pane widths and reading position in a browser.
 
 ## Visual references
 
