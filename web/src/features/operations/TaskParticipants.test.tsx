@@ -234,8 +234,10 @@ it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员
 
   fireEvent.keyDown(popover, { key: "Escape" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await waitFor(() => expect(popover).not.toBeInTheDocument());
-  expect(trigger).toHaveFocus();
+  await waitFor(() => {
+    expect(popover).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
 
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
