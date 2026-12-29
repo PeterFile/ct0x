@@ -388,7 +388,7 @@ func decodeCommand(w http.ResponseWriter, r *http.Request, c *command) error {
 	}
 	if c.Action == "enable_auto" {
 		for key := range seen {
-			if key != "action" && key != "acknowledge" {
+			if key != "action" && key != "acknowledge" && key != "interface" {
 				return errCommand
 			}
 		}

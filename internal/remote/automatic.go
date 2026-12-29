@@ -65,6 +65,9 @@ func (m *Manager) enableAutomatic(c command) error {
 	if m.host == nil {
 		return errors.New("请先开启局域网访问")
 	}
+	if c.Interface == "" || c.Interface != m.host.iface.Name {
+		return errors.New("网络接口已更改，请刷新后重新确认")
+	}
 	if !c.Acknowledge {
 		return errors.New("请先确认在所选接口开放公网直连端口")
 	}

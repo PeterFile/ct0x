@@ -51,7 +51,7 @@ it("自动直连只提交单独确认，显示同步地址且不开放中继，�
   expect(screen.getByRole("switch", { name: "局域网访问" })).toBeChecked();
   expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
-    { action: "enable_auto", acknowledge: true }, { action: "disable_public" },
+    { action: "enable_auto", interface: "en1", acknowledge: true }, { action: "disable_public" },
   ]);
 });
 
@@ -79,7 +79,7 @@ it("自动直连和引导节点不共用确认，失败后不重发且允许退�
   click("改用引导节点");
   expect(screen.getByLabelText("引导节点")).toHaveValue(bootstrap);
   expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
-  expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "enable_auto", acknowledge: true });
+  expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "enable_auto", interface: "en1", acknowledge: true });
 });
 
 it("自动直连等待恢复时不展示旧地址，刷新后只显示新地址", async () => {

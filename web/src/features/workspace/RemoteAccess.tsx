@@ -31,7 +31,7 @@ type Status = {
 };
 type Command =
   | { action: "enable"; interface: string }
-  | { action: "enable_auto"; acknowledge: true }
+  | { action: "enable_auto"; interface: string; acknowledge: true }
   | { action: "enable_public"; bootstrap: string; stun: string; acknowledge: true }
   | { action: "allow_relay"; relay: string; epoch: string; acknowledge: true }
   | { action: "disable_relay"; epoch: string }
@@ -101,7 +101,7 @@ function validNode(address: string) {
 }
 
 type PublicProps = {
-  config: PublicAccess; busy: boolean; canEnable: boolean; change: (command: Command) => void;
+  config: PublicAccess; network: string; busy: boolean; canEnable: boolean; change: (command: Command) => void;
 };
 
 function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
@@ -151,7 +151,7 @@ function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
   </section>;
 }
 
-function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
+function DirectConnection({ config, network, busy, canEnable, change }: PublicProps) {
   const [draft, setDraft] = useState<{ auto: boolean; bootstrap: string; stun: string; acknowledge: boolean }>();
   const bootstrap = draft?.bootstrap.trim() ?? "";
   const stun = draft?.stun.trim() ? draft.stun.split(",").map(value => value.trim()) : [];
@@ -203,7 +203,7 @@ function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
         <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
         <Button disabled={!canEnable || !draft.acknowledge} onClick={() => {
           setDraft({ ...draft, acknowledge: false });
-          change({ action: "enable_auto", acknowledge: true });
+          change({ action: "enable_auto", interface: network, acknowledge: true });
         }}>开启自动直连</Button>
       </div>
     </>}
@@ -388,7 +388,7 @@ export function RemoteAccess() {
           </>}
         </section>}
         {status.public && <PublicConnection key={status.public.enabled || status.public.restart_pending ? "configured" : status.enabled ? "setup-" + status.interface : "disabled"}
-          config={status.public}
+          config={status.public} network={status.interface}
           busy={busy} canEnable={status.enabled && !waiting && !locked} change={change} />}
         <section className="ws-stack" aria-label="已配对设备">
           <h2>已配对设备</h2>

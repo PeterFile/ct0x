@@ -10,7 +10,7 @@ import (
 
 func TestAutomaticRequiresConsentAndCurrentLANGrant(t *testing.T) {
 	f, started := publicFixture(t)
-	auto := command{Action: "enable_auto", Acknowledge: true}
+	auto := command{Action: "enable_auto", Interface: "test", Acknowledge: true}
 	f.call(auto, 409)
 	f.enable()
 	f.call(auto, 409)
@@ -26,7 +26,9 @@ func TestAutomaticRequiresConsentAndCurrentLANGrant(t *testing.T) {
 	f.mu.Lock()
 	f.Manager.network.addresses = f.network.addresses
 	f.mu.Unlock()
-	f.call(command{Action: "enable_auto"}, 409)
+	f.call(command{Action: "enable_auto", Interface: "test"}, 409)
+	f.call(command{Action: "enable_auto", Acknowledge: true}, 409)
+	f.call(command{Action: "enable_auto", Interface: "old", Acknowledge: true}, 409)
 	if len(started) != 0 || f.snapshot().Public.Enabled {
 		t.Fatal("未确认就启动公网监听")
 	}
