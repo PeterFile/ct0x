@@ -37,13 +37,13 @@ async function setup(initial: ProviderStatus, send: (choice: Partial<ConnectionM
 
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
-it("自动继承、直接选用和手填分别说明 HTTP 风险，手填草稿随详情返回", async () => {
+it("自动继承、直接选用和手填只说明保存动作，手填草稿随详情返回", async () => {
   const send = vi.fn().mockRejectedValue(new Error("暂时无法连接"));
   await setup(status, send);
-  expect(save()).toHaveAccessibleDescription(/重检默认模型.*默认模型使用本地 HTTP/);
+  expect(save()).toHaveAccessibleDescription("重检默认模型");
   expect(screen.queryByText("未保存")).toBeNull();
   change(pick(), "local/default/item");
-  expect(save()).toHaveAccessibleDescription(/保存指定模型.*所选模型使用本地 HTTP/);
+  expect(save()).toHaveAccessibleDescription("保存指定模型");
   change(pick(), "manual");
   expect(input("Orbit 厂商")).toBeRequired();
   expect(input("Orbit 模型 ID")).toBeRequired();
@@ -51,7 +51,7 @@ it("自动继承、直接选用和手填分别说明 HTTP 风险，手填草稿�
   change(input("Orbit 模型 ID"), "   ");
   expect(save()).toBeDisabled();
   change(input("Orbit 模型 ID"), " group/one ");
-  expect(save()).toHaveAccessibleDescription(/部分候选使用本地 HTTP/);
+  expect(save()).toHaveAccessibleDescription("保存指定模型");
   change(pick(), "vendor/one/two/three");
   expect(screen.queryByText(/HTTP 会明文/)).toBeNull();
   fireEvent.click(button("返回服务商列表"));
@@ -79,7 +79,7 @@ it.each([
   expect(input("Orbit 模型 ID")).toHaveValue("a/b");
   for (const field of [pick(), input("Orbit 厂商"), input("Orbit 模型 ID"), button("保存 Orbit 配置")]) expect(field).toBeEnabled();
   expect(screen.getByText(hint, { exact: false })).toBeVisible();
-  expect(reset()).toHaveAccessibleDescription(/立即生效.*清除指定模型/);
+  expect(reset()).toHaveAccessibleDescription("立即生效，清除指定模型");
   fireEvent.click(reset());
   expect(await screen.findByText("已恢复 Orbit 自动选择。")).toBeVisible();
   expect(send).toHaveBeenCalledExactlyOnceWith({});
@@ -91,7 +91,7 @@ it("切换自动不立即清除，提交时锁定两个动作并核对回执", a
   await setup({ ...status, connection: { ...status.connection, selected_model: remote } }, send);
   change(pick(), "");
   expect(send).not.toHaveBeenCalled();
-  expect(save()).toHaveAccessibleDescription(/清除指定模型，恢复自动/);
+  expect(save()).toHaveAccessibleDescription("清除指定模型，恢复自动");
   fireEvent.click(save());
   expect(pick()).toBeDisabled();
   expect(save()).toBeDisabled();

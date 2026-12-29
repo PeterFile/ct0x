@@ -418,7 +418,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   await open("Pi");
   const selection = await screen.findByLabelText("Pi 模型选择");
   expect(selection).toHaveValue("");
-  expect(screen.getByText(/HTTP 会明文传输消息和凭据.*无法验证服务进程身份/)).toBeVisible();
+  expect(screen.queryByText(/本地 HTTP|明文传输|无法验证服务进程身份/)).toBeNull();
   expect(screen.getByText("最近实际模型").nextElementSibling).toHaveTextContent("local/folder/group/two");
   const lastRunCell = screen.getByText("最近模型回执").nextElementSibling!;
   expect(lastRunCell).toHaveTextContent(formatDateTime("2026-12-02T00:16:00Z"));
@@ -430,6 +430,7 @@ it("Pi 候选保留带斜杠的 ID，切换和恢复自动选择不覆盖最近�
   expect(await screen.findByRole("button", { name: "恢复自动选择" })).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: second });
   expect(screen.getByText("Pi 默认模型").nextElementSibling).toHaveTextContent("gateway/group/deepseek");
+  expect(screen.queryByText(/本地 HTTP|明文传输|无法验证服务进程身份/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
   expect(await screen.findByText("已恢复 Pi 自动选择。")).toBeVisible();
   await waitFor(() => expect(screen.getByLabelText("Pi 模型选择")).toHaveValue(""));
