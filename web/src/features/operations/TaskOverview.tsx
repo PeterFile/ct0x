@@ -104,7 +104,7 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   return <div className="task-overview">
     <div className="task-activity-title">
       <Title key={task.title} title={task.title} />
-      {showLatest && <Button type="button" variant="icon" aria-label="最新活动" data-tip="最新活动" onClick={showLatest}>
+      {showLatest && <Button type="button" variant="icon" aria-label="最新活动" data-tip="到最新" onClick={showLatest}>
         <Icon name="down" size={16} />
       </Button>}
       {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel="任务操作" groups={groups}

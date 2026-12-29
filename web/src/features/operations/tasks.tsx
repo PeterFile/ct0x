@@ -231,21 +231,21 @@ export function Tasks({ context, write }: ViewProps) {
       }
       const current = item.task;
       entries.push(<li className="task-row" key={current.id}>
-        <button type="button" aria-label={label} aria-description={info}
+        <button type="button" aria-label={label} aria-description={info} title={info}
           aria-pressed={selected === current.id} data-menu-open={taskMenu?.task.id === current.id || undefined}
           onClick={() => setSelected(current.id)}
           onContextMenu={event => openTaskContextMenu(current, event)}
           onKeyDown={event => handleTaskRowKeyDown(current, event)}>
           <span>
-            <span className="ops-pick-title" data-tip={item.title}>{item.title}</span>
-            <span className="task-row-note" data-tip={item.label}>
+            <span className="ops-pick-title">{item.title}</span>
+            <span className="task-row-note">
               {status}<StatusMark state={item.state} />
             </span>
           </span>
           <span className="task-row-meta">
             {time}
-            <code data-tip={`任务编号 ${current.id}`}>#{current.id.length > 12 ? current.id.slice(0, 8) : current.id}</code>
-            {current.assignee_member_id && <span data-tip={ownerLabel}>
+            <code>#{current.id.length > 12 ? current.id.slice(0, 8) : current.id}</code>
+            {current.assignee_member_id && <span>
               <Avatar id={current.assignee_member_id} size={20} kind={owner ? "member" : "system"} />
             </span>}
           </span>

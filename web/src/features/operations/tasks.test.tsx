@@ -116,8 +116,10 @@ it("任务卡同时显示创建日期、可检索的编号和真实负责人，�
   const row = await screen.findByRole("button", { name: "核对清单 进行中" });
   expect(row).toHaveAccessibleDescription(/负责人 林青 .*任务编号 01234567-abcd-ef00/);
   expect(row.querySelector("time")).toHaveAttribute("datetime", task.created_at);
-  expect(within(row).getByText("#01234567")).toHaveAttribute("data-tip", "任务编号 " + task.id);
-  expect(row.querySelector('[data-tip="负责人 林青"] .avatar-art')).toBeVisible();
+  expect(within(row).getByText("#01234567")).toBeVisible();
+  expect(row.title).toMatch(/核对清单 进行中 负责人 林青 .*任务编号 01234567-abcd-ef00/);
+  expect(row.querySelector("[data-tip]")).toBeNull();
+  expect(row.querySelector(".avatar-art")).toBeVisible();
   const other = screen.getByRole("button", { name: "未分配 进行中" });
   expect(other.querySelector(".avatar-art")).toBeNull();
   const search = screen.getByRole("searchbox", { name: "筛选任务" });
