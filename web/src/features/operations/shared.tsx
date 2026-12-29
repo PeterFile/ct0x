@@ -28,6 +28,7 @@ export interface PanelContext {
   projectName?: string;
   archivedScope?: "project" | "channel";
   terminalLocation?: string;
+  terminalOffline?: boolean;
   sessionTasks?: ReadonlyMap<string, Task>;
   members: Member[];
   loadingMembers?: boolean;
@@ -172,7 +173,7 @@ export function usePage<T, Result extends Page<T> = Page<T>>(context: PanelConte
 type CommandOptions = NonNullable<Parameters<ApiRequest>[1]>;
 type Receipt<T> = string | ((result: T) => string);
 type Notice<T> = { target: string; action: string; receipt: Receipt<T> } &
-  Pick<CommandOptions, "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "syncRepositoryName" | "inspectionTarget" | "confirmReceipt">;
+  Pick<CommandOptions, "terminal" | "signal" | "key" | "skillChecksum" | "skillCommit" | "experienceChannel" | "worktreeBranch" | "worktreeOwner" | "syncRepositoryName" | "inspectionTarget" | "confirmReceipt">;
 
 type WriteStatus = {
   id: string;
@@ -203,6 +204,9 @@ export function useWrite(request: ApiRequest, refresh: () => void) {
     try {
       const result = await request<T>(path, {
         method, body,
+        ...(notice?.terminal && { terminal: notice.terminal }),
+        ...(notice?.key && { key: notice.key }),
+        ...(notice?.signal && { signal: notice.signal }),
         ...(notice?.skillChecksum && { skillChecksum: notice.skillChecksum }),
         ...(notice?.skillCommit && { skillCommit: notice.skillCommit }),
         ...(notice?.experienceChannel && { experienceChannel: notice.experienceChannel }),

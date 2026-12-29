@@ -2476,7 +2476,9 @@ it("频道标题为纯展示不含点击资料弹层，单栏侧栏可切换项�
     expect(tabs.getByRole("button", { name: "项目变更" })).toBeVisible();
     expect(tabs.getByRole("button", { name: "项目经验" })).toBeVisible();
     expect(tabs.getByRole("button", { name: "项目技能" })).toBeVisible();
-    fireEvent.click(tabs.getByRole("button", { name: "项目经验" }));
+    fireEvent.click(tabs.getByRole("button", { name: "终端" }));
+    expect(screen.getByText("资料面板 terminal")).toBeVisible();
+    fireEvent.click(within(screen.getByRole("navigation", { name: "频道侧栏" })).getByRole("button", { name: "项目经验" }));
     expect(screen.getByText("资料面板 experiences")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "返回聊天" }));
     expect(tools.getByRole("button", { name: "频道侧栏" })).toHaveFocus();

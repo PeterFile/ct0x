@@ -43,6 +43,11 @@ func remoteSettings(manager http.Handler, authority, defaultAuthority string) ht
 	}
 }
 
+type pairedHandler struct {
+	http.Handler
+	remote.TerminalControl
+}
+
 func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 	access := read("/api/v1/remote-access", "", func(q request) (map[string]bool, error) {
 		return map[string]bool{"workspace": remote.WorkspaceAccess(q.ctx)}, nil
@@ -55,7 +60,7 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		if remote.DeviceID(r.Context()) == "" || r.Host != "ct0x.internal" || forwardedOrAuthorized(r) ||
 			len(r.Header.Values("Origin")) != 0 || hasFetchMetadata(r.Header) {
@@ -72,7 +77,11 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 			return
 		}
 		dispatch.ServeHTTP(w, r)
-	}), nil
+	})
+	if terminals, ok := service.(domain.TerminalService); ok {
+		return pairedHandler{handler, terminals}, nil
+	}
+	return handler, nil
 }
 
 type remoteProject struct {
@@ -235,6 +244,9 @@ func remoteReadRoutes(s domain.Service) []Route {
 
 func remoteRoutes(s domain.Service) []Route {
 	routes := remoteChatRoutes(s, true)
+	if terminals, ok := s.(domain.TerminalService); ok {
+		routes = append(routes, terminalRoutes(terminals, s, true)...)
+	}
 	routes = append(routes, remoteOperations(s)...)
 	routes = append(routes, remoteWrites(s)...)
 	return append(routes, remoteReceiptRoutes(s)...)

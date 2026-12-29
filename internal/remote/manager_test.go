@@ -628,3 +628,43 @@ func TestRemoteWorkspaceGrant(t *testing.T) {
 		f.restart()
 	}
 }
+
+type terminalRecorder struct {
+	enabled bool
+	revoked string
+}
+
+func (r *terminalRecorder) RemoteTerminalControl() bool         { return r.enabled }
+func (r *terminalRecorder) SetRemoteTerminalControl(allow bool) { r.enabled = allow }
+func (r *terminalRecorder) RevokeTerminalDevice(id string)      { r.revoked = id }
+
+func TestRemoteTerminalPermission(t *testing.T) {
+	f := setup(t)
+	controls := &terminalRecorder{}
+	f.terminals = controls
+	f.call(command{Action: "allow_terminal"}, 409)
+	f.enable()
+	device := phone(t)
+	f.approveAs(device, "approve_workspace")
+	if f.snapshot().TerminalControl {
+		t.Fatal("配对自动允许了终端控制")
+	}
+	f.call(command{Action: "allow_terminal"}, 204)
+	if !f.snapshot().TerminalControl {
+		t.Fatal("主机未能开启终端控制")
+	}
+	f.call(command{Action: "deny_terminal"}, 204)
+	if controls.enabled || len(f.snapshot().Devices) != 1 {
+		t.Fatal("撤销控制未生效或误删配对")
+	}
+	f.call(command{Action: "allow_terminal"}, 204)
+	f.call(command{Action: "remove", ID: device.id}, 204)
+	if controls.revoked != device.id {
+		t.Fatal("移除设备未同步撤销该设备控制")
+	}
+	f.call(command{Action: "disable"}, 204)
+	f.enable()
+	if controls.enabled || f.snapshot().TerminalControl {
+		t.Fatal("重开局域网自动恢复了终端控制")
+	}
+}

@@ -59,10 +59,10 @@ import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
-const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能" } as const;
+const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
 const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
-const sidebarPanels = ["tasks", "members", "sessions", "changes", "experiences", "skills"] as const;
+const sidebarPanels = ["tasks", "members", "sessions", "terminal", "changes", "experiences", "skills"] as const;
 type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
@@ -138,7 +138,7 @@ function subscribeCompactSearch(onChange: () => void) {
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
   tasks: ["task", "turn", "decision", "delivery", "member", "provider", "policy"],
-  changes: ["turn", "task", "member"],
+  changes: ["turn", "task", "member"], terminal: ["terminal", "provider"],
   sessions: ["session", "turn"], experiences: ["experience", "message", "task"],
   usage: ["turn", "session", "project", "channel", "direct_chat", "member", "task"],
   runs: ["turn", "delivery", "session", "task", "project", "channel"], providers: ["provider"], accounts: ["provider", "member"],
@@ -894,7 +894,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const label = key === "members" ? "频道管理" : channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;

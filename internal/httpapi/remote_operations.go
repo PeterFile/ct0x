@@ -150,7 +150,7 @@ func remoteEvent(t domain.EventType) bool {
 	switch t {
 	case domain.EventProject, domain.EventChannel, domain.EventMessage, domain.EventDelivery,
 		domain.EventMember, domain.EventTurn, domain.EventTask, domain.EventInbox, domain.EventDecision,
-		domain.EventBot, domain.EventDirectChat, domain.EventReset:
+		domain.EventBot, domain.EventDirectChat, domain.EventReset, "terminal":
 		return true
 	}
 	return false

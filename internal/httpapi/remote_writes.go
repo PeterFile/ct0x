@@ -54,7 +54,7 @@ func remoteMessageAllowed(content string, ids []domain.ID) bool {
 
 func remoteInputAllowed(scope domain.Scope, body any) bool {
 	switch in := body.(type) {
-	case domain.ConversationPin, struct{}, domain.DirectReadInput, domain.InboxReadInput, cancelTaskInput:
+	case domain.ConversationPin, domain.TerminalStart, struct{}, domain.DirectReadInput, domain.InboxReadInput, cancelTaskInput:
 		return true
 	case domain.BranchInput:
 		return in.Model == nil && in.Worktree == nil

@@ -710,3 +710,24 @@ it("待确认的代码分支展示仓库和完整提交，其他窗口改变基�
   expect(JSON.parse(send.mock.calls[0][1].body)).toEqual(write.body);
   expect(new Headers(send.mock.calls[0][1].headers).get("Idempotency-Key")).toBe(write.key);
 });
+
+it("待核终端启动只能查询原键，不重放命令，查不到时保留记录", async () => {
+  const path = "/api/v1/projects/p/channels/c/terminal-runs";
+  const write = { path, method: "POST", key: "original", body: { provider_id: "pty", rows: 24, cols: 80 } };
+  localStorage.setItem("aw:v1:writes", JSON.stringify([write]));
+  const run = { id: "run", project_id: "p", channel_id: "c", provider_id: "pty", state: "starting",
+    created_at: chat.created_at, updated_at: chat.updated_at };
+  const send = vi.fn().mockResolvedValueOnce(new Response(null, { status: 404 })).mockResolvedValueOnce(Response.json(run));
+  vi.stubGlobal("fetch", send);
+  const done = vi.fn();
+  render(<Journal onRetry={done} />);
+  expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "核对终端回执" }));
+  await screen.findByText("尚未确认终端操作，请核对运行记录。", { exact: false });
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([write]);
+  fireEvent.click(screen.getByRole("button", { name: "核对终端回执" }));
+  await waitFor(() => expect(done).toHaveBeenCalledWith(write, run));
+  expect(send.mock.calls.map(([url, init]) => [url, init.method, init.headers["Idempotency-Key"]]))
+    .toEqual(Array(2).fill([path + "/receipt", "POST", "original"]));
+  expect(JSON.parse(localStorage.getItem("aw:v1:writes")!)).toEqual([]);
+});

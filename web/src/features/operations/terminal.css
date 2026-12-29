@@ -5,8 +5,10 @@
 }
 .terminal-layout > form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
 .terminal-layout > form > button { min-height: var(--control-height); }
+.terminal-layout > form > .ops-check { grid-column: 1 / -1; }
+.terminal-layout > .button-row { flex-wrap: wrap; }
 .terminal-sidebar, .terminal-surface { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; }
-.terminal-state { margin-top: 4px; }
+.terminal-state { margin: 4px var(--space-2) 0 0; }
 .terminal-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
 .terminal-list button {
   display: grid;
@@ -40,3 +42,14 @@
 .terminal-screen .xterm { height: 100%; }
 .terminal-screen .xterm .xterm-viewport { background: transparent; }
 .terminal-screen .xterm-helper-textarea { min-height: 0; resize: none; }
+
+.terminal-main, .terminal-toolbar > div { min-width: 0; }
+.terminal-toolbar .button-row { flex-wrap: wrap; }
+.terminal-toolbar h3, .terminal-toolbar p { overflow-wrap: anywhere; }
+.terminal-toolbar .muted { font-size: var(--text-meta); }
+.terminal-surface > p { margin: 0; overflow-wrap: anywhere; }
+.terminal-surface > [role=alert] { color: var(--color-danger); }
+@media (width < 44rem) {
+  .terminal-screen { height: clamp(13rem, 46dvh, 30rem); }
+  .terminal-toolbar .button-row { width: 100%; }
+}

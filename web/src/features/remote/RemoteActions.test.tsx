@@ -318,3 +318,24 @@ it("创建任务丢响应且只读核对未找到时，保留原键并允许其�
     [tasks, { title: "修复换行", kind: "general", assignee_member_id: "worker" }]]);
   expect(pendingWrites()).toEqual([prior]);
 });
+
+it("频道终端仅旁观，主机另行允许后仍需用户主动启动", async () => {
+  let canControl = false;
+  const base = channel + "/terminal-runs";
+  const { writes, update } = fixture(path => {
+    if (path === base) return [];
+    if (path === base + "/options") return { can_control: canControl,
+      providers: canControl ? [{ id: "shell", display_name: "测试终端" }] : [] };
+    if (path === "/api/v1/providers") throw new Error("不得预取主机服务商");
+  }, () => new Response(null, { status: 403 }));
+  tab("终端");
+  expect(await screen.findByText(/当前仅可旁观/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "接管并启动" })).toBeNull();
+  canControl = true;
+  update(changes(1, "terminal"));
+  expect(await screen.findByRole("button", { name: "接管并启动" })).toBeEnabled();
+  expect(writes).toHaveLength(0);
+  update(changes(2), false);
+  await waitFor(() => expect(button("接管并启动")).toBeDisabled());
+  expect(writes).toHaveLength(0);
+});

@@ -199,6 +199,28 @@ func (tx gatedTerminalWrite) UpdateTerminal(run domain.TerminalRun, state domain
 	return tx.Transaction.UpdateTerminal(run, state, lease)
 }
 
+func prepareTerminal(t *testing.T, s *platform.Service, scope domain.Scope, window string) domain.TerminalProof {
+	t.Helper()
+	c, err := s.PrepareTerminal(t.Context(), scope, window)
+	if err != nil || c.StreamID == "" || c.Generation == 0 || c.ExpiresAt == nil {
+		t.Fatalf("prepare terminal: %v", err)
+	}
+	return domain.TerminalProof{WindowID: window, StreamID: c.StreamID, Generation: c.Generation}
+}
+
+func watchTerminal(t *testing.T, ctx context.Context, s *platform.Service, scope domain.Scope, id domain.ID, window string) (domain.TerminalStream, domain.TerminalProof) {
+	t.Helper()
+	stream, err := s.OpenTerminalStream(ctx, scope, id, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, _, err := stream(0)
+	if err != nil || frame.Control == nil || frame.Control.StreamID == "" || frame.Control.Generation == 0 {
+		t.Fatalf("terminal window: %v", err)
+	}
+	return stream, domain.TerminalProof{WindowID: window, StreamID: frame.Control.StreamID, Generation: frame.Control.Generation}
+}
+
 func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	bound := make(chan domain.TerminalCallbacks, 4)
 	permit, unblock := context.WithCancel(t.Context())
@@ -240,7 +262,7 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	}
 	req, idem := terminalStartRequest(), key("start terminal")
 	requestCtx, disconnect := context.WithCancel(t.Context())
-	run, err := s.StartTerminal(requestCtx, scope, req, idem)
+	run, err := s.StartTerminal(requestCtx, scope, req, prepareTerminal(t, s, scope, "main"), idem)
 	disconnect()
 	if err != nil || run.State != domain.TerminalStarting {
 		t.Fatalf("start = %+v, %v", run, err)
@@ -255,37 +277,38 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	replay, err := s.StartTerminal(t.Context(), scope, req, idem)
+	replay, err := s.StartTerminal(t.Context(), scope, req, prepareTerminal(t, s, scope, "main"), idem)
 	if err != nil || replay.ID != run.ID || opened.Load() != 1 {
 		t.Fatalf("replay = %+v, %v, opened = %d", replay, err, opened.Load())
 	}
 	changed := key("different payload")
 	changed.Key = idem.Key
-	if _, err := s.StartTerminal(t.Context(), scope, req, changed); !errors.Is(err, domain.Conflict) {
+	if _, err := s.StartTerminal(t.Context(), scope, req, prepareTerminal(t, s, scope, "main"), changed); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("different start payload with same key = %v", err)
 	}
-	if _, err := s.StartTerminal(t.Context(), scope, req, key("second launch")); !errors.Is(err, domain.Conflict) {
+	if _, err := s.StartTerminal(t.Context(), scope, req, prepareTerminal(t, s, scope, "main"), key("second launch")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("duplicate channel/provider launch = %v", err)
 	}
 	req.ProviderID = "test"
-	if _, err := s.StartTerminal(t.Context(), scope, req, key("wrong transport")); !errors.Is(err, domain.Unavailable) {
+	if _, err := s.StartTerminal(t.Context(), scope, req, prepareTerminal(t, s, scope, "main"), key("wrong transport")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("automated runner allowed as a terminal: %v", err)
 	}
 
 	unblock()
+	_, proof := watchTerminal(t, t.Context(), s, scope, run.ID, "main")
 	waitTerminalState(t, s, scope, run.ID, domain.TerminalRunning)
 	data := []byte("\x1b[A交互")
 	input := domain.TerminalInput{Sequence: 1, Data: data}
-	if err := s.TerminalInput(t.Context(), other, run.ID, input); !errors.Is(err, domain.NotFound) {
+	if err := s.TerminalInput(t.Context(), other, run.ID, input, proof); !errors.Is(err, domain.NotFound) {
 		t.Fatalf("cross-channel input = %v", err)
 	}
-	if _, err := s.CancelTerminal(t.Context(), other, run.ID, key("forged cancel")); !errors.Is(err, domain.NotFound) {
+	if _, err := s.CancelTerminal(t.Context(), other, run.ID, proof, key("forged cancel")); !errors.Is(err, domain.NotFound) {
 		t.Fatalf("cross-channel cancellation = %v", err)
 	}
-	if err := s.TerminalInput(t.Context(), scope, run.ID, input); err != nil {
+	if err := s.TerminalInput(t.Context(), scope, run.ID, input, proof); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.TerminalInput(t.Context(), scope, run.ID, input); err != nil {
+	if err := s.TerminalInput(t.Context(), scope, run.ID, input, proof); err != nil {
 		t.Fatalf("replay input = %v", err)
 	}
 	if got := terminalReceive(t, handle.inputs); !bytes.Equal(got, data) {
@@ -296,11 +319,11 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 		t.Fatalf("input replay delivered twice: %q", got)
 	default:
 	}
-	if err := s.TerminalInput(t.Context(), scope, run.ID, domain.TerminalInput{Sequence: 1, Data: []byte("changed")}); !errors.Is(err, domain.Conflict) {
+	if err := s.TerminalInput(t.Context(), scope, run.ID, domain.TerminalInput{Sequence: 1, Data: []byte("changed")}, proof); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("input sequence reuse with another payload = %v", err)
 	}
 	resized := domain.TerminalSize{Rows: 42, Cols: 132}
-	if err := s.ResizeTerminal(t.Context(), scope, run.ID, resized); err != nil || terminalReceive(t, handle.sizes) != resized {
+	if err := s.ResizeTerminal(t.Context(), scope, run.ID, resized, proof); err != nil || terminalReceive(t, handle.sizes) != resized {
 		t.Fatalf("resize = %v", err)
 	}
 
@@ -349,10 +372,10 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	if before, _, err := s.TerminalFrame(t.Context(), scope, run.ID, after); err != nil || before.Run.State != domain.TerminalRunning {
 		t.Fatalf("during ledger delay state must still be running: %+v, %v", before, err)
 	}
-	if err := s.TerminalInput(t.Context(), scope, run.ID, domain.TerminalInput{Sequence: 2, Data: data}); !errors.Is(err, domain.PreconditionFailed) {
+	if err := s.TerminalInput(t.Context(), scope, run.ID, domain.TerminalInput{Sequence: 2, Data: data}, proof); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("input admitted after disconnect and before full settlement: %v", err)
 	}
-	if err := s.ResizeTerminal(t.Context(), scope, run.ID, resized); !errors.Is(err, domain.PreconditionFailed) {
+	if err := s.ResizeTerminal(t.Context(), scope, run.ID, resized, proof); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("resize admitted after disconnect and before full settlement: %v", err)
 	}
 	code := 0
@@ -375,15 +398,17 @@ func TestTerminalGatedLaunchScopedInputAndBoundedOutput(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(historyBefore, history) {
 		t.Fatalf("manual terminal emitted a chat message: %+v, %v", history.Items, err)
 	}
+	replayProof := prepareTerminal(t, s, scope, "reader")
+	newProof := prepareTerminal(t, s, scope, "main")
 	archived := true
 	if _, err := s.UpdateChannel(t.Context(), scope, domain.ScopeUpdate{Archived: &archived}, key("archive terminal channel")); err != nil {
 		t.Fatal(err)
 	}
-	replay, err = s.StartTerminal(t.Context(), scope, terminalStartRequest(), idem)
+	replay, err = s.StartTerminal(t.Context(), scope, terminalStartRequest(), replayProof, idem)
 	if err != nil || replay.ID != run.ID || opened.Load() != 1 {
 		t.Fatalf("archived terminal start replay = %+v, %v, opened = %d", replay, err, opened.Load())
 	}
-	if _, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), key("archived terminal launch")); !errors.Is(err, domain.Conflict) {
+	if _, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), newProof, key("archived terminal launch")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("archived new launch = %v", err)
 	}
 }
@@ -401,7 +426,7 @@ func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {
 		return handle, nil
 	}
 	s, _, scope := startTerminalService(t, 1, p)
-	run, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), key("terminal capacity"))
+	run, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), prepareTerminal(t, s, scope, "main"), key("terminal capacity"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,24 +442,25 @@ func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {
 	if err != nil || message.Message.ID == "" {
 		t.Fatalf("queue the explicit response behind the terminal: %+v, %v", message, err)
 	}
-	cancelled, err := s.CancelTerminal(t.Context(), scope, run.ID, key("申请取消"))
+	_, proof := watchTerminal(t, t.Context(), s, scope, run.ID, "main")
+	cancelled, err := s.CancelTerminal(t.Context(), scope, run.ID, proof, key("申请取消"))
 	if err != nil || cancelled.State != domain.TerminalCancelRequested {
 		t.Fatalf("cancel = %+v, %v", cancelled, err)
 	}
 	terminalReceive(t, handle.cancels)
-	if _, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), key("取消后另启")); !errors.Is(err, domain.Unavailable) {
+	if _, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), prepareTerminal(t, s, scope, "main"), key("取消后另启")); !errors.Is(err, domain.Unavailable) {
 		t.Fatalf("cancel request freed capacity: %v", err)
 	}
 
 	callbacks.Disconnected()
 	waitTerminalState(t, s, scope, run.ID, domain.TerminalUnknown)
 	p.inspect.Store(domain.ProcessAbsent)
-	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, key("等待本地回执")); !errors.Is(err, domain.PreconditionFailed) {
+	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, proof, key("等待本地回执")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("reconciliation overtook the original driver's receipt: %v", err)
 	}
 	p.inspect.Store(domain.ProcessMatching)
 	handle.result <- domain.TerminalExit{}
-	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, key("仍在运行的对账")); !errors.Is(err, domain.PreconditionFailed) {
+	if _, err := s.ReconcileTerminal(t.Context(), scope, run.ID, proof, key("仍在运行的对账")); !errors.Is(err, domain.PreconditionFailed) {
 		t.Fatalf("reconciled a matching process: %v", err)
 	}
 	select {
@@ -443,7 +469,7 @@ func TestTerminalUnknownAndCancellationHoldSchedulerCapacity(t *testing.T) {
 	case <-time.After(650 * time.Millisecond):
 	}
 	p.inspect.Store(domain.ProcessAbsent)
-	resolved, err := s.ReconcileTerminal(t.Context(), scope, run.ID, key("确认缺席"))
+	resolved, err := s.ReconcileTerminal(t.Context(), scope, run.ID, proof, key("确认缺席"))
 	if err != nil || resolved.State != domain.TerminalFailed || resolved.Code != nil || resolved.Signal != 0 {
 		t.Fatalf("absent with unobserved outcome = %+v, %v", resolved, err)
 	}
@@ -486,11 +512,20 @@ func TestTerminalRestartRetainsBoundLeaseForReconciliation(t *testing.T) {
 	if failed.Run.Lease.Bound() || failed.Run.Code != nil {
 		t.Fatalf("pre-gate launch has unexpected execution evidence: %+v", failed)
 	}
-	if _, err := restarted.StartTerminal(t.Context(), scope, terminalStartRequest(), key("绕过待对账运行")); !errors.Is(err, domain.Conflict) {
+	if _, err := restarted.StartTerminal(t.Context(), scope, terminalStartRequest(), prepareTerminal(t, restarted, scope, "main"), key("绕过待对账运行")); !errors.Is(err, domain.Conflict) {
 		t.Fatalf("started another run alongside the recovered lease: %v", err)
 	}
 	p.inspect.Store(domain.ProcessAbsent)
-	resolved, err := restarted.ReconcileTerminal(t.Context(), scope, bound.ID, key("终端身份核验"))
+	_, proof := watchTerminal(t, t.Context(), restarted, scope, bound.ID, "restarted")
+	if _, err := restarted.ReconcileTerminal(t.Context(), scope, bound.ID, proof, key("旁观不能对账")); !errors.Is(err, domain.Forbidden) {
+		t.Fatalf("reconciled without control: %v", err)
+	}
+	control, err := restarted.ControlTerminal(t.Context(), scope, bound.ID, "take", proof)
+	if err != nil || !control.Mine {
+		t.Fatalf("acquire after restart: %v", err)
+	}
+	proof.Generation = control.Generation
+	resolved, err := restarted.ReconcileTerminal(t.Context(), scope, bound.ID, proof, key("终端身份核验"))
 	if err != nil || resolved.State != domain.TerminalFailed {
 		t.Fatalf("recovered process release = %+v, %v", resolved, err)
 	}
@@ -507,12 +542,13 @@ func TestTerminalCancellationBeforeBindingWithdrawsPermit(t *testing.T) {
 		return nil, err
 	}
 	s, _, scope := startTerminalService(t, 1, p)
-	run, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), key("启动前取消"))
+	run, err := s.StartTerminal(t.Context(), scope, terminalStartRequest(), prepareTerminal(t, s, scope, "main"), key("启动前取消"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	terminalReceive(t, opening)
-	requested, err := s.CancelTerminal(t.Context(), scope, run.ID, key("撤回启动许可"))
+	_, proof := watchTerminal(t, t.Context(), s, scope, run.ID, "main")
+	requested, err := s.CancelTerminal(t.Context(), scope, run.ID, proof, key("撤回启动许可"))
 	if err != nil || requested.State != domain.TerminalCancelRequested {
 		t.Fatalf("pre-gate cancellation request = %+v, %v", requested, err)
 	}

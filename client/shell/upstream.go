@@ -91,7 +91,8 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out.URL.Host = ServerName
 	out.Trailer = nil
 	out.Header = make(http.Header)
-	for _, header := range []string{"Accept", "Content-Type", "Idempotency-Key", "Last-Event-ID", "Range"} {
+	for _, header := range []string{"Accept", "Content-Type", "Idempotency-Key", "Last-Event-ID", "Range",
+		"X-CT0X-Terminal-Window", "X-CT0X-Terminal-Stream", "X-CT0X-Terminal-Generation"} {
 		for _, value := range r.Header.Values(header) {
 			out.Header.Add(header, value)
 		}

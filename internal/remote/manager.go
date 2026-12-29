@@ -51,18 +51,25 @@ type host struct {
 	discovery io.Closer
 }
 
+type TerminalControl interface {
+	RemoteTerminalControl() bool
+	SetRemoteTerminalControl(bool)
+	RevokeTerminalDevice(string)
+}
+
 type Manager struct {
-	mu       sync.Mutex
-	active   sync.WaitGroup
-	monitor  *time.Timer
-	network  network
-	file     string
-	state    registry
-	business http.Handler
-	host     *host
-	invite   *invitation
-	problem  error
-	closed   bool
+	terminals TerminalControl
+	mu        sync.Mutex
+	active    sync.WaitGroup
+	monitor   *time.Timer
+	network   network
+	file      string
+	state     registry
+	business  http.Handler
+	host      *host
+	invite    *invitation
+	problem   error
+	closed    bool
 }
 
 var (
@@ -78,6 +85,7 @@ func New(dataDir string, business http.Handler) *Manager {
 
 func open(dataDir string, business http.Handler, n network) *Manager {
 	m := &Manager{network: n, file: filepath.Join(dataDir, "remote", "devices.json"), business: business}
+	m.terminals, _ = business.(TerminalControl)
 	data, err := os.ReadFile(m.file)
 	if errors.Is(err, os.ErrNotExist) {
 		return m
@@ -235,6 +243,9 @@ func (m *Manager) unbind() {
 		m.host.discovery.Close()
 		m.host = nil
 	}
+	if m.terminals != nil {
+		m.terminals.SetRemoteTerminalControl(false)
+	}
 }
 
 func (m *Manager) Close() error {
@@ -260,23 +271,28 @@ func (m *Manager) remove(id string) error {
 			}
 		}
 	}
+	if m.terminals != nil {
+		m.terminals.RevokeTerminalDevice(id)
+	}
 	return nil
 }
 
 type status struct {
-	Enabled      bool            `json:"enabled"`
-	Interface    string          `json:"interface"`
-	Interfaces   []lan.Interface `json:"interfaces"`
-	Devices      []device        `json:"devices"`
-	Pending      *device         `json:"pending,omitempty"`
-	InvitationID string          `json:"invitation_id,omitempty"`
-	ExpiresAt    string          `json:"expires_at,omitempty"`
-	Error        string          `json:"error,omitempty"`
+	TerminalControl bool            `json:"terminal_control"`
+	Enabled         bool            `json:"enabled"`
+	Interface       string          `json:"interface"`
+	Interfaces      []lan.Interface `json:"interfaces"`
+	Devices         []device        `json:"devices"`
+	Pending         *device         `json:"pending,omitempty"`
+	InvitationID    string          `json:"invitation_id,omitempty"`
+	ExpiresAt       string          `json:"expires_at,omitempty"`
+	Error           string          `json:"error,omitempty"`
 }
 
 func (m *Manager) status() status {
 	links, err := m.network.interfaces()
 	s := status{Enabled: m.monitor != nil, Interface: m.state.Interface, Interfaces: links, Devices: []device{}}
+	s.TerminalControl = m.terminals != nil && m.terminals.RemoteTerminalControl()
 	if s.Interfaces == nil {
 		s.Interfaces = []lan.Interface{}
 	}
@@ -333,6 +349,12 @@ func (m *Manager) manage(c command) (any, error) {
 			}
 		}
 		m.problem = nil
+	case "allow_terminal", "deny_terminal":
+		allow := c.Action == "allow_terminal"
+		if m.terminals == nil || allow && m.host == nil {
+			return nil, errors.New("请先在主机上开启局域网访问")
+		}
+		m.terminals.SetRemoteTerminalControl(allow)
 	case "remove":
 		return nil, m.remove(c.ID)
 	case "invite":
