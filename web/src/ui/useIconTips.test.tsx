@@ -284,6 +284,22 @@ it("只为明确允许点按的时间在点按后显示完整提示，悬停和�
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
+it("从搜索结果定位后，滚动触发的悬停不会覆盖键盘打开的发送时间", () => {
+  vi.useFakeTimers();
+  render(<div><Tools /></div>);
+  const time = screen.getByRole("button", { name: "18:25" });
+  const other = screen.getByRole("button", { name: "子区" });
+  time.focus();
+  fireEvent.click(time, { detail: 0 });
+  fireEvent.scroll(time.parentElement!);
+  fireEvent.pointerOut(time, { relatedTarget: other });
+  fireEvent.pointerOver(other, { relatedTarget: time });
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026/12/20 18:25:15");
+  time.blur();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 it("键盘打开原始时间后忽略未移动锚点的延迟聚焦滚动，真正移动或在其他区域滚动时仍关闭", () => {
   render(<div><Tools /></div>);
   const button = screen.getByRole("button", { name: "18:25" });

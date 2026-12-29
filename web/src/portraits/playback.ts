@@ -15,7 +15,8 @@ export function createPlayback() {
     members.set(member, group);
     const region = host.closest<HTMLElement>(".member-work, .member-work-summary, .live-progress, .member-row, .live-run");
     const target = region ?? host.closest("button") ?? host;
-    const priority = region?.matches(".member-work") ? Infinity : region?.matches(".live-progress") ? 2 : 1;
+    const priority = region?.matches(".member-work") ? Infinity : region?.matches(".live-progress") ? 2 :
+      host.closest(".avatar-group") ? 0 : 1;
     let pointed = active || target.matches(":hover") ? ++order : 0;
     let focused = target.contains(document.activeElement) ? ++order : 0;
     const candidate = { visible: true, rank: () => Math.max(priority, pointed, focused), setPlaying };

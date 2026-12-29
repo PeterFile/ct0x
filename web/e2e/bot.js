@@ -4,13 +4,10 @@ async page => {
   const button = (host, name) => by(host, "button", name);
   const field = (host, name) => by(host, "textbox", name);
   const settings = by(page, "region", "工作区设置");
-  const panel = page.locator("#channel-context");
+  const panel = by(page, "dialog", "频道成员");
   const home = by(page, "region", "Bot 工作区");
   const sidebar = page.locator("#project-list");
-  const manage = async () => {
-    await button(page, "频道侧栏").click();
-    await button(panel, "频道管理").click();
-  };
+  const manage = () => page.getByRole("button", { name: /^频道成员/ }).click();
   const save = async (trigger, method, path) => {
     const [response] = await Promise.all([
       page.waitForResponse(r => r.request().method() === method && new URL(r.url()).pathname.endsWith(path)),
@@ -146,9 +143,9 @@ async page => {
   await button(sidebar, "会话").click();
   await button(sidebar, "项目").click();
 
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", { name: /^(选用已有 Bot|将 Bot 加入频道)$/ });
   const selectBot = async label => {
-    await button(panel, "添加成员").click();
+    await button(panel, "添加 Bot").click();
     await by(page, "menuitem", "选用已有 Bot").click();
     await by(dialog, "searchbox", "搜索 Bot").fill(label);
     await button(dialog, label).click();
@@ -170,7 +167,7 @@ async page => {
   await selectBot(name);
   const first = await join(name);
   checkInherited(first);
-  await button(panel, "关闭详情").click();
+  await button(panel, "关闭成员列表").click();
   await button(page, "复审").click();
   await by(page, "heading", "复审").waitFor();
   await manage();
@@ -195,7 +192,7 @@ async page => {
   const original = await read(channel(first) + "/members");
   if (original.items.length !== 1 || original.items[0].id !== first.id) throw Error("复用 Bot 改变了原频道成员");
   checkInherited(original.items[0]);
-  await button(panel, "返回聊天").click();
+  await button(panel, "关闭成员列表").click();
   const input = field(page, "消息");
   await input.fill("@");
   await button(page, name + " " + localRole).click();
@@ -227,13 +224,14 @@ async page => {
   const reset = await save(button(editing, "保存频道配置"), "PATCH", "/members/" + second.id);
   checkInherited(reset);
   await editing.waitFor({ state: "hidden" });
-  await panel.getByRole("article").filter({ has: button(page, "设置 " + name + " 的 Agent") }).getByText(role, { exact: true }).waitFor();
+  await panel.getByRole("article").filter({ has: button(page, "设置 " + name + " 的 Agent") })
+    .getByText(role, { exact: true }).waitFor();
   await button(panel, "成员操作 " + name).click();
   await by(page, "menuitem", "将" + name + "移出频道").click();
   const left = await save(button(panel, "确认移出" + name), "DELETE", "/members/" + second.id);
   if (left.id !== second.id || left.status !== "left") throw Error("移出了错误的频道成员");
   await by(panel, "article", name + " 已退出").waitFor();
-  await button(panel, "返回聊天").click();
+  await button(panel, "关闭成员列表").click();
   await page.setViewportSize({ width: 1440, height: 900 });
 
   await button(sidebar, "Bot").click();
@@ -255,6 +253,7 @@ async page => {
     throw Error("再次加入频道时没有保留独立的成员记录");
   }
   await page.reload();
+  await manage();
   await button(panel, "设置 " + renamed + " 的 Agent").waitFor();
   await by(panel, "article", name + " 已退出").waitFor();
   await checkHistory();

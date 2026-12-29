@@ -74,17 +74,18 @@ export function ScrollRail(props: Props) {
       }
       if (list.dataset.rail !== mode) list.dataset.rail = mode;
       const margin = mode === "menu" ? 6 : 3;
-      const height = list.clientHeight;
+      const inset = mode === "turn" ? parseFloat(getComputedStyle(list).paddingTop) || 0 : 0;
+      const height = list.clientHeight - inset;
       const size = Math.max(0, height - 2 * margin);
       bar.style.height = `${size}px`;
       bubble.style.maxHeight = `${size}px`;
-      const content = list.scrollHeight;
+      const content = list.scrollHeight - inset;
       geometry = scrollThumb(height, content, size);
       host.hidden = geometry.range <= 0 || !size;
       if (host.hidden) { release(); return; }
       handle.style.height = `${geometry.length}px`;
       if (latest.current) {
-        const origin = list.getBoundingClientRect().top - list.scrollTop;
+        const origin = list.getBoundingClientRect().top + inset - list.scrollTop;
         const offset = (node: HTMLElement) => node.getBoundingClientRect().top - origin;
         const targets = latest.current(list);
         const height = Math.min(8, size / Math.max(targets.length, 1));

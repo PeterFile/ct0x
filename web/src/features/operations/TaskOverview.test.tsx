@@ -76,7 +76,7 @@ describe("TaskOverview", () => {
     expect(badge.contains(created)).toBe(false);
 
     const group = screen.getByRole("group", { name: "参与成员" });
-    const avatar = group.querySelector(".participant-stack-avatar .avatar-art");
+    const avatar = group.querySelector(".avatar-art");
     expect(avatar).toHaveAttribute("width", "32");
     expect(avatar).toHaveAttribute("height", "32");
     expect(avatar).toHaveAttribute("data-mood", mood);

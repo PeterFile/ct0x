@@ -17,13 +17,12 @@ import { AlertBanner } from "./ui/Alert";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
-import { Input } from "./ui/Input";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { AppShell, journalHint } from "./shell/AppShell";
-import { useChannelSpace } from "./shell/ChannelTools";
+import { useChannelSearch } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { DeadLetters } from "./features/chat/DeadLetters";
@@ -41,7 +40,8 @@ import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnsw
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
 import { Suggestions, type InspectionDestination } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
-import { MemberEditor, Members, Profiles } from "./features/members/People";
+import { ChannelMembers } from "./features/members/ChannelMembers";
+import { MemberEditor, Profiles } from "./features/members/People";
 import { SettingsExit } from "./shell/settingsExit";
 import { Bots, type BotTarget } from "./features/members/Bots";
 import { Schedules } from "./features/schedules/Schedules";
@@ -56,12 +56,13 @@ import { RemoteAccess } from "./features/workspace/RemoteAccess";
 import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
+import { ChannelSettings, type ChannelDraft } from "./features/workspace/ScopeSettings";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
-const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
+const contextPanels = { members: "频道设置", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const sidebarPanels = ["tasks", "members", "sessions", "terminal", "changes", "experiences", "skills"] as const;
 type SidebarPanel = typeof sidebarPanels[number];
@@ -119,15 +120,10 @@ function selectScope(current: Selection, { scope, source }: ReturnType<typeof re
 const singleLayout = "(width < 44rem)";
 const splitLayout = "(width < 70rem)";
 const threePaneLayout = "(width < 86rem)";
-const compactSearchLayout = "(width < 56rem)";
 
 function layoutCapacity(threePanes: boolean) {
   if (window.matchMedia?.(singleLayout).matches) return "single";
   return window.matchMedia?.(threePanes ? threePaneLayout : splitLayout).matches ? "split" : "full";
-}
-
-function compactSearchCapacity() {
-  return Boolean(window.matchMedia?.(compactSearchLayout).matches);
 }
 
 function subscribeLayout(onChange: () => void) {
@@ -136,12 +132,6 @@ function subscribeLayout(onChange: () => void) {
   return () => {
     for (const query of media) query?.removeEventListener("change", onChange);
   };
-}
-
-function subscribeCompactSearch(onChange: () => void) {
-  const media = window.matchMedia?.(compactSearchLayout);
-  media?.addEventListener("change", onChange);
-  return () => { media?.removeEventListener("change", onChange); };
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
@@ -182,7 +172,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const botTrigger = useRef<Element | null>(null);
   const botLink = useRef<{ params: URLSearchParams; index: number } | undefined>(undefined);
   const [catalogVisit, revisitCatalog] = useReducer((current: number) => current + 1, 0);
-  const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
+  const [membersPath, setMembersPath] = useState<string>();
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel | undefined>(initial.panel);
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
@@ -225,19 +215,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [subareaChannel, setSubareaChannel] = useState("");
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(initial.source ? 1 : 0);
-  const historyInput = useRef<HTMLInputElement>(null);
+  const [channelDrafts] = useState(() => new Map<string, ChannelDraft>());
   const [historySessions] = useState(() => new Map<string, HistorySession>());
-  const [searchInput, setSearchInput] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [searchRequest, setSearchRequest] = useState<{ path: string; term: string; ticket: number }>();
-  const searchComposing = useRef(false);
-  const searchDebounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const searchContext = useRef<{ path: string; panel?: ActivePanel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset" | "workspace") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, () => layoutCapacity(Boolean(panel && subareaView === "split" && selection.subareaId)));
-  const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
-  const { measure, space } = useChannelSpace();
   const { changes, status, activity, activityFresh } = useEvents(!directId && selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
@@ -316,7 +298,29 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
   }
 
-  const inlineSearch = !mobile && !compactSearch && space !== "narrow";
+  const channelVisible = !!path && !page && !bot && !inbox && !drawerOpen && (!mobile || pane === "chat");
+  const membersOpen = membersPath === path && channelVisible && (!mobile || !panel);
+  useLayoutEffect(() => {
+    if (!membersOpen && membersPath) setMembersPath(undefined);
+  }, [membersOpen, membersPath]);
+
+  function openMembers() {
+    setDrawerOpen(false);
+    setPane("chat");
+    if (mobile) closeContext();
+    setMembersPath(path);
+  }
+
+  const historyOpen = !!path && panel === "history";
+  const { historyInput, openSearch, closeSearch } = useChannelSearch(
+    channelVisible && !membersOpen && (!mobile || !panel || historyOpen),
+    historyOpen,
+    open => {
+      setFocusedMember(undefined);
+      setPanel(open ? "history" : undefined);
+      setPane("chat");
+    },
+  );
   const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const runTargets = useRunTargets(!scopeArchived && !page ? scope : undefined,
@@ -327,15 +331,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
-  const memberPanel = panel === "members";
+  const settingsPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
   const [scheduleEntry, setScheduleEntry] = useState<string | InspectionGrant>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
-  const loadMembers = memberPanel || !!editMember;
+  const loadMembers = membersOpen || !!editMember;
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
-  const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
+  const profiles = useCatalog<AgentProfile>(page === "profiles" || membersOpen ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
   const providers = useQuery<ProviderStatus[]>(page === "profiles" || bot || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + bindingRevision + revision("channel");
@@ -412,28 +416,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(selectionKey, next);
   }, [projectId, channelId, rememberedChannel, selection]);
 
-  function cancelSearch() {
-    if (searchDebounce.current !== undefined) {
-      clearTimeout(searchDebounce.current);
-      searchDebounce.current = undefined;
-    }
-  }
-
-  useLayoutEffect(() => {
-    searchContext.current = { path, panel, page, inlineSearch };
-  }, [path, panel, page, inlineSearch]);
-
-  useLayoutEffect(() => {
-    cancelSearch();
-    searchComposing.current = false;
-    setSearchInput(historySessions.get(path)?.input ?? "");
-    setSearchFocused(false);
-  }, [path, inlineSearch, historySessions]);
-
-  useEffect(() => {
-    cancelSearch();
-  }, [page, panel]);
-
   useLayoutEffect(() => {
     if (bot || page) return;
     const trigger = botTrigger.current;
@@ -483,8 +465,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
 
-  useEffect(() => cancelSearch, []);
-
   useEffect(() => subscribeJournal(updateJournal), []);
 
   function navigate(project_id?: string, channel_id?: string, origin?: string, channelsByProject = selection.channels, targetSubareaId?: string) {
@@ -506,6 +486,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function selectChat(next: Selection, nextPane: typeof pane, target?: Target) {
+    setMembersPath(undefined);
     setDrawerOpen(false);
     if (nextPane === "list" && !mobile) setSidebarCollapsed(false);
     writeLocal(selectionKey, next);
@@ -553,7 +534,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [projectId, channelId, openSubarea]);
 
   function scopeDeleted(deleted: Scope) {
-    markRemoved(deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id));
+    const removed = deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id);
+    markRemoved(removed);
+    for (const path of channelDrafts.keys()) {
+      if (path === removed || path.startsWith(removed + "/")) channelDrafts.delete(path);
+    }
     invalidate("reset");
     const channelsByProject = { ...selection.channels };
     if (!deleted.channel_id || channelsByProject[deleted.project_id] === deleted.channel_id) delete channelsByProject[deleted.project_id];
@@ -714,7 +699,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       function apply() {
         if (sameCatalog) revisitCatalog();
         restored.current = true;
-        cancelSearch();
         setPage(settings);
         setFocusedRun(undefined);
         if (returning || settings && view.direct === directId) return;
@@ -795,6 +779,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openTask(id: string) {
+    setMembersPath(undefined);
     if (panel !== "tasks" || detailArea !== id) setFocusedTask({ id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel("tasks");
@@ -810,6 +795,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function mentionMember(id: string) {
+    setMembersPath(undefined);
     setMention({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel(undefined);
@@ -831,63 +817,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(undefined);
     setFocusedMember(undefined);
     setJump({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
-  }
-
-  function runSearch(targetPath: string, term: string) {
-    const current = searchContext.current;
-    if (!targetPath || !current.inlineSearch || current.page || current.path !== targetPath) return;
-    setSearchFocused(false);
-    const sessionPage = historySessions.get(targetPath)?.page;
-    if (current.panel === "history" && sessionPage?.search === term && !sessionPage.cursors.length) return;
-    setFocusedMember(undefined);
-    setPanel("history");
-    setPane("chat");
-    setSearchRequest({ path: targetPath, term, ticket: ++ticket.current });
-  }
-
-  function scheduleSearch(targetPath: string, next: string) {
-    cancelSearch();
-    const term = next.trim();
-    if (!term) {
-      if (next) historySessions.set(targetPath, { input: next });
-      else historySessions.delete(targetPath);
-      setSearchRequest(current => current?.path === targetPath ? undefined : current);
-      setPanel(current => current === "history" ? undefined : current);
-      if (document.activeElement === historyInput.current) setSearchFocused(true);
-      return;
-    }
-    searchDebounce.current = setTimeout(() => {
-      searchDebounce.current = undefined;
-      runSearch(targetPath, term);
-    }, 200);
-  }
-
-  function submitSearch(value = searchInput) {
-    if (!path) return;
-    cancelSearch();
-    historySessions.set(path, { ...historySessions.get(path), input: value });
-    setSearchFocused(false);
-    setFocusedMember(undefined);
-    setPanel("history");
-    setPane("chat");
-    setSearchRequest({ path, term: value.trim(), ticket: ++ticket.current });
-  }
-
-  function clearSearch() {
-    cancelSearch();
-    if (path) historySessions.delete(path);
-    setSearchInput("");
-    setSearchRequest(undefined);
-    setSearchFocused(false);
-    if (panel === "history") closeContext();
-    historyInput.current?.focus({ preventScroll: true });
-  }
-
-  function closeSearch() {
-    cancelSearch();
-    closeContext();
-    if (inlineSearch) historyInput.current?.focus({ preventScroll: true });
-    setSearchFocused(false);
   }
 
   function closeContext() {
@@ -972,17 +901,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [sidebarPage]);
   const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
     {sidebarPanels.map(key => {
-      const label = key === "members" ? "频道管理" : channelPanels[key];
+      const label = channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "设置" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
             showSidebar(key);
           }
         }}>
-        <Icon name={key} size={16} />
+        <Icon name={key === "members" ? "settings" : key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
         {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
           <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
@@ -1091,8 +1020,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         !members.data?.some(member => member.id === activeTask.assignee_member_id && member.status === "active")} />,
     onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
-  const trimmedSearch = searchInput.trim();
-  const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? sidebarPage : undefined;
   const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
@@ -1203,7 +1130,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
       botVisit={botVisit} onBotTarget={openBot} leaveBot={leaveBot}
-      notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
+      notifications={notifications} onOpenMembers={path ? openMembers : undefined} workspace={workspace.data?.name} projects={availableProjects}
       conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
       currentSubarea={subareaId ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
@@ -1256,7 +1183,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></Button>
     </section> : null)}
     </>}
-    header={<header className="im-chat-header" ref={measure}>
+    header={<header className="im-chat-header">
       {!bot && expandSidebar}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? "项目"}</h2>}
@@ -1264,80 +1191,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        {inlineSearch && <div className="channel-search-wrap" onKeyDown={event => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || searchComposing.current) return;
-          event.preventDefault();
-          event.stopPropagation();
-          cancelSearch();
-          if (panel === "history") closeSearch();
-          else if (event.target !== historyInput.current) historyInput.current?.focus({ preventScroll: true });
-          else historyInput.current?.blur();
-          setSearchFocused(false);
-        }} onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setSearchFocused(false);
-            if (panel !== "history") cancelSearch();
-          }
-        }}>
-          <form role="search" className="channel-search-form" data-active={panel === "history" || searchFocused || undefined} onSubmit={event => {
-            event.preventDefault();
-            if (searchComposing.current) return;
-            submitSearch(searchInput);
-          }}>
-            <Input ref={historyInput} name="q" type="search" size="sm" className="channel-search-input" aria-label="搜索历史"
-              placeholder="搜索" value={searchInput} aria-description="搜索本频道和子区，空词按 Enter 查看最近消息"
-              onFocus={() => setSearchFocused(true)}
-              onClick={() => setSearchFocused(true)}
-              onCompositionStart={() => {
-                searchComposing.current = true;
-                cancelSearch();
-              }}
-              onCompositionEnd={event => {
-                searchComposing.current = false;
-                const next = event.currentTarget.value;
-                setSearchInput(next);
-                historySessions.set(path, { ...historySessions.get(path), input: next });
-                scheduleSearch(path, next);
-              }}
-              onChange={event => {
-                const next = event.currentTarget.value;
-                setSearchInput(next);
-                historySessions.set(path, { ...historySessions.get(path), input: next });
-                cancelSearch();
-                if (!searchComposing.current) scheduleSearch(path, next);
-              }}
-              trailing={searchInput || panel === "history" ?
-                <Button key="clear" type="button" variant="icon" className="channel-search-action" aria-label="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></Button> :
-                <Button key="submit" type="submit" variant="icon" className="channel-search-action" aria-label="查看最近消息"><Icon name="search" size={14} /></Button>} />
-          </form>
-          {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
-            {trimmedSearch ? <button type="button" aria-label={`立即搜索 ${trimmedSearch}`} aria-description="本频道，含子区"
-              onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
-              <Icon name="search" size={14} /><span>立即搜索</span><kbd>Enter</kbd>
-            </button> :
-              <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchInput(""); submitSearch(""); }}>
-                <Icon name="journal" size={14} /><span>本频道和子区的最近消息</span><kbd>Enter</kbd>
-              </button>
-            }
-            {savedSearch && <button type="button" aria-label={`返回上次结果，${savedSearch.search || "最近消息"}`}
-              onMouseDown={event => event.preventDefault()} onClick={() => {
-              cancelSearch();
-              setSearchFocused(false);
-              setPanel("history");
-              setPane("chat");
-            }}>
-              <Icon name="back" size={14} /><span>返回上次结果</span>
-              <small>{savedSearch.search && savedSearch.search === trimmedSearch ? "接着浏览" : savedSearch.search || "最近消息"}</small>
-            </button>}
-            <p className="channel-search-hint">输入自动模糊匹配　Esc 退出</p>
-          </div>}
-        </div>}
-        <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索"
-          variant="icon" className="channel-search-trigger" aria-expanded={panel === "history"}
-          onClick={() => {
-            if (panel === "history") historyInput.current?.focus({ preventScroll: true });
-            else { setPanel("history"); setPane("chat"); }
-          }}><Icon name="search" size={16} /></Button>
+        <ChannelMembers key={`${path}:members`} path={path} channelName={channel?.name} open={membersOpen}
+          onOpenChange={open => setMembersPath(open ? path : undefined)} botRevision={revision("bot")}
+          members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
+          onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
+          catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
+          providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
+        <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索" aria-keyshortcuts="Control+f Meta+f"
+          variant="icon" className="channel-search-trigger" aria-expanded={historyOpen}
+          onClick={event => openSearch(event.currentTarget)}><Icon name="search" size={16} /></Button>
         <Button type="button" ref={deadLetterButton} variant="icon" aria-label="死信中心" data-tip="死信" aria-haspopup="dialog"
           onClick={event => setDeadLetters({ path, trigger: event.currentTarget })}><Icon name="deadLetters" size={16} /></Button>
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
@@ -1374,11 +1236,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
       {renderChat(subareaId, false)}
     </aside> : undefined}
-    context={contextPanel === "history" && path ? <HistorySearch key={`${path}:history`} embedded={inlineSearch} path={path} members={members.data} channelName={channel?.name}
+    context={historyOpen ? <HistorySearch key={path} path={path} members={members.data} channelName={channel?.name}
       decisions={decisions.error || scopeArchived ? undefined : channelItems}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
-      inputRef={inlineSearch ? undefined : historyInput}
-      request={inlineSearch && searchRequest?.path === path ? searchRequest : undefined}
+      inputRef={historyInput}
       onClose={closeSearch} onJump={channelJump} onLocate={locateMessage} /> :
       scopedPage === "tasks" ? <div className="task-panel">
         {operationPanel}
@@ -1387,23 +1248,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        {memberPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
+        {settingsPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
           <h2>{contextPanels[contextPanel]}</h2>
         </>}
-        {memberPanel && <div className="member-actions" ref={setMemberActions}>
-          {channel && <Button variant="icon" type="button" data-tip="设置" aria-label="频道设置"
-            onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></Button>}
-        </div>}
         <Button type="button" variant="icon" aria-label={mobile ? "返回聊天" : "关闭详情"}
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></Button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name} botRevision={revision("bot")}
-            members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
-            onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
-            catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
-            providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
+        {settingsPanel && channel ? <ChannelSettings drafts={channelDrafts} channel={channel} path={path} parentArchived={!!project?.archived_at}
+          memberRevision={revision("member", scope) + revision("policy", scope)}
+          onManage={() => manageChannel.current?.(channel)} onMutation={() => invalidate("channel")} onOpenMembers={openMembers} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           null}
       </div>
@@ -1423,6 +1278,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         onEdit: id => setEditingAgent({ path, id }),
         onDocuments: item => openBot({ kind: "documents", id: item.id }),
         onHistory: member => {
+          setMembersPath(undefined);
           setFocusedMember({ path, member });
           setPanel("member");
           setPane("chat");

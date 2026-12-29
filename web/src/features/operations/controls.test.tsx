@@ -144,7 +144,7 @@ it("邀请时按 Agent 和厂商切换已保存模型，保留完整的多段名
   const save = vi.fn(async (_path: string, init: RequestInit) => Response.json({ ...editor, ...JSON.parse(String(init.body)) }));
   vi.stubGlobal("fetch", save);
   render(<Members path="/api/v1/projects/p/channels/c" profiles={profiles} providers={[]} members={[]} onMutation={vi.fn()} onMention={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const template = screen.getByRole("dialog", { name: "浏览模板" });
   expect(within(template).getByRole("group", { name: "pi east" })).toBeVisible();
@@ -221,7 +221,7 @@ it("邀请过程中预设已经归档，阻止保存旧身份并允许改为自�
   const panel = (items: AgentProfile[]) => <Members path="/channel" providers={[]} profiles={items} members={[]}
     onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(panel(profiles));
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   fireEvent.click(screen.getByText(profiles[1].name!));
   rerender(panel([profiles[0], { ...profiles[1], archived_at: created_at }]));

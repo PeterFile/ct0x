@@ -211,6 +211,10 @@ function rows(list: HTMLElement) {
   return list.querySelectorAll<HTMLElement>("[data-message], [data-turn]");
 }
 
+function readingTop(list: HTMLElement) {
+  return list.getBoundingClientRect().top + (Number.parseFloat(getComputedStyle(list).paddingTop) || 0);
+}
+
 export function captureReadingPosition(path: string) {
   const key = `aw:v1:position:${path}`;
   const position = readLocal<MessageAnchor | "latest">(key, "latest");
@@ -290,7 +294,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       remember("latest");
       return;
     }
-    const top = node.getBoundingClientRect().top;
+    const top = readingTop(node);
     for (const row of rows(node)) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom <= top) continue;
@@ -402,7 +406,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     for (const row of rows(node)) {
       if ("message" in anchor ? row.dataset.message !== anchor.message :
         row.dataset.turn !== anchor.turn || row.dataset.part !== anchor.part) continue;
-      node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+      node.scrollTop += row.getBoundingClientRect().top - readingTop(node) - anchor.offset;
       restoredTop.current = node.scrollTop;
       settledTop.current = node.scrollTop;
       if (node.clientHeight > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) remember("latest");

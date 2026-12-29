@@ -102,8 +102,8 @@ function GrantForm({ project, channels, grants, report, revision, write, disable
     {members.error && <AlertBanner size="sm" variant="danger" title={`成员读取失败。${members.error}`} />}
     {channel && !members.data && !members.error && <p role="status">正在读取频道成员…</p>}
     {channel && choices && !choices.length && <p>{reconfirm ?
-      "此频道没有原 Bot，请更换频道或先在频道管理中加入原 Bot。" : "请先在频道管理中加入 Bot。"}</p>}
-    {member && !target && <p>请先在频道管理中为此 Bot 指定具体模型。</p>}
+      "此频道没有原 Bot，请更换频道或点击频道顶部的头像组添加原 Bot。" : "请先点击频道顶部的头像组添加 Bot。"}</p>}
+    {member && !target && <p>请点击频道顶部的头像组，为此 Bot 指定具体模型。</p>}
     {target && <Budget target={target} report={report} />}
     {existing && <p>此 Bot 已获本项目的巡检授权。如需更换频道或模型，请先撤销原授权。</p>}
     <div className="suggestion-line suggestion-actions">

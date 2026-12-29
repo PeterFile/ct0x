@@ -57,7 +57,7 @@ it("参与者头像首次等待后立即切换姓名，打开成员列表后不�
   }
   render(<Participants />);
   const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
-  const [owner, member] = trigger.querySelectorAll(".participant-stack-avatar");
+  const [owner, member] = trigger.querySelectorAll(".avatar-art");
   fireEvent.pointerOver(owner);
   vi.advanceTimersByTime(299);
   expect(screen.queryByRole("tooltip")).toBeNull();
@@ -122,8 +122,8 @@ it("2-4 名参与成员仅内联展示重叠头像且无文字或溢出角标，
   const trigger = within(group).getByRole("button", { name: "查看参与成员，共 3 人" });
   expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
   expect(trigger).toHaveAttribute("aria-expanded", "false");
-  expect(trigger.querySelectorAll(".participant-stack-avatar")).toHaveLength(3);
-  expect(trigger.querySelector(".participant-stack-overflow")).toBeNull();
+  expect(trigger.querySelectorAll(".avatar-art")).toHaveLength(3);
+  expect(trigger).not.toHaveTextContent(/\+\d+/);
   expect(group).not.toHaveTextContent(/成员1|成员2|成员3|负责人|协作成员|执行中|执行失败/);
   expect(screen.queryByRole("dialog", { name: "参与成员" })).toBeNull();
 
@@ -171,16 +171,14 @@ it("6 名参与成员仅显示 4 个叠放头像与 +2 溢出角标，浮层展�
   render(<TaskParticipants task={baseTask} activity={activity} context={context} />);
 
   const trigger = screen.getByRole("button", { name: "查看参与成员，共 6 人" });
-  const avatars = trigger.querySelectorAll(".participant-stack-avatar");
+  const avatars = trigger.querySelectorAll(".avatar-art");
   expect(avatars).toHaveLength(4);
-  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("width", "32");
-  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("height", "32");
-  expect(avatars[0].querySelector(".avatar-art")).toHaveAttribute("data-mood", "working");
-  expect(avatars[1]).toHaveClass("participant-stack-avatar-missing");
-  expect(avatars[1].querySelector(".avatar-art")).toBeTruthy();
-  expect(avatars[1].querySelector(".avatar-art")).not.toHaveAttribute("data-mood");
-  const overflow = trigger.querySelector(".participant-stack-overflow");
-  expect(overflow).toHaveTextContent("+2");
+  expect(avatars[0]).toHaveAttribute("width", "32");
+  expect(avatars[0]).toHaveAttribute("height", "32");
+  expect(avatars[0]).toHaveAttribute("data-mood", "working");
+  expect(avatars[1]).not.toHaveAttribute("data-shape");
+  expect(avatars[1]).not.toHaveAttribute("data-mood");
+  expect(trigger).toHaveTextContent("+2");
 
   fireEvent.click(trigger);
   const popover = screen.getByRole("dialog", { name: "参与成员" });
@@ -319,7 +317,7 @@ it.each([
   });
   render(<TaskParticipants task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
 
-  const arts = screen.getByRole("button", { name: "查看参与成员，共 2 人" }).querySelectorAll(".participant-stack-avatar .avatar-art");
+  const arts = screen.getByRole("button", { name: "查看参与成员，共 2 人" }).querySelectorAll(".avatar-art");
   expect(arts).toHaveLength(2);
   for (const art of arts) {
     expect(art).toHaveAttribute("width", "32");
@@ -368,13 +366,13 @@ it("任务详情成员组头像仅在进入任务时播放一次对应动作，�
   );
 
   const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
-  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(2));
+  await waitFor(() => expect(trigger.querySelectorAll(".avatar-art > svg")).toHaveLength(2));
   expect(pending.size).toBe(2);
 
   act(() => { advance(160); });
-  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0));
+  await waitFor(() => expect(trigger.querySelectorAll(".avatar-art > svg")).toHaveLength(0));
   expect(pending.size).toBe(0);
-  for (const art of trigger.querySelectorAll(".participant-stack-avatar .avatar-art")) {
+  for (const art of trigger.querySelectorAll(".avatar-art")) {
     expect(art).not.toHaveAttribute("data-mood");
   }
 
@@ -386,7 +384,7 @@ it("任务详情成员组头像仅在进入任务时播放一次对应动作，�
       <TaskParticipants task={{ ...blockedTask }} activity={activity} context={context} />
     </MemberIdentities>,
   );
-  expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0);
+  expect(trigger.querySelectorAll(".avatar-art > svg")).toHaveLength(0);
   expect(pending.size).toBe(0);
 
   const nextTask: TaskDetails = { ...blockedTask, id: "t2", status: "completed" };
@@ -395,8 +393,8 @@ it("任务详情成员组头像仅在进入任务时播放一次对应动作，�
       <TaskParticipants task={nextTask} activity={activity} context={context} />
     </MemberIdentities>,
   );
-  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(2));
+  await waitFor(() => expect(trigger.querySelectorAll(".avatar-art > svg")).toHaveLength(2));
   act(() => { advance(160); });
-  await waitFor(() => expect(trigger.querySelectorAll(".participant-stack-avatar .avatar-art > svg")).toHaveLength(0));
+  await waitFor(() => expect(trigger.querySelectorAll(".avatar-art > svg")).toHaveLength(0));
   expect(pending.size).toBe(0);
 });

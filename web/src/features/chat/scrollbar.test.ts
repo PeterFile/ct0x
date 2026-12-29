@@ -78,7 +78,8 @@ describe("scrollbar stability and main chat auto-hide styles", () => {
     const contextHeader = ruleBody(shell, ".im-chat-header, .im-context-header");
     expect(contextHeader).toMatch(/height:\s*var\(--header-height\)/);
     expect(contextHeader).toMatch(/padding-inline:\s*14px\s+10px/);
-    expect(contextHeader).toMatch(/border-bottom:\s*var\(--border-rule\)/);
+    expect(contextHeader).not.toContain("border-bottom");
+    expect(ruleBody(shell, ".im-context-header")).toMatch(/border-bottom:\s*var\(--border-rule\)/);
 
     const opsTitle = ruleBody(operations, ".im-context .ops-title");
     expect(opsTitle).toMatch(/min-height:\s*calc\(var\(--header-height\)\s*-\s*var\(--rule-width\)\)/);

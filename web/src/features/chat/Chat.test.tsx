@@ -2925,7 +2925,7 @@ it("消息流跨消息悬停热切换同一时刻仅开一张只读卡，输入�
   expect(fetcher.mock.calls.length).toBe(callsAfterLoad);
 });
 
-it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡只显示日期", async () => {
+it.each([0, 44])("顶栏遮挡 %ipx 时对话刻度按提问定位，优先显示原问题的回复，拖动气泡只显示日期", async inset => {
   const observers = new Set<() => void>();
   vi.stubGlobal("ResizeObserver", class {
     constructor(readonly update: () => void) {}
@@ -2940,17 +2940,18 @@ it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡�
   openChat();
   const row = (await screen.findByText("能发布吗")).closest("article")!;
   const list = screen.getByRole("region", { name: "消息时间线" });
+  list.style.paddingTop = inset + "px";
   let top = 0;
   Object.defineProperties(list, {
     clientWidth: { value: 400 },
-    clientHeight: { value: 200 },
-    scrollHeight: { value: 900 },
+    clientHeight: { value: 200 + inset },
+    scrollHeight: { value: 900 + inset },
     scrollTop: { get: () => top, set: n => { top = Math.min(n, 700); } },
   });
-  row.getBoundingClientRect = () => new DOMRect(0, 60 - top, 400, 80);
+  row.getBoundingClientRect = () => new DOMRect(0, inset + 60 - top, 400, 80);
   const dates = within(list).getAllByRole("separator");
-  dates[0].getBoundingClientRect = () => new DOMRect(0, 10 - top, 400, 20);
-  dates[1].getBoundingClientRect = () => new DOMRect(0, 410 - top, 400, 20);
+  dates[0].getBoundingClientRect = () => new DOMRect(0, inset + 10 - top, 400, 20);
+  dates[1].getBoundingClientRect = () => new DOMRect(0, inset + 410 - top, 400, 20);
   act(() => { observers.forEach(update => update()); });
   const mark = within(list).getByRole("button", { name: "跳转到第 1 轮提问" });
   act(() => list.focus());
@@ -2976,6 +2977,7 @@ it("对话刻度按提问定位，优先显示原问题的回复，拖动气泡�
   fireEvent.pointerLeave(mark);
   const thumb = list.querySelector<HTMLElement>(".scroll-thumb")!;
   const track = thumb.parentElement!;
+  expect(track.style.height).toBe("194px");
   track.setPointerCapture = vi.fn();
   fireEvent.pointerDown(thumb, { pointerId: 1, button: 0, clientY: 20 });
   expect(screen.getByRole("tooltip")).toHaveTextContent("2026年12月2日");

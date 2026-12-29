@@ -32,7 +32,7 @@ function stripComments(source: string): string {
 }
 
 function inScope(rel: string): boolean {
-  return scopedDirs.some(prefix => rel.startsWith(prefix));
+  return rel === "avatar-group.css" || scopedDirs.some(prefix => rel.startsWith(prefix));
 }
 
 function splitRadiusParts(value: string): string[] {
@@ -135,8 +135,8 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     .map(file => ({ rel: relative(srcRoot, file).replaceAll("\\", "/"), file }))
     .filter(entry => inScope(entry.rel));
 
-  it("enforces token-only radii and explicit corner-shape: round exemptions across all 58 scoped stylesheets", () => {
-    expect(scopedCssFiles.length).toBe(58);
+  it("enforces token-only radii and explicit corner-shape: round exemptions across all 59 scoped stylesheets", () => {
+    expect(scopedCssFiles.length).toBe(59);
 
     const rawRadiusViolations: string[] = [];
     const missingRoundExemptions: string[] = [];
@@ -170,7 +170,7 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     expect(missingRoundExemptions).toEqual([]);
     expect(readBorderRadius("features/operations/sessions.css", ".session-history li::before")).toBe("50%");
     expect(readBorderRadius("features/operations/task-participants.css", ".participant-avatar .status-mark")).toBe("50%");
-    expect(readBorderRadius("features/operations/task-participants.css", ".participant-stack-overflow")).toBe("var(--radius-pill)");
+    expect(readBorderRadius("avatar-group.css", ".avatar-group > span")).toBe("var(--radius-pill)");
     expect(readBorderRadius("features/workspace/project-tree.css", ".tree-bot[data-unread] .tree-bot-avatar::after")).toBe("50%");
   });
 

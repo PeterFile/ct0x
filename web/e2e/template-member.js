@@ -82,10 +82,9 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await row.waitFor();
   await button(settings, "返回工作区").click();
-  await button(page, "频道侧栏").click();
-  const panel = page.locator("#channel-context");
-  await button(panel, "频道管理").click();
-  await button(panel, "添加成员").click();
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
+  await button(panel, "添加 Bot").click();
   await page.getByRole("menuitem", { name: "浏览模板", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索模板", exact: true });
   await search.fill(name);

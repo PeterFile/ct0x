@@ -37,8 +37,8 @@ Group related content with alignment and spacing. Use a hairline between regions
 | Keyboard focus | `--color-selected-strong` | `#3a3a42` | Keep focus distinct even on a selected row. |
 
 - **Text.** Use `--color-heading` for headings and the current item, `--color-text` for body copy, `--color-secondary` for explanations and `--color-muted` for timestamps and inactive navigation. On lighter popovers, use at least the secondary tone for explanations. Maintain at least 4.5:1 contrast for normal text against its actual background.
-- **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Use solid fills and static status marks. Keep gradients, glow, blinking dots and colored edge stripes out of the interface. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
-- **Edges.** Use `--border-rule` below headers and `--border-strong` around floating panels. Apply `corner-shape: superellipse(1.5)` from `tokens.css` to rounded rectangular boxes, with an `@supports` fallback to `round` and slightly smaller radii (`4 / 6 / 8 / 14 / 16 / 20 / 20px`) on engines without `corner-shape`. Exempt circular elements (`50%`) and pills (`--radius-pill` or `rounded-full`) with explicit `corner-shape: round`. Reserve pills for counts and leave ordinary labels and group headings unboxed.
+- **Accents.** Use `--color-link` for links. Give a form one primary action with `--color-brand` at rest and `--color-brand-hover` on hover. In task rows, color only the status mark. Keep names neutral. Use solid fills and static status marks. Reserve gradient masks for fading messages under floating conversation headers. Avoid decorative gradients, glow, blinking dots and colored edge stripes. Let avatars, file additions and deletions, and syntax highlighting carry their own colors.
+- **Edges.** Leave floating conversation headers borderless. Use `--border-rule` below other headers and `--border-strong` around floating panels. Apply `corner-shape: superellipse(1.5)` from `tokens.css` to rounded rectangular boxes, with an `@supports` fallback to `round` and slightly smaller radii (`4 / 6 / 8 / 14 / 16 / 20 / 20px`) on engines without `corner-shape`. Exempt circular elements (`50%`) and pills (`--radius-pill` or `rounded-full`) with explicit `corner-shape: round`. Reserve pills for counts and leave ordinary labels and group headings unboxed.
 
 | Role | Token | Superellipse | Fallback |
 | --- | --- | --- | --- |
@@ -79,9 +79,9 @@ The [app shell](web/src/shell/AppShell.tsx) gives the project tree, channel, spl
 On desktop, treat the conversation and right pane as one continuous work area. Round the exposed outer corners and use a single internal divider. Avoid shadows around individual columns. Reduce outer margins on small screens to preserve reading width.
 
 - **Project tree.** Place the workspace name and project actions at the top and settings at the bottom. Keep a text label for the inbox. Show the pending write notice only while a write lacks confirmation. Indent channels under projects. Show only the current subarea beneath its parent channel.
-- **Channel header.** Keep the name visible. Shorten the description before hiding controls for search, subareas or the right pane. Show search results in the right pane with enough context to recognize a match. Open the result in its source channel or subarea and let the user dismiss the highlight.
+- **Channel header.** Keep the title and controls clear as messages fade under them. Show up to four active member avatars and the remaining count. Open the roster from the group and keep **添加 Bot** below the scrolling list. Ctrl+F or Cmd+F opens channel search in the right pane. Open the result in its source channel or subarea and let the user dismiss the highlight.
 - **Subareas.** Open a searchable list below the header button. Lead with the title and latest message. Put participants and time second. A subarea fills the conversation pane by default. In split view, leave an 8px gap between conversations and round the exposed top corners. Each conversation keeps its own composer, draft, unread count and reading position.
-- **Right pane.** Open on tasks. Give tasks, channel management, sessions, project changes, experience and skills one row of icon tabs and one close button. Keep the width stable across tabs. Reuse the visible subarea composer when its task details open.
+- **Right pane.** Open on tasks. Give tasks, channel settings, sessions, project changes, experience and skills one row of icon tabs and one close button. Keep the width stable across tabs. Reuse the visible subarea composer when its task details open.
 
 Keep the current message in view as the window narrows. These rules in [App.tsx](web/src/App.tsx) and [shell.css](web/src/shell/shell.css) apply together.
 
@@ -91,7 +91,7 @@ Keep the current message in view as the window narrows. These rules in [App.tsx]
 | Below 86rem with a split subarea and the right pane open | Hide the project tree. Keep the channel, subarea and details visible. |
 | Below 70rem with either additional pane open | Hide the tree. Restore it when only the conversation remains and space permits. |
 | At least 44rem and below 64rem with all three content panes open | Stack the channel above the subarea on the left. Keep details on the right. |
-| Below 56rem | Collapse channel search to an icon. |
+| Below 56rem | Show the channel search icon. Also show it on touch devices and when the conversation is narrower than 500px. |
 | Below 44rem | Show one page at a time. Open subareas full page and restore the split preference when space returns. |
 
 Drag a [divider](web/src/shell/PaneDivider.tsx) or move it in 16px steps with the arrow keys. Double-click or press Enter to reset that pane. Remember the two widths separately. A temporary width constraint must preserve both preferences. Keep a stable inset inside scrolling lists. Align the composer with the message text even when an overlay scrollbar appears.

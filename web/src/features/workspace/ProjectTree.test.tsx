@@ -583,7 +583,7 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
   ]);
 });
 
-it("频道设置放弃草稿后立即前往添加成员，退场结束不会重复跳转", async () => {
+it("频道设置放弃草稿后等待弹窗退场，再打开频道成员", async () => {
   const onOpenMembers = vi.fn();
   vi.stubGlobal("fetch", async (url: string) => Response.json(url.includes("/members") ? { items: [] } : {}));
   renderProjects(<ProjectTree projects={projects} projectId="p1" channels={channels} channelId="c1" onOpenMembers={onOpenMembers}
@@ -595,7 +595,7 @@ it("频道设置放弃草稿后立即前往添加成员，退场结束不会重�
   fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
   expect(onOpenMembers).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "放弃并前往" }));
-  expect(onOpenMembers).toHaveBeenCalledOnce();
+  expect(onOpenMembers).not.toHaveBeenCalled();
   expect(dialog).toBeInTheDocument();
   await act(async () => finish());
   expect(dialog).not.toBeInTheDocument();

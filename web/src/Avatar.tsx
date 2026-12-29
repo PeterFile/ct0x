@@ -5,6 +5,7 @@ import type { DirectChat, Member } from "./api/types";
 import { Icon } from "./Icon";
 import { memberLabels } from "./memberLabels";
 import { Portrait, type AvatarMood } from "./portraits/Portrait";
+import "./avatar-group.css";
 
 export { Portrait, type AvatarMood };
 export { defaultAppearance, readAppearance, readAvatarDraft, resolveAppearance, saveAppearance, shapes, storedAppearance, tints, type Appearance } from "./portraits/appearance";
@@ -60,8 +61,15 @@ export function AdminMark() {
   </span>;
 }
 
-export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: {
-  id: string; size?: number; kind?: "member" | "user" | "system"; mood?: AvatarMood; pointer?: { x: number; y: number } | null; once?: boolean | string;
+type AvatarPerson = {
+  id: string;
+  kind?: "member" | "user" | "system";
+  mood?: AvatarMood;
+  once?: boolean | string;
+};
+
+export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: AvatarPerson & {
+  size?: number; pointer?: { x: number; y: number } | null;
 }) {
   const identity = useIdentity(id);
   if (kind === "member") return <Portrait appearance={identity} size={size} mood={mood} seed={id} pointer={pointer} once={once} />;
@@ -75,4 +83,23 @@ export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: 
       <path d="M9 27h4m14 0h4" stroke="#ffaba7" strokeWidth="2"/>
     </> : <path fill="#fff" d="M20 6c2 10 4 12 14 14-10 2-12 4-14 14-2-10-4-12-14-14 10-2 12-4 14-14" />}
   </svg>;
+}
+
+export function AvatarGroup({ people, size = 32, max = 4 }: {
+  people: readonly (AvatarPerson & { name?: string })[]; size?: number; max?: number;
+}) {
+  if (!people.length) return null;
+  const visible = people.slice(0, max);
+  const extra = people.length - visible.length;
+  const center = (visible.length + Number(extra > 0) - 1) / 2;
+  const position = (index: number) => ({ transform: `translateX(calc(${index - center} * var(--avatar-spread)))` });
+  return <span className="avatar-group" data-tip-group aria-hidden="true" style={{ fontSize: size }}>
+    {visible.map(({ name, ...person }, index) =>
+      <span key={person.id} className="avatar-group-face" data-avatar-name={name} data-kind={person.kind} style={position(index)}>
+        <Avatar {...person} size={size} />
+      </span>)}
+    {extra > 0 && <span className="avatar-group-count" style={position(visible.length)}>
+      <span>+{extra}</span>
+    </span>}
+  </span>;
 }

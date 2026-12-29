@@ -117,7 +117,6 @@ export function AppShell({
     if (prior.destination === destination) return;
     if (!pageId && prior.listOnly && projectsVisible && document.activeElement?.closest("#project-list")) return;
     if (!pageId && chatVisible && document.activeElement?.matches(".composer-line textarea")) return;
-    if (!pageId && headerVisible && (contextId === "history" || sectionId === "channel-chat") && document.activeElement?.matches(".channel-search-input input")) return;
     if (returnRoute.current) {
       const trigger = shell.current?.querySelector<HTMLElement>(`[data-route="${returnRoute.current}"]`)
         ?? shell.current?.querySelector<HTMLElement>('[data-route="providers"]');
@@ -135,7 +134,7 @@ export function AppShell({
     } else if (section && !section.contains(document.activeElement)) {
       section.focus({ preventScroll: true });
     }
-  }, [pageId, destination, sectionId, chatVisible, headerVisible, contextId, listOnly, projectsVisible]);
+  }, [pageId, destination, sectionId, chatVisible, listOnly, projectsVisible]);
 
   function navButton(item: ShellNavigation) {
     const detail = item.id === "journal" ? journalHint : undefined;
@@ -167,7 +166,7 @@ export function AppShell({
     data-subarea-split={subareaVisible || undefined} data-sidebar={drawer ? "drawer" : projectsVisible ? "open" : "hidden"}
     onMouseDownCapture={event => {
       if (!narrow && event.target instanceof Element && document.activeElement?.matches(".composer-line textarea") &&
-        event.target.closest(".channel-nav > button:not(.channel-search), .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
+        event.target.closest(".channel-nav > button, .channel-tabs > button, .im-context-header > button, .history-header > button, .ops-title > button, .im-subarea-split-header > .subarea-split-actions > button")) event.preventDefault();
     }}
     onKeyDown={event => {
       if (searchComposing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;

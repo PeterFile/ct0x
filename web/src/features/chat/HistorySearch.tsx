@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
+import { memo, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from "react";
 import { Avatar, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import { query } from "../../api/client";
@@ -180,20 +180,19 @@ function searchMarks(list: HTMLElement): ScrollMark[] {
 }
 
 type SearchPage = { search: string; cursors: string[] };
-export type HistorySession = { input?: string; page?: SearchPage; scrollTop?: number; selected?: string; revealSelected?: boolean; ticket?: number };
+export type HistorySession = { input?: string; page?: SearchPage; scrollTop?: number; selected?: string; revealSelected?: boolean };
 
-export function HistorySearch({ path, revision, onJump, onLocate, tasks, members, decisions, channelName, inputRef, sessions, embedded, request, onClose }: {
+export function HistorySearch({ path, revision, onJump, onLocate, tasks, members, decisions, channelName, inputRef, sessions, onClose }: {
   path: string; revision: number; onJump: (id: string) => void; members?: Member[]; channelName?: string;
   decisions?: Decision[];
   onLocate?: (message: Message) => void; tasks?: ReadonlyMap<string, Task>;
   inputRef?: Ref<HTMLInputElement>; sessions?: Map<string, HistorySession>;
-  embedded?: boolean; request?: { term: string; ticket: number }; onClose?: () => void;
+  onClose?: () => void;
 }) {
   const questions = useMemo(() => new Map(decisions?.map(item => [item.source_message_id, item])), [decisions]);
   const [initial] = useState(() => sessions?.get(path));
-  const [initialRequest] = useState(() => request && request.ticket !== initial?.ticket ? request : undefined);
   const [input, setInput] = useState(() => initial?.input ?? "");
-  const [page, setPage] = useState<SearchPage | undefined>(() => initialRequest ? { search: initialRequest.term, cursors: [] } : initial?.page);
+  const [page, setPage] = useState(initial?.page);
   const [attempt, retry] = useReducer(n => n + 1, 0);
   const panel = useRef<HTMLDivElement>(null);
   usePanelEntrance(panel, true, "center");
@@ -201,8 +200,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
   const composing = useRef(false);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pageRef = useRef<SearchPage | undefined>(page);
-  const handledTicket = useRef<number | undefined>(initialRequest?.ticket ?? initial?.ticket);
-  const restored = !initialRequest && initial?.page === page ? initial : undefined;
+  const restored = initial?.page === page ? initial : undefined;
   const search = page?.search;
   const before = page?.cursors.at(-1);
   const url = search === undefined ? "" : query(`${path}/history`, { q: search, fuzzy: search ? "1" : undefined, before, limit: 50 });
@@ -221,13 +219,13 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     if (sessions) sessions.set(path, { ...sessions.get(path), ...values });
   }
 
-  function show(next: SearchPage, ticket?: number) {
-    remember({ page: next, scrollTop: 0, selected: undefined, revealSelected: false, ...(ticket === undefined ? {} : { ticket }) });
+  function show(next: SearchPage) {
+    remember({ page: next, scrollTop: 0, selected: undefined, revealSelected: false });
     setPage(next);
   }
 
   function clearPage(extra?: HistorySession) {
-    remember({ ...extra, page: undefined, scrollTop: 0, selected: undefined, revealSelected: false, ticket: handledTicket.current });
+    remember({ ...extra, page: undefined, scrollTop: 0, selected: undefined, revealSelected: false });
     setPage(undefined);
   }
 
@@ -256,31 +254,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     pageRef.current = page;
   }, [page]);
 
-  useLayoutEffect(() => {
-    composing.current = false;
-    if (!embedded && sessions) setInput(sessions.get(path)?.input ?? "");
-    return cancelDebounce;
-  }, [embedded, path, sessions]);
-
-  useLayoutEffect(() => {
-    if (!initialRequest || !sessions) return;
-    if (sessions.get(path)?.ticket === initialRequest.ticket) return;
-    sessions.set(path, {
-      ...sessions.get(path),
-      page: { search: initialRequest.term, cursors: [] },
-      scrollTop: 0,
-      selected: undefined,
-      revealSelected: false,
-      ticket: initialRequest.ticket,
-    });
-  }, [initialRequest, path, sessions]);
-
-  useEffect(() => {
-    if (!request || request.ticket === handledTicket.current) return;
-    handledTicket.current = request.ticket;
-    if (request.term === search && !before) retry();
-    show({ search: request.term, cursors: [] }, request.ticket);
-  }, [request, search, before]);
+  useLayoutEffect(() => cancelDebounce, []);
 
   const ready = !!data;
   useLayoutEffect(() => {
@@ -290,31 +264,31 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     if (restored?.revealSelected) list.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest" });
   }, [ready, restored, page]);
 
-  const term = embedded ? sessions?.get(path)?.input?.trim() : input.trim();
-  const different = search !== undefined && term !== undefined && search !== term;
-  const title = embedded ? channelName : channelName ? `搜索 #${channelName}` : "搜索历史";
+  const different = search !== undefined && search !== input.trim();
+  const title = channelName ? `搜索 #${channelName}` : "搜索历史";
   const queryLabel = different ? search || "最近消息" : "";
   const count = data?.items?.length ?? 0;
   const paged = Boolean(before || data?.next_cursor);
   const empty = paged ? "本页没有匹配消息" : "没有匹配消息";
-  const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : embedded ? empty : ""
+  const summary = data ? count ? `${paged ? "本页 " : ""}${count} 条结果` : ""
     : search !== undefined && !error ? "正在搜索…" : "";
   const refreshing = "revision" in result && result.revision !== queryRevision;
-  return <div ref={panel} className="history-search" data-embedded={embedded || undefined}
+  return <div ref={panel} className="history-search"
     onKeyDown={event => {
-      if (!onClose || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
-      event.preventDefault();
+      if (!onClose || event.key !== "Escape") return;
       event.stopPropagation();
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || composing.current) return;
+      event.preventDefault();
       cancelDebounce();
       onClose();
     }}>
     <header className="history-header">
-      <h2>{title || "搜索结果"}{queryLabel && <span tabIndex={0}> {queryLabel}</span>}</h2>
+      <h2>{title}{queryLabel && <span tabIndex={0}> {queryLabel}</span>}</h2>
       {summary && <p role="status">{summary}</p>}
-      {onClose && <Button type="button" variant="icon" aria-label={embedded ? "收起搜索结果" : "关闭搜索，保留输入"}
+      {onClose && <Button type="button" variant="icon" aria-label="关闭搜索，保留输入"
         onClick={onClose}><Icon name="close" size={16} /></Button>}
     </header>
-    {!embedded && <form role="search" onSubmit={event => {
+    <form role="search" onSubmit={event => {
       event.preventDefault();
       if (composing.current) return;
       cancelDebounce();
@@ -347,14 +321,14 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
           clearInput();
         }}><Icon name="close" size={16} /></Button>} />
       {!input && <Button key="submit" type="submit" variant="ghost" className="history-recent"><Icon name="search" size={14} />最近消息</Button>}
-    </form>}
+    </form>
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
       <ScrollRail key={search} mode="hit" marks={searchMarks} />
       {error && <AlertBanner size="sm" variant="danger"
         title={<>{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</>}
         action={{ label: refreshing ? "正在重试…" : "重试搜索", onClick: retry, disabled: refreshing }} />}
-      {search === undefined && !embedded && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
+      {search === undefined && <p className="history-empty">含子区，输入自动模糊匹配。空词按 Enter 查看最近消息。</p>}
       {data && <>
         {data.items?.length ? <>
           {data.items.map(message => {
@@ -382,7 +356,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
               </span>
             </button>;
           })}
-        </> : !embedded && <EmptyState compact variant="no-results" className="px-2" title={empty} />}
+        </> : <EmptyState compact variant="no-results" className="px-2" title={empty} />}
         {page && <CursorPagination aria-label="搜索结果分页"
           previous={before ? { onClick: () => show({ ...page, cursors: page.cursors.slice(0, -1) }) } : undefined}
           next={data.next_cursor ? { onClick: () => show({ ...page, cursors: [...page.cursors, data.next_cursor] }) } : undefined} />}
