@@ -5,7 +5,8 @@ async page => {
   const field = (host, name) => by(host, "textbox", name);
   const settings = by(page, "region", "工作区设置");
   const panel = page.locator("#channel-context");
-  const workspace = settings.locator("#workspace-page");
+  const home = by(page, "region", "Bot 工作区");
+  const sidebar = page.locator("#project-list");
   const manage = async () => {
     await button(page, "频道侧栏").click();
     await button(panel, "频道管理").click();
@@ -36,15 +37,24 @@ async page => {
     if (overflow) throw Error(stage + " 横向溢出，宽度 " + width);
   };
   const chooseAvatar = async (shape, tint) => {
-    await button(settings, "选择头像").click();
-    await by(page, "radio", shape).check();
-    await by(page, "radio", tint).check();
-    await button(page, "收起头像选项").click();
-    await by(settings, "img", "预览 " + tint + shape).waitFor();
+    await by(home, "radio", shape).check();
+    await by(home, "radio", tint).check();
+    await by(home, "img", "预览 " + tint + shape).waitFor();
   };
   const chooseModel = async (host, model) => {
-    await host.getByRole("button", { name: /^选择 Agent/ }).click();
+    const trigger = host.getByRole("button", { name: /^选择 Agent/ });
+    await trigger.click();
     const picker = by(page, "dialog", "选择 Agent 和模型");
+    await button(picker, "test").waitFor();
+    if (host === home) {
+      await picker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+      const anchor = await trigger.boundingBox();
+      const box = await picker.boundingBox();
+      if (!anchor || !box || await settings.isVisible() || box.x >= anchor.x + anchor.width || box.x + box.width <= anchor.x ||
+          Math.min(Math.abs(anchor.y - box.y - box.height), Math.abs(box.y - anchor.y - anchor.height)) > 12) {
+        throw Error("Agent 选择器脱离首页 Bot 表单");
+      }
+    }
     await button(picker, "test").click();
     if (model) {
       await button(picker, "自定义模型").click();
@@ -56,59 +66,85 @@ async page => {
   const name = "林星";
   const role = "核对原文和页码";
   const localRole = "复核引用日期";
-  const article = name => by(settings, "article", name);
-  const openBots = async () => {
-    await button(page, "工作区设置").click();
-    await button(settings, "Bot 与模板").click();
+  const editBot = async () => {
+    await button(sidebar, "管理 " + name).click();
+    await by(page, "menuitem", "编辑 Bot").click();
   };
-  const closeSettings = () => button(settings, "返回工作区").click();
+  const changeName = async value => {
+    const input = field(home, "名称");
+    const controls = [input, field(home, "角色"), home.getByRole("button", { name: /^选择 Agent/ }), field(home, "技能")];
+    const positions = () => Promise.all(controls.map(control => control.evaluate(el => el.getBoundingClientRect().top)));
+    await input.focus();
+    await page.evaluate(() => document.fonts.ready);
+    const before = await positions();
+    await input.fill(value);
+    await home.getByText("未保存", { exact: true }).waitFor();
+    const after = await positions();
+    if (before.some((top, i) => top !== after[i])) throw Error("未保存提示改变了 Bot 表单位置");
+  };
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "项目").click();
   await button(page, "群").click();
-  await openBots();
-  await button(settings, "从模板创建").click();
-  await by(settings, "searchbox", "搜索模板").fill("资料");
-  await button(settings, "资料校对").click();
-  if (await field(settings, "名称").inputValue() !== "资料校对" || await field(settings, "角色").inputValue() !== role ||
-      !await button(settings, "移除 review").isVisible() || await field(settings, "技能").inputValue() !== "") {
+  await button(sidebar, "返回会话").click();
+  await button(sidebar, "Bot").click();
+  await button(sidebar, "从模板创建").click();
+  await by(home, "searchbox", "搜索模板").fill("资料");
+  await button(home, "资料校对").click();
+  if (await field(home, "名称").inputValue() !== "资料校对" || await field(home, "角色").inputValue() !== role ||
+      !await button(home, "移除 review").isVisible() || await field(home, "技能").inputValue() !== "") {
     throw Error("未预填模板的名称、角色和技能");
   }
-  await field(settings, "名称").fill(name);
+  await changeName(name);
   await chooseAvatar("星星", "蓝色");
-  for (const width of [1440, 1200, 900, 390]) await capture("bot-form", width, workspace);
-  const saveBot = button(settings, "创建 Bot");
+  for (const width of [1440, 1200, 900, 390]) await capture("bot-form", width, home);
+  await button(home, "返回 Bot 列表").click();
+  const resume = button(home, "继续编辑");
+  await resume.waitFor();
+  const tint = by(home, "radio", "蓝色");
+  if (!await tint.isChecked() || await tint.evaluate(el => getComputedStyle(el).opacity !== "0")) {
+    throw Error("离开确认时原生单选框遮住头像选项或丢失已选颜色");
+  }
+  await resume.click();
+  await by(home, "img", "预览 蓝色星星").waitFor();
+  const saveBot = button(home, "创建 Bot");
   const bot = await save(saveBot, "POST", "/api/v1/bots");
   if (!bot.id || !bot.workspace_id || !bot.template_profile_id || bot.name !== name || bot.role !== role ||
       bot.provider_id !== "test" || bot.model !== "proofread" || bot.skills?.join() !== "review" ||
       bot.avatar?.shape !== "star" || bot.avatar.tint !== "blue") throw Error("模板创建的 Bot 身份或资料不符");
-  await article(name).waitFor();
-  await button(settings, "新建 Bot").click();
-  await field(settings, "名称").fill("小叶");
-  await field(settings, "角色").fill("汇总审阅意见");
-  await chooseModel(settings);
+  await button(sidebar, name).waitFor();
+  await capture("bots", 390, sidebar);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button(sidebar, "新建 Bot").click();
+  await changeName("小叶");
+  await field(home, "角色").fill("汇总审阅意见");
+  await chooseModel(home);
   const blank = await save(saveBot, "POST", "/api/v1/bots");
   if (!blank.id || blank.id === bot.id || blank.name !== "小叶" || blank.role !== "汇总审阅意见" || blank.template_profile_id ||
       blank.provider_id !== "test" || blank.model || blank.skills?.length) throw Error("空白 Bot 混入模板资料");
-  await article("小叶").waitFor();
-  await capture("bots", 390, workspace);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await by(settings, "tab", "预设模板").click();
-  await button(article("资料校对"), "编辑模板").click();
+  await button(sidebar, "小叶").waitFor();
+  await capture("bots", 1440, sidebar);
+  await button(sidebar, "工作区设置").click();
+  if (await settings.getByRole("button", { name: /Bot 管理|Bot 与模板/ }).count()) throw Error("设置仍有重复的 Bot 入口");
+  await button(settings, "预设模板").click();
+  const templateRow = by(settings, "article", "资料校对");
+  await button(templateRow, "编辑模板").click();
   await field(settings, "角色").fill("只查新稿");
   await button(settings, "移除 review").click();
   await field(settings, "技能").fill("draft");
   const template = await save(button(settings, "保存更改"), "PUT", "/agent-profiles/" + bot.template_profile_id);
   if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");
-  await article("资料校对").waitFor();
-  await by(settings, "tab", "Bot").click();
-  await article(name).waitFor();
+  await templateRow.waitFor();
+  await button(settings, "返回工作区").click();
+  await editBot();
+  await field(home, "角色").waitFor();
   await page.reload();
-  await article(name).getByText(role, { exact: true }).waitFor();
+  if (await field(home, "角色").inputValue() !== role) throw Error("刷新 Bot 编辑页后角色改变");
   const persisted = await read("bots/" + bot.id);
   if (persisted.id !== bot.id || persisted.role !== role || persisted.skills?.join() !== "review" ||
       persisted.avatar?.shape !== "star" || persisted.avatar.tint !== "blue") throw Error("改模板后 Bot 资料发生变化");
-  await capture("bots", 1440, workspace);
-  await closeSettings();
+  await button(home, "返回 Bot 列表").click();
+  await button(sidebar, "会话").click();
+  await button(sidebar, "项目").click();
 
   const dialog = page.getByRole("dialog");
   const selectBot = async label => {
@@ -190,7 +226,8 @@ async page => {
   await modelOverride.click();
   const reset = await save(button(editing, "保存频道配置"), "PATCH", "/members/" + second.id);
   checkInherited(reset);
-  await panel.getByText(role, { exact: true }).waitFor();
+  await editing.waitFor({ state: "hidden" });
+  await panel.getByRole("article").filter({ has: button(page, "设置 " + name + " 的 Agent") }).getByText(role, { exact: true }).waitFor();
   await button(panel, "成员操作 " + name).click();
   await by(page, "menuitem", "将" + name + "移出频道").click();
   const left = await save(button(panel, "确认移出" + name), "DELETE", "/members/" + second.id);
@@ -199,19 +236,18 @@ async page => {
   await button(panel, "返回聊天").click();
   await page.setViewportSize({ width: 1440, height: 900 });
 
-  await openBots();
-  await button(article(name), "编辑 Bot").click();
+  await button(sidebar, "Bot").click();
+  await editBot();
   const renamed = "林青";
-  await field(settings, "名称").fill(renamed);
+  await changeName(renamed);
   await chooseAvatar("叶子", "绿色");
-  const updated = await save(button(settings, "保存更改"), "PUT", "/bots/" + bot.id);
+  const updated = await save(button(home, "保存更改"), "PUT", "/bots/" + bot.id);
   if (updated.id !== bot.id || updated.name !== renamed || updated.avatar?.shape !== "leaf" ||
       updated.avatar.tint !== "green") throw Error("修改 Bot 身份或头像失败");
-  await article(renamed).waitFor();
+  await button(sidebar, renamed).waitFor();
   const active = await read(channel(first) + "/members");
   if (active.items.length !== 1 || active.items[0].id !== first.id || active.items[0].name !== renamed ||
       active.items[0].avatar?.shape !== "leaf") throw Error("仍在原频道的 Bot 没有同步最新身份");
-  await closeSettings();
   await manage();
   await selectBot(renamed);
   const rejoined = await join(renamed);

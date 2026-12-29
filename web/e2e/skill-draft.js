@@ -54,7 +54,7 @@ async page => {
   }
   const promotion = page.getByText("提升为全局技能", { exact: true });
   await promotion.press("Enter");
-  const agree = page.getByRole("checkbox", { name: "确认允许在全局技能库复用此正文" });
+  const agree = page.getByRole("switch", { name: "确认允许在全局技能库复用此正文" });
   const promote = button("确认提升");
   await promote.click();
   if (await agree.isChecked() || !await agree.evaluate(n => n === document.activeElement) || posts.length !== 1) throw Error("缺少全局许可仍能提交");

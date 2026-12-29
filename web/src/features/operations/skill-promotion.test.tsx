@@ -19,25 +19,25 @@ it("后台刷新同一草稿时保持展开和原选择，重新核实前不允�
   const { rerender } = render(panel());
   fireEvent.click(await screen.findByRole("button", { name: "audit 项目草稿" }));
   fireEvent.click(await screen.findByText("提升为全局技能"));
-  const check = screen.getByRole("checkbox");
-  fireEvent.click(check);
+  const toggle = screen.getByRole("switch");
+  fireEvent.click(toggle);
   revision++;
   rerender(panel());
-  expect(check).toBeVisible();
-  expect(check).toBeDisabled();
+  expect(toggle).toBeVisible();
+  expect(toggle).toBeDisabled();
   const action = screen.getByRole("button", { name: "确认提升" });
   expect(action).toBeDisabled();
   fireEvent.submit(action.closest("form")!);
   await act(async () => complete(draft));
-  expect(check).toBeEnabled();
-  expect(check).toBeChecked();
+  expect(toggle).toBeEnabled();
+  expect(toggle).toBeChecked();
   expect(action).toBeEnabled();
   revision++;
   rerender(panel());
   await screen.findByText("已替换");
-  expect(check).not.toBeInTheDocument();
+  expect(toggle).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("提升为全局技能"));
-  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("switch")).not.toBeChecked();
   expect(request.mock.calls.filter(([url]) => url === "/api/v1/skills")).toHaveLength(0);
 });
 
@@ -95,7 +95,7 @@ it("频道分开保留未提交名称与原文，切回后核对回执和新快�
   expect(writes()).toEqual([[path, { method: "POST", body: { ...scope, name: "audit", content } }]]);
   complete(saved);
   expect(await screen.findByText("技能草稿已保存。")).toBeVisible();
-  const retry = await screen.findByRole("button", { name: "重新读取技能快照" });
+  const retry = await screen.findByRole("button", { name: "重新读取技能详情" });
   detail = true;
   fireEvent.click(retry);
   expect((await screen.findByLabelText("技能正文")).textContent).toBe(saved.content);
@@ -122,35 +122,43 @@ it("直接提交不能越过全局授权，归档再恢复必须重新核对", a
   fireEvent.click(await screen.findByText("提升为全局技能"));
   const submit = () => screen.getByRole("button", { name: "确认提升" });
   fireEvent.submit(submit().closest("form")!);
-  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.click(screen.getByRole("switch"));
   rerender(panel(true));
   fireEvent.click(screen.getByText("提升为全局技能"));
   expect(submit()).toBeDisabled();
   rerender(panel(false));
   fireEvent.click(screen.getByText("提升为全局技能"));
-  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(screen.getByRole("switch")).not.toBeChecked();
   fireEvent.click(submit());
   await waitFor(() => expect(request.mock.calls.filter(([, op]) => op?.method === "POST")).toHaveLength(0));
 });
 
-it("全局可按关键字查快照，空范围和未命中分开，草稿入口说明按需展开", async () => {
-  const read = vi.fn(async () => ({ items: [] }));
-  render(<OperationsPanel section="skills" revision={0} members={[]} request={read as ApiRequest} />);
+it("全局无技能时隐藏搜索栏与问答说明并展示导入入口，有技能时可按关键词筛选", async () => {
+  let empty = true;
+  const item: SkillSnapshot = {
+    id: "global-1", name: "review", description: "核查技能", source: "user", source_uri: "user/review",
+    content_sha256: "sha", created_at: "2026-12-01T10:00:00Z",
+  };
+  const read = vi.fn(async (url: string) => ({
+    items: empty || url.includes("q=%E6%97%A0%E7%BB%93%E6%9E%9C") ? [] : [item],
+  }));
+  const view = render(<OperationsPanel section="skills" revision={0} members={[]} request={read as ApiRequest} />);
   const list = within(screen.getByRole("region", { name: "技能列表" }));
-  expect(await list.findByText("本页暂无可见的技能。")).toBeVisible();
-  expect(list.queryByRole("heading", { name: "技能列表" })).toBeNull();
-  const hint = list.getByText(/频道侧栏打开「项目技能」/);
-  expect(hint).not.toBeVisible();
-  fireEvent.click(list.getByText("在哪里新建草稿"));
-  expect(hint).toBeVisible();
+  expect(await list.findByText("暂无技能")).toBeVisible();
+  expect(list.queryByRole("searchbox")).toBeNull();
+  expect(list.queryByText("在哪里新建草稿")).toBeNull();
   expect(list.queryByRole("button", { name: "新建技能草稿" })).toBeNull();
-  fireEvent.change(list.getByRole("searchbox"), { target: { value: "  无结果 " } });
-  fireEvent.click(list.getByRole("button", { name: "搜索技能" }));
-  expect(await list.findByText("本页没有匹配的技能。")).toBeVisible();
-  expect(list.getByRole("searchbox")).toHaveValue("无结果");
+  expect(list.getByRole("button", { name: "导入技能" })).toBeVisible();
+  empty = false;
+  view.rerender(<OperationsPanel section="skills" revision={1} members={[]} request={read as ApiRequest} />);
+  const search = await list.findByRole("searchbox", { name: "搜索技能" });
+  fireEvent.change(search, { target: { value: "  无结果 " } });
+  fireEvent.submit(search.closest("form")!);
+  expect(await list.findByText("没有匹配的技能")).toBeVisible();
+  expect(list.getByRole("button", { name: "清除筛选" })).toBeVisible();
 });
 
-it("同名快照切换时核实范围，正文为空与未提供分开，切换不保留旧授权", async () => {
+it("同名技能切换时核实范围，正文为空与未提供分开，切换不保留旧授权", async () => {
   const scope = { project_id: "p", channel_id: "c" };
   const one = { ...scope, id: "1", name: "整理", source: "project_draft", content: "  原始正文\n  两个空格" };
   const two = { ...one, id: "2", content: "", conflict: true };
@@ -168,25 +176,25 @@ it("同名快照切换时核实范围，正文为空与未提供分开，切换�
   const detail = within(screen.getByRole("region", { name: "技能详情" }));
   expect((await detail.findByLabelText("技能正文")).textContent).toBe(one.content);
   fireEvent.click(detail.getByText("提升为全局技能"));
-  fireEvent.click(detail.getByRole("checkbox"));
-  expect(detail.getByRole("checkbox")).toBeChecked();
+  fireEvent.click(detail.getByRole("switch"));
+  expect(detail.getByRole("switch")).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "整理 项目草稿 名称冲突" }));
-  expect(await detail.findByRole("alert")).toHaveTextContent("快照与所选技能或当前范围不符");
+  expect(await detail.findByRole("alert")).toHaveTextContent("技能内容与所选项目或当前范围不符");
   expect(detail.queryByLabelText("技能正文")).toBeNull();
   expect(detail.queryByText("提升为全局技能")).toBeNull();
   invalid = false;
-  fireEvent.click(detail.getByRole("button", { name: "重新读取技能快照" }));
+  fireEvent.click(detail.getByRole("button", { name: "重新读取技能详情" }));
   expect(await detail.findByLabelText("技能正文")).toBeEmptyDOMElement();
   fireEvent.click(detail.getByText("提升为全局技能"));
-  expect(detail.getByRole("checkbox")).not.toBeChecked();
+  expect(detail.getByRole("switch")).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "整理 用户安装 来源缺失" }));
   expect(await detail.findByText("来源缺失")).toBeVisible();
-  expect(detail.queryByText(/快照保留|提升为全局技能/)).toBeNull();
+  expect(detail.queryByText(/已保留当前版本|提升为全局技能/)).toBeNull();
   expect(detail.queryByLabelText("技能正文")).toBeNull();
   expect(read).toHaveBeenCalledTimes(5);
 });
 
-it("在技能列表和详情区分归档版本，并显示可用于加载的快照 ID", async () => {
+it("在技能列表和详情区分归档版本，并显示可用于加载的版本 ID", async () => {
   const archived = {
     id: "archived-csv", name: "csv-check", description: "CSV checks", source: "project_draft",
     source_uri: "export/project-draft/csv-check/SKILL.md", content_sha256: "content-sha",
@@ -200,10 +208,10 @@ it("在技能列表和详情区分归档版本，并显示可用于加载的快�
   render(<OperationsPanel section="skills" scope={{ project_id: "export", channel_id: "csv" }}
     revision={0} members={[]} request={request as ApiRequest} />);
   const row = await screen.findByRole("button", { name: "csv-check 项目草稿 来源缺失" });
-  expect(row).not.toHaveTextContent("快照保留");
+  expect(row).not.toHaveTextContent("已保留当前版本");
   fireEvent.click(row);
-  expect(await screen.findByText("此版本需按快照 ID 加载。")).toBeVisible();
-  expect(screen.getByText("来源缺失 快照保留")).toBeVisible();
+  expect(await screen.findByText("此版本需按版本 ID 加载。")).toBeVisible();
+  expect(screen.getByText("来源缺失，已保留当前版本")).toBeVisible();
   expect(screen.getByText(archived.id)).not.toBeVisible();
   fireEvent.click(screen.getByText("查看技术标识"));
   expect(screen.getByText(archived.id)).toBeVisible();
@@ -238,7 +246,7 @@ it("将所选频道草稿的范围和版本 ID 发给全局技能提升入口", 
   render(<OperationsPanel section="skills" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
   fireEvent.click(await screen.findByRole("button", { name: "csv-check 项目草稿" }));
   fireEvent.click(await screen.findByText("提升为全局技能"));
-  fireEvent.click(screen.getByLabelText("确认允许在全局技能库复用此正文"));
+  fireEvent.click(screen.getByRole("switch", { name: "确认允许在全局技能库复用此正文" }));
   fireEvent.click(screen.getByRole("button", { name: "确认提升" }));
   expect(await screen.findByText("已保存为全局复用技能。")).toBeVisible();
   const source = await screen.findByText(promoted.source_uri);

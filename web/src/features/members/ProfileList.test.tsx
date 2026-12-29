@@ -57,6 +57,23 @@ it("读取、失败、旧列表和真正空态互斥，保留原始配置、长�
   expect(screen.getAllByRole("button", { name: "新建模板" })).toHaveLength(1);
 });
 
+it("刷新模板链接后打开指定编辑器，返回时保留搜索条件和来源焦点", () => {
+  history.replaceState(null, "", "/#aw?page=bots&tab=profiles&q=复核&profile=second");
+  try {
+    const props = { providers: [], onMutation: vi.fn() };
+    const { rerender } = render(<Profiles {...props} />);
+    rerender(<Profiles {...props} profiles={[first, second]} />);
+    expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("复核");
+    fireEvent.click(screen.getByRole("button", { name: "返回模板列表" }));
+    expect(screen.getByRole("searchbox", { name: "搜索模板" })).toHaveValue("复核");
+    expect(screen.queryByRole("article", { name: first.name })).toBeNull();
+    expect(row(second.name).getByRole("button", { name: "编辑模板" })).toHaveFocus();
+    expect(Object.fromEntries(new URLSearchParams(location.hash.slice(4)))).toEqual({
+      page: "bots", tab: "profiles", q: "复核",
+    });
+  } finally { history.replaceState(null, "", "/"); }
+});
+
 it("归档确认先聚焦取消，错误只留在原目标下，切换、取消与回焦都不写入", async () => {
   const save = vi.fn(async () => Response.json({ error: { message: "模板正在使用" } }, { status: 409 }));
   vi.stubGlobal("fetch", save);

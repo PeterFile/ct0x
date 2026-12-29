@@ -9,6 +9,8 @@ import { Button } from "../../ui/Button";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Icon } from "../../Icon";
+import { Avatar } from "../../Avatar";
+import { recipientNames } from "../chat/mentions";
 import { ContextMenu, type ContextMenuGroup } from "../../ui/ContextMenu";
 import { Input } from "../../ui/Input";
 import { formatDateTime, formatShortDateTime, timestamp } from "../../ui/format";
@@ -21,7 +23,7 @@ import { ProfileSummary } from "../members/ProfileSummary";
 import { pendingWrites, subscribeJournal } from "../../api/client";
 import { validModel } from "../../api/executorSwitch";
 import type {
-  Attempt, AttemptInput, ChannelTodo, Decision, Member, Scope,
+  Attempt, AttemptInput, ChannelTodo, Decision, Scope,
   Task, TaskDetails, WorkDelegation,
 } from "../../api/types";
 import {
@@ -154,7 +156,7 @@ export function Tasks({ context, write }: ViewProps) {
     showTaskMenu(item, event.currentTarget);
   }
 
-  const membersById = new Map<string, Member>(context.members.map(member => [member.id, member]));
+  const membersById = recipientNames(context.members);
   const tasks = page.data?.items ?? [];
   const selectedTitle = tasks.find(item => item.id === selected)?.title;
   const mismatch = detail.data && (detail.data.id !== selected || detail.data.project_id !== context.scope?.project_id ||
@@ -184,9 +186,9 @@ export function Tasks({ context, write }: ViewProps) {
   const filteredItems = q ? rows.filter(item => {
     const task = "task" in item ? item.task : undefined;
     const taskId = "task" in item ? item.task.id : item.todo.task_id;
-    const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+    const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.recipient;
     const titles = taskId ? linkedTitles.get(taskId) : undefined;
-    return [item.title, task?.description, owner, item.label, "todo" in item || titles ? "待办" : "", ...(titles ?? [])]
+    return [item.title, taskId && "#" + taskId, task?.description, owner, item.label, "todo" in item || titles ? "待办" : "", ...(titles ?? [])]
       .filter(Boolean).join(" ").toLocaleLowerCase().includes(q);
   }) : rows;
   const groups = new Map<string, typeof rows>([
@@ -209,11 +211,13 @@ export function Tasks({ context, write }: ViewProps) {
       const task = "task" in item ? item.task : undefined;
       const taskId = "task" in item ? item.task.id : item.todo.task_id;
       const created = shortTimestamp(item.created);
-      const time = created && <time dateTime={item.created}>{compactTime(item.created!, created)}</time>;
-      const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.name;
+      const time = created && <time dateTime={item.created}>{"todo" in item ? compactTime(item.created!, created) : created}</time>;
+      const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.recipient;
       const label = `${item.title} ${item.label}`;
       const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
-      const info = [label, owner && `负责人 ${owner}`, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`].filter(Boolean).join(" ");
+      const ownerLabel = task?.assignee_member_id && (owner ? `负责人 ${owner}` : "负责人不可见");
+      const info = [label, ownerLabel, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`,
+        taskId && `任务编号 ${taskId}`].filter(Boolean).join(" ");
       const status = ["running", "queued", "completed", "stopped"].includes(item.state) ? "" :
         item.state === "waiting_answer" ? "需答" : item.label;
       if ("todo" in item) {
@@ -227,16 +231,23 @@ export function Tasks({ context, write }: ViewProps) {
       }
       const current = item.task;
       entries.push(<li className="task-row" key={current.id}>
-        <button type="button" aria-label={label} aria-description={info}
+        <button type="button" aria-label={label} aria-description={info} title={info}
           aria-pressed={selected === current.id} data-menu-open={taskMenu?.task.id === current.id || undefined}
           onClick={() => setSelected(current.id)}
           onContextMenu={event => openTaskContextMenu(current, event)}
           onKeyDown={event => handleTaskRowKeyDown(current, event)}>
           <span>
-            <StatusMark state={item.state} />
             <span className="ops-pick-title">{item.title}</span>
-            {status && <span className="task-row-note">{status}</span>}
+            <span className="task-row-note">
+              {status}<StatusMark state={item.state} />
+            </span>
+          </span>
+          <span className="task-row-meta">
             {time}
+            <code>#{current.id.length > 12 ? current.id.slice(0, 8) : current.id}</code>
+            {current.assignee_member_id && <span>
+              <Avatar id={current.assignee_member_id} size={20} kind={owner ? "member" : "system"} />
+            </span>}
           </span>
         </button>
         <Button type="button" variant="icon" className="task-row-menu" aria-label={`任务操作 ${current.title}`}

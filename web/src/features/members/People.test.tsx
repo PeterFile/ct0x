@@ -255,7 +255,7 @@ it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色�
   pick("添加成员");
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   const name = screen.getByLabelText("名称");
-  pick("添加技能（选填）");
+  pick("添加技能");
   expect(screen.queryByText("未保存")).toBeNull();
   fireEvent.change(screen.getByLabelText("技能"), { target: { value: " 设计，校对,\n写作 " } });
   expect(screen.getByLabelText("技能")).toHaveValue("写作 ");
@@ -347,7 +347,7 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   fireEvent.change(name, { target: { value: "蓝鲸" } });
   fireEvent.change(screen.getByLabelText("角色"), { target: { value: "开发" } });
   expect(screen.queryByRole("textbox", { name: "技能" })).toBeNull();
-  pick("添加技能（选填）");
+  pick("添加技能");
   expect(screen.getByRole("textbox", { name: "技能" })).toHaveFocus();
   fireEvent.change(screen.getByLabelText(/技能/), { target: { value: "go，sqlite" } });
   fireEvent.click(pickerTrigger());
@@ -848,7 +848,7 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   });
 });
 
-it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提示", () => {
+it("更换 Agent 清空模型和强度，Pi 的本地和自定义模型都不显示 HTTP 提醒", () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
     model: "atlas", thinking_level: "high", created_at, updated_at: created_at,
@@ -861,10 +861,15 @@ it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提
   pick("Pi");
   expect(screen.queryByRole("group", { name: "推理级别" })).toBeNull();
   pick("local/demo");
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   pick(/自定义模型/);
-  expect(screen.getByLabelText("模型 ID")).toBeVisible();
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  const custom = screen.getByLabelText("模型 ID");
+  expect(custom).toHaveValue("local/demo");
+  fireEvent.change(custom, { target: { value: "local/new" } });
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
+  pick("应用选择");
+  expect(pickerTrigger()).toHaveTextContent("Pi local/new 默认推理");
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
 });
 
 it("统一搜索跨 Agent 查找多段模型 ID，取消恢复原配置，确认才回填", () => {

@@ -11,8 +11,8 @@ async page => {
   });
   await button("工作区设置").click();
   await page.locator('[data-provider-key="agent:test"]').click();
-  const select = page.getByRole("combobox", { name: "Test 版本与路径" });
-  const save = button("保存选择");
+  const select = page.getByRole("combobox", { name: "版本与路径" });
+  const save = button("保存版本");
   const draft = page.locator(".provider-selector");
   const settled = async () => page.locator('.provider-selector[data-changed="false"]').waitFor();
   const submit = async expected => {
@@ -33,15 +33,16 @@ async page => {
   await draft.getByText(/已保存，下次执行生效。/).waitFor();
   const unchecked = draft.getByRole("status").filter({ hasText: "版本选择已保存，下次执行生效。检测尚未完成。" });
   await unchecked.waitFor();
-  await page.getByText("检测详情与回执", { exact: true }).click();
+  await page.getByText("诊断详情", { exact: true }).click();
   const report = page.locator(".provider-inspection");
   await report.getByText("/provider/b", { exact: true }).waitFor();
-  if (await page.getByText(/选择已保存/).count() !== 1 || !await report.getByText("2", { exact: true }).isVisible() ||
-      !await report.getByText("未检测", { exact: true }).isVisible() || !await page.getByText("未知", { exact: true }).isVisible()) {
+  const fact = key => report.locator("dt").filter({ hasText: key }).locator("+ dd");
+  if (await page.getByText(/选择已保存/).count() !== 1 || await fact("检测版本").innerText() !== "2" ||
+      await fact("连通性").innerText() !== "未检测" || await fact("账户状态").innerText() !== "未知") {
     throw Error("选择保存回执重复或本机检测与账户状态不符");
   }
   await page.screenshot({ path: "provider-unchecked.png" });
-  await button("返回服务商列表").click();
+  await button("返回服务商").click();
   await page.locator('[data-provider-key="agent:test"]').click();
   await select.waitFor();
   if (await select.inputValue() !== "/provider/b" || await save.isEnabled()) throw Error("指定版本没有保留或可重复保存");

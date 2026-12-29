@@ -11,7 +11,7 @@ import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Disclosure } from "../../ui/Accordion";
 import { Badge } from "../../ui/Badge";
-import { statusTone, timestamp, type StatusTone } from "../../ui/format";
+import { statusTone, timestamp } from "../../ui/format";
 import { Check, Form, Submit } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
@@ -27,27 +27,29 @@ import {
 import { runStates } from "./tasks";
 import { ProviderIcon } from "./ProviderIcon";
 import { ProviderSelector, selectionPath } from "./ProviderSelector";
-import { DiscoveredInstallations, FoundAgent, ProviderWebsite } from "./ProviderDiscovery";
-import { account, install, pendingInspection, ProviderReport, ProviderSummary } from "./ProviderReport";
+import { InlineProviderRow, ProviderWebsiteLink } from "./ProviderDiscovery";
+import { pendingInspection, ProviderReport, ProviderSummary } from "./ProviderReport";
 import { SessionDirectory, SessionOverview, sessionLogsPath, type SessionLog } from "./SessionLogs";
 import { RunMessageLinks } from "./RunMessageLinks";
 import { RunFiles, useRunFiles } from "../changes/RunFiles";
 import { hasRelations, measuredRun, type RunTrace } from "../trace/models";
 import { RunTimeline } from "./RunTimeline";
 import { checkReconcileReceipt, ReconcileMismatch } from "../../api/client";
-import { objectId, pushView, readView, viewParams } from "../../viewLink";
+import { objectId, pushView, readView, viewLink, viewParams } from "../../viewLink";
 
 type ViewProps = { context: PanelContext; write: Write };
 
 type ProviderGroup = { installation?: ProviderInstallations; status?: ProviderStatus; discovered?: DiscoveredAgent };
-type ProviderBadge = { label: string; tone: StatusTone };
 type ProviderRow = {
+  id: string;
   key: string;
   name: string;
   subtitle: string;
   icon?: IconName;
   identifier?: string;
-  badge?: ProviderBadge;
+  badge?: string;
+  website?: string;
+  configurable: boolean;
   searchText: string;
   group: ProviderGroup;
 };
@@ -66,67 +68,88 @@ function hasInstalledCandidate(installation?: ProviderInstallations) {
   return !!installation?.candidates.some(candidate => candidate.install === "installed");
 }
 
+function discoveredDetail({ installation, discovered }: ProviderGroup) {
+  const candidate = installation?.candidates.find(item => item.install === "installed") ?? installation?.candidates[0];
+  if (candidate) {
+    const version = candidate.version?.trim();
+    return [version, candidate.path].filter(Boolean).join(" ");
+  }
+  return discovered?.path ?? "";
+}
+
 function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
   if (status) {
     if (status.install === "installed") {
-      const state = status.account === "unknown" ? "账户未知" : account[status.account];
-      if (status.connection?.account_provider) return [status.connection.account_provider, state];
-      if (status.version) return [state, status.version];
-      return state;
+      return [status.connection?.account_provider, status.version].filter(Boolean).join(" ");
     }
-    if (status.install === "missing") return "尚未安装";
-    if (status.install === "incompatible") return "版本不兼容";
-    return install[status.install];
+    if (status.install === "unchecked") return "待检测";
+    return "";
   }
   if (installation?.discovery_only) {
-    return hasInstalledCandidate(installation) || discovered?.installed ? "本机已发现，暂未对接运行" : "尚未安装";
+    return hasInstalledCandidate(installation) || discovered?.installed ? discoveredDetail({ installation, discovered }) : "";
   }
   if (installation) return "正在检测";
-  return discovered?.installed ? "本机已发现，暂未对接运行" : "尚未安装";
+  return discovered?.installed ? discovered?.path ?? "" : "";
 }
 
-function providerBadge({ status }: ProviderGroup): ProviderBadge | undefined {
-  if (status) {
-    if (status.install === "installed") {
-      if (status.connectivity === "available") return { label: "可用", tone: "success" };
-      if (status.account === "logged_out") return { label: "未登录", tone: "warning" };
-      if (status.connectivity === "limited") return { label: "受限", tone: "warning" };
-      if (status.connectivity === "unavailable") return { label: "不可用", tone: "danger" };
-      if (status.account === "logged_in") return { label: "已登录", tone: "success" };
-      return undefined;
-    }
-    if (status.install === "incompatible") return { label: "版本不兼容", tone: "danger" };
-    return undefined;
+function providerBadge({ status }: ProviderGroup): string | undefined {
+  if (!status) return undefined;
+  if (status.install === "incompatible") return "版本异常";
+  if (status.install === "installed") {
+    if (status.account === "logged_out") return "未登录";
+    if (status.connectivity === "unavailable") return "不可用";
+    if (status.connectivity === "limited") return "受限";
   }
   return undefined;
 }
 
-function ProviderListSection({ label, items, onPick, hint }: {
+function readProviderView() {
+  if (readView().page !== "providers") return { q: "", provider: undefined };
+  const params = viewParams();
+  return {
+    q: params.get("q") ?? "",
+    provider: params.get("provider") || undefined,
+  };
+}
+
+function linkProviderView(q: string, provider?: string, replace = false) {
+  const view = readView();
+  if (view.page !== "providers") return;
+  const params = new URLSearchParams({ page: "providers" });
+  if (view.direct) params.set("direct", view.direct);
+  if (q.trim()) params.set("q", q);
+  if (provider) params.set("provider", provider);
+  if (replace) window.history.replaceState(window.history.state, "", viewLink(params));
+  else pushView(params);
+}
+
+function ProviderListSection({ label, items, onPick, headerAction }: {
   label: string;
   items: ProviderRow[];
-  onPick: (key: string) => void;
-  hint?: string;
+  onPick: (id: string) => void;
+  headerAction?: ReactNode;
 }) {
   return <section className="ops-provider-group" aria-label={label}>
     <div className="ops-provider-group-head">
-      <h3>{label} <small>{items.length}</small></h3>
-      {hint && <p className="muted ops-provider-hint">{hint}</p>}
+      <h3>{label}</h3>
+      {headerAction}
     </div>
-    <ul className="ops-provider-list">
+    {items.length > 0 && <ul className="ops-provider-list">
       {items.map(item => <li key={item.key}>
-        <button type="button" className="ops-provider-row" data-provider-key={item.key} aria-description={hint}
-          aria-label={[item.name, item.identifier, !hint && item.subtitle, item.badge?.label].filter(Boolean).join(" ")} onClick={() => onPick(item.key)}>
+        {item.configurable ? <button type="button" className="ops-provider-row" data-provider-key={item.key}
+          aria-label={[item.name, item.identifier, item.subtitle, item.badge].filter(Boolean).join(" ")} onClick={() => onPick(item.id)}>
           <ProviderIcon identity={item.key} fallback={item.icon} />
           <span className="ops-provider-copy">
             <strong className="ops-provider-name">{item.name}</strong>
             {item.identifier && <small className="ops-provider-sub">{item.identifier}</small>}
-            {!hint && item.subtitle && <small className="ops-provider-sub">{item.subtitle}</small>}
+            {item.subtitle && <small className="ops-provider-sub">{item.subtitle}</small>}
           </span>
-          {item.badge && <span className="ops-provider-mark" data-tone={item.badge.tone}>{item.badge.label}</span>}
-          <Icon name="back" size={16} className="ops-provider-chevron" />
-        </button>
+          {item.badge && <Badge tone="warning" size="sm">{item.badge}</Badge>}
+          <Icon name="chevronRight" size={16} className="ops-provider-chevron" />
+        </button> : <InlineProviderRow identity={item.key} name={item.name} detail={item.subtitle}
+          identifier={item.identifier} website={item.website} fallback={item.icon} />}
       </li>)}
-    </ul>
+    </ul>}
   </section>;
 }
 
@@ -134,15 +157,28 @@ export function Providers({ context, write }: ViewProps) {
   const statuses = useRead<ProviderStatus[]>(context, "/api/v1/providers");
   const installations = useRead<ProviderInstallations[]>(context, "/api/v1/providers/candidates");
   const discovered = useRead<DiscoveredAgent[]>(context, "/api/v1/providers/discovered");
-  const [selected, setSelected] = useState<string>();
+  const [initialView] = useState(readProviderView);
+  const [selected, setSelected] = useState<string | undefined>(initialView.provider);
   const [connectionDrafts, setConnectionDrafts] = useState(() => new Map<string, ConnectionDraft>());
-  const [keyword, setKeyword] = useState("");
+  const [keyword, setKeyword] = useState(initialView.q);
+  const [showMore, setShowMore] = useState(false);
   const indexRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const previousSelected = useRef<string | undefined>(undefined);
   const lastPicked = useRef<string | undefined>(undefined);
   const listTop = useRef(0);
   const [drafts] = useState(() => new Map<string, ProviderBinary>());
+
+  useEffect(() => {
+    const onPop = () => {
+      if (readView().page !== "providers") return;
+      const next = readProviderView();
+      setKeyword(next.q);
+      setSelected(next.provider);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   function updateConnection(provider: string, draft?: ConnectionDraft) {
     setConnectionDrafts(current => {
@@ -153,10 +189,32 @@ export function Providers({ context, write }: ViewProps) {
     });
   }
 
-  function pick(key: string) {
-    listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
-    setSelected(key);
+  function updateKeyword(next: string) {
+    setKeyword(next);
+    linkProviderView(next, selected, true);
   }
+
+  function pick(providerId: string) {
+    listTop.current = indexRef.current?.closest(".ws-global")?.scrollTop ?? 0;
+    setSelected(providerId);
+    linkProviderView(keyword, providerId);
+  }
+
+  function backToList() {
+    setSelected(undefined);
+    linkProviderView(keyword, undefined);
+  }
+
+  function reprobe() {
+    void write.send("/api/v1/providers/reprobe", "POST", null, {
+      target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
+    });
+  }
+
+  const settled = (statuses.data !== undefined || !!statuses.error) &&
+    (installations.data !== undefined || !!installations.error) &&
+    (discovered.data !== undefined || !!discovered.error);
+  const anyError = !!(statuses.error || installations.error || discovered.error);
 
   const groups = new Map<string, ProviderGroup>(
     installations.data?.map(installation => [installation.id, { installation }]),
@@ -179,18 +237,22 @@ export function Providers({ context, write }: ViewProps) {
     const name = group.status?.display_name || group.installation?.name || group.discovered?.name || providerId;
     const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
     const subtitle = !group.status && group.installation && !group.installation.discovery_only && !statuses.loading
-      ? statuses.error ? "检测状态未载入" : "暂无检测记录"
+      ? statuses.error ? "检测状态未载入" : ""
       : providerSubtitle(group);
     const badge = providerBadge(group);
+    const website = safeExternalURL(group.discovered?.website);
     const row: ProviderRow = {
+      id: providerId,
       key: `agent:${providerId}`,
       name,
-      subtitle: [subtitle].flat().filter(part => part !== badge?.label).join(" "),
+      subtitle,
       icon: isManaged ? undefined : "terminal",
       badge,
+      website,
+      configurable: isManaged,
       searchText: [
         name, providerId, group.status?.search_aliases?.join(" "), group.installation?.name, group.discovered?.name,
-        group.discovered?.description, group.status?.transport, group.status?.connection?.account_provider, group.status?.version, subtitle, badge?.label,
+        group.discovered?.description, group.status?.transport, group.status?.connection?.account_provider, group.status?.version, subtitle, badge,
       ].filter(Boolean).join(" ").toLowerCase(),
       group,
     };
@@ -208,19 +270,19 @@ export function Providers({ context, write }: ViewProps) {
     }
   }
 
-  const moreAll = [...uninstalledManaged, ...otherAgents];
-  const allRows = [...connected, ...found, ...moreAll];
+  const allRows = [...connected, ...found, ...uninstalledManaged, ...otherAgents];
   const names = new Map<string, number>();
   for (const item of allRows) names.set(item.name, (names.get(item.name) ?? 0) + 1);
   for (const item of allRows) {
-    const id = item.group.discovered?.id;
-    if (!id || item.group.status || item.group.installation || !item.group.discovered?.name || (names.get(item.name) ?? 0) < 2) continue;
-    item.identifier = id;
+    const rawId = item.group.discovered?.id;
+    if (!rawId || item.group.status || item.group.installation || !item.group.discovered?.name || (names.get(item.name) ?? 0) < 2) continue;
+    item.identifier = rawId;
   }
-  const picked = selected ? allRows.find(row => row.key === selected) : undefined;
+  const picked = selected ? allRows.find(row => row.configurable && row.id === selected) : undefined;
   const activeKey = picked?.key;
 
   useLayoutEffect(() => {
+    if (!settled) return;
     if (previousSelected.current === activeKey) return;
     previousSelected.current = activeKey;
     if (activeKey) {
@@ -232,6 +294,7 @@ export function Providers({ context, write }: ViewProps) {
       return;
     }
     setSelected(undefined);
+    linkProviderView(keyword, undefined, true);
     const buttons = indexRef.current?.querySelectorAll<HTMLButtonElement>("button[data-provider-key]");
     const trigger = lastPicked.current && buttons
       ? Array.from(buttons).find(button => button.dataset.providerKey === lastPicked.current)
@@ -241,106 +304,110 @@ export function Providers({ context, write }: ViewProps) {
     if (page) page.scrollTop = trigger ? listTop.current : 0;
     target?.focus({ preventScroll: true });
     if (trigger || !page) target?.scrollIntoView?.({ block: "nearest" });
-  }, [activeKey]);
+  }, [activeKey, settled, keyword]);
 
   const trimmed = keyword.trim();
   const q = trimmed.toLowerCase();
   const match = (row: ProviderRow) => !q || row.searchText.includes(q);
   const connectedVisible = connected.filter(match);
   const foundVisible = found.filter(match);
-  const moreVisible = moreAll.filter(match);
-  const anyLoaded = statuses.data !== undefined || installations.data !== undefined || discovered.data !== undefined;
-  const visibleCount = connectedVisible.length + foundVisible.length + moreVisible.length;
+  const uninstalledManagedVisible = uninstalledManaged.filter(match);
+  const otherAgentsVisible = otherAgents.filter(match);
+  const moreExpanded = !!trimmed || showMore;
+  const moreItems = moreExpanded ? [...uninstalledManagedVisible, ...otherAgentsVisible] : uninstalledManagedVisible;
+  const showMoreSection = uninstalledManagedVisible.length > 0 || otherAgentsVisible.length > 0;
+  const visibleCount = connectedVisible.length + foundVisible.length + uninstalledManagedVisible.length + otherAgentsVisible.length;
   const warnings = ([
     ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
   ] as const).map(([source, result]) => result.error && <AlertBanner key={source} size="sm" variant="danger"
     className="ops-provider-error" title={<span className="ops-provider-error-text">{source}加载失败：{result.error}</span>}
     action={{ label: result.loading ? "正在读取…" : "重新读取" + source, onClick: result.retry, disabled: result.loading }} />);
 
+  if (selected && !settled) {
+    return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
+      <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={backToList}>
+        <Icon name="back" size={16} /> 返回服务商
+      </Button>
+      <Data data={undefined} label="服务商" skeleton="detail" />
+    </section>;
+  }
+
   if (picked) {
-    const { installation, status, discovered } = picked.group;
-    const target = installation?.id || status?.id || discovered?.id;
+    const { installation, status, discovered: foundAgent } = picked.group;
+    const target = installation?.id || status?.id || foundAgent?.id;
     const pending = pendingInspection(status);
     const saved = pending === "binary" && status && installation &&
       (status.path ?? "") === (installation.choice?.path ?? "") && (status.version ?? "") === (installation.choice?.version ?? "");
+    const hasConnection = !!status?.capabilities?.connection_config;
     const selector = installation && !installation.discovery_only && (!status || status.capabilities?.binary_selection) &&
-      <ProviderSelector group={installation} name={picked.name} write={write} drafts={drafts} unchecked={saved} />;
-    const connection = status?.capabilities?.connection_config &&
+      <ProviderSelector group={installation} name={picked.name} write={write} drafts={drafts} unchecked={saved} primary={!hasConnection} />;
+    const connection = hasConnection &&
       <ProviderConnection status={status} write={write} draft={connectionDrafts.get(status.id)} unchecked={pending === "model"}
         onChange={draft => updateConnection(status.id, draft)} />;
     const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
       write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
     return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
-      <Button type="button" variant="ghost" className="ops-return" onClick={() => setSelected(undefined)}>
-        <Icon name="back" size={16} /> 返回服务商列表
+      <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={backToList}>
+        <Icon name="back" size={16} /> 返回服务商
       </Button>
       {warnings}
       {showFeedback && write.feedback}
       <ProviderDetail connection={connection} selector={selector} key={picked.key} row={picked}
-        inlineReceipt={!!(saved && selector || pending === "model" && connection)}
-        loading={statuses.loading} unavailable={!!statuses.error} />
+        inlineReceipt={!!(saved && selector || pending === "model" && connection)} />
     </section>;
   }
 
   return <section className="ops-provider-index" aria-label="服务商列表" tabIndex={-1} ref={indexRef}>
     <div className="ops-provider-toolbar">
-      <Input className="ops-provider-search" leadingIcon={<Icon name="search" size={16} />}
-        type="search" aria-label="查找服务商" placeholder="搜索服务商或 Agent" value={keyword}
-        onValueChange={setKeyword} onKeyDown={event => {
+      <Input className="ops-provider-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
+        type="search" clearable aria-label="搜索服务商" placeholder="搜索服务商" value={keyword}
+        onValueChange={updateKeyword} onKeyDown={event => {
           if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
-          setKeyword("");
+          updateKeyword("");
         }} />
-      <Button type="button" variant="secondary" disabled={write.busy} onClick={() =>
-        void write.send("/api/v1/providers/reprobe", "POST", null, {
-          target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
-        })}>重新检测本机服务商</Button>
+      <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={reprobe}>重新检测</Button>
     </div>
     {write.feedback}
-    {anyLoaded && trimmed && <p role="status" className="ops-provider-results muted">
-      显示 {visibleCount} 项，共 {allRows.length} 项
-      <Button type="button" variant="link" onClick={() => {
-        setKeyword("");
-        indexRef.current?.querySelector("input")?.focus();
-      }}>清除筛选</Button>
-    </p>}
-    {warnings}
-    {!anyLoaded ? !statuses.error && !installations.error && <p role="status">正在读取…</p> :
-      allRows.length === 0 ? <EmptyState compact announce={false} title="没有服务商检测记录。" /> : visibleCount > 0 ? <>
-        {connectedVisible.length > 0 && <ProviderListSection label="已安装的受管 Agent" items={connectedVisible} onPick={pick} />}
-        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" hint="暂未接入工作区运行" items={foundVisible} onPick={pick} />}
-        {moreVisible.length > 0 && <ProviderListSection label="更多 Agent" items={moreVisible} onPick={pick} />}
-      </> : <EmptyState compact announce={false} variant="no-results" title={`没有匹配“${trimmed}”的服务商。`} />}
+    {settled && warnings}
+    <Data data={settled ? allRows : undefined} label="服务商" skeleton="rows"
+      empty={!anyError ? <EmptyState announce={false} title="暂无服务商记录"
+        primaryAction={{ label: "重新检测", onClick: reprobe, loading: write.busy }} /> : undefined}>
+      {visibleCount > 0 ? <>
+        {connectedVisible.length > 0 && <ProviderListSection label="已安装" items={connectedVisible} onPick={pick} />}
+        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" items={foundVisible} onPick={pick} />}
+        {showMoreSection && <ProviderListSection label="未安装" items={moreItems} onPick={pick}
+          headerAction={!trimmed && otherAgentsVisible.length > 0 &&
+            <Button type="button" variant="ghost" size="sm" aria-expanded={showMore}
+              onClick={() => setShowMore(current => !current)}>{showMore ? "收起" : "显示更多"}</Button>} />}
+      </> : !anyError && <EmptyState compact announce={false} variant="no-results" title={`没有匹配“${trimmed}”的服务商。`}
+        primaryAction={{ label: "清除筛选", onClick: () => {
+          updateKeyword("");
+          indexRef.current?.querySelector("input")?.focus();
+        } }} />}
+    </Data>
   </section>;
 }
 
-function ProviderDetail({ connection, row, loading, unavailable, selector, inlineReceipt }: {
+function ProviderDetail({ connection, row, selector, inlineReceipt }: {
   selector: ReactNode;
   inlineReceipt: boolean;
   row: ProviderRow;
-  loading: boolean; unavailable: boolean;
   connection: ReactNode;
 }) {
-  const { installation, status, discovered } = row.group;
-  const website = safeExternalURL(discovered?.website);
-  if (!status && !installation && discovered) {
-    return <FoundAgent agent={discovered} website={website} ambiguous={!!row.identifier} />;
-  }
+  const { installation, status } = row.group;
   return <article className="ops-provider">
-    <h3 className="ops-subject">
-      <ProviderIcon identity={row.key} fallback={row.icon} />
-      {row.name}
-    </h3>
-    {installation?.discovery_only && <p className="discovery-limit">安装记录只读，无法在此选择版本。</p>}
-    {!status && discovered?.description && <p className="muted">{discovered.description}</p>}
-    {status ? <ProviderSummary status={status} description={discovered?.description} inlineReceipt={inlineReceipt}
-      website={website && <ProviderWebsite href={website} />} /> :
-      !installation?.discovery_only && !unavailable && (loading ? <p role="status">正在读取检测状态…</p> :
-        <EmptyState compact variant="no-results" title="暂无检测记录。" />)}
+    <header className="ops-provider-head">
+      <h3 className="ops-subject">
+        <ProviderIcon identity={row.key} fallback={row.icon} />
+        <span>{row.name}</span>
+      </h3>
+      {row.website && <ProviderWebsiteLink href={row.website} name={row.name} />}
+    </header>
+    {status && <ProviderSummary status={status} description={row.group.discovered?.description} inlineReceipt={inlineReceipt} />}
     {connection}
-    {installation?.discovery_only ? <DiscoveredInstallations installation={installation} fallback={discovered?.path} /> : selector}
-    {status && <ProviderReport status={status} />}
-    {!status && website && <Facts rows={[["官方网站", <ProviderWebsite href={website} />]]} />}
+    {selector}
+    {status && <ProviderReport status={status} candidates={installation?.discovery_only ? installation.candidates : undefined} />}
   </article>;
 }
 

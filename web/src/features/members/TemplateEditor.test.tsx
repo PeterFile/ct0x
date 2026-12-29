@@ -24,9 +24,9 @@ function open(create = false) {
   const onMutation = vi.fn();
   const onNavigate = vi.fn();
   const onChat = vi.fn();
-  render(<AppShell projectsVisible layout="full" pane="chat" pageId="bots" chat={null} context={null} projects={null} status="live"
+  render(<AppShell projectsVisible layout="full" pane="chat" pageId="profiles" chat={null} context={null} projects={null} status="live"
     page={<Profiles profiles={[profile]} providers={providers} onMutation={onMutation} />}
-    navigation={[{ id: "bots", label: "Bot 与模板" }, { id: "usage", label: "工作区用量" }]}
+    navigation={[{ id: "profiles", label: "预设模板" }, { id: "usage", label: "工作区用量" }]}
     onNavigate={onNavigate} onChat={onChat} />);
   click(create ? "新建模板" : "编辑模板");
   return { onMutation, onNavigate, onChat };

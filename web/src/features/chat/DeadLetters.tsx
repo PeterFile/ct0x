@@ -1,5 +1,4 @@
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { createPortal } from "react-dom";
 import { CircleDot, Layers, User } from "lucide-react";
 import { Icon } from "../../Icon";
 import { channelPath, query, readJournal, request } from "../../api/client";
@@ -96,48 +95,37 @@ function canReassign(letter: DeadLetter) {
 }
 
 type DialogProps = Pick<Props, "trigger" | "fallback" | "channelName" | "onPlan" | "onClose"> & {
-  children?: ReactNode;
-  onCancel?: () => void;
-  busy?: boolean;
-  search?: RefObject<HTMLInputElement | null>;
+  children: ReactNode;
+  onCancel: () => void;
+  busy: boolean;
+  search: RefObject<HTMLInputElement | null>;
 };
 
 function DeadLetterDialog({ trigger, fallback, channelName, children, onPlan, onClose, onCancel, busy, search }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [source, setSource] = useState<"channel" | "schedules">(children ? "channel" : "schedules");
+  const [source, setSource] = useState<"channel" | "schedules">("channel");
   const schedules = source === "schedules" ? onPlan : undefined;
   useLayoutEffect(() => {
     const node = dialog.current!;
-    if (!search?.current) node.querySelector("select")?.focus();
     return () => {
       if (trigger.isConnected || !fallback?.current) return;
       if (node.open) node.close();
       fallback.current.focus({ preventScroll: true });
     };
-  }, [trigger, fallback, search]);
+  }, [trigger, fallback]);
 
   return <DialogSurface open ref={dialog} trigger={trigger} initialFocus={search} dismissOnBackdrop={false}
-    className="ui-dialog dead-letters" aria-label="死信中心" onDismiss={schedules || !onCancel ? onClose : onCancel}>
+    className="ui-dialog dead-letters" aria-label="死信中心" onDismiss={schedules ? onClose : onCancel}>
     <header className="ui-dialog-header">
       <h2>死信中心</h2>
-      <span>{schedules ? (children ? "整个工作区" : "定时工作 · 整个工作区") : channelName && "#" + channelName}</span>
+      <span>{schedules ? "整个工作区" : channelName && "#" + channelName}</span>
       <Button type="button" variant="icon" aria-label="关闭死信中心" data-tip="关闭" onClick={onClose}><Icon name="close" size={16} /></Button>
     </header>
-    {children && onPlan && <SegmentedControl compact className="dead-letter-sources" label="死信来源" value={source}
+    {onPlan && <SegmentedControl compact className="dead-letter-sources" label="死信来源" value={source}
       items={[{ value: "channel", label: "频道消息", disabled: busy }, { value: "schedules", label: "定时工作", disabled: busy }]}
       onChange={setSource} />}
-    {schedules ? <ScheduleFailures onPlan={id => { onClose(); schedules(id); }} /> : children}
+    {schedules ? <ScheduleFailures inline={false} onPlan={id => { onClose(); schedules(id); }} /> : children}
   </DialogSurface>;
-}
-
-export function ScheduleDeadLetters({ onPlan }: { onPlan: (id: string) => void }) {
-  const [trigger, open] = useState<HTMLButtonElement>();
-  return <>
-    <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={event => open(event.currentTarget)}>
-      <Icon name="deadLetters" size={15} />死信中心
-    </Button>
-    {trigger && createPortal(<DeadLetterDialog trigger={trigger} onPlan={onPlan} onClose={() => open(undefined)} />, document.body)}
-  </>;
 }
 
 export function DeadLetters({ path, trigger, fallback, messageId, channelName, members, readOnly, revision, onLocate, onPlan, onChange, onClose }: Props) {

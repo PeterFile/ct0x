@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MemberIdentities } from "../../Avatar";
+import { useIconTips } from "../../ui/useIconTips";
 import type { Member, TaskDetails, TaskEvent } from "../../api/types";
 import { MemberWork } from "../members/MemberWork";
 import { buildParticipants, TaskParticipants } from "./TaskParticipants";
@@ -45,6 +46,33 @@ function makeWork() {
     onTask: vi.fn(),
   };
 }
+
+it("参与者头像首次等待后立即切换姓名，打开成员列表后不再显示悬停提示", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  function Participants() {
+    useIconTips();
+    const context = { members: makeMembers(2), request: vi.fn(), revision: 1 };
+    const activity = taskActivity({ ...baseTask, activity: [event("delegated", "m1", { target: "m2" }), event("started", "m2")] });
+    return <TaskParticipants task={baseTask} activity={activity} context={context} />;
+  }
+  render(<Participants />);
+  const trigger = screen.getByRole("button", { name: "查看参与成员，共 2 人" });
+  const [owner, member] = trigger.querySelectorAll(".participant-stack-avatar");
+  fireEvent.pointerOver(owner);
+  vi.advanceTimersByTime(299);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  vi.advanceTimersByTime(1);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("成员1");
+  fireEvent.pointerOut(owner, { relatedTarget: member });
+  fireEvent.pointerOver(member);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("成员2");
+  fireEvent.pointerDown(member);
+  fireEvent.click(member);
+  fireEvent.pointerOver(owner);
+  vi.advanceTimersByTime(500);
+  expect(screen.getByRole("dialog", { name: "参与成员" })).toBeInTheDocument();
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
 
 it("无参与成员时不渲染任何内容", () => {
   const task: TaskDetails = { ...baseTask, assignee_member_id: undefined, activity: [] };
@@ -206,8 +234,10 @@ it("支持 Esc、关闭按钮与外部点按关闭并恢复焦点，点击成员
 
   fireEvent.keyDown(popover, { key: "Escape" });
   expect(trigger).toHaveAttribute("aria-expanded", "false");
-  await waitFor(() => expect(popover).not.toBeInTheDocument());
-  expect(trigger).toHaveFocus();
+  await waitFor(() => {
+    expect(popover).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
 
   fireEvent.click(trigger);
   fireEvent.click(screen.getByRole("button", { name: "关闭参与成员列表" }));
@@ -299,6 +329,7 @@ it.each([
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });

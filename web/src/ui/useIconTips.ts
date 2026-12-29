@@ -1,7 +1,8 @@
 import { useEffect } from "react";
 import "./icon-tips.css";
 
-const selector = "[data-tip]";
+const selector = "[data-tip], [data-avatar-name]";
+const groupSelector = '[data-tip-group], [role="toolbar"], .message-actions, .composer-toolbar, .channel-tabs';
 
 export function useIconTips() {
   useEffect(() => {
@@ -10,6 +11,7 @@ export function useIconTips() {
     tip.setAttribute("role", "tooltip");
     if (typeof tip.showPopover === "function") tip.setAttribute("popover", "manual");
     let anchor: HTMLElement | null = null;
+    let warmGroup: Element | null = null;
     let activatedAt: DOMRect | undefined;
     let timer: number | undefined;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
@@ -17,6 +19,11 @@ export function useIconTips() {
     });
 
     function hide() {
+      warmGroup = null;
+      clearTip();
+    }
+
+    function clearTip() {
       window.clearTimeout(timer);
       observer?.disconnect();
       tip.remove();
@@ -27,11 +34,12 @@ export function useIconTips() {
     function show(button: HTMLElement, keyboard = false) {
       if (!button.isConnected || button.closest("dialog:not([open])")) return;
       if (!button.hasAttribute("data-tip-on-click") && button.getAttribute("aria-expanded") === "true") return;
-      const text = button.dataset.tip;
+      const text = button.dataset.tip ?? button.dataset.avatarName;
       if (!text) return;
       if (button.innerText?.trim() === text && button.scrollWidth <= button.clientWidth &&
           !Array.from(button.querySelectorAll("span")).some(label => label.scrollWidth > label.clientWidth)) return;
       observer?.observe(button);
+      tip.toggleAttribute("data-instant", !!warmGroup?.contains(button));
       tip.textContent = text;
       (button.closest("dialog") ?? document.body).append(tip);
       tip.showPopover?.();
@@ -55,15 +63,25 @@ export function useIconTips() {
       if (event.type === "focusin" && !event.target.matches(":focus-visible")) return;
       const button = event.target.closest<HTMLElement>(selector);
       if (!button || button === anchor || button.hasAttribute("data-tip-on-click") || button.getAttribute("aria-expanded") === "true") return;
-      hide();
+      const group = event.type === "pointerover" ? button.closest(groupSelector) : null;
+      clearTip();
       anchor = button;
-      timer = window.setTimeout(() => show(button), 250);
+      if (group && group === warmGroup) {
+        show(button);
+        return;
+      }
+      warmGroup = null;
+      timer = window.setTimeout(() => {
+        show(button);
+        if (tip.isConnected) warmGroup = group;
+      }, 300);
     }
 
     function leave(event: PointerEvent | FocusEvent) {
+      if (warmGroup && !(event.relatedTarget instanceof Node && warmGroup.contains(event.relatedTarget))) warmGroup = null;
       if (!anchor || !(event.target instanceof Node) || !anchor.contains(event.target)) return;
       if (event.relatedTarget instanceof Node && anchor.contains(event.relatedTarget)) return;
-      hide();
+      clearTip();
     }
 
     const controller = new AbortController();

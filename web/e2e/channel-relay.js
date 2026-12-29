@@ -18,12 +18,14 @@ async page => {
       ] },
       { id: "claude", display_name: "Claude Code", install: "unchecked", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
       { id: "gemini", display_name: "Gemini CLI", install: "unchecked" },
-      { id: "pi", display_name: "Pi", install: "unchecked" }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
+      { id: "pi", display_name: "Pi", install: "unchecked", connection: {
+        candidates: [{ provider: "local", model: "basic", local_http: true }],
+        resolved_model: { provider: "local", model: "basic" },
+      } }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
     ] });
   });
   await button("工作区设置").click();
-  await button("Bot 与模板").click();
-  await page.getByRole("tab", { name: "预设模板" }).click();
+  await button("预设模板").click();
   const settings = page.getByRole("region", { name: "工作区设置" });
   const search = settings.getByRole("searchbox", { name: "查找设置项" });
   const style = el => {
@@ -41,6 +43,17 @@ async page => {
   const profileTrigger = settings.getByRole("button", { name: /^选择 Agent/ });
   await profileTrigger.click();
   const profilePicker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+  const pi = profilePicker.getByRole("button", { name: "Pi", exact: true });
+  await pi.waitFor();
+  await profilePicker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const origin = await profilePicker.boundingBox();
+  await pi.click();
+  await profilePicker.getByRole("button", { name: "Pi", pressed: true }).waitFor();
+  const selected = await profilePicker.boundingBox();
+  if (!await profileTrigger.isVisible() || !origin || !selected || origin.x !== selected.x || origin.y !== selected.y ||
+      origin.height !== selected.height || await page.getByText(/HTTP 会明文传输/).count()) {
+    throw Error("选择 Pi 后模板或选择器位置发生变化，或出现 HTTP 提醒");
+  }
   await profilePicker.getByRole("searchbox").fill("atlas-mini");
   await profilePicker.getByRole("button", { name: /^Atlas Mini/ }).click();
   await profilePicker.getByRole("button", { name: "低", exact: true }).click();
@@ -167,7 +180,7 @@ async page => {
   await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   await selection.selectOption({ label: "codex" });
-  await button("保存").click();
+  await button("保存频道").click();
   await selection.waitFor({ state: "detached" });
   await input.fill("现在谁接话");
   await input.press("Enter");

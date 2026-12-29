@@ -19,6 +19,22 @@
   line-height: 16px;
   font-weight: var(--weight-medium);
 }
+.icon-tip[data-side=above] {
+  --tip-offset: 4px;
+  transform-origin: var(--tip-point) 100%;
+}
+.icon-tip[data-side=below] {
+  --tip-offset: -4px;
+  transform-origin: var(--tip-point) 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .icon-tip:not([data-instant]) {
+    animation: icon-tip-in var(--motion-fast) var(--motion-ease);
+  }
+}
+@keyframes icon-tip-in {
+  from { opacity: 0; transform: translateY(var(--tip-offset)) scale(.96); }
+}
 .icon-tip::before,
 .icon-tip::after {
   content: "";

@@ -453,7 +453,7 @@ it("用量含压缩，日志仅列会话，按需查看轮次并跳转消息和�
   fireEvent.click(section.getByText("用量构成与费用"));
   expect(section.getByText("1 次调用 1 条汇总")).toBeVisible();
   expect(section.getByText("$0.00")).toBeVisible();
-  expect(section.getByText("估算费用、订阅等价").nextElementSibling).toHaveTextContent(/^未提供$/);
+  expect(section.queryByText("估算费用、订阅等价")).toBeNull();
   expect(section.getByText("实际费用").nextElementSibling).toHaveTextContent(/^\$0\.00$/);
   expect(section.getByText("1 条")).toBeVisible();
   const history = within(screen.getByRole("region", { name: "会话日志" }));

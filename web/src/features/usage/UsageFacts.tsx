@@ -1,9 +1,8 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { totalTokens, type UsageRow, type UsageTokens, type UsageTotals } from "../../api/usage";
 import { Disclosure } from "../../ui/Accordion";
 import { Button } from "../../ui/Button";
-import { StatCard } from "../../ui/StatCard";
-import { formatDateTime } from "../../ui/format";
+import { TechnicalFacts, TimeHint } from "../../ui/RecordDisplay";
 import type { PanelContext } from "../operations/shared";
 import { money, turnCostNotes } from "./costs";
 import "./usage.css";
@@ -23,20 +22,17 @@ export function tokenParts(value: UsageTokens, unknownWrites = 0) {
   ];
 }
 
-export function TokenBreakdown({ value, unknownWrites = 0, bar = false }: { value: UsageTokens; unknownWrites?: number; bar?: boolean }) {
-  const total = totalTokens(value);
+export function TokenBreakdown({ value, unknownWrites = 0 }: { value: UsageTokens; unknownWrites?: number }) {
   const segments = tokenParts(value, unknownWrites);
-  return <>
-    {bar && total > 0 && <div className="usage-bar" aria-hidden="true">
-      {segments.map(({ value: amount }, index) => amount !== undefined && amount > 0 && <span key={index} data-segment={index} style={{ flexGrow: amount }} />)}
-    </div>}
-    <dl className="usage-numbers" aria-label="Token 构成">
-      {segments.map(({ name: label, value }) => {
-        const amount = value === undefined ? "未知" : count(value);
-        return <StatCard key={label} as="definition" label={label} value={amount} long={amount.length > 14} />;
-      })}
-    </dl>
-  </>;
+  return <dl className="usage-numbers" aria-label="Token 构成">
+    {segments.map(({ name: label, value: part }) => {
+      const amount = part === undefined ? "未知" : count(part);
+      return <div key={label} data-long={amount.length > 14 || undefined}>
+        <dt>{label}</dt>
+        <dd>{amount}</dd>
+      </div>;
+    })}
+  </dl>;
 }
 
 export function CostLimits({ totals }: { totals: UsageTotals }) {
@@ -52,69 +48,123 @@ function Costs({ totals }: { totals: UsageTotals }) {
     ["订阅等价", totals.subscription_costs, totals.subscription_usd],
   ] as const;
   const supplied = amounts.filter(([, entries, amount]) => entries > 0 && Number.isFinite(amount));
-  const missing = amounts.filter(item => !supplied.includes(item)).map(([label]) => label);
+  if (!supplied.length) return null;
   return <dl className="usage-costs" aria-label="费用">
     {supplied.map(([label, , amount]) => {
       const text = money(amount);
-      return <StatCard key={label} as="definition" label={label} value={text} long={text.length > 14} />;
+      return <div key={label} data-long={text.length > 14 || undefined}>
+        <dt>{label}</dt>
+        <dd>{text}</dd>
+      </div>;
     })}
-    <StatCard as="definition" label="费用未知" value={count(totals.unknown_costs) + " 条"}
-      className={totals.unknown_costs ? "usage-unknown" : undefined} />
-    {!!missing.length && <StatCard as="definition" className="usage-unreported" label={missing.join("、")} value="未提供" />}
+    {totals.unknown_costs > 0 && <div className="usage-unknown">
+      <dt>费用未知</dt>
+      <dd>{count(totals.unknown_costs)} 条</dd>
+    </div>}
   </dl>;
 }
 
 export function UsageSummary({ totals, showTotal = true, breakdown }: { totals: UsageTotals; showTotal?: boolean; breakdown?: ReactNode }) {
   const amount = count(totalTokens(totals));
+  const callsText = [
+    totals.calls > 0 && `${count(totals.calls)} 次调用`,
+    totals.aggregates > 0 && `${count(totals.aggregates)} 条汇总`,
+  ].filter(Boolean).join(" ") || "0 次调用";
+  const notes = [
+    totals.unknown_cache_writes > 0 ? `${count(totals.unknown_cache_writes)} 条记录未拆分缓存写入，已计入输入。` : "",
+    ...turnCostNotes(totals.turn_costs),
+  ].filter(Boolean);
+  if (breakdown) {
+    return <div className="usage-summary" role="group" aria-label="累计用量">
+      <div className="usage-overview">
+        {showTotal && <dl><div data-long={amount.length > 14 || undefined}><dt>总 Token</dt><dd>{amount}</dd></div></dl>}
+        <span>{callsText}</span>
+      </div>
+      {breakdown}
+      <Costs totals={totals} />
+      {notes.map(note => <small key={note}>{note}</small>)}
+    </div>;
+  }
   return <div className="usage-summary" role="group" aria-label="累计用量">
-    <div className="usage-overview">
-      {showTotal && <dl><StatCard as="definition" label="Token" value={amount} long={amount.length > 14} /></dl>}
-      <span>{count(totals.calls)} 次调用 {count(totals.aggregates)} 条汇总</span>
+    <div className="usage-strip">
+      {showTotal ? <div className="usage-total" data-long={amount.length > 14 || undefined}>
+        <span className="usage-metric-label">总 Token</span>
+        <strong className="usage-total-value">{amount}</strong>
+        <span className="usage-calls">{callsText}</span>
+      </div> : <div className="usage-overview">
+        <span>{callsText}</span>
+      </div>}
+      <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} />
+      <Costs totals={totals} />
     </div>
-    {breakdown ?? <TokenBreakdown value={totals} unknownWrites={totals.unknown_cache_writes} bar />}
-    {!!totals.unknown_cache_writes && <small>{count(totals.unknown_cache_writes)} 条记录未拆分缓存写入，已计入输入。</small>}
-    <Costs totals={totals} />
-    {turnCostNotes(totals.turn_costs).map(note => <small key={note}>{note}</small>)}
+    {notes.length > 0 && <div className="usage-notes">
+      {notes.map(note => <small key={note}>{note}</small>)}
+    </div>}
   </div>;
 }
 
-export function UsageRecords({ rows, onMessageJump }: { rows: UsageRow[]; onMessageJump?: PanelContext["onMessageJump"] }) {
+export function UsageRecords({ rows, onMessageJump, defaultLimit }: {
+  rows: UsageRow[];
+  onMessageJump?: PanelContext["onMessageJump"];
+  defaultLimit?: number;
+}) {
+  const [expandedFor, setExpandedFor] = useState<readonly UsageRow[]>();
+  const showAll = expandedFor === rows;
+  const visible = defaultLimit && !showAll ? rows.slice(0, defaultLimit) : rows;
+  const hidden = rows.length - visible.length;
   return <div className="usage-records">
-    {rows.map(row => {
+    {visible.map(row => {
       const origin = row.direct_chat_id ? { direct_chat_id: row.direct_chat_id } :
         row.project_id && row.channel_id ? { project_id: row.project_id, channel_id: row.channel_id } : undefined;
+      const project = row.project_name || row.project_id;
       const place = row.direct_chat_id ? `私聊 ${row.channel_name || row.direct_chat_id}` :
-        row.channel_id && `#${row.channel_name || row.channel_id}`;
-      const source = [row.project_name || row.project_id, place].filter(Boolean).join(" / ");
+        row.channel_id ? `#${row.channel_name || row.channel_id}` : "";
+      const kindLabel = row.kind === "call" ? "" : kinds[row.kind];
+      const costText = row.cost_basis === "unknown"
+        ? ""
+        : `${bases[row.cost_basis]} ${Number.isFinite(row.cost_usd) ? money(row.cost_usd) : "未提供"}`;
       const jump = (id: string, label: string) => origin && onMessageJump && <Button type="button" variant="link" className="usage-link"
         onClick={() => onMessageJump({ ...origin, message_id: id })}>{label}</Button>;
+      const hasMeta = Boolean(project || place || kindLabel);
+      const hasActions = Boolean((row.message_id || row.reply_message_id) && origin && onMessageJump);
       return <div key={row.id} className="usage-record">
         <Disclosure variant="plain" label={<>
           <span className="usage-subject">
             <strong>{row.member_name || row.bot_id || row.member_id} {row.model || "未报告模型"}</strong>
-            <small>{source} {kinds[row.kind]}</small>
+            {hasMeta && <small className="usage-meta">
+              {project && <span>{project}</span>}
+              {place && <span>{place}</span>}
+              {kindLabel && <span>{kindLabel}</span>}
+            </small>}
           </span>
           <span className="usage-amount">
             <strong>{count(totalTokens(row))} Token</strong>
-            <small>{bases[row.cost_basis]}{row.cost_basis !== "unknown" &&
-              (Number.isFinite(row.cost_usd) ? " " + money(row.cost_usd) : " 未提供")}</small>
+            {costText && <small>{costText}</small>}
           </span>
         </>}>
           <div className="usage-detail">
             <TokenBreakdown value={row} unknownWrites={row.cache_write_unknown ? 1 : 0} />
             {row.cache_write_unknown && <small>缓存写入未拆分，已计入输入。</small>}
-            <p><Button type="button" variant="link" className="usage-time" data-tip={row.time} data-tip-on-click aria-description={row.time}>
-              <time dateTime={row.time}>{formatDateTime(row.time)}</time>
-            </Button> {row.provider_id}</p>
-            {row.account_name && <p>账号 {row.account_name}</p>}
-            {row.task_id && <p>任务 {row.task_title || row.task_id}</p>}
-            <p>会话 <code>{row.session_id}</code></p>
-            {row.run_id && <p>运行 <code>{row.run_id}</code></p>}
-            {row.reply_message_id && jump(row.reply_message_id, "查看答复")}
+            <div className="usage-detail-meta">
+              <TimeHint at={row.time} className="usage-time" />
+              {row.provider_id && <span>{row.provider_id}</span>}
+              {row.account_name && <span>账号 {row.account_name}</span>}
+              {row.task_id && <span>任务 {row.task_title || row.task_id}</span>}
+            </div>
+            {hasActions && <div className="usage-record-actions">
+              {row.message_id && jump(row.message_id, "定位消息")}
+              {row.reply_message_id && jump(row.reply_message_id, "查看答复")}
+            </div>}
+            <TechnicalFacts rows={[
+              ["会话 ID", row.session_id],
+              ["运行 ID", row.run_id],
+            ]} />
           </div>
         </Disclosure>
-        {row.message_id && jump(row.message_id, "定位消息")}
       </div>;
     })}
+    {hidden > 0 && <div className="usage-records-more">
+      <Button type="button" variant="secondary" size="sm" onClick={() => setExpandedFor(rows)}>显示更多</Button>
+    </div>}
   </div>;
 }

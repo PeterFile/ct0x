@@ -106,6 +106,30 @@ it.each([["partial", "部分完成"], ["awaiting_review", "部分完成 待审�
   expect(screen.queryByText("已完成")).toBeNull();
 });
 
+it("任务卡同时显示创建日期、可检索的编号和真实负责人，未指派时不冒用其他成员头像", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const member = { ...scope, id: "m1", name: "林青", role: "前端", status: "active", join_kind: "manual", created_at: "2026-12-10T00:00:00Z" } as const;
+  const task = { ...scope, id: "01234567-abcd-ef00", title: "核对清单", status: "running", revision: 1, created_at: "2026-12-13T08:30:00Z" };
+  const items = [{ ...task, assignee_member_id: member.id }, { ...task, id: "t2", title: "未分配" }];
+  const request = async (path: string) => ({ items: path.endsWith("/tasks") ? items : [] });
+  render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[member]} request={request as ApiRequest} />);
+  const row = await screen.findByRole("button", { name: "核对清单 进行中" });
+  expect(row).toHaveAccessibleDescription(/负责人 林青 .*任务编号 01234567-abcd-ef00/);
+  expect(row.querySelector("time")).toHaveAttribute("datetime", task.created_at);
+  expect(within(row).getByText("#01234567")).toBeVisible();
+  expect(row.title).toMatch(/核对清单 进行中 负责人 林青 .*任务编号 01234567-abcd-ef00/);
+  expect(row.querySelector("[data-tip]")).toBeNull();
+  expect(row.querySelector(".avatar-art")).toBeVisible();
+  const other = screen.getByRole("button", { name: "未分配 进行中" });
+  expect(other.querySelector(".avatar-art")).toBeNull();
+  const search = screen.getByRole("searchbox", { name: "筛选任务" });
+  fireEvent.change(search, { target: { value: "#01234567" } });
+  expect(row).toBeVisible();
+  expect(other).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: task.id } });
+  expect(row).toBeVisible();
+});
+
 it("按处理优先级分组，保留关键字搜索并移除状态选单", async () => {
   const scope = { project_id: "project", channel_id: "channel" };
   const members: Member[] = [
@@ -699,12 +723,17 @@ it("任务详情展示待依赖的成员、前序和需要核对的原因", asyn
     if (endpoint.includes("/tasks/game/delegations")) return { items: [
       { ...scope, id: "old", task_id: "game", task_revision: 1, assignment_id: "old", delegate_member_id: "test", state: "failed" },
       { ...scope, id: "qa", task_id: "game", task_revision: 1, assignment_id: "current", delegate_member_id: "test", state: "waiting_dependencies", depends_on: ["owner", "visual"] },
+      { ...scope, id: "copy", task_id: "game", task_revision: 1, assignment_id: "current", delegate_member_id: "copy", state: "reported" },
       { ...scope, id: "visual", task_id: "game", task_revision: 1, assignment_id: "current", delegate_member_id: "art", state: "awaiting_reconciliation", attention_reason: "外部操作未核对" },
     ] };
     return { items: [] };
   });
   render(<OperationsPanel section="tasks" scope={scope} revision={0} focusedTask="game" members={members} request={request as ApiRequest} />);
   const rows = await screen.findByLabelText("委派进度");
+  const progress = screen.getByRole("progressbar", { name: "委派回报" });
+  expect(progress).toHaveAttribute("aria-valuenow", "1");
+  expect(progress).toHaveAttribute("aria-valuemax", "3");
+  expect(progress).toHaveAttribute("aria-valuetext", "已回报 1 / 3");
   expect(rows).toHaveTextContent("验收 等待依赖");
   expect(rows).toHaveTextContent("等待开发、设计交回");
   expect(rows).toHaveTextContent("设计 待核对");

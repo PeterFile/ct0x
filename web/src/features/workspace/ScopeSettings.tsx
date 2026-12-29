@@ -6,13 +6,24 @@ import type { Channel, Member, Policy, Project, Scope, ScopeDeleteInput, ScopeDe
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
-import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
-import { deferredDialog } from "../../ui/deferredView";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
+import { deferredView } from "../../ui/deferredView";
+import { Tabs } from "../../ui/Tabs";
 import { Input } from "../../ui/Input";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
+import { useRepositoryEditor } from "./repositoryEditor";
+import type { Props as RepositoryProps } from "./RepositorySettings";
 
-const RepositorySettings = deferredDialog("项目仓库", () => import("./RepositorySettings"));
+const useRepositories = deferredView(() => import("./RepositorySettings"));
+
+function Repositories(props: RepositoryProps) {
+  const { view, retry } = useRepositories();
+  if (view === null) return <AlertBanner size="sm" variant="danger" title="仓库设置载入失败。" action={{ label: "重新载入", onClick: retry }} />;
+  if (!view) return <p role="status">正在打开仓库设置…</p>;
+  const Panel = view.default;
+  return <Panel {...props} />;
+}
 
 export type Settings = { path: string; confirm?: boolean; trigger?: HTMLElement | null } & (
   | { type: "project"; target: Project }
@@ -37,10 +48,17 @@ function memberLabel(member: Member, candidates: Member[]) {
   return `${name} ${member.role || "成员"} ${member.id.slice(-n)}`;
 }
 
+function ScopeHelp({ label, hint }: { label: string; hint: string }) {
+  return <Button type="button" variant="icon" aria-label={label} data-tip-on-click data-tip={hint}>
+    <Icon name="help" size={14} />
+  </Button>;
+}
+
 function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   channel: Channel; path: string; selected: string; onSelect: (id: string) => void; busy: boolean; onAdd?: () => void;
 }) {
-  const hint = useId();
+  const id = useId();
+  const hint = "默认接话人同时管理频道。改选不改变任务负责人。";
   const issue = useId();
   const group = useRef<HTMLDivElement>(null);
   const [revision, setRevision] = useState(0);
@@ -59,9 +77,12 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
   const previous = eligible.find(member => member.id === current);
   const original = previous ? memberLabel(previous, eligible) : current ? "当前接话人不可用" : "尚未指定";
   return <div ref={group} role="group" aria-label="接话人设置" tabIndex={-1} className="tree-default">
-    <label className="ws-field">
-      <span className="ws-field-label">默认接话人</span>
-      <Select name="default_chat_member_id" value={selected} aria-describedby={hint}
+    <div className="ws-field">
+      <div className="tree-member-label">
+        <label className="ws-field-label" htmlFor={id}>默认接话人</label>
+        <ScopeHelp label="接话人说明" hint={hint} />
+      </div>
+      <Select id={id} name="default_chat_member_id" value={selected} aria-description={hint}
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
         {!ready ? <option key={placeholder} disabled value={selected}>{placeholder}</option> : <>
           {!previous && <option value={current} disabled>{original}</option>}
@@ -70,8 +91,7 @@ function DefaultMember({ channel, path, selected, onSelect, busy, onAdd }: {
           {eligible.map(member => <option key={member.id} value={member.id}>{memberLabel(member, eligible)}</option>)}
         </>}
       </Select>
-    </label>
-    <small id={hint}>默认接话人同时管理频道。改选不改变任务负责人。</small>
+    </div>
     {ready && selected !== current && <small>改选前 {original}</small>}
     {error && <AlertBanner size="sm" variant="danger" title={<span id={issue}>
       {roster?.error && <span>成员读取失败：{roster.error}</span>}
@@ -100,24 +120,28 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const [invalid, setInvalid] = useState(false);
   const [leaving, setLeaving] = useState<"close" | "members" | "archive">();
   const [busy, setBusy] = useState(false);
-  const [repositoryTrigger, setRepositoryTrigger, repositoryKey] = useDialogEntry<HTMLButtonElement>();
+  const [tab, setTab] = useState<"basic" | "repositories">("basic");
+  const repositories = useRepositoryEditor();
   const layer = useDialogExit(onClose);
   const modal = useRef<HTMLDialogElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const title = useId();
+  const form = useId();
   const info = useId();
   const issue = useId();
   const archived = !!target.archived_at;
   const editable = !parentArchived && !archived;
   const removing = confirmation !== undefined;
+  const showTabs = type === "project" && editable && !removing;
+  const listing = showTabs && tab === "repositories";
+  const editing = listing && !!repositories.editor;
   const mismatch = !!confirmation && confirmation !== target.name;
   const dirty = name !== target.name || description !== (target.description ?? "") || member !== current;
-  const reveal = !editable || name !== target.name;
-  const scope = type === "project" ? "全部频道及其中的消息、任务和附件" : "频道内的消息、任务和附件";
+  const reveal = !editable || name !== target.name || listing;
+  const archiveHint = dirty ? "归档不会保存上面的修改" : "归档后历史只读，可在此恢复";
 
   useLayoutEffect(() => {
     const target = leaving ? modal.current?.querySelector<HTMLButtonElement>(".tree-discard button") :
-      field.current ?? modal.current?.querySelector<HTMLButtonElement>(".ui-dialog-header button");
+      field.current ?? modal.current?.querySelector<HTMLButtonElement>(".ui-layer-close");
     target?.focus();
   }, [removing, leaving, editable]);
 
@@ -178,7 +202,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!modal.current?.open || busy || leaving) return;
+    if (!modal.current?.open || busy || leaving || listing) return;
     if (removing) return void remove();
     if (!editable) return;
     if (!name.trim()) return requireName();
@@ -196,77 +220,71 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
     else void update(body);
   }
 
-  return <DialogSurface {...layer} className="ui-dialog tree-modal" ref={modal} aria-labelledby={title}
-    trigger={settings.trigger} busy={busy} onDismiss={() => leave("close")}>
-    <form className="tree-modal-form" onSubmit={save}>
-      <header className="ui-dialog-header">
-        <h2 id={title}>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</h2>
-        <Button type="button" variant="icon" disabled={busy || !!leaving} aria-label="关闭弹窗"
-          onClick={() => leave("close")}><Icon name="close" size={16} /></Button>
-      </header>
-      <div className="ui-dialog-body ws-form" inert={!!leaving}>
-        {removing ? <>
-          <div className="tree-delete-copy" id={info}>
-            <p>将永久删除{type === "project" ? "项目、全部频道及其中的消息、任务和附件" : "频道及其中的消息、任务和附件"}。</p>
-            <p>审计记录与本机项目目录会保留。</p>
-            {type === "project" && <p>{projectChatWarning}</p>}
-          </div>
-          <Input key="confirm" type="text" name="confirm_name" ref={field} required disabled={busy} autoComplete="off"
-            label={<span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>}
-            aria-describedby={info + (mismatch || failure ? " " + issue : "")} validation={mismatch ? "error" : "none"}
-            value={confirmation} onValueChange={value => { setConfirmation(value); setFailure(""); }} />
-          {(failure || mismatch) && <p role="alert" className="tree-field-error" id={issue}>{failure || "请核对完整名称及首尾空格。"}</p>}
-        </> : <>
-          {parentArchived ? <p>所属项目已归档，频道历史只读。请先在项目设置中恢复项目。</p> :
-            archived ? <p>{kind}已归档，历史只读。恢复后可继续协作。</p> : <>
-              <Input key="name" name="name" ref={field} value={name} required disabled={busy}
-                label={<span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>}
-                validation={invalid ? "error" : "none"} aria-describedby={invalid ? issue : undefined}
-                onInvalid={event => { event.preventDefault(); requireName(); }}
-                onValueChange={value => { setInvalid(false); setName(value); }} />
-              {invalid && <p role="alert" id={issue} className="tree-field-error">请输入名称。</p>}
-              <Input label={<span className="ws-field-label">简介（可选）</span>}
-                name="description" value={description} disabled={busy} onValueChange={setDescription} />
-              {settings.type === "project" && <div className="page-heading tree-repositories">
-                <span className="ws-field-label">Git 仓库与初始化脚本</span>
-                <Button type="button" variant="secondary" disabled={busy}
-                  onClick={event => setRepositoryTrigger(event.currentTarget)}>管理仓库</Button>
-              </div>}
-              {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} selected={member} busy={busy}
-                onSelect={setMember} onAdd={onOpenMembers && (() => leave("members"))} />}
-            </>}
-          {failure && <p role="alert">{failure}</p>}
-          <div className="tree-danger-row">
-            <small>{scope}将一并删除。</small>
-            <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description="进入名称确认" onClick={() => {
-              setFailure("");
-              setConfirmation("");
-            }}>永久删除{kind}</Button>
-          </div>
-        </>}
+  const basic = <form id={form} className="ws-form" onSubmit={save}>
+    {removing ? <>
+      <div className="tree-delete-copy" id={info}>
+        <p>将永久删除{type === "project" ? "项目、全部频道及其中的消息、任务和附件" : "频道及其中的消息、任务和附件"}。</p>
+        <p>审计记录与本机项目目录会保留。</p>
+        {type === "project" && <p>{projectChatWarning}</p>}
       </div>
-      <footer className="ui-dialog-footer tree-settings-footer">
-        {leaving ? <div className="tree-discard">
-          <p role="alert">{leaving === "archive" ? "只归档，不保存本次修改。" : leaving === "members" ? "前往添加成员会放弃本次修改。" : "关闭会放弃未保存的修改。"}</p>
-          <Button type="button" variant="secondary" onClick={() => setLeaving(undefined)}>继续编辑</Button>
-          <Button type="button" variant="destructive" onClick={() => finish(leaving)}>
-            {leaving === "archive" ? "确认归档" : leaving === "members" ? "放弃并前往" : "放弃修改"}
-          </Button>
-        </div> : removing ? <>
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</Button>
-          <Button type="submit" variant="destructive" disabled={busy || confirmation !== target.name}>确认永久删除</Button>
-        </> : <>
-          {!parentArchived && <div className="tree-archive-controls">
-            <Button type="button" variant="link" disabled={busy} aria-describedby={editable ? info : undefined}
-              onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</Button>
-            {editable && <small id={info}>{dirty ? "归档不会保存上面的修改" : "归档后历史只读，可在此恢复"}</small>}
-          </div>}
-          <Button type="button" variant="ghost" data-compact={editable} disabled={busy} onClick={() => leave("close")}>关闭</Button>
-          {editable && <Button type="submit" variant="primary" disabled={busy}>保存</Button>}
+      <Input key="confirm" type="text" name="confirm_name" ref={field} required disabled={busy} autoComplete="off"
+        label={<span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>}
+        aria-describedby={failure ? info + " " + issue : info} error={mismatch ? "请核对完整名称及首尾空格。" : undefined}
+        value={confirmation} onValueChange={value => { setConfirmation(value); setFailure(""); }} />
+      {failure && <AlertBanner id={issue} size="sm" variant="danger" title={failure} />}
+    </> : <>
+      {parentArchived ? <p>所属项目已归档，频道历史只读。请先在项目设置中恢复项目。</p> :
+        archived ? <p>{kind}已归档，历史只读。恢复后可继续协作。</p> : <>
+          <Input key="name" name="name" ref={field} value={name} required disabled={busy}
+            label={<span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>}
+            error={invalid ? "请输入名称。" : undefined}
+            onInvalid={event => { event.preventDefault(); requireName(); }}
+            onValueChange={value => { setInvalid(false); setName(value); }} />
+          <Input label={<span className="ws-field-label">简介</span>}
+            name="description" value={description} disabled={busy} onValueChange={setDescription} />
+          {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} selected={member} busy={busy}
+            onSelect={setMember} onAdd={onOpenMembers && (() => leave("members"))} />}
         </>}
-      </footer>
-    </form>
-    {repositoryTrigger && settings.type === "project" && <RepositorySettings key={repositoryKey} project={settings.target} path={path + "/repositories"}
-      trigger={repositoryTrigger} onClose={() => setRepositoryTrigger(undefined)} onMutation={() => onMutation("project")} />}
-  </DialogSurface>;
+      {failure && <AlertBanner size="sm" variant="danger" title={failure} />}
+      <div className="tree-danger-row">
+        <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description="进入名称确认" onClick={() => {
+          setFailure("");
+          setConfirmation("");
+        }}>永久删除{kind}</Button>
+      </div>
+    </>}
+  </form>;
+
+  const footer = leaving ? <div className="tree-discard">
+    <p role="alert">{leaving === "archive" ? "只归档，不保存本次修改。" : leaving === "members" ? "前往添加成员会放弃本次修改。" : "关闭会放弃未保存的修改。"}</p>
+    <Button type="button" variant="secondary" onClick={() => setLeaving(undefined)}>继续编辑</Button>
+    <Button type="button" variant="destructive" onClick={() => finish(leaving)}>
+      {leaving === "archive" ? "确认归档" : leaving === "members" ? "放弃并前往" : "放弃修改"}
+    </Button>
+  </div> : listing ? null : removing ? <>
+    <Button type="button" variant="secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</Button>
+    <Button type="submit" form={form} variant="destructive" disabled={busy || confirmation !== target.name}>确认永久删除</Button>
+  </> : <>
+    {!parentArchived && <div className="tree-archive-controls">
+      <Button type="button" variant="link" disabled={busy} aria-description={editable ? archiveHint : undefined}
+        onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</Button>
+      {editable && <ScopeHelp label="归档说明" hint={archiveHint} />}
+    </div>}
+    {editable && <Button type="submit" form={form} variant="primary" disabled={busy}>保存{kind}</Button>}
+  </>;
+
+  return <Dialog {...layer} className="scope-settings" ref={modal} icon={false}
+    title={<>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</>}
+    trigger={settings.trigger} busy={busy} initialFocus={field} closeLabel={leaving ? false : editing ? "关闭仓库编辑" : "关闭弹窗"}
+    onDismiss={editing ? repositories.back : () => leave("close")} footer={footer}>
+    <div inert={!!leaving}>
+      {showTabs && settings.type === "project" ? <Tabs label="项目设置" value={tab} onValueChange={setTab} focusPanel={false}
+        size="sm" items={[
+          { value: "basic", label: "基本设置", disabled: busy || editing, content: basic },
+          { value: "repositories", label: "Git 仓库", disabled: busy, content: <Repositories project={settings.target}
+            path={path + "/repositories"} navigation={repositories} busy={busy} setBusy={setBusy}
+            onMutation={() => onMutation("project")} /> },
+        ]} /> : basic}
+    </div>
+  </Dialog>;
 }

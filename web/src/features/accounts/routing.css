@@ -2,18 +2,65 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.routing-settings .routing-history {
-  margin-block-start: var(--space-1);
+.routing-intro {
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.ops .routing-settings .ops-check {
+.routing-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+}
+.routing-summary-row {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+.routing-summary-row dt {
+  font-size: var(--text-compact);
+  color: var(--color-muted);
+}
+.routing-summary-row dd {
+  margin: 0;
+  min-width: 0;
+}
+.routing-primary {
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  flex-wrap: wrap;
   gap: var(--space-2);
   font-size: var(--text-small);
   color: var(--color-text);
+}
+.routing-primary strong {
+  color: var(--color-heading);
+  font-weight: var(--weight-medium);
+}
+.routing-primary .ops-provider-icon,
+.routing-order-item .ops-provider-icon,
+.routing-order .ui-dropdown-icon .ops-provider-icon {
+  width: 18px;
+  height: 18px;
+}
+.routing-primary .ops-provider-icon img,
+.routing-order-item .ops-provider-icon img,
+.routing-order .ui-dropdown-icon .ops-provider-icon img {
+  width: 16px;
+  height: 16px;
+}
+.routing-model {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
+.routing-history {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-compact);
+  color: var(--color-secondary);
 }
 .routing-order {
   display: grid;
@@ -22,10 +69,16 @@
   border-inline-start: var(--border-rule);
   padding-inline-start: var(--space-3);
 }
-.routing-order .account-heading > span {
+.routing-order-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   font-size: var(--text-small);
   font-variant-numeric: tabular-nums;
+}
+.routing-order-index {
+  color: var(--color-muted);
 }
 .routing-order .button-row { gap: var(--space-1); }
 .routing-models {
@@ -37,6 +90,7 @@
 .routing-models > :only-child { grid-column: 1 / -1; }
 .account-assignments .button-link { margin-inline-start: var(--space-2); }
 @container operations (width < 30rem) {
+  .routing-summary-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .routing-models { grid-template-columns: minmax(0, 1fr); }
   .routing-order { padding-inline-start: var(--space-2); }
 }

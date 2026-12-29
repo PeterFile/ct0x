@@ -16,8 +16,8 @@ const error = (status: number) => Response.json({ error: { message: "文档暂�
 async function open(handle: (path: string, init: RequestInit) => Response | Promise<Response>) {
   vi.stubGlobal("fetch", async (path: string, init: RequestInit) =>
     path.startsWith("/api/v1/bots?") ? Response.json({ items: [bot] }) : handle(path, init));
-  render(<Bots providers={[]} revision={0} templateRevision={0} onMutation={vi.fn()} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Bot 文档" }));
+  const { unmount } = render(<Bots target={{ kind: "documents", id: bot.id }} providers={[]} revision={0}
+    templateRevision={0} onMutation={vi.fn()} close={() => unmount()} />);
   return screen.findByLabelText<HTMLTextAreaElement>("USER.md 内容");
 }
 
@@ -28,7 +28,25 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存文件并把焦点还给入口", async () => {
+it("切换文档只更新当前 Bot 的链接，不覆盖已跳转到其他 Bot 的记忆页", async () => {
+  history.replaceState(null, "", "/#aw?page=bots&bot=proofreader&doc=user");
+  try {
+    await open(path => Response.json(path === root + "user" ? initial :
+      { ...initial, kind: "soul", bot_id: bot.id, content: "角色" }));
+    select("角色设定");
+    await screen.findByLabelText("SOUL.md 内容");
+    expect(location.hash).toBe("#aw?page=bots&bot=proofreader&doc=soul");
+    const target = "#aw?page=bots&bot=writer&doc=memory&view=entries&memoryPage=2";
+    history.replaceState(null, "", target);
+    select("用户偏好");
+    expect(screen.getByLabelText("USER.md 内容")).toHaveValue("使用中文\n");
+    expect(location.hash).toBe(target);
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存文件，放弃后关闭文档", async () => {
   const writeText = vi.fn();
   vi.stubGlobal("navigator", { clipboard: { writeText } });
   const user = await open(path => {
@@ -62,7 +80,7 @@ it("文档草稿按文件隔离，复制绝对路径，退出时列出未保存�
   expect(screen.getByLabelText("MEMORY.md 内容")).toHaveValue("记忆草稿");
   fireEvent.keyDown(screen.getByLabelText("MEMORY.md 内容"), { key: "Escape" });
   click("放弃修改");
-  expect(button("Bot 文档")).toHaveFocus();
+  expect(screen.queryByRole("region", { name: "Bot 文档" })).toBeNull();
   expect(window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(true);
 });
 

@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Member, TaskDetails, TaskStatus } from "../../api/types";
@@ -48,7 +46,7 @@ describe("TaskOverview", () => {
     { status: "running", state: "running", tone: "brand", label: "进行中", mood: "working" },
     { status: "queued", state: "queued", tone: "brand", label: "待开始", mood: "waiting" },
     { status: "stopped", state: "stopped", tone: "neutral", label: "已停止", mood: "unknown" },
-  ])("状态 $state 渲染为 tone=$tone 的胶囊徽章，移除负责人项并右对齐创建时间，头像组匹配神情 $mood", ({ status, pause_state, state, tone, label, mood }) => {
+  ])("状态 $state 渲染为 tone=$tone 的胶囊徽章，与创建时间分栏展示，头像组匹配神情 $mood", ({ status, pause_state, state, tone, label, mood }) => {
     const task: TaskDetails = { ...baseTask, status, pause_state };
     const activity = taskActivity(task);
     const { container } = render(
@@ -61,9 +59,10 @@ describe("TaskOverview", () => {
 
     const byline = container.querySelector(".task-byline")!;
     expect(byline).toBeTruthy();
-    const badge = byline.querySelector(".ui-badge")!;
+    const badge = byline.querySelector<HTMLElement>(".ui-badge")!;
     expect(badge).toBeTruthy();
-    expect(byline.firstElementChild).toBe(badge);
+    expect(byline.querySelector("dt")).toHaveTextContent("任务状态");
+    expect(byline.querySelector("dd")).toContainElement(badge);
     expect(badge).toHaveAttribute("data-state", state);
     expect(badge).toHaveAttribute("data-tone", tone);
     expect(badge).toHaveTextContent(label);
@@ -81,11 +80,20 @@ describe("TaskOverview", () => {
     expect(avatar).toHaveAttribute("width", "32");
     expect(avatar).toHaveAttribute("height", "32");
     expect(avatar).toHaveAttribute("data-mood", mood);
+  });
 
-    const css = readFileSync(resolve(import.meta.dirname, "operations.css"), "utf8");
-    expect(css).not.toContain(".task-owner");
-    expect(css).toContain("justify-content: space-between;");
-    expect(css).toContain("margin-inline-start: auto;");
+  it("任务摘要只展示有效创建时间和已选择的工作仓库", () => {
+    const task = { ...baseTask, repository_ids: ["repo-1", "repo-2"] };
+    const view = (value: TaskDetails) => <TaskOverview task={value} activity={taskActivity(value)}
+      context={{ members, request: vi.fn(), revision: 1 }} />;
+    const { rerender } = render(view(task));
+    const labels = () => screen.getAllByRole("term").map(item => item.textContent);
+    expect(labels()).toEqual(["任务状态", "创建时间", "工作仓库"]);
+    expect(screen.getAllByRole("definition")[2]).toHaveTextContent("2 个");
+    expect(screen.getByRole("button", { name: /^创建于 / }).querySelector("time")).toHaveAttribute("datetime", task.created_at);
+    rerender(view({ ...task, created_at: "0001-01-01T00:00:00Z", repository_ids: [] }));
+    expect(labels()).toEqual(["任务状态"]);
+    expect(screen.queryByRole("button", { name: /^创建于 / })).toBeNull();
   });
 
   it("方向键打开任务菜单，按回车只执行选中操作，切换任务后关闭旧菜单", () => {
@@ -192,7 +200,7 @@ describe("TaskOverview", () => {
 });
 
 describe("TaskRequirements", () => {
-  it("以独立纵向卡片渲染目标与约束，并保留去重和兜底逻辑", () => {
+  it("分组展示目标与约束，并保留去重和兜底逻辑", () => {
     const { rerender } = render(
       <TaskRequirements
         task={{

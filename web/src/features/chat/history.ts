@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
+import { scrollRevealMs } from "../../ui/scrollThumb";
 import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directChatsPath, directPath, inDirectChat } from "../../api/directChats";
 import { subscribeMessageUpdates } from "../../api/events";
@@ -339,11 +340,11 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     return scrollable;
   }
 
-  function locate(id: string) {
+  const locate = useCallback((id: string) => {
     setLocated(id);
     setFailure(undefined);
     setTarget({ message: id, offset: 0 });
-  }
+  }, []);
 
   useEffect(() => {
     if (jump && jump.ticket !== handled) {
@@ -452,8 +453,6 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
 
   return { list, stream, rememberScroll, locate, located, following, reading, attentive, latest, failure, unread };
 }
-
-const scrollRevealMs = 900;
 
 export function useScrollReveal(
   list: RefObject<HTMLDivElement | null>,

@@ -140,7 +140,6 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
 
     const rawRadiusViolations: string[] = [];
     const missingRoundExemptions: string[] = [];
-    let exemptedCount = 0;
 
     for (const { rel, file } of scopedCssFiles) {
       const source = stripComments(readFileSync(file, "utf8"));
@@ -163,18 +162,16 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
             needsRound = true;
           }
         }
-        if (needsRound) {
-          exemptedCount++;
-          if (!hasRound) {
-            missingRoundExemptions.push(`${rel} (${block.selector})`);
-          }
-        }
+        if (needsRound && !hasRound) missingRoundExemptions.push(`${rel} (${block.selector})`);
       }
     }
 
     expect(rawRadiusViolations).toEqual([]);
     expect(missingRoundExemptions).toEqual([]);
-    expect(exemptedCount).toBeGreaterThanOrEqual(20);
+    expect(readBorderRadius("features/operations/sessions.css", ".session-history li::before")).toBe("50%");
+    expect(readBorderRadius("features/operations/task-participants.css", ".participant-avatar .status-mark")).toBe("50%");
+    expect(readBorderRadius("features/operations/task-participants.css", ".participant-stack-overflow")).toBe("var(--radius-pill)");
+    expect(readBorderRadius("features/workspace/project-tree.css", ".tree-bot[data-unread] .tree-bot-avatar::after")).toBe("50%");
   });
 
   it("keeps scoped TSX files free of raw Tailwind rounded-* utilities", () => {
@@ -214,6 +211,8 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     expect(readBorderRadius("features/remote/remote-actions.css", ".ui-layer.ui-drawer.remote-actions")).toBe("var(--radius-surface)");
     expect(readBorderRadius("features/suggestions/suggestions.css", ".ui-dialog.ui-layer.suggestions")).toBe("var(--radius-modal)");
     expect(readBorderRadius("features/usage/budgets.css", ".budget-row .ui-spend")).toBe("var(--radius-card)");
+    expect(readBorderRadius("features/usage/budgets.css", ".budget-choices")).toBe("var(--radius-card)");
+    expect(readBorderRadius("features/usage/usage.css", ".usage-detail")).toBe("var(--radius-card)");
 
     const treeConnector = extractRuleBody("features/workspace/project-tree.css", ".tree-guide > .tree-entry:last-child > .tree-scope-row::before");
     expect(treeConnector).toContain("border-bottom-left-radius: var(--radius-sm);");
@@ -226,7 +225,7 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     }
 
     const nestedPairs: Array<{ rel: string; outer: string; inner: string; minInset: number; exact?: boolean }> = [
-      { rel: "features/accounts/quota.css", outer: ".quota-popover", inner: ".quota-popover-footer .quota-popover-link", minInset: 7, exact: true },
+      { rel: "features/accounts/quota.css", outer: ".ui-popover-panel.quota-popover", inner: ".quota-popover-footer .quota-popover-link", minInset: 7, exact: true },
       { rel: "features/changes/changes.css", outer: ".chat-changes", inner: ".chat-changes-list", minInset: 7, exact: true },
       { rel: "features/directories/directories.css", outer: ".directory-picker-list", inner: ".directory-picker-list button", minInset: 5, exact: true },
       { rel: "features/members/avatar.css", outer: ".member-popup", inner: ".member-popup > button", minInset: 7, exact: true },
@@ -235,6 +234,7 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
       { rel: "features/suggestions/suggestions.css", outer: ".ui-dialog.ui-layer.suggestions", inner: ".suggestions select.ui-select", minInset: 10 },
       { rel: "features/suggestions/suggestions.css", outer: ".ui-dialog.ui-layer.suggestions", inner: ".suggestion-evidence", minInset: 12 },
       { rel: "features/usage/usage.css", outer: ".usage-detail", inner: ".usage-detail .usage-numbers > div", minInset: 8 },
+      { rel: "features/usage/budgets.css", outer: ".budget-choices", inner: '.budget-choices [role="option"]', minInset: 6, exact: true },
     ];
 
     for (const pair of nestedPairs) {

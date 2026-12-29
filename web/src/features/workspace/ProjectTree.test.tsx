@@ -34,9 +34,90 @@ afterEach(() => {
   localStorage.clear();
 });
 
+function botTree() {
+  const direct = { chats: [], open: vi.fn(), refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(),
+    botRevision: 0, projectRevision: 0, providerRevision: 0 };
+  const actions = { onChannel: vi.fn(), onProject: vi.fn(), onMutation: vi.fn(), onDeleted: vi.fn(), onBotTarget: vi.fn() };
+  const conversations = { bots: [{ id: "round", name: "小圆", avatar: { shape: "cloud", tint: "blue" } }], items: [{ channel: channels[0], pinned: false }] };
+  const tree = (botVisit = 0, leaveBot?: (action: () => void) => void) => <Tree {...actions} direct={direct}
+    projects={projects} conversations={conversations} quickCreate={<button>新建</button>} botVisit={botVisit} leaveBot={leaveBot} />;
+  return { tree, ...actions, direct };
+}
+
+it("Bot 页签切换顶部新建，进入和返回编辑时选择 Bot，普通刷新保持会话选择", () => {
+  const { tree, onBotTarget } = botTree();
+  const { rerender } = render(tree());
+  const button = (name: string) => screen.getByRole("button", { name });
+  expect(button("新建")).toBeVisible();
+  fireEvent.click(button("Bot"));
+  expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
+  fireEvent.click(button("新建 Bot"));
+  fireEvent.click(button("从模板创建"));
+  expect(onBotTarget.mock.calls).toEqual([[{ kind: "new" }], [{ kind: "copy" }]]);
+  fireEvent.click(button("会话"));
+  expect(button("新建")).toBeVisible();
+  rerender(tree(1));
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("会话"));
+  rerender(tree(1));
+  expect(button("会话")).toHaveAttribute("aria-pressed", "true");
+  rerender(tree(2));
+  expect(button("新建 Bot")).toBeVisible();
+});
+
+it("行尾菜单、右键与键盘都能管理 Bot，不创建主聊，退出菜单恢复焦点", () => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  const { tree, onBotTarget, direct } = botTree();
+  render(tree(1));
+  const row = screen.getByRole("button", { name: "小圆" });
+  const more = screen.getByRole("button", { name: "管理 小圆" });
+  fireEvent.click(more);
+  const edit = screen.getByRole("menuitem", { name: "编辑 Bot" });
+  expect(edit).toHaveFocus();
+  fireEvent.click(edit);
+  expect(more).toHaveFocus();
+  fireEvent.contextMenu(row);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
+  fireEvent.keyDown(row, { key: "F10", shiftKey: true });
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  expect(row).toHaveFocus();
+  expect(onBotTarget.mock.calls).toEqual([[{ kind: "edit", id: "round" }], [{ kind: "documents", id: "round" }]]);
+  expect(send).not.toHaveBeenCalled();
+  expect(direct.open).not.toHaveBeenCalled();
+});
+
+it("保留 Bot 草稿时不切换页签、搜索跳转或新建主聊，确认离开才提交", async () => {
+  const send = vi.fn(async () => Response.json({ id: "chat", bot_id: "round" }));
+  vi.stubGlobal("fetch", send);
+  const { tree, onChannel, onProject, direct } = botTree();
+  const leave = vi.fn<(action: () => void) => void>();
+  render(tree(1, leave));
+  const button = (name: string) => screen.getByRole("button", { name });
+  fireEvent.click(button("会话"));
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  for (const name of ["架构评审", "核心平台", "小圆"]) {
+    fireEvent.click(button("搜索"));
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: name } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  }
+  expect(onChannel).not.toHaveBeenCalled();
+  expect(onProject).not.toHaveBeenCalled();
+  fireEvent.contextMenu(button("小圆"));
+  fireEvent.click(button("小圆"));
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+  expect(direct.open).not.toHaveBeenCalled();
+  expect(leave).toHaveBeenCalledTimes(5);
+  await act(async () => leave.mock.calls.at(-1)![0]());
+  await vi.waitFor(() => expect(direct.open).toHaveBeenCalledExactlyOnceWith("chat"));
+  expect(send).toHaveBeenCalledExactlyOnceWith("/api/v1/bots/round/primary-chat", expect.objectContaining({ method: "POST" }));
+});
+
 function footerLabels(dialog: HTMLElement) {
-  const footer = dialog.querySelector("footer.ui-dialog-footer")!;
-  return within(footer as HTMLElement).getAllByRole("button").map(button => button.textContent);
+  const footer = dialog.querySelector("footer")!;
+  return within(footer as HTMLElement).getAllByRole("button").map(button => button.textContent || button.getAttribute("aria-label"));
 }
 
 it.each(["创建空白项目", "从文件夹创建"])("取消%s后焦点回到空态中实际触发的操作", label => {
@@ -211,7 +292,7 @@ it("项目设置保存时拒绝重复提交和取消，失败后可继续编辑�
   fireEvent.click(trigger);
   const field = screen.getByRole("textbox", { name: "名称" });
   fireEvent.change(field, { target: { value: "旧稿" } });
-  const save = screen.getByRole("button", { name: "保存" });
+  const save = screen.getByRole("button", { name: "保存项目" });
   fireEvent.click(save);
   const dialog = screen.getByRole("dialog", { busy: true });
   fireEvent.click(save);
@@ -227,7 +308,7 @@ it("项目设置保存时拒绝重复提交和取消，失败后可继续编辑�
   expect(field).toHaveFocus();
   expect(field).toHaveValue("旧稿");
   const finish = holdDialogExit(dialog);
-  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭弹窗" }));
   fireEvent.click(screen.getByRole("button", { name: "放弃修改" }));
   expect(trigger).toHaveFocus();
   expect(field).toBeInTheDocument();
@@ -294,8 +375,8 @@ it("项目与频道弹窗保持次主按钮顺序、单行删除确认标签与�
 
   fireEvent.click(screen.getByRole("button", { name: "管理项目 核心平台" }));
   const settingsDialog = screen.getByRole("dialog", { name: "项目设置" });
-  expect(footerLabels(settingsDialog)).toEqual(["归档", "关闭", "保存"]);
-  expect(screen.getByRole("button", { name: "关闭" })).toBeVisible();
+  expect(footerLabels(settingsDialog)).toEqual(["归档", "归档说明", "保存项目"]);
+  expect(screen.getByRole("button", { name: "关闭弹窗" })).toBeVisible();
 
   fireEvent.click(within(settingsDialog).getByRole("button", { name: "永久删除项目" }));
   const deleteDialog = screen.getByRole("dialog", { name: "永久删除项目" });
@@ -391,7 +472,7 @@ it("频道右键菜单支持设置、归档与恢复、删除确认，并遵循�
   expect(screen.queryByRole("menu")).toBeNull();
   const settingsDialog = screen.getByRole("dialog", { name: "频道设置" });
   expect(settingsDialog).toBeVisible();
-  fireEvent.click(within(settingsDialog).getByRole("button", { name: "关闭" }));
+  fireEvent.click(within(settingsDialog).getByRole("button", { name: "关闭弹窗" }));
 
   fireEvent.contextMenu(activeRow, { clientX: 80, clientY: 120 });
   fireEvent.click(screen.getByRole("menuitem", { name: "归档频道" }));
@@ -469,12 +550,12 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
   const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
   click("管理项目 核心平台");
   fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "  " } });
-  click("保存");
-  expect(screen.getByText("请输入名称。")).toBeVisible();
+  click("保存项目");
+  expect(screen.getByRole("textbox", { name: "名称" })).toHaveAccessibleDescription("请输入名称。");
   fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "  研究  " } });
-  fireEvent.change(screen.getByLabelText("简介（可选）"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("简介"), { target: { value: "" } });
   expect(screen.getByRole("heading", { name: /项目设置.*核心平台/ })).toBeVisible();
-  expect(screen.getByText("归档不会保存上面的修改")).toBeVisible();
+  expect(screen.getByRole("button", { name: "归档" })).toHaveAccessibleDescription("归档不会保存上面的修改");
   click("永久删除项目");
   const confirmation = screen.getByLabelText("输入名称 核心平台 确认");
   expect(confirmation).not.toHaveAttribute("placeholder");
@@ -484,12 +565,12 @@ it("删除核对与草稿分开，改名和清空简介只在保存后生效，�
   expect(confirmation).toHaveAccessibleDescription(/首尾空格/);
   click("返回设置");
   expect(screen.getByRole("textbox", { name: "名称" })).toHaveValue("  研究  ");
-  expect(screen.getByLabelText("简介（可选）")).toHaveValue("");
+  expect(screen.getByLabelText("简介")).toHaveValue("");
   click("关闭弹窗");
   expect(screen.getByText("关闭会放弃未保存的修改。")).toBeVisible();
   click("继续编辑");
   expect(send).not.toHaveBeenCalled();
-  click("保存");
+  click("保存项目");
   expect(await screen.findByText("保存失败：名称重复")).toBeVisible();
   click("归档");
   expect(screen.getByText("只归档，不保存本次修改。")).toBeVisible();
@@ -570,7 +651,7 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   fireEvent.click(screen.getByRole("button", { name: "管理频道 架构评审" }));
   expect(screen.getByText(/请先在项目设置中恢复项目/)).toBeVisible();
   expect(screen.getByRole("heading", { name: /频道设置.*架构评审/ })).toBeVisible();
-  expect(screen.queryByRole("button", { name: /^(归档|恢复|保存)$/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(归档|恢复|保存频道)$/ })).toBeNull();
   const remove = screen.getByRole("button", { name: "永久删除频道" });
   expect(remove).toBeInstanceOf(HTMLButtonElement);
   expect(remove).toHaveAccessibleDescription("进入名称确认");
@@ -579,6 +660,7 @@ it("父项目归档只保留频道身份、关闭和删除，回执的范围不�
   fireEvent.change(name, { target: { value: "架构评审" } });
   fireEvent.click(screen.getByText("确认永久删除"));
   expect(await screen.findByText(/删除结果未知/)).toBeVisible();
+  expect(name).toHaveAccessibleDescription(/删除结果未知/);
   expect(name).toHaveValue("架构评审");
   expect(onDelete).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("确认永久删除"));

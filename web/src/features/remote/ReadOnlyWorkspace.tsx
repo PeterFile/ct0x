@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError, channelPath, query, readPages, request } from "../../api/client";
 import { directChatsPath, directPath } from "../../api/directChats";
 import type { AgentRun, Channel, ChatBranch, ConversationItem, DirectActivity, DirectChat, Page, Project } from "../../api/types";
@@ -46,17 +46,18 @@ async function conversations(signal: AbortSignal) {
   return rows.sort((a, b) => Number(b.pinned) - Number(a.pinned));
 }
 
-export function ReadOnlyWorkspace({ host, onHosts }: { host: string; onHosts: () => void }) {
+export function ReadOnlyWorkspace({ renderHost, onHosts }: { renderHost: (offline: boolean) => ReactNode; onHosts: () => void }) {
   const [selection, select] = useState("");
-  const { data, error, refresh } = useForeground(conversations, 15000);
+  const { data, error, refresh } = useForeground(conversations, 15000, true);
   const current = data?.find(row => row.path === selection);
   const trigger = useRef<HTMLButtonElement>(null);
   return <main className="client-workspace" data-selected={!!current}>
     <aside>
       <header><h1>只读会话</h1><Button variant="link" onClick={onHosts}>切换主机</Button></header>
-      <p className="client-host"><Icon name="providers" size={14} />{host}</p>
+      {renderHost(!!error)}
       <nav aria-label="会话">
-        {error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
+        {error && data && <p role="status">{error}。当前内容可能已过期。</p>}
+        {error && !data ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
           : !data ? <p role="status">正在读取会话…</p> : !data.length ? <EmptyState compact title="暂无会话" />
           : data.map(row => <Button key={row.path} variant="link" className="client-row" aria-current={row === current ? "page" : undefined}
             onClick={event => { trigger.current = event.currentTarget; select(row.path); }}>
@@ -104,7 +105,7 @@ function Reader({ row, back }: { row: Row; back: () => void }) {
     }
     return { items: items.sort((a, b) => a.sequence - b.sequence), older: messages.next_cursor, before, ...activity };
   }, [path, project, id, before]);
-  const { data, error, refresh } = useForeground(load, 4000);
+  const { data, error, refresh } = useForeground(load, 4000, true);
   const timeline = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   useLayoutEffect(() => {
@@ -121,7 +122,7 @@ function Reader({ row, back }: { row: Row; back: () => void }) {
       const el = event.currentTarget;
       follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
     }}>
-      {error ? <EmptyState variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
+      {error && data?.before !== before ? <EmptyState variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
         : !data || data.before !== before ? <p role="status">正在读取消息…</p> : <>
           {chat?.branch && <p>分支来源 · {chat.branch.source_title}</p>}
           {data.older && <Button variant="link" onClick={() => page(data.older)}>查看更早消息</Button>}
@@ -135,8 +136,8 @@ function Reader({ row, back }: { row: Row; back: () => void }) {
         </>}
     </div>
     <footer role="status"><Icon name="runs" size={16} />
-      <span>{data?.status || (error ? "运行状态不可用" : "正在读取运行状态…")}</span>
-      {data?.text && <p>{data.text}</p>}
+      <span>{error ? data ? error + "。当前内容可能已过期。" : "运行状态不可用" : data?.status || "正在读取运行状态…"}</span>
+      {!error && data?.text && <p>{data.text}</p>}
     </footer>
   </section>;
 }

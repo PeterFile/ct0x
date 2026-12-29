@@ -2,8 +2,7 @@ async page => {
   const button = name => page.getByRole("button", { name, exact: true });
   await page.setViewportSize({ width: 1360, height: 860 });
   await button("工作区设置").click();
-  await button("Bot 与模板").click();
-  await page.getByRole("tab", { name: "预设模板" }).click();
+  await button("预设模板").click();
   const edit = async () => {
     await button("编辑模板").click();
     await button("查看或切换账号").click();

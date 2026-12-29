@@ -1,3 +1,4 @@
+import { ScrollRail } from "../../ui/ScrollRail";
 import { AccountField } from "./AccountField";
 import { createContext, useContext, useId, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
@@ -51,15 +52,6 @@ function describe(selection: Selection, agent?: Agent) {
   ].join(" ");
 }
 
-function localHTTP(providers: ProviderStatus[], value: Selection, agent?: Agent) {
-  const model = value.model || agent?.inherited;
-  const manual = value.model && !agent?.models.some(item => item.id === value.model);
-  return connectionCandidates(providers.find(provider => provider.id === value.agent)).some(entry =>
-    entry.local_http && (manual || connectionModelRef(entry) === model));
-}
-
-const warning = "HTTP 会明文传输消息和凭据，请仅使用可信的服务和网络。平台核对配置和模型 ID，无法验证服务进程身份。";
-
 export function ModelFields({ providers, initial, owner, invalid, onApply, withAccount = true }: {
   providers: ProviderStatus[]; initial?: MemberInput; owner?: string; invalid?: boolean; onApply?: (value: Selection) => void;
   withAccount?: boolean;
@@ -82,9 +74,9 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
     <input type="hidden" name="provider" value={value.agent} />
     <input type="hidden" name="model" value={value.model} />
     <input type="hidden" name="thinking" value={value.level} />
-    <Popover aria-label="选择 Agent 和模型" className="model-picker" align="start" width={562} arrow={false}
+    <Popover aria-label="选择 Agent 和模型" className="model-picker" align="start" width={544} gap={6} arrow={false}
       portal={!trigger.current?.closest("dialog")} open={expanded} onOpenChange={toggle}
-      trigger={<button type="button" ref={trigger} className="model-trigger"
+      trigger={<Button variant="ghost" ref={trigger} className="ui-field model-trigger"
         aria-invalid={invalid || undefined} aria-describedby={invalid ? errorId : undefined}
         aria-label={value.agent ? "选择 Agent 和模型，当前 " + label : label}
         onKeyDown={event => {
@@ -93,10 +85,9 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
             if (!expanded) event.currentTarget.click();
           }
         }}>
-        {value.agent ? <ProviderIcon identity={`agent:${value.agent}`} fallback="terminal" /> : <Icon name="cpu" size={18} />}
-        <span>{value.agent ? label : <>选择 Agent<span className="ws-required" aria-hidden="true"> *</span></>}</span>
+        <span className="model-label">{value.agent ? label : <>选择 Agent<span className="ws-required" aria-hidden="true"> *</span></>}</span>
         <Icon name="down" size={16} />
-      </button>}>
+      </Button>}>
       {({ close }) => <ModelPicker key={session} providers={providers} initial={value} saved={initial} onClose={() => {
         close();
         trigger.current?.focus({ preventScroll: true });
@@ -108,7 +99,6 @@ export function ModelFields({ providers, initial, owner, invalid, onApply, withA
     {invalid && <span id={errorId} className="people-error" role="alert">请选择 Agent。</span>}
     {withAccount && <AccountField key={value.agent} provider={providers.find(p => p.id === value.agent)} owner={owner}
       changed={!!initial?.provider_id && initial.provider_id !== value.agent} />}
-    {!expanded && localHTTP(providers, value, selected) && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
   </div>;
 }
 
@@ -146,15 +136,14 @@ function ModelPicker({ initial, saved, providers, onClose, onApply }: {
   const showHidden = expanded ?? !!current?.is_hidden;
   const visible = term || showHidden ? results : results.filter(item => !item.is_hidden);
   const next = customID === undefined || customID.trim() === draft.model ? draft : { ...draft, model: customID.trim(), level: "" };
-  const chosen = agents.find(item => item.id === next.agent);
-  const showWarning = localHTTP(providers, next, chosen);
   const editing = selected && customID !== undefined;
   const showLevels = !searchingModels && !editing && (!!strengths.length || !!level);
   const required = !agent || unavailable ? "" : searchingModels ? "请选择匹配的型号" :
     !selected ? "请选择 Agent 或模型" : editing && !customID.trim() ? "请输入模型 ID" : "";
-  const canApply = !!chosen && selected && !unavailable && !required;
+  const canApply = selected && !unavailable && !required;
 
   useLayoutEffect(() => {
+    if (panel.current?.closest(".bot-dialog")) panel.current.scrollIntoView?.({ block: "nearest" });
     panel.current?.querySelector<HTMLElement>('.picker-agents [aria-pressed=true]')?.scrollIntoView?.({ block: "nearest" });
   }, []);
 
@@ -247,6 +236,7 @@ function ModelPicker({ initial, saved, providers, onClose, onApply }: {
         </button>)}
       </div>
       <div className="picker-column picker-models" key={agent.id} role="group" aria-label="模型">
+        <ScrollRail mode="menu" />
         <strong aria-live="polite"><span>{agent.name}{!selected && <em>预览</em>}</span>
           {agent.detail && <small>{agent.detail}</small>}
         </strong>
@@ -291,7 +281,6 @@ function ModelPicker({ initial, saved, providers, onClose, onApply }: {
       </div>}
     </div> : <EmptyState compact align="center" variant={term ? "no-results" : "first-use"}
       title={term ? "没有匹配的 Agent 或模型" : "暂无可选 Agent"} />}
-    {showWarning && <AlertBanner variant="warning" size="sm" announce={false} title={warning} />}
     <footer>
       <small aria-live="polite">{required}</small>
       <Button type="button" variant="ghost" onClick={onClose}>取消</Button>

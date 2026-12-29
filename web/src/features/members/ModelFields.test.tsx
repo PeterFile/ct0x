@@ -1,9 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ProviderStatus } from "../../api/types";
 import { providerStatus } from "../../test/provider";
 import { AgentDirectory, ModelFields } from "./ModelFields";
-
 
 const base: ProviderStatus = {
   ...providerStatus,
@@ -26,6 +25,7 @@ const fields = () => Object.fromEntries(new FormData(screen.getByRole<HTMLFormEl
 it("模型浮层只回填一次，取消或点到外面时不应用草稿", async () => {
   const apply = vi.fn();
   render(<form aria-label="成员"><ModelFields providers={[base, orbit]} onApply={apply} /></form>);
+  expect(trigger()).toHaveTextContent(/^选择 Agent \*$/);
   fireEvent.click(trigger());
   expect(trigger()).toHaveAttribute("aria-expanded", "true");
   expect(document.querySelector("dialog")).toBeNull();
@@ -34,7 +34,8 @@ it("模型浮层只回填一次，取消或点到外面时不应用草稿", asyn
   expect(trigger()).toHaveFocus();
   expect(trigger()).toHaveAttribute("aria-expanded", "false");
   expect(fields()).toMatchObject({ provider: "orbit" });
-  expect(within(screen.getByRole("form")).getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(trigger()).toHaveTextContent("Orbit 默认模型 默认推理");
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   expect(apply).toHaveBeenCalledExactlyOnceWith({ agent: "orbit", model: "", level: "" });
   fireEvent.click(trigger());
   fireEvent.change(search(), { target: { value: "local" } });
@@ -47,7 +48,7 @@ it("模型浮层只回填一次，取消或点到外面时不应用草稿", asyn
   expect(apply).toHaveBeenCalledOnce();
 });
 
-it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都能看到明文传输提醒", async () => {
+it("跨 Agent 精确匹配优先，预览不回填，选择本地模型不显示 HTTP 提醒", async () => {
   const submit = vi.fn();
   render(<form aria-label="成员" onSubmit={submit}><ModelFields providers={[base, orbit]}
     initial={{ provider_id: "local", model: "group/model-first", thinking_level: "off" }} /></form>);
@@ -68,12 +69,13 @@ it("搜索预览不等于回填，跨 Agent 精确匹配优先，应用前后都
   expect(search()).toHaveValue("group/model");
   fireEvent.keyDown(search(), { key: "Enter" });
   expect(button("Orbit")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1);
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(fields()).toEqual(original);
   fireEvent.click(button("应用选择"));
   expect(fields()).toEqual({ provider: "orbit", model: "group/model", thinking: "", account: "" });
-  await waitFor(() => expect(screen.getAllByText(/HTTP 会明文传输/)).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   expect(trigger()).toHaveFocus();
   expect(submit).not.toHaveBeenCalled();
 });
@@ -125,18 +127,18 @@ it("目录未到、读取失败和搜索无匹配保留不同原因及查询，�
   expect(fields()).toEqual(original);
 });
 
-it("待确认 Agent 的默认型号也要警示，手动输入只在应用时去空白并重置推理", () => {
+it("默认和手动型号均无 HTTP 提醒，手动输入只在应用时去空白并重置推理", () => {
   render(<form aria-label="成员"><ModelFields providers={[base, orbit]} /></form>);
   fireEvent.click(trigger());
   fireEvent.click(button("Orbit"));
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   expect(button(/沿用 Agent 默认模型/)).toHaveAttribute("aria-pressed", "true");
   expect(button("group/model 默认")).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(button("自定义模型"));
   const custom = screen.getByLabelText("模型 ID");
   fireEvent.change(custom, { target: { value: "  local/new/version  " } });
   expect(screen.queryByRole("group", { name: "推理级别" })).toBeNull();
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   fireEvent.click(button("应用选择"));
   expect(fields()).toMatchObject({ provider: "orbit", model: "local/new/version", thinking: "" });
   fireEvent.click(trigger());

@@ -1,5 +1,6 @@
 import type { Member, TaskDetails, WorkDelegation } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { Progress } from "../../ui/Progress";
 import { recipientNames } from "../chat/mentions";
 
 const states = {
@@ -31,7 +32,8 @@ export function DelegationProgress({ task, members, items }: {
   const names = recipientNames(members);
   const name = (id?: string) => id && names.get(id)?.recipient;
   const prior = new Map(items.map(item => [item.id, item.delegate_member_id]));
-  return <ul className="delegation-progress" aria-label="委派进度">
+  const reported = items.filter(item => delegationState(item) === states.reported).length;
+  const rows = <ul className="delegation-progress" aria-label="委派进度">
     {items.map(item => {
       const label = delegationState(item);
       const waiting = label === states.waiting_dependencies && item.depends_on?.map(id =>
@@ -46,4 +48,8 @@ export function DelegationProgress({ task, members, items }: {
       </li>;
     })}
   </ul>;
+  return items.length > 1 ? <>
+    <Progress label="委派回报" size="sm" value={reported} max={items.length} valueText={`已回报 ${reported} / ${items.length}`} />
+    {rows}
+  </> : rows;
 }

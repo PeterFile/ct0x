@@ -2,7 +2,7 @@ async page => {
   const button = (name, root = page) => root.getByRole("button", { name, exact: true });
   const settings = page.locator("#workspace-page");
   const detail = settings.getByRole("region", { name: "服务商详情" });
-  const model = detail.getByRole("combobox", { name: "海燕 模型选择" });
+  const model = detail.getByRole("combobox", { name: "模型选择" });
   const login = 'SEABIRD_HOME="$PWD" seabird login';
 
   async function openDriver() {
@@ -28,22 +28,28 @@ async page => {
     const heading = detail.getByRole("heading", { name: "海燕", exact: true });
     await heading.locator("svg").waitFor();
     if (await heading.locator("img").count()) throw Error("未登记品牌的驱动应使用默认图标");
-    if (await button("保存选择", detail).count() || await detail.getByRole("combobox", { name: "海燕 版本与路径" }).count()) {
+    if (await button("保存版本", detail).count() || await detail.getByRole("combobox", { name: "版本与路径" }).count()) {
       throw Error("未声明程序选择能力却显示了安装选择");
     }
   }
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await openDriver();
-  const current = detail.locator(".provider-findings");
-  await current.getByText("lab/fast", { exact: true }).waitFor();
+  async function verifyResolvedModel(expected) {
+    const diagnostics = detail.getByText("诊断详情", { exact: true });
+    await diagnostics.click();
+    const model = detail.locator(".provider-inspection dt").filter({ hasText: "当前模型" }).locator("+ dd");
+    if (await model.innerText() !== expected) throw Error("海燕模型解析与回执不符");
+    await diagnostics.click();
+  }
+  await verifyResolvedModel("lab/fast");
   await model.selectOption("lab/reason");
-  await button("检测并连接 海燕", detail).click();
+  await button("检测并连接", detail).click();
   await detail.getByRole("status").filter({ hasText: "已保存 海燕 模型选择" }).waitFor();
   await button("返回工作区").click();
   await page.reload();
   await openDriver();
-  await current.getByText("lab/reason", { exact: true }).waitFor();
+  await verifyResolvedModel("lab/reason");
   if (await model.inputValue() !== "lab/reason") throw Error("重新加载后未保留海燕模型选择");
   await page.screenshot({ path: "fifth-driver-connection.png" });
 
@@ -51,7 +57,7 @@ async page => {
   const group = settings.getByRole("region", { name: "海燕", exact: true });
   const account = group.getByRole("article", { name: "验收账号" });
   await account.getByText("默认", { exact: true }).waitFor();
-  await account.getByText(/已检测到凭据/).waitFor();
+  await button("重新登录", account).waitFor();
   await account.getByText("剩余 68%", { exact: true }).waitFor();
   const meter = account.getByRole("meter", { name: "5 小时剩余额度" });
   if (await meter.getAttribute("aria-valuetext") !== "已用 32%，剩余 68%") throw Error("验收账号的五小时额度不符");
@@ -61,7 +67,7 @@ async page => {
 
   await button("添加 海燕 账号", group).click();
   await group.getByLabel("账号别名").fill("浏览器新增");
-  await button("添加并查看登录命令", group).click();
+  await button("添加账号", group).click();
   const added = group.getByRole("article", { name: "浏览器新增" });
   await added.getByText(/未检测到凭据/).waitFor();
   await button("复制命令", added).waitFor();

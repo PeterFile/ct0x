@@ -1,9 +1,9 @@
-.bot-library .member-actions { justify-content: end; }
 .bot-library .people-hint { overflow-wrap: anywhere; }
 .bot-library .template-results { max-height: none; }
 .bot-library .page-heading h2 { font-size: var(--text-body); }
 .bot-templates button > small { flex: none; margin-left: auto; }
-.bot-channel :is(.profile-identity p, .people-hint, .bot-default-role, .profile-summary) {
+.bot-channel .profile-identity { align-items: center; }
+.bot-channel :is(.people-hint, .bot-default-role, .profile-summary) {
   overflow-wrap: anywhere;
 }
 .bot-channel .bot-override {

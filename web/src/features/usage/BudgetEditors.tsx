@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { budgetsPath, type BudgetRate, type BudgetScope, type BudgetTarget, type BudgetUsage } from "../../api/budgets";
 import type { ProviderStatus } from "../../api/types";
 import { Input } from "../../ui/Input";
@@ -10,20 +10,35 @@ import { connectionCandidates, connectionModelRef } from "../ConnectionModelSele
 
 export const scopes = { workspace: "工作区月预算", project: "项目月预算", member: "成员日预算", task: "任务总预算" };
 
-export function targetLabels(ids: string[]) {
-  const seen = new Set<string>();
-  const shared = new Set<string>();
-  for (const id of ids) {
-    const prefix = id.slice(0, 8);
-    if (seen.has(prefix)) shared.add(prefix);
-    seen.add(prefix);
+export function targetLabels(items: readonly { id: string; label: string }[]) {
+  const groups = new Map<string, string[]>();
+  for (const item of items) {
+    const ids = groups.get(item.label) ?? [];
+    ids.push(item.id);
+    groups.set(item.label, ids);
   }
-  return new Map(ids.map(id => [id, shared.has(id.slice(0, 8)) ? id : id.slice(0, 8)]));
+  const result = new Map<string, string>();
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    const sorted = [...ids].sort();
+    sorted.forEach((id, index) => {
+      let length = 8;
+      while (length < id.length) {
+        const prefix = id.slice(0, length);
+        if (!sorted[index - 1]?.startsWith(prefix) && !sorted[index + 1]?.startsWith(prefix)) break;
+        length++;
+      }
+      result.set(id, id.slice(0, length));
+    });
+  }
+  return result;
 }
 
 export function limitName(limit: BudgetUsage, labels?: ReadonlyMap<string, string>) {
   if (limit.scope === "workspace") return scopes.workspace;
-  return [scopes[limit.scope], limit.target_name, labels?.get(limit.target_id) ?? limit.target_id].filter(Boolean).join(" ");
+  const name = limit.target_name || limit.target_id;
+  const suffix = limit.target_name ? labels?.get(limit.target_id) : undefined;
+  return [scopes[limit.scope], name, suffix].filter(Boolean).join(" ");
 }
 
 export function rateName(rate: Pick<BudgetRate, "provider_id" | "model">) {
@@ -34,28 +49,77 @@ export const amount = { min: 0, max: 1000000, step: 0.000001, required: true };
 const tokens = { min: 1, max: 10000000, step: 1, required: true };
 
 function Targets({ context, scope }: { context: PanelContext; scope: Exclude<BudgetScope, "workspace"> }) {
-  const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
-  const targets = useRead<{ items: BudgetTarget[] }>(context, query(budgetsPath + "/targets", { scope, q: search.trim() }));
-  const labels = targetLabels(targets.data?.items?.map(item => item.id) ?? []);
   const label = { project: "项目", member: "成员", task: "任务" }[scope];
+  const list = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const active = useRef<HTMLDivElement>(null);
+  const [field, setField] = useState<{ search: string; selected?: string }>({ search: "" });
+  const [highlight, setHighlight] = useState<string>();
+  const open = highlight !== undefined;
+  const targets = useRead<{ items: BudgetTarget[] }>(context,
+    query(budgetsPath + "/targets", { scope, q: field.search.trim() }), true);
+  const items = (targets.data?.items ?? []).map(item => ({
+    id: item.id,
+    label: [item.name, item.project_name, item.channel_name].filter(Boolean).join(" "),
+  }));
+  const suffixes = targetLabels(items);
+  const selected = items.find(item => item.id === field.selected);
+  const suffix = selected && suffixes.get(selected.id);
+  const index = items.findIndex(item => item.id === highlight);
+  useLayoutEffect(() => {
+    input.current?.setCustomValidity(selected ? "" : "请从列表中选择" + label + "。");
+  }, [selected?.id, label]);
+  useLayoutEffect(() => {
+    active.current?.scrollIntoView?.({ block: "nearest" });
+  }, [highlight, index]);
+
+  function choose(id: string) {
+    setField({ search: field.search, selected: id });
+    setHighlight(undefined);
+  }
+
   return <>
-    <Input label={"搜索" + label} type="search" value={search} onValueChange={value => {
-      setSearch(value);
-      setSelected("");
-    }} placeholder="按名称查找" />
-    <Data {...targets} label={label}>
-      <label>选择{label}
-        <Select required name="target_id" value={labels.has(selected) ? selected : ""} onChange={event => setSelected(event.target.value)}>
-          <option value="" disabled>{targets.data?.items?.length ? "请选择" + label : "没有匹配的" + label}</option>
-          {targets.data?.items?.map(item => <option key={item.id} value={item.id}>
-            {[item.name, item.project_name, item.channel_name, labels.get(item.id)].filter(Boolean).join(" ")}
-          </option>)}
-        </Select>
-      </label>
-      {selected.length > 8 && labels.get(selected) === selected &&
-        <p className="budget-wide budget-identity">{label}编号 <code>{selected}</code></p>}
-    </Data>
+    <div className="budget-target" onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget)) setHighlight(undefined);
+    }}>
+      <Input ref={input} label={label} role="combobox" autoComplete="off" placeholder={"搜索" + label} required clearable
+        aria-expanded={open} aria-autocomplete="list" aria-controls={open ? list : undefined}
+        aria-activedescendant={index >= 0 ? list + "-" + index : undefined}
+        aria-describedby={suffix ? list + "-suffix" : undefined} value={selected?.label ?? field.search}
+        onFocus={() => setHighlight(selected?.id ?? "")}
+        onClick={() => setHighlight(selected?.id ?? "")}
+        onValueChange={search => {
+          setField({ search });
+          setHighlight("");
+        }}
+        onKeyDown={event => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            if (!items.length) return setHighlight("");
+            const next = event.key === "ArrowDown" ? (index + 1) % items.length : index <= 0 ? items.length - 1 : index - 1;
+            setHighlight(items[next].id);
+          } else if (open && (event.key === "Escape" || event.key === "Enter")) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.key === "Escape") setHighlight(undefined);
+            else if (index >= 0) choose(items[index].id);
+          }
+        }} />
+      <input type="hidden" name="target_id" value={selected?.id ?? ""} />
+      {open && <div className="budget-choices" onMouseDown={event => event.preventDefault()}>
+        <div role="listbox" id={list} aria-label={label + "候选"} aria-busy={targets.loading}>
+          {items.map((item, i) => <div role="option" key={item.id} id={list + "-" + i} aria-selected={item.id === selected?.id}
+            ref={index === i ? active : undefined} data-highlight={index === i} onClick={() => choose(item.id)}>
+            {item.label}{suffixes.has(item.id) && <> <code>{suffixes.get(item.id)}</code></>}
+          </div>)}
+        </div>
+        <Data {...targets} label={label}>
+          {!items.length && <p role="status">没有匹配的{label}</p>}
+        </Data>
+      </div>}
+    </div>
+    {suffix && <code className="budget-wide budget-identity" id={list + "-suffix"}>{suffix}</code>}
   </>;
 }
 
@@ -86,7 +150,7 @@ export function RateFields({ context, initial }: { context: PanelContext; initia
             <option key={p.id} value={p.id}>{p.display_name || p.id}</option>)}
         </Select></label>
       </Data>
-      <Input label="模型 ID" key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" />
+      <Input label="模型名称" key={provider} list="budget-models" name="model" placeholder="留空使用默认模型" />
       <datalist id="budget-models">{models.map(model => <option key={model} value={model} />)}</datalist>
     </>}
     <NumberInput label="输入单价（美元 / 百万 Token）" {...amount} name="input_usd_per_million" defaultValue={initial?.input_usd_per_million} />

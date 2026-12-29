@@ -1,16 +1,16 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "region", "工作区设置");
-  const button = (name, host = settings) => by(host, "button", name);
-  const tab = kind => by(settings, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
-  const raw = by(settings, "textbox", "MEMORY.md 内容");
-  const list = settings.getByLabel("记忆条目", { exact: true });
+  const home = by(page, "region", "Bot 工作区");
+  const button = (name, host = home) => by(host, "button", name);
+  const tab = kind => by(home, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
+  const raw = by(home, "textbox", "MEMORY.md 内容");
+  const list = home.getByLabel("记忆条目", { exact: true });
   const row = text => list.getByRole("article").filter({ hasText: text });
-  const editor = by(settings, "textbox", "记忆内容");
-  const project = by(settings, "combobox", "适用项目");
-  const channel = by(settings, "combobox", "适用频道");
-  const expires = settings.getByLabel("到期时间", { exact: true });
+  const editor = by(home, "textbox", "记忆内容");
+  const project = by(home, "combobox", "适用项目");
+  const channel = by(home, "combobox", "适用频道");
+  const expires = home.getByLabel("到期时间", { exact: true });
   const note = "周报保留原始页码。";
   const external = "周报保留修订后的页码。";
   const draft = note + "附上引用日期。";
@@ -26,7 +26,7 @@ async page => {
       const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
       if (!action.contains(hit)) return "操作被遮挡";
       if (document.documentElement.scrollWidth > innerWidth) return "页面横向溢出";
-      const root = action.closest("#workspace-page");
+      const root = action.closest("#bot-home");
       for (const node of [root, ...root.querySelectorAll('[role="tabpanel"], article, form, button, input, textarea, select')]) {
         if (!node.clientWidth) continue;
         const box = node.getBoundingClientRect();
@@ -73,9 +73,10 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("项目", page).click();
   await button("群", page).click();
-  await button("工作区设置", page).click();
-  await button("Bot 与模板").click();
-  await button("Bot 文档", by(settings, "article", "林星")).click();
+  await button("返回会话", page).click();
+  await button("Bot", page).click();
+  await button("管理 林星", page).click();
+  await by(page, "menuitem", "Bot 文档").click();
   const [initial] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/documents/memory") && r.ok()),
     tab("MEMORY").click(),
@@ -115,11 +116,11 @@ async page => {
   }
 
   await tab("SOUL").click();
-  await by(settings, "textbox", "SOUL.md 内容").fill("校对引用和页码。");
+  await by(home, "textbox", "SOUL.md 内容").fill("校对引用和页码。");
   await button("保存文档").click();
-  await settings.getByText("文档已保存").waitFor();
+  await home.getByText("文档已保存").waitFor();
   await tab("MEMORY").click();
-  await settings.getByText("文档已变更，草稿已保留").waitFor();
+  await home.getByText("文档已变更，草稿已保留").waitFor();
   if (await editor.inputValue() !== draft || await button("保存记忆").isEnabled()) {
     throw Error("外部修改后草稿丢失或仍可直接覆盖磁盘");
   }
@@ -142,7 +143,7 @@ async page => {
     return rect.top >= 0 && rect.bottom <= innerHeight && node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
   })) throw Error("保存按钮附近无法查看冲突原因");
   await jump.click();
-  const notice = settings.getByText("文档已变更，草稿已保留");
+  const notice = home.getByText("文档已变更，草稿已保留");
   if (!await notice.evaluate(node => document.activeElement === node) || await editor.inputValue() !== draft) {
     throw Error("查看最新内容时未聚焦冲突或遗失了草稿");
   }
@@ -160,8 +161,8 @@ async page => {
   const resolved = await confirm({ projectID, channelID, content: merged });
   await capture("resolved", 1440, button("编辑记忆", row(merged)));
   await button("编辑原文").click();
-  await settings.getByText("文件详情", { exact: true }).click();
-  await settings.getByText(resolved, { exact: true }).waitFor();
+  await home.getByText("文件详情", { exact: true }).click();
+  await home.getByText(resolved, { exact: true }).waitFor();
   const content = await raw.inputValue();
   if (!content.includes(merged) || !content.endsWith("\n\n  每周五汇总。  \n")) throw Error("核对后原文丢失修改或破坏其他段落");
   return "bot-memory-e2e passed";

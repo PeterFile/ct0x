@@ -518,7 +518,7 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   type("私聊草稿");
   fireEvent.click(button("工作区设置"));
   const settings = within(screen.getByRole("region", { name: "工作区设置" }));
-  fireEvent.click(settings.getByRole("button", { name: "Bot 与模板" }));
+  fireEvent.click(settings.getByRole("button", { name: "预设模板" }));
   expect(location.hash).toContain("direct=" + a);
   await back();
   await back();
@@ -527,6 +527,28 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   await screen.findByRole("heading", { name: "日常" });
   expect(input()).toHaveValue("频道草稿");
   expect(button("私聊 个人")).not.toHaveAttribute("aria-current");
+});
+
+it("离开新建 Bot 草稿前不会创建主聊，确认放弃后只提交一次", async () => {
+  const { writes } = setup();
+  render(<App />);
+  const row = await botRow();
+  fireEvent.click(button("新建 Bot"));
+  const home = within(screen.getByRole("region", { name: "Bot 工作区" }));
+  const name = home.getByLabelText("名称");
+  fireEvent.change(name, { target: { value: "草稿" } });
+  fireEvent.click(row);
+  const keep = home.getByRole("button", { name: "继续编辑" });
+  expect(keep).toHaveFocus();
+  expect(writes).toHaveLength(0);
+  fireEvent.click(keep);
+  expect(name).toHaveValue("草稿");
+  expect(writes).toHaveLength(0);
+  fireEvent.click(row);
+  fireEvent.click(home.getByRole("button", { name: "放弃修改" }));
+  await screen.findByRole("heading", { name: bot.name });
+  expect(writes).toEqual([{ path: primary, body: {}, key: expect.any(String) }]);
+  expect(location.hash).toBe("#aw?direct=" + a);
 });
 
 it("首次打开主聊回执丢失，重试复用原请求和已创建的私聊", async () => {
@@ -643,7 +665,7 @@ it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返�
   expect(location.hash).toBe("#aw?direct=" + b);
   await back();
   const previous = within(screen.getByRole("region", { name: "工作区设置" }));
-  expect(await previous.findByText("私聊 周报 模型调用")).toBeVisible();
+  expect(await previous.findByText("私聊 周报")).toBeVisible();
   fireEvent.click(previous.getByRole("button", { name: "返回工作区" }));
   expect(input()).toHaveValue("访谈草稿");
 });

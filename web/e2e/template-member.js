@@ -24,8 +24,7 @@ async page => {
   await button(page, "群").click();
   await button(page, "工作区设置").click();
   const settings = page.getByRole("region", { name: "工作区设置" });
-  await button(settings, "Bot 与模板").click();
-  await settings.getByRole("tab", { name: "预设模板" }).click();
+  await button(settings, "预设模板").click();
   await button(settings, "新建模板").click();
   const form = settings.locator(".people-editor");
   const name = "资料校对";

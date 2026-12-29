@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "../../Icon";
 import { api, projectPath, query, readJournal, request } from "../../api/client";
@@ -26,7 +26,7 @@ const states = { pending: "待审阅", deferred: "已延后", ignored: "已忽�
 const actions = { accept: "采纳", defer: "延后", ignore: "忽略" };
 const kinds = { task: "项目任务", failure: "失败记录", code: "代码待办" };
 
-type Destination = { project_id: string; channel_id: string } & (
+export type InspectionDestination = { project_id: string; channel_id: string } & (
   | { task_id: string; message_id?: never }
   | { message_id: string; task_id?: string }
 );
@@ -41,7 +41,7 @@ type Props = {
   revision: number;
   onRefresh: () => void;
   onClose: () => void;
-  onLocate: (destination: Destination) => void;
+  onLocate: (destination: InspectionDestination) => void;
   onAccepted: () => void;
 };
 
@@ -75,31 +75,36 @@ function Discoveries({ item, channels, botName, revision }: Identity & { item: S
   </Disclosure>;
 }
 
-function CodeLocation({ item, trigger, close }: { item: Suggestion; trigger: HTMLButtonElement; close: () => void }) {
-  const location = useRef<HTMLElement>(null);
+function SourceCode({ item }: { item: Suggestion }) {
   const read = useRead<SuggestionSource>({ request, revision: item.version }, suggestionsPath + "/" + encodeURIComponent(item.id) + "/source", true);
   const source = read.data;
   const valid = source && source.path === item.evidence.path && source.line === item.evidence.line &&
     Number.isSafeInteger(source.start_line) && source.start_line > 0 && source.line >= source.start_line &&
     Array.isArray(source.lines) && source.line < source.start_line + source.lines.length;
+  return <Data {...read} label="待办源码" skeleton="detail">
+    {valid ? <div role="region" aria-label="待办源码" tabIndex={0} className="suggestion-code">
+      {source.lines.map((text, index) => {
+        const line = source.start_line + index;
+        return <div key={line} aria-current={line === source.line ? "location" : undefined}>
+          <span>{line}</span>{text}
+        </div>;
+      })}
+    </div> : <p role="alert">文件位置与巡检记录不符，请重新巡检。</p>}
+  </Data>;
+}
+
+function CodeLocation({ item, trigger, close }: { item: Suggestion; trigger: HTMLButtonElement; close: () => void }) {
+  const location = useRef<HTMLElement>(null);
   return createPortal(<Dialog open trigger={trigger} title="代码待办" closeLabel="关闭代码待办" onDismiss={close}
     icon={false} className="suggestions suggestion-source" initialFocus={location}>
     <code ref={location} tabIndex={-1}>{item.evidence.path}:{item.evidence.line}</code>
-    <Data {...read} label="待办源码">
-      {valid ? <div role="region" aria-label="待办源码" tabIndex={0} className="suggestion-code">
-        {source.lines.map((text, index) => {
-          const line = source.start_line + index;
-          return <div key={line} aria-current={line === source.line ? "location" : undefined}>
-            <span>{line}</span>{text}
-          </div>;
-        })}
-      </div> : <p role="alert">文件位置与巡检记录不符，请重新巡检。</p>}
-    </Data>
+    <SourceCode item={item} />
   </Dialog>, document.body);
 }
 
-function Evidence({ item, onLocate }: Pick<Props, "onLocate"> & { item: Suggestion }) {
+function Evidence({ item, onLocate, inlineCode }: Pick<Props, "onLocate"> & { item: Suggestion; inlineCode?: boolean }) {
   const [trigger, setTrigger] = useState<HTMLButtonElement>();
+  const [expanded, setExpanded] = useState(false);
   const source = item.evidence;
   if (!source?.kind || item.unavailable) return null;
   const { channel_id, task_id, message_id } = source;
@@ -109,8 +114,10 @@ function Evidence({ item, onLocate }: Pick<Props, "onLocate"> & { item: Suggesti
       <strong>{kinds[source.kind]}</strong>
       {source.kind === "code" && source.path && !!source.line && <>
         <code>{source.path}:{source.line}</code>
-        <Button variant="link" aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>定位代码待办</Button>
-        {trigger && <CodeLocation item={item} trigger={trigger} close={() => setTrigger(undefined)} />}
+        {!inlineCode && <>
+          <Button variant="link" aria-haspopup="dialog" onClick={event => setTrigger(event.currentTarget)}>定位代码待办</Button>
+          {trigger && <CodeLocation item={item} trigger={trigger} close={() => setTrigger(undefined)} />}
+        </>}
       </>}
       {source.kind === "task" && channel_id && task_id && <Button variant="link"
         onClick={() => onLocate({ project_id, channel_id, task_id })}>查看原任务</Button>}
@@ -118,21 +125,27 @@ function Evidence({ item, onLocate }: Pick<Props, "onLocate"> & { item: Suggesti
         onClick={() => onLocate({ project_id, channel_id, task_id, message_id })}>定位失败消息</Button>}
     </div>
     <p>{source.text}</p>
+    {inlineCode && source.kind === "code" && source.path && !!source.line && <Disclosure variant="plain"
+      className="suggestion-inline-code" label="查看代码片段" open={expanded} onOpenChange={setExpanded}>
+      {expanded && <SourceCode item={item} />}
+    </Disclosure>}
   </div>;
 }
 
-function Review({ project, status, report, botName, channels, revision, write, onLocate, onAccepted, onReconfirm }: Identity & {
+function Review({ project, status, report, botName, channels, revision, write, onLocate, onAccepted, onReconfirm, inlineCode, onRefreshReport }: Identity & {
   project: Project;
   status: Suggestion["status"];
   write: ReturnType<typeof useWrite>;
   onReconfirm: (item: Suggestion) => void;
+  inlineCode?: boolean;
+  onRefreshReport?: () => void;
 } & Pick<Props, "onLocate" | "onAccepted" | "report">) {
   const [accepted, setAccepted] = useState<Suggestion>();
   const [issue, setIssue] = useState("");
   const list = usePage<Suggestion>({ request, revision, members: [] },
     report ? "" : query(suggestionsPath, { project_id: project.id, status, limit: 20 }), undefined, false, "下一页", "回到第一页", "建议分页");
   const result = useRead<InspectionReport>({ request, revision }, report && inspectionsPath + "/" + encodeURIComponent(report.id));
-  if (report && result.data === undefined) return <Data {...result} label="巡检结果" />;
+  if (report && result.data === undefined) return <Data {...result} label="巡检结果" skeleton={inlineCode ? "detail" : undefined} />;
   if (report && (!result.data || !matchesInspectionReport(report, result.data))) {
     return <p role="alert">巡检结果与原计划或执行记录不符，请刷新后再试。</p>;
   }
@@ -172,7 +185,9 @@ function Review({ project, status, report, botName, channels, revision, write, o
   return <>
     {run && <>
       <InspectionSummary run={run} bot={botName(run.bot_id)} />
-      {run.state === "running" && <p role="status">巡检仍在进行，请稍后刷新。</p>}
+      {run.state === "running" && (onRefreshReport ? <AlertBanner size="sm" variant="info" title="巡检仍在进行，请稍后刷新。"
+        action={{ label: "刷新巡检结果", onClick: onRefreshReport, disabled: write.busy }} /> :
+        <p role="status">巡检仍在进行，请稍后刷新。</p>)}
       {run.state === "succeeded" && !items.length &&
         <EmptyState compact align="center" variant="no-results" title="本次巡检未发现建议。" />}
     </>}
@@ -180,19 +195,28 @@ function Review({ project, status, report, botName, channels, revision, write, o
     {accepted && <p className="suggestion-line suggestion-receipt" role="status">
       <strong>已采纳「{accepted.title}」</strong>{taskLink(accepted)}
     </p>}
-    <Data {...page} label="主动建议" empty={
+    <Data {...page} label="主动建议" skeleton={inlineCode ? "rows" : undefined} empty={
       <EmptyState compact align="center" variant="no-results" announce={false} title={`暂无${states[status]}的建议`} />}>
       {wrongScope ? <p role="alert">收到其他项目或状态的建议，请刷新后再试。</p> : items.map(item => {
         const bot = botName(item.bot_id);
         const channel = channels?.find(channel => channel.id === item.channel_id && channel.project_id === item.project_id);
         return <article className="suggestion-row" key={item.id} aria-label={item.title}>
           <header className="suggestion-line">
-            <span>由「{bot}」提出 · #{channel?.name || item.channel_id} · {item.provider_id} / {item.model}</span>
-            <span>{item.seen_count > 1 && "发现 " + item.seen_count + " 次 · "}{formatShortDateTime(item.last_seen_at)}</span>
+            <span className="suggestion-line">
+              <span>由「{bot}」提出</span>
+              {channel && <span>#{channel.name}</span>}
+              {(!run || run.provider_id !== item.provider_id || run.model !== item.model) && <>
+                <span>{item.provider_id}</span><span>{item.model}</span>
+              </>}
+            </span>
+            <span className="suggestion-line">
+              {item.seen_count > 1 && <span>发现 {item.seen_count} 次</span>}
+              {formatShortDateTime(item.last_seen_at)}
+            </span>
           </header>
-          <h3>{item.title}{report && <span className="suggestion-cost"> · {states[item.status]}</span>}</h3>
+          <h3 className="suggestion-line">{item.title}{report && <span className="suggestion-cost">{states[item.status]}</span>}</h3>
           {!item.unavailable && item.reason && <p>{item.reason}</p>}
-          <Evidence item={item} onLocate={onLocate} />
+          <Evidence item={item} onLocate={onLocate} inlineCode={inlineCode} />
           {item.status === "deferred" && <p>延后至 {timestamp(item.until)}</p>}
           {!item.unavailable && <Discoveries item={item} revision={revision} channels={channels} botName={botName} />}
           {!!item.history?.length && <Disclosure variant="plain" label="处理记录">
@@ -210,13 +234,88 @@ function Review({ project, status, report, botName, channels, revision, write, o
             <div className="suggestion-line suggestion-actions">
               <Button size="sm" variant="ghost" disabled={disabled} onClick={() => void decide(item, "ignore")}>忽略</Button>
               <Button size="sm" variant="secondary" disabled={disabled} onClick={() => void decide(item, "defer")}>延后 24 小时</Button>
-              <Button size="sm" disabled={disabled} onClick={() => void decide(item, "accept")}>采纳并创建任务，指派「{bot}」开工</Button>
+              <Button size="sm" variant={inlineCode && items.length > 1 ? "secondary" : "primary"} disabled={disabled}
+                onClick={() => void decide(item, "accept")}>采纳并创建任务，指派「{bot}」开工</Button>
             </div>}
         </article>;
       })}
     </Data>
     {!report && list.controls}
   </>;
+}
+
+export function InspectionReportView({
+  report, projects, projectError, revision, onBack, onRefresh, onLocate, onAccepted,
+}: {
+  report: InspectionReference;
+  projects?: Project[];
+  projectError?: string;
+  revision: number;
+  onBack: () => void;
+  onRefresh: () => void;
+  onLocate: (destination: InspectionDestination) => void;
+  onAccepted: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  const [reconfirm, setReconfirm] = useState<Reconfirmation>();
+  const [refresh, setRefresh] = useState(0);
+  const project = projects?.find(item => item.id === report.project_id);
+  const write = useWrite(request, () => setRefresh(n => n + 1));
+  const bots = useCatalog<Bot>(api + "/bots", revision);
+  const channels = useCatalog<Channel>(project ? projectPath(project.id) + "/channels" : "", revision);
+  const botName = (id: string) => bots.data?.find(item => item.id === id)?.name || "Bot " + id;
+  const refreshReads = () => { onRefresh(); setRefresh(n => n + 1); };
+
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, [report.id, reconfirm]);
+
+  return <section className="suggestions suggestion-report ws-stack" aria-label="巡检结果" onKeyDown={event => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (event.target instanceof Element && event.target.closest('dialog, select, [role="menu"], [role="listbox"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (write.busy) return;
+    if (reconfirm) {
+      setReconfirm(undefined);
+      write.dismiss();
+    } else onBack();
+  }}>
+    <div className="suggestion-report-bar">
+      <Button type="button" variant="ghost" size="sm" className="ops-return" disabled={write.busy} onClick={() => {
+        if (reconfirm) {
+          setReconfirm(undefined);
+          write.dismiss();
+        } else onBack();
+      }}>
+        <Icon name="back" size={14} />{reconfirm ? "返回巡检结果" : "返回计划"}
+      </Button>
+      <h2 ref={heading} tabIndex={-1}>巡检结果</h2>
+      {project && <span className="suggestion-report-project">{project.name}</span>}
+    </div>
+    {projectError && <AlertBanner size="sm" variant="danger" title={`项目读取失败。${projectError}`}
+      action={{ label: "重新读取", onClick: refreshReads, disabled: write.busy }} />}
+    {bots.error && <AlertBanner size="sm" variant="danger" title={`Bot 名称读取失败。${bots.error}`} />}
+    {channels.error && <AlertBanner size="sm" variant="danger" title={`频道读取失败。${channels.error}`} />}
+    {!projects && !projectError && <p role="status">正在读取项目…</p>}
+    {projects && !project && <AlertBanner size="sm" variant="warning" title="原项目暂不可用，请刷新后再试。"
+      action={{ label: "刷新巡检结果", onClick: refreshReads, disabled: write.busy }} />}
+    {project && <>
+      {project.archived_at && <AlertBanner size="sm" variant="info" title="此项目已归档，可查看历史或撤销授权。" />}
+      {reconfirm ? <Inspections key={project.id + ":" + reconfirm.bot_id} project={project}
+        reconfirm={reconfirm} botName={botName}
+        channels={!channels.error && channels.revision === revision ? channels.data : undefined}
+        revision={revision + refresh} write={write} /> :
+        <Review key={report.id} inlineCode report={report} project={project} botName={botName} channels={channels.data}
+          status="pending" revision={revision + refresh} write={write} onLocate={onLocate} onAccepted={onAccepted}
+          onRefreshReport={refreshReads}
+          onReconfirm={item => {
+            setReconfirm({ bot_id: item.bot_id, grant_id: item.grant_id });
+            write.dismiss();
+          }} />}
+    </>}
+    {write.feedback}
+  </section>;
 }
 
 export function Suggestions({ trigger, report, onSchedule, projects, projectId, projectError, revision, onClose, onRefresh, onLocate, onAccepted }: Props) {

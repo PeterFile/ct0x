@@ -1,0 +1,113 @@
+[data-rail]:has(> .scroll-rail) {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+[data-rail]::-webkit-scrollbar { display: none; }
+
+.scroll-rail {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  width: 100%;
+  height: 0;
+  flex: none;
+  align-self: start;
+  pointer-events: none;
+}
+[data-rail="menu"] {
+  --rail-inset: 16px;
+  --rail-margin: 6px;
+}
+[data-rail="menu"]:has(> .scroll-rail) {
+  padding-inline-end: var(--rail-inset);
+}
+[data-rail="hit"] {
+  --rail-inset: 16px;
+  --rail-padding: 8px;
+}
+[data-rail="hit"] > .scroll-rail,
+[data-rail="menu"]:not(.composer-popover-scroll) > .scroll-rail { margin-block-end: -2px; }
+.picker-models[data-rail] { --rail-padding: 2px; }
+
+.scroll-track {
+  width: 16px;
+  position: absolute;
+  right: calc(-1 * var(--rail-inset, 0px));
+  top: calc(var(--rail-margin, 3px) - var(--rail-padding, 0px));
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+.scroll-track::before {
+  content: "";
+  position: absolute;
+  inset: 0 2px 0 auto;
+  width: 10px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+  pointer-events: none;
+}
+.scroll-thumb {
+  position: absolute;
+  right: 3px;
+  width: 4px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+  background: var(--color-scrollbar);
+  transition: width var(--motion-fast), background var(--motion-fast), opacity var(--motion-duration);
+}
+.scroll-rail[data-auto=true] .scroll-thumb { opacity: 0; }
+[data-scrolling=true] > .scroll-rail .scroll-thumb,
+.scroll-rail .scroll-track:is(:hover, :focus-within, [data-dragging]) .scroll-thumb { opacity: 1; }
+.scroll-track:is(:hover, :focus-within, [data-dragging])::before { background: var(--color-hover-strong); }
+.scroll-track:is(:hover, :focus-within, [data-dragging]) .scroll-thumb {
+  background: var(--color-scrollbar-hover);
+  width: 8px;
+}
+.scroll-rail .scroll-track[data-dragging] .scroll-thumb { background: var(--color-muted); }
+
+.scroll-track .scroll-mark {
+  position: absolute;
+  left: 0;
+  display: block;
+  width: 5px;
+  min-height: 0;
+  padding: 0;
+  border: none;
+  transform: translateY(-50%);
+  background: transparent;
+  cursor: pointer;
+}
+.scroll-mark::before {
+  content: "";
+  display: block;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+  background: var(--color-warning);
+}
+[data-rail="turn"] .scroll-mark::before { background: var(--color-secondary); }
+[data-rail="turn"] .scroll-track:not(:hover, :focus-within) .scroll-mark { opacity: 0; }
+.scroll-track .scroll-mark:is(:hover, :focus-visible)::before { background: var(--color-heading); }
+.scroll-hint {
+  position: absolute;
+  right: 20px;
+  width: max-content;
+  max-width: min(260px, 72cqi);
+  overflow: hidden;
+  padding: 6px 9px;
+  color: var(--color-text);
+  background: var(--color-floating);
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .scroll-thumb { transition: none; }
+}

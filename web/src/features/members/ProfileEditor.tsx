@@ -7,7 +7,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { ChipInput } from "../../ui/TagInput";
 import { Textarea } from "../../ui/Textarea";
-import { IdentityFields } from "./AvatarEditor";
+import { BotAppearance } from "./AvatarEditor";
 import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
@@ -138,14 +138,12 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       <h2>{record ? "编辑" : "新建"}{bot ? " Bot" : "模板"}</h2>
       {pending ? <span>保存待确认</span> : dirty && !busy && <span>未保存</span>}
     </div>
-    {template && <p className="people-hint">使用「{template.name}」的配置，不复制账号。</p>}
-    {bot && record && <p className="people-hint">新配置从下一轮生效，频道单独设置的角色和模型保持不变。</p>}
     <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? "Bot 资料" : "模板资料"}>
-      {original ? <IdentityFields name={profile?.name} draft={avatar ?? original} workspace busy={busy} invalid={invalid.name}
-        onChange={setAvatar} onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} /> :
-        <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
-          aria-label="名称" aria-required="true" placeholder="例如：后端工程师" defaultValue={profile?.name}
-          error={invalid.name && "请输入模板名称。"} />}
+      {original && <BotAppearance draft={avatar ?? original} onChange={setAvatar}
+        onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} />}
+      <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label="名称" aria-required="true" placeholder={bot ? undefined : "例如：后端工程师"} defaultValue={profile?.name}
+        error={invalid.name && (bot ? "请输入 Bot 名称。" : "请输入模板名称。")} />
       <Textarea name="role" label={<>角色<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
         defaultValue={profile?.role} error={invalid.role && (bot ? "请输入 Bot 角色。" : "请输入模板角色。")} />

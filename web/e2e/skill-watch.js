@@ -73,8 +73,10 @@ async page => {
     await submit(button("检查更新"), "skill-imports/preview");
     const [updated] = (await submit(button("确认更新"), "skill-imports")).items;
     if (updated.id !== item.skill.id || updated.local_watch !== "watching") throw Error("更新后监听或快照不符");
-    await panel.getByText("监听中", { exact: true }).waitFor();
+    await panel.getByText("有更新", { exact: true }).waitFor({ state: "hidden" });
+    if (await watch.getAttribute("aria-checked") !== "true") throw Error("更新后未保持本地监听");
     await button("版本历史").click();
+    await page.getByRole("article", { name: /^技能版本/ }).nth(1).getByRole("button").click();
     await button("回滚到此版本").click();
     const restored = await submit(button("确认回滚"), "skills/" + original.id + "/rollback");
     if (restored.id !== original.id) throw Error("回滚后快照不符");

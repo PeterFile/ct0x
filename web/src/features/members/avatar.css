@@ -583,6 +583,38 @@
   color: var(--color-heading);
 }
 
+.avatar-editor.bot-appearance {
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.bot-preview { position: relative; justify-self: center; }
+.bot-preview .avatar-art { display: block; }
+.bot-preview .icon-button {
+  position: absolute;
+  inset-inline-start: 100%;
+  bottom: 0;
+  padding: 0;
+}
+.bot-appearance fieldset > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  margin: 0;
+}
+.bot-appearance label { width: 34px; }
+.bot-appearance .avatar-tints label { width: 30px; }
+.bot-appearance .avatar-tints span { width: 21px; height: 21px; }
+@container (width < 22rem) {
+  .bot-appearance .avatar-tints label { width: 44px; }
+}
+@media (pointer: coarse) {
+  .bot-appearance :is(label, .icon-button), .bot-appearance .avatar-tints label { width: 44px; }
+}
+
 .active-avatar { display: inline-flex; flex: none; border-radius: 50%; corner-shape: round; }
 button.active-avatar { min-height: 0; padding: 0; border: 0; background: transparent; }
 button.active-avatar:is(:hover, :active, [aria-expanded=true]) { background: transparent; }

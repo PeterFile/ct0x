@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Activity, useLayoutEffect, useRef, useState } from "react";
 import { QuotaShortcut } from "../features/accounts/QuotaMonitor";
 import { Icon } from "../Icon";
 import { Input } from "../ui/Input";
@@ -14,7 +14,7 @@ export const journalHint = "本浏览器等待系统回执的写入";
 const connection = { connecting: "正在连接", offline: "连接中断，正在重连" } as const;
 
 export function AppShell({
-  projects, projectsVisible, onDismissDrawer, header, chat, chatLabel, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
+  projects, projectsVisible, botHome, onDismissDrawer, header, chat, chatLabel, subarea, context, page, pane, pageId, contextId, contextLabel, status, navigation, alerts, notice, layout,
   onNavigate, onChat, onUseChat, onCloseSubarea, settingsExit,
 }: AppShellProps) {
   const shell = useRef<HTMLDivElement>(null);
@@ -25,11 +25,11 @@ export function AppShell({
   const listOnly = narrow && projectsVisible;
   const drawer = layout === "split" && projectsVisible;
   const sidebarStatus = projectsVisible && (listOnly || drawer || status === "connecting");
-  const contextVisible = !pageId && !listOnly && !!contextId;
-  const subareaVisible = !pageId && !narrow && !listOnly && !!subarea;
+  const contextVisible = !listOnly && !!contextId;
+  const subareaVisible = !narrow && !listOnly && !!subarea;
   const headerVisible = !listOnly && !!header && !(narrow && contextVisible);
   const chatVisible = !listOnly && !(narrow && contextVisible);
-  const sectionId = pageId ? "workspace-page" : drawer ? "project-list" : contextVisible ? "channel-context" :
+  const sectionId = pageId ? "workspace-page" : drawer || listOnly ? "project-list" : botHome ? "bot-home" : contextVisible ? "channel-context" :
     pane === "list" && projectsVisible ? "project-list" : "channel-chat";
   const destination = `${sectionId}:${pageId ?? contextId ?? ""}:${chatVisible}`;
   const previous = useRef({ destination: pageId ? undefined : destination, listOnly });
@@ -43,8 +43,8 @@ export function AppShell({
   const searchComposing = useRef(false);
   const term = filter.trim().toLowerCase();
   const entries = navigation.filter(item => item.label.toLowerCase().includes(term) ||
-    item.id === "bots" && "bot 管理 预设模板".includes(term) || item.id === "remote" && "局域网配对设备扫码".includes(term) || item.id === "reconcile" && "执行对账".includes(term) || item.id === "skills" && "全局技能库".includes(term));
-  const workspace = entries.filter(item => ["schedules", "bots", "usage", "skills", "providers", "accounts", "remote"].includes(item.id));
+    item.id === "remote" && "局域网配对设备扫码".includes(term) || item.id === "reconcile" && "执行对账".includes(term) || item.id === "skills" && "全局技能库".includes(term));
+  const workspace = entries.filter(item => ["schedules", "profiles", "usage", "skills", "providers", "accounts", "remote"].includes(item.id));
   const recovery = entries.filter(item => ["runs", "reconcile", "journal"].includes(item.id));
   const workspaceLabel = navigation.find(item => item.id === pageId)?.label ?? "工作区";
 
@@ -180,9 +180,9 @@ export function AppShell({
         event.preventDefault();
         if (navigationOpen) dismissNavigation();
         else returnToChat();
-      } else if (contextVisible) {
+      } else if (!botHome && contextVisible) {
         returnToChat();
-      } else if (subareaVisible && onCloseSubarea) {
+      } else if (!botHome && subareaVisible && onCloseSubarea) {
         const insideSubarea = event.target instanceof Element && !!event.target.closest("#subarea-split");
         onCloseSubarea();
         if (insideSubarea) shell.current?.querySelector<HTMLElement>("#channel-chat")?.focus({ preventScroll: true });
@@ -253,7 +253,9 @@ export function AppShell({
         <SettingsExit.Provider value={exit}>{page}</SettingsExit.Provider>
       </section>
     </section>}
-    <main className="ws-main" aria-hidden={!!pageId || drawer} inert={drawer} hidden={listOnly || !!pageId}>
+    {botHome && <section id="bot-home" className="bot-home" aria-label="Bot 工作区" tabIndex={-1}
+      inert={drawer} hidden={listOnly || !!pageId}>{botHome}</section>}
+    <main className="ws-main" aria-hidden={!!pageId || !!botHome || drawer} inert={drawer} hidden={listOnly || !!pageId || !!botHome}>
       <div className="im-header-slot" hidden={!headerVisible} onClickCapture={event => captureOrigin(event.target)}>{header}</div>
       <section id="channel-chat" className="im-chat" aria-label={chatLabel ?? "频道聊天"} tabIndex={-1} hidden={!chatVisible}
         onFocusCapture={event => { if (event.currentTarget !== event.target) onUseChat?.(); }}
@@ -269,7 +271,9 @@ export function AppShell({
       <aside id="channel-context" className="im-context" aria-label="频道详情" tabIndex={-1} hidden={!contextVisible}>
         {status !== "live" && narrow && contextVisible && <p className="connection-warning" role="status">{connection[status]}</p>}
         {!projectsVisible && narrow && contextVisible && alerts}
-        {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
+        <Activity mode={(pageId || botHome) && contextId === "terminal" ? "hidden" : "visible"}>
+          {contextLabel ? <section aria-label={contextLabel} key={contextId}>{context}</section> : context}
+        </Activity>
       </aside>
     </main>
     <div className="ws-notices">{notice}</div>

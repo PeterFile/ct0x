@@ -1,12 +1,12 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "region", "工作区设置");
-  const button = (name, host = settings) => by(host, "button", name);
-  const row = content => settings.getByRole("article").filter({ hasText: content });
-  const editor = by(settings, "textbox", "记忆内容");
-  const project = by(settings, "combobox", "适用项目");
-  const channel = by(settings, "combobox", "适用频道");
+  const home = by(page, "region", "Bot 工作区");
+  const button = (name, host = home) => by(host, "button", name);
+  const row = content => home.getByRole("article").filter({ hasText: content });
+  const editor = by(home, "textbox", "记忆内容");
+  const project = by(home, "combobox", "适用项目");
+  const channel = by(home, "combobox", "适用频道");
   const timeline = by(page, "region", "消息时间线");
   const original = "周报草表统计到周五。";
   const approved = "周报终表统计到周五下午。";
@@ -45,7 +45,7 @@ async page => {
         const rect = action.getBoundingClientRect();
         if (!action.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return "目标被遮挡";
         if (document.documentElement.scrollWidth > innerWidth) return "页面横向溢出";
-        const root = action.closest("#workspace-page");
+        const root = action.closest("#bot-home");
         for (const el of [root, ...root.querySelectorAll('[role="tabpanel"], article, details, summary, bdi, button, input, textarea, select')]) {
           if (!el.clientWidth) continue;
           const box = el.getBoundingClientRect();
@@ -61,16 +61,16 @@ async page => {
   };
   const open = async count => {
     await size(1440);
-    await button("工作区设置", page).click();
-    await button("Bot 与模板").click();
-    await button("Bot 文档", by(settings, "article", "林星")).click();
+    await button("Bot", page).click();
+    await button("管理 林星", page).click();
+    await by(page, "menuitem", "Bot 文档").click();
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/documents/memory")),
-      by(settings, "tab", "记忆").click(),
+      by(home, "tab", "记忆").click(),
     ]);
     if (!response.ok()) throw Error("读取记忆原文失败 " + response.status());
     const file = await response.json();
-    if (!file.bot_id || !file.revision || await by(settings, "textbox", "MEMORY.md 内容").inputValue() !== file.content) {
+    if (!file.bot_id || !file.revision || await by(home, "textbox", "MEMORY.md 内容").inputValue() !== file.content) {
       throw Error("记忆原文与读取结果不符");
     }
     await button("管理记忆").click();
@@ -79,8 +79,8 @@ async page => {
   };
   const close = async () => {
     await size(1440);
-    await button("返回工作区").click();
-    await settings.waitFor({ state: "hidden" });
+    await button("返回 Bot 列表").click();
+    await home.waitFor({ state: "hidden" });
   };
   const inspectSource = async (item, candidate) => {
     const details = item.locator("details").filter({ hasText: "查看来源" });
@@ -107,6 +107,7 @@ async page => {
   await size(1440);
   await button("项目", page).click();
   await button("群", page).click();
+  await button("返回会话", page).click();
   const trigger = timeline.getByRole("article").filter({ hasText: "请核对两份周报资料。" });
   const messageID = await trigger.getAttribute("data-message");
   const visible = await timeline.innerText();
@@ -152,20 +153,20 @@ async page => {
   await button("审核记忆", row(original)).click();
   await by(channel, "option", "群").waitFor({ state: "attached" });
   if (await editor.inputValue() !== original || await project.inputValue() !== keep.project_id ||
-      await channel.inputValue() !== keep.channel_id || !(await settings.innerText()).includes("频道和子区")) {
+      await channel.inputValue() !== keep.channel_id || !(await home.innerText()).includes("频道和子区")) {
     throw Error("提议未默认使用原文和来源频道及其子区");
   }
   await capture("review", editor);
   await editor.fill(approved);
   await channel.selectOption({ label: "复审" });
   await button("批准为参考").click();
-  await settings.getByRole("alert").filter({ hasText: "项目 测试 频道 复审" }).waitFor();
+  await home.getByRole("alert").filter({ hasText: "项目 测试 频道 复审" }).waitFor();
   await button("继续编辑").click();
   if (await editor.inputValue() !== approved || await channel.inputValue() === keep.channel_id) throw Error("取消确认后丢失了修改稿或范围");
   await verifyPrivate(0);
   await channel.selectOption(keep.channel_id);
   await button("批准为参考").click();
-  const review = settings.getByRole("alert").filter({ hasText: scope });
+  const review = home.getByRole("alert").filter({ hasText: scope });
   await review.waitFor();
   const diff = await review.innerText();
   if (!diff.includes(original) || !diff.includes(approved) || !diff.includes("仅供此 Bot 参考")) {
@@ -190,10 +191,11 @@ async page => {
   await observer.goto(new URL("/", page.url()).href);
   await button("项目", observer).click();
   await button("群", observer).click();
-  const second = by(observer, "region", "工作区设置");
-  await button("工作区设置", observer).click();
-  await button("Bot 与模板", second).click();
-  await button("Bot 文档", by(second, "article", "林星")).click();
+  const second = by(observer, "region", "Bot 工作区");
+  await button("返回会话", observer).click();
+  await button("Bot", observer).click();
+  await button("管理 林星", observer).click();
+  await by(observer, "menuitem", "Bot 文档").click();
   await by(second, "tab", "记忆").click();
   await button("管理记忆", second).click();
   await button("待审核 1", second).click();
@@ -205,7 +207,7 @@ async page => {
   await page.bringToFront();
   await button("待审核 1").click();
   await button("拒绝", row(rejected)).click();
-  await settings.getByRole("alert").filter({ hasText: rejected }).waitFor();
+  await home.getByRole("alert").filter({ hasText: rejected }).waitFor();
   await capture("reject", button("确认拒绝"));
   await button("取消").click();
   await verifyPrivate(1);
@@ -237,6 +239,8 @@ async page => {
   await by(page, "region", "当前子区").getByText("导出字段", { exact: true }).waitFor();
   await ask("核对子区周报。", "本子区有周报资料。");
   await button("返回主频道", page).click();
+  await button("会话", page).click();
+  await button("项目", page).click();
   await button("复审", page).click();
   await by(page, "form", "发到 #复审").waitFor();
   await ask("核对另一个频道。", "没有可用的周报资料。");
@@ -248,11 +252,11 @@ async page => {
         file.content.includes("memory.invalid") || (revoked ? file.content !== initial.content :
           file.revision !== saved.revision || !file.content.includes(approved))) throw Error("刷新后记忆原文不符");
     await button("已拒绝").click();
-    const rejectedRow = by(settings, "article", "已拒绝 1");
+    const rejectedRow = by(home, "article", "已拒绝 1");
     await rejectedRow.filter({ hasText: rejected }).waitFor();
     await inspectSource(rejectedRow, deny);
     await button("已批准").click();
-    const approvedRow = by(settings, "article", "已批准 1");
+    const approvedRow = by(home, "article", "已批准 1");
     await approvedRow.filter({ hasText: original }).filter({ hasText: revoked ? "曾批准，当前记忆中无此条目" : "仍在记忆中" }).waitFor();
     await inspectSource(approvedRow, keep);
     if ((!revoked && !(await approvedRow.innerText()).includes(approved)) ||
@@ -263,7 +267,7 @@ async page => {
   };
   await history(false);
   await button("撤销批准", row(approved)).click();
-  await settings.getByRole("alert").filter({ hasText: approved }).filter({ hasText: "保留审核记录" }).waitFor();
+  await home.getByRole("alert").filter({ hasText: approved }).filter({ hasText: "保留审核记录" }).waitFor();
   await capture("revoke", button("确认撤销"));
   await button("取消").click();
   await verifyPrivate(2);

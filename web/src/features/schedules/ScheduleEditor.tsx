@@ -3,16 +3,17 @@ import { ApiError, errorText, request } from "../../api/client";
 import { confirmedSchedule, schedulesPath, type Schedule, type ScheduleInput, type ScheduleTarget } from "../../api/schedules";
 import type { InspectionGrant } from "../../api/suggestions";
 import type { Bot, DirectChat, Project } from "../../api/types";
+import { Icon } from "../../Icon";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
-import { PageHeader } from "../../ui/PageHeader";
-import { Select } from "../../ui/Select";
+import { Select, type SelectOption } from "../../ui/Select";
+import { Switch } from "../../ui/Switch";
 import { Textarea } from "../../ui/Textarea";
 import { channelTargets, useChannelTarget } from "./ChannelTargets";
 import { useInspectionTarget } from "./InspectionTarget";
-import { buildRule, initialRule, RuleFields } from "./RuleFields";
+import { buildRule, initialRule, LabelTip, RuleFields } from "./RuleFields";
 
 export type ScheduleChoices = {
   bots?: Bot[];
@@ -31,6 +32,8 @@ const targets = [
   { value: "memory", label: "整理记忆" },
   { value: "inspection", label: "只读巡检" },
 ] as const;
+
+const directMessageTip = "执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。";
 
 export function ScheduleEditor({ choices, initialInspection, close, created }: {
   initialInspection?: InspectionGrant;
@@ -117,83 +120,94 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
     } catch (reason) {
       const unknown = !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500);
       setPending(unknown ? write : undefined);
-      setError(errorText(reason) + (unknown ? " 原请求仅在本次编辑期间保留，请用原请求核对。" : ""));
+      setError(errorText(reason) + (unknown ? " 尚未收到服务器确认，可重新核对本次提交结果。" : ""));
     } finally {
       setBusy(false);
       sending.current = false;
     }
   }
 
+  const botOptions: SelectOption[] = [
+    { value: "", label: "选择 Bot" },
+    ...(botId && !bot ? [{ value: botId, label: "原 Bot 暂不可用", disabled: true }] : []),
+    ...(bots?.map(item => ({ value: item.id, label: item.name, description: item.role })) ?? []),
+  ];
+
+  const chatOptions: SelectOption[] = [
+    { value: "", label: "选择私聊" },
+    ...(chatId && !chat ? [{ value: chatId, label: "原私聊暂不可用", disabled: true }] : []),
+    ...(chatChoices?.map(item => ({ value: item.id, label: item.title, description: item.project_name })) ?? []),
+  ];
+
+  const projectOptions: SelectOption[] = [
+    { value: "", label: "不关联项目" },
+    ...(projectId && !projectChoices?.some(item => item.id === projectId) ? [{ value: projectId, label: "原项目暂不可用", disabled: true }] : []),
+    ...(projectChoices?.map(item => ({ value: item.id, label: item.name })) ?? []),
+  ];
+
   return <section ref={editor} tabIndex={-1} aria-label="新建计划" className="schedule-editor ws-stack" onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
     leave(close);
   }}>
-    <PageHeader rowClassName="page-heading" title={<h2>新建计划</h2>}
-      actions={<Button variant="ghost" size="sm" disabled={busy || !!discard} onClick={() => leave(close)}>返回计划列表</Button>} />
-    {discard && <div className="template-exit">
-      <p role="alert">{pending ? "创建结果尚未确认。离开后原请求将丢失，请先核对计划列表，避免重复创建。" : "离开会放弃未保存的计划。"}</p>
+    <div className="schedule-editor-bar">
+      <Button type="button" variant="ghost" size="sm" className="ops-return" disabled={busy || !!discard} onClick={() => leave(close)}>
+        <Icon name="back" size={14} />返回计划
+      </Button>
+      <h2>新建计划</h2>
+    </div>
+    {discard && <AlertBanner size="sm" variant="warning" className="schedule-exit"
+      title={pending ? "创建结果尚未确认" : "离开会放弃未保存的计划"}>
+      <p>{pending ? "离开后将无法继续核对本次提交，请先核对计划列表避免重复创建。" : "当前填写的内容不会保留。"}</p>
       <div className="button-row">
-        <Button ref={continueButton} variant="secondary" onClick={() => setDiscard(undefined)}>继续编辑</Button>
-        <Button variant="destructive" onClick={discard}>放弃草稿</Button>
+        <Button ref={continueButton} size="sm" variant="secondary" onClick={() => setDiscard(undefined)}>继续编辑</Button>
+        <Button size="sm" variant="destructive" onClick={discard}>放弃草稿</Button>
       </div>
-    </div>}
+    </AlertBanner>}
     <fieldset className="ws-stack" disabled={locked} onChange={() => setError("")}>
-      <Input label="计划名称" ref={titleInput} value={title} onValueChange={setTitle}
-        error={Array.from(title.trim()).length > 120 && "计划名称请控制在 120 字以内。"} />
       <div className="schedule-fields">
+        <Input size="sm" label="计划名称" ref={titleInput} value={title} onValueChange={setTitle}
+          error={Array.from(title.trim()).length > 120 && "计划名称请控制在 120 字以内。"} />
         <label>执行内容<Select value={kind} options={targets} onChange={event => {
           const next = targets.find(item => item.value === event.target.value);
           if (next) setKind(next.value);
           authorize(false);
         }} /></label>
-        {channel.projectField ?? inspection.projectField ?? <label>执行 Bot<Select value={botId} onChange={event => {
-          setBotId(event.target.value);
-          setChatId("");
-          authorize(false);
-        }}>
-          <option value="">选择 Bot</option>
-          {botId && !bot && <option value={botId} disabled>原 Bot 暂不可用</option>}
-          {bots?.map(item => <option key={item.id} value={item.id}>{item.name} · {item.role}</option>)}
-        </Select></label>}
       </div>
       {channel.fields ?? inspection.fields ?? <>
+        <div className="schedule-fields">
+          <label className={kind === "memory" ? "schedule-full" : ""}>执行 Bot<Select value={botId} options={botOptions} onChange={event => {
+            setBotId(event.target.value);
+            setChatId("");
+            authorize(false);
+          }} /></label>
+          {kind === "direct_chat" && <label>已有私聊<Select value={chatId} disabled={!bot} options={chatOptions}
+            onChange={event => setChatId(event.target.value)} /></label>}
+          {kind === "new_direct_chat" && <label>关联项目<Select value={projectId} options={projectOptions}
+            onChange={event => setProjectId(event.target.value)} /></label>}
+        </div>
         {unavailable ? <AlertBanner size="sm" variant="danger" title={<span id={readError}>执行目标读取失败，{unavailable}</span>}
           action={{ label: "重新读取", describedBy: readError, onClick: () => {
             editor.current?.focus({ preventScroll: true });
             choices.refresh();
           } }} /> :
           loading ? <p role="status">正在读取执行目标…</p> :
-          !bots?.length ? <p role="status">暂无 Bot，请先到「Bot 管理」新建。</p> : null}
-        {kind === "direct_chat" && <>
-          <label>已有私聊<Select value={chatId} disabled={!bot} onChange={event => setChatId(event.target.value)}>
-            <option value="">选择私聊</option>
-            {chatId && !chat && <option value={chatId} disabled>原私聊暂不可用</option>}
-            {chatChoices?.map(item => <option key={item.id} value={item.id}>
-              {item.title}{item.project_name && " · " + item.project_name}
-            </option>)}
-          </Select></label>
-          {bot && !loading && !unavailable && !chatChoices?.length && <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p>}
-        </>}
-        {kind === "new_direct_chat" && <label>关联项目<Select value={projectId} onChange={event => setProjectId(event.target.value)}>
-          <option value="">不关联项目</option>
-          {projectId && !projectChoices?.some(item => item.id === projectId) && <option value={projectId} disabled>原项目暂不可用</option>}
-          {projectChoices?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </Select></label>}
+          !bots?.length ? <p role="status">请先在侧栏的 Bot 页签新建。</p> :
+          kind === "direct_chat" && bot && !chatChoices?.length ? <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p> : null}
         {kind === "memory" ? <div className="schedule-consent">
-          <label><input type="checkbox" checked={authorized} disabled={!bot} onChange={event => authorize(event.target.checked)} />
-            授权此计划仅自动移出{bot ? "「" + bot.name + "」" : "所选 Bot "}完全重复的记忆</label>
-          <p>过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。</p>
+          <Switch size="sm" checked={authorized} disabled={!bot} onCheckedChange={authorize}
+            label={`授权此计划仅自动移出${bot ? "「" + bot.name + "」" : "所选 Bot "}完全重复的记忆`}
+            description="过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。" />
         </div> :
-          <Textarea label="私聊消息" value={content} onValueChange={text => setMessages({ ...messages, [kind]: text })} minRows={3}
-            hint="执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。" />}
+          <Textarea label={<LabelTip label="私聊消息" tip={directMessageTip} />} aria-description={directMessageTip}
+            value={content} onValueChange={text => setMessages({ ...messages, [kind]: text })} minRows={2} />}
       </>}
       <RuleFields draft={draft} change={setDraft} rule={rule} />
     </fieldset>
-    {error && <p role="alert">{error}</p>}
+    {error && <AlertBanner size="sm" variant="danger" title={error} />}
     <div className="button-row schedule-save">
-      <Button variant="primary" disabled={busy || !!discard || (!valid && !pending)} onClick={() => void submit()}>
-        {busy ? "正在创建…" : pending ? "重试原请求" : "创建计划"}
+      <Button variant="primary" size="sm" disabled={busy || !!discard || (!valid && !pending)} onClick={() => void submit()}>
+        {busy ? "正在创建…" : pending ? "重新核对提交" : "创建计划"}
       </Button>
     </div>
   </section>;

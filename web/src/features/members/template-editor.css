@@ -1,8 +1,12 @@
 .template-editor { width: 100%; }
+.bot-library .template-editor {
+  max-width: 29.25rem;
+  margin-inline: auto;
+}
 .template-heading {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
+  min-height: 24px;
   gap: 8px;
 }
 .template-heading h2 { color: var(--color-heading); font-size: var(--text-body); }
@@ -21,7 +25,7 @@
   border: 0;
   min-width: 0;
 }
-:is(.template-editor, .bot-form) > fieldset:disabled :is(input, textarea, select, .model-trigger) {
+:is(.template-editor, .bot-form) > fieldset:disabled :is(input:not([type=radio]), textarea, select, .model-trigger) {
   color: var(--color-secondary);
   opacity: 1;
   background: transparent;

@@ -1,10 +1,10 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "region", "工作区设置");
-  const button = (name, host = settings) => by(host, "button", name);
-  const entries = by(settings, "region", "记忆条目");
-  const preview = by(settings, "region", "整理预览");
+  const home = by(page, "region", "Bot 工作区");
+  const button = (name, host = home) => by(host, "button", name);
+  const entries = by(home, "region", "记忆条目");
+  const preview = by(home, "region", "整理预览");
   const organize = button("整理记忆");
   const cancel = button("取消整理", preview);
   const confirm = button("确认整理", preview);
@@ -34,7 +34,7 @@ async page => {
       const rect = node.getBoundingClientRect();
       if (!node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) return "目标被遮挡或未滚入视野";
       if (document.documentElement.scrollWidth > innerWidth) return "页面横向溢出";
-      const root = node.closest("#workspace-page");
+      const root = node.closest("#bot-home");
       for (const el of [root, ...root.querySelectorAll('section, article, details, button, input, [role="tabpanel"]')]) {
         if (!el.clientWidth) continue;
         const box = el.getBoundingClientRect();
@@ -51,12 +51,13 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await button("项目", page).click();
   await button("群", page).click();
-  await button("工作区设置", page).click();
-  await button("Bot 与模板").click();
-  await button("Bot 文档", by(settings, "article", "林星")).click();
+  await button("返回会话", page).click();
+  await button("Bot", page).click();
+  await button("管理 林星", page).click();
+  await by(page, "menuitem", "Bot 文档").click();
   const [raw] = await Promise.all([
     page.waitForResponse(r => new URL(r.url()).pathname.endsWith("/documents/memory") && r.ok()),
-    by(settings, "tab", "记忆").click(),
+    by(home, "tab", "记忆").click(),
   ]);
   const file = await raw.json();
   const path = "/api/v1/bots/" + encodeURIComponent(file.bot_id);

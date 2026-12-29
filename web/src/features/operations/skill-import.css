@@ -1,6 +1,12 @@
-.ops .skill-import :is(form, article) { gap: var(--space-2); }
+.ops .skill-import :is(form, article) { gap: var(--space-3); }
 .ops .skill-import h3 { margin: 0; font-size: var(--text-title); }
 .ops .skill-import h4 { margin: 0; }
+.ops .skill-import label:not(.ops-check, .ui-field label, .skill-watch label) {
+  font-size: var(--text-compact);
+  font-weight: var(--weight-medium);
+  color: var(--color-heading);
+  letter-spacing: normal;
+}
 .skill-import .skill-target {
   color: var(--color-secondary);
   font-size: var(--text-compact);
@@ -8,6 +14,11 @@
 }
 .skill-import code,
 .skill-import input:not([type=checkbox]) { font-family: var(--font-mono); }
+.skill-import input:not([type=checkbox])::placeholder { font-family: var(--font-ui); }
+.skill-item-state {
+  font-size: var(--text-meta);
+  color: var(--color-muted);
+}
 .ops .skill-import .ops-check {
   padding: var(--space-1) var(--space-2);
   margin-inline-start: calc(-1 * var(--space-2));
@@ -19,6 +30,7 @@
 }
 .ops .skill-import .ops-check:has(:disabled) { color: var(--color-secondary); cursor: default; }
 .ops .skill-import .ops-check:has(:focus-visible) { background: var(--color-selected-strong); }
+.skill-watch-block { display: grid; gap: var(--space-1); }
 .skill-import .skill-watch { align-items: center; }
 .skill-import .skill-watch label {
   display: flex;

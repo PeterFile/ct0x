@@ -1,16 +1,16 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "region", "工作区设置");
-  const button = name => by(settings, "button", name);
-  const tab = kind => by(settings, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
-  const editor = kind => by(settings, "textbox", kind + ".md 内容");
+  const home = by(page, "region", "Bot 工作区");
+  const button = name => by(home, "button", name);
+  const tab = kind => by(home, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
+  const editor = kind => by(home, "textbox", kind + ".md 内容");
   const memory = editor("MEMORY");
-  const disk = by(settings, "textbox", "磁盘内容");
+  const disk = by(home, "textbox", "磁盘内容");
   const capture = async (stage, width, target) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await target.scrollIntoViewIfNeeded();
-    const overflow = await settings.locator("#workspace-page").evaluate(async root => {
+    const overflow = await home.evaluate(async root => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       if (document.documentElement.scrollWidth > innerWidth) return "页面";
       for (const node of [root, ...root.querySelectorAll('[role="tabpanel"], button, textarea')]) {
@@ -33,7 +33,7 @@ async page => {
     ]);
     if (!response.ok()) throw Error(kind + ".md " + action + " 失败 " + response.status());
     const saved = await response.json();
-    await settings.getByText(action === "确认恢复" ? "已恢复历史版本" : "文档已保存").waitFor();
+    await home.getByText(action === "确认恢复" ? "已恢复历史版本" : "文档已保存").waitFor();
     if (!saved.revision || saved.content !== expected || await editor(kind).inputValue() !== expected) {
       throw Error(kind + ".md " + action + " 后的版本、回执或原文不符");
     }
@@ -61,9 +61,10 @@ async page => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await by(page, "button", "项目").click();
   await by(page, "button", "群").click();
-  await by(page, "button", "工作区设置").click();
-  await button("Bot 与模板").click();
-  await by(by(settings, "article", "林星"), "button", "Bot 文档").press("Enter");
+  await by(page, "button", "返回会话").click();
+  await by(page, "button", "Bot").click();
+  await by(page, "button", "管理 林星").press("Enter");
+  await by(page, "menuitem", "Bot 文档").press("Enter");
   await editor("USER").waitFor();
   await page.setViewportSize({ width: 390, height: 820 });
   await tab("USER").press("End");
@@ -112,7 +113,7 @@ async page => {
   const result = await submit("MEMORY", merged, "确认合并");
   await button("版本历史").click();
   await button("查看版本 " + initial).click();
-  const diff = await settings.getByLabel("版本差异").innerText();
+  const diff = await home.getByLabel("版本差异").innerText();
   if (!diff.includes("保留原始页码。") || !diff.includes(draft.trim()) || !diff.includes(secondEdit.trim())) {
     throw Error("恢复前未展示历史原文与当前合并结果的差异");
   }
@@ -133,8 +134,8 @@ async page => {
   await button("查看版本 " + result).waitFor();
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("返回工作区").click();
-  await settings.waitFor({ state: "hidden" });
+  await button("返回 Bot 列表").click();
+  await home.waitFor({ state: "hidden" });
   await page.reload();
   await by(page, "button", "频道侧栏").click();
   const panel = page.locator("#channel-context");

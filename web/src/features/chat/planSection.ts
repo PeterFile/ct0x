@@ -4,6 +4,12 @@ function hasText(node: ElementContent): boolean {
   return node.type === "text" ? /\S/.test(node.value) : node.type === "element" && node.children.some(hasText);
 }
 
+function markPlanLinks(node: ElementContent) {
+  if (node.type !== "element") return;
+  if (node.tagName === "a") node.properties.dataPlanLink = true;
+  else node.children.forEach(markPlanLinks);
+}
+
 export function planSection() {
   return (tree: Root) => {
     const section: ElementContent[] = [];
@@ -13,6 +19,7 @@ export function planSection() {
       section.push(child);
     }
     if (!section.some((node, index) => index > 0 && hasText(node))) return;
+    section.forEach(markPlanLinks);
     tree.children.splice(0, section.length, {
       type: "element", tagName: "section", properties: { ariaLabel: "方案" }, children: section,
     });

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { viewParams } from "../../viewLink";
 import { documentLink, updateCatalog } from "./catalogLink";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
@@ -45,7 +46,8 @@ export function useBotDocuments(bot: string, initialMemory = false) {
   const view = managing ? memory.view?.status ?? "entries" : kind === "memory" ? "raw" : undefined;
   const before = managing ? memory.view?.before : undefined;
   useEffect(() => {
-    updateCatalog("bots", { bot, doc: kind, view, before,
+    if (viewParams().get("bot") !== bot) return;
+    updateCatalog("bots", { doc: kind, view, before,
       ...(view !== "entries" && { memoryPage: undefined }) });
   }, [bot, kind, view, before]);
   const [refresh, reload] = useReducer(value => value + 1, 0);

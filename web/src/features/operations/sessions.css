@@ -242,7 +242,8 @@
 @media (pointer: coarse) {
   .ops .session-history .session-time,
   .session-history .button-row button,
-  .ops .session-detail .session-history > details > summary { min-height: 44px; }
+  .ops .session-detail .session-history > details > summary,
+  .ops .session-detail .session-usage > details > summary { min-height: 44px; }
 }
 .session-detail > .technical-facts {
   padding-top: 8px;

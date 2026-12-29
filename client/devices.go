@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -28,6 +27,7 @@ type host struct {
 	Certificate []byte `json:"certificate"`
 	Device      string `json:"device"`
 	Address     string `json:"address"`
+	Public      bool   `json:"public,omitempty"`
 }
 
 type registry struct {
@@ -48,7 +48,6 @@ type client struct {
 	mu        sync.Mutex
 	book      registry
 	warning   string
-	finding   chan struct{}
 }
 
 func (c *client) restore() error {
@@ -85,7 +84,7 @@ func (c *client) save() error {
 
 func (h host) key() string { return "device-" + fingerprint(h.Root) + "-" + h.Device }
 
-func (c *client) profile(life context.Context, h host, private ed25519.PrivateKey) (*shell.Profile, error) {
+func (s *control) profile(h host, private ed25519.PrivateKey) (*shell.Profile, error) {
 	root, err := x509.ParseCertificate(h.Root)
 	if err != nil {
 		return nil, invalidCode
@@ -95,20 +94,18 @@ func (c *client) profile(life context.Context, h host, private ed25519.PrivateKe
 		return nil, invalidCode
 	}
 	if private == nil {
-		seed, err := c.keys.Get(h.key())
+		s.mu.Lock()
+		seed, err := s.keys.Get(h.key())
+		s.mu.Unlock()
 		if err != nil || len(seed) != ed25519.SeedSize {
 			return nil, errors.New("无法从系统安全存储恢复设备身份，请重新配对")
 		}
 		private = ed25519.NewKeyFromSeed(seed)
 	}
-	return &shell.Profile{
-		Root: root, Device: tls.Certificate{Certificate: [][]byte{h.Certificate}, PrivateKey: private}, DataDir: c.dir,
-		DialTLSContext: func(ctx context.Context, cfg *tls.Config) (net.Conn, error) {
-			ctx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			stop := context.AfterFunc(life, cancel)
-			defer stop()
-			return c.dial(ctx, cfg, h)
-		},
-	}, nil
+	p := &shell.Profile{
+		Root: root, Device: tls.Certificate{Certificate: [][]byte{h.Certificate}, PrivateKey: private}, DataDir: s.dir,
+		Route: s.route,
+	}
+	s.tls = p.TLSConfig()
+	return p, nil
 }

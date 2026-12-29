@@ -2,10 +2,10 @@ async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const button = (name, host = page) => by(host, "button", name);
-  const settings = by(page, "region", "工作区设置");
-  const dialog = by(page, "region", "提升为项目经验");
-  const field = name => dialog.getByLabel(name, { exact: true });
-  const row = text => settings.getByRole("article").filter({ hasText: text });
+  const home = by(page, "region", "Bot 工作区");
+  const promotion = by(page, "region", "提升为项目经验");
+  const field = name => promotion.getByLabel(name, { exact: true });
+  const row = text => home.getByRole("article").filter({ hasText: text });
   const timeline = by(page, "region", "消息时间线");
   const notice = "已确认一条来自 Bot 记忆的项目经验。";
   const canceled = "尚未确认的试排方案。";
@@ -50,14 +50,14 @@ async page => {
     await composer.waitFor();
     const origin = await timeline.getByRole("article").filter({ hasText: "核对报告页码" }).getAttribute("data-message");
     if (width === 390) await button("展开侧栏").click();
-    await button("工作区设置").click();
-    if (width === 390) await settings.locator('[aria-controls="settings-navigation"]').click();
-    await button("Bot 与模板", settings).click();
-    await button("Bot 文档", by(settings, "article", "林星")).click();
-    await by(settings, "tab", "记忆").click();
+    await button("返回会话").click();
+    await button("Bot").click();
+    await button("管理 林星").click();
+    await by(page, "menuitem", "Bot 文档").click();
+    await by(home, "tab", "记忆").click();
     const [loaded] = await Promise.all([
       page.waitForResponse(r => /^\/api\/v1\/bots\/[^/]+\/memory$/.test(new URL(r.url()).pathname) && r.ok()),
-      button("管理记忆", settings).click(),
+      button("管理记忆", home).click(),
     ]);
     const memory = await loaded.json();
     const path = new URL(loaded.url()).pathname + "/promotions";
@@ -110,7 +110,7 @@ async page => {
     const submit = async (label, url, expected, status) => {
       const [response] = await Promise.all([
         page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === url),
-        button(label, dialog).click(),
+        button(label, promotion).click(),
       ]);
       const body = response.request().postDataJSON();
       if (response.status() !== status || !matches(body, expected) || Object.keys(body).length !== Object.keys(expected).length) {
@@ -127,8 +127,8 @@ async page => {
         component: report + "排版", applicable_version: "v2", conditions: "仅限纸质版" };
       const preview = async decision => {
         await trigger.click();
-        const projectSelect = by(dialog, "combobox", "目标项目");
-        const channelSelect = by(dialog, "combobox", "目标频道");
+        const projectSelect = by(promotion, "combobox", "目标项目");
+        const channelSelect = by(promotion, "combobox", "目标频道");
         if (reuse) {
           await by(channelSelect, "option", channel).waitFor({ state: "attached" });
           if (!await projectSelect.isDisabled() || !await channelSelect.isDisabled()) throw Error("频道记忆仍能扩大目标范围");
@@ -145,8 +145,8 @@ async page => {
         await field("适用或失效条件").fill(fields.conditions);
         const body = { ...fields, decision, base_revision: memory.revision, id: item.id };
         const result = await submit("预览提升", path + "/preview", body, 200);
-        await button("确认提升", dialog).waitFor();
-        const text = await dialog.innerText();
+        await button("确认提升", promotion).waitFor();
+        const text = await promotion.innerText();
         if (!result.preview_id || !matches(result, { ...body, bot_id: memory.bot_id, project_name: "测试",
             channel_name: channel, source_revision: item.source_revision }) ||
             (reuse ? result.original_message_id !== origin || result.notice || !text.includes(origin) || text.includes(notice)
@@ -160,24 +160,30 @@ async page => {
       };
       await preview(canceled);
       if (reuse) await page.keyboard.press("Escape");
-      else await button("取消", dialog).click();
-      await button("放弃草稿", dialog).click();
-      await dialog.waitFor({ state: "hidden" });
+      else await button("取消", promotion).click();
+      await button("放弃草稿", promotion).click();
+      await promotion.waitFor({ state: "hidden" });
       if (!await trigger.evaluate(el => el === document.activeElement)) throw Error("放弃草稿后焦点没有回到提升按钮");
       await verify();
       const result = await preview(fields.decision);
-      await capture(reuse ? "reuse" : "notice", width, dialog.getByText(reuse ? "复用原始消息" : notice));
+      await capture(reuse ? "reuse" : "notice", width, promotion.getByText(reuse ? "复用原始消息" : notice));
       const record = await submit("确认提升", path, { ...result, confirm: true }, 201);
       const source = { bot_id: memory.bot_id, source_memory_id: item.id, source_revision: item.source_revision, system_receipt: !reuse };
       if (!record.id || !matches(record, fields) || !matches(record.memory_source, source) ||
           !record.original_message_id || (record.original_message_id === origin) !== reuse) throw Error("确认回执缺失公开字段或记忆来源");
-      await dialog.getByText("已提升为项目经验").waitFor();
-      await button("完成", dialog).click();
-      await dialog.waitFor({ state: "hidden" });
+      await promotion.getByText("已提升为项目经验").waitFor();
+      await button("完成", promotion).click();
+      await promotion.waitFor({ state: "hidden" });
       saved.push({ record, source, fields });
       await verify();
     }
-    await button("返回工作区", settings).click();
+    await button("返回 Bot 列表", home).click();
+    await home.waitFor({ state: "hidden" });
+    if (width === 390) await button("折叠侧栏").click();
+    else {
+      await button("会话").click();
+      await button("项目").click();
+    }
     await composer.waitFor();
     await timeline.getByText(notice, { exact: true }).waitFor();
     for (const { record, source, fields } of saved) {

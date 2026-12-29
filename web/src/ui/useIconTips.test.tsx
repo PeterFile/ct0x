@@ -170,6 +170,62 @@ function extractConditionalStrings(raw: string): string[] | null {
 
 afterEach(() => vi.useRealTimers());
 
+it("工具栏首次停留 300ms 才提示，组内跨空隙切换即时显示，离组或按 Escape 后重新等待", () => {
+  vi.useFakeTimers();
+  render(<>
+    <Tools />
+    <div className="message-actions"><button data-tip="回复">回</button><button data-tip="复制">拷贝</button></div>
+    <div className="message-actions"><button data-tip="更多">菜单</button></div>
+  </>);
+  const reply = screen.getByText("回");
+  const copy = screen.getByText("拷贝");
+  const other = screen.getByText("菜单");
+  const gap = reply.parentElement!;
+  fireEvent.pointerOver(reply);
+  vi.advanceTimersByTime(299);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOut(reply, { relatedTarget: copy });
+  fireEvent.pointerOver(copy);
+  vi.advanceTimersByTime(299);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  vi.advanceTimersByTime(1);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("复制");
+  fireEvent.pointerOut(copy, { relatedTarget: gap });
+  fireEvent.pointerOver(gap);
+  fireEvent.pointerOut(gap, { relatedTarget: reply });
+  fireEvent.pointerOver(reply);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("回复");
+  fireEvent.pointerOut(reply, { relatedTarget: other });
+  fireEvent.pointerOver(other);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  vi.advanceTimersByTime(300);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("更多");
+  fireEvent.keyDown(document, { key: "Escape" });
+  fireEvent.pointerOut(other, { relatedTarget: other.parentElement });
+  fireEvent.pointerOver(other);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
+it("同组内没有实际显示提示的控件不能触发热切换，触摸和拖动不提示", () => {
+  vi.useFakeTimers();
+  render(<div role="toolbar"><Tools /></div>);
+  const name = screen.getByText("全名");
+  const area = screen.getByRole("button", { name: "子区" });
+  Object.defineProperty(name, "innerText", { value: "全名" });
+  fireEvent.pointerOver(name);
+  vi.advanceTimersByTime(300);
+  fireEvent.pointerOut(name, { relatedTarget: area });
+  fireEvent.pointerOver(area);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOut(area);
+  fireEvent.pointerOver(area, { pointerType: "touch" });
+  vi.advanceTimersByTime(500);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerOver(area, { pointerType: "mouse", buttons: 1 });
+  vi.advanceTimersByTime(500);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+});
+
 it("选择成员后将搜索提示放在控件上方，顶部空间不足时才放到下方", () => {
   vi.useFakeTimers();
   render(<Tools />);

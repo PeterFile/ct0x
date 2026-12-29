@@ -169,7 +169,7 @@ function isImeEvent(event: { isComposing?: boolean; keyCode?: number }) {
 export function HoverCardGroup({
   children,
   warmWindow = 350,
-  warmOpenDelay = 60,
+  warmOpenDelay = 0,
 }: HoverCardGroupProps) {
   const stateRef = useRef<{
     active: { id: string; close: () => void } | null;
@@ -446,7 +446,7 @@ export function HoverCard({
   avoidCollisions = true,
   portal = true,
   width = 300,
-  openDelay = 300,
+  openDelay = 500,
   closeDelay = 150,
   open,
   defaultOpen = false,

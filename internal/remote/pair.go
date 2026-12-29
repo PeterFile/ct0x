@@ -68,7 +68,7 @@ func (m *Manager) begin(ticket string) (any, error) {
 		result:  make(chan []byte, 1),
 	}
 	m.invite = inv
-	inv.endpoint = m.serve(ln, inv)
+	inv.endpoint = m.serve(ln, m.host.ca, inv)
 	inv.timer = time.AfterFunc(pairLifetime, func() { m.cancel(inv) })
 	return map[string]string{
 		"qr":         "data:image/png;base64," + base64.StdEncoding.EncodeToString(image),

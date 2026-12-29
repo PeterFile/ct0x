@@ -2,7 +2,7 @@
   --table-row-height: 49px;
   min-width: 0;
   border-radius: 20px;
-  overflow: hidden;
+  overflow: clip;
   color: var(--fg);
   background: var(--surface);
   font-size: var(--text-compact);

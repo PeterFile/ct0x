@@ -123,7 +123,7 @@ svg { flex: none; vertical-align: middle; }
 .ws-settings :is(input:not([type=radio], [type=checkbox], [type=range], [type=file], [type=button], [type=submit]), textarea):focus:not(:user-invalid, [aria-invalid=true]) {
   border-color: var(--color-indicator);
 }
-.ws-settings .ui-text-control:has(> :is(input, textarea):focus-visible) {
+:is(.ws-settings, .scope-settings) .ui-text-control:has(> :is(input, textarea):focus-visible) {
   box-shadow: 0 0 0 1px var(--color-indicator);
 }
 :where(input, textarea, select):is(:user-invalid, [aria-invalid=true]) { border-color: var(--color-danger); }

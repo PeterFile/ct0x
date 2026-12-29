@@ -140,7 +140,7 @@ export function BotMemberEditor({ member, members, path, revision, providers, tr
         onChange={event => { if (event.currentTarget.contains(event.target)) change(); }}>
         <div className="profile-identity">
           <BotPortrait bot={bot} />
-          <div><strong>{bot.name}</strong><p>头像和默认配置由工作区的「Bot 与模板」维护。</p></div>
+          <strong>{bot.name}</strong>
         </div>
         <p className="people-hint">修改仅影响此频道，从下一轮生效。取消覆盖即可跟随 Bot 默认配置。</p>
         <fieldset disabled={locked}>

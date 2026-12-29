@@ -18,7 +18,7 @@ import { DropdownMenu } from "../../ui/DropdownMenu";
 import { Input } from "../../ui/Input";
 import { Textarea } from "../../ui/Textarea";
 import { Data } from "../../ui/ReadState";
-import { matching, useCatalogLink } from "./catalogLink";
+import { matching, useProfileLink } from "./catalogLink";
 import { ProfileSummary } from "./ProfileSummary";
 import { ProfileEditor, SkillInput } from "./ProfileEditor";
 import { BotMemberEditor } from "./BotMemberEditor";
@@ -35,7 +35,7 @@ function MemberSkills({ skills, onChange }: { skills?: string[]; onChange: () =>
   return open ? <SkillInput skills={skills} onChange={onChange} autoFocus={!skills?.length} /> : <>
     <input type="hidden" name="skills" value="" />
     <Button type="button" variant="link" className="member-skills" onClick={() => setOpen(true)}>
-      <Icon name="plus" size={14} />添加技能（选填）
+      <Icon name="plus" size={14} />添加技能
     </Button>
   </>;
 }
@@ -565,7 +565,7 @@ function TemplateRole({ role, name }: { role: string; name: string }) {
 export function Profiles({ profiles, providers, error, updating, onMutation }: {
   profiles?: AgentProfile[]; providers: ProviderStatus[]; error?: string; updating?: boolean; onMutation: () => void;
 }) {
-  const link = useCatalogLink("profiles");
+  const link = useProfileLink();
   const [editor, setEditor] = useState<AgentProfile | "create" | null>(link.target === "new" ? "create" : null);
   const [archiving, setArchiving] = useState("");
   const [archived, setArchived] = useState<ReadonlySet<string>>(new Set());

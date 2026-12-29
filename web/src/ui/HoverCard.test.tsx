@@ -51,12 +51,12 @@ it("悬停达到延迟后打开并同步无障碍属性，提前离开或触摸�
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
   act(() => vi.advanceTimersByTime(150));
   fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(400));
+  act(() => vi.advanceTimersByTime(600));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(onOpenChange).not.toHaveBeenCalled();
 
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(299));
+  act(() => vi.advanceTimersByTime(499));
   expect(screen.queryByRole("dialog")).toBeNull();
   act(() => vi.advanceTimersByTime(1));
 
@@ -199,7 +199,7 @@ it("调用 api.close() 立即关闭卡片并通知变更", () => {
 
   const trigger = screen.getByRole("button", { name: "资料入口" });
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   const dialog = screen.getByRole("dialog");
   fireEvent.pointerEnter(dialog, { pointerType: "mouse" });
   fireEvent.click(within(dialog).getByRole("button", { name: "执行操作" }));
@@ -230,7 +230,7 @@ it("HoverCardGroup 内切换兄弟卡片立即关闭前一个并按热切换延�
   const third = screen.getByRole("button", { name: "卡片三" });
 
   fireEvent.pointerEnter(first, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   expect(screen.getByRole("dialog", { name: "预览一" })).toBeInTheDocument();
 
   fireEvent.pointerLeave(first, { pointerType: "mouse" });
@@ -260,7 +260,7 @@ it("HoverCardGroup 内切换兄弟卡片立即关闭前一个并按热切换延�
   fireEvent.pointerEnter(first, { pointerType: "mouse" });
   act(() => vi.advanceTimersByTime(60));
   expect(screen.queryByRole("dialog", { name: "预览一" })).toBeNull();
-  act(() => vi.advanceTimersByTime(240));
+  act(() => vi.advanceTimersByTime(440));
   expect(screen.getByRole("dialog", { name: "预览一" })).toBeInTheDocument();
 });
 
@@ -292,7 +292,7 @@ it("支持受控模式与非受控 defaultOpen", () => {
   const { unmount } = render(<Controlled />);
   const trigger = screen.getByRole("button", { name: "受控触发" });
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   expect(screen.getByRole("dialog")).toHaveTextContent("受控内容");
   fireEvent.keyDown(trigger, { key: "Escape" });
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -426,7 +426,7 @@ it("disabled 阻止打开并在变为禁用时关闭已打开的卡片", () => {
 
   const trigger = screen.getByRole("button", { name: "禁用触发" });
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(400));
+  act(() => vi.advanceTimersByTime(600));
   act(() => trigger.focus());
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(onOpenChange).not.toHaveBeenCalled();
@@ -437,7 +437,7 @@ it("disabled 阻止打开并在变为禁用时关闭已打开的卡片", () => {
     </HoverCard>,
   );
   fireEvent.pointerEnter(trigger, { pointerType: "mouse" });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   expect(screen.getByRole("dialog")).toHaveTextContent("可见内容");
 
   rerender(

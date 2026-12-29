@@ -10,7 +10,6 @@ export function matching<T extends AgentProfile | Bot>(items: T[] | undefined, p
 }
 
 type Catalog = "bots" | "profiles";
-const detailKeys = ["doc", "view", "before", "memoryPage"];
 
 export function updateCatalog(page: Catalog, fields: Record<string, string | undefined>) {
   if (readView().page !== page) return;
@@ -22,16 +21,14 @@ export function updateCatalog(page: Catalog, fields: Record<string, string | und
   history.replaceState(history.state, "", viewLink(params));
 }
 
-export function useCatalogLink(page: Catalog) {
-  const [params] = useState(() => readView().page === page ? viewParams() : new URLSearchParams());
+export function useProfileLink() {
+  const [params] = useState(() => readView().page === "profiles" ? viewParams() : new URLSearchParams());
   const [query, setQuery] = useState(params.get("q") ?? "");
-  const key = page === "bots" ? "bot" : "profile";
-  const [target, setTarget] = useState(params.get(key));
-  useEffect(() => updateCatalog(page, { q: query }), [page, query]);
+  const [target, setTarget] = useState(params.get("profile"));
+  useEffect(() => updateCatalog("profiles", { q: query }), [query]);
   function open(id?: string) {
     setTarget(null);
-    const reset = Object.fromEntries(detailKeys.map(key => [key, undefined]));
-    updateCatalog(page, { ...reset, [key]: id });
+    updateCatalog("profiles", { profile: id });
   }
   return { query, setQuery, target, open };
 }
