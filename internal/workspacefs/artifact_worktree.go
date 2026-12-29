@@ -14,10 +14,11 @@ import (
 )
 
 type ArtifactTree struct {
-	diff WorktreeDiff
-	cmd  *exec.Cmd
-	in   io.WriteCloser
-	out  *bufio.Reader
+	diff  WorktreeDiff
+	limit int64
+	cmd   *exec.Cmd
+	in    io.WriteCloser
+	out   *bufio.Reader
 }
 
 func (diff WorktreeDiff) ArtifactFiles(files []domain.FileChange) ([]ArtifactChange, error) {
@@ -36,8 +37,8 @@ func (diff WorktreeDiff) ArtifactFiles(files []domain.FileChange) ([]ArtifactCha
 	return changes, err
 }
 
-func (diff WorktreeDiff) OpenArtifacts() (*ArtifactTree, error) {
-	cmd := diff.command("cat-file", "--batch=%(objectmode) %(objecttype) %(objectsize)")
+func (diff WorktreeDiff) OpenArtifacts(limit int64) (*ArtifactTree, error) {
+	cmd := diff.command("cat-file", "--batch-command=%(objectmode) %(objecttype) %(objectsize)")
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -49,7 +50,7 @@ func (diff WorktreeDiff) OpenArtifacts() (*ArtifactTree, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, errors.Join(err, in.Close(), out.Close())
 	}
-	return &ArtifactTree{diff: diff, cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10)}, nil
+	return &ArtifactTree{diff: diff, limit: min(limit, nativeInventoryFile), cmd: cmd, in: in, out: bufio.NewReaderSize(out, 64<<10)}, nil
 }
 
 func (a *ArtifactTree) Close() error {
@@ -85,7 +86,8 @@ func (a *ArtifactTree) read(tree, name string, consume ArtifactConsumer) error {
 		_ = a.cmd.Process.Kill()
 		return errors.Join(err, a.Close())
 	}
-	if _, err := io.WriteString(a.in, tree+":"+name+"\n"); err != nil {
+	object := tree + ":" + name + "\n"
+	if _, err := io.WriteString(a.in, "info "+object); err != nil {
 		return stop(err)
 	}
 	header, err := a.out.ReadSlice('\n')
@@ -100,15 +102,24 @@ func (a *ArtifactTree) read(tree, name string, consume ArtifactConsumer) error {
 		return stop(ErrWorktreeGitOutput)
 	}
 	size, err := strconv.ParseInt(fields[2], 10, 64)
-	if err != nil || size < 0 || size > nativeInventoryFile {
-		return stop(ErrNativeInventoryLimit)
+	if err != nil || size < 0 {
+		return stop(ErrWorktreeGitOutput)
+	}
+	if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
+		return ErrPath
+	}
+	if size > a.limit {
+		return ErrNativeInventoryLimit
+	}
+	expected := string(header)
+	if _, err := io.WriteString(a.in, "contents "+object); err != nil {
+		return stop(err)
+	}
+	if actual, err := a.out.ReadSlice('\n'); err != nil || string(actual) != expected {
+		return stop(errors.Join(err, ErrWorktreeGitOutput))
 	}
 	reader := &io.LimitedReader{R: a.out, N: size}
-	if fields[1] != "blob" || fields[0] != "100644" && fields[0] != "100755" {
-		err = ErrPath
-	} else {
-		err = consume(reader, size)
-	}
+	err = consume(reader, size)
 	if reader.N != 0 {
 		if _, discardErr := io.Copy(io.Discard, reader); discardErr != nil || reader.N != 0 {
 			return stop(errors.Join(err, discardErr, ErrWorktreeGitOutput))

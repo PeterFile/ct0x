@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -159,7 +158,7 @@ func (a *artifactCapture) worktree(job run, diff workspacefs.WorktreeDiff, files
 		}
 	}
 	base := job.worktreeRun.artifactSource(job.project)
-	tree, err := diff.OpenArtifacts()
+	tree, err := diff.OpenArtifacts(artifactSizeLimit)
 	if err != nil {
 		slog.Warn("未能打开工作树产物快照", "turn_id", job.turn.ID)
 		return
@@ -174,16 +173,6 @@ func (a *artifactCapture) worktree(job run, diff workspacefs.WorktreeDiff, files
 		slog.Warn("工作树产物读取未完成", "turn_id", job.turn.ID)
 		a.versions = a.versions[:before]
 	}
-}
-
-func buildArtifact(name string) bool {
-	for part := range strings.SplitSeq(strings.ToLower(path.Dir(name)), "/") {
-		switch part {
-		case "dist", "build", "out", "coverage", "target":
-			return true
-		}
-	}
-	return false
 }
 
 func (a *artifactCapture) collect(tx domain.Reader, src artifactSource, changes []workspacefs.ArtifactChange) {
@@ -239,7 +228,7 @@ func (a *artifactCapture) collect(tx domain.Reader, src artifactSource, changes 
 	}
 	batch := artifactBatch{artifactCapture: a, src: src, cache: make(map[string]artifactFile), parseBudget: 16 << 20, checked: seen, ignored: ignored, ignoreErr: ignoreErr}
 	for i, c := range changes {
-		if !workspacefs.ArtifactPath(c.Path) || ignored[c.Path] && !strings.Contains(request, c.Path) {
+		if !captureArtifactPath(c.Path, request, ignored[c.Path], src.Private, c.Type) {
 			continue
 		}
 		v := src.ArtifactVersion
@@ -253,9 +242,6 @@ func (a *artifactCapture) collect(tx domain.Reader, src artifactSource, changes 
 		v.PreviousDigest = c.PreviousDigest
 		if c.Type == "rename" && workspacefs.ArtifactPath(c.OldPath) && !ignored[c.OldPath] {
 			v.OldPath = c.OldPath
-		}
-		if buildArtifact(v.Path) && !strings.Contains(request, v.Path) && !strings.Contains(request, path.Base(v.Path)) && !strings.Contains(request, strings.Split(v.Path, "/")[0]+"/") {
-			v.Private = true
 		}
 		if src.previous != nil && !v.Created && a.ctx.Err() == nil {
 			if prior, err := src.previous(cmp.Or(v.OldPath, v.Path)); err == nil {

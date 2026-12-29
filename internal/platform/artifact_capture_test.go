@@ -114,7 +114,7 @@ func TestArtifactHistoryAcrossChatEdits(t *testing.T) {
 		}
 		return files
 	}
-	const page = `<link rel="stylesheet" href="assets/a.css"><script type="module" src="assets/app.js"></script>`
+	const page = `<link rel="canonical" href="assets/other.json"><link rel="alternate" href="assets/other.json"><img src="assets/other.json"><link rel="stylesheet" href="assets/a.css"><script type="module" src="assets/app.js"></script>`
 	first := run("制作说明和网页，交付 dist/application.zip 和 build/manual.pdf", domain.RunSucceeded, func() {
 		write("site/index.html", page)
 		write("dist/application.zip", "contents")
@@ -196,12 +196,24 @@ func TestArtifactPrivateSlotAndWorkspace(t *testing.T) {
 			}
 			writeProjectFile(t, r.TaskArtifacts.WriteDir, "sketch.md", "任务材料")
 			writeProjectFile(t, r.CWD, "final.md", "正式成果")
+			for _, dir := range []string{r.CWD, r.TaskArtifacts.WriteDir} {
+				if err := os.Mkdir(filepath.Join(dir, "dist"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writeProjectFile(t, r.CWD, "dist/index.html", "网页")
+			writeProjectFile(t, r.TaskArtifacts.WriteDir, "dist/index.html", "草稿")
 			close(owner.release)
 			f.waitForSettled(t, owner.identity.TurnID)
 			files := artifactsByRun(t, f.fixture, owner.identity.TurnID)
 			private, public := files[filepath.Base(r.TaskArtifacts.WriteDir)+"/sketch.md"], files["final.md"]
 			if !private.Private || private.Source != "task" || private.TaskID != f.task.ID || public.Private || public.TaskID != f.task.ID || public.MemberID != f.owner.ID {
 				t.Fatalf("正式与私有成果未区分 %+v", files)
+			}
+			draft := files[filepath.Base(r.TaskArtifacts.WriteDir)+"/dist/index.html"]
+			site := files["dist/index.html"]
+			if !draft.Private || draft.Source != "task" || site.Source == "task" || site.Private || artifactText(t, f.fixture, site.ID, "") != "网页" || artifactText(t, f.fixture, draft.ID, "") != "草稿" {
+				t.Fatalf("不同来源的同名构建成果混淆 %+v", files)
 			}
 			if bound && (public.TreeID == "" || public.Source != "worktree") {
 				t.Fatalf("工作树身份缺失 %+v", public)

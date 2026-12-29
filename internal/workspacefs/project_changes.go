@@ -122,7 +122,8 @@ func ObserveProject(ctx context.Context, root NativeInventoryRoot) (*ProjectSnap
 			return errors.Join(err, ErrConflict)
 		}
 		hash := sha256.New()
-		dst := snapshot.samples.capture(hash, key, name, before.Size())
+		identity := actual.Sys().(*syscall.Stat_t)
+		dst := snapshot.samples.capture(hash, key, name, before.Size(), nativeIdentity{device: uint64(identity.Dev), inode: uint64(identity.Ino), modified: actual.ModTime().UnixNano()})
 		n, err := io.CopyBuffer(dst, nativeInventoryReader{ctx: ctx, src: io.LimitReader(f, before.Size()+1)}, buffer)
 		if err != nil {
 			return err

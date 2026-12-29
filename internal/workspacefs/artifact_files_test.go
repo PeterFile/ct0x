@@ -85,6 +85,7 @@ func TestWorktreeArtifactSnapshot(t *testing.T) {
 	write("public.json", "{}")
 	write("a.bin", "text\x00\xff")
 	write("a b.txt", "first")
+	write("too-large.bin", strings.Repeat("x", 65))
 	must(t, os.Symlink("a.bin", filepath.Join(root.Path, "link")))
 	files := ArtifactFiles{Root: root}
 	ignored, err := files.Ignored(ctx, []string{"public.json", "private.json", "a.bin", ":option.json"})
@@ -97,7 +98,7 @@ func TestWorktreeArtifactSnapshot(t *testing.T) {
 	tree, err := git(ctx, root.Path, "write-tree")
 	must(t, err)
 	diff := WorktreeDiff{tree: strings.TrimSpace(tree), command: func(args ...string) *exec.Cmd { return worktreeGitCommand(ctx, root.Path, "", args...) }}
-	reader, err := diff.OpenArtifacts()
+	reader, err := diff.OpenArtifacts(64)
 	must(t, err)
 	defer reader.Close()
 	write("a.bin", "modified")
@@ -115,10 +116,40 @@ func TestWorktreeArtifactSnapshot(t *testing.T) {
 			t.Fatalf("拒绝路径 %q %v", name, err)
 		}
 	}
+	if err := reader.Read("too-large.bin", read); !errors.Is(err, ErrNativeInventoryLimit) {
+		t.Fatalf("超限对象错误 %v", err)
+	}
 	must(t, reader.Read("a.bin", read))
 	must(t, reader.Read("a b.txt", read))
 	must(t, reader.Close())
 	if !slices.Equal(got, []string{"text\x00\xff", "first"}) {
 		t.Fatalf("历史字节错误 %q", got)
+	}
+}
+
+func TestArtifactMovementRequiresPhysicalEvidence(t *testing.T) {
+	root := nativeTestRoot(t, t.TempDir())
+	write := func(name, body string) { must(t, os.WriteFile(filepath.Join(root.Path, name), []byte(body), 0600)) }
+	write("empty-old", "")
+	write("old", "same")
+	write("from", "move")
+	snapshot, err := ObserveProject(t.Context(), root)
+	must(t, err)
+	write("new", "same")
+	must(t, os.Remove(filepath.Join(root.Path, "old")))
+	must(t, os.Remove(filepath.Join(root.Path, "empty-old")))
+	write("empty-new", "")
+	must(t, os.Rename(filepath.Join(root.Path, "from"), filepath.Join(root.Path, "to")))
+	_, _, files, err := snapshot.CaptureChanges(t.Context(), nil)
+	must(t, err)
+	expected := map[string]string{"empty-old": "delete", "empty-new": "add", "old": "delete", "new": "add", "to": "rename"}
+	for _, file := range files.Changes {
+		if file.Type != expected[file.Path] || (file.OldPath == "from") != (file.Path == "to") {
+			t.Fatalf("错误连接了来源 %+v", file)
+		}
+		delete(expected, file.Path)
+	}
+	if len(expected) > 0 {
+		t.Fatalf("缺少记录 %v", expected)
 	}
 }

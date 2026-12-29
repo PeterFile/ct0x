@@ -47,6 +47,13 @@ func ArtifactPath(name string) bool {
 	switch strings.ToLower(path.Ext(name)) {
 	case ".pem", ".key", ".p12", ".pfx", ".keystore", ".jks", ".swp", ".pyc", ".tmp", ".log", ".bak":
 		return false
+	case ".json", ".yaml", ".yml", ".toml", ".ini", ".conf":
+		for _, part := range strings.FieldsFunc(strings.ToLower(path.Base(name)), func(r rune) bool { return r == '-' || r == '_' || r == '.' }) {
+			switch part {
+			case "secret", "secrets", "token", "tokens", "credential", "credentials", "password", "passwords", "privatekey", "accesskey", "kubeconfig", "serviceaccount", "auth":
+				return false
+			}
+		}
 	}
 	return true
 }
