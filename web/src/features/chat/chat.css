@@ -96,6 +96,7 @@
   background: var(--color-surface);
   border: var(--border-rule);
   border-radius: var(--radius-pill);
+  corner-shape: round;
   color: var(--color-secondary);
   font-size: var(--text-compact);
 }
@@ -205,6 +206,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--color-spine);
 }
 .message.member-notice > .message-body {
@@ -784,18 +786,18 @@ button.message-decision:hover:not(:disabled) {
 }
 .message[data-outgoing="true"] > .message-body > .chat-markdown {
   padding: 8px 13px;
-  border-radius: 18px 18px 5px 18px;
+  border-radius: var(--radius-overlay) var(--radius-overlay) var(--radius-xs) var(--radius-overlay);
   background: var(--color-brand);
   color: var(--color-heading);
 }
 .message[data-outgoing="true"]:not([data-grouped="true"]):has(+ .message[data-outgoing="true"][data-grouped="true"]) > .message-body > .chat-markdown {
-  border-radius: 18px 18px 6px 18px;
+  border-radius: var(--radius-overlay) var(--radius-overlay) var(--radius-sm) var(--radius-overlay);
 }
 .message[data-outgoing="true"][data-grouped="true"]:has(+ .message[data-outgoing="true"][data-grouped="true"]) > .message-body > .chat-markdown {
-  border-radius: 18px 6px 6px 18px;
+  border-radius: var(--radius-overlay) var(--radius-sm) var(--radius-sm) var(--radius-overlay);
 }
 .message[data-outgoing="true"][data-grouped="true"]:not(:has(+ .message[data-outgoing="true"][data-grouped="true"])) > .message-body > .chat-markdown {
-  border-radius: 18px 6px 5px 18px;
+  border-radius: var(--radius-overlay) var(--radius-sm) var(--radius-xs) var(--radius-overlay);
 }
 .message[data-outgoing="true"] > .message-body > .chat-markdown a {
   color: var(--color-heading);
@@ -969,7 +971,7 @@ button.message-decision:hover:not(:disabled) {
 .message-composer {
   position: relative;
   min-width: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   background: transparent;
   transition:
     border-color var(--motion-fast) var(--motion-ease),
@@ -979,13 +981,13 @@ button.message-decision:hover:not(:disabled) {
 .message-composer[data-has-files="true"] {
   background: var(--color-composer-tray);
   border: 1px solid var(--color-composer-shell-border);
-  border-radius: 22px;
+  border-radius: var(--radius-surface);
   padding: 0 5px 5px;
 }
 .composer-shell {
   position: relative;
   min-width: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--color-composer-shell-border);
   background: var(--color-composer-shell);
   transition:
@@ -993,7 +995,7 @@ button.message-decision:hover:not(:disabled) {
     background-color var(--motion-fast) var(--motion-ease);
 }
 .message-composer[data-has-files="true"] .composer-shell {
-  border-radius: 18px;
+  border-radius: calc(var(--radius-surface) - 6px);
 }
 .composer-shell:focus-within {
   border-color: var(--color-composer-shell-focus);
@@ -1036,7 +1038,7 @@ button.message-decision:hover:not(:disabled) {
 .composer-add-button {
   width: 32px;
   height: 32px;
-  border-radius: var(--radius-control);
+  border-radius: calc(var(--radius-card) - 6px);
   color: var(--color-muted);
 }
 .composer-add-button:hover:not(:disabled),
@@ -1050,6 +1052,7 @@ button.message-decision:hover:not(:disabled) {
   height: 34px;
   padding: 0 12px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   border: 1px solid transparent;
   white-space: nowrap;
   font-size: var(--text-compact);
@@ -1101,12 +1104,12 @@ button.message-decision:hover:not(:disabled) {
   overflow: auto;
   background: var(--color-composer);
   border-bottom: var(--border-rule);
-  border-radius: 20px 20px 0 0;
+  border-radius: calc(var(--radius-card) - 1px) calc(var(--radius-card) - 1px) 0 0;
   padding: 8px 14px;
   font-size: var(--text-small);
 }
 .message-composer[data-has-files="true"] .composer-context {
-  border-radius: 18px 18px 0 0;
+  border-radius: calc(var(--radius-surface) - 7px) calc(var(--radius-surface) - 7px) 0 0;
 }
 .composer-quote > .icon-button, .composer-quote svg { flex: none; }
 .composer-quote { min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; }

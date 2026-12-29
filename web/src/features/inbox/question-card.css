@@ -4,9 +4,9 @@
   gap: 8px;
   max-width: 36rem;
   min-width: 0;
-  padding: 12px;
+  padding: 8px;
   overflow-wrap: anywhere;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-overlay);
   background: var(--color-surface);
   font-size: var(--text-small);
   line-height: var(--leading-body);
@@ -46,7 +46,7 @@
   border: 1px solid var(--color-warning-border);
   color: var(--color-warning);
   padding: 4px 8px;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-overlay) - 8px);
 }
 .question-form fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 .question-form legend { padding: 0; font-weight: var(--weight-semibold); max-width: 100%; }
@@ -73,7 +73,7 @@
   padding: 0 8px;
   margin-inline-start: -8px;
   margin-right: auto;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-overlay) - 8px);
   text-decoration: none;
 }
 .question-card .question-form .question-link:hover:not(:disabled) {
@@ -98,7 +98,7 @@
 .message-body .decision-body { max-width: 36rem; padding: 12px; }
 .ops .decision-receipt > summary::after { content: none; }
 @container (max-width: 300px) {
-  .question-card .question-form { padding: 10px; }
+  .question-card .question-form { padding: 8px; }
   .question-card .question-form button { padding-inline: 8px; }
   .question-card .question-form .question-link { margin-inline-start: 0; padding-inline: 4px; }
 }

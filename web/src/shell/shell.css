@@ -56,6 +56,7 @@ button.inbox-back:focus-visible { color: var(--color-heading); }
   min-width: 18px;
   height: 18px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-danger-bg);
   padding: 0 5px;
   color: var(--color-heading);

@@ -17,6 +17,7 @@
   height: 18px;
   padding: 0 5px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-unread);
   color: var(--color-heading);
   font-size: var(--text-micro);
@@ -375,7 +376,7 @@ article.decision-card, .message-body .decision-card, .ops .decision-card {
   grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 12px;
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   background: var(--color-surface);
   font-size: var(--text-small);
   line-height: var(--leading-body);

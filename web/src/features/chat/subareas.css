@@ -193,6 +193,7 @@
   width: 18px;
   height: 18px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-surface);
   overflow: hidden;
 }
@@ -233,6 +234,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-surface);
   border: 2px solid var(--subarea-avatar-ring, var(--color-floating));
   overflow: hidden;
@@ -249,6 +251,7 @@
   height: 24px;
   padding-inline: 4px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-raised);
   border: 2px solid var(--subarea-avatar-ring, var(--color-floating));
   color: var(--color-heading);

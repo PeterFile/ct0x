@@ -4,7 +4,7 @@
   min-width: 0;
   padding: 8px 6px;
   background: var(--color-composer-tray);
-  border-radius: 20px 20px 0 0;
+  border-radius: calc(var(--radius-surface) - 1px) calc(var(--radius-surface) - 1px) 0 0;
 }
 
 .composer-file-list {
@@ -27,6 +27,7 @@
   height: 34px;
   padding: 4px 6px 4px 10px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-composer-chip);
   border: 1px solid var(--color-composer-chip-border);
   color: var(--color-heading);
@@ -66,6 +67,7 @@ button.composer-file-pill-body {
   cursor: pointer;
   min-height: 24px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 button.composer-file-pill-body:hover:not(:disabled) {
@@ -97,6 +99,7 @@ button.composer-file-pill-body:hover:not(:disabled) {
   min-height: 22px;
   padding: 0;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   color: var(--color-muted);
 }
 

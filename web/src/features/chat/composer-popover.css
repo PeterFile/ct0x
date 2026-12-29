@@ -8,7 +8,7 @@
   width: min(312px, 100%);
   background: var(--color-composer-popover-bg);
   border: 1px solid var(--color-composer-popover-border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   box-shadow: var(--shadow-composer-popover);
   overflow: hidden;
   will-change: opacity, transform;
@@ -51,17 +51,17 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 6px;
+  padding: 5px;
 }
 
 .composer-popover-highlight {
   position: absolute;
-  left: 6px;
-  right: 6px;
+  left: 5px;
+  right: 5px;
   top: 0;
   height: var(--highlight-h);
   transform: translate3d(0, var(--highlight-y), 0);
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
   background: var(--color-composer-popover-active);
   border: 1px solid var(--color-composer-popover-active-border);
   pointer-events: none;
@@ -110,7 +110,7 @@
   min-height: 48px;
   padding: 6px 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
   background: transparent;
   color: var(--color-heading);
   text-align: left;
