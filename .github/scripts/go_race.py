@@ -13,6 +13,7 @@ SPLIT_PACKAGES = {
     PLATFORM_PACKAGE: 20,
     "internal/httpapi": 2,
     "internal/provider": 2,
+    "internal/remote/mesh": 1,
 }
 TEST_FLAGS = ["-race", "-p", "1", "-count=1", "-timeout", "8m", "-v"]
 
