@@ -179,6 +179,9 @@ func OpenWithOptions(path string, opts OpenOptions) (*Store, error) {
 	if _, err := writeDB.Exec(changesSchema + artifactSchema); err != nil {
 		return nil, storeError("初始化文件变更记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}
+	if _, err := writeDB.Exec(artifactNoteSchema); err != nil {
+		return nil, storeError("初始化产物批注失败", errors.Join(err, readDB.Close(), writeDB.Close()))
+	}
 	if _, err := writeDB.Exec(worktreeSyncSchema); err != nil {
 		return nil, storeError("初始化工作树同步记录失败", errors.Join(err, readDB.Close(), writeDB.Close()))
 	}

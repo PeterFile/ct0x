@@ -2,6 +2,7 @@ package platform
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"agentworkspace/internal/domain"
@@ -53,7 +54,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		return batch, through, err
 	}
 	through := trigger.Sequence
-	if first.Reason != "message" || discussionRequest(trigger) != publicChat {
+	if first.Reason != "message" || discussionRequest(trigger) != publicChat || strings.HasPrefix(trigger.Content, artifactRequestPrefix) {
 		return batch, through, nil
 	}
 	wakeups, err := r.PendingChatWakeups(first.Scope, first.MemberID, maxChatBatchCount)
@@ -96,7 +97,7 @@ func pendingRunBatch(r domain.Reader, first domain.Wakeup, trigger domain.Messag
 		if err != nil {
 			return nil, 0, err
 		}
-		if message.SubareaID != trigger.SubareaID || separateDiscussionInput(trigger, message) {
+		if message.SubareaID != trigger.SubareaID || separateDiscussionInput(trigger, message) || strings.HasPrefix(message.Content, artifactRequestPrefix) {
 			break
 		}
 		if projectChat {

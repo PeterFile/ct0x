@@ -53,7 +53,11 @@ func (r repository) TaskWorkPending(a domain.Attempt) (bool, error) {
 		OR EXISTS(SELECT 1 FROM wakeups WHERE task_id=?1 AND assignment_id=?4 AND state IN ('pending','claimed'))
 		OR EXISTS(SELECT 1 FROM channel_dispatch_intents WHERE state='pending' AND project_id=?2 AND channel_id=?3
 			AND COALESCE(NULLIF(input_json->>'subarea_id',''),input_json->>'task_id')=?1)
-		OR EXISTS(SELECT 1 FROM task_work_inputs WHERE task_id=?1 AND assignment_id=?4 AND task_revision=?5 AND status='pending')
+		OR EXISTS(SELECT 1 FROM task_work_inputs i WHERE task_id=?1 AND assignment_id=?4 AND task_revision=?5 AND status='pending'
+   AND NOT EXISTS(SELECT 1 FROM artifact_feedback_groups g JOIN deliveries d ON d.message_id=g.message_id AND d.recipient_member_id=g.member_id
+    JOIN wakeups w ON w.delivery_id=d.id AND w.task_id=i.task_id AND w.assignment_id=i.assignment_id
+    WHERE g.message_id=i.source_message_id AND w.state='suppressed' AND d.state='queued'
+    AND NOT EXISTS(SELECT 1 FROM artifact_notes n WHERE n.message_id=g.message_id AND n.state='submitted')))
 		OR EXISTS(SELECT 1 `+taskDiscussionWakes+` WHERE a.task_id=?1 AND a.project_id=?2 AND a.channel_id=?3
 			AND a.assignment_id=?4 AND a.task_revision=?5 AND w.state IN ('pending','claimed'))
 		OR EXISTS(SELECT 1 FROM decisions d WHERE d.author_turn_id=?6 AND d.task_id=?1 AND d.status='answered'

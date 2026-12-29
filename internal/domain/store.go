@@ -174,6 +174,11 @@ type Store interface {
 }
 
 type Reader interface {
+	ArtifactFeedbackTarget(projectID, artifactID ID, predecessor string) (ArtifactVersion, error)
+	ArtifactFeedbackTransfer(Turn, string) (ID, error)
+	ArtifactNotes(ID, ArtifactNoteQuery) (Page[ArtifactNote], error)
+	ArtifactFeedbackProgress(Scope, ID) (ArtifactFeedbackProgress, error)
+	ArtifactPacket(turnID, packetID ID, offset int64, length int) ([]byte, int64, error)
 	Conversations() (Conversations, error)
 	PrimaryChatID(ID) (ID, error)
 	DirectChatReader
@@ -375,6 +380,11 @@ type Reader interface {
 }
 
 type Transaction interface {
+	InsertArtifactGroup(ArtifactFeedbackGroup) error
+	SaveArtifactNote(ArtifactNote) error
+	DeleteArtifactNote(ArtifactNoteRef) error
+	SaveArtifactPacket(turnID, packetID ID, body []byte) error
+	DropArtifactPacket(turnID ID) error
 	SetConversationPin(ConversationPin) (bool, error)
 	DirectChatTransaction
 	ScheduleTransaction

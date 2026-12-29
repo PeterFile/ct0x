@@ -1697,6 +1697,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				receipt.Text = discussionBody(receipt.Text)
 			}
 		}
+		var feedbackReports map[domain.ID]artifactReport
+		var acknowledged []domain.ID
+		receipt.Text, feedbackReports, acknowledged = parseArtifactReport(receipt.Text, plan.feedbackKey)
 		t.UpdatedAt, t.Reason = now(), receipt.Reason
 		if receipt.Provider != nil && receipt.Provider.Trust == domain.OSKernelSandbox {
 			evidence := *receipt.Provider
@@ -1838,6 +1841,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				}
 			}
 		}
+		if err := confirmFeedbackReceipt(tx, events, t, plan, feedbackReports, acknowledged); err != nil {
+			return err
+		}
 		if err := tx.UpdateTurn(t, job.turn.ClaimToken); err != nil {
 			return err
 		}
@@ -1904,6 +1910,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 				if err := settleDelegationBatches(tx, events, t, job.wakeup, t.State); err != nil {
 					return err
 				}
+			}
+			if err := finishArtifactFeedback(tx, t, plan, feedbackReports); err != nil {
+				return err
 			}
 			if err := tx.ReleaseClaims(t.ID); err != nil {
 				return err

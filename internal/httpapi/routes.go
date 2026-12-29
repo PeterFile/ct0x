@@ -71,6 +71,15 @@ func decisionRoute(route Route) Route {
 
 func restRoutes(s domain.Service) []Route {
 	return []Route{
+		localAccountRoute(read(artifactsPath+"/notes", pageFields+" artifact_id", func(q request) (domain.Page[domain.ArtifactNote], error) {
+			if q.query.Has("artifact_id") && (q.query.Get("artifact_id") == "" || !bounded(q.query.Get("artifact_id"), 256)) {
+				return domain.Page[domain.ArtifactNote]{}, domain.Invalid
+			}
+			return s.ArtifactNotes(q.ctx, q.id("project"), domain.ID(q.query.Get("artifact_id")), q.page)
+		})),
+		localAccountRoute(change(http.MethodPost, artifactsPath+"/notes", "", http.StatusOK, func(q request, in domain.ArtifactNoteAction, m domain.Mutation) (domain.ArtifactNoteResult, error) {
+			return s.ChangeArtifactNotes(q.ctx, q.id("project"), in, m)
+		})),
 		localAccountRoute(read("/api/v1/me/routing", "", func(q request) (domain.RoutingReport, error) { return s.Routing(q.ctx) })),
 		localAccountRoute(change(http.MethodPut, "/api/v1/me/routing", "", http.StatusOK, func(q request, body domain.RoutingPolicy, m domain.Mutation) (domain.RoutingReport, error) {
 			return s.SaveRouting(q.ctx, body, m)
