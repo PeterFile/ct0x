@@ -96,7 +96,7 @@ it("自动直连等待恢复时不展示旧地址，刷新后只显示新地址"
   expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
   click("刷新");
   expect(await screen.findByText(active.direct)).toBeVisible();
-  expect(panel).not.toHaveTextContent("等待恢复");
+  await waitFor(() => expect(panel).not.toHaveTextContent("等待恢复"));
   expect(send.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
 });
 
