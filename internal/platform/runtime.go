@@ -55,6 +55,9 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.initializeExecutionNodes(ctx); err != nil {
 		return err
 	}
+	if err := s.registerBundledSkills(ctx); err != nil {
+		slog.Warn("加载内置技能失败", "error", err)
+	}
 	if err := s.recoverDirect(ctx); err != nil {
 		return err
 	}
