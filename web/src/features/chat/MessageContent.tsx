@@ -1,6 +1,7 @@
 import { isValidElement, memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
+import type { Root } from "hast";
 import type { Nodes } from "mdast";
 import { unified } from "unified";
 import ReactMarkdown from "react-markdown";
@@ -13,6 +14,7 @@ import type { FileContent, Member, MessageReference, Task } from "../../api/type
 import { highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
+import { TableScroll } from "../../ui/TableScroll";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Icon } from "../../Icon";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -100,8 +102,7 @@ function codeLanguage(children: ReactNode) {
 }
 
 function MessageTable({ children }: { children?: ReactNode }) {
-  const ref = useScrollableContent<HTMLDivElement>(children);
-  return <div className="chat-table" ref={ref}><table>{children}</table></div>;
+  return <TableScroll className="chat-table"><table>{children}</table></TableScroll>;
 }
 
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
@@ -140,9 +141,22 @@ function CopyableCodeBlock({ children }: { children?: ReactNode }) {
   </div>;
 }
 
+function animateStreamTail(tail: string) {
+  return () => (tree: Root) => {
+    const block = tree.children.at(-1);
+    if (block?.type !== "element" || block.tagName !== "p") return;
+    const text = block.children.at(-1);
+    if (text?.type !== "text" || !text.value.endsWith(tail)) return;
+    text.value = text.value.slice(0, -tail.length);
+    block.children.push({ type: "element", tagName: "span", properties: { className: ["live-text-tail"] },
+      children: [{ type: "text", value: tail }] });
+  };
+}
+
 export const MessageContent = memo(function MessageContent({
-  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks,
+  content, path, onPreview, recipients, names, references, members, tasks, hoverPreviews, discussion, staticLinks, streamTail,
 }: {
+  streamTail?: string;
   staticLinks?: boolean;
   discussion?: boolean;
   recipients?: readonly string[];
@@ -168,14 +182,15 @@ export const MessageContent = memo(function MessageContent({
     const base = isPlan ? planPlugins : rehypePlugins;
     const mentionPlugin = recipients?.length && names ? [highlightMentions(recipients, names)] : [];
     const taskPlugin = taskReferences.size && references ? [highlightTaskReferences(references)] : [];
-    return mentionPlugin.length || taskPlugin.length ? [...base, ...mentionPlugin, ...taskPlugin] : base;
-  }, [isPlan, recipients, names, taskReferences.size, references]);
+    const tailPlugin = streamTail ? [animateStreamTail(streamTail)] : [];
+    return mentionPlugin.length || taskPlugin.length || tailPlugin.length ? [...base, ...mentionPlugin, ...taskPlugin, ...tailPlugin] : base;
+  }, [isPlan, recipients, names, taskReferences.size, references, streamTail]);
 
   return <div className="chat-markdown">
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
       urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}
       components={{
-        a: ({ href, children }) => {
+        a: ({ href, children, node }) => {
           const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
@@ -184,7 +199,9 @@ export const MessageContent = memo(function MessageContent({
           if (staticLinks) return <span>{children}</span>;
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
           if (!href) return <>{children}</>;
-          if (showPreviews && webURL(href)) return <LinkHoverCard href={href}>{children}</LinkHoverCard>;
+          if (showPreviews && webURL(href)) return (
+            <LinkHoverCard href={href} inPlan={node?.properties.dataPlanLink === true}>{children}</LinkHoverCard>
+          );
           return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
         },
         mark: ({ node: _node, children, ...props }) => {

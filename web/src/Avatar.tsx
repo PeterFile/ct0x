@@ -86,16 +86,16 @@ export function Avatar({ id, size = 40, kind = "member", mood, pointer, once }: 
 }
 
 export function AvatarGroup({ people, size = 32, max = 4 }: {
-  people: readonly AvatarPerson[]; size?: number; max?: number;
+  people: readonly (AvatarPerson & { name?: string })[]; size?: number; max?: number;
 }) {
   if (!people.length) return null;
   const visible = people.slice(0, max);
   const extra = people.length - visible.length;
   const center = (visible.length + Number(extra > 0) - 1) / 2;
   const position = (index: number) => ({ transform: `translateX(calc(${index - center} * var(--avatar-spread)))` });
-  return <span className="avatar-group" aria-hidden="true" style={{ fontSize: size }}>
-    {visible.map((person, index) =>
-      <span key={person.id} className="avatar-group-face" data-kind={person.kind} style={position(index)}>
+  return <span className="avatar-group" data-tip-group aria-hidden="true" style={{ fontSize: size }}>
+    {visible.map(({ name, ...person }, index) =>
+      <span key={person.id} className="avatar-group-face" data-avatar-name={name} data-kind={person.kind} style={position(index)}>
         <Avatar {...person} size={size} />
       </span>)}
     {extra > 0 && <span className="avatar-group-count" style={position(visible.length)}>

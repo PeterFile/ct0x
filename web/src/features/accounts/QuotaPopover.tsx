@@ -1,5 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { providerName } from "../../api/accounts";
 import type { AccountQuota, QuotaAlert, QuotaReport, QuotaWindow } from "../../api/quotas";
 import type { DriverSpec } from "../../api/types";
@@ -8,10 +7,22 @@ import { AlertBanner } from "../../ui/Alert";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
-import { formatProgressPercent as formatRemainingPercent, Progress, ProgressPercent, ProgressTrack, type ProgressTone } from "../../ui/Progress";
+import { Progress, ProgressPercent, ProgressTrack, type ProgressTone } from "../../ui/Progress";
 import { ProviderIcon } from "../operations/ProviderIcon";
+import {
+  formatQuotaDetails,
+  formatQuotaPlan,
+  formatRemainingPercent,
+  formatResetCountdown,
+  isFiveHourWindow,
+  isSevenDayWindow,
+  quotaRemainingPercent,
+  quotaWindowAccessibleName,
+  quotaWindowLabel,
+  reportedWindows,
+} from "./quotaFormat";
 
-export type QuotaRoute = "usage" | "providers" | "accounts";
+export type QuotaRoute = "usage" | "accounts";
 
 export interface QuotaEntry {
   providerId: string;
@@ -31,31 +42,6 @@ export interface QuotaEntry {
   externalTone: "normal" | "warning" | "danger";
 }
 
-export interface ResetCountdown {
-  text: string;
-  expired: boolean;
-}
-
-const windowLabels: Record<string, string> = {
-  five_hour: "5h 剩余",
-  seven_day: "周剩余",
-  primary: "主额度剩余",
-  secondary: "次额度剩余",
-  seven_day_opus: "Opus 周剩余",
-  seven_day_sonnet: "Sonnet 周剩余",
-  review: "代码审查剩余",
-};
-
-const shortWindowNames: Record<string, string> = {
-  five_hour: "5h 额度",
-  seven_day: "周额度",
-  primary: "主额度",
-  secondary: "次额度",
-  seven_day_opus: "Opus 周额度",
-  seven_day_sonnet: "Sonnet 周额度",
-  review: "代码审查额度",
-};
-
 export function quotaTargetKey(item: Pick<AccountQuota, "provider_id" | "account_id">) {
   return `${item.provider_id}:${item.account_id}`;
 }
@@ -64,98 +50,19 @@ export function quotaWindowKey(item: Pick<AccountQuota, "provider_id" | "account
   return `${item.provider_id}:${item.account_id}:${item.auth_revision}:${key}`;
 }
 
-export function reportedWindows(item: AccountQuota) {
-  return (item.windows ?? []).filter(({ used_percent }) => Number.isFinite(used_percent) && used_percent >= 0 && used_percent <= 100);
-}
-
-export function isFiveHourWindow(window: QuotaWindow) {
-  return window.key === "five_hour" || window.key.endsWith("/five_hour") || window.minutes === 300;
-}
-
-export function isSevenDayWindow(window: QuotaWindow) {
-  return window.key === "seven_day" || window.key.endsWith("/seven_day") || window.minutes === 10080;
-}
-
 function windowSortRank(window: QuotaWindow) {
   if (isFiveHourWindow(window)) return 0;
   if (isSevenDayWindow(window)) return 1;
   return 2;
 }
 
-export function quotaWindowLabel(key: string) {
-  if (Object.hasOwn(windowLabels, key)) return windowLabels[key];
-  const parts = key.split("/");
-  const last = parts[parts.length - 1];
-  if (Object.hasOwn(windowLabels, last)) {
-    return parts.length > 1 ? `${parts.slice(0, -1).join(" ")} ${windowLabels[last]}` : windowLabels[last];
-  }
-  return `${key} 剩余`;
-}
-
-export function quotaWindowAccessibleName(key: string) {
-  if (Object.hasOwn(shortWindowNames, key)) return shortWindowNames[key];
-  const parts = key.split("/");
-  const last = parts[parts.length - 1];
-  if (Object.hasOwn(shortWindowNames, last)) {
-    return parts.length > 1 ? `${parts.slice(0, -1).join(" ")} ${shortWindowNames[last]}` : shortWindowNames[last];
-  }
-  return key;
-}
-
-export function formatResetCountdown(resetsAt: string, now: number): ResetCountdown | undefined {
-  const targetMs = Date.parse(resetsAt);
-  if (!Number.isFinite(targetMs)) return undefined;
-  const minutes = Math.ceil((targetMs - now) / 60000);
-  if (minutes <= 0) return { text: "待确认恢复", expired: true };
-  const days = Math.floor(minutes / 1440);
-  const hours = Math.floor((minutes % 1440) / 60);
-  const mins = minutes % 60;
-  const parts = [
-    days > 0 && `${days}d`,
-    hours > 0 && `${hours}h`,
-    mins > 0 && `${mins}m`,
-  ].filter(Boolean);
-  return { text: parts.slice(0, 2).join(" "), expired: false };
-}
-
-export { formatRemainingPercent };
-
 function formatDelta(value: number) {
   const rounded = Number(value.toFixed(1));
   return rounded >= 10 ? String(Math.round(rounded)) : String(rounded);
 }
 
-function formatAmount(value: number, unit: string) {
-  return `${value.toLocaleString("zh-CN", { maximumFractionDigits: 8 })} ${unit === "credits" ? "积分" : unit}`;
-}
-
-function formatPlan(plan?: string) {
-  if (!plan) return "";
-  return plan.charAt(0).toUpperCase() + plan.slice(1);
-}
-
-function providerFootnote(entry: QuotaEntry) {
-  const { item, extraCount } = entry;
-  const parts: string[] = [];
-  if (item.balance) parts.push(`余额 ${formatAmount(item.balance.amount, item.balance.unit)}`);
-  if (item.extra_usage) {
-    const { used, limit, unit, used_percent } = item.extra_usage;
-    if (used != null && limit != null) {
-      parts.push(`额外消费 ${used.toLocaleString("zh-CN", { maximumFractionDigits: 8 })} / ${formatAmount(limit, unit)}`);
-    } else if (used != null) {
-      parts.push(`额外消费 ${formatAmount(used, unit)}`);
-    } else if (limit != null) {
-      parts.push(`消费上限 ${formatAmount(limit, unit)}`);
-    } else if (used_percent != null) {
-      parts.push(`额外用量 ${formatRemainingPercent(used_percent)}`);
-    }
-  }
-  if (extraCount > 0) parts.push(`另有 ${extraCount} 个账号`);
-  return parts.join(" ");
-}
-
 function windowTone(window: QuotaWindow, threshold: number, isShort: boolean): ProgressTone {
-  const rem = Math.max(0, 100 - window.used_percent);
+  const rem = quotaRemainingPercent(window);
   if (window.used_percent >= 100 || rem <= 0) return "danger";
   if (window.used_percent >= threshold) return "warning";
   return isShort ? "success" : "default";
@@ -209,9 +116,9 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
 
     const sortedWindows = reportedWindows(primary).sort((a, b) => windowSortRank(a) - windowSortRank(b));
     const tightest = pickTightestWindow(sortedWindows);
-    const lowestRemaining = tightest ? Math.max(0, Math.min(100, 100 - tightest.used_percent)) : undefined;
+    const lowestRemaining = tightest ? quotaRemainingPercent(tightest) : undefined;
     const externalWindow = pickExternalWindow(sortedWindows);
-    const externalRemaining = externalWindow ? Math.max(0, Math.min(100, 100 - externalWindow.used_percent)) : undefined;
+    const externalRemaining = externalWindow ? quotaRemainingPercent(externalWindow) : undefined;
     const hasReadableQuota = primary.status === "ok" && !primary.paused && primary.ordinary_usage_allowed !== false && externalRemaining !== undefined;
     const isHealthy = hasReadableQuota && !primary.stale;
     const providerAlerts = alerts.filter(alert => alert.provider_id === providerId);
@@ -242,7 +149,7 @@ export function selectQuotaEntries(report?: QuotaReport, providers?: DriverSpec[
       externalRemaining,
       hasReadableQuota,
       isHealthy,
-      canRefresh: driver ? Boolean(driver.capabilities.quota) : primary.status !== "unsupported",
+      canRefresh: hasQuotaCapability && primary.status !== "unsupported",
       extraCount,
       alerts: providerAlerts,
       tone,
@@ -274,9 +181,6 @@ function initialExpandedSet(entries: QuotaEntry[]) {
 }
 
 export function QuotaPopover({
-  id,
-  anchorRef,
-  trayRef,
   report,
   entries,
   error,
@@ -291,9 +195,6 @@ export function QuotaPopover({
   onNavigate,
   onClose,
 }: {
-  id: string;
-  anchorRef: RefObject<HTMLButtonElement | null>;
-  trayRef: RefObject<HTMLDivElement | null>;
   report?: QuotaReport;
   entries: QuotaEntry[];
   error?: string;
@@ -306,9 +207,9 @@ export function QuotaPopover({
   onRefreshEntry: (entry: QuotaEntry) => void;
   onRetry: () => void;
   onNavigate: (route: QuotaRoute) => void;
-  onClose: (restoreFocus?: boolean) => void;
+  onClose: () => void;
 }) {
-  const popoverRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const [overrides, setOverrides] = useState<Map<string, boolean>>(() => new Map());
   const defaultExpanded = useMemo(() => initialExpandedSet(entries), [entries]);
   const [now, setNow] = useState(Date.now);
@@ -321,59 +222,6 @@ export function QuotaPopover({
     return () => window.clearInterval(timer);
   }, [hasReset]);
 
-  useLayoutEffect(() => {
-    const popover = popoverRef.current;
-    if (!popover) return;
-    const margin = 8;
-
-    const position = () => {
-      const anchor = trayRef.current ?? anchorRef.current;
-      if (!anchor) return;
-      const rect = anchor.getBoundingClientRect();
-      const { width, height } = popover.getBoundingClientRect();
-      const left = Math.min(Math.max(margin, rect.left - 34), Math.max(margin, window.innerWidth - width - margin));
-      let top = rect.top - height - margin;
-      if (top < margin) {
-        const below = rect.bottom + margin;
-        top = below + height <= window.innerHeight - margin ? below : margin;
-      }
-      popover.style.left = `${Math.round(left)}px`;
-      popover.style.top = `${Math.round(top)}px`;
-    };
-
-    position();
-    popover.focus({ preventScroll: true });
-    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(position);
-    observer?.observe(popover);
-
-    const dismissOutside = (event: Event) => {
-      const target = event.target;
-      if (!(target instanceof Node)) return;
-      if (popover.contains(target) || trayRef.current?.contains(target)) return;
-      onClose(false);
-    };
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
-      onClose(true);
-    };
-
-    window.addEventListener("pointerdown", dismissOutside, true);
-    window.addEventListener("focusin", dismissOutside, true);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("resize", position);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener("pointerdown", dismissOutside, true);
-      window.removeEventListener("focusin", dismissOutside, true);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("resize", position);
-    };
-  }, [anchorRef, trayRef, onClose]);
-
   const threshold = report?.threshold ?? 80;
   const refreshable = entries.some(entry => entry.canRefresh);
 
@@ -385,31 +233,29 @@ export function QuotaPopover({
     });
   }
 
-  function handleNotice(action: () => void) {
-    popoverRef.current?.focus({ preventScroll: true });
-    action();
+  function focusPanel() {
+    rootRef.current?.closest<HTMLElement>("[data-popover-panel]")?.focus({ preventScroll: true });
   }
 
-  const retry = { label: "重试", onClick: () => handleNotice(onRetry) };
+  const retry = {
+    label: "重试",
+    onClick: () => {
+      focusPanel();
+      onRetry();
+    },
+  };
 
   function jump(route: QuotaRoute) {
-    onClose(false);
+    onClose();
     onNavigate(route);
   }
 
-  return createPortal(
-    <div
-      id={id}
-      ref={popoverRef}
-      className="quota-popover"
-      role="dialog"
-      tabIndex={-1}
-      aria-label="使用量"
-    >
+  return (
+    <div ref={rootRef} className="quota-popover-inner">
       <header className="quota-popover-header">
         <div className="quota-popover-title">
           <strong>使用量</strong>
-          <span>{report && !report.monitoring ? "监控已暂停" : "所有智能体"}</span>
+          <span>{report && !report.monitoring ? "监控已暂停" : "所有服务商"}</span>
         </div>
         <div className="quota-popover-tools">
           {refreshable && (
@@ -440,14 +286,20 @@ export function QuotaPopover({
 
       <div className="quota-popover-body">
         {refreshError && (
-          <AlertBanner size="sm" variant="danger" className="quota-popover-error" title={
-            <span className="quota-refresh-issue">
-              <span>{refreshError}</span>
-              <Button type="button" variant="icon" aria-label="关闭刷新错误" onClick={() => handleNotice(onClearRefreshError)}>
-                <Icon name="close" size={12} />
-              </Button>
-            </span>
-          } />
+          <AlertBanner
+            size="sm"
+            variant="danger"
+            className="quota-popover-error"
+            title={refreshError}
+            dismissible
+            dismissLabel="关闭刷新错误"
+            onOpenChange={open => {
+              if (!open) {
+                focusPanel();
+                onClearRefreshError();
+              }
+            }}
+          />
         )}
 
         {error && entries.length > 0 && (
@@ -466,12 +318,12 @@ export function QuotaPopover({
             {entries.map(entry => {
               const key = quotaTargetKey(entry.item);
               const isRefreshing = refreshing.has(key);
-              const plan = formatPlan(entry.item.plan);
+              const plan = formatQuotaPlan(entry.item.plan);
               const hasWindows = entry.windows.length > 0;
               const isExpanded = hasWindows && (overrides.has(entry.providerId)
                 ? Boolean(overrides.get(entry.providerId))
                 : defaultExpanded.has(entry.providerId));
-              const footnote = providerFootnote(entry);
+              const footnote = formatQuotaDetails(entry.item, { extraCount: entry.extraCount });
 
               if (!hasWindows) {
                 const actionText = isRefreshing ? "正在刷新…" : unavailableLabel(entry.item);
@@ -575,7 +427,7 @@ export function QuotaPopover({
                         <p className="quota-provider-warning">普通额度不可用</p>
                       )}
                       {entry.windows.map(window => {
-                        const rem = Math.max(0, Math.min(100, 100 - window.used_percent));
+                        const rem = quotaRemainingPercent(window);
                         const short = isFiveHourWindow(window);
                         const tone = windowTone(window, threshold, short);
                         const countdown = window.resets_at ? formatResetCountdown(window.resets_at, now) : undefined;
@@ -642,12 +494,11 @@ export function QuotaPopover({
           <span>使用详情</span>
           <Icon name="chevronRight" size={14} />
         </Button>
-        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("providers")}>
-          <span>管理账户</span>
+        <Button type="button" variant="link" className="quota-popover-link" onClick={() => jump("accounts")}>
+          <span>管理账号与额度</span>
           <Icon name="chevronRight" size={14} />
         </Button>
       </footer>
-    </div>,
-    anchorRef.current?.closest("dialog[open]") ?? document.body,
+    </div>
   );
 }

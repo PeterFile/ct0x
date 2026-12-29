@@ -84,7 +84,13 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
       initialFocus="panel" open={open} onOpenChange={next => setOpenTaskId(next ? task.id : null)} isNestedOverlay={inNestedOverlay}
       trigger={
         <button type="button" className="participant-stack-trigger" aria-label={`查看参与成员，共 ${entries.length} 人`}>
-          <AvatarGroup people={entries.map(({ id, member }) => member ? { id, mood, once: task.id } : { id, kind: "system" })} />
+          <AvatarGroup people={entries.map(({ id, member, name }) => ({
+            id,
+            name: open ? undefined : name ?? "成员不可见",
+            kind: member ? "member" : "system",
+            mood: member ? mood : undefined,
+            once: member ? task.id : undefined,
+          }))} />
         </button>
       }>
       {({ close }) => <>

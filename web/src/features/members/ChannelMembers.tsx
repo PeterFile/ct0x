@@ -18,7 +18,7 @@ export function ChannelMembers({ open, onOpenChange, ...roster }: ChannelMembers
   const trigger = useRef<HTMLButtonElement>(null);
   const { actions, fallback } = useMemberActivity();
   const people = roster.members.filter(member => member.status === "active")
-    .map(({ id }) => ({ id, mood: (actions.get(id) ?? fallback).mood }));
+    .map(({ id, name }) => ({ id, name: open ? undefined : name || "未命名成员", mood: (actions.get(id) ?? fallback).mood }));
   const label = !people.length && (roster.loading || roster.error) ? "频道成员" : `频道成员，共 ${people.length} 人`;
 
   useEffect(() => {

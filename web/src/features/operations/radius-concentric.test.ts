@@ -226,7 +226,7 @@ describe("feature and portrait progressive border-radius and corner-shape exempt
     }
 
     const nestedPairs: Array<{ rel: string; outer: string; inner: string; minInset: number; exact?: boolean }> = [
-      { rel: "features/accounts/quota.css", outer: ".quota-popover", inner: ".quota-popover-footer .quota-popover-link", minInset: 7, exact: true },
+      { rel: "features/accounts/quota.css", outer: ".ui-popover-panel.quota-popover", inner: ".quota-popover-footer .quota-popover-link", minInset: 7, exact: true },
       { rel: "features/changes/changes.css", outer: ".chat-changes", inner: ".chat-changes-list", minInset: 7, exact: true },
       { rel: "features/directories/directories.css", outer: ".directory-picker-list", inner: ".directory-picker-list button", minInset: 5, exact: true },
       { rel: "features/members/avatar.css", outer: ".member-popup", inner: ".member-popup > button", minInset: 7, exact: true },

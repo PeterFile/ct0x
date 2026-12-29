@@ -21,7 +21,7 @@ async page => {
   await page.keyboard.press("Enter");
   await focused(section);
   if (page.url() !== url) throw Error("跳转到正文不应生成导航地址");
-  const provider = dialog.getByRole("searchbox", { name: /查找服务商/ });
+  const provider = dialog.getByRole("searchbox", { name: "搜索服务商" });
   await provider.fill("Codex");
   await query.fill("不存在的栏目");
   await query.press("Enter");

@@ -1765,6 +1765,25 @@ it("右键消息中的成员头像仅打开提及菜单，成员名称为纯文�
   expect(row).toHaveAttribute("data-menu-open", "true");
 });
 
+it("消息菜单保留原文复制，并可将多行消息转为引用或单独复制编号", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  vi.stubGlobal("fetch", vi.fn(async () => page({ ...message, content: "一行\r\n\n另一行" })));
+  openChat();
+  const trigger = await screen.findByRole("button", { name: "消息操作" });
+  fireEvent.click(trigger);
+  fireEvent.click(screen.getByRole("menuitem", { name: "其他复制方式" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制为引用" }));
+  expect(writeText).toHaveBeenCalledExactlyOnceWith("> 一行\n> \n> 另一行");
+  expect(screen.queryByRole("menu")).toBeNull();
+  await waitFor(() => expect(trigger).toHaveFocus());
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getByRole("menuitem", { name: "复制消息" }), { key: "ArrowRight" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "复制消息编号" }));
+  expect(writeText).toHaveBeenLastCalledWith(message.id);
+  await waitFor(() => expect(trigger).toHaveFocus());
+});
+
 it("右键消息打开分组上下文菜单并仅暴露已有操作", async () => {
   const localMsg: Message = { ...scope, id: "m1", sender_id: "me", source_kind: "local_user_chat", sequence: 1, content: "本地消息" };
   const memberMsg: Message = { ...scope, id: "m2", sender_id: "a", source_kind: "member", sequence: 2, content: "成员消息" };
@@ -1805,14 +1824,14 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
   fireEvent.contextMenu(rows[0], { clientX: 50, clientY: 50 });
   expect(rows[0]).toHaveAttribute("data-menu-open", "true");
   const localMenu = screen.getByRole("menu", { name: "消息操作" });
-  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "同步到子区", "复制消息", "收录项目经验"]);
+  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "同步到子区", "复制消息", "其他复制方式", "收录项目经验"]);
   expect(within(localMenu).getAllByRole("separator")).toHaveLength(1);
 
   fireEvent.contextMenu(rows[1], { clientX: 50, clientY: 50 });
   expect(rows[0]).not.toHaveAttribute("data-menu-open");
   expect(rows[1]).toHaveAttribute("data-menu-open", "true");
   const memberMenu = screen.getByRole("menu", { name: "消息操作" });
-  expect(within(memberMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "复制消息", "收录项目经验"]);
+  expect(within(memberMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["回复", "复制消息", "其他复制方式", "收录项目经验"]);
   expect(within(memberMenu).getAllByRole("separator")).toHaveLength(1);
 
   fireEvent.click(within(memberMenu).getByRole("menuitem", { name: "回复" }));
@@ -1834,12 +1853,12 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
 
   fireEvent.contextMenu(rows[2], { clientX: 70, clientY: 70 });
   expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))
-    .toEqual(["回复", "复制消息", "收录项目经验"]);
+    .toEqual(["回复", "复制消息", "其他复制方式", "收录项目经验"]);
 
   fireEvent.contextMenu(rows[3], { clientX: 80, clientY: 80 });
   const latestMenu = screen.getByRole("menu", { name: "消息操作" });
   expect(within(latestMenu).getAllByRole("menuitem").map(item => item.textContent))
-    .toEqual(["回复", "复制消息", "收录项目经验", "查看关联任务", "查看待决事项"]);
+    .toEqual(["回复", "复制消息", "其他复制方式", "收录项目经验", "查看关联任务", "查看待决事项"]);
   expect(within(latestMenu).getAllByRole("separator")).toHaveLength(2);
   fireEvent.click(within(latestMenu).getByRole("menuitem", { name: "查看关联任务" }));
   expect(onOpenTask).toHaveBeenCalledWith("t1");
@@ -1851,7 +1870,7 @@ it("右键消息打开分组上下文菜单并仅暴露已有操作", async () =
   fireEvent.contextMenu(rows[4], { clientX: 90, clientY: 90 });
   expect(rows[4]).toHaveAttribute("data-menu-open", "true");
   expect(within(screen.getByRole("menu", { name: "消息操作" })).getAllByRole("menuitem").map(item => item.textContent))
-    .toEqual(["回复", "复制消息", "收录项目经验"]);
+    .toEqual(["回复", "复制消息", "其他复制方式", "收录项目经验"]);
 });
 
 it("只读模式下消息右键菜单仅保留复制与关联任务，编辑控件保留原生右键菜单", async () => {
@@ -1870,12 +1889,12 @@ it("只读模式下消息右键菜单仅保留复制与关联任务，编辑控�
 
   fireEvent.contextMenu(rows[0], { clientX: 40, clientY: 40 });
   const localMenu = screen.getByRole("menu", { name: "消息操作" });
-  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息"]);
+  expect(within(localMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "其他复制方式"]);
   expect(within(localMenu).queryAllByRole("separator")).toHaveLength(0);
 
   fireEvent.contextMenu(rows[1], { clientX: 40, clientY: 80 });
   const taskMenu = screen.getByRole("menu", { name: "消息操作" });
-  expect(within(taskMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "查看关联任务"]);
+  expect(within(taskMenu).getAllByRole("menuitem").map(item => item.textContent)).toEqual(["复制消息", "其他复制方式", "查看关联任务"]);
   expect(within(taskMenu).getAllByRole("separator")).toHaveLength(1);
   fireEvent.click(within(taskMenu).getByRole("menuitem", { name: "查看关联任务" }));
   expect(onOpenTask).toHaveBeenCalledWith("t1");
@@ -1989,7 +2008,7 @@ it("按住滚动条期间保持可见，松开后自动隐藏；隐藏面板或�
     expect(history).toHaveAttribute("data-scrolling", "true");
 
     fireEvent.pointerUp(window);
-    act(() => { vi.advanceTimersByTime(899); });
+    act(() => { vi.advanceTimersByTime(799); });
     expect(history).toHaveAttribute("data-scrolling", "true");
     act(() => { vi.advanceTimersByTime(1); });
     expect(history).not.toHaveAttribute("data-scrolling");
@@ -2886,24 +2905,84 @@ it("消息流跨消息悬停热切换同一时刻仅开一张只读卡，输入�
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
-    act(() => vi.advanceTimersByTime(300));
+    act(() => vi.advanceTimersByTime(500));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toBeInTheDocument();
 
     fireEvent.pointerLeave(mention, { pointerType: "mouse" });
     fireEvent.pointerEnter(taskRef, { pointerType: "mouse", buttons: 0 });
     expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
-    act(() => vi.advanceTimersByTime(60));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" })).toBeInTheDocument();
 
     fireEvent.pointerLeave(taskRef, { pointerType: "mouse" });
     fireEvent.pointerEnter(link, { pointerType: "mouse", buttons: 0 });
-    act(() => vi.advanceTimersByTime(60));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "外部链接预览 docs.example.com" })).toBeInTheDocument();
   } finally {
     vi.useRealTimers();
   }
   expect(fetcher.mock.calls.length).toBe(callsAfterLoad);
+});
+
+it.each([0, 44])("顶栏遮挡 %ipx 时对话刻度按提问定位，优先显示原问题的回复，拖动气泡只显示日期", async inset => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly update: () => void) {}
+    observe() { observers.add(this.update); }
+    disconnect() { observers.delete(this.update); }
+  });
+  vi.stubGlobal("matchMedia", (media: string) => ({ matches: media.includes("pointer: fine"), addEventListener() {}, removeEventListener() {} }));
+  const first: Message = { ...message, id: "q1", source_kind: "local_user_chat", sender_id: "user", content: "能发布吗" };
+  const second = { ...first, id: "q2", sequence: 2, content: "更新了吗", created_at: "2026-12-03T10:00:00" };
+  const reply = { ...message, id: "r1", sequence: 3, reply_to_message_id: first.id, created_at: second.created_at };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(page(reply, second, first)));
+  openChat();
+  const row = (await screen.findByText("能发布吗")).closest("article")!;
+  const list = screen.getByRole("region", { name: "消息时间线" });
+  list.style.paddingTop = inset + "px";
+  let top = 0;
+  Object.defineProperties(list, {
+    clientWidth: { value: 400 },
+    clientHeight: { value: 200 + inset },
+    scrollHeight: { value: 900 + inset },
+    scrollTop: { get: () => top, set: n => { top = Math.min(n, 700); } },
+  });
+  row.getBoundingClientRect = () => new DOMRect(0, inset + 60 - top, 400, 80);
+  const dates = within(list).getAllByRole("separator");
+  dates[0].getBoundingClientRect = () => new DOMRect(0, inset + 10 - top, 400, 20);
+  dates[1].getBoundingClientRect = () => new DOMRect(0, inset + 410 - top, 400, 20);
+  act(() => { observers.forEach(update => update()); });
+  const mark = within(list).getByRole("button", { name: "跳转到第 1 轮提问" });
+  act(() => list.focus());
+  const reading = list.scrollTop;
+  act(() => mark.focus());
+  expect(mark).toHaveFocus();
+  expect(list.scrollTop).toBe(reading);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("问 能发布吗 答 请确认版本");
+  fireEvent.keyDown(mark, { key: "ArrowDown" });
+  const next = within(list).getByRole("button", { name: "跳转到第 2 轮提问" });
+  expect(next).toHaveFocus();
+  expect(screen.getByRole("tooltip")).toHaveTextContent(/^问 更新了吗$/);
+  fireEvent.keyDown(next, { key: "ArrowUp" });
+  expect(mark).toHaveFocus();
+  fireEvent.click(mark, { detail: 0 });
+  expect(row).toHaveAttribute("aria-current", "location");
+  expect(row).toHaveFocus();
+  expect(list.scrollTop).toBe(60);
+  act(() => list.focus());
+  fireEvent.pointerEnter(mark);
+  fireEvent.click(mark, { detail: 1 });
+  expect(list).toHaveFocus();
+  fireEvent.pointerLeave(mark);
+  const thumb = list.querySelector<HTMLElement>(".scroll-thumb")!;
+  const track = thumb.parentElement!;
+  expect(track.style.height).toBe("194px");
+  track.setPointerCapture = vi.fn();
+  fireEvent.pointerDown(thumb, { pointerId: 1, button: 0, clientY: 20 });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026年12月2日");
+  fireEvent.pointerMove(track, { pointerId: 1, clientY: 180 });
+  expect(screen.getByRole("tooltip")).toHaveTextContent("2026年12月3日");
+  fireEvent.lostPointerCapture(track, { pointerId: 1 });
+  expect(screen.queryByRole("tooltip")).toBeNull();
 });
