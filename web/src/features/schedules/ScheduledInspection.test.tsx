@@ -3,9 +3,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { budgetsPath } from "../../api/budgets";
 import { pendingWrites } from "../../api/client";
-import { schedulesPath, type Schedule, type ScheduleRun } from "../../api/schedules";
+import { failuresPath, schedulesPath, type Schedule, type ScheduleRun } from "../../api/schedules";
 import {
-  grantsPath, inspectionsPath, suggestionsPath, type InspectionGrant, type InspectionReference, type Suggestion,
+  grantsPath, inspectionsPath, suggestionsPath, type InspectionGrant, type Suggestion,
 } from "../../api/suggestions";
 import type { Project } from "../../api/types";
 import { stubDialogMethods } from "../../test/dialog";
@@ -66,24 +66,28 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
     if (path === "/api/v1/bots") return page(bots);
     if (path === "/api/v1/projects/stock/channels") return page([{ project_id: project.id, id: "channel", name: "出库" }]);
     if (path === schedulesPath) return page([plan]);
-    if (path === suggestionsPath || path === inspectionsPath) return page([]);
+    if (path === suggestionsPath || path === inspectionsPath || path === failuresPath) return page([]);
     if (path.endsWith("/runs")) return page([run]);
     if (path === grantsPath) return Response.json([grant]);
     if (path === budgetsPath) return Response.json({
-      rates: [], limits: [{ scope: "workspace", remaining_usd: 4, limit_usd: 6 }],
+      rates: [{ provider_id: "test", model: "review", input_usd_per_million: 10, output_usd_per_million: 20 }],
+      limits: [{ scope: "workspace", remaining_usd: 4, limit_usd: 6 }],
     });
     if (path === reportPath) return Response.json({ inspection, suggestions: [original] });
+    if (path === suggestionsPath + "/suggestion/source") return Response.json({
+      path: original.evidence.path, line: original.evidence.line, start_line: 3, lines: ["func check() {", "TODO 检查负库存", "}"],
+    });
     throw Error(path);
   });
   function View() {
-    const [selected, onSelect] = useState(initial);
-    const [entry, open] = useState<{ report?: InspectionReference; trigger: HTMLButtonElement }>();
+    const [entry, setEntry] = useState(initial);
+    const [trigger, open] = useState<HTMLButtonElement>();
     return <>
-      <Schedules selected={selected} onSelect={onSelect} openSource={vi.fn()} openMemory={vi.fn()}
-        projects={[project]} botRevision={0} refresh={vi.fn()} openSuggestions={trigger => open({ trigger })}
-        openInspection={(report, trigger) => open({ report, trigger })} />
-      {entry && <Suggestions {...entry} projects={[{ ...project, id: "other", name: "对账" }, project]} projectId={entry.report ? "other" : project.id}
-        onSchedule={grant => { open(undefined); onSelect(grant); }}
+      <Schedules entry={entry} onEntryHandled={() => setEntry(undefined)} openSource={vi.fn()} openMemory={vi.fn()}
+        projects={[project]} botRevision={0} refresh={vi.fn()} openSuggestions={open}
+        onLocate={onLocate} onAccepted={onAccepted} />
+      {trigger && <Suggestions trigger={trigger} projects={[{ ...project, id: "other", name: "对账" }, project]} projectId={project.id}
+        onSchedule={grant => { open(undefined); setEntry(grant); }}
         revision={0} onRefresh={vi.fn()} onClose={() => open(undefined)} onLocate={onLocate} onAccepted={onAccepted} />}
     </>;
   }
@@ -94,16 +98,19 @@ function mount(handle?: (path: string, init: RequestInit) => Response | undefine
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+  history.replaceState(null, "", "/");
 });
 
-it("定时工作页内从主动建议安排巡检，沿用选定授权且不自动执行", async () => {
+it.each(["plans", "failures"])("定时工作 %s 页签从主动建议安排巡检，沿用选定授权且不自动执行", async tab => {
+  history.replaceState(null, "", "/#aw?page=schedules&tab=" + tab);
   const { writes } = mount();
-  await screen.findByText(plan.title);
+  await screen.findByText(tab === "plans" ? plan.title : "暂无待处理的失败记录");
   click("主动建议");
   click("巡检与授权");
   await waitFor(() => expect(button("安排巡检")).toBeEnabled());
   click("安排巡检");
   expect(screen.queryByRole("dialog", { name: "主动建议" })).toBeNull();
+  expect(location.hash).toBe("#aw?page=schedules&schedule=new");
   expect(screen.getByLabelText("计划名称")).toHaveFocus();
   expect(screen.getByLabelText("执行内容")).toHaveValue("inspection");
   await waitFor(() => expect(screen.getByLabelText("巡检授权")).toHaveValue(grant.id));
@@ -113,7 +120,8 @@ it("定时工作页内从主动建议安排巡检，沿用选定授权且不自�
 it("巡检排队时标记等待和最新合并时点，尚未开始时不显示结果链接", async () => {
   mount(path => path.endsWith("/runs") ? page([{ ...run, state: "running", trigger: "scheduled",
     inspection_id: undefined, scheduled_at: "2039-07-08T04:07:06Z", missed: 2 }]) : undefined, plan.id);
-  expect(await screen.findByText(/定时 · 等待巡检/)).toBeVisible();
+  expect(await screen.findByText("等待巡检")).toBeVisible();
+  expect(screen.getByText("定时")).toBeVisible();
   expect(screen.getByText(/排队期间合并至/)).toBeVisible();
   expect(screen.getByText("错过 2 次")).toBeVisible();
   expect(screen.queryByRole("button", { name: "查看巡检结果" })).toBeNull();
@@ -131,17 +139,18 @@ it("从定时工作选择可用的项目和 Bot，提交时排除私聊草稿与
   fill("执行 Bot", "first");
   fill("私聊消息", "不应发送的私聊");
   fill("执行内容", "memory");
-  fireEvent.click(screen.getByRole("checkbox", { name: /授权.*林星/ }));
+  fireEvent.click(screen.getByRole("switch", { name: /授权.*林星/ }));
   fill("执行内容", "inspection");
   fill("时区", "UTC");
-  await screen.findByRole("option", { name: "库存 · 夏荷" });
   const options = within(screen.getByLabelText("巡检授权"));
+  await options.findByRole("option", { name: "库存（夏荷）" });
   expect(options.getAllByRole("option")).toHaveLength(3);
   expect(options.getByRole("option", { name: /预算不足/ })).toBeDisabled();
   expect(button("创建计划")).toBeDisabled();
   expect(screen.queryByLabelText("私聊消息")).toBeNull();
-  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("switch")).toBeNull();
   fill("巡检授权", grant.id);
+  expect(screen.getByText(/每百万 Token/)).toBeVisible();
   expect(screen.getByText(/工作区月预算.*4.00/)).toBeVisible();
   expect(screen.getByText(/只读检查项目任务.*可能产生模型费用/)).toBeVisible();
   click("创建计划");
@@ -163,22 +172,23 @@ it("预选授权在创建前失效，刷新不自动切换到同一 Bot 的新�
   expect(screen.getByLabelText("计划名称")).toHaveFocus();
   fill("计划名称", plan.title);
   fill("时区", "UTC");
-  await screen.findByText("test / review");
+  await screen.findByText("review");
+  expect(screen.getByText("test")).toBeVisible();
   expect(screen.getByLabelText("巡检授权")).toHaveValue(grant.id);
   expect(button("创建计划")).toBeEnabled();
   offline = true;
-  click("刷新巡检授权和预算");
+  fireEvent(window, new Event("focus"));
   await screen.findByText(/预算读取失败.*暂时离线/);
   expect(button("创建计划")).toBeDisabled();
   offline = false;
   current = { ...grant, id: "renewed" };
-  click("刷新巡检授权和预算");
+  click("重新读取");
   await screen.findByText(/原巡检授权已失效/);
   expect(screen.getByLabelText("巡检授权")).toHaveValue("");
   expect(button("创建计划")).toBeDisabled();
   fill("巡检授权", current.id);
   click("创建计划");
-  fireEvent.click(await screen.findByRole("button", { name: "重试原请求" }));
+  fireEvent.click(await screen.findByRole("button", { name: "重新核对提交" }));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[0].body).toEqual({ title: plan.title, rule: plan.rule, target: { ...plan.target, grant_id: "renewed" } });
   expect(writes[1]).toEqual(writes[0]);
@@ -200,11 +210,11 @@ it("撤权后保留计划历史和停用入口，显示未登记巡检的失败�
   expect(screen.queryByText(/原私聊/)).toBeNull();
   expect(button("停用")).toBeEnabled();
   await openReport();
-  await screen.findByText(/发现 1 项 · 新增 0 项/);
+  await screen.findByText(/发现 1 项，新增 0 项/);
   expect(writes).toEqual([]);
 });
 
-it("按 inspection_id 打开重复发现的建议，保留首发 Bot，延后和采纳后仍显示该轮的当前状态", async () => {
+it("按 inspection_id 内联打开巡检结果和代码片段，零嵌套弹窗，返回后聚焦原入口", async () => {
   let item = original;
   const { reads, writes, onLocate, onAccepted } = mount((path, init) => {
     if (path === reportPath) return Response.json({ inspection, suggestions: [item] });
@@ -216,15 +226,20 @@ it("按 inspection_id 打开重复发现的建议，保留首发 Bot，延后和
     }
   }, plan.id);
   await openReport();
-  const result = within(screen.getByRole("dialog", { name: "巡检结果" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  const result = within(screen.getByRole("region", { name: "巡检结果" }));
   expect(result.getByRole("heading", { name: "巡检结果" })).toHaveFocus();
-  await result.findByText(/夏荷 · 已完成/);
-  expect(result.getByText(/发现 1 项 · 新增 0 项 · 检查 2 条线索、1 个文件/)).toBeVisible();
+  expect(await result.findByText("已完成")).toHaveTextContent("夏荷已完成");
+  expect(result.getByText(/发现 1 项，新增 0 项。检查 2 条线索、1 个文件/)).toBeVisible();
   expect(result.getByText(/实际费用.*0.01/)).toBeVisible();
   expect(result.getByText(/由「林星」提出/)).toBeVisible();
   expect(result.getByText("库存")).toBeVisible();
   expect(result.queryByRole("combobox")).toBeNull();
-  expect(reads.filter(path => path.includes(inspectionsPath) || path.includes(suggestionsPath))).toEqual([reportPath]);
+  fireEvent.click(result.getByText("查看代码片段"));
+  const code = await result.findByRole("region", { name: "待办源码" });
+  expect(code.querySelector('[aria-current="location"]')).toHaveTextContent("4TODO 检查负库存");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(reads.filter(path => path.includes(inspectionsPath))).toEqual([reportPath]);
   click("延后 24 小时");
   await result.findByText(/延后至/);
   click("采纳并创建任务，指派「林星」开工");
@@ -234,8 +249,8 @@ it("按 inspection_id 打开重复发现的建议，保留首发 Bot，延后和
   expect(writes.map(item => item.body)).toEqual([
     { action: "defer", version: 2, until: expect.any(String) }, { action: "accept", version: 3 },
   ]);
-  click("关闭巡检结果");
-  expect(button("查看巡检结果")).toHaveFocus();
+  click("返回计划");
+  expect(await screen.findByRole("button", { name: "查看巡检结果" })).toHaveFocus();
 });
 
 it.each([{ id: "other" }, { project_id: "other" }, { grant_id: "renewed" }, { bot_id: "first" }, { unrelated: true }])(

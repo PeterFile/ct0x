@@ -72,7 +72,8 @@ async page => {
       await center(page).getByRole("combobox", { name: "接收任务的频道" }).selectOption({ label: "#群" });
       await center(page).getByRole("combobox", { name: "提出并执行建议的 Bot" }).selectOption({ label: name });
       if (firstGrant) {
-        await center(page).getByText("test / inspection-model", { exact: true }).waitFor();
+        await center(page).getByText("test", { exact: true }).waitFor();
+        await center(page).getByText("inspection-model", { exact: true }).waitFor();
         await center(page).getByText(/工作区月预算.*10\.00/).waitFor();
         for (const width of [1440, 1200, 900, 390, 1440]) await checkWidth(page, width);
         await page.screenshot({ animations: "disabled", path: "authorize.png" });
@@ -94,7 +95,7 @@ async page => {
       const run = await response.json();
       if (run.state !== "succeeded" || run.added !== added || run.found !== 1 || run.bot_id !== target.bot_id ||
         run.model !== "inspection-model" || run.actual_usd !== 0.01) throw Error("巡检结果、模型或费用不符 " + run.state);
-      await center(page).getByText(new RegExp("发现 1 项 · 新增 " + added + " 项")).waitFor();
+      await center(page).getByText(new RegExp("发现 1 项，新增 " + added + " 项")).waitFor();
       return run;
     };
     const target = await authorize("主动巡检", true);
