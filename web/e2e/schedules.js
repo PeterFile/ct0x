@@ -1,10 +1,14 @@
 async page => {
   const base = "/api/v1/schedules";
   const errors = [];
+  const openDialogs = client => client.locator(
+    'dialog[open], dialog:visible, [role="dialog"]:visible, [role="alertdialog"]:visible, [aria-modal="true"]:visible',
+  );
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
   const settings = client => by(client, "region", "工作区设置");
   const center = client => by(client, "dialog", "死信中心");
   const button = (name, root = settings(page)) => by(root, "button", name);
+  const tab = (name, root = settings(page)) => by(root, "tab", name);
   const field = name => settings(page).getByLabel(name, { exact: true });
   const select = name => by(settings(page), "combobox", name);
   const row = name => by(settings(page), "article", name);
@@ -31,7 +35,7 @@ async page => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       if (document.documentElement.scrollWidth > innerWidth) return "页面横向溢出";
       const root = node.closest("#workspace-page") || node.closest("dialog");
-      const nodes = [root, ...root.querySelectorAll("section, fieldset, article, button, .ui-dialog-body, .schedule-fields, .schedule-result")];
+      const nodes = [root, ...root.querySelectorAll("section, fieldset, article, button, .ui-dialog-body, .schedules, .schedule-fields, .schedule-result")];
       for (const el of nodes) {
         if (!el.clientWidth || el.closest("select")) continue;
         const box = el.getBoundingClientRect();
@@ -59,7 +63,7 @@ async page => {
     if (!await name.evaluate(node => document.activeElement === node)) throw Error("未聚焦计划名称");
     await name.fill(title);
     await select("执行内容").selectOption(kind);
-    await select("执行 Bot").selectOption({ label: "林星 · 校对" });
+    await select("执行 Bot").selectOption({ label: "林星" });
   };
   const create = async title => {
     await settings(page).getByText(/预计执行时间/).waitFor();
@@ -94,11 +98,16 @@ async page => {
   await button("工作区设置", page).click();
   await button("定时工作").click();
   await row(unavailable).filter({ hasText: "已自动暂停" }).waitFor();
-  await button("死信中心").click();
-  await by(center(page), "article", unavailable).getByText(/记忆版本|文档冲突/).waitFor();
-  if (await button("重放", center(page)).count()) throw Error("记忆整理失败不应进入消息重放");
-  await capture(page, "failures", button("查看计划", center(page)), 1200);
-  await button("查看计划", center(page)).click();
+  await tab("失败记录").click();
+  const failuresPanel = by(settings(page), "region", "失败记录");
+  await by(failuresPanel, "article", unavailable).getByText(/记忆版本|文档冲突/).waitFor();
+  if (await openDialogs(page).count()) throw Error("失败记录不应打开弹窗");
+  if (!await tab("失败记录").evaluate(node => node === document.activeElement && node.getAttribute("aria-selected") === "true")) {
+    throw Error("失败记录页签未选中或失去焦点");
+  }
+  if (await button("重放", failuresPanel).count()) throw Error("记忆整理失败不应进入消息重放");
+  for (const width of [390, 1200]) await capture(page, "failures", button("查看计划", failuresPanel), width);
+  await button("查看计划", failuresPanel).click();
   await button("立即执行", row(unavailable)).waitFor();
 
   await begin(existing, "direct_chat");
@@ -128,6 +137,7 @@ async page => {
   await field("私聊消息").fill("整理本月读书清单");
   await select("重复方式").selectOption("interval");
   await field("间隔分钟数").fill("180");
+  await field("间隔分钟数").blur();
   const freshPath = await create(fresh);
   await execute(fresh, freshPath);
   const second = await execute(fresh, freshPath, 2);
@@ -140,14 +150,15 @@ async page => {
   await begin(memory, "memory");
   await select("重复方式").selectOption("monthly");
   await field("每月几日").fill("31");
+  await field("每月几日").blur();
   await field("时区").fill("Asia/Shanghai");
   await settings(page).getByText(/预计执行时间/).waitFor();
   if (!await button("创建计划").isDisabled()) throw Error("未取得记忆整理授权");
-  const consent = settings(page).getByRole("checkbox", { name: /授权.*林星.*完全重复/ });
+  const consent = settings(page).getByRole("switch", { name: /授权.*林星.*完全重复/ });
   await capture(page, "monthly", consent, 900);
   await select("重复方式").selectOption("once");
   await field("执行时间").fill("2045-11-10T09:00");
-  await consent.check();
+  await consent.click();
   const memoryPath = await create(memory);
   await execute(memory, memoryPath);
   await row(memory).getByText("移出 1 条完全重复的记忆").waitFor();
@@ -166,8 +177,11 @@ async page => {
   try {
     monitor(touch);
     await touch.goto(new URL("/", page.url()).href);
-    await button("报表项目", touch).tap();
-    await button("汇总", touch).tap();
+    await button("项目", touch).tap();
+    const project = by(touch, "region", "报表项目");
+    const expand = button("报表项目", project);
+    if (await expand.getAttribute("aria-expanded") === "false") await expand.tap();
+    await button("汇总", project).tap();
     await touch.setViewportSize({ width: 390, height: 844 });
     await button("死信中心", by(touch, "navigation", "频道工具")).tap();
     await button("定时工作", center(touch)).tap();
@@ -175,18 +189,18 @@ async page => {
     await button("频道消息", center(touch)).tap();
     await center(touch).getByLabel("搜索死信", { exact: true }).waitFor();
     await button("定时工作", center(touch)).tap();
-    if (await touch.locator("dialog.dead-letters").count() !== 1) throw Error("切换死信来源时叠加了弹窗");
+    if (await openDialogs(touch).count() !== 1 || !await touch.locator("dialog.dead-letters[open]").isVisible()) throw Error("切换死信来源时叠加了弹窗");
     await capture(touch, "touch-failure", button("归档", center(touch)), 390);
     await button("归档", center(touch)).tap();
-    await center(touch).getByText("暂无待处理的定时工作死信").waitFor();
-    await by(center(touch), "combobox", "状态").selectOption("archived");
+    await center(touch).getByText("暂无待处理的失败记录").waitFor();
+    await button("已归档", center(touch)).tap();
     await button("查看计划", center(touch)).tap();
     await by(settings(touch), "article", unavailable).getByText("已自动暂停", { exact: true }).waitFor();
     await button(existing, settings(touch)).tap();
     await capture(touch, "touch-history", button("查看回复", settings(touch)), 390);
     await button("新建计划", settings(touch)).tap();
     await capture(touch, "touch-create", settings(touch).getByLabel("计划名称", { exact: true }), 390);
-    await button("返回计划列表", settings(touch)).tap();
+    await button("返回计划", settings(touch)).tap();
     await button("新建计划", settings(touch)).waitFor();
   } finally {
     await touch.close();
