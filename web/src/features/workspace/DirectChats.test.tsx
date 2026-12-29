@@ -3,12 +3,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { App } from "../../App";
 import { pendingWrites } from "../../api/client";
 import type { DirectChat, DirectDecision, Message } from "../../api/types";
-import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
+import { stubDialogMethods } from "../../test/dialog";
 
 stubDialogMethods();
 
 const base = "/api/v1";
 const direct = base + "/direct-chats";
+const primary = base + "/bots/bot/primary-chat";
 const a = "a".repeat(32);
 const b = "b".repeat(32);
 const project = { id: "p", name: "周报", workspace_id: "ws", node_id: "home", created_at: "2026-12-26" };
@@ -65,7 +66,6 @@ function setup(chats: DirectChat[] = [], withProject = false) {
   const questions: DirectDecision[] = [];
   const activities = new Map<string, unknown>();
   const reconcile = vi.fn<() => Promise<Response>>();
-  const created = new Map<string, DirectChat>();
   const options = { offline: false, failed: false, unavailable: false, botFailure: false, questionFailure: false, wrongReceipt: false };
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const { pathname: path, searchParams } = new URL(url, "http://localhost");
@@ -75,14 +75,10 @@ function setup(chats: DirectChat[] = [], withProject = false) {
       const body = typeof init.body === "string" ? JSON.parse(init.body) : init.body;
       const key = new Headers(init.headers).get("Idempotency-Key")!;
       writes.push({ path, body, key });
-      if (path === direct) {
-        if (!created.has(key)) {
-          const item = { ...chat(chats.length ? b : a, body.title), ...body, project_name: body.project_id && project.name };
-          chats.unshift(item);
-          created.set(key, item);
-        }
+      if (path === primary) {
+        if (!chats.length) chats.push(chat(a, bot.name));
         if (options.offline) throw new Error("断线");
-        return Response.json(created.get(key));
+        return Response.json(chats[0]);
       }
       if (options.offline) throw new Error("断线");
       if (options.failed) return Response.json({ error: { message: "项目已归档", code: "forbidden" } }, { status: 403 });
@@ -114,15 +110,15 @@ function setup(chats: DirectChat[] = [], withProject = false) {
     }
     reads.push(url);
     if (path === base + "/workspace") return Response.json({ id: "ws", name: "本机工作台" });
-    if (path === base + "/conversations") return Response.json({
-      bots: [bot],
+    if (path === base + "/conversations") return options.botFailure ? Response.json({ error: { message: "目录不可用" } }, { status: 503 }) : Response.json({
+      bots: [{ ...bot, primary_chat_id: chats[0]?.id }],
       items: [...chats.map(chat => ({ direct_chat_id: chat.id, pinned: false })),
         ...withProject ? [{ channel: { id: "c", project_id: project.id, name: "日常" }, pinned: false }] : []],
     });
     if (path === base + "/projects") return page(withProject ? [project, { ...project, id: "old", name: "旧项目", archived_at: "2026-12-26" },
       { ...project, id: "blank", name: "未归属项目", unassigned: true }] : []);
     if (path.endsWith("/channels")) return page([{ id: "c", project_id: project.id, name: "日常" }]);
-    if (path === base + "/bots") return options.botFailure ? Response.json({ error: { message: "目录不可用" } }, { status: 503 }) : page([bot]);
+    if (path === base + "/bots") return page([bot]);
     if (path.startsWith(base + "/providers") || path === base + "/me/inbox") return Response.json([]);
     if (path === base + "/me/quotas") return Response.json({ items: [], alerts: [] });
     if (path === direct) return options.unavailable ? Response.json({ error: { message: "暂不可用" } }, { status: 503 }) : page(chats);
@@ -278,13 +274,10 @@ it("关联项目删除后保留撤回问题的文字和已答历史，隐藏旧�
   expect(writes).toHaveLength(0);
 });
 
-async function chooseBot() {
+async function botRow() {
   const views = within(await screen.findByRole("group", { name: "会话导航" }));
   fireEvent.click(views.getByRole("button", { name: "Bot" }));
-  fireEvent.click(button("新建私聊"));
-  const dialog = within(screen.getByRole("dialog", { name: "新建私聊" }));
-  fireEvent.click(await dialog.findByRole("button", { name: bot.name }));
-  return dialog;
+  return within(screen.getByRole("navigation", { name: "项目与频道" })).findByRole("button", { name: bot.name });
 }
 
 async function back() {
@@ -295,46 +288,33 @@ async function back() {
   });
 }
 
-it("私聊名称组合输入期间不退出，创建成功立即跳转，退场后不打断新会话输入", async () => {
+it("首次点 Bot 只创建一次主聊，重进同一主聊保留草稿", async () => {
   const { writes } = setup();
   render(<App />);
-  const form = await chooseBot();
-  const dialog = screen.getByRole("dialog", { name: "新建私聊" });
-  const field = form.getByRole("textbox", { name: "私聊名称" });
-  fireEvent.compositionStart(field);
-  fireEvent(dialog, new Event("cancel", { cancelable: true }));
-  fireEvent.compositionEnd(field);
-  expect(field).toHaveFocus();
-  const finish = holdDialogExit(dialog);
-  const start = form.getByRole("button", { name: "开始私聊" });
-  fireEvent.click(start);
-  fireEvent.click(start);
-  fireEvent(dialog, new Event("cancel", { cancelable: true }));
-  expect(dialog).toBeVisible();
+  const row = await botRow();
+  fireEvent.click(row);
+  fireEvent.click(row);
+  expect(screen.queryByRole("dialog", { name: "新建私聊" })).toBeNull();
   await screen.findByRole("heading", { name: bot.name });
-  expect(writes).toHaveLength(1);
   expect(location.hash).toBe("#aw?direct=" + a);
-  expect(field).toBeInTheDocument();
-  const editor = input();
-  editor.focus();
-  await act(async () => finish());
-  expect(field).not.toBeInTheDocument();
-  expect(editor).toHaveFocus();
+  expect(row).toHaveAttribute("aria-current", "page");
+  type("主聊草稿");
+  fireEvent.click(button("会话"));
+  expect(button("私聊 林青")).toHaveAttribute("aria-current", "page");
+  fireEvent.click(await botRow());
+  expect(input()).toHaveValue("主聊草稿");
+  expect(writes).toEqual([{ path: primary, body: {}, key: expect.any(String) }]);
 });
 
-it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送和浏览器历史彼此独立", async () => {
-  const { writes, reads } = setup();
+it("同一 Bot 主聊与历史私聊的草稿、附件、发送和浏览器历史彼此独立", async () => {
+  const { writes, reads } = setup([chat(a, bot.name), chat(b, "林青 2")]);
   const view = render(<App />);
-  fireEvent.click(button("最近会话"));
-  const first = await chooseBot();
-  expect(first.getByRole("combobox", { name: "关联项目" })).toHaveValue("");
-  expect(first.getByRole("textbox", { name: "私聊名称" })).toHaveFocus();
-  fireEvent.click(first.getByRole("button", { name: "开始私聊" }));
+  fireEvent.click(await botRow());
   await screen.findByRole("heading", { name: bot.name });
   expect(location.hash).toBe("#aw?direct=" + a);
   expect(screen.getByText("林青 · 未关联项目")).toBeVisible();
-  expect(button("会话")).toHaveAttribute("aria-pressed", "true");
-  expect(button("最近会话")).toHaveAttribute("aria-expanded", "true");
+  expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("会话"));
   expect(await screen.findByRole("button", { name: "私聊 林青" })).toHaveAttribute("aria-current", "page");
   expect(input()).toHaveAttribute("placeholder", "给 林青 发消息");
   expect(screen.queryByRole("navigation", { name: "频道工具" })).toBeNull();
@@ -348,9 +328,7 @@ it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送�
   fireEvent.click(await screen.findByRole("button", { name: "表格.txt" }));
   expect(await screen.findByText("私聊附件正文")).toBeVisible();
   fireEvent.click(button("关闭预览"));
-  const next = await chooseBot();
-  expect(next.getByRole("textbox", { name: "私聊名称" })).toHaveAttribute("placeholder", "林青 2");
-  fireEvent.click(next.getByRole("button", { name: "开始私聊" }));
+  fireEvent.click(button("私聊 林青 2"));
   await screen.findByRole("heading", { name: "林青 2" });
   expect(input()).toHaveValue("");
   expect(screen.queryByRole("button", { name: "表格.txt" })).toBeNull();
@@ -361,9 +339,8 @@ it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送�
   expect(input()).toHaveValue("#周报");
   fireEvent.click(button("发送"));
   await waitFor(() => expect(input()).toHaveValue(""));
-  expect(writes.map(write => write.path)).toEqual([direct, direct + "/" + a + "/attachments", direct, direct + "/" + a + "/messages"]);
-  expect(writes[0].body).toEqual({ bot_id: "bot", title: "林青" });
-  expect(writes[3].body).toEqual({ content: `#周报\n\n[表格.txt](${direct}/${a}/attachments/attachment/content)`, attachment_ids: ["attachment"] });
+  expect(writes.map(write => write.path)).toEqual([direct + "/" + a + "/attachments", direct + "/" + a + "/messages"]);
+  expect(writes[1].body).toEqual({ content: `#周报\n\n[表格.txt](${direct}/${a}/attachments/attachment/content)`, attachment_ids: ["attachment"] });
   expect(reads.some(path => /\/(channels|policy|references|tasks)/.test(path))).toBe(false);
   fireEvent.click(button("私聊 林青 2"));
   view.unmount();
@@ -372,25 +349,19 @@ it("无项目也能新建同一 Bot 的两段私聊，草稿、附件、发送�
   expect(input()).toHaveValue("第二份草稿");
 });
 
-it("窄屏选择真实项目后可返回列表，引用、发送失败和未确认重试不会串到另一私聊", async () => {
+it("窄屏进入已关联项目的主聊后可返回列表，引用、发送失败和未确认重试不会串到另一私聊", async () => {
   const media = new EventTarget();
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: 390 < Number(query.match(/[0-9]+/)?.[0]) * 16,
     addEventListener: media.addEventListener.bind(media), removeEventListener: media.removeEventListener.bind(media),
   }));
-  const { writes, feeds, options } = setup([chat(a, "个人")], true);
+  const bound = { ...chat(b, "项目复核"), project_id: project.id, project_name: project.name };
+  const { writes, feeds, options } = setup([bound, chat(a, "个人")], true);
   feeds.set(b, [{ ...message(b, "校对进度"), project_id: project.id }]);
   render(<App />);
-  const dialog = await chooseBot();
-  expect(dialog.queryByRole("option", { name: "旧项目" })).toBeNull();
-  expect(dialog.queryByRole("option", { name: "未归属项目" })).toBeNull();
-  fireEvent.change(dialog.getByRole("textbox", { name: "私聊名称" }), { target: { value: "项目复核" } });
-  fireEvent.change(dialog.getByRole("combobox", { name: "关联项目" }), { target: { value: project.id } });
-  expect(dialog.getByText(/永久删除项目后/)).toHaveTextContent(/只读历史/);
-  fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
+  fireEvent.click(await botRow());
   expect(await screen.findByText("林青 · 周报")).toBeVisible();
-  expect(writes[0].body).toEqual({ bot_id: "bot", title: "项目复核", project_id: "p" });
-  expect(screen.queryByRole("button", { name: "新建私聊" })).toBeNull();
+  expect(writes).toHaveLength(0);
   const row = within((await screen.findByText("校对进度")).closest("article")!);
   expect(row.getByText("林青")).toBeVisible();
   fireEvent.click(row.getByRole("button", { name: "消息操作" }));
@@ -408,6 +379,7 @@ it("窄屏选择真实项目后可返回列表，引用、发送失败和未确�
   await screen.findByRole("button", { name: "重试原消息" });
   type("新草稿");
   fireEvent.click(button("展开侧栏"));
+  fireEvent.click(button("会话"));
   fireEvent.click(button("私聊 个人"));
   expect(input()).toHaveValue("");
   expect(screen.queryByRole("button", { name: "重试原消息" })).toBeNull();
@@ -416,8 +388,8 @@ it("窄屏选择真实项目后可返回列表，引用、发送失败和未确�
   options.offline = false;
   fireEvent.click(button("重试原消息"));
   await waitFor(() => expect(pendingWrites()).toEqual([]));
-  expect(writes[3]).toEqual(writes[2]);
-  expect(writes[2].body).toEqual({ content: "原稿", reply_to_message_id: "m1" });
+  expect(writes[2]).toEqual(writes[1]);
+  expect(writes[1].body).toEqual({ content: "原稿", reply_to_message_id: "m1" });
   expect(input()).toHaveValue("新草稿");
 });
 
@@ -557,25 +529,22 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   expect(button("私聊 个人")).not.toHaveAttribute("aria-current");
 });
 
-it("新建回执丢失后列表先更新，原名称和请求标识仍用于重试", async () => {
+it("首次打开主聊回执丢失，重试复用原请求和已创建的私聊", async () => {
   const chats: DirectChat[] = [];
   const { options, writes } = setup(chats);
   options.offline = true;
   render(<App />);
-  const dialog = await chooseBot();
-  fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
-  expect(await dialog.findByRole("alert")).toHaveTextContent("写入结果未知");
-  Events.change(a);
-  const title = dialog.getByRole("textbox", { name: "私聊名称" });
-  await waitFor(() => expect(title).toHaveAttribute("placeholder", "林青 2"));
-  expect(title).toHaveValue("林青");
+  const row = await botRow();
+  fireEvent.click(row);
+  expect(await screen.findByRole("alert")).toHaveTextContent("写入结果未知");
   options.offline = false;
-  fireEvent.click(dialog.getByRole("button", { name: "开始私聊" }));
-  await waitFor(() => expect(screen.queryByRole("dialog", { name: "新建私聊" })).toBeNull());
+  fireEvent.click(row);
+  await screen.findByRole("heading", { name: bot.name });
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
+  expect(pendingWrites()).toEqual([]);
   expect(chats).toHaveLength(1);
-  expect(await screen.findByRole("button", { name: "私聊 林青" })).toHaveAttribute("aria-current", "page");
+  expect(row).toHaveAttribute("aria-current", "page");
   expect(location.hash).toBe("#aw?direct=" + a);
 });
 
@@ -985,7 +954,7 @@ it("只有服务端确认只读后才能清除待确认发送与核对，已读�
   expect(writes).toEqual([]);
 });
 
-it("私聊和 Bot 更新失败后分别重读，保留旧列表和新建草稿，不提交表单", async () => {
+it("私聊和 Bot 列表更新失败后分别重读，保留原列表，不创建私聊", async () => {
   const { options, writes } = setup([chat(a, "旧会话")]);
   render(<App />);
   const previous = await screen.findByRole("button", { name: "私聊 旧会话" });
@@ -998,18 +967,17 @@ it("私聊和 Bot 更新失败后分别重读，保留旧列表和新建草稿�
   fireEvent.click(button("重新读取私聊"));
   await waitFor(() => expect(within(list).queryByRole("alert")).toBeNull());
   expect(list).toHaveFocus();
-  const dialog = await chooseBot();
-  const title = dialog.getByRole("textbox", { name: "私聊名称" });
-  fireEvent.change(title, { target: { value: "草稿标题" } });
+  const row = await botRow();
   options.botFailure = true;
   const data = JSON.stringify({ type: "bot", entity_id: bot.id, id: crypto.randomUUID() });
   act(() => { Events.current.dispatchEvent(new MessageEvent("bot", { data })); });
-  expect(await dialog.findByRole("alert")).toHaveTextContent("Bot 读取失败，目录不可用");
-  expect(dialog.getByRole("button", { name: "开始私聊" })).toBeDisabled();
+  expect(await within(list).findByRole("alert")).toHaveTextContent("会话读取失败，目录不可用");
+  expect(row).toBeVisible();
   options.botFailure = false;
-  fireEvent.click(dialog.getByRole("button", { name: "重新读取" }));
-  await waitFor(() => expect(dialog.getByRole("button", { name: "开始私聊" })).toBeEnabled());
-  expect(title).toHaveValue("草稿标题");
-  expect(dialog.getByRole("heading", { name: "新建私聊" })).toHaveFocus();
+  fireEvent.click(button("重新读取会话"));
+  await waitFor(() => expect(within(list).queryByRole("alert")).toBeNull());
+  expect(list).toHaveFocus();
+  fireEvent.click(button(bot.name));
+  await screen.findByRole("heading", { name: "旧会话" });
   expect(writes).toHaveLength(0);
 });

@@ -25,30 +25,20 @@ async page => {
     await page.screenshot({ path: name + "-" + width + ".png", animations: "disabled" });
     if (issue) throw Error(name + " " + issue);
   };
-  const create = async title => {
-    const views = page.getByRole("group", { name: "会话导航" });
+  const views = page.getByRole("group", { name: "会话导航" });
+  const bot = button("林星", page.locator("#project-list"));
+  const openBot = async () => {
     await button("会话", views).press("ArrowRight");
     const bots = button("Bot", views);
     if (!await bots.evaluate(node => node === document.activeElement && node.getAttribute("aria-pressed") === "false")) {
       throw Error("方向键应只移动焦点");
     }
     await page.keyboard.press("Enter");
-    await button("新建私聊").click();
-    const modal = dialog("新建私聊");
-    await button("林星", modal).click();
-    await modal.getByLabel("私聊名称", { exact: true }).fill(title);
-    const project = modal.getByRole("combobox", { name: "关联项目", exact: true });
-    if (await project.inputValue() !== "") throw Error("私聊错误绑定了项目");
-    await capture("create-" + title, title === a ? 1440 : 390, button("开始私聊", modal));
-    const [response] = await Promise.all([
-      page.waitForResponse(r => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/v1/direct-chats"),
-      button("开始私聊", modal).click(),
-    ]);
-    if (!response.ok()) throw Error("创建私聊失败 " + response.status());
-    const chat = await response.json();
-    if (!chat.id || chat.project_id || chat.title !== title || !chat.bot_id) throw Error("私聊身份不符");
-    await composer.waitFor();
-    return chat;
+    await bot.waitFor();
+    if (await button("新建私聊").count() || await bot.count() !== 1) throw Error("Bot 列表出现额外的私聊入口");
+    await bot.click();
+    await page.getByRole("heading", { name: a, exact: true }).waitFor();
+    if (await bot.getAttribute("aria-current") !== "page") throw Error("Bot 主聊没有选中");
   };
   const assertDraft = async text => {
     await composer.waitFor();
@@ -58,7 +48,13 @@ async page => {
     if (await byText(text).count()) throw Error("私聊出现了其他会话的内容");
   };
   await page.setViewportSize({ width: 1440, height: 900 });
-  const chatA = await create(a);
+  await openBot();
+  await capture("primary", 1440, bot);
+  const { items: chats } = await page.evaluate(async () => (await fetch("/api/v1/direct-chats")).json());
+  const chatA = chats.find(item => item.title === a);
+  const chatB = chats.find(item => item.title === b);
+  if (chats.length !== 2 || !chatA?.id || !chatB?.id || chatA.project_id || chatB.project_id ||
+      chatA.id === chatB.id || !chatA.bot_id || chatA.bot_id !== chatB.bot_id) throw Error("历史私聊身份不符");
   await composer.fill(first);
   await button("添加附件").waitFor();
   const [uploaded] = await Promise.all([
@@ -67,13 +63,17 @@ async page => {
   ]);
   if (!uploaded.ok()) throw Error("附件上传失败");
   await byText("海棠.csv").first().waitFor();
-  const chatB = await create(b);
-  if (chatA.id === chatB.id || chatA.bot_id !== chatB.bot_id) throw Error("两段私聊没有复用同一个 Bot");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await button("展开侧栏").click();
+  await capture("primary", 390, bot);
+  await button("会话", views).click();
+  await row(b).click();
   await assertDraft("");
   await assertHidden("海棠.csv");
   await composer.fill(second);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await row(a).click();
+  await openBot();
+  await button("会话", views).click();
   await assertDraft(first);
   await byText("海棠.csv").first().waitFor();
   await composer.press("Enter");
@@ -90,6 +90,11 @@ async page => {
   const local = "明天再读下一章";
   await composer.fill(local);
   await capture("unread", 1440, row(a));
+  await button("Bot", views).click();
+  await bot.filter({ hasText: one }).waitFor();
+  if (!await bot.getAttribute("data-unread") || await bot.getAttribute("aria-current")) throw Error("Bot 未正确标出主聊未读");
+  await capture("primary-unread", 1440, bot);
+  await button("会话", views).click();
   await button("收件箱").click();
   await page.getByRole("tab", { name: "未读消息", exact: true }).click();
   await button(new RegExp("^私聊 " + a), dialog("收件箱")).click();
