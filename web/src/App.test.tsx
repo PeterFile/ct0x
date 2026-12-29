@@ -2617,6 +2617,23 @@ it("抽屉打开设置后按返回仍显示原抽屉及详情", async () => {
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("浏览器在设置页间后退再回首页时仍保留 Bot 列表和当前详情", async () => {
+  setup();
+  render(<App />);
+  await screen.findByRole("textbox", { name: "消息" });
+  fireEvent.click(screen.getByRole("button", { name: "Bot" }));
+  fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
+  fireEvent.click(await screen.findByRole("button", { name: "修复旧版 CSV 导出列顺序 进行中" }));
+  const detail = await screen.findByRole("region", { name: "任务详情" });
+  fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
+  fireEvent.click(screen.getByRole("button", { name: "预设模板" }));
+  history.back();
+  await screen.findByRole("region", { name: "服务商" });
+  history.back();
+  await screen.findByRole("button", { name: "Bot", pressed: true });
+  expect(detail).toBeVisible();
+});
+
 it("通过链接直达设置时聚焦正文，可直接按 Escape 返回工作区", async () => {
   setup();
   history.replaceState(null, "", "/#aw?page=providers");
