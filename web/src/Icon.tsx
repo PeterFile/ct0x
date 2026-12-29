@@ -85,6 +85,7 @@ const icons = {
   thread: MessageSquareText,
   hash: Hash,
   settings: Settings,
+  general: SlidersHorizontal,
   down: ChevronDown,
   back: ChevronLeft,
   chevronRight: ChevronRight,
