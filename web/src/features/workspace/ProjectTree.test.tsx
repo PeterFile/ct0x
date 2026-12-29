@@ -711,7 +711,7 @@ it("普通频道只显示名称，归档保留专用图标，子区跟随父频�
   expect(rule('.tree-project-button[aria-current="page"]')).not.toContain("font-weight:");
   expect(rule(".tree-guide > .tree-entry")).toContain("padding-inline-start: var(--space-4);");
   expect(rule(".tree-guide > .tree-entry:not(:last-child)::before")).toContain("bottom: 0;");
-  expect(rule(".tree-guide > .tree-entry:last-child > .tree-scope-row::before")).toContain("border-bottom-left-radius: 6px;");
+  expect(rule(".tree-guide > .tree-entry:last-child > .tree-scope-row::before")).toContain("border-bottom-left-radius: var(--radius-sm);");
   expect(rule(".tree-channel")).toContain("font-size: var(--text-compact);");
   expect(rule(".tree-channel")).toContain("font-weight: var(--weight-normal);");
   expect(css).not.toMatch(/\.tree-scope-row\[data-selected=true\] \.tree-channel\s*\{[^}]*font-weight:/);

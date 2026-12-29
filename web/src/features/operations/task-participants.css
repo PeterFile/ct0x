@@ -10,6 +10,7 @@
   margin-inline-start: -4px;
   border: 0;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: transparent;
   color: inherit;
 }
@@ -38,6 +39,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-surface);
   border: 2px solid var(--color-aside);
   overflow: hidden;
@@ -56,6 +58,7 @@
   height: 36px;
   padding-inline: 6px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-raised);
   border: 2px solid var(--color-aside);
   color: var(--color-heading);
@@ -193,6 +196,7 @@
   bottom: -3px;
   right: -3px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--color-floating);
 }
 @media (pointer: coarse) {

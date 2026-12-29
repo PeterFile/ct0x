@@ -213,6 +213,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 .tree-project-actions .icon-button:hover:not(:disabled) {
   background: var(--color-hover);
@@ -238,7 +239,7 @@
   bottom: calc(50% - .5px);
   width: 8px;
   border-bottom: 1px solid var(--color-spine);
-  border-bottom-left-radius: 6px;
+  border-bottom-left-radius: var(--radius-sm);
 }
 .tree-search { width: min(500px, calc(100vw - 32px)); }
 .tree-search > header, .tree-search [role=option] {
@@ -356,7 +357,7 @@
   width: 9px;
   border: solid var(--color-field-stroke);
   border-width: 0 0 1.5px 1.5px;
-  border-radius: 0 0 0 6px;
+  border-radius: 0 0 0 var(--radius-sm);
 }
 .tree-channel svg { flex: none; color: var(--color-placeholder); transition: color var(--motion-fast) var(--motion-ease); }
 .tree-channel > .tree-title { flex: 1; min-width: 0; }
@@ -396,6 +397,7 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   transition:
     opacity var(--motion-fast) var(--motion-ease),
     background-color var(--motion-fast) var(--motion-ease),
