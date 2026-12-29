@@ -1,3 +1,5 @@
+import { byLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../Icon";
 import { Button } from "./Button";
@@ -7,12 +9,12 @@ import { formatDateTime, formatShortDateTime } from "./format";
 
 export type FactRows = ReadonlyArray<readonly [string, ReactNode]>;
 
-const clockTime = new Intl.DateTimeFormat("zh-CN", {
+const clockTime = byLocale(locale => new Intl.DateTimeFormat(locale, {
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",
   hour12: false,
-});
+}));
 
 function factList(rows: FactRows, technical = false) {
   const visible = rows.filter(([, item]) => item != null && typeof item !== "boolean" &&
@@ -28,7 +30,7 @@ export function Facts({ rows }: { rows: FactRows }) {
   return factList(rows);
 }
 
-export function TechnicalFacts({ rows, label = "查看技术标识", description }: { rows: FactRows; label?: string; description?: string }) {
+export function TechnicalFacts({ rows, label = t("查看技术标识"), description }: { rows: FactRows; label?: string; description?: string }) {
   const list = factList(rows, true);
   return list && <Accordion className="technical-facts" items={[{ id: "facts", label, description, content: list }]} />;
 }
@@ -39,8 +41,8 @@ export function TimeHint({
   sameDayAs,
   label,
   className,
-  empty = "未检测",
-  invalid = "无效时间",
+  empty = t("未检测"),
+  invalid = t("无效时间"),
   fallbackAsText = false,
 }: {
   at?: string | null;
@@ -66,7 +68,7 @@ export function TimeHint({
   }
   const clock = !!sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString();
   const full = formatDateTime(at);
-  const display = short ? formatShortDateTime(at) : clock ? clockTime.format(date) : full;
+  const display = short ? formatShortDateTime(at) : clock ? clockTime().format(date) : full;
   const tip = short || clock ? `${full} ${at}` : at;
   return <Button type="button" variant="link" className={className}
     aria-label={label ? `${label} ${full}` : full} aria-description={tip} data-tip={tip} data-tip-on-click>
@@ -104,7 +106,7 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
       }}>
       {(toolbar !== false || createLabel) && <div className="page-heading">
         {toolbar ?? <h3>{listLabel}</h3>}
-        {createLabel && (toolbar && !showCreateLabel ? <Button ref={create} type="button" variant="icon" aria-label={createLabel} data-tip="新建" disabled={createDisabled} onClick={() => onSelect(null)}>
+        {createLabel && (toolbar && !showCreateLabel ? <Button ref={create} type="button" variant="icon" aria-label={createLabel} data-tip={t("新建")} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} />
         </Button> : <Button ref={create} type="button" variant={selected === null ? "secondary" : "primary"} disabled={createDisabled} onClick={() => onSelect(null)}>
           <Icon name="plus" size={16} /> {createLabel}
@@ -114,10 +116,10 @@ export function RecordView({ listLabel, toolbar, detailLabel, createLabel, creat
     </section>
     {selected !== undefined && <section className="ops-detail" aria-label={detailLabel} tabIndex={-1} ref={detailRef}>
       <Button type="button" variant="ghost" className="ops-return" onClick={() => onSelect(undefined)}>
-        <Icon name="back" size={16} /> 返回{listLabel}
+        <Icon name="back" size={16} /> {t("返回{0}", listLabel)}
       </Button>
       <Button type="button" variant="ghost" className="ops-collapse" onClick={() => onSelect(undefined)}>
-        <Icon name="back" size={14} />{selected === null ? "退出新建" : "收起详情"}
+        <Icon name="back" size={14} />{selected === null ? t("退出新建") : t("收起详情")}
       </Button>
       {selected === null && <h3>{createLabel}{createStatus && <small> {createStatus}</small>}</h3>}
       {children}

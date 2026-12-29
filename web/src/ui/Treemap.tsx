@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { treemapLayout, type TreemapNode } from "./treemapLayout";
 import { useReduce } from "./useReduce";
@@ -29,7 +30,7 @@ function position(tip: HTMLElement, x: number, y: number, width: number, height:
 }
 
 export function Treemap({
-  "aria-label": label, data, valueLabel = "数值", shareLabel = "占比", format = String, compact = format, selection,
+  "aria-label": label, data, valueLabel = t("数值"), shareLabel = t("占比"), format = String, compact = format, selection,
 }: TreemapProps) {
   const reduce = useReduce();
   const root = useRef<HTMLDivElement>(null);
@@ -109,7 +110,7 @@ export function Treemap({
         const value = compact(node.value);
         const title = [node.label, node.detail, valueLabel + " " + format(node.value), shareLabel + " " + percent(share)];
         return <div key={node.id} className="ui-treemap-tile" role={selection ? "option" : "img"}
-          aria-label={title.filter(Boolean).join("，")} aria-selected={selection && node.id === selection.selected}
+          aria-label={title.filter(Boolean).join(t("，"))} aria-selected={selection && node.id === selection.selected}
           tabIndex={tile === tabStop ? 0 : -1} data-active={tile === active || undefined} data-nested={nested || undefined} data-tone={tone}
           style={{
             left: left / width * 100 + "%", top: top / height * 100 + "%",

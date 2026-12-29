@@ -1,3 +1,5 @@
+import { getLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { ChevronDown, ChevronFirst, ChevronLeft, ChevronRight } from "lucide-react";
@@ -38,7 +40,7 @@ const directions = {
   previous: { label: "上一页", icon: ChevronLeft },
   next: { label: "下一页", icon: ChevronRight },
   first: { label: "回到第一页", icon: ChevronFirst },
-};
+} as const;
 
 function PageButton({ direction, onClick, disabled, label }: PageAction & { direction: keyof typeof directions }) {
   const { icon: Icon, label: fallback } = directions[direction];
@@ -46,7 +48,7 @@ function PageButton({ direction, onClick, disabled, label }: PageAction & { dire
     <button type="button" onClick={onClick} disabled={disabled}
       className={`inline-flex h-8 pointer-coarse:h-11 items-center gap-1 rounded-full bg-raised px-3 text-[13px] font-medium text-fg shadow-ui-hairline enabled:hover:bg-track disabled:opacity-40 ${focusRing}`}>
       {direction !== "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
-      {label ?? fallback}
+      {label ?? t(fallback)}
       {direction === "next" && <Icon aria-hidden size={16} strokeWidth={1.5} />}
     </button>
   );
@@ -58,7 +60,7 @@ export type CursorPaginationProps = Pick<PaginationProps, "aria-label" | "disabl
   next?: PageAction;
 };
 
-export function CursorPagination({ first, previous, next, disabled, "aria-label": label = "分页", className = "" }: CursorPaginationProps) {
+export function CursorPagination({ first, previous, next, disabled, "aria-label": label = t("分页"), className = "" }: CursorPaginationProps) {
   if (!first && !previous && !next) return null;
   return (
     <nav aria-label={label} className={`ui-kit button-row ${className}`}>
@@ -67,6 +69,11 @@ export function CursorPagination({ first, previous, next, disabled, "aria-label"
       {next && <PageButton direction="next" {...next} disabled={disabled || next.disabled} />}
     </nav>
   );
+}
+
+export function pageTotal(total: number, itemLabel?: string, formatted = String(total)) {
+  if (total === 1 && itemLabel === undefined) return t("共 1 条");
+  return t("共 {0} {1}", formatted, itemLabel ?? t("条"));
 }
 
 type Slot = number | { gap: "start" | "end"; to: number };
@@ -160,7 +167,7 @@ function PageSizeSelect({ value, options, onChange, disabled, reduce, nf }: { va
         className={`inline-flex h-8 items-center gap-1 rounded-full bg-surface pl-3 pr-2 dark:bg-raised text-[13px] font-medium leading-5 text-fg shadow-[var(--shadow-btn-secondary)] relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 transition-[scale] active:scale-[0.97] disabled:opacity-50 ${focusRing}`}
       >
         <span id={`${uid}-label`} className="sr-only">
-          每页行数
+          {t("每页行数")}
         </span>
         <span id={`${uid}-value`} className="tabular-nums">
           {nf.format(value)}
@@ -179,7 +186,7 @@ function PageSizeSelect({ value, options, onChange, disabled, reduce, nf }: { va
             onMouseDown={(e) => e.preventDefault()}
             className="absolute bottom-[calc(100%+6px)] left-0 z-30 w-[96px] origin-bottom-left rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
           >
-            <div role="listbox" id={`${uid}-list`} aria-label="每页行数" className="flex flex-col gap-0.5">
+            <div role="listbox" id={`${uid}-list`} aria-label={t("每页行数")} className="flex flex-col gap-0.5">
               {options.map((o, i) => (
                 <div
                   key={o}
@@ -217,9 +224,9 @@ export function Pagination({
   compactSummary,
   showRange = true,
   itemLabel,
-  locale = "zh-CN",
+  locale = getLocale(),
   disabled = false,
-  "aria-label": ariaLabel = "分页",
+  "aria-label": ariaLabel = t("分页"),
   className = "",
 }: PaginationProps) {
   const uid = useId();
@@ -282,7 +289,7 @@ export function Pagination({
     return (
       <button
         type="button"
-        aria-label={dir < 0 ? "上一页" : "下一页"}
+        aria-label={dir < 0 ? t("上一页") : t("下一页")}
         aria-disabled={off || undefined}
         onClick={() => !off && go(page + dir)}
         className={`grid size-8 shrink-0 place-items-center rounded-full bg-surface text-fg shadow-[var(--shadow-btn-secondary)] relative after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 dark:bg-raised transition-[scale,opacity] ${off ? "cursor-default opacity-40" : "active:scale-[0.94]"} ${focusRing}`}
@@ -292,10 +299,11 @@ export function Pagination({
     );
   };
 
+  const summary = pageTotal(total, itemLabel, nf.format(total));
   const status = (
     <p className="flex min-w-0 max-w-full items-center gap-1 overflow-hidden text-[13px] leading-5 text-fg-muted tabular-nums">
       <span aria-live="polite" className="sr-only">
-        {announce && `${range}，共 ${nf.format(total)} ${itemLabel ?? "条"}`}
+        {announce && t("{0}，{1}", range, summary)}
       </span>
       <span aria-hidden className="inline-grid [clip-path:inset(0)]">
         <AnimatePresence mode="popLayout" initial={false}>
@@ -305,7 +313,7 @@ export function Pagination({
         </AnimatePresence>
       </span>
       <span aria-hidden className="whitespace-nowrap">
-        共 {nf.format(total)} {itemLabel ?? "条"}
+        {summary}
       </span>
     </p>
   );
@@ -325,10 +333,10 @@ export function Pagination({
       <nav ref={nav} aria-label={ariaLabel} onKeyDown={onKeyDown} className={`ui-kit inline-flex items-center gap-2 ${disabled ? "opacity-60" : ""} ${className}`}>
         {arrow(-1)}
         <span aria-live="polite" className="sr-only">
-          {announce && `第 ${nf.format(page)} 页，共 ${nf.format(count)} 页`}
+          {announce && t("第 {0} 页，共 {1} 页", nf.format(page), nf.format(count))}
         </span>
         <span aria-hidden className="min-w-[96px] px-1 text-center text-[13px] leading-5 text-fg-muted tabular-nums">
-          第{" "}
+          {t("第")}{" "}
           <span className="relative inline-grid justify-items-center overflow-hidden align-bottom [&>*]:col-start-1 [&>*]:row-start-1">
             <AnimatePresence initial={false}>
               <motion.span key={page} {...roll} transition={reduce ? { duration: 0 } : spring} className="font-medium text-fg">
@@ -336,7 +344,7 @@ export function Pagination({
               </motion.span>
             </AnimatePresence>
           </span>{" "}
-          / {nf.format(count)} 页
+          / {t("{0} 页", nf.format(count))}
         </span>
         {arrow(1)}
       </nav>
@@ -353,7 +361,7 @@ export function Pagination({
           {pageSizes.length > 0 && (
             <div className="flex items-center gap-2">
               <span aria-hidden className="whitespace-nowrap text-[13px] leading-5 text-fg-muted @max-[420px]:hidden">
-                每页行数
+                {t("每页行数")}
               </span>
               <PageSizeSelect value={size} options={pageSizes.includes(size) ? pageSizes : [...pageSizes, size].sort((a, b) => a - b)} onChange={resize} disabled={disabled} reduce={reduce} nf={nf} />
             </div>
@@ -369,7 +377,7 @@ export function Pagination({
               <li key={s} className={s === page || s === 1 || s === count ? undefined : tight ? "@max-[560px]:hidden" : Math.abs(s - page) > 2 ? "@max-[300px]:hidden" : undefined}>
                 <button
                   type="button"
-                  aria-label={`第 ${nf.format(s)} 页`}
+                  aria-label={t("第 {0} 页", nf.format(s))}
                   aria-current={s === page ? "page" : undefined}
                   disabled={disabled}
                   onClick={() => go(s)}
@@ -387,8 +395,8 @@ export function Pagination({
               <li key={s.gap}>
                 <button
                   type="button"
-                  aria-label={`跳至第 ${nf.format(s.to)} 页`}
-                  title={`第 ${nf.format(s.to)} 页`}
+                  aria-label={t("跳至第 {0} 页", nf.format(s.to))}
+                  title={t("第 {0} 页", nf.format(s.to))}
                   disabled={disabled}
                   onClick={() => go(s.to)}
                   className={`grid h-8 w-7 place-items-center @max-[300px]:w-5 rounded-full text-[13px] font-medium text-fg-subtle transition-colors enabled:hover:bg-fg/[0.04] enabled:hover:text-fg ${focusRing}`}

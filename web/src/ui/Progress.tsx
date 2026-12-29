@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { memo, useEffect, useId, type ComponentProps, type ReactNode } from "react";
 import { motion, useSpring, useTransform } from "motion/react";
 import { spring, useReduce } from "./useReduce";
@@ -138,7 +139,7 @@ export function Progress({
     "aria-valuenow": now,
     "aria-valuetext": indeterminate ? undefined : valueText,
     "aria-labelledby": label ? labelId : undefined,
-    "aria-label": label ? undefined : "进度",
+    "aria-label": label ? undefined : t("进度"),
     "aria-busy": indeterminate || undefined,
   } as const;
 

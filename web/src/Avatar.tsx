@@ -1,3 +1,4 @@
+import { t } from "./i18n/ui";
 import { createContext, useContext, useEffect, useMemo, useReducer, useState, type ReactNode } from "react";
 import { createPlayback, Playback } from "./portraits/playback";
 import { avatarKey, readAppearance, resolveAppearance, storedAppearance, type Appearance } from "./portraits/appearance";
@@ -56,7 +57,7 @@ export function MemberName({ id, children, distinguish, tinted }: {
 }
 
 export function AdminMark() {
-  return <span className="admin-mark" role="img" aria-label="管理员" data-tip="管理员">
+  return <span className="admin-mark" role="img" aria-label={t("管理员")} data-tip={t("管理员")}>
     <Icon name="crown" size={14} />
   </span>;
 }

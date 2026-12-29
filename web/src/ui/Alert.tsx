@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CircleCheck, Info, OctagonAlert, TriangleAlert, X } from "lucide-react";
@@ -60,7 +61,7 @@ export function AlertBanner({
   icon,
   action,
   dismissible = false,
-  dismissLabel = "关闭提示",
+  dismissLabel = t("关闭提示"),
   open: openProp,
   defaultOpen = true,
   onOpenChange,

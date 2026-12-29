@@ -19,7 +19,7 @@ type storage struct {
 }
 
 func allowedKey(key string) bool {
-	return key == "aw:v1:event-cursor" || key == "aw:v1:writes" ||
+	return key == "aw:v1:locale" || key == "aw:v1:event-cursor" || key == "aw:v1:writes" ||
 		strings.HasPrefix(key, "aw:v1:draft:") || strings.HasPrefix(key, "aw:v1:answer:") || strings.HasPrefix(key, "aw:v1:create:")
 }
 

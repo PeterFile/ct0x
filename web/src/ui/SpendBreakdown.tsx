@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, animate, motion } from "motion/react";
 import { Check } from "lucide-react";
@@ -53,11 +54,11 @@ const BAR_SPRING = { type: "spring", stiffness: 320, damping: 32 } as const;
 const TAB_SPRING = { type: "spring", stiffness: 460, damping: 38 } as const;
 const INSTANT = { duration: 0 } as const;
 
-const DEFAULT_STATUS_LABELS: Record<SpendStatus, string> = {
+const DEFAULT_STATUS_LABELS = {
   running: "运行中",
   done: "已完成",
   idle: "未开始",
-};
+} as const;
 
 const defaultFormatAmount = (value: number) => `$${value.toFixed(2)}`;
 
@@ -165,7 +166,7 @@ export function SpendBreakdown({
   status = "done",
   statusLabel,
   budget,
-  budgetLabel = "预算",
+  budgetLabel = t("预算"),
   categories,
   steps,
   summary,
@@ -174,10 +175,10 @@ export function SpendBreakdown({
   onViewChange,
   formatAmount = defaultFormatAmount,
   formatRemaining,
-  stepTabLabel = "步骤",
-  modelTabLabel = "模型",
-  stepHeading = "按步骤",
-  modelHeading = "按模型",
+  stepTabLabel = t("步骤"),
+  modelTabLabel = t("模型"),
+  stepHeading = t("按步骤"),
+  modelHeading = t("按模型"),
   emptyAmountText = "–",
   className = "",
 }: SpendBreakdownProps) {
@@ -267,14 +268,14 @@ export function SpendBreakdown({
     selectView(next);
   };
 
-  const resolvedStatusLabel = statusLabel ?? DEFAULT_STATUS_LABELS[status];
+  const resolvedStatusLabel = statusLabel ?? t(DEFAULT_STATUS_LABELS[status]);
   const headerIcon = icon ?? false;
 
   const remainingContent = formatRemaining
     ? formatRemaining(remaining, safeBudget)
     : remaining >= 0
-      ? `剩余 ${formatAmount(remaining)} / ${formatAmount(safeBudget)}`
-      : `超出 ${formatAmount(-remaining)} / ${formatAmount(safeBudget)}`;
+      ? t("剩余 {0} / {1}", formatAmount(remaining), formatAmount(safeBudget))
+      : t("超出 {0} / {1}", formatAmount(-remaining), formatAmount(safeBudget));
 
   const titleId = `${uid}-title`;
   const panelId = `${uid}-panel`;
@@ -355,7 +356,7 @@ export function SpendBreakdown({
           <div
             className="ui-spend-bar-track"
             role="meter"
-            aria-label={typeof budgetLabel === "string" ? budgetLabel : "预算"}
+            aria-label={typeof budgetLabel === "string" ? budgetLabel : t("预算")}
             aria-valuemin={0}
             aria-valuemax={safeBudget}
             aria-valuenow={Math.min(Number(total.toPrecision(15)), safeBudget)}
@@ -448,7 +449,7 @@ export function SpendBreakdown({
         <div
           className="ui-spend-tabs"
           role="tablist"
-          aria-label="切换视图"
+          aria-label={t("切换视图")}
           onKeyDown={onTabKeyDown}
         >
           {(

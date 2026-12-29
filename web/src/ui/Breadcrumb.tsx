@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
@@ -262,7 +263,7 @@ export function Breadcrumbs({
   separator = "chevron",
   size = "md",
   onNavigate,
-  "aria-label": ariaLabel = "面包屑导航",
+  "aria-label": ariaLabel = t("面包屑导航"),
   className = "",
 }: BreadcrumbsProps) {
   const reduce = useReduce();
@@ -331,7 +332,7 @@ export function Breadcrumbs({
                 transition={reduce ? { duration: 0 } : spring} className="relative flex shrink-0 items-center gap-0.5">
                 <Separator kind={separator} />
                 <FoldMenu key={sig} items={hidden} offset={1} onPick={(it, at, e) => onNavigate?.(it, at, e)}
-                  text={`显示其余 ${hidden.length} 项`} reduce={reduce} />
+                  text={t("显示其余 {0} 项", hidden.length)} reduce={reduce} />
               </motion.li>
             )];
           })}

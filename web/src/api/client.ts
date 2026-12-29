@@ -1,3 +1,4 @@
+import { errorMessage, t } from "../i18n/remote";
 import { isClient, readStored, writeLocal } from "./clientState";
 import { isPublicationAction } from "./publication";
 import { confirmedScheduleAction, schedulesPath } from "./schedules";
@@ -63,7 +64,7 @@ export class ApiError extends Error {
 }
 
 export function errorText(error: unknown) {
-  return error instanceof ApiError ? error.message : "无法完成请求，请重试。";
+  return error instanceof ApiError ? errorMessage(error.message) : t("无法完成请求，请重试。");
 }
 
 export const api = "/api/v1";
@@ -436,7 +437,7 @@ function checkCollaborationReceipt(write: Write, result: unknown) {
   const matches = item?.task_id && channelPath(item) + "/tasks/" + encodeURIComponent(item.task_id) + endpoint === write.path;
   if (matches && delegate && "status" in item && item.status === "budget_exhausted" && !item.id) {
     dismissWrite(write.key);
-    throw new ApiError(201, { code: "conflict", message: "委派未登记。" + (item.notice || "本次讨论预算已用尽。") });
+    throw new ApiError(201, { code: "conflict", message: t("委派未登记。{0}", item.notice || t("本次讨论预算已用尽。")) });
   }
   if (!matches || !item.id || !item.author_turn_id || !item.assignment_id || !body ||
       (delegate ? !("delegate_member_id" in item) || !body.delegate_member_id || item.delegate_member_id !== body.delegate_member_id ||

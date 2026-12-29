@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n";
+import { t } from "../../i18n/ui";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import { Avatar } from "../../Avatar";
@@ -48,30 +50,13 @@ type ProjectedRow = {
 
 function rowTime(row: Row) {
   if (row.elapsed !== undefined) return duration(row.elapsed);
-  if (row.point && row.end !== undefined) return "仅记录时刻";
-  return "耗时未知";
+  if (row.point && row.end !== undefined) return t("仅记录时刻");
+  return t("耗时未知");
 }
 
 function roundLabel(label: string, ordinal?: string) {
   return ordinal && label.endsWith(ordinal) ?
     <><span>{label.slice(0, -ordinal.length)}</span><span className="trace-ordinal">{ordinal}</span></> : label;
-}
-
-function stepBadge(step: Row, running = false) {
-  if (running) return "进行中";
-  if (step.kind === "result") return;
-  if (step.targets) return step.state;
-  if (step.failed) return "失败";
-  if (step.state === "结果待核对") return "待核对";
-  if (step.state === "进行中" || step.state === "等待执行" || step.state === "未见开始") return step.state;
-}
-
-function traceStateTone(state: string, failed?: boolean) {
-  if (failed || state.includes("失败") || state.includes("终止") || state.includes("受阻")) return "danger";
-  if (state.includes("待核对") || state.includes("等待") || state.includes("暂停") || state.includes("未知") || state.startsWith("未见")) return "warning";
-  if (state.includes("进行中") || state.includes("运行") || state.includes("启动")) return "brand";
-  if (state.includes("成功") || state.includes("完成")) return "success";
-  return "neutral";
 }
 
 function matchesFilter(row: Row, filter: string) {
@@ -113,7 +98,8 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
     "/api/v1/me/agent-runs/" + id(run.id) + "/trace" : undefined, true);
   const response = supplied ?? relations.data;
   const graph = measuredRun(run, response) ? response : undefined;
-  const overview = useMemo(() => graph && hasRelations(graph) ? collaborationTrace(graph) : undefined, [graph]);
+  const locale = useLocale();
+  const overview = useMemo(() => graph && hasRelations(graph) ? collaborationTrace(graph) : undefined, [graph, locale]);
   const entry = graph?.runs.find(item => item.id === chosen);
   const full = !!overview && !entry;
   const selectedID = full ? "" : entry?.id ?? run.id;
@@ -126,25 +112,25 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
   const trace = useMemo(() => {
     if (full) return overview;
     if (current && (!current.channel_id || entry)) return runTrace(current, entry);
-  }, [full, overview, current, entry]);
+  }, [full, overview, current, entry, locale]);
 
   const traceStatus = useMemo(() => {
     if (!trace) return undefined;
-    if (replaying) return { tone: "running" as const, label: "回放中" };
+    if (replaying) return { tone: "running" as const, label: t("回放中") };
     const states = full ? (graph?.runs.map(item => item.state) ?? []) : current ? [current.state] : [];
     if (states.some(state => state === "running" || state === "starting" || state === "cancel_requested")) {
-      return { tone: "running" as const, label: "进行中" };
+      return { tone: "running" as const, label: t("进行中") };
     }
     if (states.some(state => state === "failed" || state === "failed_reconciled")) {
-      return { tone: "failed" as const, label: "已失败" };
+      return { tone: "failed" as const, label: t("已失败") };
     }
     if (states.some(state => state === "aborted" || state === "aborted_after_crash")) {
-      return { tone: "neutral" as const, label: "已终止" };
+      return { tone: "neutral" as const, label: t("已终止") };
     }
-    if (states.some(state => state === "truncated")) return { tone: "neutral" as const, label: "输出截断" };
-    if (states.some(state => state === "unknown")) return { tone: "neutral" as const, label: "结果未知" };
-    if (states.some(state => state === "not_started")) return { tone: "neutral" as const, label: "未启动" };
-    return { tone: "done" as const, label: "已完成" };
+    if (states.some(state => state === "truncated")) return { tone: "neutral" as const, label: t("输出截断") };
+    if (states.some(state => state === "unknown")) return { tone: "neutral" as const, label: t("结果未知") };
+    if (states.some(state => state === "not_started")) return { tone: "neutral" as const, label: t("未启动") };
+    return { tone: "done" as const, label: t("已完成") };
   }, [trace, replaying, current, full, graph?.runs]);
 
   function inspect(id: string) {
@@ -184,38 +170,38 @@ export function TraceDialog({ trigger, run, context = standalone, graph: supplie
       <header className="trace-header">
         <span className="trace-title-group">
           <span className="trace-title-icon" aria-hidden="true"><Icon name="runs" size={15} /></span>
-          <h2 id={title}>追踪</h2>
+          <h2 id={title}>{t("追踪")}</h2>
           {traceStatus && <span className="trace-status" data-tone={traceStatus.tone}>
             {traceStatus.label}
           </span>}
         </span>
         {overview && <div className="trace-switch">
-          {!full && <Button type="button" variant="ghost" size="sm" onClick={() => inspect("")}><Icon name="back" size={14} />协作全程</Button>}
+          {!full && <Button type="button" variant="ghost" size="sm" onClick={() => inspect("")}><Icon name="back" size={14} />{t("协作全程")}</Button>}
           {current && <Avatar id={current.member_id} size={22} />}
-          <Select aria-label="切换追踪轮次" ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
-            <option value="">协作全程 已认领 {overview.choices.length} 轮</option>
+          <Select aria-label={t("切换追踪轮次")} ref={selector} value={selectedID} onChange={event => inspect(event.target.value)}>
+            <option value="">{t("协作全程 已认领 {0} 轮", overview.choices.length)}</option>
             {overview.choices.map((item, index) => {
               const name = graph?.runs[index].member_name;
-              return <option value={item.id} key={item.id}>{name && name.length > 8 ? `第 ${index + 1} 轮 ${name}` : item.label}</option>;
+              return <option value={item.id} key={item.id}>{name && name.length > 8 ? t("第 {0} 轮 {1}", index + 1, name) : item.label}</option>;
             })}
           </Select>
         </div>}
         <Input className="trace-find" size="sm" leadingIcon={<Icon name="search" size={15} />}
-          ref={search} type="search" aria-label="搜索步骤" aria-keyshortcuts="Control+f Meta+f"
-          placeholder="搜索步骤" value={query} disabled={!trace}
+          ref={search} type="search" aria-label={t("搜索步骤")} aria-keyshortcuts="Control+f Meta+f"
+          placeholder={t("搜索步骤")} value={query} disabled={!trace}
           onValueChange={value => { setQuery(value); setOpened(undefined); }}
-          trailing={query && <Button type="button" variant="icon" aria-label="清空步骤搜索"
+          trailing={query && <Button type="button" variant="icon" aria-label={t("清空步骤搜索")}
             onClick={clearSearch}><Icon name="close" size={14} /></Button>} />
-        <Button type="button" variant="icon" aria-label="关闭追踪"
+        <Button type="button" variant="icon" aria-label={t("关闭追踪")}
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></Button>
       </header>
       {trace ? <TraceBoard key={selectedID} context={context} trace={trace} files={shared ?? selectedFiles} query={query}
         opened={opened} setOpened={setOpened} inspect={inspect} run={current} memberLabel={label} onReplayState={setReplaying} /> :
         !graph && (relations.error || response) ? <EmptyState compact align="center" variant="error" className="trace-empty"
-          title="本轮追踪不可用，无法核对来源或查看权限。" /> :
+          title={t("本轮追踪不可用，无法核对来源或查看权限。")} /> :
         linked.error || linked.data ? <EmptyState compact align="center" variant="error" className="trace-empty"
-          title="无法查看该轮步骤，请返回协作全程。" /> :
-          <p className="trace-empty" role="status">正在读取本轮步骤…</p>}
+          title={t("无法查看该轮步骤，请返回协作全程。")} /> :
+          <p className="trace-empty" role="status">{t("正在读取本轮步骤…")}</p>}
     </div>
   </DialogSurface>;
 }
@@ -365,9 +351,9 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
   const showParent = !overview && !!run && rows.length > 0 && (!filter || fullMatches.length > 0);
   const parentExpanded = !collapsed || !!filter;
   const showSteps = !showParent || parentExpanded;
-  const ownerName = memberLabel || run?.member_name || "成员不可见";
+  const ownerName = memberLabel || run?.member_name || t("成员不可见");
   const cursor = Math.round(activeReplay ?? replaySpan);
-  const reading = replaySpan ? duration(cursor) : "时间不足";
+  const reading = replaySpan ? duration(cursor) : t("时间不足");
   const latestKey = visibleRows.length ? `${visibleRows.length}:${visibleRows[visibleRows.length - 1].row.id}` : "0";
   const atReplayStart = replaying && activeReplay === 0;
 
@@ -470,15 +456,15 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
     <div ref={scrollArea} className="trace-scroll" onWheel={handleScrollWheel} onScroll={handleScroll}>
       <div ref={axisRow} className="trace-axis">
         <span className="trace-axis-label">
-          <Icon name="runs" size={14} />步骤
-          {filter && rows.length ? <small>匹配 {fullMatches.length} / {rows.length}</small> : null}
-          {trace.observed && <span className="trace-scale-basis">按已记录的时间范围</span>}
+          <Icon name="runs" size={14} />{t("步骤")}
+          {filter && rows.length ? <small>{t("匹配 {0} / {1}", fullMatches.length, rows.length)}</small> : null}
+          {trace.observed && <span className="trace-scale-basis">{t("按已记录的时间范围")}</span>}
         </span>
         {clock ? <div ref={axisTrack} className="trace-axis-ticks">{ticks.map(tick => <span key={tick}>{duration(clock * tick)}</span>)}</div> :
-          <span className="trace-no-scale">未记录时间范围</span>}
-        <span>时长</span>
+          <span className="trace-no-scale">{t("未记录时间范围")}</span>}
+        <span>{t("时长")}</span>
       </div>
-      <ol ref={timeline} className="trace-rows" aria-label="实际步骤">
+      <ol ref={timeline} className="trace-rows" aria-label={t("实际步骤")}>
         {showParent && run && <li className="trace-parent-item" role="presentation" data-running={replaying || undefined}>
           <button type="button" className="trace-row trace-parent-row" aria-expanded={parentExpanded}
             onClick={() => { if (!filter) setCollapsed(value => !value); }}>
@@ -503,10 +489,10 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
           const hasErrorDetail = item.failed && !!step.error;
           const expandable = !!multiTargets || hasErrorDetail;
           const isOpen = expandable && opened === step.id;
-          const badge = stepBadge(step, item.running);
+          const badge = item.running ? t("进行中") : step.badge;
           const caption = <>
             <span className="trace-caption" title={step.name}>{roundLabel(step.name, step.ordinal)}</span>
-            {badge && <small className="trace-state" data-tone={traceStateTone(badge, item.failed)}>{badge}</small>}
+            {badge && <small className="trace-state" data-tone={item.running ? "brand" : step.tone}>{badge}</small>}
           </>;
           const content = <>
             <span className="trace-name">
@@ -519,7 +505,7 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
             </span>
             <span className="trace-time" data-running={item.running || undefined}>
               {item.running ? duration(Math.round(item.elapsed ?? 0)) : rowTime(step)}
-              {activeLongest === step && <small className="trace-slowest">最慢</small>}
+              {activeLongest === step && <small className="trace-slowest">{t("最慢")}</small>}
             </span>
           </>;
           return <li key={step.id} data-kind={step.kind} data-failed={item.failed || undefined}
@@ -532,9 +518,9 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
             </button> : <div className="trace-row">
               {content}
             </div>}
-            {isOpen && hasErrorDetail && <pre className="trace-step-error" aria-label="错误详情">{step.error}</pre>}
-            {isOpen && multiTargets && <div className="trace-targets" role="group" aria-label="查看本轮步骤">
-              <span className="trace-targets-label">查看本轮步骤</span>
+            {isOpen && hasErrorDetail && <pre className="trace-step-error" aria-label={t("错误详情")}>{step.error}</pre>}
+            {isOpen && multiTargets && <div className="trace-targets" role="group" aria-label={t("查看本轮步骤")}>
+              <span className="trace-targets-label">{t("查看本轮步骤")}</span>
               <div className="trace-targets-list">
                 {multiTargets.map(target => <Button key={target.id} type="button" variant="secondary" size="sm" aria-label={target.label}
                   onClick={() => inspect(target.id)}>
@@ -546,38 +532,38 @@ function TraceBoard({ context, trace, files, run, memberLabel, query, opened, se
         })}
       </ol>
       {!rows.length ? <EmptyState compact align="center" variant="no-results" className="trace-empty"
-        announce={false} title="本轮没有公开步骤" /> :
+        announce={false} title={t("本轮没有公开步骤")} /> :
         filter && !fullMatches.length ? <EmptyState compact align="center" variant="no-results" className="trace-empty"
-          announce={false} title={<><span>没有匹配的步骤</span>，清空搜索可查看全部。</>} /> : null}
+          announce={false} title={<><span>{t("没有匹配的步骤")}</span>{t("，清空搜索可查看全部。")}</>} /> : null}
     </div>
     <footer className="trace-playback">
-      <div className="trace-replay-controls" role="group" aria-label="时间轴回放" aria-describedby={replaySpan ? undefined : reason}>
+      <div className="trace-replay-controls" role="group" aria-label={t("时间轴回放")} aria-describedby={replaySpan ? undefined : reason}>
         <Button type="button" variant="secondary" size="sm" className="trace-replay-play" disabled={!replaySpan} onClick={togglePlay}>
           <Icon name={playing ? "pause" : "resume"} size={14} />
-          {playing ? "暂停" : replaying ? "继续" : "回放"}
+          {playing ? t("暂停") : replaying ? t("继续") : t("回放")}
         </Button>
-        <Button type="button" variant="icon" disabled={!replaySpan} aria-label="从头重放" onClick={restartReplay}>
+        <Button type="button" variant="icon" disabled={!replaySpan} aria-label={t("从头重放")} onClick={restartReplay}>
           <Icon name="restart" size={14} />
         </Button>
-        {replaying && <Button type="button" variant="icon" aria-label="结束重放" onClick={stopReplay}>
+        {replaying && <Button type="button" variant="icon" aria-label={t("结束重放")} onClick={stopReplay}>
           <Icon name="stop" size={13} />
         </Button>}
-        <Select aria-label="回放速度" value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
+        <Select aria-label={t("回放速度")} value={speed} disabled={!replaySpan} onChange={event => setSpeed(Number(event.target.value))}>
           {replaySpeeds.map(option => <option key={option} value={option}>{option}×</option>)}
         </Select>
-        <input type="range" aria-label="回放位置" min={0} max={replaySpan} value={cursor} disabled={!replaySpan}
+        <input type="range" aria-label={t("回放位置")} min={0} max={replaySpan} value={cursor} disabled={!replaySpan}
           aria-valuetext={reading} onPointerDown={() => setPlaying(false)}
           onChange={event => seekReplay(event.target.valueAsNumber)} />
         <span className="trace-replay-time" id={reason}>{reading}</span>
       </div>
-      <div className="trace-legend" role="group" aria-label={filter ? "原时间线图例" : "时间线图例"}>
-        {filter && <small aria-hidden="true">原时间线图例</small>}
-        <span hidden={!rows.some(row => row.kind === "model" || row.kind === "run")} className="trace-model">{overview ? "运行" : "调用模型"}</span>
-        <span hidden={!rows.some(row => row.kind === "tool")} className="trace-tool">调用工具</span>
-        <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">交接</span>
-        <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">等待</span>
-        <span hidden={!errors.length} className="trace-failed">失败</span>
-        {replaying && <span className="trace-running-legend">进行中</span>}
+      <div className="trace-legend" role="group" aria-label={filter ? t("原时间线图例") : t("时间线图例")}>
+        {filter && <small aria-hidden="true">{t("原时间线图例")}</small>}
+        <span hidden={!rows.some(row => row.kind === "model" || row.kind === "run")} className="trace-model">{overview ? t("运行") : t("调用模型")}</span>
+        <span hidden={!rows.some(row => row.kind === "tool")} className="trace-tool">{t("调用工具")}</span>
+        <span hidden={!rows.some(row => row.kind === "handoff")} className="trace-handoff">{t("交接")}</span>
+        <span hidden={!rows.some(row => row.kind === "wait")} className="trace-wait">{t("等待")}</span>
+        <span hidden={!errors.length} className="trace-failed">{t("失败")}</span>
+        {replaying && <span className="trace-running-legend">{t("进行中")}</span>}
       </div>
     </footer>
   </>;

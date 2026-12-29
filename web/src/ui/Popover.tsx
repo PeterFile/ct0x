@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import {
   cloneElement,
   useCallback,
@@ -84,7 +85,7 @@ export function Popover({
   title,
   description,
   showClose = false,
-  closeLabel = "关闭",
+  closeLabel = t("关闭"),
   placement = "bottom",
   align = "center",
   avoidCollisions = true,

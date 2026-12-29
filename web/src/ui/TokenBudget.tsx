@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import {
   useCallback,
   useEffect,
@@ -110,15 +111,15 @@ function defaultFormatTotalSuffix(limitText: string): ReactNode {
 }
 
 function defaultFormatUsedPercent(percent: number): ReactNode {
-  return `已用 ${percent}%`;
+  return t("已用 {0}%", percent);
 }
 
 function defaultFormatAlertLabel(threshold: number): ReactNode {
-  return `预警阈值 ${threshold}%`;
+  return t("预警阈值 {0}%", threshold);
 }
 
 function defaultFormatAlertSummary(pastCount: number, overCount: number): ReactNode {
-  return `${pastCount} 项达预警，${overCount} 项超额`;
+  return t("{0} 项达预警，{1} 项超额", pastCount, overCount);
 }
 
 function resolveColor(index: number): string {
@@ -295,7 +296,7 @@ export function TokenDistribution({ parts, total, formatValue = defaultFormatVal
     }] : []);
     return <BudgetSegments segments={segments} reduce={reduce} />;
   }
-  return <dl className="ui-token-budget-list" aria-label="Token 构成">
+  return <dl className="ui-token-budget-list" aria-label={t("Token 构成")}>
     {parts.map(({ name, value }, index) => {
       const percent = value !== undefined && total > 0 ? value / total * 100 : undefined;
       const color = resolveColor(index);
@@ -305,7 +306,7 @@ export function TokenDistribution({ parts, total, formatValue = defaultFormatVal
           {name}
         </dt>
         <dd>
-          <span className="ui-token-budget-entry-ratio">{value === undefined ? "未知" : formatValue(value)}</span>
+          <span className="ui-token-budget-entry-ratio">{value === undefined ? t("未知") : formatValue(value)}</span>
           {percent !== undefined && <span className="ui-token-budget-badge">{formatProgressPercent(percent)}</span>}
           {percent !== undefined && <div className="ui-token-budget-row-track" aria-hidden="true">
             <motion.div className="ui-token-budget-row-fill" initial={false}
@@ -351,8 +352,8 @@ function GroupedBudget({
   formatUsedPercent = defaultFormatUsedPercent,
   formatAlertLabel = defaultFormatAlertLabel,
   formatAlertSummary = defaultFormatAlertSummary,
-  overLabel = "超额",
-  sliderAriaLabel = "预警阈值",
+  overLabel = t("超额"),
+  sliderAriaLabel = t("预警阈值"),
   className = "",
 }: TokenBudgetProps & { reduce: boolean }) {
   const uid = useId();

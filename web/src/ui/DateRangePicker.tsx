@@ -1,3 +1,5 @@
+import { getLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
@@ -103,7 +105,7 @@ function MonthSlide({ children, direction, cursor }: { children: ReactNode; dire
 
 export function DateRangePicker(props: DateRangePickerProps) {
   const {
-    label, locale = "zh-CN", isDateDisabled, marks, disabled, className = "",
+    label, locale = getLocale(), isDateDisabled, marks, disabled, className = "",
   } = props;
   const today = validDay(props.today) ? props.today : localDay();
   const min = validDay(props.min) ? props.min : "0001-01-01";
@@ -121,8 +123,8 @@ export function DateRangePicker(props: DateRangePickerProps) {
   const last = start ? "" : to;
   const crossYear = first && last && first.slice(0, 4) !== last.slice(0, 4);
   const short = crossYear ? format.full : format.day;
-  const caption = props.mode === "single" ? validDay(first) ? format.single.format(new Date(first)) : "选择日期" :
-    !first && !last ? "选择日期范围" :
+  const caption = props.mode === "single" ? validDay(first) ? format.single.format(new Date(first)) : t("选择日期") :
+    !first && !last ? t("选择日期范围") :
       `${validDay(first) ? short.format(new Date(first)) : "…"} – ${validDay(last) ? short.format(new Date(last)) : "…"}`;
 
   function close(restore: boolean, exit: CalendarState["exit"] = "cancel") {
@@ -252,7 +254,7 @@ export function DateRangePicker(props: DateRangePickerProps) {
     };
     return <motion.div ref={popover} id={id} role="dialog" aria-label={label} aria-hidden={!open} inert={!open}
       className="ui-kit ui-date-popover" tabIndex={-1} onKeyDown={escape}
-      aria-description="方向键移动日期，Page Up 和 Page Down 翻月，Esc 取消。"
+      aria-description={t("方向键移动日期，Page Up 和 Page Down 翻月，Esc 取消。")}
       initial={reduce ? false : { opacity: 0, scale: 0.96, y: -4 }}
       animate={exit ? { opacity: 0, scale: 0.96, y: -4 } : { opacity: 1, scale: 1, y: 0 }}
       transition={exit ? { duration: 0.11, delay: exit === "select" && props.mode === "range" ? 0.22 : 0 } :
@@ -260,9 +262,9 @@ export function DateRangePicker(props: DateRangePickerProps) {
       onAnimationComplete={() => { if (exit) setCalendar(value => value?.exit ? undefined : value); }}>
       <header>
         <div className="ui-date-month" aria-live="polite">{slide(title)}</div>
-        <button type="button" aria-label="上个月" disabled={!before || before < min}
+        <button type="button" aria-label={t("上个月")} disabled={!before || before < min}
           onClick={() => move(shift(monthAnchor, 0, -1))}><ChevronLeft aria-hidden size={18} strokeWidth={1.6} /></button>
-        <button type="button" aria-label="下个月" disabled={!after || after > max}
+        <button type="button" aria-label={t("下个月")} disabled={!after || after > max}
           onClick={() => move(shift(monthAnchor, 0, 1))}><ChevronRight aria-hidden size={18} strokeWidth={1.6} /></button>
       </header>
       <div className="ui-date-week" aria-hidden>{format.weekdays.map((day, index) => <span key={index}>{day}</span>)}</div>

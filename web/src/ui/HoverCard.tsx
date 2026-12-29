@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import {
   cloneElement,
   createContext,
@@ -76,7 +77,6 @@ type TriggerElementProps = HTMLAttributes<HTMLElement> & {
 
 const GAP = 8;
 const VIEWPORT_MARGIN = 8;
-const DEFAULT_ARIA_LABEL = "预览卡片";
 const INTERACTIVE_TAGS = new Set(["a", "button", "input", "select", "textarea", "summary"]);
 const INTERACTIVE_ROLES = new Set([
   "application", "button", "checkbox", "combobox", "gridcell", "link", "listbox",
@@ -875,7 +875,7 @@ export function HoverCard({
           <HoverCardPanel
             key="hover-card"
             id={panelId}
-            ariaLabel={ariaLabel ?? DEFAULT_ARIA_LABEL}
+            ariaLabel={ariaLabel ?? t("预览卡片")}
             className={className}
             width={width}
             placement={placement}

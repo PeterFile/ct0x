@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useId, useImperativeHandle, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
@@ -51,7 +52,7 @@ function ClearButton({ clear, ref }: { clear: () => void; ref?: Ref<HTMLButtonEl
     <motion.button
       ref={ref}
       type="button"
-      aria-label="清除"
+      aria-label={t("清除")}
       onClick={clear}
       {...pop}
       className="grid size-6 shrink-0 place-items-center rounded-full text-fg-subtle transition-colors hover:bg-muted hover:text-fg outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
@@ -217,7 +218,7 @@ export function Input({
       </AnimatePresence>
       {state === "success" && (
         <span id={okId} className="sr-only">
-          已通过验证
+          {t("已通过验证")}
         </span>
       )}
       {error && <span className="sr-only" role="alert">{error}</span>}

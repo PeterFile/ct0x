@@ -1,3 +1,4 @@
+import { errorMessage, t } from "../../i18n/remote";
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from "react";
 import type {
   DiffPreview,
@@ -15,7 +16,7 @@ import { Icon, type IconName } from "../../Icon";
 import { Button } from "../../ui/Button";
 import { useDialogEntry } from "../../ui/Dialog";
 import { Data } from "../../ui/ReadState";
-import { id, query, type ApiRequest, type PanelContext } from "../operations/shared";
+import { failure, id, query, type ApiRequest, type PanelContext } from "../operations/shared";
 import { DiffStat, SignedCounts, splitFilePath } from "./DiffStat";
 import { extractDiffPreview } from "./diffPreview";
 import { useAnimatedCount } from "./useAnimatedCount";
@@ -23,7 +24,7 @@ import { useWorkspaceChanges } from "./useWorkspaceChanges";
 import { WorkspaceFileDialog } from "./WorkspaceFileDialog";
 import "./live-changes.css";
 
-const actions: Record<LiveChangeAction, { label: string; icon: IconName; tone: BadgeTone }> = {
+const actions = {
   editing: { label: "编辑中", icon: "write", tone: "accent" },
   edited: { label: "已编辑", icon: "write", tone: "neutral" },
   creating: { label: "新建中", icon: "filePlus", tone: "accent" },
@@ -31,7 +32,7 @@ const actions: Record<LiveChangeAction, { label: string; icon: IconName; tone: B
   deleting: { label: "删除中", icon: "fileMinus", tone: "accent" },
   deleted: { label: "已删除", icon: "fileMinus", tone: "danger" },
   reverted: { label: "已还原", icon: "restart", tone: "neutral" },
-};
+} as const satisfies Record<LiveChangeAction, { label: string; icon: IconName; tone: BadgeTone }>;
 
 function isActiveAction(action: LiveChangeAction) {
   return action === "editing" || action === "creating" || action === "deleting";
@@ -119,10 +120,9 @@ function RowPreview({
       },
       cause => {
         if (controller.signal.aborted) return;
-        const message = typeof cause === "object" && cause !== null && "problem" in cause
-          ? (cause as { problem?: { message?: string } }).problem?.message || "无法读取差异预览。"
-          : "无法读取差异预览。";
-        setFetched({ key: fetchId, error: message, loading: false });
+        const message = failure(cause).problem?.message;
+        const description = message ? errorMessage(message) : t("无法读取差异预览。");
+        setFetched({ key: fetchId, error: description, loading: false });
       },
     );
     return () => controller.abort();
@@ -132,12 +132,12 @@ function RowPreview({
   const preview = file.preview ?? currentFetch?.preview;
   const lines = preview?.lines ?? [];
   const label = file.action === "reverted"
-    ? "已还原至变更前状态"
+    ? t("已还原至变更前状态")
     : file.binary
-      ? "二进制文件"
+      ? t("二进制文件")
       : preview?.start_line
-        ? `最近变更 · 第 ${preview.start_line} 行起`
-        : "最近变更";
+        ? t("最近变更 · 第 {0} 行起", preview.start_line)
+        : t("最近变更");
 
   return <div className="live-changes-preview-body">
     <div className="live-changes-preview-bar">
@@ -151,14 +151,14 @@ function RowPreview({
           onOpenFile(event.currentTarget);
         }}
       >
-        打开文件
+        {t("打开文件")}
       </Button>
     </div>
-    {currentFetch?.loading ? <p className="live-changes-preview-note" role="status">正在读取变更片段…</p> :
+    {currentFetch?.loading ? <p className="live-changes-preview-note" role="status">{t("正在读取变更片段…")}</p> :
       currentFetch?.error ? <p className="live-changes-preview-note" role="alert">{currentFetch.error}</p> :
-      file.binary ? <p className="live-changes-preview-note">二进制文件无法显示文本片段。</p> :
-      file.action === "reverted" ? <p className="live-changes-preview-note">此文件修改已撤销，不再计入总计行数。</p> :
-      lines.length > 0 ? <div className="live-changes-snippet" role="region" aria-label={`${file.path} 最近变更片段`}>
+      file.binary ? <p className="live-changes-preview-note">{t("二进制文件无法显示文本片段。")}</p> :
+      file.action === "reverted" ? <p className="live-changes-preview-note">{t("此文件修改已撤销，不再计入总计行数。")}</p> :
+      lines.length > 0 ? <div className="live-changes-snippet" role="region" aria-label={t("{0} 最近变更片段", file.path)}>
         <table className="live-changes-code">
           <tbody>
             {lines.map((line, index) => {
@@ -172,7 +172,7 @@ function RowPreview({
             })}
           </tbody>
         </table>
-      </div> : <EmptyState compact announce={false} variant="no-results" title="暂无可显示的文本片段。" />}
+      </div> : <EmptyState compact announce={false} variant="no-results" title={t("暂无可显示的文本片段。")} />}
   </div>;
 }
 
@@ -237,10 +237,10 @@ function LiveChangeRow({
           </span>
         </span>
         <span className="live-changes-action">
-          <Badge size="sm" className="live-changes-badge" data-action={file.action} tone={action.tone}>{action.label}</Badge>
+          <Badge size="sm" className="live-changes-badge" data-action={file.action} tone={action.tone}>{t(action.label)}</Badge>
         </span>
         <span className="live-changes-lines">
-          {file.binary ? <span className="live-changes-binary">二进制</span> : <>
+          {file.binary ? <span className="live-changes-binary">{t("二进制")}</span> : <>
             <SignedCounts additions={displayAdd} deletions={displayDel} struck={reverted} />
             <DiffStat additions={displayAdd} deletions={displayDel} scale="magnitude" maxTotal={maxTotal} muted={reverted} />
           </>}
@@ -338,29 +338,29 @@ export function LiveChangesView({
   const displayDel = useAnimatedCount(totals.deletions, shouldAnimateTotals);
 
   const heading = historicalMode && focusedRun
-    ? (focusedRun.member_name || "历史轮次")
+    ? (focusedRun.member_name || t("历史轮次"))
     : effective?.is_git && effective.branch
       ? effective.branch
-      : effective?.member_name || "当前变更";
+      : effective?.member_name || t("当前变更");
 
   const statusTone = effective?.live ? "working" : files.length > 0 ? "done" : "idle";
   const statusText = effective?.live
-    ? "进行中"
+    ? t("进行中")
     : historicalMode
-      ? "历史轮次"
+      ? t("历史轮次")
       : effective?.is_git
-        ? (files.length > 0 ? "当前分支" : "工作区干净")
-        : (files.length > 0 ? "已完成" : "");
+        ? (files.length > 0 ? t("当前分支") : t("工作区干净"))
+        : (files.length > 0 ? t("已完成") : "");
 
-  return <section className="live-changes" aria-label="实时变更列表">
-    {historicalMode && focusedRun && <AlertBanner size="sm" title="正在查看聊天历史轮次的变更"
-      action={{ label: "返回当前变更", onClick: () => {
+  return <section className="live-changes" aria-label={t("实时变更列表")}>
+    {historicalMode && focusedRun && <AlertBanner size="sm" title={t("正在查看聊天历史轮次的变更")}
+      action={{ label: t("返回当前变更"), onClick: () => {
         setHistoricalMode(false);
         setSelectedKey(undefined);
         onClearFocus?.();
       } }} />}
 
-    <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label="变更">
+    <Data loading={loading && !historicalMode} error={!historicalMode ? error : undefined} data={effective} retry={onRetry} label={t("变更")}>
       {effective && <>
         <header className="live-changes-header">
           <div className="live-changes-title-row">
@@ -373,19 +373,19 @@ export function LiveChangesView({
           </div>
           <p className="live-changes-totals">
             {totals.count > 0 ? <>
-              <span>{totals.count} 个文件已变更</span>
+              <span>{t("{0} 个文件已变更", totals.count)}</span>
               <span className="live-changes-sep" aria-hidden="true">·</span>
               <SignedCounts additions={displayAdd} deletions={displayDel} />
-            </> : effective.live ? <span>尚无文件变更</span> : <span>暂无文件变更</span>}
-            {effective.partial && <Badge size="sm" tone="warning">部分记录</Badge>}
+            </> : effective.live ? <span>{t("尚无文件变更")}</span> : <span>{t("暂无文件变更")}</span>}
+            {effective.partial && <Badge size="sm" tone="warning">{t("部分记录")}</Badge>}
           </p>
         </header>
 
         {files.length > 0 ? <>
           <div className="live-changes-columns" aria-hidden="true">
-            <span>文件</span>
-            <span>操作</span>
-            <span>行数</span>
+            <span>{t("文件")}</span>
+            <span>{t("操作")}</span>
+            <span>{t("行数")}</span>
           </div>
           <ul className="live-changes-list">
             {files.map(file => <LiveChangeRow
@@ -406,8 +406,8 @@ export function LiveChangesView({
             />)}
           </ul>
         </> : <EmptyState compact variant="no-results"
-          title={effective.live ? "Agent 正在运行，写入文件后会在此实时展示。" :
-            effective.is_git ? "当前 Git 分支工作区暂无未提交变更。" : "本轮暂无文件变更。"} />}
+          title={effective.live ? t("Agent 正在运行，写入文件后会在此实时展示。") :
+            effective.is_git ? t("当前 Git 分支工作区暂无未提交变更。") : t("本轮暂无文件变更。")} />}
       </>}
     </Data>
 

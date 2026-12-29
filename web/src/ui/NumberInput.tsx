@@ -1,3 +1,5 @@
+import { getLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { Minus, Plus } from "lucide-react";
@@ -57,7 +59,7 @@ export function NumberInput({
   unit,
   prefix,
   formatOptions,
-  locale = "en-US",
+  locale = getLocale(),
   variant = "split",
   size = "md",
   label,
@@ -86,7 +88,7 @@ export function NumberInput({
   const raw = value ?? own;
   const current = native || raw === undefined ? raw : clamp(raw);
   const [draft, setDraft] = useState<string | null>(null);
-  const [validation, setValidation] = useState("");
+  const [validation, setValidation] = useState<"min" | "max" | "step" | "number" | "">("");
   const input = useRef<HTMLInputElement>(null);
   const arrives = useRef(false);
   const composing = useRef(false);
@@ -157,10 +159,7 @@ export function NumberInput({
   const validate = (field: HTMLInputElement) => {
     const validity = field.validity;
     if (validity.valid) return;
-    if (validity.rangeUnderflow) setValidation(`请输入不小于 ${min} 的数值。`);
-    else if (validity.rangeOverflow) setValidation(`请输入不大于 ${max} 的数值。`);
-    else if (validity.stepMismatch) setValidation(step === 1 ? "请输入整数。" : `请按 ${step} 的步长输入。`);
-    else setValidation("请输入数值。");
+    setValidation(validity.rangeUnderflow ? "min" : validity.rangeOverflow ? "max" : validity.stepMismatch ? "step" : "number");
   };
 
   const commit = (field: HTMLInputElement) => {
@@ -223,7 +222,10 @@ export function NumberInput({
   };
 
   const invalid = Boolean(error || validation);
-  const message = error || validation || hint;
+  const message = error || (validation === "min" ? t("请输入不小于 {0} 的数值。", min) :
+    validation === "max" ? t("请输入不大于 {0} 的数值。", max) :
+    validation === "step" ? step === 1 ? t("请输入整数。") : t("请按 {0} 的步长输入。", step) :
+    validation === "number" ? t("请输入数值。") : hint);
   const spinValue = native ? number : current;
   const atMin = spinValue !== undefined && spinValue <= min;
   const atMax = spinValue !== undefined && spinValue >= max;
@@ -259,7 +261,7 @@ export function NumberInput({
       }}
       className={btn}
     >
-      <span className="sr-only">{d > 0 ? "增加" : "减少"}{what}</span>
+      <span className="sr-only">{t(d > 0 ? "增加{0}" : "减少{0}", what ?? "").trimEnd()}</span>
       {d > 0 ? <Plus size={s.icon} strokeWidth={1.5} /> : <Minus size={s.icon} strokeWidth={1.5} />}
     </motion.button>;
   };

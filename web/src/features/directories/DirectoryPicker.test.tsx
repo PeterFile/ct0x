@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import { ApiError } from "../../api/client";
 import type { ApiRequest } from "../../api/client";
 import { useState } from "react";
@@ -232,4 +233,17 @@ it("目录退出时立即回到同一入口，再次浏览不沿用未提交地�
   expect(within(current).getByLabelText("绝对路径")).toHaveValue(home);
   fireEvent.click(within(current).getByRole("button", { name: "选择当前目录" }));
   expect(select).toHaveBeenCalledExactlyOnceWith(home);
+});
+
+it("英文目录选择器原样显示包含中文和占位符的本地路径", async () => {
+  const path = "/Users/local/项目 {0}/$1";
+  await setLocale("en-US");
+  try {
+    render(<DirectoryField label="Project folder" path={path} onSelect={vi.fn()} />);
+    expect(screen.getByRole("textbox", { name: "Project folder (required)" })).toHaveValue(path);
+    expect(screen.getByText("Selected folder: " + path)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Browse local folders" })).toBeEnabled();
+  } finally {
+    await setLocale("zh-CN");
+  }
 });

@@ -1,3 +1,5 @@
+import { t } from "../../i18n/remote";
+import { useLocale } from "../../i18n";
 import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, channelPath, errorText, pendingWrites, request, subscribeJournal } from "../../api/client";
 import { directChatsPath, directPath } from "../../api/directChats";
@@ -27,12 +29,12 @@ function conversations(index: ConversationIndex, projects: ProjectSummary[], cha
       const scope = { project_id: channel.project_id, channel_id: channel.id };
       const project = byProject.get(channel.project_id);
       const readOnly = !project || !!(project.archived_at || channel.archived_at);
-      const detail = [project?.name, !project ? "项目不可用" : readOnly ? "已归档" : "频道"].filter(Boolean).join(" · ");
+      const detail = [project?.name, !project ? t("项目不可用") : readOnly ? t("已归档") : t("频道")].filter(Boolean).join(" · ");
       rows.push({ path: channelPath(scope), scope, title: channel.name, detail, pinned, readOnly });
     } else {
       const chat = direct.get(direct_chat_id);
       if (!chat) continue;
-      const detail = [chat.project_name, chat.branch ? "分支" : "私聊", chat.bot_name, chat.read_only && "历史"].filter(Boolean).join(" · ");
+      const detail = [chat.project_name, chat.branch ? t("分支") : t("私聊"), chat.bot_name, chat.read_only && t("历史")].filter(Boolean).join(" · ");
       rows.push({ path: directPath(chat.id), chat, title: chat.title, detail, pinned, readOnly: !!chat.read_only });
     }
   }
@@ -54,7 +56,7 @@ function BotPicker({ bots, online, open, close }: {
     if (busy || !online || bot.primary_unavailable) return;
     const path = api + "/bots/" + encodeURIComponent(bot.id) + "/primary-chat";
     if (!bot.primary_chat_id && pendingWrites().some(write => write.path === path)) {
-      setFailure("主会话写入待确认，请先核对结果。");
+      setFailure(t("主会话写入待确认，请先核对结果。"));
       return;
     }
     setBusy(bot.id);
@@ -69,11 +71,11 @@ function BotPicker({ bots, online, open, close }: {
       setBusy("");
     }
   }
-  return <Dialog {...dialog} title="打开 Bot 私聊" icon={<Icon name="bots" size={18} />} busy={!!busy}>
-    {!bots.length && <EmptyState compact title="暂无 Bot" description="请先在主机上添加 Bot。" />}
+  return <Dialog {...dialog} title={t("打开 Bot 私聊")} icon={<Icon name="bots" size={18} />} busy={!!busy}>
+    {!bots.length && <EmptyState compact title={t("暂无 Bot")} description={t("请先在主机上添加 Bot。")} />}
     {bots.map(bot => <Button key={bot.id} variant="link" className="client-row" disabled={!online || !!busy || bot.primary_unavailable}
       onClick={() => void choose(bot)}>
-      <Icon name="thread" size={16} /><span>{bot.name}{bot.primary_unavailable && <small>主会话暂不可用</small>}</span>
+      <Icon name="thread" size={16} /><span>{bot.name}{bot.primary_unavailable && <small>{t("主会话暂不可用")}</small>}</span>
       <Icon name="chevronRight" size={16} />
     </Button>)}
     {failure && <p role="alert">{failure}</p>}
@@ -84,6 +86,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
   renderHost: (offline: boolean) => ReactNode; onHosts: () => void; verify: () => void;
 }) {
   useIconTips();
+  const locale = useLocale();
   const [selection, select] = useState("");
   const events = useEvents(extractChannelScope(selection));
   const { status, changes } = events;
@@ -97,7 +100,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
   const projects = useCatalog<ProjectSummary>(subscribed ? api + "/projects" : "", projectRevision + revision);
   const chats = useCatalog<DirectChat>(subscribed ? directChatsPath : "", directRevision + revision);
   const data = useMemo(() => index.data && projects.data && chats.data ? conversations(index.data, projects.data, chats.data) : undefined,
-    [index.data, projects.data, chats.data]);
+    [index.data, projects.data, chats.data, locale]);
   const error = index.error || projects.error || chats.error;
   useEffect(() => {
     if (status === "offline" && !document.hidden) verify();
@@ -115,23 +118,23 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
     return () => window.removeEventListener("aw:remote-confirmed", refresh);
   }, [refresh]);
 
-  const notice = status === "offline" ? "连接中断，正在重连。当前内容可能已过期。" : error || inbox.error;
+  const notice = status === "offline" ? t("连接中断，正在重连。当前内容可能已过期。") : error || inbox.error;
   return <main className="client-workspace client-active" data-selected={!!current}>
     <RemoteWrites online={online} />
     <aside>
       <header>
-        <h1>会话</h1>
-        <Button variant="icon" aria-label="打开 Bot 私聊" data-tip="开私聊" disabled={!data || !online} onClick={() => setPicker(true)}>
+        <h1>{t("会话")}</h1>
+        <Button variant="icon" aria-label={t("打开 Bot 私聊")} data-tip={t("开私聊")} disabled={!data || !online} onClick={() => setPicker(true)}>
           <Icon name="plus" size={16} />
         </Button>
         {!current && <RemoteActions changes={changes} online={online} onSelect={select} />}
-        <Button variant="link" onClick={onHosts}>切换主机</Button>
+        <Button variant="link" onClick={onHosts}>{t("切换主机")}</Button>
       </header>
       {renderHost(status === "offline")}
-      <nav aria-label="会话">
+      <nav aria-label={t("会话")}>
         {notice && data && <p role="status">{notice}</p>}
-        {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: "重试", onClick: refresh }} />
-          : !data ? <p role="status">{notice || "正在读取会话…"}</p> : !data.rows.length ? <EmptyState compact title="暂无会话" />
+        {!data && error ? <EmptyState compact variant="error" title={error} primaryAction={{ label: t("重试"), onClick: refresh }} />
+          : !data ? <p role="status">{notice || t("正在读取会话…")}</p> : !data.rows.length ? <EmptyState compact title={t("暂无会话")} />
           : data.rows.map(row => {
             const unread = row.chat ? row.chat.unread : summary.channelUnread.get(row.path);
             return <Button key={row.path} variant="link" className="client-row" aria-current={row === current ? "page" : undefined}
@@ -139,7 +142,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
               <Icon name={row.scope ? "hash" : row.chat.branch ? "reply" : "thread"} size={16} />
               <span>{row.title}<small>{row.detail}</small></span>
               <span className="client-count">
-                {!!unread && <small aria-label={unread + " 条未读"}>{unread}</small>}
+                {!!unread && <small aria-label={t("{0} 条未读", unread)}>{unread}</small>}
                 {row.pinned && <Icon name="pin" size={14} />}
               </span>
             </Button>;
@@ -151,7 +154,7 @@ export function RemoteWorkspace({ renderHost, onHosts, verify }: {
       back={() => {
         select("");
         requestAnimationFrame(() => trigger.current?.focus());
-      }} /> : <div className="client-center"><EmptyState title="选择会话查看消息" /></div>}
+      }} /> : <div className="client-center"><EmptyState title={t("选择会话查看消息")} /></div>}
     {picker && <BotPicker bots={data?.bots ?? []} online={online} close={() => setPicker(false)}
       open={path => { select(path); refresh(); }} />}
   </main>;

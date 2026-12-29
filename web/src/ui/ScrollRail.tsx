@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { observeAutoHide, scrollRailMedia, scrollRevealMs, scrollThumb } from "./scrollThumb";
 import "./scroll-rail.css";
@@ -177,7 +178,7 @@ export function ScrollRail(props: Props) {
       <div className="scroll-thumb" ref={thumb} />
       {markers.map((mark, index) => <button key={mark.id} type="button" tabIndex={index === 0 ? 0 : -1}
         className="scroll-mark" style={{ top: mark.top, height: mark.height }}
-        aria-label={mode === "turn" ? `跳转到第 ${index + 1} 轮提问` : `跳转到第 ${index + 1} 条搜索结果`}
+        aria-label={mode === "turn" ? t("跳转到第 {0} 轮提问", index + 1) : t("跳转到第 {0} 条搜索结果", index + 1)}
         onPointerEnter={() => preview(mark)} onFocus={() => preview(mark)}
         onPointerLeave={() => { hint.current!.hidden = true; }} onBlur={() => { hint.current!.hidden = true; }}
         onMouseDown={event => event.preventDefault()}

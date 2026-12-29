@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import {
   cloneElement,
   Fragment,
@@ -570,9 +571,9 @@ export function DropdownMenu({
   header,
   footer,
   searchable = false,
-  searchPlaceholder = "搜索...",
-  emptyText = "未找到匹配项",
-  menuLabel = "下拉菜单",
+  searchPlaceholder = t("搜索..."),
+  emptyText = t("未找到匹配项"),
+  menuLabel = t("下拉菜单"),
   placement = "bottom",
   align = "end",
   avoidCollisions = true,

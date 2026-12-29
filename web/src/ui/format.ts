@@ -1,8 +1,10 @@
+import { byLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import { createElement, type ReactNode } from "react";
 
 export type StatusTone = "neutral" | "brand" | "success" | "warning" | "danger";
 
-const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+const dateTimeFormatter = byLocale(locale => new Intl.DateTimeFormat(locale, {
   year: "numeric",
   month: "2-digit",
   day: "2-digit",
@@ -10,21 +12,21 @@ const dateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   minute: "2-digit",
   second: "2-digit",
   hour12: false,
-});
+}));
 
-const shortTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+const shortTimeFormatter = byLocale(locale => new Intl.DateTimeFormat(locale, {
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
-});
+}));
 
-const shortDateTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+const shortDateTimeFormatter = byLocale(locale => new Intl.DateTimeFormat(locale, {
   month: "2-digit",
   day: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
-});
+}));
 
 function parseDate(value?: string | null): Date | undefined {
   if (!value) return undefined;
@@ -33,25 +35,25 @@ function parseDate(value?: string | null): Date | undefined {
   return new Date(parsed);
 }
 
-export function formatDateTime(value?: string | null, fallback = "未知"): string {
+export function formatDateTime(value?: string | null, fallback = t("未知")): string {
   const date = parseDate(value);
   if (!date) return value ? value : fallback;
-  return dateTimeFormatter.format(date);
+  return dateTimeFormatter().format(date);
 }
 
 export function formatShortTime(value?: string | null): string {
   const date = parseDate(value);
   if (!date) return "";
-  return shortTimeFormatter.format(date);
+  return shortTimeFormatter().format(date);
 }
 
 export function formatShortDateTime(value?: string | null, fallback = ""): string {
   const date = parseDate(value);
   if (!date) return value ? value : fallback;
-  return shortDateTimeFormatter.format(date);
+  return shortDateTimeFormatter().format(date);
 }
 
-export function timestamp(iso?: string | null, empty = "未检测"): ReactNode | undefined {
+export function timestamp(iso?: string | null, empty = t("未检测")): ReactNode | undefined {
   if (!iso) return undefined;
   const parsed = Date.parse(iso);
   if (Number.isFinite(parsed) && new Date(parsed).getUTCFullYear() <= 1) {

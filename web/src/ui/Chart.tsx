@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReduce } from "./useReduce";
@@ -133,11 +134,11 @@ export function Chart(props: ChartProps) {
       <div className="ui-chart-extrema" aria-hidden={selection ? true : undefined}>
         <span className="ui-chart-high" data-right={x(high) * share > 0.5}
           style={{ left: percent(x(high) * share), top: percent(y(max)) }}>
-          <span className="sr-only">最高值</span><span>{format(max)}</span>
+          <span className="sr-only">{t("最高值")}</span><span>{format(max)}</span>
         </span>
         {high !== low && <span className="ui-chart-low" data-align={lowX < 0.1 ? "start" : lowX > 0.9 ? "end" : undefined}
           style={{ left: percent(lowX), top: percent(y(data[low].value)) }}>
-          <span className="sr-only">最低值</span><span>{format(data[low].value)}</span>
+          <span className="sr-only">{t("最低值")}</span><span>{format(data[low].value)}</span>
         </span>}
       </div>
       {props.selection && <PeriodButtons data={props.data} selection={props.selection} format={format} peak={max} />}

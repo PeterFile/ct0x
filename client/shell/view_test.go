@@ -261,6 +261,7 @@ func TestRestoreOnlyPairedPartition(t *testing.T) {
 		"aw:v1:draft:chat":   `{"content":"草稿"}`,
 		"aw:v1:writes":       `[{"key":"pending"}]`,
 		"aw:v1:event-cursor": `"cursor"`,
+		"aw:v1:locale":       `"en-US"`,
 	}
 	save := func(v *shell.View, key string, value any, want int) {
 		t.Helper()

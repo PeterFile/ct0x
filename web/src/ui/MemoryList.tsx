@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Pencil, Search, Trash2 } from "lucide-react";
 import { Badge } from "./Badge";
@@ -57,14 +58,14 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
     data-reduce={reduce || undefined} data-paused={pause?.checked || undefined}>
     {(count || pause) && <header>
       <div><h3>{title}</h3><span>{count}</span></div>
-      {pause && <Switch label={pause.label ?? "暂停记忆"} side="left" checked={pause.checked} onCheckedChange={pause.onChange} />}
+      {pause && <Switch label={pause.label ?? t("暂停记忆")} side="left" checked={pause.checked} onCheckedChange={pause.onChange} />}
     </header>}
     {pause && <div className="ui-memory-list-notice" aria-hidden={!pause.checked}>
       <div><p role="status">{pause.message}</p></div>
     </div>}
     <div className="flex flex-wrap items-center gap-2">
       <Input className="ui-memory-list-search flex-[1_1_12rem]" role="searchbox" ref={input} variant="filled" clearable
-        autoComplete="off" spellCheck={false} aria-label={search.label ?? "搜索记忆"} placeholder={search.label ?? "搜索记忆"}
+        autoComplete="off" spellCheck={false} aria-label={search.label ?? t("搜索记忆")} placeholder={search.label ?? t("搜索记忆")}
         leadingIcon={<Search size={16} strokeWidth={1.5} />} value={search.value} onValueChange={search.onChange}
         disabled={active} onKeyDown={event => {
           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || !search.value) return;
@@ -76,12 +77,12 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
     </div>
     {pagination}
     <div className="ui-memory-list-items">
-      {!items.length && <p role="status">{search.value ? "未找到匹配的记忆" : "暂无记忆"}</p>}
+      {!items.length && <p role="status">{search.value ? t("未找到匹配的记忆") : t("暂无记忆")}</p>}
       {items.map((item, index) => {
         const editing = draft?.id === item.id && edit;
         return <div key={item.id}>
           {item.group && item.group !== items[index - 1]?.group && <h4>{item.group}</h4>}
-          <article aria-label={item.label ?? "记忆 " + (index + 1)} ref={index === 0 ? first : undefined}
+          <article aria-label={item.label ?? t("记忆 {0}", index + 1)} ref={index === 0 ? first : undefined}
             data-new={!!item.badge || undefined}>
             {item.context}
             {editing ? <div className="ui-memory-list-editor" onKeyDown={event => {
@@ -90,23 +91,23 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
               event.stopPropagation();
               setDraft(undefined);
             }}>
-              <Textarea ref={editor} aria-label="记忆内容" variant="filled" minRows={2}
+              <Textarea ref={editor} aria-label={t("记忆内容")} variant="filled" minRows={2}
                 value={draft.text} onValueChange={text => setDraft({ id: item.id, text })} spellCheck={false} autoComplete="off" />
-              <Button variant="secondary" size="sm" onClick={() => setDraft(undefined)}>{editing.cancelLabel ?? "取消"}</Button>
+              <Button variant="secondary" size="sm" onClick={() => setDraft(undefined)}>{editing.cancelLabel ?? t("取消")}</Button>
               <Button size="sm" disabled={!draft.text.trim()} onClick={() => {
                 editing.onSave(item.id, draft.text);
                 setDraft(undefined);
-              }}>{editing.saveLabel ?? "保存"}</Button>
+              }}>{editing.saveLabel ?? t("保存")}</Button>
             </div> : <p className="ui-memory-list-text">{item.text}</p>}
             <div className="ui-memory-list-source">
               {item.source}
               {item.badge && <Badge>{item.badge}</Badge>}
               {(edit || onRemove) && <div className="ui-memory-list-tools" hidden={!!editing}>
-                {edit && <Button variant="icon" aria-label="编辑记忆" disabled={active} onClick={event => {
+                {edit && <Button variant="icon" aria-label={t("编辑记忆")} disabled={active} onClick={event => {
                   trigger.current = event.currentTarget;
                   setDraft({ id: item.id, text: item.text });
                 }}><Pencil size={15} strokeWidth={1.5} /></Button>}
-                {onRemove && <Button variant="icon" aria-label="删除记忆" disabled={active} onClick={() => {
+                {onRemove && <Button variant="icon" aria-label={t("删除记忆")} disabled={active} onClick={() => {
                   input.current?.focus();
                   onRemove(item.id);
                 }}><Trash2 size={15} strokeWidth={1.5} /></Button>}
@@ -122,7 +123,7 @@ export function MemoryList({ title, count, actions, items, search, pause, edit, 
       <Button variant="secondary" size="sm" disabled={active} onClick={() => {
         input.current?.focus();
         undo.onClick();
-      }}>{undo.label ?? "撤销"}</Button>
+      }}>{undo.label ?? t("撤销")}</Button>
     </div>}
   </section>;
 }

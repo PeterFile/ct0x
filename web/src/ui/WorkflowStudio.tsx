@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Circle, CircleAlert, CircleCheck, CircleStop, LoaderCircle, Play, Workflow } from "lucide-react";
 import { Disclosure } from "./Accordion";
@@ -175,7 +176,7 @@ function WorkflowGraph({ "aria-label": label, layers, arrows = false, selected, 
         })}
       </div>
     </div>
-    {available > 0 && canvasWidth > available + 1 && <small>横向滚动查看完整流程</small>}
+    {available > 0 && canvasWidth > available + 1 && <small>{t("横向滚动查看完整流程")}</small>}
   </>;
 }
 
@@ -208,7 +209,7 @@ function RunDetails({ run, disabled }: { run: WorkflowRun; disabled?: boolean })
     {(run.time || run.onStop) && <div className="ui-workflow-foot">
       <span>{run.time}</span>
       {run.state === "running" && run.onStop && <Button variant="secondary" disabled={disabled} leadingIcon={<CircleStop />} onClick={run.onStop}>
-        {run.stopLabel ?? "停止"}
+        {run.stopLabel ?? t("停止")}
       </Button>}
     </div>}
   </Disclosure>;
@@ -234,7 +235,7 @@ export function WorkflowStudio(props: WorkflowStudioProps) {
         </div>
         {run.onRun && <Button disabled={disabled} aria-disabled={busy || disabled} onClick={busy ? undefined : run.onRun}
           leadingIcon={busy ? <LoaderCircle className="ui-workflow-spinner" /> : <Play />}>
-          {run.runLabel ?? (busy ? "运行中" : run.state === "queued" ? "运行" : "再次运行")}
+          {run.runLabel ?? (busy ? t("运行中") : run.state === "queued" ? t("运行") : t("再次运行"))}
         </Button>}
       </div>}
     </div>

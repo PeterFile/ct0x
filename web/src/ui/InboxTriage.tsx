@@ -1,3 +1,5 @@
+import { useLocale } from "../i18n";
+import { t } from "../i18n/ui";
 import {
   useCallback,
   useId,
@@ -72,7 +74,7 @@ const heightSpring = { type: "spring", stiffness: 360, damping: 34 } as const;
 const viewportMargin = 8;
 const menuGap = 6;
 const defaultFormatProgress = (classified: number, total: number) => `${classified} / ${total}`;
-const defaultFormatAcceptAction = (remaining: number) => `确认 ${remaining} 项`;
+const defaultFormatAcceptAction = (remaining: number) => t("确认 {0} 项", remaining);
 
 type MoveCategoryMenuProps = {
   id: string;
@@ -333,14 +335,14 @@ function TriageRow({
               {category.icon}
             </span>
           )}
-          <span>{category ? category.label : "未分类"}</span>
+          <span>{category ? category.label : t("未分类")}</span>
           <ChevronDown size={14} strokeWidth={1.8} className="ui-inbox-triage-chevron" aria-hidden="true" />
         </button>
         <motion.button
           type="button"
           className="ui-inbox-triage-accept outline-none"
           aria-pressed={accepted}
-          aria-label={accepted ? "取消确认" : "确认此项"}
+          aria-label={accepted ? t("取消确认") : t("确认此项")}
           data-accepted={accepted ? "true" : "false"}
           onClick={() => onToggleAccept?.(item.id, !accepted)}
           whileTap={reduce ? undefined : { scale: 0.9 }}
@@ -376,12 +378,12 @@ export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
     onMoveItem,
     onToggleAccept,
     onAcceptRemaining,
-    allLabel = "全部",
-    moveMenuLabel = "移至",
-    emptyText = "暂无条目",
+    allLabel = t("全部"),
+    moveMenuLabel = t("移至"),
+    emptyText = t("暂无条目"),
     formatProgress = defaultFormatProgress,
     formatAcceptAction = defaultFormatAcceptAction,
-    acceptDoneLabel = "已全部确认",
+    acceptDoneLabel = t("已全部确认"),
     className = "",
   }: InboxTriageProps = grouped ? { ...props, categories: [], items: [] } : props;
   const id = useId();
@@ -450,6 +452,7 @@ export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
   const tabStopId = tabs.some(tab => tab.id === currentCategory) ? currentCategory : tabs[0]?.id;
   const isAllView = currentCategory === "all";
 
+  const locale = useLocale();
   const groupedSections = useMemo(() => {
     if (!isAllView) return [];
     const sections = categories
@@ -461,10 +464,10 @@ export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
       .filter(group => group.items.length > 0);
     const unclassified = items.filter(item => !categoryById.has(item.categoryId));
     if (unclassified.length > 0) {
-      sections.push({ id: "__unclassified__", label: "未分类", items: unclassified });
+      sections.push({ id: "__unclassified__", label: t("未分类"), items: unclassified });
     }
     return sections;
-  }, [isAllView, categories, items, categoryById]);
+  }, [isAllView, categories, items, categoryById, locale]);
 
   const filteredItems = useMemo(() => {
     if (isAllView) return items;
@@ -542,7 +545,7 @@ export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
 
       {showFilters && <div
         role="tablist"
-        aria-label={grouped && typeof title === "string" ? title : "分类筛选"}
+        aria-label={grouped && typeof title === "string" ? title : t("分类筛选")}
         className="ui-inbox-triage-tabs"
         onKeyDown={handleTabKeyDown}
       >
@@ -654,7 +657,7 @@ export function InboxTriage(props: InboxTriageProps | InboxGroupsProps) {
         <div
           className="ui-inbox-triage-progress-track"
           role="progressbar"
-          aria-label="分类进度"
+          aria-label={t("分类进度")}
           aria-valuemin={0}
           aria-valuemax={totalCount}
           aria-valuenow={classifiedCount}

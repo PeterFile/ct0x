@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { motion, useMotionValue, useTransform } from "motion/react";
 import { fastSpring, useReduce } from "./useReduce";
@@ -60,7 +61,7 @@ export function Switch({
         type="button"
         role="switch"
         aria-checked={on}
-        aria-label={label ? undefined : "开关"}
+        aria-label={label ? undefined : t("开关")}
         aria-describedby={[describedBy, description ? descId : undefined].filter(Boolean).join(" ") || undefined}
         disabled={disabled}
         onClick={(e) => {

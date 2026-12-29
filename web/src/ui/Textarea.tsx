@@ -1,3 +1,4 @@
+import { t } from "../i18n/ui";
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { CircleAlert, CircleCheck } from "lucide-react";
@@ -165,7 +166,7 @@ export function Textarea({
               {showCount && (
                 <span id={countId} className={current.length >= maxLength ? "text-danger-text" : current.length >= maxLength * 0.9 ? "text-warning-text" : undefined}>
                   {current.length}/{maxLength}
-                  <span className="sr-only"> 个字符已使用</span>
+                  <span className="sr-only">{t(" 个字符已使用")}</span>
                 </span>
               )}
             </div>
@@ -192,7 +193,7 @@ export function Textarea({
       {error && <span className="sr-only" role="alert">{error}</span>}
       {showCount && (
         <span className="sr-only" aria-live="polite">
-          {current.length >= maxLength ? "已达到字符上限" : ""}
+          {current.length >= maxLength ? t("已达到字符上限") : ""}
         </span>
       )}
     </div>

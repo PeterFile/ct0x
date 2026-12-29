@@ -109,7 +109,7 @@
   border: var(--trace-border);
 }
 .trace-metrics dt {
-  white-space: nowrap;
+  white-space: normal;
   font-weight: var(--weight-normal);
   line-height: 1.3;
 }

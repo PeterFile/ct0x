@@ -106,7 +106,7 @@ function stripNested(tag: string): string {
 }
 
 function extractConditionalStrings(raw: string): string[] | null {
-  let expr = raw.trim();
+  let expr = raw.trim().replace(/^t(?=\()/, "");
   while (expr.startsWith("(") && expr.endsWith(")")) {
     let depth = 0;
     let quote: string | null = null;
@@ -373,7 +373,13 @@ it("仅对声明 data-tip 的控件显示悬停和聚焦提示，离开、滚动
   expect(screen.queryByRole("tooltip")).toBeNull();
 });
 
-it("所有悬停 data-tip 文案不超过 3 个字，且不残留 data-tip-on-focus", () => {
+it("检查翻译函数内与条件分支内的原始提示，不放过未知表达式", () => {
+  expect(extractConditionalStrings('t(active ? "关闭" : "打开")')).toEqual(["关闭", "打开"]);
+  expect(extractConditionalStrings('active ? t("关闭") : t("打开")')).toEqual(["关闭", "打开"]);
+  expect(extractConditionalStrings('t(dynamic)')).toBeNull();
+});
+
+it("所有悬停 data-tip 中文文案不超过 3 个字，且不残留 data-tip-on-focus", () => {
   const srcRoot = resolve(import.meta.dirname, "..");
   const violations: string[] = [];
   let hoverCount = 0;
