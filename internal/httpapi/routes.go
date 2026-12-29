@@ -277,6 +277,12 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read(repositoryPath+"/setup", "", func(q request) (domain.RepositorySetupPreview, error) {
 			return s.RepositorySetup(q.ctx, q.id("project"), q.id("repository"))
 		})),
+		listArtifacts(s),
+		localAccountRoute(read(artifactVersionPath, "", func(q request) (domain.ArtifactVersion, error) {
+			return s.ArtifactVersion(q.ctx, q.id("project"), q.id("version"))
+		})),
+		localAccountRoute(Route{http.MethodGet, artifactContentPath, downloadArtifact(s)}),
+		localAccountRoute(Route{http.MethodHead, artifactContentPath, downloadArtifact(s)}),
 		read(projectPath+"/changes", pageFields+" channel_id task_id run_id message_ids", func(q request) (domain.Page[domain.RunChanges], error) {
 			query := domain.ChangesQuery{PageQuery: q.page, TaskID: domain.ID(q.query.Get("task_id")), RunID: domain.ID(q.query.Get("run_id"))}
 			for _, key := range []string{"task_id", "run_id"} {
