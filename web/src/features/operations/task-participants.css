@@ -10,6 +10,7 @@
   margin-inline-start: -6px;
   border: 0;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: transparent;
   color: inherit;
 }
@@ -149,6 +150,7 @@
   bottom: -3px;
   right: -3px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--color-floating);
 }
 @media (pointer: coarse) {
