@@ -7,7 +7,7 @@ export const sectionTitle = translator({
 
 export const t = translator({
   "查看「{0}」的产物": "View artifacts for “{0}”",
-  "项目产物": "Project artifacts",
+  "产物": "Artifacts",
   "Bot": "Bot",
   "当前 Agent 不可用，请更换 Agent。": "This Agent is unavailable. Choose a different Agent.",
   "当前 Agent 不支持工作区，请更换 Agent。": "This Agent does not support workspaces. Choose a different Agent.",

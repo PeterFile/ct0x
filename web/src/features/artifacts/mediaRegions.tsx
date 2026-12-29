@@ -151,7 +151,7 @@ export function usePan(enabled: boolean) {
 export function ScaleControls({ value, change }: { value: number; change: (scale: number | null) => void }) {
   return <>
     <Button variant="ghost" size="xs" aria-label="缩小" disabled={value <= .03} onClick={() => change(Math.max(.03, value / 1.25))}>−</Button>
-    <Button variant="ghost" size="xs" aria-label="原始尺寸" data-tip="原始尺寸" onClick={() => change(1)}>{Math.round(value * 100)}%</Button>
+    <Button variant="ghost" size="xs" aria-label="原始尺寸" data-tip="原尺寸" onClick={() => change(1)}>{Math.round(value * 100)}%</Button>
     <Button variant="ghost" size="xs" aria-label="放大" disabled={value >= 8} onClick={() => change(Math.min(8, value * 1.25))}>＋</Button>
     <Button variant="ghost" size="xs" onClick={() => change(null)}>适应</Button>
   </>;

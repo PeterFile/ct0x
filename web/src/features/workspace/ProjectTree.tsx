@@ -464,7 +464,7 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     return <ConversationGroup key={id} label={label} icon={project?.archived_at ? "archive" : "folder"} expanded={expanded} current={selected}
       count={unread} showCount={showCount} onToggle={() => setProjectOpen(previous => ({ ...previous, [id]: !expanded }))}
       actions={project && <>
-        {!project.archived_at && openArtifacts && <Button variant="icon" aria-label={t("查看「{0}」的产物", label)} data-tip={t("项目产物")}
+        {!project.archived_at && openArtifacts && <Button variant="icon" aria-label={t("查看「{0}」的产物", label)} data-tip={t("产物")}
           aria-haspopup="dialog" onClick={event => openArtifacts({ project_id: id }, event.currentTarget)}>
           <Icon name="file" size={15} />
         </Button>}
