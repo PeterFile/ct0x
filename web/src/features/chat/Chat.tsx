@@ -41,6 +41,7 @@ import { DeliveryOutcomes } from "./DeliveryOutcomes";
 import { RunDestination, runDestination, type RunTargets } from "./RunDestination";
 import { useReplies } from "./replies";
 import { recipientNames, type RecipientNames } from "./mentions";
+import { SelectionToolbar } from "./SelectionToolbar";
 import { FilePreview, MessageContent, plainMessageExcerpt } from "./MessageContent";
 import type { PreviewReference } from "./MessageContent";
 import { answerDraftKey, answerQuote, canReply, clearSentAnswer, hasMention, matchAnswer, pendingChatWrite, plainReply } from "./answers";
@@ -1203,6 +1204,7 @@ export function Chat({
     <Disclosure variant="plain" label="错误详情">{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
+    {visible && !composerOnly && <SelectionToolbar key={draftKey} list={timeline.list} onCopy={copyMessage} />}
     {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
       title={<>私聊问题读取失败，暂时无法核对答复。{questionError}</>} action={{ label: "重新读取问题", onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
