@@ -81,7 +81,7 @@ Keep the current message in view as the window narrows. These rules in [App.tsx]
 | Below 56rem | Collapse channel search to an icon. |
 | Below 44rem | Show one page at a time. Open subareas full page and restore the split preference when space returns. |
 
-Drag a [divider](web/src/shell/PaneDivider.tsx) or move it in 16px steps with the arrow keys. Double-click or press Enter to reset that pane. Remember the two widths separately. A temporary width constraint must preserve both preferences. Reserve scrollbar space so text stays aligned when a list grows.
+Drag a [divider](web/src/shell/PaneDivider.tsx) or move it in 16px steps with the arrow keys. Double-click or press Enter to reset that pane. Remember the two widths separately. A temporary width constraint must preserve both preferences. Keep a stable inset inside scrolling lists. Align the composer with the message text even when an overlay scrollbar appears.
 
 ## Messages, questions and the composer
 
@@ -98,7 +98,7 @@ Center the [message stream and composer](web/src/features/chat/chat.css) in each
 
 Keep only filtering and creation above the [task list](web/src/features/operations/tasks.tsx). Order groups by what the user needs to do next. Show items needing attention (**待你处理**), work in progress (**进行中**), queued work (**待开始**) and finished work (**已结束**). Hide empty groups. Show the first three finished items by default and all matches when filtering.
 
-A task row has a 14px status mark, a title that can truncate and a right-aligned creation time. Reveal the owner and status on hover. Shift+F10 opens the task menu. In details, put the goal, owner and current question above activity. Group logs, changes, execution and worktree actions in the task menu.
+Place the task title opposite a 14px status mark. On the next line, place the creation time and task ID opposite the assignee’s avatar. Keep the full title and status accessible when the title truncates. Shift+F10 opens the task menu. In details, put the goal, owner and current question above activity. Group logs, changes, execution and worktree actions in the task menu.
 
 A shared to-do records intent without starting work. Group it by progress. Once linked, show one task row and keep the original to-do title searchable. If submission starts work, say so on the button with **创建并开始**.
 
@@ -133,12 +133,14 @@ Align settings labels and explanations on the left, values and actions on the ri
 
 ## Interaction feedback
 
+Follow the [interaction guide](web/src/ui/INTERACTIONS.md) for scrollbar navigation, hover timing, cascading menus, dense layouts, streaming text and entry animations.
+
 - **Hover and selection.** Use `--color-hover` for rows and the subtler `--color-message-hover` for messages. Keep the current row identifiable after the pointer leaves. Reserve space for trailing actions. Make essential actions directly accessible on touchscreens.
 - **Keyboard focus.** Follow the [base styles](web/src/styles.css). Use changes in background and text brightness without a blue glow. In workspace settings, change the color of the existing 1px text field border on focus. Keep the system outline in forced colors mode.
 - **Icons.** Choose outline glyphs from [Icon](web/src/Icon.tsx). Use 14 to 16px glyphs inside roughly 28px targets in compact toolbars. Give icon buttons a Chinese `aria-label`. Use [useIconTips](web/src/ui/useIconTips.ts) for pointer and keyboard hints. Add `data-tip` for extra detail. Keep tips inside the viewport and omit duplicate native `title` hints.
 - **Overlays.** Use the [context menu](web/src/ui/ContextMenu.tsx) for actions on one item. Anchor short lists to their trigger. Center longer forms. Escape clears the settings search or dismisses the innermost picker or dialog first. Keep one close action per layer and return focus to its trigger.
 - **Progress.** Keep measured fills visible in reduced motion. Use a dashed outline for pending quota recovery. Switch to the recovery color only after confirmation. Show the trace playhead and running bar ends with solid lines. Keep the time grid visible while replaying.
-- **Motion.** Use `--motion-fast` at 120ms for color feedback and `--motion-duration` at 160ms for disclosure indicators. Use `--motion-ease` for both. With reduced motion, retain static status marks and remove transitions and rotation. Update pane widths and streaming text immediately.
+- **Motion.** Use `--motion-fast` at 120ms for color feedback and `--motion-duration` at 160ms for disclosure indicators. Use `--motion-ease` for both. Update pane widths immediately. With reduced motion, show all available streaming text immediately, retain static status marks and remove transitions and rotation.
 
 ## Empty, loading and error states
 
