@@ -11,7 +11,8 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { directReconcileWarning } from "../workspace/writeDetails";
 import type { useTimeline } from "./history";
-import { MessageContent, type PreviewReference } from "./MessageContent";
+import type { PreviewReference } from "./MessageContent";
+import { StreamingMessage } from "./StreamingMessage";
 
 const statuses = {
   queued: "排队中", starting: "正在启动", running: "生成中", succeeded: "已结束",
@@ -127,7 +128,8 @@ export function DirectActivity({ chat, messages, questions, revision, visible, r
             </span>
           </span>
         </header>
-        {data.text && <MessageContent content={data.text} path={path} onPreview={onPreview} />}
+        {data.text && <StreamingMessage key={`${path}:${data.turn_id}`} active={state === "running" && !!data.turn_id && !waiting && !error}
+          content={data.text} path={path} onPreview={onPreview} />}
         {data.reason && <p role="alert" className="live-reason">{data.reason}</p>}
         {!error && state === "unknown" && validId(data.turn_id) &&
           <ReconcileDirect key={data.turn_id} chat={chat} turn={data.turn_id} fresh={fresh}
