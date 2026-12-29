@@ -15,8 +15,13 @@ import (
 type deviceKey struct{}
 
 func DeviceID(ctx context.Context) string {
-	id, _ := ctx.Value(deviceKey{}).(string)
-	return id
+	d, _ := ctx.Value(deviceKey{}).(device)
+	return d.ID
+}
+
+func WorkspaceAccess(ctx context.Context) bool {
+	d, _ := ctx.Value(deviceKey{}).(device)
+	return d.Workspace
 }
 
 type peerKey struct{}
@@ -161,5 +166,5 @@ func (m *Manager) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer m.active.Done()
-	m.business.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, d.ID)))
+	m.business.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, d.device)))
 }

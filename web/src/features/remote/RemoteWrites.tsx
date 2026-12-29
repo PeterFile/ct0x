@@ -1,0 +1,44 @@
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { checkRemoteWrite, subscribeJournal, unconfirmedWrites } from "../../api/client";
+import { Button } from "../../ui/Button";
+import { clearSentDraft } from "../chat/draft";
+
+export function RemoteWrites({ online }: { online: boolean }) {
+  const count = useSyncExternalStore(subscribeJournal, () => unconfirmedWrites().length);
+  const [retry, setRetry] = useState(0);
+  const [checking, setChecking] = useState(false);
+
+  useEffect(() => {
+    if (!online) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const checked = new Set<string>();
+    let running = 0;
+    function check() {
+      for (const write of unconfirmedWrites()) {
+        if (checked.has(write.key)) continue;
+        checked.add(write.key);
+        running++;
+        setChecking(true);
+        checkRemoteWrite(write, signal).then(result => {
+          if (signal.aborted || result === undefined) return;
+          if (write.path.endsWith("/messages")) clearSentDraft(write.path, write.body);
+          window.dispatchEvent(new CustomEvent("aw:remote-confirmed", { detail: { write, result } }));
+        }).catch(() => {}).finally(() => {
+          if (!--running && !signal.aborted) setChecking(false);
+        });
+      }
+    }
+    const unsubscribe = subscribeJournal(check);
+    check();
+    return () => { unsubscribe(); controller.abort(); };
+  }, [online, retry]);
+
+  if (!count) return null;
+  return <div className="client-writes">
+    <span role="status">{count} 笔写入待确认</span>
+    <Button variant="link" disabled={!online || checking} onClick={() => setRetry(n => n + 1)}>
+      {online && checking ? "正在核对…" : "核对结果"}
+    </Button>
+  </div>;
+}

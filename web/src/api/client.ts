@@ -29,6 +29,7 @@ export type RequestOptions = {
   worktreeOwner?: WorktreeOwner;
   syncRepositoryName?: string;
   answerOrigin?: DirectAnswerOrigin;
+  channelOrigin?: AnswerInput["chat_source"];
   branchProject?: string;
   inspectionTarget?: InspectionTarget;
   confirmReceipt?: (value: unknown) => boolean;
@@ -37,6 +38,7 @@ export type ApiRequest = <T>(path: string, options?: RequestOptions) => Promise<
 export type Write = {
   path: string; method: Exclude<NonNullable<RequestOptions["method"]>, "GET">; key: string; body?: unknown;
   answerOrigin?: DirectAnswerOrigin;
+  channelOrigin?: AnswerInput["chat_source"];
   branchProject?: string;
   inspectionTarget?: InspectionTarget;
   skillChecksum?: string; skillCommit?: string; experienceChannel?: string; worktreeBranch?: string;
@@ -170,7 +172,10 @@ export function dismissWrite(key: string) {
 
 async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> & { body?: BodyInit; contentType?: string }): Promise<T> {
   const { method = "GET", body, contentType, key, signal } = options;
-  const readLike = method === "GET" || isReadOnlyPost(path, method);
+  const receipt = isClient && method === "POST" && path.split("?", 1)[0].endsWith("/receipt");
+  const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
+  const unknown = !isClient ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
+    "附件上传结果未知，未添加到消息。" : "写入结果未知。请在「写入待确认」核对。";
   let response: Response;
   try {
     response = await fetch(path, {
@@ -184,17 +189,20 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
       body,
     });
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: readLike ? "无法连接服务。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: readLike ? "无法连接服务。" : unknown });
   }
-  if (!response.ok) {
+  if (!response.ok || receipt && response.status !== 200) {
     const envelope = await response.json().catch(() => null) as ErrorResponse | null;
+    if (isClient && !readLike && response.status >= 500 && !envelope?.error) {
+      throw new ApiError(response.status, { code: "unavailable", message: unknown });
+    }
     throw new ApiError(response.status, envelope?.error ?? { code: "internal", message: "服务未能完成请求。" });
   }
   if (response.status === 204) return undefined as T;
   try {
     return await response.json() as T;
   } catch {
-    throw new ApiError(0, { code: "unavailable", message: readLike ? "服务返回了无法读取的结果。" : "写入结果未知。可使用原请求重试。" });
+    throw new ApiError(0, { code: "unavailable", message: readLike ? "服务返回了无法读取的结果。" : unknown });
   }
 }
 
@@ -206,6 +214,10 @@ export async function uploadAttachment(path: string, file: File, key: string) {
   const attachment = await sendJSON<Attachment>(query(path + "/attachments", { name: file.name }), {
     method: "POST", body: file, contentType: "application/octet-stream", key,
   });
+  if (isClient && (!validId(attachment?.id) || attachment.name !== file.name || attachment.size !== file.size ||
+      !path.startsWith(directChatsPath) && (attachment.direct_chat_id || channelPath(attachment) !== path))) {
+    throw new ApiError(0, { code: "unavailable", message: "附件回执与当前会话或文件不符，未添加到消息。" });
+  }
   if (path.startsWith(directChatsPath) && (!attachment?.id || !attachment.direct_chat_id || directPath(attachment.direct_chat_id) !== path || attachment.channel_id)) {
     throw new ApiError(0, { code: "unavailable", message: "附件回执与当前私聊不符，请重试上传。" });
   }
@@ -425,6 +437,7 @@ function checkMessageReceipt(write: Write, result: unknown) {
   const body = write.body as MessageInput | undefined;
   if (!message?.id || !message.sender_id || !Number.isSafeInteger(message.sequence) || message.sequence < 1 ||
       channelPath(message) + "/messages" !== write.path || message.subarea_id !== body?.subarea_id ||
+      isClient && (message.sender_id !== "user" || message.direct_chat_id || message.reply_to_message_id !== body?.reply_to_message_id) ||
       typeof message.content !== "string" || typeof body?.content !== "string" || message.content.trim() !== body.content.trim()) {
     throw new ApiError(0, { code: "unavailable", message: "消息回执与原请求不符，请核对发送位置和原文。" });
   }
@@ -598,6 +611,69 @@ function checkTaskCreationReceipt(write: Write, result: unknown) {
   }
 }
 
+function checkWorkspaceReceipt(write: Write, value: unknown, previous: boolean) {
+  const { path, body, method } = write;
+  if (method === "POST" && /^\/api\/v1\/me\/decisions\/[^/]+\/answer$/.test(path) &&
+      (isClient || previous || (body as AnswerInput)?.direct_source)) {
+    const answer = body as AnswerInput;
+    const expected = write.channelOrigin ? { ...answer, chat_source: write.channelOrigin } : answer;
+    if (!confirmedAnswer(path, expected, value) || write.answerOrigin && !sameDirectOrigin(value, write.answerOrigin) ||
+        isClient && (!value.answer_id || !value.answer_message_id ||
+          answer.option_index !== undefined && answer.option_index !== value.answer_option_index ||
+          answer.permission && value.question?.options?.[value.answer_option_index ?? -1]?.effect !== answer.permission)) {
+      throw new ApiError(0, { code: "unavailable", message: "服务尚未确认作答，请到收件箱核对回执。" });
+    }
+  }
+  if (path.startsWith(directChatsPath) && !confirmedDirectWrite(write, value)) {
+    throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
+  }
+  if (isClient && path === api + "/me/inbox/read") {
+    const channels = (body as { channels?: unknown[] })?.channels;
+    if (!Array.isArray(channels) || !channels.length || value !== channels.length) {
+      throw new ApiError(0, { code: "unavailable", message: "已读回执与原请求不符，请在「写入待确认」核对。" });
+    }
+  }
+  if (isClient && /\/tasks\/[^/]+\/(pause|resume)$/.test(path)) {
+    const task = value as Task | undefined;
+    const paused = path.endsWith("/pause");
+    if (!task?.id || !task.status || channelPath(task) + "/tasks/" + encodeURIComponent(task.id) + (paused ? "/pause" : "/resume") !== path ||
+        (paused ? task.pause_state !== "requested" && task.pause_state !== "paused" : !!task.pause_state)) {
+      throw new ApiError(0, { code: "unavailable", message: "任务状态回执与原请求不符，请在「写入待确认」核对。" });
+    }
+  }
+  checkConversationReceipt(write, value);
+  checkMessageReceipt(write, value);
+  checkTaskCreationReceipt(write, value);
+  checkTaskStopReceipt(write, value);
+  checkAttemptReceipt(write, value);
+}
+
+export function unconfirmedWrites() {
+  return pendingWrites().filter(write => !inFlight.has(write.key));
+}
+
+function remoteCommand({ method, path }: Write) {
+  if (method === "PUT") return path === api + "/conversations/pin";
+  return method === "POST" && (path === branchesPath || path === api + "/me/inbox/read" ||
+    /^\/api\/v1\/(bots\/[\w-]+\/primary-chat|me\/decisions\/[\w-]+\/answer|direct-chats\/[\w-]+\/(messages|read))$/.test(path) ||
+    /^\/api\/v1\/projects\/[\w-]+\/channels\/[\w-]+\/(messages|tasks|tasks\/[\w-]+\/(attempts|pause|resume|cancel))$/.test(path));
+}
+
+export async function checkRemoteWrite(write: Write, signal: AbortSignal) {
+  const { body, key } = write;
+  const path = write.path.split("?", 1)[0];
+  const original = { ...write, path };
+  if (!isClient || signal.aborted || !remoteCommand(original) || !body || typeof body !== "object" ||
+      path.startsWith(directChatsPath) && !validDirectWrite(original)) return;
+  const unchanged = () => unconfirmedWrites().some(item => item.key === key && JSON.stringify(item) === JSON.stringify(write));
+  if (!unchanged()) return;
+  const value = await fetchJSON(path + "/receipt" + write.path.slice(path.length), { method: "POST", key, body, signal });
+  checkWorkspaceReceipt(original, value, true);
+  if (signal.aborted || !unchanged()) return;
+  await dismissWrite(key);
+  return value;
+}
+
 export const request: ApiRequest = async <T>(path: string, options: RequestOptions = {}): Promise<T> => {
   const { method = "GET", body, key, signal } = options;
   if (method === "GET") return fetchJSON<T>(path, options);
@@ -641,6 +717,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     const { project_id, bot_id, author_turn_id } = options.answerOrigin;
     write.answerOrigin = { project_id, bot_id, author_turn_id };
   }
+  if (isClient && answer && !answer.direct_source && options.channelOrigin && !previous) {
+    const { project_id, channel_id, subarea_id, message_id } = options.channelOrigin;
+    write.channelOrigin = { project_id, channel_id, subarea_id, message_id };
+  }
   if (direct && !validDirectWrite(write)) throw new ApiError(400, { code: "invalid", message: "私聊请求的范围或内容无效，请核对原请求。" });
   if (options.skillChecksum && (path === api + "/skills" || path.endsWith("/local-watch"))) write.skillChecksum = options.skillChecksum;
   if (options.skillCommit && path.endsWith("/rollback")) write.skillCommit = options.skillCommit;
@@ -653,36 +733,29 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
   }
   const active = inFlight.get(write.key);
   if (active) return active as Promise<T>;
+  if (isClient && previous) {
+    throw new ApiError(409, { code: "conflict", message: "写入待确认，请先核对结果。" });
+  }
   const saved = updateJournal(write.key, write);
   const send = () => fetchJSON<T>(path, { ...write, signal });
   const result = (saved ? saved.then(send) : send()).then(async value => {
-    if (answer && (answer.direct_source || previous) &&
-        (!confirmedAnswer(path, answer, value) || write.answerOrigin && !sameDirectOrigin(value, write.answerOrigin))) {
-      throw new ApiError(0, { code: "unavailable", message: "服务尚未确认作答，请到收件箱核对回执。" });
-    }
-    if (direct && !confirmedDirectWrite(write, value)) {
-      throw new ApiError(0, { code: "unavailable", message: "私聊回执与原请求不符，请在「写入待确认」核对。" });
-    }
+    checkWorkspaceReceipt(write, value, !!previous);
     checkQuickChannelReceipt(write, value);
     checkSelectionReceipt(write, value);
     checkReprobeReceipt(write, value);
     checkConfigurationReceipt(write, value);
     checkBotReceipt(write, value);
-    checkConversationReceipt(write, value);
     if (!confirmedScheduleAction(write, value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与定时工作不符，请在「写入待确认」核对。" });
     }
     checkDeleteReceipt(write, value);
     checkApplyReceipt(write, value);
     checkCollaborationReceipt(write, value);
-    checkMessageReceipt(write, value);
     checkDeadLetterReceipt(write, value);
     if (!confirmedSuggestionWrite(write, value)) {
       throw new ApiError(0, { code: "unavailable", message: "主动建议回执与原请求不符，请在「写入待确认」核对。" });
     }
     checkWorkInputReceipt(write, value);
-    checkTaskCreationReceipt(write, value);
-    checkTaskStopReceipt(write, value);
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/channels\/[^/]+\/tasks\/[^/]+\/executor-switch$/.test(path) &&
         !matchesExecutorSwitch(write.body as ExecutorSwitchInput, value as ExecutorSwitchReceipt)) {
       throw new ApiError(0, { code: "unavailable", message: "切换回执与原请求不符。" });
@@ -696,7 +769,6 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
     if (write.method === "POST" && /^\/api\/v1\/projects\/[^/]+\/attempts\/[^/]+\/reconcile$/.test(path)) {
       checkReconcileReceipt(path, write.body as ReconcileInput, value);
     }
-    checkAttemptReceipt(write, value);
     if (sync && write.worktreeOwner) await checkSyncReceipt(write.worktreeOwner, body, value, !!previous, signal);
     if (options.confirmReceipt && !options.confirmReceipt(value)) {
       throw new ApiError(0, { code: "unavailable", message: "回执与原请求不符，请核对写入结果。" });
@@ -718,7 +790,10 @@ export const request: ApiRequest = async <T>(path: string, options: RequestOptio
       if (!previous || !answer?.direct_source && path !== branchesPath) await dismissWrite(write.key);
     } else if (publication) throw new ApiError(0, { code: "unavailable", message: "操作结果未知，请在任务工作树中核对 GitHub 状态。" });
     throw error;
-  }).finally(() => inFlight.delete(write.key));
+  }).finally(() => {
+    inFlight.delete(write.key);
+    if (isClient && pendingWrites().some(item => item.key === write.key)) window.dispatchEvent(new Event("aw:writes"));
+  });
   inFlight.set(write.key, result);
   return result;
 };

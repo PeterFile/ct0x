@@ -123,3 +123,29 @@ it("业务回执不匹配时保留待核记录，重开不重发", async () => {
   expect(next.pendingWrites()).toEqual([write]);
   expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([endpoint, endpoint, write.path, endpoint]);
 });
+
+it("远端提交后丢响应，换端口后不能凭原键再次执行", async () => {
+  const client = await open({});
+  vi.mocked(fetch).mockResolvedValueOnce(confirmed()).mockRejectedValueOnce(new Error("断线"));
+  await expect(client.request(write.path, write)).rejects.toThrow(/结果未知/);
+  const persisted = JSON.parse(String(vi.mocked(fetch).mock.calls[1][1]?.body));
+  const next = await open({ [persisted.key]: persisted.value });
+  vi.mocked(fetch).mockResolvedValueOnce(confirmed()).mockRejectedValueOnce(new Error("重复写入"));
+  await expect(next.request(write.path, write)).rejects.toThrow();
+  expect(vi.mocked(fetch).mock.calls.map(([url]) => url)).toEqual([endpoint, endpoint, write.path, endpoint]);
+  expect(next.pendingWrites()).toEqual([write]);
+});
+
+it("远端只使用当前会话与原文件的附件回执，不把二进制文件写入日志", async () => {
+  const client = await open({});
+  const file = new File(["hello"], "note.txt");
+  const confirmed = { id: "file", project_id: "p", channel_id: "c", name: file.name, size: file.size };
+  for (const wrong of [{ project_id: "x" }, { channel_id: "x" }, { direct_chat_id: "x" }, { id: ".." }, { size: 1 }, { name: "other" }]) {
+    vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...confirmed, ...wrong }));
+    await expect(client.uploadAttachment(path, file, "key")).rejects.toThrow(/回执/);
+  }
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(confirmed));
+  await expect(client.uploadAttachment(path, file, "key")).resolves.toEqual(confirmed);
+  expect(client.pendingWrites()).toEqual([]);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === endpoint)).toHaveLength(1);
+});

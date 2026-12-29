@@ -139,7 +139,7 @@ func (p publicationPrompt) route(tx domain.Transaction, events *[]domain.Event, 
 	return finish(domain.MessageRouteResolved, "任务已收到新的输入。")
 }
 
-func attachPublicationOwner(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.Task) error {
+func attachPublicationOwner(tx domain.Transaction, events *[]domain.Event, source domain.Message, task domain.Task, local bool) error {
 	q, err := tx.PublicationRequest(source.Scope, source.ID)
 	if errors.Is(err, domain.NotFound) {
 		return nil
@@ -149,6 +149,9 @@ func attachPublicationOwner(tx domain.Transaction, events *[]domain.Event, sourc
 	}
 	if q.TaskID != "" || q.State != domain.PublicationWaiting || q.Source != domain.PublicationInitial {
 		return nil
+	}
+	if !local {
+		return domain.Forbidden
 	}
 	q.TaskID = task.ID
 	return bindPublicationTask(tx, events, q)

@@ -173,15 +173,15 @@ export const MessageContent = memo(function MessageContent({
 
   return <div className="chat-markdown">
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
-      urlTransform={(url, key) => staticLinks ? "" : previewURL(path, url) ?? webURL(url) ?? (key === "href" && url.startsWith("#") ? url : "")}
+      urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}
       components={{
         a: ({ href, children }) => {
-          if (staticLinks) return <span>{children}</span>;
           const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
             return onPreview ? <PreviewButton url={preview} name={name} onPreview={onPreview} /> : <span>{name}</span>;
           }
+          if (staticLinks) return <span>{children}</span>;
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
           if (!href) return <>{children}</>;
           if (showPreviews && webURL(href)) return <LinkHoverCard href={href}>{children}</LinkHoverCard>;

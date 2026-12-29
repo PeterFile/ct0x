@@ -482,6 +482,33 @@ it("切换期间的旧活动响应和后台事件不会串入当前私聊，终�
   expect(screen.getByText("执行结果未知")).toBeVisible();
 });
 
+it("页面隐藏时暂停私聊活动读取，回前台仅展示主机已提交的最终回复", async () => {
+  const { reads, feeds, activities } = setup([chat(a, "采访")]);
+  const count = () => reads.filter(path => path.endsWith("/activity")).length;
+  activities.set(a, { turn_id: "turn", state: "running", text: "未完成的文字" });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "私聊 采访" }));
+  expect(await screen.findByText("未完成的文字")).toBeVisible();
+  const hidden = vi.spyOn(document, "hidden", "get");
+  const before = count();
+  vi.useFakeTimers();
+  try {
+    hidden.mockReturnValue(true);
+    act(() => document.dispatchEvent(new Event("visibilitychange")));
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(count()).toBe(before);
+    activities.set(a, { turn_id: "turn", state: "succeeded" });
+    feeds.set(a, [message(a, "已提交回复")]);
+    hidden.mockReturnValue(false);
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(count()).toBeGreaterThan(before);
+    expect(screen.queryByText("未完成的文字")).toBeNull();
+    expect(screen.getByText("已提交回复")).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("列表刷新故障保留当前会话和草稿，来自错误私聊的历史不能展示", async () => {
   const { feeds, options } = setup([chat(a, "采访")]);
   feeds.set(a, [message(b, "其他私聊的内容")]);

@@ -122,7 +122,9 @@ func (m *Manager) decide(c command) error {
 		m.finish(nil)
 		return errors.New("无法签发设备证书")
 	}
-	if err := m.store(record{device: p.device, Leaf: digest(leaf)}); err != nil {
+	approved := p.device
+	approved.Workspace = c.Action == "approve_workspace"
+	if err := m.store(record{device: approved, Leaf: digest(leaf)}); err != nil {
 		m.finish(nil)
 		return err
 	}

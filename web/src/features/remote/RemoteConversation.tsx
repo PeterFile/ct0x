@@ -1,0 +1,244 @@
+import { Fragment, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
+import { api, errorText, pendingWrites, query, request, type Write } from "../../api/client";
+import { branchesPath, directPath } from "../../api/directChats";
+import { eventRevision, type useEvents } from "../../api/events";
+import { useCatalog, useQuery } from "../../api/queries";
+import type { AgentRun, BotConversation, BranchInput, BranchSource, DirectActivity, DirectChat, InboxChannel, Member, Message, Page, Scope } from "../../api/types";
+import { Avatar, MemberName } from "../../Avatar";
+import { Icon } from "../../Icon";
+import { Button } from "../../ui/Button";
+import { Dialog, useDialogExit } from "../../ui/Dialog";
+import { EmptyState } from "../../ui/EmptyState";
+import { formatShortDateTime } from "../../ui/format";
+import { Input } from "../../ui/Input";
+import { Select } from "../../ui/Select";
+import { DeliveryOutcomes } from "../chat/DeliveryOutcomes";
+import { DirectRead } from "../chat/DirectActivity";
+import { useFeed, useTimeline } from "../chat/history";
+import { liveStatusLabel } from "../chat/liveStatus";
+import { recipientNames, type RecipientNames } from "../chat/mentions";
+import { FilePreview, MessageContent, type PreviewReference } from "../chat/MessageContent";
+import { routeDelivery, routeText } from "../chat/routeLabels";
+import type { useChatUploads } from "../chat/uploads";
+import { inboxReadBody } from "../inbox/inboxData";
+import { runStates } from "../operations/tasks";
+import { RemoteActions } from "./RemoteActions";
+import { RemoteComposer } from "./RemoteComposer";
+import type { RemoteRow } from "./RemoteWorkspace";
+
+type Events = ReturnType<typeof useEvents>;
+type Props = {
+  row: RemoteRow; bots: BotConversation[]; events: Events; writes: Write[]; uploads: ReturnType<typeof useChatUploads>;
+  notice?: string; inbox?: InboxChannel; refresh: () => void; onSelect: (path: string) => void; back: () => void;
+};
+
+function inConversation(row: RemoteRow, target?: Partial<Scope> & { direct_chat_id?: string; subarea_id?: string }) {
+  if (!target || target.subarea_id) return false;
+  return row.chat ? target.direct_chat_id === row.chat.id :
+    target.project_id === row.scope.project_id && target.channel_id === row.scope.channel_id;
+}
+
+function pendingBranch(writes: Write[], row: RemoteRow, id: string) {
+  return writes.some(write => {
+    if (write.path !== branchesPath || write.method !== "POST") return false;
+    const source = (write.body as BranchInput | undefined)?.source;
+    return source?.message_id === id && inConversation(row, source);
+  });
+}
+
+function Branch({ row, bots, message, online, writes, close, open }: Pick<Props, "row" | "bots" | "writes"> & {
+  message: Message; online: boolean; close: () => void; open: (path: string) => void;
+}) {
+  const dialog = useDialogExit(close);
+  const [bot, setBot] = useState(row.chat?.bot_id || bots[0]?.id || "");
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const disabled = !online || busy || row.readOnly || !bots.some(item => item.id === bot) || pendingBranch(writes, row, message.id);
+
+  async function create() {
+    if (disabled) return;
+    const source: BranchSource = row.scope ? { ...row.scope, message_id: message.id } : { direct_chat_id: row.chat.id, message_id: message.id };
+    if (pendingBranch(pendingWrites(), row, message.id)) {
+      setFailure("已有分支写入待确认，请先核对结果。");
+      return;
+    }
+    setBusy(true);
+    try {
+      const chat = await request<DirectChat>(branchesPath, {
+        method: "POST", body: { source, bot_id: bot, title: title.trim() || undefined },
+        branchProject: row.chat ? row.chat.project_id ?? "" : undefined,
+      });
+      dialog.onDismiss();
+      open(directPath(chat.id));
+    } catch (error) {
+      setFailure(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Dialog {...dialog} title="从此消息创建分支" busy={busy} bodyClassName="ws-stack"
+    description={"复制「" + row.title + "」中截至这条消息的历史。不会重发消息，附件只保留名称。"}
+    footer={<Button disabled={disabled} loading={busy} onClick={() => void create()}>创建分支</Button>}>
+    <label>接手的 Bot<Select disabled={busy} value={bot} options={bots.map(item => ({ label: item.name, value: item.id }))}
+      onChange={event => setBot(event.currentTarget.value)} /></label>
+    <Input label="分支名称（可选）" value={title} onValueChange={setTitle} disabled={busy} maxLength={120} />
+    {failure && <p role="alert">{failure}</p>}
+  </Dialog>;
+}
+
+function Activity({ row, events, names, revision, settled }: Pick<Props, "row" | "events"> & {
+  names: RecipientNames; revision: number; settled: () => void;
+}) {
+  const { scope, path, chat } = row;
+  const { changes, status, activity, activityFresh } = events;
+  const online = status === "live";
+  const [tick, poll] = useReducer(n => n + 1, 0);
+  const snapshot = useQuery<DirectActivity>(chat && online ? path + "/activity" : "", revision + tick);
+  const runs = useQuery<Page<AgentRun>>(scope && online ? query(api + "/me/agent-runs", { ...scope, limit: 5 }) : "",
+    Math.max(eventRevision(changes, "turn", scope), eventRevision(changes, "task", scope)));
+  const running = useRef<string | undefined>(undefined);
+  const direct = snapshot.data;
+  useEffect(() => {
+    if (!direct || snapshot.error) return;
+    const active = direct.state === "running" || direct.state === "queued" || direct.state === "starting";
+    if (running.current && (!active || direct.turn_id !== running.current)) settled();
+    running.current = active ? direct.turn_id : undefined;
+    if (active) {
+      const timer = window.setTimeout(poll, 500);
+      return () => window.clearTimeout(timer);
+    }
+  }, [direct, snapshot.error, settled]);
+
+  if (!online) return null;
+  if (snapshot.error || runs.error) return <p role="alert">无法读取运行状态，{snapshot.error || runs.error}</p>;
+  const live = [...activity.values()].filter(run => !run.closed && !run.subarea_id);
+  if (live.length) return <div className="client-progress" aria-label="当前运行">
+    {live.map(run => <div key={run.turn_id} data-turn={run.turn_id}>
+      <span>{names.get(run.member_id)?.recipient} {liveStatusLabel(run, activityFresh)}</span>
+      {run.text && <p>{run.text}</p>}
+    </div>)}
+  </div>;
+  if (direct?.state && direct.state !== "succeeded") return <div className="client-progress" data-turn={direct.turn_id}>
+    <span>{chat?.bot_name} {direct.state === "queued" ? "排队中" : runStates[direct.state]}</span>
+    {direct.state === "running" && direct.text && <p>{direct.text}</p>}
+  </div>;
+  const active = runs.data?.items?.filter(run => ["starting", "running", "cancel_requested"].includes(run.state));
+  const shown = active?.length ? active : runs.data?.items?.slice(0, 1);
+  return shown?.length ? <p className="client-progress">{shown.map(run => [run.member_name, runStates[run.state]].filter(Boolean).join(" ")).join(" · ")}</p> : null;
+}
+
+export function RemoteConversation({ row, bots, events, writes, uploads, notice, inbox, refresh, onSelect, back }: Props) {
+  const { path, scope, chat, readOnly, pinned } = row;
+  const { changes, status } = events;
+  const online = status === "live";
+  const [branch, setBranch] = useState<Message>();
+  const [preview, setPreview] = useState<PreviewReference>();
+  const [failure, setFailure] = useState("");
+  const [revision, reload] = useReducer(n => n + 1, 0);
+  const members = useCatalog<Member>(scope && online ? path + "/members" : "", eventRevision(changes, "member", scope));
+  const names = useMemo(() => recipientNames(members.data ?? []), [members.data]);
+  const version = chat ? eventRevision(changes, "direct_chat", { entity_id: chat.id })
+    : Math.max(eventRevision(changes, "message", scope), eventRevision(changes, "delivery", scope), eventRevision(changes, "turn", scope));
+  const feed = useFeed(path, version + revision, online, undefined, scope?.project_id ?? chat?.project_id ?? "", changes.reset);
+  const timeline = useTimeline(path, online, feed, undefined, undefined, undefined, undefined, chat?.first_unread_message_id);
+  const lastRead = useRef("");
+  const through = inbox?.through_message_id;
+  const pin = api + "/conversations/pin";
+  const matchesPin = (write: Write) => write.path === pin && write.method === "PUT" &&
+    inConversation(row, write.body as Partial<Scope> | undefined);
+  const pinLabel = pinned ? "取消置顶" : "置顶会话";
+
+  useLayoutEffect(() => { timeline.list.current?.focus({ preventScroll: true }); }, [timeline.list]);
+  useEffect(() => {
+    if (!online || readOnly || !timeline.reading || !inbox || !through || lastRead.current === through ||
+        !feed.items.some(message => message.id === through)) return;
+    const read = api + "/me/inbox/read";
+    if (pendingWrites().some(write => write.path === read && write.method === "POST" &&
+        (write.body as ReturnType<typeof inboxReadBody> | undefined)?.channels?.some(target =>
+          target.through_message_id === through && inConversation(row, target)))) return;
+    lastRead.current = through;
+    void request(read, { method: "POST", body: inboxReadBody([inbox]) })
+      .catch(error => setFailure("已读位置更新失败，" + errorText(error)));
+  }, [online, readOnly, inbox, row, through, feed.items, timeline.reading, writes]);
+
+  async function togglePin() {
+    const target = chat ? { direct_chat_id: chat.id } : scope;
+    if (!online || readOnly || pendingWrites().some(matchesPin)) return;
+    setFailure("");
+    try {
+      await request(pin, { method: "PUT", body: { ...target, pinned: !pinned } });
+      refresh();
+    } catch (error) {
+      setFailure(errorText(error));
+    }
+  }
+
+  return <section className="client-reader" aria-label={row.title}>
+    <header>
+      <Button variant="icon" aria-label="返回会话列表" data-tip="返回" onClick={back}><Icon name="back" size={18} /></Button>
+      <h2>{row.title}</h2><small>{row.detail}</small>
+      <Button variant="icon" aria-label={pinLabel} data-tip={pinned ? "取消" : "置顶"} disabled={!online || readOnly || writes.some(matchesPin)}
+        onClick={() => void togglePin()}><Icon name={pinned ? "pinOff" : "pin"} size={16} /></Button>
+      <RemoteActions scope={scope} chatId={chat?.id} changes={changes} online={online} readOnly={readOnly} onSelect={onSelect} />
+    </header>
+    <div role="region" aria-label="消息时间线" tabIndex={0} ref={timeline.list} onScroll={timeline.rememberScroll}>
+      <div ref={timeline.stream}>
+        {chat?.branch && <p className="client-origin">分支来源 · {chat.branch.source_title}</p>}
+        {feed.failure && <EmptyState compact variant="error" title={feed.failure} primaryAction={{ label: "重试", onClick: feed.retry }} />}
+        {!feed.failure && !feed.ready && <p role="status">正在读取消息…</p>}
+        {!feed.failure && feed.ready && !feed.items.length && <EmptyState title="暂无消息" />}
+        {feed.items.map((message, index) => {
+          const gap = feed.gaps.get(message.sequence);
+          const prev = feed.items[index - 1];
+          const grouped = prev && !gap && prev.sender_id === message.sender_id && prev.inherited_author === message.inherited_author &&
+            prev.source_kind === message.source_kind && prev.created_at?.slice(0, 10) === message.created_at?.slice(0, 10);
+          const kind = message.sender_id === "user" ? "user" : message.source_kind === "platform" ? "system" : "member";
+          const author = message.inherited_author || (kind === "user" ? "我" : kind === "system" ? "系统" :
+            chat?.bot_name || names.get(message.sender_id)?.recipient || message.sender_id);
+          const route = message.route;
+          const outcomes = route && routeDelivery(route).outcomes;
+          return <Fragment key={message.id}>
+            {gap && <Button variant="link" disabled={!online || !!feed.paging} onClick={() => void feed.loadPage(gap)}>
+              {feed.gapFailures.get(gap) || (gap.after_sequence ? "加载中间消息" : "查看更早消息")}
+            </Button>}
+            <article data-message={message.id} data-grouped={!!grouped}>
+              {!grouped && <div className="client-author">
+                <Avatar kind={kind} id={message.sender_id} size={32} />
+                <MemberName id={message.sender_id} tinted={kind === "member"}>{author}</MemberName>
+                <time dateTime={message.created_at}>{formatShortDateTime(message.created_at)}</time>
+              </div>}
+              <MessageContent staticLinks path={path} content={message.content} names={names} recipients={message.recipient_member_ids}
+                onPreview={!readOnly && online ? setPreview : undefined} />
+              {route && <small>{route.status === "pending" ? "正在安排" : routeText(route, undefined, false, false).text}</small>}
+              {!!outcomes?.length && <DeliveryOutcomes outcomes={outcomes} names={names} />}
+              {!readOnly && <Button variant="icon" className="client-branch" aria-label="从此消息创建分支" data-tip="建分支"
+                disabled={!online || !bots.length || pendingBranch(writes, row, message.id)} onClick={() => setBranch(message)}>
+                <Icon name="reply" size={15} />
+              </Button>}
+            </article>
+          </Fragment>;
+        })}
+      </div>
+    </div>
+    <div className="discussion-composer">
+      {notice && <p role="status">{notice}</p>}
+      {failure && <p role="alert">{failure}</p>}
+      {members.error && <p role="alert">无法读取频道成员，{members.error}</p>}
+      {chat && online && !readOnly && <DirectRead chat={chat} timeline={timeline} messages={feed.items} refresh={refresh} />}
+      {!timeline.following && <Button variant="link" onClick={timeline.latest}>返回最新消息</Button>}
+      {readOnly ? <p className="channel-read-only" role="status">{chat ? "关联项目已永久删除。此私聊仅保留只读历史。" : "项目或频道当前只读，仅可查看历史。"}</p> : <>
+        <Activity row={row} events={events} names={names} revision={version} settled={reload} />
+        <RemoteComposer path={path} online={online} writes={writes} names={scope ? names : undefined} preview={setPreview} uploads={uploads}
+          sent={message => {
+            if (chat) feed.add([message]);
+            else reload();
+            timeline.latest();
+          }} />
+      </>}
+    </div>
+    {branch && !readOnly && <Branch row={row} message={branch} writes={writes} bots={bots} online={online} close={() => setBranch(undefined)}
+      open={path => { onSelect(path); refresh(); }} />}
+    {preview && !readOnly && <FilePreview reference={preview} onClose={() => setPreview(undefined)} />}
+  </section>;
+}

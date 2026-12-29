@@ -13,13 +13,14 @@ import (
 
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 func (s *Service) UploadAttachment(ctx context.Context, scope domain.Scope, name string, body io.Reader, key string) (domain.Attachment, error) {
 	if _, err := s.Channel(ctx, scope); err != nil {
 		return domain.Attachment{}, err
 	}
-	file, mutation, err := s.storeUpload(name, body, key)
+	file, mutation, err := s.storeUpload(ctx, name, body, key)
 	if err != nil {
 		return domain.Attachment{}, err
 	}
@@ -35,7 +36,7 @@ func (s *Service) UploadAttachment(ctx context.Context, scope domain.Scope, name
 	})
 }
 
-func (s *Service) storeUpload(name string, body io.Reader, key string) (domain.Attachment, domain.Mutation, error) {
+func (s *Service) storeUpload(ctx context.Context, name string, body io.Reader, key string) (domain.Attachment, domain.Mutation, error) {
 	if key == "" || strings.TrimSpace(name) == "" || name == "." || name == ".." || len(name) > 2048 ||
 		!utf8.ValidString(name) || strings.ContainsAny(name, "/\\") || strings.IndexFunc(name, unicode.IsControl) >= 0 {
 		return domain.Attachment{}, domain.Mutation{}, domain.Invalid
@@ -54,6 +55,9 @@ func (s *Service) storeUpload(name string, body io.Reader, key string) (domain.A
 		return domain.Attachment{}, domain.Mutation{}, err
 	}
 	mutation := domain.Mutation{Key: key, PayloadSHA256: hash(name + "\x00" + blob.Hash)}
+	if device := remote.DeviceID(ctx); device != "" {
+		mutation.PayloadSHA256 = hash(device + "\x00" + mutation.PayloadSHA256)
+	}
 	file := domain.Attachment{ID: newID(), Name: name, MediaType: mediaType, BlobHash: blob.Hash, Size: blob.Size,
 		AuthorID: domain.LocalUser, CreatedAt: now()}
 	return file, mutation, nil

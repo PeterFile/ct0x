@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +44,14 @@ func remoteSettings(manager http.Handler, authority, defaultAuthority string) ht
 }
 
 func NewRemoteHandler(service domain.Service) (http.Handler, error) {
-	dispatch, err := routeHandler(remoteRoutes(service))
+	access := read("/api/v1/remote-access", "", func(q request) (map[string]bool, error) {
+		return map[string]bool{"workspace": remote.WorkspaceAccess(q.ctx)}, nil
+	})
+	reader, err := routeHandler(append(remoteReadRoutes(service), access))
+	if err != nil {
+		return nil, err
+	}
+	dispatch, err := routeHandler(append(remoteRoutes(service), access))
 	if err != nil {
 		return nil, err
 	}
@@ -59,13 +67,18 @@ func NewRemoteHandler(service domain.Service) (http.Handler, error) {
 			writeProblem(w, domain.NotFound)
 			return
 		}
+		if !remote.WorkspaceAccess(r.Context()) {
+			reader.ServeHTTP(w, r)
+			return
+		}
 		dispatch.ServeHTTP(w, r)
 	}), nil
 }
 
 type remoteProject struct {
-	ID   domain.ID `json:"id"`
-	Name string    `json:"name"`
+	ArchivedAt *time.Time `json:"archived_at,omitempty"`
+	ID         domain.ID  `json:"id"`
+	Name       string     `json:"name"`
 }
 
 type remoteChannel struct {
@@ -82,37 +95,56 @@ type remoteConversation struct {
 	LastMessageAt *time.Time     `json:"last_message_at,omitempty"`
 }
 
+type remotePrimaryBot struct {
+	ID                 domain.ID `json:"id"`
+	Name               string    `json:"name"`
+	PrimaryChatID      domain.ID `json:"primary_chat_id,omitempty"`
+	PrimaryUnavailable bool      `json:"primary_unavailable,omitempty"`
+}
+
 type remoteConversations struct {
+	Bots  []remotePrimaryBot   `json:"bots,omitempty"`
 	Items []remoteConversation `json:"items"`
 }
 
 type remoteBranch struct {
-	SourceTitle     string    `json:"source_title"`
-	AnchorMessageID domain.ID `json:"anchor_message_id"`
+	Source          domain.BranchSource `json:"source,omitzero"`
+	MessageCount    int                 `json:"message_count,omitempty"`
+	SourceTitle     string              `json:"source_title"`
+	AnchorMessageID domain.ID           `json:"anchor_message_id"`
 }
 
 type remoteChat struct {
-	ID          domain.ID     `json:"id"`
-	Title       string        `json:"title"`
-	BotID       domain.ID     `json:"bot_id"`
-	BotName     string        `json:"bot_name"`
-	ProjectID   domain.ID     `json:"project_id,omitempty"`
-	ProjectName string        `json:"project_name,omitempty"`
-	ReadOnly    bool          `json:"read_only,omitempty"`
-	Branch      *remoteBranch `json:"branch,omitempty"`
+	Unread               *int          `json:"unread,omitempty"`
+	ThroughMessageID     domain.ID     `json:"through_message_id,omitempty"`
+	LastMessageID        domain.ID     `json:"last_message_id,omitempty"`
+	FirstUnreadMessageID domain.ID     `json:"first_unread_message_id,omitempty"`
+	ID                   domain.ID     `json:"id"`
+	Title                string        `json:"title"`
+	BotID                domain.ID     `json:"bot_id"`
+	BotName              string        `json:"bot_name"`
+	ProjectID            domain.ID     `json:"project_id,omitempty"`
+	ProjectName          string        `json:"project_name,omitempty"`
+	ReadOnly             bool          `json:"read_only,omitempty"`
+	Branch               *remoteBranch `json:"branch,omitempty"`
 }
 
 type remoteMessage struct {
-	ID              domain.ID         `json:"id"`
-	ProjectID       domain.ID         `json:"project_id,omitempty"`
-	ChannelID       domain.ID         `json:"channel_id,omitempty"`
-	DirectChatID    domain.ID         `json:"direct_chat_id,omitempty"`
-	SenderID        domain.ID         `json:"sender_id"`
-	InheritedAuthor string            `json:"inherited_author,omitempty"`
-	SourceKind      domain.SourceKind `json:"source_kind"`
-	Content         string            `json:"content"`
-	Sequence        int64             `json:"sequence"`
-	CreatedAt       time.Time         `json:"created_at"`
+	SubareaID          domain.ID                   `json:"subarea_id,omitempty"`
+	TaskID             domain.ID                   `json:"task_id,omitempty"`
+	ReplyToMessageID   domain.ID                   `json:"reply_to_message_id,omitempty"`
+	RecipientMemberIDs []domain.ID                 `json:"recipient_member_ids,omitempty"`
+	Route              *domain.MessageRouteReceipt `json:"route,omitempty"`
+	ID                 domain.ID                   `json:"id"`
+	ProjectID          *domain.ID                  `json:"project_id,omitempty"`
+	ChannelID          domain.ID                   `json:"channel_id,omitempty"`
+	DirectChatID       domain.ID                   `json:"direct_chat_id,omitempty"`
+	SenderID           domain.ID                   `json:"sender_id"`
+	InheritedAuthor    string                      `json:"inherited_author,omitempty"`
+	SourceKind         domain.SourceKind           `json:"source_kind"`
+	Content            string                      `json:"content"`
+	Sequence           int64                       `json:"sequence"`
+	CreatedAt          time.Time                   `json:"created_at"`
 }
 
 type remoteActivity struct {
@@ -136,12 +168,55 @@ func remotePage[T, V any](page domain.Page[T], project func(T) V) domain.Page[V]
 	return domain.Page[V]{Items: items, NextCursor: page.NextCursor}
 }
 
-func visibleMessage(m domain.Message) remoteMessage {
-	return remoteMessage{
-		ID: m.ID, ProjectID: m.ProjectID, ChannelID: m.ChannelID, DirectChatID: m.DirectChatID,
+func chatSummary(c domain.DirectChat) remoteChat {
+	chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
+		ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly}
+	if b := c.Branch; b != nil {
+		chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
+	}
+	return chat
+}
+
+func visibleChat(c domain.DirectChat) remoteChat {
+	chat := chatSummary(c)
+	chat.Unread, chat.ThroughMessageID = &c.Unread, c.ThroughMessageID
+	chat.LastMessageID, chat.FirstUnreadMessageID = c.LastMessageID, c.FirstUnreadMessageID
+	if c.Branch != nil {
+		chat.Branch.Source, chat.Branch.MessageCount = c.Branch.Source, c.Branch.MessageCount
+	}
+	return chat
+}
+
+func visibleOutcomes(outcomes []domain.RecipientDeliveryOutcome) []domain.RecipientDeliveryOutcome {
+	out := slices.Clone(outcomes)
+	for i := range out {
+		out[i].Reason = ""
+	}
+	return out
+}
+
+func messageSummary(m domain.Message) remoteMessage {
+	message := remoteMessage{
+		ID: m.ID, ChannelID: m.ChannelID, DirectChatID: m.DirectChatID,
 		SenderID: m.SenderID, InheritedAuthor: m.InheritedAuthor, SourceKind: m.SourceKind,
 		Content: m.Content, Sequence: m.Sequence, CreatedAt: m.CreatedAt,
 	}
+	if m.ProjectID != "" {
+		message.ProjectID = &m.ProjectID
+	}
+	return message
+}
+
+func visibleMessage(m domain.Message) remoteMessage {
+	message := messageSummary(m)
+	message.ProjectID, message.SubareaID, message.TaskID = &m.ProjectID, m.SubareaID, m.TaskID
+	message.ReplyToMessageID, message.RecipientMemberIDs = m.ReplyToMessageID, m.RecipientMemberIDs
+	if r := m.Route; r != nil && r.Status != "" {
+		message.Route = &domain.MessageRouteReceipt{Status: r.Status, Archived: r.Archived,
+			WorkInputState: r.WorkInputState, RecipientMemberIDs: r.RecipientMemberIDs,
+			DeliveryOutcomes: visibleOutcomes(r.DeliveryOutcomes), SteerState: r.SteerState, QueueState: r.QueueState}
+	}
+	return message
 }
 
 func remoteRead[R any](pattern, fields string, call func(request) (R, error)) Route {
@@ -154,11 +229,38 @@ func remoteRead[R any](pattern, fields string, call func(request) (R, error)) Ro
 	})
 }
 
+func remoteReadRoutes(s domain.Service) []Route {
+	return remoteChatRoutes(s, false)
+}
+
 func remoteRoutes(s domain.Service) []Route {
-	return []Route{
+	routes := remoteChatRoutes(s, true)
+	routes = append(routes, remoteOperations(s)...)
+	routes = append(routes, remoteWrites(s)...)
+	return append(routes, remoteReceiptRoutes(s)...)
+}
+
+func remoteChatRoutes(s domain.Service, workspace bool) []Route {
+	chat, message := chatSummary, messageSummary
+	historyFields := pageFields
+	if workspace {
+		chat, message = visibleChat, visibleMessage
+		historyFields += " after_sequence message_id"
+	}
+	history := func(q request) (domain.Page[remoteMessage], error) {
+		page, err := s.History(q.ctx, q.scope, q.history)
+		return remotePage(page, message), err
+	}
+	routes := []Route{
 		remoteRead("/api/v1/projects", pageFields, func(q request) (domain.Page[remoteProject], error) {
 			page, err := s.Projects(q.ctx, q.page)
-			return remotePage(page, func(p domain.Project) remoteProject { return remoteProject{ID: p.ID, Name: p.Name} }), err
+			return remotePage(page, func(p domain.Project) remoteProject {
+				project := remoteProject{ID: p.ID, Name: p.Name}
+				if workspace {
+					project.ArchivedAt = p.ArchivedAt
+				}
+				return project
+			}), err
 		}),
 		remoteRead("/api/v1/conversations", "", func(q request) (remoteConversations, error) {
 			index, err := s.Conversations(q.ctx)
@@ -169,26 +271,23 @@ func remoteRoutes(s domain.Service) []Route {
 					items[i].Channel = &remoteChannel{ID: c.ID, ProjectID: c.ProjectID, Name: c.Name, ArchivedAt: c.ArchivedAt}
 				}
 			}
-			return remoteConversations{Items: items}, err
+			if !workspace {
+				return remoteConversations{Items: items}, err
+			}
+			bots := make([]remotePrimaryBot, len(index.Bots))
+			for i, b := range index.Bots {
+				bots[i] = remotePrimaryBot{ID: b.ID, Name: b.Name, PrimaryChatID: b.PrimaryChatID, PrimaryUnavailable: b.PrimaryUnavailable}
+			}
+			return remoteConversations{Items: items, Bots: bots}, err
 		}),
 		remoteRead(directChatsPath, pageFields, func(q request) (domain.Page[remoteChat], error) {
 			page, err := s.DirectChats(q.ctx, q.page)
-			return remotePage(page, func(c domain.DirectChat) remoteChat {
-				chat := remoteChat{ID: c.ID, Title: c.Title, BotID: c.BotID, BotName: c.BotName,
-					ProjectID: c.ProjectID, ProjectName: c.ProjectName, ReadOnly: c.ReadOnly}
-				if b := c.Branch; b != nil {
-					chat.Branch = &remoteBranch{SourceTitle: b.SourceTitle, AnchorMessageID: b.AnchorMessageID}
-				}
-				return chat
-			}), err
+			return remotePage(page, chat), err
 		}),
-		remoteRead(messagesPath, pageFields+" subarea_id", func(q request) (domain.Page[remoteMessage], error) {
-			page, err := s.History(q.ctx, q.scope, q.history)
-			return remotePage(page, visibleMessage), err
-		}),
-		remoteRead(directChatPath+"/messages", pageFields, func(q request) (domain.Page[remoteMessage], error) {
+		remoteRead(messagesPath, historyFields+" subarea_id", history),
+		remoteRead(directChatPath+"/messages", historyFields, func(q request) (domain.Page[remoteMessage], error) {
 			page, err := s.DirectHistory(q.ctx, q.id("chat"), q.history)
-			return remotePage(page, visibleMessage), err
+			return remotePage(page, message), err
 		}),
 		remoteRead(directChatPath+"/activity", "", func(q request) (remoteActivity, error) {
 			a, err := s.DirectActivity(q.ctx, q.id("chat"))
@@ -204,4 +303,8 @@ func remoteRoutes(s domain.Service) []Route {
 			}), err
 		}),
 	}
+	if workspace {
+		routes = append(routes, remoteRead(channelPath+"/history", historyFields+" subarea_id", history))
+	}
+	return routes
 }

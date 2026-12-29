@@ -13,10 +13,12 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 const ServerName = "ct0x.internal"
+const streamIdleTimeout = 30 * time.Second
 
 type Profile struct {
 	Root           *x509.Certificate
@@ -70,10 +72,19 @@ func connect(p *Profile, state *storage) (*upstream, error) {
 
 func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	transport := u.read
+	ctx := r.Context()
+	var idle *time.Timer
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		transport = u.write
+	} else if r.Method == http.MethodGet && (strings.HasSuffix(r.URL.Path, "/events") || strings.HasSuffix(r.URL.Path, "/stream")) {
+		transport.CloseIdleConnections()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		idle = time.AfterFunc(streamIdleTimeout, cancel)
+		defer idle.Stop()
 	}
-	out := r.Clone(r.Context())
+	out := r.Clone(ctx)
 	out.RequestURI = ""
 	out.Host = ServerName
 	out.URL.Scheme = "https"
@@ -101,14 +112,25 @@ func (u *upstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(response.StatusCode)
-	if _, err := io.Copy(flushingWriter{w}, response.Body); err != nil {
+	if transport == u.write {
+		if err := http.NewResponseController(w).Flush(); err != nil {
+			return
+		}
+	}
+	if _, err := io.Copy(flushingWriter{w, idle}, response.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
 
-type flushingWriter struct{ http.ResponseWriter }
+type flushingWriter struct {
+	http.ResponseWriter
+	idle *time.Timer
+}
 
 func (w flushingWriter) Write(data []byte) (int, error) {
+	if w.idle != nil && len(data) > 0 {
+		w.idle.Reset(streamIdleTimeout)
+	}
 	n, err := w.ResponseWriter.Write(data)
 	if err == nil {
 		err = http.NewResponseController(w.ResponseWriter).Flush()

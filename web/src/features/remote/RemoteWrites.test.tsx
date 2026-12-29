@@ -1,0 +1,188 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pendingWrites, readLocal, request, writeLocal, type Write } from "../../api/client";
+import { restoreClientState } from "../../api/clientState";
+import { RemoteWrites } from "./RemoteWrites";
+
+vi.hoisted(() => document.head.insertAdjacentHTML("beforeend", '<meta name="ct0x-client" content="1">'));
+
+const journal = "aw:v1:writes";
+const scope = { project_id: "p", channel_id: "c" };
+const channel = "/api/v1/projects/p/channels/c";
+const message = { path: channel + "/messages", key: "original", method: "POST", body: { content: "这次只发一遍" } } as const;
+const receipt = { message: { ...scope, ...message.body, id: "m", sender_id: "user", source_kind: "local_user_chat", sequence: 42 } };
+const draft = "aw:v1:draft:" + channel;
+const host = vi.fn<typeof fetch>();
+
+beforeEach(async () => {
+  host.mockReset();
+  vi.stubGlobal("fetch", (url: string, options?: RequestInit) =>
+    url === "/_client/state" ? Promise.resolve(options?.method === "PUT" ? new Response(null, { status: 204 }) : Response.json({}))
+      : host(url, options));
+  await restoreClientState();
+  await writeLocal(journal, []);
+  await writeLocal(draft, { ...message.body, recipients: [] });
+});
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("上游提交后丢响应，重连仅用原键核对，清除匹配的待核记录与草稿", async () => {
+  host.mockRejectedValueOnce(new Error("断线")).mockResolvedValueOnce(Response.json(receipt));
+  await expect(request(message.path, message)).rejects.toThrow(/结果未知/);
+  const view = render(<RemoteWrites online={false} />);
+  expect(screen.getByText(/写入待确认/)).toBeVisible();
+  expect(host).toHaveBeenCalledTimes(1);
+  const confirmed = vi.fn();
+  window.addEventListener("aw:remote-confirmed", confirmed, { once: true });
+  view.rerender(<RemoteWrites online />);
+  await waitFor(() => expect(confirmed).toHaveBeenCalledTimes(1));
+  expect(confirmed.mock.calls[0][0].detail).toEqual({ write: message, result: receipt });
+  expect(host.mock.calls.map(([url]) => url)).toEqual([message.path, message.path + "/receipt"]);
+  expect(host).toHaveBeenLastCalledWith(message.path + "/receipt", expect.objectContaining({
+    method: "POST", body: JSON.stringify(message.body), headers: expect.objectContaining({ "Idempotency-Key": message.key }),
+  }));
+  expect(pendingWrites()).toEqual([]);
+  expect(readLocal(draft, null)).toBeNull();
+  expect(screen.queryByText(/写入待确认/)).toBeNull();
+});
+
+it("核对失败、冲突、已删除、状态非 200 或回执错位时保留原记录，主动核对也不重发", async () => {
+  await writeLocal(journal, [message]);
+  const newer = { content: "编辑中的下一条", recipients: [] };
+  await writeLocal(draft, newer);
+  host.mockRejectedValueOnce(new Error("主机离线"))
+    .mockResolvedValueOnce(Response.json({}, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({}, { status: 404 }))
+    .mockResolvedValueOnce(Response.json(receipt, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ message: { ...receipt.message, channel_id: "wrong" } }))
+    .mockResolvedValueOnce(Response.json(receipt));
+  render(<RemoteWrites online />);
+  for (let i = 1; i <= 5; i++) {
+    await waitFor(() => expect(host).toHaveBeenCalledTimes(i));
+    await waitFor(() => expect(screen.getByRole("button", { name: "核对结果" })).toBeEnabled());
+    expect(pendingWrites()).toEqual([message]);
+    fireEvent.click(screen.getByRole("button", { name: "核对结果" }));
+  }
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host.mock.calls.map(([url]) => url)).toEqual(Array(6).fill(message.path + "/receipt"));
+  expect(readLocal(draft, null)).toEqual(newer);
+});
+
+it("断开时中止核对，迟到成功回执不能清除被替换的原键", async () => {
+  let finish!: (response: Response) => void;
+  host.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await writeLocal(journal, [message]);
+  const view = render(<RemoteWrites online />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(1));
+  const next = { ...message, body: { content: "另一条" } };
+  await writeLocal(journal, [next]);
+  view.rerender(<RemoteWrites online={false} />);
+  expect(host.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  await act(async () => finish(Response.json(receipt)));
+  expect(pendingWrites()).toEqual([next]);
+  expect(readLocal(draft, null)).not.toBeNull();
+});
+
+it("仅查询已开放的远程 JSON 操作，保留不支持的请求和查询参数", async () => {
+  const pin = { path: "/api/v1/conversations/pin", method: "PUT", key: "pin", body: { ...scope, pinned: true } };
+  const others = [
+    { ...message, key: "upload", path: channel + "/attachments?name=example" },
+    { ...message, key: "other", path: "/api/v1/remote" },
+    { ...message, key: "invalid", path: "/api/v1/projects/../channels/c/messages" },
+    { ...message, key: "write", path: channel + "/messages/receipt" },
+    { ...pin, key: "wrong", method: "POST" },
+  ];
+  await writeLocal(journal, [...others, pin, { ...message, path: message.path + "?limit=1" }]);
+  host.mockImplementation(async url => Response.json(String(url).startsWith(pin.path) ? pin.body : receipt));
+  render(<RemoteWrites online />);
+  await waitFor(() => expect(pendingWrites()).toEqual(others));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([pin.path + "/receipt", message.path + "/receipt?limit=1"]);
+  expect(host.mock.calls[0][1]?.method).toBe("POST");
+});
+
+it("逐笔比对任务、私聊、收件箱与审批，错配的选项、目标和读位不得清账", async () => {
+  const task = channel + "/tasks/t";
+  const direct = "/api/v1/direct-chats/d/messages";
+  const decisions = "/api/v1/me/decisions/q/answer";
+  const inbox = "/api/v1/me/inbox/read";
+  const valid = new Map<string, unknown>([
+    [task + "/pause", { ...scope, id: "t", status: "open", pause_state: "paused" }],
+    [task + "/attempts", { ...scope, id: "a", task_id: "t", state: "starting" }],
+    [direct, { message: { ...message.body, id: "m", direct_chat_id: "d", sender_id: "user", source_kind: "local_user_chat", sequence: 1 } }],
+    [decisions, { ...scope, id: "q", version: 1, status: "answered", answer_id: "a", answer_message_id: "m", answer_option_index: 0,
+      question: { permission: true, options: [{ effect: "deny_once" }, { effect: "allow_once" }] } }],
+    [inbox, 1],
+  ]);
+  const invalid = new Map<string, unknown>([
+    [task + "/pause", { ...scope, id: "t", status: "open" }],
+    [task + "/attempts", { ...scope, id: "a", task_id: "other", state: "starting" }],
+    [direct, receipt],
+    [decisions, { ...(valid.get(decisions) as object), answer_option_index: 1 }],
+    [inbox, 2],
+  ]);
+  const writes: Write[] = Array.from(valid.keys(), (path, i) => ({
+    path, key: "k" + i, method: "POST", body: path === decisions ? { version: 1, permission: "deny_once" } :
+      path === inbox ? { channels: [{ ...scope, through_message_id: "last" }] } : path === direct ? message.body : {},
+  }));
+  await writeLocal(journal, writes);
+  let responses = invalid;
+  host.mockImplementation(async url => Response.json(responses.get(String(url).slice(0, -"/receipt".length))));
+  render(<RemoteWrites online />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(writes.length));
+  await waitFor(() => expect(screen.getByRole("button", { name: "核对结果" })).toBeEnabled());
+  expect(pendingWrites()).toEqual(writes);
+  responses = valid;
+  fireEvent.click(screen.getByRole("button", { name: "核对结果" }));
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host).toHaveBeenCalledTimes(2 * writes.length);
+});
+
+it("频道答复先核对原消息与范围，重启核对只发送原请求正文", async () => {
+  const path = "/api/v1/me/decisions/choice/answer";
+  const input = { method: "POST", key: "answer", body: { version: 3, option_index: 0 },
+    channelOrigin: { ...scope, subarea_id: "t", message_id: "source" } } as const;
+  const result = { ...scope, subarea_id: "t", id: "choice", version: 3, status: "answered", answer_option_index: 0,
+    answer_id: "answer", answer_message_id: "reply", source_message_id: "source" };
+  host.mockResolvedValueOnce(Response.json({ ...result, source_message_id: "other" }))
+    .mockResolvedValueOnce(Response.json({ ...result, subarea_id: "other" }))
+    .mockResolvedValueOnce(Response.json(result));
+  await expect(request(path, input)).rejects.toThrow(/回执/);
+  render(<RemoteWrites online />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "核对结果" })).toBeEnabled());
+  expect(pendingWrites()).toEqual([{ ...input, path }]);
+  fireEvent.click(screen.getByRole("button", { name: "核对结果" }));
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([path, path + "/receipt", path + "/receipt"]);
+  for (const [, init] of host.mock.calls) expect(JSON.parse(String(init?.body))).toEqual(input.body);
+});
+
+it("同一连接收到旧回执时保留同键已变更的记录", async () => {
+  let finish!: (response: Response) => void;
+  host.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await writeLocal(journal, [message]);
+  render(<RemoteWrites online />);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(1));
+  const next = { ...message, path: "/api/v1/direct-chats/other/messages" };
+  await writeLocal(journal, [next]);
+  await act(async () => finish(Response.json(receipt)));
+  await waitFor(() => expect(screen.getByRole("button", { name: "核对结果" })).toBeEnabled());
+  expect(host.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  expect(pendingWrites()).toEqual([next]);
+  expect(readLocal(draft, null)).not.toBeNull();
+});
+
+it("实时连接未断时也在写失败后自动查一次，不抢在仍发送的命令前核对", async () => {
+  let drop!: () => void;
+  host.mockImplementationOnce(() => new Promise((_, reject) => { drop = () => reject(new Error("响应中断")); }))
+    .mockResolvedValueOnce(Response.json(receipt));
+  render(<RemoteWrites online />);
+  const sent = request(message.path, message);
+  await waitFor(() => expect(host).toHaveBeenCalledTimes(1));
+  expect(screen.queryByText(/写入待确认/)).toBeNull();
+  await act(async () => {
+    drop();
+    await expect(sent).rejects.toThrow(/结果未知/);
+  });
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(host.mock.calls.map(([url]) => url)).toEqual([message.path, message.path + "/receipt"]);
+});

@@ -175,7 +175,7 @@ func (s *Service) UploadDirectAttachment(ctx context.Context, id domain.ID, name
 	if _, err := view(ctx, s, func(r domain.Reader) (domain.DirectChat, error) { return s.directChat(r, id) }); err != nil {
 		return domain.Attachment{}, err
 	}
-	file, m, err := s.storeUpload(name, body, key)
+	file, m, err := s.storeUpload(ctx, name, body, key)
 	if err != nil {
 		return domain.Attachment{}, err
 	}

@@ -8,6 +8,7 @@ import (
 
 	"agentworkspace/internal/coordination/publication"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 	"agentworkspace/internal/workspacefs"
 )
 
@@ -70,6 +71,9 @@ func (s *Service) taskPublicationPrompt(ctx context.Context, scope domain.Scope,
 }
 
 func (s *Service) publicationPrompt(ctx context.Context, scope domain.Scope, instruction publication.Instruction, repos []domain.ProjectRepository) publicationPrompt {
+	if remote.DeviceID(ctx) != "" {
+		return publicationPrompt{}
+	}
 	p := publicationPrompt{Instruction: instruction, selected: len(repos) > 0}
 	if p.Action == "" || p.Reason != "" {
 		return p

@@ -1,0 +1,55 @@
+.ui-layer.ui-drawer.remote-actions {
+  width: min(28rem, calc(100vw - 16px));
+  background: var(--color-panel);
+  border-radius: var(--radius-overlay);
+}
+
+.remote-actions-body,
+.remote-task-form,
+.remote-task-form label,
+.remote-task-details,
+.remote-unread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.remote-actions-body { gap: var(--space-3); }
+.remote-actions-body h3 {
+  color: var(--color-heading);
+  font-size: var(--text-small);
+  font-weight: var(--weight-semibold);
+}
+
+.remote-task-form label { font-size: var(--text-compact); }
+.remote-question { min-width: 0; border: none; padding: 0; }
+.remote-action-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.remote-task-label,
+.remote-change {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-compact);
+  min-height: 30px;
+}
+
+.remote-task-label { width: 100%; text-align: left; }
+.remote-task-label time, .remote-change > span, .remote-action-row > span {
+  color: var(--color-secondary);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-task-details { font-size: var(--text-small); }
+.remote-unread { border-bottom: var(--border-rule); padding-bottom: var(--space-3); }
+.remote-action-row > span { margin-right: auto; }
+.remote-change { grid-template-columns: minmax(0, 1fr) auto auto; }
+.remote-change code { font: var(--text-meta) var(--font-mono); }

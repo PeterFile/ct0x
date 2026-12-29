@@ -18,6 +18,7 @@ import (
 	"agentworkspace/internal/artifactfs"
 	"agentworkspace/internal/coordination"
 	"agentworkspace/internal/domain"
+	"agentworkspace/internal/remote"
 )
 
 type Config struct {
@@ -273,6 +274,18 @@ func commitWith[T any](ctx context.Context, update mutationUpdate, record domain
 		record.Result, err = json.Marshal(out)
 		if err != nil {
 			return err
+		}
+		if device := remote.DeviceID(ctx); device != "" {
+			if err := tx.InsertAudit(domain.AuditEvent{
+				ID: newID(), ActorID: record.ActorID, Type: "remote_mutation", EntityType: "remote_device",
+				EntityID: domain.ID(device), CreatedAt: record.CreatedAt,
+				Payload: auditPayload(map[string]any{
+					"operation": record.Operation, "scope_id": record.ScopeID,
+					"key_sha256": hash(record.Key), "payload_sha256": record.PayloadSHA256,
+				}),
+			}); err != nil {
+				return err
+			}
 		}
 		return tx.CompleteIdempotency(record)
 	})

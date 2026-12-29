@@ -18,6 +18,26 @@ export type Changes = { revision: number; reset: number; events: ReadonlyMap<str
 export const eventKey = (type: EventType, scope?: Partial<Scope> & { entity_id?: string }) =>
   type === "direct_chat" ? JSON.stringify([type, scope?.entity_id ?? ""]) : JSON.stringify([type, scope?.project_id ?? "", scope?.channel_id ?? ""]);
 
+export function eventRevision(changes: Changes, type: EventType, scope?: Partial<Scope> & { entity_id?: string }) {
+  return Math.max(changes.reset, changes.events.get(eventKey(type, scope))?.revision ?? 0);
+}
+
+export function watchStreamConnection(restart: (visible: boolean) => void) {
+  const network = (navigator as Navigator & { connection?: EventTarget }).connection;
+  const resume = () => restart(!document.hidden);
+  const offline = () => restart(false);
+  document.addEventListener("visibilitychange", resume);
+  window.addEventListener("online", resume);
+  window.addEventListener("offline", offline);
+  network?.addEventListener("change", resume);
+  return () => {
+    document.removeEventListener("visibilitychange", resume);
+    window.removeEventListener("online", resume);
+    window.removeEventListener("offline", offline);
+    network?.removeEventListener("change", resume);
+  };
+}
+
 const messageListeners = new Set<(path: string, id: string) => void>();
 
 export function subscribeMessageUpdates(update: (path: string, id: string) => void) {
@@ -39,6 +59,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
   const [activity, setActivity] = useState({ selection, runs: emptyActivity, prior: emptyActivity, fresh: false });
   const [durable] = useState(() => ({
     cursor: readLocal(cursorKey, ""),
+    baseline: true,
     events: new Map<string, WorkspaceEvent>(),
     reset: false,
     timer: undefined as ReturnType<typeof setTimeout> | undefined,
@@ -51,9 +72,8 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
 
   useEffect(() => {
     if (typeof EventSource === "undefined") return;
-    let source: EventSource;
+    let source: EventSource | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    let disposed = false;
     let delay = 500;
 
     function flush() {
@@ -70,10 +90,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
           merged.delete(key);
           merged.set(key, { event, revision });
         }
-        while (merged.size > batchLimit * 4) {
-          const first = merged.keys().next().value;
-          if (first !== undefined) merged.delete(first);
-        }
+        if (merged.size > batchLimit * 4) return { revision, reset: revision, events: new Map() };
         return { revision, reset: invalidated ? revision : previous.reset, events: merged };
       });
     }
@@ -111,11 +128,14 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
         activity_subarea_id: project && channel ? area : undefined,
       }));
       source = connection;
-      let closed = false;
-      const active = () => !disposed && !closed && connection === source;
+      const active = () => connection === source;
       connection.onopen = () => {
         if (!active()) return;
         delay = 500;
+        if (durable.baseline || !durable.cursor) {
+          durable.baseline = false;
+          setChanges(({ revision }) => ({ revision: revision + 1, reset: revision + 1, events: new Map() }));
+        }
         setStatus("live");
         setActivity(previous => ({
           selection, runs: emptyActivity, fresh: true,
@@ -136,7 +156,7 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       }) as EventListener);
       connection.onerror = () => {
         if (!active()) return;
-        closed = true;
+        source = undefined;
         connection.close();
         setStatus("offline");
         setActivity(previous => previous.selection === selection ? { ...previous, fresh: false } : previous);
@@ -145,11 +165,22 @@ export function useEvents(activityScope?: Scope & { subarea_id?: string }) {
       };
     }
 
-    connect();
-    return () => {
-      disposed = true;
-      source.close();
+    function stop() {
       clearTimeout(retry);
+      source?.close();
+      source = undefined;
+    }
+    const unwatch = watchStreamConnection(visible => {
+      stop();
+      durable.baseline = true;
+      setStatus("offline");
+      setActivity(previous => ({ ...previous, fresh: false }));
+      if (visible) connect();
+    });
+    if (!document.hidden) connect();
+    return () => {
+      unwatch();
+      stop();
     };
   }, [project, channel, area, selection, durable]);
   return { changes, status, activity: activity.selection === selection ? activity.runs : emptyActivity, activityFresh: activity.selection === selection && activity.fresh };

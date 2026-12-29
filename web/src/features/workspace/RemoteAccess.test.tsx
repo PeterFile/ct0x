@@ -65,6 +65,22 @@ it("同名申请替换旧邀请时撤销勾选，确认只绑定当前指纹与�
   expect(JSON.parse(send.mock.calls[2][1].body)).toEqual({ action: "approve", id: next.id, invitation_id: "next" });
 });
 
+it("只有核对指纹后才能授予工作区操作权限，并区分旧只读设备", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, ...invitation, pending: device }))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...enabled, devices: [
+      { ...device, workspace: true }, { id: "a".repeat(64), name: "旧设备" },
+    ] }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  expect(await screen.findByRole("button", { name: "允许操作工作区" })).toBeDisabled();
+  expect(screen.getByText(/批准单次命令/)).toBeVisible();
+  fireEvent.click(screen.getByRole("checkbox"));
+  click("允许操作工作区");
+  expect(await screen.findByText("可操作工作区")).toBeVisible();
+  expect(screen.getByText("只读")).toBeVisible();
+  expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "approve_workspace", id: device.id, invitation_id: "first" });
+});
+
 it("拒绝申请后关闭网络仍能查看设备，只有二次确认后才移除", async () => {
   const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, ...invitation, pending: device }))
     .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...enabled, devices: [device] }))
