@@ -396,3 +396,38 @@ it("禁用外链时只允许预览同会话附件", () => {
   fireEvent.click(screen.getByRole("button", { name: "文档" }));
   expect(onPreview).toHaveBeenCalledWith({ url, name: "文档" });
 });
+
+it("预览链接时只解析实际地址和风险，保留原链接及关闭后的焦点", () => {
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+  const href = "http://target.example/a?mode=read#intro";
+  render(<MessageContent path="/channel" hoverPreviews content={`[https://shown.example/guide](${href})`} />);
+  const link = screen.getByRole("link", { name: "https://shown.example/guide" });
+  expect(link).toHaveAttribute("href", href);
+  expect(link).toHaveAttribute("target", "_blank");
+  const trigger = screen.getByRole("button", { name: "预览链接 target.example" });
+  fireEvent.click(trigger, { detail: 1, clientX: 120, clientY: 200 });
+  const dialog = screen.getByRole("dialog", { name: "链接预览" });
+  expect(dialog).toHaveTextContent(href);
+  expect(dialog).toHaveTextContent("显示域名（shown.example）与实际目标域名不一致");
+  expect(dialog).toHaveTextContent("未加密连接");
+  expect(within(dialog).getByRole("heading")).toHaveFocus();
+  const open = within(dialog).getByRole("link", { name: "在新标签页打开" });
+  expect(open).toHaveAttribute("href", href);
+  expect(open).toHaveAttribute("rel", "noopener noreferrer");
+  expect(open).toHaveAttribute("target", "_blank");
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭预览" }));
+  expect(dialog).not.toBeInTheDocument();
+  expect(trigger).toHaveFocus();
+});
+
+it("仅在启用消息预览的有效网页链接旁提供预览入口", () => {
+  const content = "[文档](https://example.test/guide) [页内](#section) [无效](javascript:alert)";
+  const view = render(<MessageContent path="/channel" hoverPreviews content={content} />);
+  expect(screen.getAllByRole("button", { name: /^预览链接/ })).toHaveLength(1);
+  view.rerender(<MessageContent path="/channel" content={content} />);
+  expect(screen.queryByRole("button", { name: /^预览链接/ })).toBeNull();
+  view.rerender(<MessageContent path="/channel" hoverPreviews staticLinks content={content} />);
+  expect(screen.queryByRole("button", { name: /^预览链接/ })).toBeNull();
+});
