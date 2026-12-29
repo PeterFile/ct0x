@@ -1,3 +1,5 @@
+import { byLocale } from "../../i18n";
+import { t } from "../../i18n/accounts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { totalTokens, type UsageDimension, type UsageReport, type UsageShare } from "../../api/usage";
 import { useRead, type PanelContext } from "../operations/shared";
@@ -20,7 +22,7 @@ import { UsageTrend } from "./UsageTrend";
 type UsageTab = "usage" | "budgets";
 type RankedShare = Pick<UsageShare, "id" | "name" | "project_id" | "project_name" | "channel_name" | "member_name"> & { shortID?: string };
 type Selection = Partial<Record<UsageDimension, RankedShare>>;
-const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" };
+const labels = { project: "项目", channel: "频道", task: "任务", member: "成员", account: "账号", model: "模型", session: "会话" } as const;
 const dimensions = Object.keys(labels) as UsageDimension[];
 
 function recent(length: number): Period {
@@ -73,31 +75,30 @@ function linkFilters(period: Period, dimension: UsageDimension, selection: Selec
 }
 
 function dateLabel({ from, to }: Period) {
-  return !from ? "全部日期" : from === to ? from : from + " 至 " + to;
+  return !from ? t("全部日期") : from === to ? from : t("{0} 至 {1}", from, to);
 }
 
-const periods = [
-  { value: 1, label: "今天" },
-  { value: 7, label: "近 7 天" },
-  { value: 30, label: "近 30 天" },
-  { value: 0, label: "全部日期" },
-];
-
 function Dates({ period, onChange }: { period: Period; onChange: (period: Period) => void }) {
+  const periods = [
+    { value: 1, label: t("今天") },
+    { value: 7, label: t("近 7 天") },
+    { value: 30, label: t("近 30 天") },
+    { value: 0, label: t("全部日期") },
+  ];
   const selected = periods.find(item => {
     const value = recent(item.value);
     return value.from === period.from && value.to === period.to;
   });
   return <div className="usage-dates">
-    <SegmentedControl compact label="日期范围" className="usage-presets" items={periods} value={selected?.value}
+    <SegmentedControl compact label={t("日期范围")} className="usage-presets" items={periods} value={selected?.value}
       onChange={days => onChange(recent(days))} />
-    <DateRangePicker mode="range" label="日历选取" value={period} onChange={onChange} />
+    <DateRangePicker mode="range" label={t("日历选取")} value={period} onChange={onChange} />
   </div>;
 }
 
 function labelFor(dimension: UsageDimension, row: RankedShare) {
-  return dimension === "session" ? `${row.member_name || "会话"} ${row.id.slice(0, 8)}` :
-    row.name || (dimension === "model" ? "未报告模型" : row.id);
+  return dimension === "session" ? `${row.member_name || t("会话")} ${row.id.slice(0, 8)}` :
+    row.name || (dimension === "model" ? t("未报告模型") : row.id);
 }
 
 function rankingLabel(key: UsageDimension, row: RankedShare) {
@@ -109,7 +110,7 @@ function filterLabel(key: UsageDimension, row: RankedShare) {
   const project = key === "project" ? undefined : row.project_name || row.project_id;
   const channel = key === "channel" ? undefined : row.channel_name;
   const name = [rankingLabel(key, row), key !== "session" && row.shortID].filter(Boolean).join(" ");
-  return labels[key] + " " + [project, channel, name].filter(Boolean).join(" ");
+  return t(labels[key]) + " " + [project, channel, name].filter(Boolean).join(" ");
 }
 
 function identifiers(dimension: UsageDimension, entries: UsageShare[]) {
@@ -137,7 +138,7 @@ function identifiers(dimension: UsageDimension, entries: UsageShare[]) {
   return result;
 }
 
-const compactCount = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 }).format;
+const compactCount = byLocale(locale => new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format);
 
 function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
   rankings: UsageReport["rankings"]; dimension: UsageDimension; selected?: string;
@@ -153,15 +154,15 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
   });
   const positive = rows.filter(entry => entry.value > 0);
   const zeroCount = rows.length - positive.length;
-  return <section className="usage-ranking" aria-label="Token 分布">
+  return <section className="usage-ranking" aria-label={t("Token 分布")}>
     <header>
-      <h3>Token 分布</h3>
-      <Select aria-label="排行维度" value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}
-        options={dimensions.map(value => ({ value, label: labels[value] }))} />
+      <h3>{t("Token 分布")}</h3>
+      <Select aria-label={t("排行维度")} value={dimension} onChange={event => onSwitch(event.target.value as UsageDimension)}
+        options={dimensions.map(value => ({ value, label: t(labels[value]) }))} />
     </header>
     {positive.length > 0 ? <>
-      <Treemap key={dimension} aria-label={labels[dimension] + " Token 占比"} data={positive}
-        valueLabel="Token" shareLabel="占比" format={count} compact={compactCount}
+      <Treemap key={dimension} aria-label={t("{0} Token 占比", t(labels[dimension]))} data={positive}
+        valueLabel="Token" shareLabel={t("占比")} format={count} compact={compactCount()}
         selection={{
           selected,
           select: id => {
@@ -169,9 +170,9 @@ function Ranking({ rankings, dimension, selected, onSwitch, onSelect }: {
             if (entry) onSelect(entry.row);
           },
         }} />
-      {zeroCount > 0 && <p className="usage-zero-note">另有 {count(zeroCount)} 项无消耗</p>}
+      {zeroCount > 0 && <p className="usage-zero-note">{t("另有 {0} 项无消耗", count(zeroCount))}</p>}
     </> : <EmptyState compact variant="no-results" announce={false}
-      title={!entries.length ? `当前范围没有关联${labels[dimension]}。` : `当前范围的${labels[dimension]}均无 Token 消耗。`} />}
+      title={!entries.length ? t("当前范围没有关联{0}。", t(labels[dimension])) : t("当前范围的{0}均无 Token 消耗。", t(labels[dimension]))} />}
   </section>;
 }
 
@@ -239,7 +240,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const mismatch = reportData?.items?.some(row => row.direct_chat_id && (row.channel_id || row.member_id || row.task_id ||
     selection.channel || selection.member || selection.task || selection.project && selection.project.id !== row.project_id));
   const data = mismatch ? undefined : reportData;
-  const error = mismatch ? "用量明细与当前筛选范围不符。" : readError;
+  const error = mismatch ? t("用量明细与当前筛选范围不符。") : readError;
   const current = data ?? lastPage;
   const countAll = current ? current.totals.calls + current.totals.aggregates : 0;
   const active = dimensions.filter(key => selection[key]);
@@ -251,7 +252,7 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const applied = [dateLabel(period), ...filters].join(" ");
   const member = selection.member && selected("member");
   const sourceParts = member ? [member.project_name || member.project_id, member.channel_name].filter((part): part is string => Boolean(part)) : [];
-  const pinned = member ? labelFor("member", member) : filters[0] || "全部对象";
+  const pinned = member ? labelFor("member", member) : filters[0] || t("全部对象");
   const total = current && countAll ? count(totalTokens(current.totals)) + " Token" : "";
   useEffect(() => {
     if (tab !== "usage") {
@@ -310,46 +311,46 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
   const next = data?.next_cursor && !history.includes(data.next_cursor) ? data.next_cursor : undefined;
   const changingPage = !data && !!lastPage && countAll > 0;
   const visibleRows = data?.items ?? lastPage?.items;
-  const refreshFeedback = current && !changingPage && (loading ? <p role="status" className="muted">正在刷新用量…</p> :
+  const refreshFeedback = current && !changingPage && (loading ? <p role="status" className="muted">{t("正在刷新用量…")}</p> :
     error && <AlertBanner className="usage-error" variant="danger" size="sm"
-      title={`${dateLabel(period)} 更新失败，显示上次结果：${error}`}
-      action={{ label: "重试", onClick: retry }} />);
-  const pageFeedback = changingPage && (loading ? <p role="status" className="muted">正在读取用量明细…</p> :
+      title={t("{0} 更新失败，显示上次结果：{1}", dateLabel(period), error)}
+      action={{ label: t("重试"), onClick: retry }} />);
+  const pageFeedback = changingPage && (loading ? <p role="status" className="muted">{t("正在读取用量明细…")}</p> :
     error && <AlertBanner className="usage-error" variant="danger" size="sm"
-      title={`${dateLabel(period)} 用量明细读取失败：${error}`}
-      action={{ label: "重试", onClick: retry }} />);
+      title={t("{0} 用量明细读取失败：{1}", dateLabel(period), error)}
+      action={{ label: t("重试"), onClick: retry }} />);
   const emptyPrimaryAction = before ? undefined : active.length > 0
-    ? { label: "清除筛选", onClick: () => changeSelection({}, "ranking") }
-    : period.from ? { label: "查看全部日期", onClick: () => changePeriod(recent(0)) } : undefined;
+    ? { label: t("清除筛选"), onClick: () => changeSelection({}, "ranking") }
+    : period.from ? { label: t("查看全部日期"), onClick: () => changePeriod(recent(0)) } : undefined;
   const emptySecondaryAction = !before && active.length > 0 && period.from
-    ? { label: "查看全部日期", onClick: () => changePeriod(recent(0)) } : undefined;
+    ? { label: t("查看全部日期"), onClick: () => changePeriod(recent(0)) } : undefined;
   const usageView = <div className="usage-panel">
     <div className="usage-query" ref={controls}>
       <Dates period={period} onChange={changePeriod} />
-      <span className="sr-only" aria-live="polite">当前用量范围 {applied}</span>
-      {!!active.length && <div className="usage-filters" role="group" aria-label="已生效的维度筛选">
+      <span className="sr-only" aria-live="polite">{t("当前用量范围 ")}{applied}</span>
+      {!!active.length && <div className="usage-filters" role="group" aria-label={t("已生效的维度筛选")}>
         {active.map((key, index) => <button type="button" key={key} data-filter={key} onClick={() =>
           changeSelection({ ...selection, [key]: undefined }, active[index + 1] ?? active[index - 1] ?? "ranking")}>
-          <span><span className="sr-only">移除</span>{filters[index]}</span><Icon name="close" size={13} />
+          <span><span className="sr-only">{t("移除")}</span>{filters[index]}</span><Icon name="close" size={13} />
         </button>)}
-        {active.length > 1 && <Button type="button" variant="link" onClick={() => changeSelection({}, "ranking")}>清除维度筛选</Button>}
+        {active.length > 1 && <Button type="button" variant="link" onClick={() => changeSelection({}, "ranking")}>{t("清除维度筛选")}</Button>}
       </div>}
     </div>
     <div className="usage-report" ref={report}>
       {scrolled && <button className="usage-current" type="button"
-        aria-label={["返回用量筛选", applied, total, "查看范围"].filter(Boolean).join("，")} onClick={goToControls}>
-        <span><span>{dateLabel(period)}</span><span className="usage-back">查看范围</span></span>
+        aria-label={[t("返回用量筛选"), applied, total, t("查看范围")].filter(Boolean).join(t("，"))} onClick={goToControls}>
+        <span><span>{dateLabel(period)}</span><span className="usage-back">{t("查看范围")}</span></span>
         <span>
           <span className="usage-scope">
             {sourceParts.map((part, idx) => <span key={idx} className="usage-scope-context">{part}</span>)}
             <span>{pinned}</span>
           </span>
-          {active.length > 1 && <span>另 {active.length - 1} 项</span>}
+          {active.length > 1 && <span>{t("另 {0} 项", active.length - 1)}</span>}
           {total && <strong>{total}</strong>}
         </span>
       </button>}
       {refreshFeedback}
-      <Data data={current} error={current ? undefined : error} loading={loading} retry={retry} label="用量" skeleton="usage">
+      <Data data={current} error={current ? undefined : error} loading={loading} retry={retry} label={t("用量")} skeleton="usage">
         {current && (countAll ? <>
           <UsageSummary totals={current.totals} />
           <div className="usage-analysis">
@@ -363,25 +364,25 @@ export default function WorkspaceUsage({ context }: { context: PanelContext }) {
                 : changeSelection({ ...selection, [dimension]: row }, dimension)} />
             <UsageTrend days={current.days} onChange={value => { changePeriod(value); goToControls(); }} />
           </div>
-          <section aria-label="用量明细" className="usage-list" aria-busy={changingPage && loading || undefined}>
-            <h3>用量明细 <small>共 {count(countAll)} 条</small></h3>
+          <section aria-label={t("用量明细")} className="usage-list" aria-busy={changingPage && loading || undefined}>
+            <h3>{t("用量明细 ")}<small>{t("共 {0} 条", count(countAll))}</small></h3>
             {pageFeedback}
             {!!visibleRows?.length && <UsageRecords rows={visibleRows} defaultLimit={10} onMessageJump={context.onMessageJump} />}
-            {data && !data.items.length && <EmptyState compact announce={false} variant="no-results" title="此页已无记录。" />}
+            {data && !data.items.length && <EmptyState compact announce={false} variant="no-results" title={t("此页已无记录。")} />}
           </section>
         </> : <EmptyState compact align="center" variant="no-results" announce={false}
-          title={before ? "此页已无记录。" : "当前范围没有用量记录。"}
+          title={before ? t("此页已无记录。") : t("当前范围没有用量记录。")}
           primaryAction={emptyPrimaryAction} secondaryAction={emptySecondaryAction} />)}
       </Data>
-      <CursorPagination aria-label="用量明细分页"
+      <CursorPagination aria-label={t("用量明细分页")}
         previous={before ? { onClick: () => page(history.slice(0, -1)) } : undefined}
         next={next ? { onClick: () => page([...history, next]) } : undefined} />
     </div>
   </div>;
   return <div className="usage">
-    <Tabs label="工作区用量" size="sm" value={tab} onValueChange={changeTab} focusPanel={false} items={[
-      { value: "usage", label: "用量统计", content: usageView },
-      { value: "budgets", label: "预算与价格", content: <Budgets context={context} /> },
+    <Tabs label={t("工作区用量")} size="sm" value={tab} onValueChange={changeTab} focusPanel={false} items={[
+      { value: "usage", label: t("用量统计"), content: usageView },
+      { value: "budgets", label: t("预算与价格"), content: <Budgets context={context} /> },
     ]} />
   </div>;
 }

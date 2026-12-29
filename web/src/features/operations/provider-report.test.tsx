@@ -1,3 +1,4 @@
+import { setLocale } from "../../i18n";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { ProviderStatus } from "../../api/types";
@@ -120,4 +121,18 @@ it("检测发现的风险在折叠诊断时仍保持可见，普通介绍不占�
   rerender(<ProviderSummary status={healthy} description="本机发现的开发工具" />);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.queryByText("本机发现的开发工具")).toBeNull();
+});
+
+it("英文界面翻译检测状态并保留原始诊断", async () => {
+  await setLocale("en-US");
+  try {
+    render(<><ProviderSummary status={status} /><ProviderReport status={status} /></>);
+    expect(screen.getByRole("alert")).toHaveTextContent("Model request rate limited");
+    fireEvent.click(screen.getByText("Diagnostic details"));
+    expect(screen.getByText("Installation").nextElementSibling).toHaveTextContent("Installed");
+    expect(screen.getByText("Local check evidence").nextElementSibling).toHaveTextContent("本机检测返回权限限制");
+    expect(screen.getByRole("list", { name: "Supported" })).toHaveTextContent("Resume session");
+  } finally {
+    await setLocale("zh-CN");
+  }
 });

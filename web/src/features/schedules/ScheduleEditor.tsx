@@ -1,3 +1,5 @@
+import { t } from "../../i18n/schedules";
+import { useLocale } from "../../i18n";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError, errorText, request } from "../../api/client";
 import { confirmedSchedule, schedulesPath, type Schedule, type ScheduleInput, type ScheduleTarget } from "../../api/schedules";
@@ -33,12 +35,11 @@ const targets = [
   { value: "inspection", label: "只读巡检" },
 ] as const;
 
-const directMessageTip = "执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。";
-
 export function ScheduleEditor({ choices, initialInspection, close, created }: {
   initialInspection?: InspectionGrant;
   choices: ScheduleChoices; close: () => void; created: (plan: Schedule) => void;
 }) {
+  const directMessageTip = t("执行时会把消息发送给所选 Bot，可能产生模型费用。请勿填写密钥。");
   const [title, setTitle] = useState("");
   const [kind, setKind] = useState<ScheduleTarget["kind"]>(initialInspection ? "inspection" : "new_direct_chat");
   const inspection = useInspectionTarget(kind === "inspection", choices, initialInspection);
@@ -50,7 +51,8 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
   const channel = useChannelTarget(channelTargets.find(item => item.value === kind)?.value, choices);
   const [authorized, authorize] = useState(false);
   const [draft, setDraft] = useState(initialRule);
-  const rule = useMemo(() => buildRule(draft), [draft]);
+  const locale = useLocale();
+  const rule = useMemo(() => buildRule(draft), [draft, locale]);
   const [error, setError] = useState("");
   const [pending, setPending] = useState<{ key: string; body: ScheduleInput }>();
   const [busy, setBusy] = useState(false);
@@ -114,13 +116,13 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
     try {
       const saved = await request<Schedule>(schedulesPath, { method: "POST", ...write });
       if (!confirmedSchedule(write.body, saved)) {
-        throw new ApiError(0, { code: "unavailable", message: "回执与计划不符。" });
+        throw new ApiError(0, { code: "unavailable", message: t("回执与计划不符。") });
       }
       created(saved);
     } catch (reason) {
       const unknown = !(reason instanceof ApiError && reason.status >= 400 && reason.status < 500);
       setPending(unknown ? write : undefined);
-      setError(errorText(reason) + (unknown ? " 尚未收到服务器确认，可重新核对本次提交结果。" : ""));
+      setError(errorText(reason) + (unknown ? t(" 尚未收到服务器确认，可重新核对本次提交结果。") : ""));
     } finally {
       setBusy(false);
       sending.current = false;
@@ -128,47 +130,47 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
   }
 
   const botOptions: SelectOption[] = [
-    { value: "", label: "选择 Bot" },
-    ...(botId && !bot ? [{ value: botId, label: "原 Bot 暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择 Bot") },
+    ...(botId && !bot ? [{ value: botId, label: t("原 Bot 暂不可用"), disabled: true }] : []),
     ...(bots?.map(item => ({ value: item.id, label: item.name, description: item.role })) ?? []),
   ];
 
   const chatOptions: SelectOption[] = [
-    { value: "", label: "选择私聊" },
-    ...(chatId && !chat ? [{ value: chatId, label: "原私聊暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择私聊") },
+    ...(chatId && !chat ? [{ value: chatId, label: t("原私聊暂不可用"), disabled: true }] : []),
     ...(chatChoices?.map(item => ({ value: item.id, label: item.title, description: item.project_name })) ?? []),
   ];
 
   const projectOptions: SelectOption[] = [
-    { value: "", label: "不关联项目" },
-    ...(projectId && !projectChoices?.some(item => item.id === projectId) ? [{ value: projectId, label: "原项目暂不可用", disabled: true }] : []),
+    { value: "", label: t("不关联项目") },
+    ...(projectId && !projectChoices?.some(item => item.id === projectId) ? [{ value: projectId, label: t("原项目暂不可用"), disabled: true }] : []),
     ...(projectChoices?.map(item => ({ value: item.id, label: item.name })) ?? []),
   ];
 
-  return <section ref={editor} tabIndex={-1} aria-label="新建计划" className="schedule-editor ws-stack" onKeyDown={event => {
+  return <section ref={editor} tabIndex={-1} aria-label={t("新建计划")} className="schedule-editor ws-stack" onKeyDown={event => {
     if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
     leave(close);
   }}>
     <div className="schedule-editor-bar">
       <Button type="button" variant="ghost" size="sm" className="ops-return" disabled={busy || !!discard} onClick={() => leave(close)}>
-        <Icon name="back" size={14} />返回计划
+        <Icon name="back" size={14} />{t("返回计划")}
       </Button>
-      <h2>新建计划</h2>
+      <h2>{t("新建计划")}</h2>
     </div>
     {discard && <AlertBanner size="sm" variant="warning" className="schedule-exit"
-      title={pending ? "创建结果尚未确认" : "离开会放弃未保存的计划"}>
-      <p>{pending ? "离开后将无法继续核对本次提交，请先核对计划列表避免重复创建。" : "当前填写的内容不会保留。"}</p>
+      title={pending ? t("创建结果尚未确认") : t("离开会放弃未保存的计划")}>
+      <p>{pending ? t("离开后将无法继续核对本次提交，请先核对计划列表避免重复创建。") : t("当前填写的内容不会保留。")}</p>
       <div className="button-row">
-        <Button ref={continueButton} size="sm" variant="secondary" onClick={() => setDiscard(undefined)}>继续编辑</Button>
-        <Button size="sm" variant="destructive" onClick={discard}>放弃草稿</Button>
+        <Button ref={continueButton} size="sm" variant="secondary" onClick={() => setDiscard(undefined)}>{t("继续编辑")}</Button>
+        <Button size="sm" variant="destructive" onClick={discard}>{t("放弃草稿")}</Button>
       </div>
     </AlertBanner>}
     <fieldset className="ws-stack" disabled={locked} onChange={() => setError("")}>
       <div className="schedule-fields">
-        <Input size="sm" label="计划名称" ref={titleInput} value={title} onValueChange={setTitle}
-          error={Array.from(title.trim()).length > 120 && "计划名称请控制在 120 字以内。"} />
-        <label>执行内容<Select value={kind} options={targets} onChange={event => {
+        <Input size="sm" label={t("计划名称")} ref={titleInput} value={title} onValueChange={setTitle}
+          error={Array.from(title.trim()).length > 120 && t("计划名称请控制在 120 字以内。")} />
+        <label>{t("执行内容")}<Select value={kind} options={targets.map(({ value, label }) => ({ value, label: t(label) }))} onChange={event => {
           const next = targets.find(item => item.value === event.target.value);
           if (next) setKind(next.value);
           authorize(false);
@@ -176,30 +178,30 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
       </div>
       {channel.fields ?? inspection.fields ?? <>
         <div className="schedule-fields">
-          <label className={kind === "memory" ? "schedule-full" : ""}>执行 Bot<Select value={botId} options={botOptions} onChange={event => {
+          <label className={kind === "memory" ? "schedule-full" : ""}>{t("执行 Bot")}<Select value={botId} options={botOptions} onChange={event => {
             setBotId(event.target.value);
             setChatId("");
             authorize(false);
           }} /></label>
-          {kind === "direct_chat" && <label>已有私聊<Select value={chatId} disabled={!bot} options={chatOptions}
+          {kind === "direct_chat" && <label>{t("已有私聊")}<Select value={chatId} disabled={!bot} options={chatOptions}
             onChange={event => setChatId(event.target.value)} /></label>}
-          {kind === "new_direct_chat" && <label>关联项目<Select value={projectId} options={projectOptions}
+          {kind === "new_direct_chat" && <label>{t("关联项目")}<Select value={projectId} options={projectOptions}
             onChange={event => setProjectId(event.target.value)} /></label>}
         </div>
-        {unavailable ? <AlertBanner size="sm" variant="danger" title={<span id={readError}>执行目标读取失败，{unavailable}</span>}
-          action={{ label: "重新读取", describedBy: readError, onClick: () => {
+        {unavailable ? <AlertBanner size="sm" variant="danger" title={<span id={readError}>{t("执行目标读取失败，{0}", unavailable)}</span>}
+          action={{ label: t("重新读取"), describedBy: readError, onClick: () => {
             editor.current?.focus({ preventScroll: true });
             choices.refresh();
           } }} /> :
-          loading ? <p role="status">正在读取执行目标…</p> :
-          !bots?.length ? <p role="status">请先在侧栏的 Bot 页签新建。</p> :
-          kind === "direct_chat" && bot && !chatChoices?.length ? <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p> : null}
+          loading ? <p role="status">{t("正在读取执行目标…")}</p> :
+          !bots?.length ? <p role="status">{t("请先在侧栏的 Bot 页签新建。")}</p> :
+          kind === "direct_chat" && bot && !chatChoices?.length ? <p role="status">{t("该 Bot 暂无可写入的私聊，可选择每次新开私聊。")}</p> : null}
         {kind === "memory" ? <div className="schedule-consent">
           <Switch size="sm" checked={authorized} disabled={!bot} onCheckedChange={authorize}
-            label={`授权此计划仅自动移出${bot ? "「" + bot.name + "」" : "所选 Bot "}完全重复的记忆`}
-            description="过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。" />
+            label={t("授权此计划仅自动移出{0}完全重复的记忆", bot ? t("「{0}」", bot.name) : t("所选 Bot "))}
+            description={t("过期或冲突的记忆仍由你处理。可在「管理记忆」撤销上次操作。")} />
         </div> :
-          <Textarea label={<LabelTip label="私聊消息" tip={directMessageTip} />} aria-description={directMessageTip}
+          <Textarea label={<LabelTip label={t("私聊消息")} tip={directMessageTip} />} aria-description={directMessageTip}
             value={content} onValueChange={text => setMessages({ ...messages, [kind]: text })} minRows={2} />}
       </>}
       <RuleFields draft={draft} change={setDraft} rule={rule} />
@@ -207,7 +209,7 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
     {error && <AlertBanner size="sm" variant="danger" title={error} />}
     <div className="button-row schedule-save">
       <Button variant="primary" size="sm" disabled={busy || !!discard || (!valid && !pending)} onClick={() => void submit()}>
-        {busy ? "正在创建…" : pending ? "重新核对提交" : "创建计划"}
+        {busy ? t("正在创建…") : pending ? t("重新核对提交") : t("创建计划")}
       </Button>
     </div>
   </section>;

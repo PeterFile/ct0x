@@ -1,3 +1,4 @@
+import { setLocale } from "../../i18n";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Decision } from "../../api/types";
@@ -20,6 +21,28 @@ const button = (name: string) => screen.getByRole("button", { name });
 const click = (name: string) => fireEvent.click(button(name));
 const change = (name: string, value: string) => fireEvent.change(screen.getByRole("textbox", { name }), { target: { value } });
 afterEach(() => { localStorage.clear(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("英文问答保留题干、选项和草稿，切回中文不发送内容", async () => {
+  const send = vi.fn();
+  const card = () => <DecisionCard decision={item} onAnswer={vi.fn()} request={send} />;
+  await setLocale("en-US");
+  try {
+    const view = render(card());
+    expect(screen.getByText("Question 1 of 3")).toBeVisible();
+    expect(screen.getByText("纳入周末吗？")).toBeVisible();
+    fireEvent.click(screen.getByRole("radio", { name: "是" }));
+    change("Custom answer or additional details", "周六");
+    expect(button("Next question")).toBeEnabled();
+    await act(async () => { await setLocale("zh-CN"); });
+    view.rerender(card());
+    expect(screen.getByRole("radio", { name: "是" })).toBeChecked();
+    expect(screen.getByRole("textbox", { name: "自定义或补充" })).toHaveValue("周六");
+    expect(button("下一题")).toBeEnabled();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await setLocale("zh-CN");
+  }
+});
 
 it.each(["请确认以下问题", "请回答以下问题"])("原生多题用当前题干和题次替代%s，截止前来回切换不会提前提交", text => {
   const send = vi.fn();

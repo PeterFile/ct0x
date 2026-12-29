@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { useRef, useState } from "react";
 import { Avatar } from "../../Avatar";
 import type { AgentRun } from "../../api/types";
@@ -37,20 +38,21 @@ export interface SessionLog extends Pick<AgentRun, "id" | "member_id" | "member_
 }
 
 function subject(log: SessionLog) {
-  return log.task_title || log.preview || (log.task_id ? "任务会话" : "频道聊天");
+  return log.task_title || log.preview || (log.task_id ? t("任务会话") : t("频道聊天"));
 }
 
 function tokens(log: SessionLog) {
-  if (!log.usage?.calls && !log.usage?.aggregates) return "用量未知";
-  return (log.incomplete_usage_runs ? "已记录 " : "") + count(totalTokens(log.usage)) + " Token";
+  if (!log.usage?.calls && !log.usage?.aggregates) return t("用量未知");
+  const total = count(totalTokens(log.usage));
+  return log.incomplete_usage_runs ? t("已记录 {0} Token", total) : t("{0} Token", total);
 }
 
 function Activity({ log, showDate, hideState }: { log: SessionLog; showDate?: boolean; hideState?: boolean }) {
   return <span className="log-activity">
-    {!hideState && <Badge size="sm" data-tone={statusTone(log.state)}>{runStates[log.state] ?? "状态未知"}</Badge>}
+    {!hideState && <Badge size="sm" data-tone={statusTone(log.state)}>{runStates[log.state] ?? t("状态未知")}</Badge>}
     {showDate && <time dateTime={log.created_at}>{formatDateTime(log.created_at)}</time>}
-    {log.failed_rounds > 0 && log.rounds > 1 && <Badge size="sm" data-tone="danger">{log.failed_rounds} 轮异常</Badge>}
-    {log.failed_tools && <Badge size="sm" data-tone="danger">有操作失败</Badge>}
+    {log.failed_rounds > 0 && log.rounds > 1 && <Badge size="sm" data-tone="danger">{t("{0} 轮异常", log.failed_rounds)}</Badge>}
+    {log.failed_tools && <Badge size="sm" data-tone="danger">{t("有操作失败")}</Badge>}
   </span>;
 }
 
@@ -63,8 +65,8 @@ function SessionRow({ log, inDirectory }: { log: SessionLog; inDirectory?: boole
         <span>{log.project_name || log.project_id}</span> / <span>#{log.channel_name || log.channel_id}</span>
       </span>}
       <span className="log-metrics">
-        <span>{[!log.native && "无原生标识", log.model || log.provider_id].filter(Boolean).join(" ")}</span>
-        <span>{log.rounds} 轮 {tokens(log)}</span>
+        <span>{[!log.native && t("无原生标识"), log.model || log.provider_id].filter(Boolean).join(" ")}</span>
+        <span>{t("{0} 轮", log.rounds)} {tokens(log)}</span>
       </span>
     </span>
     {!inDirectory && <span className="log-end">
@@ -84,14 +86,14 @@ export function SessionDirectory({ items, members, selected, onPick }: {
     groups.set(item.member_id, group);
   }
   return <>{[...groups].map(([member, logs]) => {
-    const name = members.get(member) || "成员不可见";
+    const name = members.get(member) || t("成员不可见");
     return <div className="log-member" key={member}>
       <h4><Avatar id={member} size={22} />{name}</h4>
-      <PickList items={logs} selected={selected} onPick={onPick} empty="没有运行记录。"
-        itemLabel={item => [runStates[item.state] ?? "状态未知", formatDateTime(item.created_at), subject(item), name,
-          item.project_name || item.project_id, item.channel_name || item.channel_id, item.rounds + " 轮", tokens(item),
-          item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && item.failed_rounds + " 轮异常",
-          item.failed_tools && "有操作失败"].filter(Boolean).join(" ")}
+      <PickList items={logs} selected={selected} onPick={onPick} empty={t("没有运行记录。")}
+        itemLabel={item => [runStates[item.state] ?? t("状态未知"), formatDateTime(item.created_at), subject(item), name,
+          item.project_name || item.project_id, item.channel_name || item.channel_id, t("{0} 轮", item.rounds), tokens(item),
+          item.model || item.provider_id, item.rounds > 1 && item.failed_rounds > 0 && t("{0} 轮异常", item.failed_rounds),
+          item.failed_tools && t("有操作失败")].filter(Boolean).join(" ")}
         render={item => <SessionRow log={item} inDirectory />} />
     </div>;
   })}</>;
@@ -104,23 +106,23 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
   const anchor = log.project_id && log.channel_id && log.session_id && log.first_run_id;
   const rounds = usePage<SessionLog>(context, grouped && anchor ? query(sessionLogsPath, {
     project_id: log.project_id, channel_id: log.channel_id, session_id: log.session_id, anchor_run_id: log.first_run_id, limit: "10",
-  }) : "", undefined, true, "更早的轮次", undefined, "会话轮次分页");
-  if (grouped && !anchor) return <p role="alert">缺少会话或首轮标识，无法核对轮次。</p>;
+  }) : "", undefined, true, t("更早的轮次"), undefined, t("会话轮次分页"));
+  if (grouped && !anchor) return <p role="alert">{t("缺少会话或首轮标识，无法核对轮次。")}</p>;
   const items = grouped ? rounds.data?.items : [log];
   if (items?.some(item => !item.id || item.project_id !== log.project_id || item.channel_id !== log.channel_id ||
       item.member_id !== log.member_id || item.session_id !== log.session_id || item.rounds !== 1)) {
     return <>
-      <AlertBanner size="sm" variant="danger" title="轮次与当前会话不符。"
-        action={grouped ? { label: "重新读取会话轮次", onClick: rounds.retry, disabled: rounds.loading } : undefined} />
+      <AlertBanner size="sm" variant="danger" title={t("轮次与当前会话不符。")}
+        action={grouped ? { label: t("重新读取会话轮次"), onClick: rounds.retry, disabled: rounds.loading } : undefined} />
       {rounds.firstControl}
     </>;
   }
   if (!items && rounds.before && rounds.error) return <>
-    <Data {...rounds} label="会话轮次">{null}</Data>
+    <Data {...rounds} label={t("会话轮次")}>{null}</Data>
     {rounds.controls}
   </>;
-  return <Data {...rounds} data={items} label="会话轮次">
-    <ol className="log-rounds" aria-label="会话轮次">
+  return <Data {...rounds} data={items} label={t("会话轮次")}>
+    <ol className="log-rounds" aria-label={t("会话轮次")}>
       {items?.map(item => {
         const { project_id, channel_id } = item;
         const jump = (message_id: string | undefined, text: string) => message_id && channel_id && context.onMessageJump &&
@@ -129,7 +131,7 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
           <span className="log-copy">
             <strong>{item.preview || subject(item)}</strong>
             <span className="log-metrics">
-              {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <TimeHint at={item.created_at} className="log-time" empty="未记录" />}
+              {onSelect ? <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> : <TimeHint at={item.created_at} className="log-time" empty={t("未记录")} />}
               <span>{tokens(item)}</span>
             </span>
           </span>
@@ -137,11 +139,11 @@ function RoundList({ log, context, selected, onSelect }: LogProps) {
         </>;
         return <li key={item.id}>
           {onSelect ? <button type="button" className="log-round" aria-pressed={selected === item.id} onClick={() => onSelect(item)}>{row}</button> :
-            <><div className="log-round">{row}</div><div className="log-links">{jump(item.message_id, "定位消息")}{jump(item.reply_message_id, "查看答复")}</div></>}
+            <><div className="log-round">{row}</div><div className="log-links">{jump(item.message_id, t("定位消息"))}{jump(item.reply_message_id, t("查看答复"))}</div></>}
         </li>;
       })}
     </ol>
-    {items && !items.length && <EmptyState compact announce={false} variant="no-results" title="暂无可查看的轮次。" />}
+    {items && !items.length && <EmptyState compact announce={false} variant="no-results" title={t("暂无可查看的轮次。")} />}
     {rounds.controls}
   </Data>;
 }
@@ -155,25 +157,25 @@ export function SessionOverview(props: LogProps & { current?: AgentRun }) {
   const trigger = useRef<HTMLElement>(null);
   return <div className="log-overview">
     <h3>{subject(log)}</h3>
-    <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} {log.provider_id || "未报告服务商"} {log.native ? "原生会话" : "无原生标识"}</p>
+    <p>{log.project_name || log.project_id} / #{log.channel_name || log.channel_id} {log.provider_id || t("未报告服务商")} {log.native ? t("原生会话") : t("无原生标识")}</p>
     {(!same || start !== current.created_at) && <p className="log-metrics">
-      <span>{same ? "会话开始于" : "开始于"} <TimeHint at={start} className="log-time" empty="未记录" /></span>
-      {log.rounds > 1 && <span>最近运行 <TimeHint at={log.created_at} className="log-time" empty="未记录" /></span>}
+      <span>{same ? t("会话开始于") : t("开始于")} <TimeHint at={start} className="log-time" empty={t("未记录")} /></span>
+      {log.rounds > 1 && <span>{t("最近运行")} <TimeHint at={log.created_at} className="log-time" empty={t("未记录")} /></span>}
     </p>}
     <div className="log-totals">
-      <strong>{log.rounds} 轮</strong>
+      <strong>{t("{0} 轮", log.rounds)}</strong>
       <span>{tokens(log)}</span>
       {(!repeated || log.failed_tools) && <span className="log-latest">
-        {!repeated && <span>{log.rounds > 1 ? "最近一轮" : "列表记录"}</span>}
+        {!repeated && <span>{log.rounds > 1 ? t("最近一轮") : t("列表记录")}</span>}
         <Activity log={log} hideState={repeated} />
       </span>}
     </div>
-    {!!(log.usage?.calls || log.usage?.aggregates) && <Disclosure label={<>运行用量与费用<CostLimits totals={log.usage} /></>}>
-      {!!log.incomplete_usage_runs && <p>{log.incomplete_usage_runs} 轮用量不完整，仅统计已记录的消耗。</p>}
+    {!!(log.usage?.calls || log.usage?.aggregates) && <Disclosure label={<>{t("运行用量与费用")}<CostLimits totals={log.usage} /></>}>
+      {!!log.incomplete_usage_runs && <p>{t("{0} 轮用量不完整，仅统计已记录的消耗。", log.incomplete_usage_runs)}</p>}
       <UsageSummary totals={log.usage} showTotal={false} />
     </Disclosure>}
     {log.rounds > 1 && <Disclosure variant="plain" open={open} onOpenChange={setOpen} summaryProps={{ ref: trigger }}
-      label={<>切换轮次{selected !== log.id && " 正在查看历史轮次"}</>}>
+      label={<>{t("切换轮次")}{selected !== log.id && t(" 正在查看历史轮次")}</>}>
       {open && <RoundList {...props} onSelect={item => {
         props.onSelect?.(item);
         setOpen(false);
@@ -192,14 +194,14 @@ function SidebarLog({ log, context }: LogProps) {
 
 export function SidebarLogs({ context, sessionID, memberID }: { context: PanelContext; sessionID: string; memberID: string }) {
   const logs = usePage<SessionLog>(context, query(sessionLogsPath, { ...context.scope, session_id: sessionID, limit: "5" }),
-    undefined, true, "更早的会话", undefined, "会话日志分页");
+    undefined, true, t("更早的会话"), undefined, t("会话日志分页"));
   const mismatch = logs.data?.items.some(log => !log.id || log.session_id !== sessionID || log.member_id !== memberID ||
     log.channel_id !== context.scope?.channel_id || log.project_id !== context.scope?.project_id);
-  return <section className="session-logs" aria-label="会话日志">
-    <h4>会话日志</h4>
-    <Data {...logs} label="会话日志" data={mismatch ? undefined : logs.data} error={mismatch ? "返回的日志与当前会话不符。" : logs.error}>
+  return <section className="session-logs" aria-label={t("会话日志")}>
+    <h4>{t("会话日志")}</h4>
+    <Data {...logs} label={t("会话日志")} data={mismatch ? undefined : logs.data} error={mismatch ? t("返回的日志与当前会话不符。") : logs.error}>
       {logs.data?.items.map(log => <SidebarLog key={log.first_run_id} context={context} log={log} />)}
-      {!logs.data?.items.length && <EmptyState compact announce={false} variant="no-results" className="session-note" title="暂无运行记录。" />}
+      {!logs.data?.items.length && <EmptyState compact announce={false} variant="no-results" className="session-note" title={t("暂无运行记录。")} />}
       {logs.controls}
     </Data>
     {(mismatch || (!logs.data && logs.error)) && logs.firstControl}

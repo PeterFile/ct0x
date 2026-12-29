@@ -418,7 +418,7 @@ it("所有悬停 data-tip 中文文案不超过 3 个字，且不残留 data-tip
             const length = Array.from(text).length;
             if (length === 0 || length > 3) violations.push(`${rel}: data-tip branch "${text}" (${length} chars)`);
           }
-        } else if (rel === "features/accounts/RoutingSettings.tsx" && expr === "action") {
+        } else if (rel === "features/accounts/RoutingSettings.tsx" && expr === "t(action)") {
           const arrayMatch = source.match(/\(\[([^\]]+)\]\s*as const\)\.map\(\(action\b/);
           const items = arrayMatch ? [...arrayMatch[1].matchAll(/"([^"]*)"/g)].map(item => item[1]) : [];
           if (!items.length || items.some(text => Array.from(text).length === 0 || Array.from(text).length > 3)) {

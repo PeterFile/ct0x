@@ -1,3 +1,5 @@
+import { byLocale } from "../../i18n";
+import { t } from "../../i18n/tasks";
 import { StatusMark } from "./StatusMark";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
 import { DelegationProgress, delegationState } from "./DelegationProgress";
@@ -37,20 +39,20 @@ import { CreateTaskForm } from "./CreateTaskForm";
 import { TaskDependencies } from "./TaskDependencies";
 import { buildTimelineEntries, taskActivity, TaskTimeline } from "./TaskTimeline";
 
-const TaskWorktrees = deferredDialog("任务工作树", () => import("./TaskWorktrees"));
+const TaskWorktrees = deferredDialog(() => t("任务工作树"), () => import("./TaskWorktrees"));
 
 export const runStates = {
-  starting: "正在启动",
-  running: "运行中",
-  cancel_requested: "已请求取消",
-  unknown: "结果未知",
-  not_started: "未启动",
-  succeeded: "已完成",
-  failed: "失败",
-  aborted: "已终止",
-  truncated: "输出截断",
-  failed_reconciled: "对账后确认失败",
-  aborted_after_crash: "崩溃后确认终止",
+  get starting() { return t("正在启动"); },
+  get running() { return t("运行中"); },
+  get cancel_requested() { return t("已请求取消"); },
+  get unknown() { return t("结果未知"); },
+  get not_started() { return t("未启动"); },
+  get succeeded() { return t("已完成"); },
+  get failed() { return t("失败"); },
+  get aborted() { return t("已终止"); },
+  get truncated() { return t("输出截断"); },
+  get failed_reconciled() { return t("对账后确认失败"); },
+  get aborted_after_crash() { return t("崩溃后确认终止"); },
 } as const;
 
 type ViewProps = { context: PanelContext; write: Write };
@@ -58,12 +60,12 @@ type TaskProps = ViewProps & { path: string; task: TaskDetails; refreshing: bool
 type TaskMenu = { task: Task; x: number; y: number; trigger: HTMLButtonElement | null };
 
 function quoteLabel(context: PanelContext) {
-  return context.taskDraftTarget ? `引用到“${context.taskDraftTarget}”草稿` : "在频道引用任务";
+  return context.taskDraftTarget ? t("引用到“{0}”草稿", context.taskDraftTarget) : t("在频道引用任务");
 }
 
 function buildTaskMenuGroups(task: Task, originMessage: string | undefined, context: PanelContext, onOpen: () => void): ContextMenuGroup[] {
   return [
-    [{ id: "open", label: "查看任务详情", icon: "tasks", onSelect: onOpen }],
+    [{ id: "open", label: t("查看任务详情"), icon: "tasks", onSelect: onOpen }],
     [
       ...(context.onDiscussTask ? [{
         id: "quote",
@@ -73,10 +75,10 @@ function buildTaskMenuGroups(task: Task, originMessage: string | undefined, cont
       }] : []),
       ...(context.onMessageJump ? [{
         id: "origin",
-        label: "定位任务原话",
+        label: t("定位任务原话"),
         icon: "search" as const,
         disabled: !originMessage,
-        hint: originMessage ? undefined : "无原话",
+        hint: originMessage ? undefined : t("无原话"),
         onSelect: () => {
           if (originMessage) {
             context.onMessageJump?.({ project_id: task.project_id, channel_id: task.channel_id, message_id: originMessage });
@@ -98,20 +100,22 @@ function shortTimestamp(iso?: string | null) {
   return formatShortDateTime(iso) || undefined;
 }
 
-function compactTime(iso: string, fallback: string) {
+const monthDay = byLocale(locale => new Intl.DateTimeFormat(locale, { month: "2-digit", day: "2-digit" }));
+
+function compactTime(iso: string) {
   const minutes = Math.floor((Date.now() - Date.parse(iso)) / 60000);
-  if (minutes < 0 || minutes >= 30 * 1440) return fallback.split(" ")[0];
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return minutes + "分";
-  if (minutes < 1440) return Math.floor(minutes / 60) + "时";
-  return Math.floor(minutes / 1440) + "天";
+  if (minutes < 0 || minutes >= 30 * 1440) return monthDay().format(new Date(iso));
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{0}分", minutes);
+  if (minutes < 1440) return t("{0}时", Math.floor(minutes / 60));
+  return t("{0}天", Math.floor(minutes / 1440));
 }
 
 export function Tasks({ context, write }: ViewProps) {
   const channel = channelPath(context.scope as Scope);
   const path = channel + "/tasks";
   const createPath = channel + "/subareas";
-  const page = usePage<Task>(context, path, undefined, false, "下一页任务");
+  const page = usePage<Task>(context, path, undefined, false, t("下一页任务"));
   const [retryTodos, setRetryTodos] = useState(0);
   const todoRevision = context.revision + retryTodos;
   const todos = useCatalog<ChannelTodo>(channel + "/todos", todoRevision, context.request);
@@ -188,10 +192,10 @@ export function Tasks({ context, write }: ViewProps) {
     const taskId = "task" in item ? item.task.id : item.todo.task_id;
     const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.recipient;
     const titles = taskId ? linkedTitles.get(taskId) : undefined;
-    return [item.title, taskId && "#" + taskId, task?.description, owner, item.label, "todo" in item || titles ? "待办" : "", ...(titles ?? [])]
+    return [item.title, taskId && "#" + taskId, task?.description, owner, item.label, "todo" in item || titles ? t("待办") : "", ...(titles ?? [])]
       .filter(Boolean).join(" ").toLocaleLowerCase().includes(q);
   }) : rows;
-  const groups = new Map<string, typeof rows>([
+  const groups = new Map<"待你处理" | "进行中" | "待开始" | "已结束", typeof rows>([
     ["待你处理", []], ["进行中", []], ["待开始", []], ["已结束", []],
   ]);
   for (const item of filteredItems) {
@@ -211,17 +215,17 @@ export function Tasks({ context, write }: ViewProps) {
       const task = "task" in item ? item.task : undefined;
       const taskId = "task" in item ? item.task.id : item.todo.task_id;
       const created = shortTimestamp(item.created);
-      const time = created && <time dateTime={item.created}>{"todo" in item ? compactTime(item.created!, created) : created}</time>;
+      const time = created && <time dateTime={item.created}>{"todo" in item ? compactTime(item.created!) : created}</time>;
       const owner = task?.assignee_member_id && membersById.get(task.assignee_member_id)?.recipient;
       const label = `${item.title} ${item.label}`;
       const linked = taskId && linkedTitles.get(taskId)?.filter(title => title !== item.title);
-      const ownerLabel = task?.assignee_member_id && (owner ? `负责人 ${owner}` : "负责人不可见");
-      const info = [label, ownerLabel, ...(linked || []), created && `创建于 ${formatDateTime(item.created)}`,
-        taskId && `任务编号 ${taskId}`].filter(Boolean).join(" ");
+      const ownerLabel = task?.assignee_member_id && (owner ? t("负责人 {0}", owner) : t("负责人不可见"));
+      const info = [label, ownerLabel, ...(linked || []), created && t("创建于 {0}", formatDateTime(item.created)),
+        taskId && t("任务编号 {0}", taskId)].filter(Boolean).join(" ");
       const status = ["running", "queued", "completed", "stopped"].includes(item.state) ? "" :
-        item.state === "waiting_answer" ? "需答" : item.label;
+        item.state === "waiting_answer" ? t("需答") : item.label;
       if ("todo" in item) {
-        const kind = taskId ? "关联任务" : "待办";
+        const kind = taskId ? t("关联任务") : t("待办");
         todoRows.push({
           id: item.todo.id, title: item.title, time, label, description: `${kind} ${info}`, note: [kind, status].filter(Boolean).join(" "),
           ...(taskId ? { icon: <StatusMark state={item.state} />, selected: selected === taskId, onSelect: () => setSelected(taskId) }
@@ -250,8 +254,8 @@ export function Tasks({ context, write }: ViewProps) {
             </span>}
           </span>
         </button>
-        <Button type="button" variant="icon" className="task-row-menu" aria-label={`任务操作 ${current.title}`}
-          data-tip="更多" aria-haspopup="menu" aria-expanded={taskMenu?.task.id === current.id}
+        <Button type="button" variant="icon" className="task-row-menu" aria-label={t("任务操作 {0}", current.title)}
+          data-tip={t("更多")} aria-haspopup="menu" aria-expanded={taskMenu?.task.id === current.id}
           onClick={event => showTaskMenu(current, event.currentTarget)}><Icon name="more" size={15} /></Button>
       </li>);
     }
@@ -265,10 +269,10 @@ export function Tasks({ context, write }: ViewProps) {
     ? (taskMenu.task.origin_message_id || undefined) ?? (detail.data?.id === taskMenu.task.id ? detail.data.mandate?.origin_message_id : undefined)
     : undefined;
 
-  return <><RecordView listLabel="任务列表" detailLabel={selected ? "任务详情" : "新建任务"} createLabel={context.readOnly ? undefined : "新建任务"} showCreateLabel={!!empty}
-    createStatus={pendingDraft ? "未保存" : undefined} selected={selected} onSelect={setSelected} toolbar={
+  return <><RecordView listLabel={t("任务列表")} detailLabel={selected ? t("任务详情") : t("新建任务")} createLabel={context.readOnly ? undefined : t("新建任务")} showCreateLabel={!!empty}
+    createStatus={pendingDraft ? t("未保存") : undefined} selected={selected} onSelect={setSelected} toolbar={
       <Input className="task-list-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
-        ref={search} type="search" aria-label="筛选任务" aria-description="本页任务与待办" placeholder="筛选本页任务与待办" value={keyword}
+        ref={search} type="search" aria-label={t("筛选任务")} aria-description={t("本页任务与待办")} placeholder={t("筛选本页任务与待办")} value={keyword}
         onValueChange={setKeyword}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}
@@ -280,19 +284,19 @@ export function Tasks({ context, write }: ViewProps) {
           if (keyword) setKeyword("");
         }}
         trailing={keyword && <>
-          <span className="task-filter-scope" aria-hidden="true">本页</span>
-          <Button type="button" variant="icon" aria-label="清空筛选"
+          <span className="task-filter-scope" aria-hidden="true">{t("本页")}</span>
+          <Button type="button" variant="icon" aria-label={t("清空筛选")}
             onClick={() => { setKeyword(""); search.current?.focus(); }}><Icon name="close" size={14} /></Button>
         </>} />
     } list={<>
-      {context.readOnly && <p className="muted">已归档，任务只读。</p>}
-      {initialLoading ? <Data data={undefined} label="任务与待办" skeleton="rows">{null}</Data> : <>
-        <Data data={todos.data} error={todos.error} label="待办" retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
-        <Data {...page} label="任务">{null}</Data>
+      {context.readOnly && <p className="muted">{t("已归档，任务只读。")}</p>}
+      {initialLoading ? <Data data={undefined} label={t("任务与待办")} skeleton="rows">{null}</Data> : <>
+        <Data data={todos.data} error={todos.error} label={t("待办")} retry={() => setRetryTodos(n => n + 1)} loading={todos.revision !== todoRevision}>{null}</Data>
+        <Data {...page} label={t("任务")}>{null}</Data>
       </>}
       {loaded && q && !filteredItems.length && <EmptyState compact variant="no-results" announce={false}
-        title={<span role="status">本页任务与待办无匹配</span>}
-        secondaryAction={rows.length ? { label: "查看全部", onClick: () => {
+        title={<span role="status">{t("本页任务与待办无匹配")}</span>}
+        secondaryAction={rows.length ? { label: t("查看全部"), onClick: () => {
           setKeyword("");
           search.current?.focus();
         }} : undefined} />}
@@ -302,39 +306,39 @@ export function Tasks({ context, write }: ViewProps) {
         const limit = label === "已结束" && !q && !showClosed ? 3 : items.length;
         const groupKey = q ? "filter:" + label : label;
         const open = !collapsed.has(groupKey);
-        return <section key={label} aria-label={label}>
+        return <section key={label} aria-label={t(label)}>
           <Disclosure variant="plain" className="task-group" open={open} key={questions && context.focusedDecision || label}
             onOpenChange={expanded => {
               const next = new Set(collapsed);
               if (expanded) next.delete(groupKey);
               else next.add(groupKey);
               setCollapsed(next);
-            }} label={<>{label}{!open && !!questions && <span>{context.decisionSummary}</span>}</>}>
+            }} label={<>{t(label)}{!open && !!questions && <span>{context.decisionSummary}</span>}</>}>
             {questions}
             {!!items.length && taskRows(items.slice(0, limit))}
             {items.length > limit && <Button type="button" variant="link" className="task-show-more"
-              onClick={() => setShowClosed(true)}>再显示 {items.length - limit} 项</Button>}
+              onClick={() => setShowClosed(true)}>{t("再显示 {0} 项", items.length - limit)}</Button>}
           </Disclosure>
         </section>;
       })}
-      {empty && !q && <EmptyState compact align="center" announce={false} title="本频道暂无任务或待办" />}
+      {empty && !q && <EmptyState compact align="center" announce={false} title={t("本频道暂无任务或待办")} />}
       {page.controls}
       {context.receiptGroup}
     </>}>
     {taskPath ? mismatch ? <AlertBanner variant="danger" size="sm"
-      title="任务详情与当前选择不符，请重新读取。"
-      action={{ label: "重新读取任务详情", disabled: detail.loading, onClick: detail.retry }}
-    /> : <Data {...detail} label={selectedTitle ? `「${selectedTitle}」任务详情` : "任务详情"}>
+      title={t("任务详情与当前选择不符，请重新读取。")}
+      action={{ label: t("重新读取任务详情"), disabled: detail.loading, onClick: detail.retry }}
+    /> : <Data {...detail} label={selectedTitle ? t("「{0}」任务详情", selectedTitle) : t("任务详情")}>
       {detail.data && <TaskDetailsView key={detail.data.id} context={context} write={write} path={taskPath} task={detail.data}
         refreshing={detail.loading || !!detail.error} reload={detail.retry} />}
-    </Data> : context.readOnly ? <p>已归档，任务草稿只读。</p> :
+    </Data> : context.readOnly ? <p>{t("已归档，任务草稿只读。")}</p> :
       <CreateTaskForm context={context} write={write} path={createPath} drafts={drafts} onSelect={setSelected} />}
   </RecordView>
   {taskMenu && <ContextMenu
     key={taskMenu.task.id}
     x={taskMenu.x}
     y={taskMenu.y}
-    label={`任务 ${taskMenu.task.title} 操作`}
+    label={t("任务 {0} 操作", taskMenu.task.title)}
     groups={buildTaskMenuGroups(taskMenu.task, menuOrigin, context, () => setSelected(taskMenu.task.id))}
     onClose={reason => {
       const trigger = taskMenu.trigger;
@@ -429,19 +433,19 @@ function RetrySwitch({ task, path, write, refreshing, reload }: Omit<TaskProps, 
   if (task.status !== "failed" || task.startable !== true || task.pause_state || !task.active_attempt_id ||
       retry?.status !== "ready" || !retry.id || !retry.turn_id || !validModel(retry.target)) return null;
   const body: AttemptInput = { switch_id: retry.id, active_attempt_id: task.active_attempt_id };
-  return <section aria-label="切换未启动">
-    <AlertBanner id={description} variant="warning" size="sm" announce={false} title="切换未启动">
-      <p>目标 Agent 未接收本轮工作。解决启动问题后，可按原选择重试。</p>
+  return <section aria-label={t("切换未启动")}>
+    <AlertBanner id={description} variant="warning" size="sm" announce={false} title={t("切换未启动")}>
+      <p>{t("目标 Agent 未接收本轮工作。解决启动问题后，可按原选择重试。")}</p>
       <ProfileSummary profile={retry.target} providers={[]} />
     </AlertBanner>
-    {unknown && !write.busy && <p role="status">请在设置的「写入待确认」核对原重试请求。</p>}
+    {unknown && !write.busy && <p role="status">{t("请在设置的「写入待确认」核对原重试请求。")}</p>}
     <div className="button-row">
       <Button type="button" variant="secondary" aria-describedby={description}
         disabled={refreshing || write.busy || unknown} onClick={() => {
           if (pending()) return;
-          void write.send<Attempt>(endpoint, "POST", body, "已请求重试切换，请查看任务活动。",
+          void write.send<Attempt>(endpoint, "POST", body, t("已请求重试切换，请查看任务活动。"),
             error => { if (failure(error).status === 409) reload(); });
-        }}>重试切换</Button>
+        }}>{t("重试切换")}</Button>
     </div>
   </section>;
 }
@@ -498,15 +502,15 @@ function TaskDetailsView({ task, path, context, write, refreshing, reload }: Tas
       dependencies={<TaskDependencies task={task} context={context} write={write} />}
       showLatest={behind && !question ? showLatest : undefined} />
     <div className="task-body" ref={body} onScroll={onScroll}>
-      {!done && task.handover_pending && <p role="status">等待指定接手成员</p>}
+      {!done && task.handover_pending && <p role="status">{t("等待指定接手成员")}</p>}
       {(task.completed_at || task.status === "completed") && !activity.rows.some(row => row.kind === "completed") &&
-        <div className="task-byline"><span>完成时间</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : "未检测"}</div>}
+        <div className="task-byline"><span>{t("完成时间")}</span>{shortTimestamp(task.completed_at) ? timestamp(task.completed_at) : t("未检测")}</div>}
       {task.cancel_reason && !activity.rows.some(row => row.kind === "stopped") && <p className="ops-prose">{task.cancel_reason}</p>}
       {[...decisions.values()].map(item => <DecisionCard key={`${item.id}:${item.version}`} decision={item} task={task} members={context.members}
         place="task" request={context.request} onAnswer={() => context.onDecisionChange?.()} />)}
       <TaskRequirements task={task} />
-      {delegations.error && <AlertBanner size="sm" variant="danger" title="委派进度读取失败"
-        action={{ label: "重新读取委派", onClick: () => refreshDelegations(value => value + 1) }} />}
+      {delegations.error && <AlertBanner size="sm" variant="danger" title={t("委派进度读取失败")}
+        action={{ label: t("重新读取委派"), onClick: () => refreshDelegations(value => value + 1) }} />}
       {!!current.length && <DelegationProgress task={task} members={context.members} items={current} />}
       <TaskTimeline activity={activity} context={context} task={task} />
       {!context.readOnly && task.retry_executor_switch && <RetrySwitch task={task} path={path} write={write}

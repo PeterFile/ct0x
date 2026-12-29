@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import OperationsPanel from ".";
+import { setLocale } from "../../i18n";
 import type { Decision, Member } from "../../api/types";
 import { AppShell } from "../../shell/AppShell";
 import { MemberWork } from "../members/MemberWork";
@@ -739,4 +740,19 @@ it("任务详情展示待依赖的成员、前序和需要核对的原因", asyn
   expect(rows).toHaveTextContent("设计 待核对");
   expect(rows).toHaveTextContent("外部操作未核对");
   expect(rows).not.toHaveTextContent("执行失败");
+});
+
+it("英文待办紧凑日期只显示月日，保留待办标题原文", async () => {
+  const scope = { project_id: "p", channel_id: "c" };
+  const created_at = new Date(2001, 0, 5, 12).toISOString();
+  const request = async (path: string) => ({ items: path.includes("/todos") ? [{ id: "1", title: "记下想法", done: false, created_at }] : [] });
+  await setLocale("en-US");
+  const view = render(<OperationsPanel section="tasks" scope={scope} revision={0} members={[]} request={request as ApiRequest} />);
+  try {
+    const row = (await screen.findByText("记下想法")).closest(".todo-row");
+    expect(row?.querySelector("time")?.textContent).toBe("01/05");
+  } finally {
+    view.unmount();
+    await setLocale("zh-CN");
+  }
 });

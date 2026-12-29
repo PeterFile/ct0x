@@ -1,10 +1,11 @@
+import { t } from "../../i18n/accounts";
 import { Icon, type IconName } from "../../Icon";
 import { ProviderIcon } from "./ProviderIcon";
 import "./provider-discovery.css";
 
 export function ProviderWebsiteLink({ href, name }: { href: string; name: string }) {
   return <a className="icon-button ops-provider-site" href={href} target="_blank" rel="noreferrer noopener"
-    aria-label={`${name} 官网`} data-tip="官网">
+    aria-label={t("{0} 官网", name)} data-tip={t("官网")}>
     <Icon name="external" size={14} />
   </a>;
 }

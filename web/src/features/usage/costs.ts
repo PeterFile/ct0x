@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import type { UsageTotals } from "../../api/usage";
 
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 8 });
@@ -11,12 +12,12 @@ export function turnCostNotes(costs: UsageTotals["turn_costs"]) {
   if (!costs) return notes;
   if (costs.applied) {
     const amounts = [];
-    if (costs.actual_usd) amounts.push("实际 " + money(costs.actual_usd));
-    if (costs.estimated_usd) amounts.push("估算 " + money(costs.estimated_usd));
-    if (costs.subscription_usd) amounts.push("订阅等价 " + money(costs.subscription_usd));
-    notes.push(`已计入 ${costs.applied} 轮差额（${amounts.join("、") || money(0)}），未拆分到单次调用。`);
+    if (costs.actual_usd) amounts.push(t("实际 {0}", money(costs.actual_usd)));
+    if (costs.estimated_usd) amounts.push(t("估算 {0}", money(costs.estimated_usd)));
+    if (costs.subscription_usd) amounts.push(t("订阅等价 {0}", money(costs.subscription_usd)));
+    notes.push(t("已计入 {0} 轮差额（{1}），未拆分到单次调用。", costs.applied, amounts.join(t("、")) || money(0)));
   }
-  if (costs.partial) notes.push(`${costs.partial} 轮仅部分覆盖，未补入差额。`);
-  if (costs.conflicts) notes.push(`${costs.conflicts} 轮费用冲突，未补入差额。`);
+  if (costs.partial) notes.push(t("{0} 轮仅部分覆盖，未补入差额。", costs.partial));
+  if (costs.conflicts) notes.push(t("{0} 轮费用冲突，未补入差额。", costs.conflicts));
   return notes;
 }

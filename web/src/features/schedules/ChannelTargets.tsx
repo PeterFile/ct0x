@@ -1,3 +1,4 @@
+import { t } from "../../i18n/schedules";
 import { useEffect, useId, useReducer, useState } from "react";
 import { channelPath, projectPath } from "../../api/client";
 import { validId } from "../../api/directChats";
@@ -30,7 +31,6 @@ export const channelTargets = [
 ] as const;
 
 const attachment = /\/api\/v1\/(?:direct-chats\/[^/\s]+|projects\/[^/\s]+\/channels\/[^/\s]+)\/attachments\/[^/\s]+\/content/;
-const messageTip = "执行时可能产生模型费用。请勿填写密钥。";
 
 function openTask(task: Task) {
   return Object.hasOwn(taskStates, task.status) && task.status !== "completed" && task.status !== "stopped" &&
@@ -126,81 +126,82 @@ export function useChannelTarget(kind: Kind | undefined, choices: ScheduleChoice
   }
 
   const projectOptions: SelectOption[] = [
-    { value: "", label: "选择项目" },
-    ...(projectId && !project ? [{ value: projectId, label: "原项目暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择项目") },
+    ...(projectId && !project ? [{ value: projectId, label: t("原项目暂不可用"), disabled: true }] : []),
     ...(projects?.map(item => ({ value: item.id, label: item.name })) ?? []),
   ];
 
   const botOptions: SelectOption[] = [
-    { value: "", label: "选择 Bot" },
-    ...(botId && !bot ? [{ value: botId, label: "原 Bot 暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择 Bot") },
+    ...(botId && !bot ? [{ value: botId, label: t("原 Bot 暂不可用"), disabled: true }] : []),
     ...(bots?.map(item => ({ value: item.id, label: item.name, description: item.role })) ?? []),
   ];
 
   const channelOptions: SelectOption[] = [
-    { value: "", label: "选择频道" },
-    ...(channelId && !channel ? [{ value: channelId, label: "原频道暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择频道") },
+    ...(channelId && !channel ? [{ value: channelId, label: t("原频道暂不可用"), disabled: true }] : []),
     ...(channels?.map(item => ({ value: item.id, label: item.name })) ?? []),
   ];
 
   const taskOptions: SelectOption[] = [
-    { value: "", label: taskId && !assigned && !loading && !error ? "请重新选择任务子区" : "选择可追加的任务" },
+    { value: "", label: taskId && !assigned && !loading && !error ? t("请重新选择任务子区") : t("选择可追加的任务") },
     ...(tasks?.map(item => ({ value: item.id, label: item.title, description: taskStatusLabel(item) })) ?? []),
   ];
 
   const memberOptions: SelectOption[] = [
-    { value: "", label: "选择频道成员" },
-    ...(memberId && !member ? [{ value: memberId, label: "原成员暂不可用", disabled: true }] : []),
+    { value: "", label: t("选择频道成员") },
+    ...(memberId && !member ? [{ value: memberId, label: t("原成员暂不可用"), disabled: true }] : []),
     ...(members?.map(item => {
       const display = names.get(item.id);
       return { value: item.id, label: display?.recipient ?? item.id, description: display?.shared ? undefined : item.role };
     }) ?? []),
   ];
 
-  const projectField = <label>执行项目<Select value={projectId} options={projectOptions}
+  const messageTip = t("执行时可能产生模型费用。请勿填写密钥。");
+  const projectField = <label>{t("执行项目")}<Select value={projectId} options={projectOptions}
     onChange={event => update({ projectId: event.target.value })} /></label>;
 
   const fields = <>
     <div className="schedule-fields">
       {projectField}
-      {fresh ? <label>执行 Bot<Select value={botId} options={botOptions}
+      {fresh ? <label>{t("执行 Bot")}<Select value={botId} options={botOptions}
         onChange={event => update({ projectId, botId: event.target.value })} /></label> : <>
-        <label>频道<Select value={channelId} disabled={!project || !channels} options={channelOptions}
+        <label>{t("频道")}<Select value={channelId} disabled={!project || !channels} options={channelOptions}
           onChange={event => {
             const next = channels?.find(item => item.id === event.target.value);
             update({ projectId, channelId: next?.id, memberId: kind === "channel" ? next?.default_chat_member_id : undefined });
           }} /></label>
-        {existingTask ? <label className="schedule-full">任务子区<Select value={task && (assigned || loading || error) ? taskId : ""}
+        {existingTask ? <label className="schedule-full">{t("任务子区")}<Select value={task && (assigned || loading || error) ? taskId : ""}
           disabled={!channel || !tasks || !members} options={taskOptions} onChange={event => {
             const next = tasks?.find(item => item.id === event.target.value);
             update({ projectId, channelId, taskId: next?.id, memberId: next?.assignee_member_id });
-          }} /></label> : <label className="schedule-full">{kind === "channel" ? "收件人" : "任务负责人"}<Select value={memberId}
+          }} /></label> : <label className="schedule-full">{kind === "channel" ? t("收件人") : t("任务负责人")}<Select value={memberId}
           disabled={!channel || !members} options={memberOptions}
           onChange={event => update({ projectId, channelId, memberId: event.target.value })} /></label>}
       </>}
     </div>
     <div className="schedule-target">
-      {error ? <AlertBanner id={readError} size="sm" variant="warning" title={`执行目标读取失败，${error}`}
-        action={{ label: "重新读取", describedBy: readError, onClick: () => { refresh(); choices.refresh(); } }} /> :
-        loading ? <p role="status">正在读取执行目标…</p> :
-        !projects?.length ? <p role="status">暂无可用项目，请先创建项目。</p> :
-        fresh && !bots?.length ? <p role="status">请先在侧栏的 Bot 页签新建。</p> :
-        !fresh && project && !channels?.length ? <p role="status">该项目暂无可用频道，可选择每次新开频道。</p> :
-        channel && !members?.length ? <p role="status">该频道暂无可用成员。</p> :
-        existingTask && detail.data?.retry_executor_switch ? <AlertBanner size="sm" variant="warning" title="该任务正在等待切换执行工具，请先到子区处理。" /> :
-        existingTask && taskId && !assigned ? <AlertBanner size="sm" variant="warning" title="任务或负责人授权已变化，请重新选择任务子区。" /> :
-        existingTask && channel && !tasks?.length ? <p role="status">该频道暂无已指派且可追加的任务。</p> :
-        fresh ? <p>每次执行都会在所选项目新建频道，邀请{bot ? "「" + bot.name + "」" : "所选 Bot"}并发送消息。</p> :
-        existingTask ? <p>{recipient && task ? "追加给当前负责人「" + recipient + "」。" : "只列出已指派且未暂停的任务。"}
-          {task?.status === "waiting_dependencies" || task?.status === "dependency_failed" ? "前置任务完成后才能执行。" : ""}
-          负责人或授权变化后将停止投递。</p> :
-        kind === "new_subarea" ? <p>每次执行都会新建任务子区，指派给{recipient ? "「" + recipient + "」" : "所选成员"}并开始执行。</p> :
-        <p>{recipient ? "只发送给「" + recipient + "」，频道默认成员变化时不会改派。" : "选择一名频道成员接收消息。"}</p>}
+      {error ? <AlertBanner id={readError} size="sm" variant="warning" title={t("执行目标读取失败，{0}", error)}
+        action={{ label: t("重新读取"), describedBy: readError, onClick: () => { refresh(); choices.refresh(); } }} /> :
+        loading ? <p role="status">{t("正在读取执行目标…")}</p> :
+        !projects?.length ? <p role="status">{t("暂无可用项目，请先创建项目。")}</p> :
+        fresh && !bots?.length ? <p role="status">{t("请先在侧栏的 Bot 页签新建。")}</p> :
+        !fresh && project && !channels?.length ? <p role="status">{t("该项目暂无可用频道，可选择每次新开频道。")}</p> :
+        channel && !members?.length ? <p role="status">{t("该频道暂无可用成员。")}</p> :
+        existingTask && detail.data?.retry_executor_switch ? <AlertBanner size="sm" variant="warning" title={t("该任务正在等待切换执行工具，请先到子区处理。")} /> :
+        existingTask && taskId && !assigned ? <AlertBanner size="sm" variant="warning" title={t("任务或负责人授权已变化，请重新选择任务子区。")} /> :
+        existingTask && channel && !tasks?.length ? <p role="status">{t("该频道暂无已指派且可追加的任务。")}</p> :
+        fresh ? <p>{t("每次执行都会在所选项目新建频道，邀请{0}并发送消息。", bot ? t("「{0}」", bot.name) : t("所选 Bot"))}</p> :
+        existingTask ? <p>{recipient && task ? t("追加给当前负责人「{0}」。", recipient) : t("只列出已指派且未暂停的任务。")}
+          {task?.status === "waiting_dependencies" || task?.status === "dependency_failed" ? t("前置任务完成后才能执行。") : ""}
+          {t("负责人或授权变化后将停止投递。")}</p> :
+        kind === "new_subarea" ? <p>{t("每次执行都会新建任务子区，指派给{0}并开始执行。", recipient ? t("「{0}」", recipient) : t("所选成员"))}</p> :
+        <p>{recipient ? t("只发送给「{0}」，频道默认成员变化时不会改派。", recipient) : t("选择一名频道成员接收消息。")}</p>}
     </div>
-    <Textarea label={<LabelTip label={existingTask ? "追加内容" : kind === "new_subarea" ? "任务内容" : "频道消息"} tip={messageTip} />}
+    <Textarea label={<LabelTip label={existingTask ? t("追加内容") : kind === "new_subarea" ? t("任务内容") : t("频道消息")} tip={messageTip} />}
       aria-description={messageTip} minRows={2}
       disabled={!ready} value={message} onValueChange={text => setMessages({ ...messages, [key]: text })}
-      error={hasAttachment && "定时工作不能复用附件链接，请移除后再创建。"} />
+      error={hasAttachment && t("定时工作不能复用附件链接，请移除后再创建。")} />
   </>;
   return { dirty, target, fields };
 }

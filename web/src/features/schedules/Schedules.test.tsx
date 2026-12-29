@@ -1,3 +1,4 @@
+import { setLocale } from "../../i18n";
 import { useRef, useState } from "react";
 import { SettingsExit } from "../../shell/settingsExit";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -72,6 +73,36 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   history.replaceState(null, "", "/");
+});
+
+it("英文每周计划保留中文标题和消息，提交时仍使用原始时区及星期编号", async () => {
+  await setLocale("en-US");
+  try {
+    const { attempts } = mount((path, init) => {
+      if (path.endsWith("/preview")) return Response.json({ times: [stamp] });
+      if (init.method === "GET") return page([]);
+      return failure("离线");
+    });
+    await screen.findByText("No scheduled work");
+    click("New schedule");
+    field("Schedule name", plan.title);
+    field("Action", "direct_chat");
+    field("Bot", "lin");
+    field("Existing direct chat", "weekly");
+    field("Direct message", "核对周报");
+    field("Repeat", "weekly");
+    field("Time zone", "Asia/Shanghai");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Fri" }));
+    click("Create schedule");
+    await screen.findByRole("alert");
+    expect(attempts.find(attempt => attempt.path === base)?.body).toEqual({
+      title: plan.title,
+      target: { kind: "direct_chat", bot_id: "lin", direct_chat_id: "weekly", content: "核对周报" },
+      rule: { kind: "weekly", time: "09:00", timezone: "Asia/Shanghai", weekdays: [1, 5] },
+    });
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
 });
 
 it("计划为空时单独重读 Bot，保留静默提示和列表焦点", async () => {

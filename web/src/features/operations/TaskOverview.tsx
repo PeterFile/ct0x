@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { TaskDetails } from "../../api/types";
 import { Badge } from "../../ui/Badge";
@@ -53,7 +54,7 @@ function Requirement({ label, text }: { label: string; text: string }) {
     <div className="task-requirements-content">
       <span ref={ref} className="ops-prose" data-expanded={expanded}>{text}</span>
       {clipped && <Button type="button" variant="link" aria-expanded={expanded} onClick={toggle}>
-        {expanded ? "收起" : "展开"}{label}全文
+        {expanded ? t("收起{0}全文", label) : t("展开{0}全文", label)}
       </Button>}
     </div>
   </section>;
@@ -64,8 +65,8 @@ export function TaskRequirements({ task }: { task: TaskDetails }) {
   const goal = description.split("\n").filter(line => line.trim() !== `目标摘要：${task.title}`).join("\n").trim();
   const constraint = task.requirement?.trim();
   return <>
-    {goal && goal !== task.title && <Requirement label="目标" text={goal} />}
-    {constraint && constraint !== task.title && !goal.includes(constraint) && <Requirement label="约束" text={constraint} />}
+    {goal && goal !== task.title && <Requirement label={t("目标")} text={goal} />}
+    {constraint && constraint !== task.title && !goal.includes(constraint) && <Requirement label={t("约束")} text={constraint} />}
   </>;
 }
 
@@ -87,41 +88,41 @@ type Props = {
 
 export function TaskOverview({ task, activity, context, moreActions, moreTriggerRef, showLatest, dependencies }: Props) {
   const state = taskStatusState(task);
-  const created = new Date(task.created_at).getUTCFullYear() > 1 ? "创建于 " + formatDateTime(task.created_at) : "";
+  const created = new Date(task.created_at).getUTCFullYear() > 1 ? t("创建于 {0}", formatDateTime(task.created_at)) : "";
   const actions: DropdownMenuItem[] = [];
   if (moreActions?.quote) {
     actions.push({ id: "quote", label: moreActions.quote.label, icon: <Icon name="reply" />, onSelect: moreActions.quote.onSelect });
   }
   if (moreActions?.worktrees) {
-    actions.push({ id: "worktrees", label: "工作树", opensDialog: true, icon: <Icon name="changes" />, onSelect: moreActions.worktrees.onSelect });
+    actions.push({ id: "worktrees", label: t("工作树"), opensDialog: true, icon: <Icon name="changes" />, onSelect: moreActions.worktrees.onSelect });
   }
   const groups: DropdownMenuGroup[] = [];
   if (actions.length) groups.push({ items: actions });
   if (moreActions?.stop) {
-    groups.push({ items: [{ id: "stop", label: "停止任务", opensDialog: true, icon: <Icon name="stop" />, tone: "danger", onSelect: moreActions.stop.onSelect }] });
+    groups.push({ items: [{ id: "stop", label: t("停止任务"), opensDialog: true, icon: <Icon name="stop" />, tone: "danger", onSelect: moreActions.stop.onSelect }] });
   }
 
   return <div className="task-overview">
     <div className="task-activity-title">
       <Title key={task.title} title={task.title} />
-      {showLatest && <Button type="button" variant="icon" aria-label="最新活动" data-tip="到最新" onClick={showLatest}>
+      {showLatest && <Button type="button" variant="icon" aria-label={t("最新活动")} data-tip={t("到最新")} onClick={showLatest}>
         <Icon name="down" size={16} />
       </Button>}
-      {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel="任务操作" groups={groups}
+      {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel={t("任务操作")} groups={groups}
         trigger={<Button ref={moreTriggerRef} type="button" variant="icon" className="task-more-trigger"
-          aria-label="更多任务操作" data-tip="更多">
+          aria-label={t("更多任务操作")} data-tip={t("更多")}>
           <Icon name="more" size={16} />
         </Button>} />}
     </div>
     <div className="task-byline">
       <Facts rows={[
-        ["任务状态", <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
+        [t("任务状态"), <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
           {taskStatusLabel(task)}
         </Badge>],
-        ["创建时间", created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
+        [t("创建时间"), created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
           <time dateTime={task.created_at}>{formatShortDateTime(task.created_at)}</time>
         </Button>],
-        ["工作仓库", !!task.repository_ids?.length && `${task.repository_ids.length} 个`],
+        [t("工作仓库"), !!task.repository_ids?.length && t("{0} 个", task.repository_ids.length)],
       ]} />
     </div>
     <TaskParticipants activity={activity} context={context} task={task} />

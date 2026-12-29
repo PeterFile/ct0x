@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useLayoutEffect, useRef, useState } from "react";
 import { query } from "../../api/client";
 import type { WorktreeDiffFile, WorktreeDiffPage } from "../../api/types";
@@ -22,7 +23,7 @@ export function useWorktreeFileDiff({ path, file, context, conflict }: Props) {
   const forward = next && !cursors.includes(next);
   const region = useRef<HTMLDivElement>(null);
   const scroll = useRef({ top: 0, left: 0 });
-  const label = conflict ? "冲突差异" : "文件差异";
+  const label = conflict ? t("冲突差异") : t("文件差异");
 
   useLayoutEffect(() => {
     if (position.path !== path) {
@@ -46,19 +47,19 @@ export function useWorktreeFileDiff({ path, file, context, conflict }: Props) {
       if (data) scroll.current = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
     }}>
     <div className="worktree-file-heading">
-      <h3>{conflict && <span>冲突差异 · </span>}{file.path}</h3>
-      {file.old_path && <p>原文件 <code>{file.old_path}</code></p>}
+      <h3>{conflict && <span>{t("冲突差异 ·")} </span>}{file.path}</h3>
+      {file.old_path && <p>{t("原文件")} <code>{file.old_path}</code></p>}
     </div>
     {error && <AlertBanner size="sm" variant="danger" className="worktree-review-pages"
-      title={label + "读取失败：" + error} action={{ label: "重试读取" + label, onClick: retry }} />}
-    {!data && !error && <p role="status">正在读取{label}…</p>}
-    {data?.partial && <p className="muted">仅显示本段补丁原文。</p>}
+      title={t("{0}读取失败：{1}", label, error)} action={{ label: t("重试读取{0}", label), onClick: retry }} />}
+    {!data && !error && <p role="status">{t("正在读取{0}…", label)}</p>}
+    {data?.partial && <p className="muted">{t("仅显示本段补丁原文。")}</p>}
     {data && <Patch data={data} />}
     {(cursors.length > 1 || forward) && <div className="worktree-review-pages button-row">
-      {cursors.length > 1 && <Button variant="secondary" size="sm" type="button" onClick={() => navigate(cursors.slice(0, -1))}>上一段差异</Button>}
+      {cursors.length > 1 && <Button variant="secondary" size="sm" type="button" onClick={() => navigate(cursors.slice(0, -1))}>{t("上一段差异")}</Button>}
       {forward && <>
-        <span className="muted">此文件还有差异</span>
-        <Button variant="secondary" size="sm" type="button" onClick={() => navigate([...cursors, next])}>下一段差异</Button>
+        <span className="muted">{t("此文件还有差异")}</span>
+        <Button variant="secondary" size="sm" type="button" onClick={() => navigate([...cursors, next])}>{t("下一段差异")}</Button>
       </>}
     </div>}
   </div>;

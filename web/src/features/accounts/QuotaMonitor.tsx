@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, request } from "../../api/client";
 import { quotasPath, type QuotaReport, type QuotaWindow } from "../../api/quotas";
@@ -184,9 +185,9 @@ export function QuotaShortcut({
       className="quota-shortcut"
       data-warning={hasWarning || undefined}
       data-danger={hasDanger || undefined}
-      aria-label={`查看账号与额度${alerts.length ? `，${alerts.length} 条提醒` : ""}`}
+      aria-label={alerts.length ? t("查看账号与额度，{0} 条提醒", alerts.length) : t("查看账号与额度")}
     >
-      <span className="quota-tray-prefix">剩余</span>
+      <span className="quota-tray-prefix">{t("剩余")}</span>
       {showChips ? (
         <span className="quota-tray-chips">
           {visibleEntries.map(entry => {
@@ -217,7 +218,7 @@ export function QuotaShortcut({
       )}
       <span role="status" className="quota-tray-status">
         {alerts.length > 0 && (
-          <span className="notification-count quota-tray-badge" aria-label={`${alerts.length} 条额度提醒`}>
+          <span className="notification-count quota-tray-badge" aria-label={t("{0} 条额度提醒", alerts.length)}>
             {alerts.length}
           </span>
         )}
@@ -235,7 +236,7 @@ export function QuotaShortcut({
         width={336}
         gap={8}
         arrow={false}
-        aria-label="使用量"
+        aria-label={t("使用量")}
         initialFocus="panel"
         open={popoverOpen}
         onOpenChange={setPopoverOpen}
@@ -264,8 +265,8 @@ export function QuotaShortcut({
             type="button"
             variant="icon"
             className="quota-bar-refresh quota-refresh-button"
-            aria-label="刷新额度"
-            data-tip="刷新"
+            aria-label={t("刷新额度")}
+            data-tip={t("刷新")}
             disabled={refreshingAll}
             data-spinning={refreshingAll || undefined}
             onClick={() => void refreshEntries(refreshableEntries)}

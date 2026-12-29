@@ -1,3 +1,4 @@
+import { t } from "../../i18n/ops";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { OpenTrace } from "../trace/OpenTrace";
 import { runTrace } from "../trace/trace";
@@ -82,23 +83,23 @@ function providerSubtitle({ installation, status, discovered }: ProviderGroup) {
     if (status.install === "installed") {
       return [status.connection?.account_provider, status.version].filter(Boolean).join(" ");
     }
-    if (status.install === "unchecked") return "待检测";
+    if (status.install === "unchecked") return t("待检测");
     return "";
   }
   if (installation?.discovery_only) {
     return hasInstalledCandidate(installation) || discovered?.installed ? discoveredDetail({ installation, discovered }) : "";
   }
-  if (installation) return "正在检测";
+  if (installation) return t("正在检测");
   return discovered?.installed ? discovered?.path ?? "" : "";
 }
 
 function providerBadge({ status }: ProviderGroup): string | undefined {
   if (!status) return undefined;
-  if (status.install === "incompatible") return "版本异常";
+  if (status.install === "incompatible") return t("版本异常");
   if (status.install === "installed") {
-    if (status.account === "logged_out") return "未登录";
-    if (status.connectivity === "unavailable") return "不可用";
-    if (status.connectivity === "limited") return "受限";
+    if (status.account === "logged_out") return t("未登录");
+    if (status.connectivity === "unavailable") return t("不可用");
+    if (status.connectivity === "limited") return t("受限");
   }
   return undefined;
 }
@@ -207,7 +208,7 @@ export function Providers({ context, write }: ViewProps) {
 
   function reprobe() {
     void write.send("/api/v1/providers/reprobe", "POST", null, {
-      target: "本机服务商", action: "重新检测", receipt: "已重新检测本机服务商。",
+      target: t("本机服务商"), action: t("重新检测"), receipt: t("已重新检测本机服务商。"),
     });
   }
 
@@ -237,7 +238,7 @@ export function Providers({ context, write }: ViewProps) {
     const name = group.status?.display_name || group.installation?.name || group.discovered?.name || providerId;
     const isManaged = !!group.status || (!!group.installation && !group.installation.discovery_only);
     const subtitle = !group.status && group.installation && !group.installation.discovery_only && !statuses.loading
-      ? statuses.error ? "检测状态未载入" : ""
+      ? statuses.error ? t("检测状态未载入") : ""
       : providerSubtitle(group);
     const badge = providerBadge(group);
     const website = safeExternalURL(group.discovered?.website);
@@ -318,17 +319,17 @@ export function Providers({ context, write }: ViewProps) {
   const showMoreSection = uninstalledManagedVisible.length > 0 || otherAgentsVisible.length > 0;
   const visibleCount = connectedVisible.length + foundVisible.length + uninstalledManagedVisible.length + otherAgentsVisible.length;
   const warnings = ([
-    ["服务商状态", statuses], ["安装候选", installations], ["本机发现", discovered],
+    [t("服务商状态"), statuses], [t("安装候选"), installations], [t("本机发现"), discovered],
   ] as const).map(([source, result]) => result.error && <AlertBanner key={source} size="sm" variant="danger"
-    className="ops-provider-error" title={<span className="ops-provider-error-text">{source}加载失败：{result.error}</span>}
-    action={{ label: result.loading ? "正在读取…" : "重新读取" + source, onClick: result.retry, disabled: result.loading }} />);
+    className="ops-provider-error" title={<span className="ops-provider-error-text">{t("{0}加载失败：{1}", source, result.error)}</span>}
+    action={{ label: result.loading ? t("正在读取…") : t("重新读取{0}", source), onClick: result.retry, disabled: result.loading }} />);
 
   if (selected && !settled) {
-    return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
+    return <section className="ops-provider-detail" aria-label={t("服务商详情")} tabIndex={-1} ref={detailRef}>
       <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={backToList}>
-        <Icon name="back" size={16} /> 返回服务商
+        <Icon name="back" size={16} /> {t("返回服务商")}
       </Button>
-      <Data data={undefined} label="服务商" skeleton="detail" />
+      <Data data={undefined} label={t("服务商")} skeleton="detail" />
     </section>;
   }
 
@@ -346,9 +347,9 @@ export function Providers({ context, write }: ViewProps) {
         onChange={draft => updateConnection(status.id, draft)} />;
     const showFeedback = write.path?.endsWith("/configuration") ? !connection && target && write.path === configurationPath(target) :
       write.path?.endsWith("/selection") ? !selector && target && write.path === selectionPath(target) : true;
-    return <section className="ops-provider-detail" aria-label="服务商详情" tabIndex={-1} ref={detailRef}>
+    return <section className="ops-provider-detail" aria-label={t("服务商详情")} tabIndex={-1} ref={detailRef}>
       <Button type="button" variant="ghost" size="sm" className="ops-return" onClick={backToList}>
-        <Icon name="back" size={16} /> 返回服务商
+        <Icon name="back" size={16} /> {t("返回服务商")}
       </Button>
       {warnings}
       {showFeedback && write.feedback}
@@ -357,31 +358,31 @@ export function Providers({ context, write }: ViewProps) {
     </section>;
   }
 
-  return <section className="ops-provider-index" aria-label="服务商列表" tabIndex={-1} ref={indexRef}>
+  return <section className="ops-provider-index" aria-label={t("服务商列表")} tabIndex={-1} ref={indexRef}>
     <div className="ops-provider-toolbar">
       <Input className="ops-provider-search" size="sm" leadingIcon={<Icon name="search" size={14} />}
-        type="search" clearable aria-label="搜索服务商" placeholder="搜索服务商" value={keyword}
+        type="search" clearable aria-label={t("搜索服务商")} placeholder={t("搜索服务商")} value={keyword}
         onValueChange={updateKeyword} onKeyDown={event => {
           if (event.key !== "Escape" || !keyword || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
           event.preventDefault();
           updateKeyword("");
         }} />
-      <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={reprobe}>重新检测</Button>
+      <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={reprobe}>{t("重新检测")}</Button>
     </div>
     {write.feedback}
     {settled && warnings}
-    <Data data={settled ? allRows : undefined} label="服务商" skeleton="rows"
-      empty={!anyError ? <EmptyState announce={false} title="暂无服务商记录"
-        primaryAction={{ label: "重新检测", onClick: reprobe, loading: write.busy }} /> : undefined}>
+    <Data data={settled ? allRows : undefined} label={t("服务商")} skeleton="rows"
+      empty={!anyError ? <EmptyState announce={false} title={t("暂无服务商记录")}
+        primaryAction={{ label: t("重新检测"), onClick: reprobe, loading: write.busy }} /> : undefined}>
       {visibleCount > 0 ? <>
-        {connectedVisible.length > 0 && <ProviderListSection label="已安装" items={connectedVisible} onPick={pick} />}
-        {foundVisible.length > 0 && <ProviderListSection label="本机已发现" items={foundVisible} onPick={pick} />}
-        {showMoreSection && <ProviderListSection label="未安装" items={moreItems} onPick={pick}
+        {connectedVisible.length > 0 && <ProviderListSection label={t("已安装")} items={connectedVisible} onPick={pick} />}
+        {foundVisible.length > 0 && <ProviderListSection label={t("本机已发现")} items={foundVisible} onPick={pick} />}
+        {showMoreSection && <ProviderListSection label={t("未安装")} items={moreItems} onPick={pick}
           headerAction={!trimmed && otherAgentsVisible.length > 0 &&
             <Button type="button" variant="ghost" size="sm" aria-expanded={showMore}
-              onClick={() => setShowMore(current => !current)}>{showMore ? "收起" : "显示更多"}</Button>} />}
-      </> : !anyError && <EmptyState compact announce={false} variant="no-results" title={`没有匹配“${trimmed}”的服务商。`}
-        primaryAction={{ label: "清除筛选", onClick: () => {
+              onClick={() => setShowMore(current => !current)}>{showMore ? t("收起") : t("显示更多")}</Button>} />}
+      </> : !anyError && <EmptyState compact announce={false} variant="no-results" title={t("没有匹配“{0}”的服务商。", trimmed)}
+        primaryAction={{ label: t("清除筛选"), onClick: () => {
           updateKeyword("");
           indexRef.current?.querySelector("input")?.focus();
         } }} />}
@@ -437,11 +438,11 @@ export function Runs({ context, write }: ViewProps) {
   const filterControl = useRef<HTMLSelectElement>(null);
   const changingFilter = useRef(false);
   const [filter, setFilter] = useState(() => {
-    if (initial) return { member: initial.member, options: new Map([[initial.member, initial.name || "成员不可见"]]) };
+    if (initial) return { member: initial.member, options: new Map([[initial.member, initial.name || t("成员不可见")]]) };
     const linked = !context.scope?.channel_id ? readRunMember() : undefined;
     if (!linked) return undefined;
-    const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
-    if (!options.has(linked)) options.set(linked, "成员不可见");
+    const options = new Map(context.members.map(member => [member.id, member.name || t("成员不可见")] as const));
+    if (!options.has(linked)) options.set(linked, t("成员不可见"));
     return { member: linked, options };
   });
   useEffect(() => {
@@ -452,8 +453,8 @@ export function Runs({ context, write }: ViewProps) {
       setFilter(current => {
         if (current?.member === linked) return current;
         if (!linked) return undefined;
-        const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
-        if (!options.has(linked)) options.set(linked, "成员不可见");
+        const options = new Map(context.members.map(member => [member.id, member.name || t("成员不可见")] as const));
+        if (!options.has(linked)) options.set(linked, t("成员不可见"));
         return { member: linked, options };
       });
       setSelected(undefined);
@@ -479,14 +480,14 @@ export function Runs({ context, write }: ViewProps) {
   const mismatch = run && (run.id !== selected?.id || (selected.focus && selected.focus.member !== run.member_id) ||
     (listed && (listed.project_id !== run.project_id || listed.channel_id !== run.channel_id ||
       listed.member_id !== run.member_id || listed.task_id !== run.task_id || listed.session_id !== run.session_id)));
-  const options = new Map(context.members.map(member => [member.id, member.name || "成员不可见"] as const));
+  const options = new Map(context.members.map(member => [member.id, member.name || t("成员不可见")] as const));
   if (filter?.options) {
     for (const [id, name] of filter.options) {
       if (!options.has(id)) options.set(id, name);
     }
   }
   for (const run of page?.items ?? []) {
-    options.set(run.member_id, run.member_name || options.get(run.member_id) || "成员不可见");
+    options.set(run.member_id, run.member_name || options.get(run.member_id) || t("成员不可见"));
   }
   const nameCounts = new Map<string, number>();
   for (const name of options.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
@@ -497,28 +498,28 @@ export function Runs({ context, write }: ViewProps) {
     nameSequence.set(name, sequence);
     memberLabels.set(id, (nameCounts.get(name) ?? 0) > 1 ? `${name} ${sequence}` : name);
   }
-  const scope = context.scope?.channel_id ? "当前频道" : "跨频道";
-  const empty = runs.before ? "本页没有运行记录。" : filter ? `${memberLabels.get(filter.member)} 暂无运行记录。` : "没有运行记录。";
-  return <RecordView toolbar={selected ? <h3>运行列表</h3> : false} listLabel="运行列表" detailLabel="运行详情"
+  const scope = context.scope?.channel_id ? t("当前频道") : t("跨频道");
+  const empty = runs.before ? t("本页没有运行记录。") : filter ? t("{0} 暂无运行记录。", memberLabels.get(filter.member)) : t("没有运行记录。");
+  return <RecordView toolbar={selected ? <h3>{t("运行列表")}</h3> : false} listLabel={t("运行列表")} detailLabel={t("运行详情")}
     selected={selected?.log?.first_run_id || selected?.id} onSelect={() => setSelected(undefined)}
     list={<>
-      {!selected && <h3 className="sr-only">运行列表</h3>}
-      <label><span>按成员筛选<small>{scope}</small></span>
-        <Select ref={filterControl} aria-label="按成员筛选" aria-description={scope} value={filter?.member ?? ""} onChange={event => {
+      {!selected && <h3 className="sr-only">{t("运行列表")}</h3>}
+      <label><span>{t("按成员筛选")}<small>{scope}</small></span>
+        <Select ref={filterControl} aria-label={t("按成员筛选")} aria-description={scope} value={filter?.member ?? ""} onChange={event => {
           const member = event.target.value;
           changingFilter.current = true;
           if (!context.scope?.channel_id) linkRunMember(member);
           setFilter(member ? { member, options } : undefined);
           setSelected(undefined);
         }}>
-          <option value="">全部成员</option>
+          <option value="">{t("全部成员")}</option>
           {[...memberLabels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}
         </Select>
       </label>
-      <Data {...runs} label="运行列表" data={page} error={wrongPage ? "记录与当前筛选范围不符。" : runs.error}>
+      <Data {...runs} label={t("运行列表")} data={page} error={wrongPage ? t("记录与当前筛选范围不符。") : runs.error}>
         {page && (page.items.length ? <SessionDirectory items={page.items} members={memberLabels} selected={listed?.id ?? selected?.id}
           onPick={item => setSelected({ id: item.id, log: item })} /> :
-          runs.loading ? <p className="log-empty" role="status">正在读取运行列表…</p> :
+          runs.loading ? <p className="log-empty" role="status">{t("正在读取运行列表…")}</p> :
             <EmptyState compact variant="no-results" title={empty} />)}
       </Data>
       {wrongPage ? runs.firstControl : runs.controls}
@@ -527,7 +528,7 @@ export function Runs({ context, write }: ViewProps) {
       onSelect={item => setSelected({ id: item.id, log: listed })} />}
     {settled && (!run || mismatch) && <ReconcileReceipt receipt={settled} />}
     {cancellation && !settled && (!run || mismatch) && <CancelReceipt receipt={cancellation} identify />}
-    <Data {...detail} label="运行详情" error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">无法核对所选运行。</p> : run &&
+    <Data {...detail} label={t("运行详情")} error={detail.loading ? undefined : detail.error}>{mismatch ? <p role="alert">{t("无法核对所选运行。")}</p> : run &&
       <RunDetails key={run.id} context={context} run={run} focusedRun={selected?.focus}
         memberLabel={memberLabels.get(run.member_id)} write={write} settled={settled}
         cancellation={cancellation}
@@ -573,18 +574,18 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     <RunSummary run={run} memberLabel={memberLabel} previous={needsAction && !!accepted && accepted.state !== run.state}>
       {(local || related || tracing) && <Button type="button" variant="ghost" size="sm" className="trace-open" ref={entry}
         aria-haspopup="dialog" aria-expanded={tracing} aria-busy={loadingTrace || undefined} onClick={() => setRequested(!tracing)}>
-        <Icon name="runs" size={16} />{tracing ? "收起追踪" : "查看追踪"}
+        <Icon name="runs" size={16} />{tracing ? t("收起追踪") : t("查看追踪")}
       </Button>}
     </RunSummary>
     {settled ? <ReconcileReceipt receipt={settled} /> : needsAction && inconsistent ?
-      <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>无法核对本轮执行，请重新读取运行详情。</span> :
+      <span role="alert" ref={target === "reconcile" ? review : undefined} tabIndex={-1}>{t("无法核对本轮执行，请重新读取运行详情。")}</span> :
       <>
         {(needsAction || write.path?.endsWith("/cancel")) &&
           <RunCancel key={execution.id} run={run} write={write} memberLabel={memberLabel} feedbackSlot={context.feedbackSlot}
             receipt={accepted} onCancel={onCancel} />}
         {reconcilable(run.state) && <ReconcileControls key={execution.id} onSettled={onSettled}
           attempt={run.attempt ? { ...run.attempt, process: run.process } : run} write={write}
-          focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? "核对原运行" : undefined} />}
+          focusRef={target === "reconcile" ? review : undefined} label={target === "reconcile" ? t("核对原运行") : undefined} />}
       </>}
     {!tracing && (measurement || (!!hasSteps && !trace.error && !trace.data)) &&
       <RunMessageLinks key={context.revision} run={run} context={context} measurement={measurement} />}
@@ -592,10 +593,10 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
     {tracing && (verified ?
       <OpenTrace trigger={direct ? timeline : entry} run={run} graph={trace.data} context={context} files={files} initialRunID={local ? run.id : ""}
         memberLabel={memberLabel} onClose={() => setRequested(false)} /> :
-      (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title="本轮追踪不可用，无法核对来源或查看权限。" /> : null)}
+      (trace.error || trace.data) ? <AlertBanner size="sm" variant="danger" title={t("本轮追踪不可用，无法核对来源或查看权限。")} /> : null)}
     <TechnicalFacts rows={[
-      ["运行 ID", run.id], ["成员 ID", run.member_id], ["项目 ID", run.project_id], ["频道 ID", run.channel_id],
-      ["会话 ID", run.session_id], ["任务 ID", run.task_id], ["任务执行 ID", run.attempt?.id],
+      [t("运行 ID"), run.id], [t("成员 ID"), run.member_id], [t("项目 ID"), run.project_id], [t("频道 ID"), run.channel_id],
+      [t("会话 ID"), run.session_id], [t("任务 ID"), run.task_id], [t("任务执行 ID"), run.attempt?.id],
     ]} />
     <RunTimeline run={run} context={context} heading={timeline} />
     <RunUsage run={run} heading={usage} />
@@ -604,16 +605,16 @@ function RunDetails({ run, context, write, memberLabel, focusedRun, settled, onS
 
 function attemptName(context: PanelContext, attempt: UnknownAttempt) {
   const known = context.attemptSubject?.(attempt);
-  const project = known?.project || "项目 " + attempt.project_id;
-  const work = known?.task || (attempt.task_id ? "任务 " + attempt.task_id : undefined);
-  const actor = known?.actor || (attempt.actor_id ? "成员 " + attempt.actor_id : undefined);
+  const project = known?.project || t("项目 {0}", attempt.project_id);
+  const work = known?.task || (attempt.task_id ? t("任务 {0}", attempt.task_id) : undefined);
+  const actor = known?.actor || (attempt.actor_id ? t("成员 {0}", attempt.actor_id) : undefined);
   return [project, work, actor].filter(Boolean).join(" ");
 }
 
 export function ReconcileReceipt({ receipt, message }: { receipt: ReconcileResult; message?: string }) {
   return <div className="reconcile-receipt">
-    <p role="status">{message ?? `执行 ${receipt.attempt.id} ${runStates[receipt.attempt.state]}`}</p>
-    <TechnicalFacts label="查看对账审计标识" rows={[["执行 ID", receipt.attempt.id], ["审计 ID", receipt.audit_id]]} />
+    <p role="status">{message ?? t("执行 {0} {1}", receipt.attempt.id, runStates[receipt.attempt.state])}</p>
+    <TechnicalFacts label={t("查看对账审计标识")} rows={[[t("执行 ID"), receipt.attempt.id], [t("审计 ID"), receipt.audit_id]]} />
   </div>;
 }
 
@@ -625,26 +626,26 @@ export function Reconcile({ context, write }: ViewProps) {
   return <>
     {settled.map(receipt => <ReconcileReceipt key={receipt.attempt.id} receipt={receipt} />)}
     {active && !waiting?.some(attempt => attempt.id === active) && write.feedback}
-    <Data {...attempts} label="待核对执行">
+    <Data {...attempts} label={t("待核对执行")}>
       {waiting?.length ? waiting.map(attempt => <article key={attempt.id} className="ops-reconcile">
         <header>
           <h3>{attemptName(context, attempt)}</h3>
           <Badge data-state={attempt.state} data-tone={statusTone(attempt.state)}>{runStates[attempt.state]}</Badge>
         </header>
         <div className="attempt-meta">
-          <span>执行 {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?
+          <span>{t("执行")} {waiting.some(item => item.id !== attempt.id && item.id.slice(0, 8) === attempt.id.slice(0, 8)) ?
             attempt.id : attempt.id.slice(0, 8)}</span>
-          {attempt.updated_at && <span>更新于 {timestamp(attempt.updated_at)}</span>}
+          {attempt.updated_at && <span>{t("更新于")} {timestamp(attempt.updated_at)}</span>}
         </div>
         <ReconcileControls attempt={attempt} write={write} onStart={() => setActive(attempt.id)}
           onSettled={result => { setActive(""); setSettled(items => [result, ...items]); }} />
         {active === attempt.id && write.feedback}
-        <TechnicalFacts label="查看执行标识" rows={[
-          ["执行 ID", attempt.id], ["项目 ID", attempt.project_id], ["频道 ID", attempt.channel_id], ["任务 ID", attempt.task_id],
-          ["成员 ID", attempt.actor_id],
+        <TechnicalFacts label={t("查看执行标识")} rows={[
+          [t("执行 ID"), attempt.id], [t("项目 ID"), attempt.project_id], [t("频道 ID"), attempt.channel_id], [t("任务 ID"), attempt.task_id],
+          [t("成员 ID"), attempt.actor_id],
         ]} />
       </article>) : !attempts.error && !attempts.loading && <EmptyState compact announce={!settled.length}
-        variant="no-results" title={attempts.before ? "本页没有待对账的执行。" : "没有待对账的执行。"} />}
+        variant="no-results" title={attempts.before ? t("本页没有待对账的执行。") : t("没有待对账的执行。")} />}
       {attempts.controls}
     </Data>
   </>;
@@ -700,39 +701,39 @@ export function ReconcileControls({ attempt, write, label, onStart, onSettled, f
 
   if (!reconcilable(attempt.state)) return null;
   if (!attempt.process || attempt.process.pid <= 1 || attempt.process.pid !== attempt.process.pgid || !attempt.process.started_at || !attempt.process.boot_id) {
-    return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + "。"}缺少可核验的进程身份，已有执行锁会保留。</span>;
+    return <span ref={focusRef} tabIndex={focusRef ? -1 : undefined}>{label && label + t("。")}{t("缺少可核验的进程身份，已有执行锁会保留。")}</span>;
   }
 
-  const caption = inline ? <span className="reconcile-caption">{label}<small>核对不会重发原消息</small></span> :
+  const caption = inline ? <span className="reconcile-caption">{label}<small>{t("核对不会重发原消息")}</small></span> :
     label ?? <span className="reconcile-caption">
-      <span>{attempt.state === "cancel_requested" ? "核对取消请求" : "核对未知结果"}</span>
+      <span>{attempt.state === "cancel_requested" ? t("核对取消请求") : t("核对未知结果")}</span>
       <small className="reconcile-preview">{attempt.state === "cancel_requested" ?
-        "先核验进程，确认停止前保留执行锁" : "先核验进程，可能直接结算并释放执行锁"}</small>
+        t("先核验进程，确认停止前保留执行锁") : t("先核验进程，可能直接结算并释放执行锁")}</small>
     </span>;
   return <Disclosure variant="plain" className="ops-reconcile-controls" open={!!focusRef}
     summaryProps={{ ref: focusRef }} label={caption}><section>
-    <p className="reconcile-impact">进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。有原生执行变更时需再确认。{!inline && "原消息不会重发。"}</p>
-    {attempt.state === "cancel_requested" && <p>服务端确认进程已停止前会保留执行锁。</p>}
-    <Disclosure label="进程诊断"><Facts rows={[
-      ["进程号 PID", attempt.process.pid], ["进程组号 PGID", attempt.process.pgid],
-      ["进程启动时间", <ProcessStart value={attempt.process.started_at} />], ["启动标识 Boot ID", <code>{attempt.process.boot_id}</code>],
+    <p className="reconcile-impact">{t("进程已停止且无需复核变更时，一级核验通过将结算本次运行并释放执行锁。有原生执行变更时需再确认。")}{!inline && t("原消息不会重发。")}</p>
+    {attempt.state === "cancel_requested" && <p>{t("服务端确认进程已停止前会保留执行锁。")}</p>}
+    <Disclosure label={t("进程诊断")}><Facts rows={[
+      [t("进程号 PID"), attempt.process.pid], [t("进程组号 PGID"), attempt.process.pgid],
+      [t("进程启动时间"), <ProcessStart value={attempt.process.started_at} />], [t("启动标识 Boot ID"), <code>{attempt.process.boot_id}</code>],
     ]} /></Disclosure>
     {current ? <Form key={current.version} onSubmit={data => {
       if (!data.has("native-review")) return;
       return reconcile({ process: current.process, mode: "secondary_write_hash_confirmed", native_revision: current.review.revision });
     }}>
-      <p>对账尚未完成。请先复核原生执行变更，确认后将释放本次执行锁。</p>
-      <h4>原生执行变更 {current.review.count} 项</h4>
+      <p>{t("对账尚未完成。请先复核原生执行变更，确认后将释放本次执行锁。")}</p>
+      <h4>{t("原生执行变更 {0} 项", current.review.count)}</h4>
       <ul>{current.review.paths.map((path, index) => <li key={index}>{path}</li>)}</ul>
-      {current.review.count > current.review.paths.length && <p>此处显示前 {current.review.paths.length} 项。请在本次执行的工作目录中核对完整变更。</p>}
-      <Check name="native-review" label="已复核原生执行变更，允许释放执行锁" required />
+      {current.review.count > current.review.paths.length && <p>{t("此处显示前 {0} 项。请在本次执行的工作目录中核对完整变更。", current.review.paths.length)}</p>}
+      <Check name="native-review" label={t("已复核原生执行变更，允许释放执行锁")} required />
       <div className="button-row">
-        <Button type="button" variant="secondary" aria-description="返回后需重新核验进程"
-          disabled={write.busy} onClick={() => setEvidence(undefined)}>返回一级对账</Button>
-        <Submit label="确认二级对账" busy={write.busy} primary />
+        <Button type="button" variant="secondary" aria-description={t("返回后需重新核验进程")}
+          disabled={write.busy} onClick={() => setEvidence(undefined)}>{t("返回一级对账")}</Button>
+        <Submit label={t("确认二级对账")} busy={write.busy} primary />
       </div>
     </Form> : <Form onSubmit={() => reconcile({ process: attempt.process, mode: "one_click_no_write_ops" })}>
-      <Submit label="一级对账 核验进程" busy={write.busy} primary />
+      <Submit label={t("一级对账 核验进程")} busy={write.busy} primary />
     </Form>}
   </section></Disclosure>;
 }

@@ -1,3 +1,5 @@
+import { errorMessage } from "../../i18n/remote";
+import { t } from "../../i18n/tasks";
 import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { Badge } from "../../ui/Badge";
@@ -16,7 +18,7 @@ import { WorktreeSyncPreview } from "./WorktreeSyncPreview";
 import { useWorktreeFileDiff } from "./WorktreeFileDiff";
 import "./worktree-review.css";
 
-const conflictLabels: Record<string, string> = {
+const conflictLabels: Record<string, Parameters<typeof t>[0]> = {
   content: "内容冲突",
   binary: "二进制冲突",
   modify_delete: "修改与删除冲突",
@@ -81,15 +83,15 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
         const path = query(endpoint + "/worktree", { start: fileStart || undefined, revision: pinned });
         const data = await request<WorktreePreview>(path, { signal: controller.signal });
         if (!data?.revision?.trim() || (data.files != null && !Array.isArray(data.files))) {
-          throw new ApiError(0, { code: "unavailable", message: "工作树版本或文件列表不完整，请重新读取变更。" });
+          throw new ApiError(0, { code: "unavailable", message: t("工作树版本或文件列表不完整，请重新读取变更。") });
         }
         if (pinned && data.revision !== pinned) {
-          throw new ApiError(409, { code: "conflict", message: "工作树版本已变化，请重新读取变更。" });
+          throw new ApiError(409, { code: "conflict", message: t("工作树版本已变化，请重新读取变更。") });
         }
         if (!controller.signal.aborted) setPreview({ stamp, fileRefresh: refresh, data });
         if (data.applied) return;
       } catch (error) {
-        const text = failure(error).problem?.message || errorText(error);
+        const text = errorMessage(failure(error).problem?.message || errorText(error));
         if (!controller.signal.aborted) setPreview(previous => ({ ...previous, stamp, error: text }));
       }
       if (running && !controller.signal.aborted) timer = setTimeout(read, previewInterval);
@@ -150,8 +152,8 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
   const reconcileRevision = (reconcileNeeded || recoverTarget) && !stale && !context.readOnly && target ? current.revision : undefined;
   const fields = active && (active.mode !== "three_way" || mergeVersion);
   const missing = fields ? [
-    active.mode === "new_branch" && !active.branch.trim() && "新分支名称",
-    !active.name.trim() && "提交作者", !active.email.trim() && "作者邮箱", !active.message.trim() && "提交说明",
+    active.mode === "new_branch" && !active.branch.trim() && t("新分支名称"),
+    !active.name.trim() && t("提交作者"), !active.email.trim() && t("作者邮箱"), !active.message.trim() && t("提交说明"),
   ].filter(Boolean) : [];
   const validConfirmation = fields && diff.ready && !missing.length && (active.mode !== "current" || !current?.current_blocked);
   const changed = confirming && current && !matches && !applied && !reconcileNeeded;
@@ -229,15 +231,15 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     const worktreeOwner = { ...owner, sync: { previous_tree_id: tree.id, target_commit: syncPlan.target_commit } };
     setSyncPreview("submitting");
     const result = await write.send<WorktreeSyncResult>(syncPath, "POST", body, {
-      target: taskTitle + " · " + identifier, action: "同步工作树", worktreeOwner, syncRepositoryName: tree.name,
+      target: taskTitle + " · " + identifier, action: t("同步工作树"), worktreeOwner, syncRepositoryName: tree.name,
       receipt: receipt => {
         if (!matchesSyncReceipt(receipt, worktreeOwner, body.revision)) {
-          throw new ApiError(0, { code: "unavailable", message: "同步回执与原工作树不符，请到「写入待确认」核对原请求。" });
+          throw new ApiError(0, { code: "unavailable", message: t("同步回执与原工作树不符，请到「写入待确认」核对原请求。") });
         }
-        return "工作树已同步，原副本已保留。";
+        return t("工作树已同步，原副本已保留。");
       },
     }, error => {
-      setSyncError(failure(error).problem?.message || errorText(error));
+      setSyncError(errorMessage(failure(error).problem?.message || errorText(error)));
       reload();
       onSyncFailure();
     });
@@ -246,17 +248,17 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
 
   function failed(error: unknown, mode: "confirm" | "reconcile") {
     const { status, problem } = failure(error);
-    const reason = problem?.message || errorText(error);
-    const action = mode === "reconcile" ? "核对原合回" : "合回";
+    const reason = problem?.message ? errorMessage(problem.message) : errorText(error);
+    const action = mode === "reconcile" ? t("核对原合回") : t("合回");
     if (status === 409 || status === 412 || status === 428) {
-      setApplyError(problem?.message || (mode === "reconcile" ? "合回状态已变化，正在重新读取回执。" : "合回条件已变化。请重新核对当前变更。"));
+      setApplyError(problem?.message ? reason : (mode === "reconcile" ? t("合回状态已变化，正在重新读取回执。") : t("合回条件已变化。请重新核对当前变更。")));
       reload();
     } else if (!status || status >= 500) {
       setUnresolved(true);
       setApplyError(reason);
       reload();
     } else {
-      setApplyError(action + "失败：" + reason);
+      setApplyError(t("{0}失败：{1}", action, reason));
     }
   }
 
@@ -269,7 +271,7 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       if (original?.key !== previous || (original && (input?.revision !== reconcileRevision ||
         (original.worktreeBranch && original.worktreeBranch !== target) ||
         (input.new_branch && branchName(input.new_branch) !== target)))) {
-        setApplyError("原请求和当前待核对范围不符，请在「写入待确认」核对原请求。");
+        setApplyError(t("原请求和当前待核对范围不符，请在「写入待确认」核对原请求。"));
         return;
       }
       body = input ?? { revision: reconcileRevision };
@@ -286,13 +288,13 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
     }
     setApplyError(undefined);
     const result = await write.send<WorktreeApplyResult>(applyPath, "POST", body, {
-      target: taskTitle + " · " + identifier, action: "合回工作树", worktreeBranch: body.new_branch ? undefined : target,
+      target: taskTitle + " · " + identifier, action: t("合回工作树"), worktreeBranch: body.new_branch ? undefined : target,
       receipt: receipt => {
         const expected = branchName(body.new_branch || target);
         if (receipt?.applied !== true || !receipt.branch?.trim() || branchName(receipt.branch) !== expected) {
-          throw new ApiError(0, { code: "unavailable", message: "尚未收到目标分支的最终合回回执。" });
+          throw new ApiError(0, { code: "unavailable", message: t("尚未收到目标分支的最终合回回执。") });
         }
-        return `工作树已合回 ${branchName(receipt.branch)}。`;
+        return t("工作树已合回 {0}。", branchName(receipt.branch));
       },
     }, error => failed(error, mode));
     if (result?.applied) {
@@ -314,36 +316,36 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
       <header className="ui-dialog-header worktree-review-header">
         <div>
           <div className="worktree-review-title">
-            <h2 id={title}>审阅工作树变更</h2>
+            <h2 id={title}>{t("审阅工作树变更")}</h2>
             <span>{taskTitle}</span><span>{identifier}</span>
-            {running && !applied && !reconcileNeeded && <span role="status">执行中，预览会更新</span>}
+            {running && !applied && !reconcileNeeded && <span role="status">{t("执行中，预览会更新")}</span>}
           </div>
           {!applied && (target || reconcileNeeded) && <p>
-            {reconcileNeeded ? "待核对目标分支" : "源分支"} <code>{target || "目标分支"}</code>
+            {reconcileNeeded ? t("待核对目标分支") : t("源分支")} <code>{target || t("目标分支")}</code>
           </p>}
         </div>
-        <Button type="button" variant="icon" aria-label="关闭审阅" disabled={write.busy} onClick={layer.onDismiss}>
+        <Button type="button" variant="icon" aria-label={t("关闭审阅")} disabled={write.busy} onClick={layer.onDismiss}>
           <Icon name="close" size={16} />
         </Button>
       </header>
       <div className="worktree-review-body">
         {current && merge && selectedConflict ? <>
-          <nav aria-label="冲突文件" className="worktree-review-files">
-            <h3>冲突文件</h3>
+          <nav aria-label={t("冲突文件")} className="worktree-review-files">
+            <h3>{t("冲突文件")}</h3>
             <ul>
               {conflicts.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selectedConflict} onClick={() => setChosenConflict(file.key)}>
                   <span>{file.path}</span>{" "}
-                  <Badge size="sm" tone="danger">{conflictLabels[file.type] ?? "冲突"}</Badge>
+                  <Badge size="sm" tone="danger">{t(conflictLabels[file.type] ?? "冲突")}</Badge>
                 </button>
               </li>)}
             </ul>
           </nav>
           {diff.content}
         </> : current && !applied && !reconcileNeeded && (files.length > 0 || fileStarts.length > 1) && <>
-          <nav aria-label="变更文件" className="worktree-review-files">
-            <h3>变更文件</h3>
-            {chosen && selected && chosen !== selected.key && <p role="status">已改为显示本页首个文件。</p>}
+          <nav aria-label={t("变更文件")} className="worktree-review-files">
+            <h3>{t("变更文件")}</h3>
+            {chosen && selected && chosen !== selected.key && <p role="status">{t("已改为显示本页首个文件。")}</p>}
             <ul>
               {files.map(file => <li key={file.key}>
                 <button type="button" aria-pressed={file === selected} onClick={() => setChosen(file.key)}>
@@ -353,45 +355,45 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
               </li>)}
             </ul>
             {(fileStarts.length > 1 || !!current.next_file) && <div className="worktree-review-file-pages button-row">
-              {fileStarts.length > 1 && <Button type="button" variant="ghost" size="xs" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</Button>}
+              {fileStarts.length > 1 && <Button type="button" variant="ghost" size="xs" onClick={() => showFiles(fileStarts.slice(0, -1))}>{t("上一页文件")}</Button>}
               {current.next_file && !fileStarts.includes(current.next_file) ? <>
-                <span className="muted">还有其他变更</span>
+                <span className="muted">{t("还有其他变更")}</span>
                 <Button type="button" variant="ghost" size="xs" onClick={() => {
                   const next = current.next_file;
                   if (next !== undefined) showFiles([...fileStarts, next]);
-                }}>下一页文件</Button>
+                }}>{t("下一页文件")}</Button>
               </> : null}
             </div>}
           </nav>
           {diff.content}
         </>}
-        {!current && !preview.error && <p className="worktree-review-notice" role="status">正在读取工作树变更…</p>}
+        {!current && !preview.error && <p className="worktree-review-notice" role="status">{t("正在读取工作树变更…")}</p>}
         {current && files.length === 0 && !preview.error && !reconcileNeeded && !applied &&
-          <EmptyState compact variant="no-results" className="worktree-review-notice" title="当前页没有文件变更。" />}
+          <EmptyState compact variant="no-results" className="worktree-review-notice" title={t("当前页没有文件变更。")} />}
       </div>
       <footer className="worktree-review-footer">
         <div className="worktree-review-stage">
-          {refreshing && current && !submittingSync && <p role="status">正在更新变更，仍显示上次预览…</p>}
-          {preview.error && <p role="alert">{current ? "变更更新失败，仍显示上次预览：" : "读取工作树变更失败："}{preview.error}</p>}
+          {refreshing && current && !submittingSync && <p role="status">{t("正在更新变更，仍显示上次预览…")}</p>}
+          {preview.error && <p role="alert">{current ? t("变更更新失败，仍显示上次预览：") : t("读取工作树变更失败：")}{preview.error}</p>}
           {preview.error && !current && fileStarts.length > 1 &&
-            <Button type="button" variant="link" onClick={() => showFiles(fileStarts.slice(0, -1))}>上一页文件</Button>}
-          {applied && <p role="status">已合回 {target || "目标分支"}。</p>}
+            <Button type="button" variant="link" onClick={() => showFiles(fileStarts.slice(0, -1))}>{t("上一页文件")}</Button>}
+          {applied && <p role="status">{t("已合回 {0}。", target || t("目标分支"))}</p>}
           {(!applied || pending) && applyError && <p role="alert" data-pending={unresolved}>{applyError}</p>}
           {syncError && <p role="alert">{syncError}</p>}
-          {write.busy && <p role="status">{write.path === syncPath ? "正在等待同步回执…" : "正在等待合回回执…"}</p>}
+          {write.busy && <p role="status">{write.path === syncPath ? t("正在等待同步回执…") : t("正在等待合回回执…")}</p>}
           {reconcileNeeded && <p role="status">
-            {!applyError && "已确认的合回尚无最终回执。"}{!target ? "缺少目标分支，请重新读取变更。" :
-              context.readOnly ? "请在可写状态下核对。" : "核对可能继续写入原目标分支，或创建原定的新分支。"}
+            {!applyError && t("已确认的合回尚无最终回执。")}{!target ? t("缺少目标分支，请重新读取变更。") :
+              context.readOnly ? t("请在可写状态下核对。") : t("核对可能继续写入原目标分支，或创建原定的新分支。")}
           </p>}
           {recoverTarget && reconcileRevision && <p role="status">
-            原请求缺少目标分支记录。核对将沿用原请求标识，可能继续写入 <code>{target}</code>。
+            {t("原请求缺少目标分支记录。核对将沿用原请求标识，可能继续写入")} <code>{target}</code>{t("。")}
           </p>}
           {!applied && !reconcileNeeded && !recoverTarget && !write.busy && (unresolved || outstanding) && <p role="status">
-            合回结果待核对。请重新读取变更，或到「写入待确认」核对原请求。
+            {t("合回结果待核对。请重新读取变更，或到「写入待确认」核对原请求。")}
           </p>}
           {canApply && !active && saved && <p role="status">
             {saved.revision !== current?.revision || saved.source !== current?.branch || applyError ?
-              "原确认已失效。填写内容仍保留，请核对最新差异后重新选择合回方式。" : "已返回审阅，填写内容保留到关窗。"}
+              t("原确认已失效。填写内容仍保留，请核对最新差异后重新选择合回方式。") : t("已返回审阅，填写内容保留到关窗。")}
           </p>}
           {canApply && !active && current?.current_blocked && <p className="worktree-blocked">{current.current_blocked}</p>}
           {active && <WorktreeConfirmation value={active} update={update} blocked={current?.current_blocked}
@@ -399,32 +401,32 @@ export default function WorktreeReviewDialog({ taskTitle, identifier, endpoint, 
           {syncing && <WorktreeSyncPreview plan={merge} branch={target} error={mergeError} ready={!!syncPlan} />}
           {current && !submittingSync && !syncing && !canApply && !applied && !reconcileNeeded && !outstanding && !unresolved &&
             (current.apply_reason || !!files.length) && !stale &&
-            <p>{current.apply_reason || (context.readOnly ? "当前为只读，不能合回。" :
-              running ? "执行结束后可确认是否合回。" : "当前变更暂不能合回。")}</p>}
+            <p>{current.apply_reason || (context.readOnly ? t("当前为只读，不能合回。") :
+              running ? t("执行结束后可确认是否合回。") : t("当前变更暂不能合回。"))}</p>}
         </div>
         <div className="worktree-review-actions">
           <div className="worktree-read-actions">
-            <Button type="button" variant="ghost" onClick={reload} disabled={write.busy || refreshing}>重新读取变更</Button>
+            <Button type="button" variant="ghost" onClick={reload} disabled={write.busy || refreshing}>{t("重新读取变更")}</Button>
             {patchURL && <WorktreePatchActions key={patchURL} url={patchURL} />}
           </div>
           {reconcileRevision && <Button type="button" variant="primary" onClick={() => void apply("reconcile")} disabled={write.busy}>
-            {write.busy ? "正在核对…" : "核对并完成原合回"}
+            {write.busy ? t("正在核对…") : t("核对并完成原合回")}
           </Button>}
           {syncing ? <div className="worktree-write-actions">
-            <Button type="button" variant="secondary" className="worktree-sync-back" onClick={back} disabled={write.busy}>返回审阅</Button>
+            <Button type="button" variant="secondary" className="worktree-sync-back" onClick={back} disabled={write.busy}>{t("返回审阅")}</Button>
             {syncPlan && <Button type="button" variant="primary" disabled={write.busy || !diff.ready}
-              onClick={() => void synchronize()}>确认同步</Button>}
+              onClick={() => void synchronize()}>{t("确认同步")}</Button>}
           </div> : active ? <div className="worktree-write-actions">
-            {missing.length > 0 && <small>请填写{missing.join("、")}</small>}
-            <Button type="button" variant="secondary" onClick={back} disabled={write.busy}>返回审阅</Button>
+            {missing.length > 0 && <small>{t("请填写{0}", missing.join(t("、")))}</small>}
+            <Button type="button" variant="secondary" onClick={back} disabled={write.busy}>{t("返回审阅")}</Button>
             <Button type="button" variant="primary" onClick={() => void apply("confirm")} disabled={write.busy || !validConfirmation}>
-              {write.busy ? "正在合回…" : "确认合回"}
+              {write.busy ? t("正在合回…") : t("确认合回")}
             </Button>
           </div> : (canSync || canApply) && <div className="worktree-write-actions">
             {canSync && <Button type="button" variant="secondary" className="worktree-begin-sync" disabled={write.busy || !diff.ready}
-              onClick={() => { setApplyError(undefined); setSyncError(undefined); setSyncPreview(preview); }}>预览同步</Button>}
+              onClick={() => { setApplyError(undefined); setSyncError(undefined); setSyncPreview(preview); }}>{t("预览同步")}</Button>}
             {canApply && <Button type="button" variant="primary" className="worktree-begin" disabled={write.busy || !diff.ready} onClick={begin}>
-              选择合回方式
+              {t("选择合回方式")}
             </Button>}
           </div>}
         </div>

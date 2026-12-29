@@ -1,3 +1,4 @@
+import { t } from "../../i18n/accounts";
 import { useId, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { accountSpec, providerName, type ProviderAccount } from "../../api/accounts";
@@ -53,7 +54,7 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
   const dirty = !!draft && !!member && draft.member_id === member.member_id;
   const ready = accounts.filter(a => !a.paused && a.auth_present && a.id !== member?.account_id &&
     accountSpec(providers.find(p => p.id === a.provider_id)));
-  const primary = member?.account_id ? accounts.find(a => a.id === member.account_id)?.label ?? "账号不可用" : "本机配置";
+  const primary = member?.account_id ? accounts.find(a => a.id === member.account_id)?.label ?? t("账号不可用") : t("本机配置");
   const same = ready.filter(a => a.provider_id === member?.provider_id);
   const other = ready.filter(a => a.provider_id !== member?.provider_id &&
     providers.some(p => p.id === a.provider_id && p.install === "installed"));
@@ -66,19 +67,19 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
 
   const groupedMembers = new Map<string, MemberRouting[]>();
   for (const item of members) {
-    const groupKey = item.project || "工作区";
+    const groupKey = item.project || t("工作区");
     const list = groupedMembers.get(groupKey) ?? [];
     list.push(item);
     groupedMembers.set(groupKey, list);
   }
   const memberOptions: (SelectOption | SelectGroup)[] = [
-    ...(!member ? [{ value: "", label: "请选择其他成员", disabled: true }] : []),
+    ...(!member ? [{ value: "", label: t("请选择其他成员"), disabled: true }] : []),
     ...Array.from(groupedMembers, ([project, items]): SelectGroup => ({
       label: project,
       options: items.map(m => ({
         value: m.member_id,
         label: m.channel ? `${m.name} #${m.channel}` : m.name,
-        description: m.auto_account || m.auto_provider ? "已开启" : undefined,
+        description: m.auto_account || m.auto_provider ? t("已开启") : undefined,
       })),
     })),
   ];
@@ -92,47 +93,47 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
   async function save() {
     if (!policy || stale || invalid || busy || !dirty) return;
     const body = { ...policy, accounts: policy.auto_account ? policy.accounts : [], providers: policy.auto_provider ? policy.providers : [] };
-    if (await write.send<RoutingReport>(routingPath, "PUT", body, "已保存自动切换设置，下次执行时生效。")) {
+    if (await write.send<RoutingReport>(routingPath, "PUT", body, t("已保存自动切换设置，下次执行时生效。"))) {
       onDraftChange(current => current === policy ? undefined : current);
     }
   }
 
-  return <section aria-label="成员自动切换" className="routing-settings">
-    <p className="routing-intro">额度耗尽时，先试同一服务商的备用账号，再试备用服务商。</p>
-    <Data {...result} label="切换设置" skeleton="detail">
-      {members.length > 0 ? <label>成员
-        <Select aria-label="成员" value={member?.member_id ?? ""} disabled={busy || dirty}
+  return <section aria-label={t("成员自动切换")} className="routing-settings">
+    <p className="routing-intro">{t("额度耗尽时，先试同一服务商的备用账号，再试备用服务商。")}</p>
+    <Data {...result} label={t("切换设置")} skeleton="detail">
+      {members.length > 0 ? <label>{t("成员")}
+        <Select aria-label={t("成员")} value={member?.member_id ?? ""} disabled={busy || dirty}
           options={memberOptions} onChange={e => onSelectOwner(e.target.value)} />
-      </label> : <EmptyState compact announce={false} variant="no-results" title="暂无可设置的本机成员。" />}
-      {!member && owner && <AlertBanner size="sm" variant="warning" title="成员已不可用，请重新选择。" />}
+      </label> : <EmptyState compact announce={false} variant="no-results" title={t("暂无可设置的本机成员。")} />}
+      {!member && owner && <AlertBanner size="sm" variant="warning" title={t("成员已不可用，请重新选择。")} />}
       {member && policy && <div className="account-editor">
         <dl className="routing-summary">
           <div className="routing-summary-row">
-            <dt>首选</dt>
+            <dt>{t("首选")}</dt>
             <dd className="routing-primary">
               <ProviderIcon identity={`agent:${member.provider_id}`} fallback="providers" />
               <strong>{providerName(providers, member.provider_id)}</strong>
               <span>{primary}</span>
-              <span className="routing-model">{member.model || "默认模型"}</span>
+              <span className="routing-model">{member.model || t("默认模型")}</span>
             </dd>
           </div>
           {member.last_switch && <div className="routing-summary-row">
-            <dt>最近切换</dt>
+            <dt>{t("最近切换")}</dt>
             <dd className="routing-history">
               <span>{member.last_switch}</span>
               {member.switched_at && <TimeHint at={member.switched_at} short />}
             </dd>
           </div>}
         </dl>
-        {(accountSpec(source) || policy.auto_account) && <Switch label="自动切换备用账号" checked={policy.auto_account}
+        {(accountSpec(source) || policy.auto_account) && <Switch label={t("自动切换备用账号")} checked={policy.auto_account}
           disabled={busy} onCheckedChange={auto_account => edit({ auto_account })} />}
-        {policy.auto_account && <Order label="备用账号" selected={policy.accounts} available={same}
+        {policy.auto_account && <Order label={t("备用账号")} selected={policy.accounts} available={same}
           busy={busy} onChange={ids => edit({ accounts: ids })} />}
-        <Switch label="自动切换备用服务商" checked={policy.auto_provider}
+        <Switch label={t("自动切换备用服务商")} checked={policy.auto_provider}
           disabled={busy} onCheckedChange={auto_provider => edit({ auto_provider })} />
         {policy.auto_provider && <>
-          <small>切换后会把任务上下文发送给所选服务商，可能产生费用。请只添加信任的账号。</small>
-          <Order label="备用服务商" selected={policy.providers.map(p => p.account_id)} available={other} providers={providers} busy={busy}
+          <small>{t("切换后会把任务上下文发送给所选服务商，可能产生费用。请只添加信任的账号。")}</small>
+          <Order label={t("备用服务商")} selected={policy.providers.map(p => p.account_id)} available={other} providers={providers} busy={busy}
             onChange={ids => edit({ providers: ids.map(id => policy.providers.find(p => p.account_id === id) ??
               { provider_id: other.find(a => a.id === id)!.provider_id, account_id: id, model: "", thinking_level: "" }) })}>
             {i => <ModelFields target={policy.providers[i]} busy={busy}
@@ -140,12 +141,12 @@ export function RoutingSettings({ context, write, accounts, providers, owner, dr
               onChange={next => edit({ providers: policy.providers.map((p, n) => n === i ? next : p) })} />}
           </Order>
         </>}
-        {stale && <AlertBanner size="sm" variant="warning" title="设置已更新，请取消本次修改后重新选择。" />}
+        {stale && <AlertBanner size="sm" variant="warning" title={t("设置已更新，请取消本次修改后重新选择。")} />}
         {dirty && ((!policy.auto_account && member.accounts.length > 0) || (!policy.auto_provider && member.providers.length > 0)) &&
-          <small>保存后会清空已关闭选项的备用顺序。</small>}
+          <small>{t("保存后会清空已关闭选项的备用顺序。")}</small>}
         <div className="button-row">
-          <Button type="button" variant="primary" size="sm" onClick={save} disabled={busy || !dirty || stale || invalid}>保存切换设置</Button>
-          {dirty && <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={() => onDraftChange(undefined)}>取消</Button>}
+          <Button type="button" variant="primary" size="sm" onClick={save} disabled={busy || !dirty || stale || invalid}>{t("保存切换设置")}</Button>
+          {dirty && <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={() => onDraftChange(undefined)}>{t("取消")}</Button>}
         </div>
       </div>}
     </Data>
@@ -168,7 +169,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
   return <div className="routing-order">
     {selected.map((id, i) => {
       const account = available.find(a => a.id === id);
-      const title = account ? name(account) : "账号不可用，请移除";
+      const title = account ? name(account) : t("账号不可用，请移除");
       return <div key={id}>
         <div className="account-heading">
           <span className="routing-order-item">
@@ -178,7 +179,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
           </span>
           <div className="button-row">
             {(["上移", "下移", "移除"] as const).map((action, n) =>
-              <Button type="button" variant="icon" aria-label={action + title} data-tip={action} key={action}
+              <Button type="button" variant="icon" aria-label={t(`${action}{0}`, title)} data-tip={t(action)} key={action}
                 disabled={busy || n === 0 && i === 0 || n === 1 && i + 1 === selected.length}
                 onClick={() => n === 2 ? onChange(selected.filter(a => a !== id)) : move(i, n === 0 ? -1 : 1)}>
                 <Icon name={n === 2 ? "close" : n === 0 ? "up" : "down"} size={14} />
@@ -189,11 +190,11 @@ function Order({ label, selected, available, providers, busy, onChange, children
       </div>;
     })}
     {choices.length > 0 && selected.length < 16 ? <DropdownMenu
-      menuLabel={`添加${label}`}
+      menuLabel={t("添加{0}", label)}
       align="start"
       disabled={busy}
       trigger={<Button type="button" variant="secondary" size="sm" disabled={busy}>
-        <Icon name="plus" size={14} />添加{label}
+        <Icon name="plus" size={14} />{t("添加{0}", label)}
       </Button>}
       groups={[{
         items: choices.map(a => ({
@@ -203,7 +204,7 @@ function Order({ label, selected, available, providers, busy, onChange, children
           onSelect: () => onChange([...selected, a.id]),
         })),
       }]}
-    /> : selected.length === 0 && <small>暂无可用{label}。请先添加账号并检查凭据。</small>}
+    /> : selected.length === 0 && <small>{t("暂无可用{0}。请先添加账号并检查凭据。", label)}</small>}
   </div>;
 }
 
@@ -217,22 +218,22 @@ function ModelFields({ target, status, busy, onChange }: {
   const model = { value: target.model, disabled: busy, onChange: (e: ChangeEvent<HTMLSelectElement | HTMLInputElement>) =>
     onChange({ ...target, model: e.target.value, thinking_level: "" }) };
   return <div className="routing-models">
-    {status?.models?.length ? <label>备用模型
+    {status?.models?.length ? <label>{t("备用模型")}
       <Select {...model}>
-        <option value="">默认模型</option>
-        {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{target.model} 不可用</option>}
+        <option value="">{t("默认模型")}</option>
+        {target.model && !models.some(m => m.id === target.model) && <option value={target.model} disabled>{t("{0} 不可用", target.model)}</option>}
         {models.map(m => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
       </Select>
     </label> : <div>
-      <Input label="备用模型" {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder="留空使用默认模型" />
+      <Input label={t("备用模型")} {...model} list={candidates.length ? list : undefined} maxLength={513} placeholder={t("留空使用默认模型")} />
       {!!candidates.length && <datalist id={list}>{candidates.map(m => <option key={connectionModelRef(m)} value={connectionModelRef(m)} />)}</datalist>}
     </div>}
-    {!modelAvailable(target, status) && <small>模型或推理等级已不可用，请重新选择。</small>}
-    {(levels.length > 0 || target.thinking_level) && <label>推理等级
+    {!modelAvailable(target, status) && <small>{t("模型或推理等级已不可用，请重新选择。")}</small>}
+    {(levels.length > 0 || target.thinking_level) && <label>{t("推理等级")}
       <Select disabled={busy} value={target.thinking_level} onChange={e => onChange({ ...target, thinking_level: e.target.value })}>
-        <option value="">默认等级</option>
+        <option value="">{t("默认等级")}</option>
         {target.thinking_level && !levels.includes(target.thinking_level) &&
-          <option value={target.thinking_level} disabled>{target.thinking_level} 不可用</option>}
+          <option value={target.thinking_level} disabled>{t("{0} 不可用", target.thinking_level)}</option>}
         {levels.map(level => <option key={level} value={level}>{level}</option>)}
       </Select>
     </label>}

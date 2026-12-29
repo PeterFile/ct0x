@@ -1,3 +1,4 @@
+import { t } from "../../i18n/schedules";
 import type { AnswerInput, Decision, DecisionOption, Member, Task } from "../../api/types";
 import { Button } from "../../ui/Button";
 import { recipientNames } from "../chat/mentions";
@@ -48,9 +49,10 @@ export function handoverContext(decision: Decision, task: Task | undefined, memb
   const text = decision.question.text;
   const departed = decision.author_member_id === "platform" && text === "选择新负责人或取消任务";
   let question = text;
-  if (current && title && next && text === `确认由 ${next} 接手${title}`) question = `确认由 ${next} 接手「${title}」？`;
-  if (departed) question = `负责人已退出。请选择新负责人或取消${title ? "「" + title + "」" : "任务"}。`;
-  const scope = [title && !question.includes(title) && title, owner && (current ? "现任负责人 " : "原负责人 ") + owner].filter(Boolean).join(" ");
+  if (current && title && next && text === `确认由 ${next} 接手${title}`) question = t("确认由 {0} 接手「{1}」？", next, title);
+  if (departed) question = title ? t("负责人已退出。请选择新负责人或取消「{0}」。", title) :
+    t("负责人已退出。请选择新负责人或取消任务。");
+  const scope = [title && !question.includes(title) && title, owner && (current ? t("现任负责人 {0}", owner) : t("原负责人 {0}", owner))].filter(Boolean).join(" ");
   return { current, stale, question, scope, names };
 }
 
@@ -80,28 +82,28 @@ export function HandoverChoices({ decision, members, info, loading, error, load,
       <input type="radio" name="handover" checked={draft.option === String(index) && !draft.member}
         onChange={() => update({ member: "", option: String(index), permanent: false })} />
       <span>{option.label}{name && !option.label.includes(name) && " " + name}
-        {option.effect === "cancel" && <small>答复后将终止这项任务。</small>}</span>
+        {option.effect === "cancel" && <small>{t("答复后将终止这项任务。")}</small>}</span>
     </label>;
   };
   const missing = !!(draft.member && members && !chosenMember);
   return <fieldset className="decision-handover" aria-label={info.question}>
-    <legend className="sr-only">交接方式</legend>
+    <legend className="sr-only">{t("交接方式")}</legend>
     {options.map((option, index) => option.effect !== "cancel" && choice(option, index))}
     {current && !options.some((item, index) => item.effect === "handover" && offered(decision, item, index, members)) &&
-      <p role="alert">指定的接手人不可用，请核对当前任务。</p>}
-    {loading && <p role="status">正在读取原频道成员…</p>}
-    {error && <p role="alert">原频道成员读取失败　{error}</p>}
+      <p role="alert">{t("指定的接手人不可用，请核对当前任务。")}</p>}
+    {loading && <p role="status">{t("正在读取原频道成员…")}</p>}
+    {error && <p role="alert">{t("原频道成员读取失败　{0}", error)}</p>}
     {!members && decision.channel_id && !loading && (decision.author_member_id === "platform" || error) &&
-      <Button type="button" variant="secondary" onClick={load}>{error ? "重新读取频道成员" : "从原频道选择成员"}</Button>}
-    {decision.author_member_id === "platform" && available && <label>改派给<Select value={draft.member} onChange={event =>
+      <Button type="button" variant="secondary" onClick={load}>{error ? t("重新读取频道成员") : t("从原频道选择成员")}</Button>}
+    {decision.author_member_id === "platform" && available && <label>{t("改派给")}<Select value={draft.member} onChange={event =>
       update({ member: event.target.value, option: "", permanent: false })}>
-      <option value="">选择成员</option>
-      {missing && <option value={draft.member} disabled>原选择已不可用</option>}
+      <option value="">{t("选择成员")}</option>
+      {missing && <option value={draft.member} disabled>{t("原选择已不可用")}</option>}
       {available.map(member => <option key={member.id} value={member.id}>{names.get(member.id)?.recipient}</option>)}
     </Select></label>}
     {fixed && <label className="decision-option decision-permanent">
       <input type="checkbox" checked={draft.permanent} onChange={event => update({ ...draft, permanent: event.target.checked })} />
-      <span>转为固定成员<small>交接时将{names.get(chosenMember.id)?.recipient}转为频道固定成员，不再限定于当前任务。</small></span>
+      <span>{t("转为固定成员")}<small>{t("交接时将{0}转为频道固定成员，不再限定于当前任务。", names.get(chosenMember.id)?.recipient)}</small></span>
     </label>}
     {!current && options.map((option, index) => option.effect === "cancel" && choice(option, index))}
   </fieldset>;

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import type { Member, TaskDetails, TaskStatus } from "../../api/types";
 import { TaskOverview, TaskRequirements } from "./TaskOverview";
 import { taskActivity } from "./TaskTimeline";
@@ -25,6 +26,23 @@ afterEach(() => {
 });
 
 describe("TaskOverview", () => {
+  it("英文任务摘要保留中文任务名称，成员状态和无障碍名称跟随界面语言", async () => {
+    const task = { ...baseTask, title: "已完成", activity: [{ kind: "started", actor: "m1", at: baseTask.created_at }] };
+    const activity = taskActivity(task);
+    await setLocale("en-US");
+    try {
+      render(<TaskOverview task={task} activity={activity} context={{ members, request: vi.fn(), revision: 1 }} />);
+      expect(screen.getByRole("heading", { name: "已完成" })).toBeInTheDocument();
+      expect(screen.getByText("In progress")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "View participants (1)" }));
+      const dialog = within(screen.getByRole("dialog", { name: "Participants" }));
+      expect(dialog.getByText("林青")).toBeInTheDocument();
+      expect(dialog.getByText("Running")).toBeInTheDocument();
+    } finally {
+      await setLocale("zh-CN");
+    }
+  });
+
   it.each<{
     status: TaskStatus;
     pause_state?: "requested" | "paused";

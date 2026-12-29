@@ -1,3 +1,4 @@
+import { t } from "../../i18n/tasks";
 import { useState } from "react";
 import type { TaskGraph, TaskGraphNode } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
@@ -24,8 +25,8 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
   const matches = nodes.filter(task => task.title.toLocaleLowerCase().includes(keyword));
   const full = selected.length >= 32;
   const missing = selected.filter(id => !nodes.some(task => task.id === id));
-  return <fieldset className="dependency-choices" aria-label="前置任务" disabled={disabled}>
-    {(nodes.length > 8 || filter) && <Input type="search" aria-label="筛选前置任务" placeholder="按任务名筛选" value={filter}
+  return <fieldset className="dependency-choices" aria-label={t("前置任务")} disabled={disabled}>
+    {(nodes.length > 8 || filter) && <Input type="search" aria-label={t("筛选前置任务")} placeholder={t("按任务名筛选")} value={filter}
       onChange={event => setFilter(event.target.value)} onKeyDown={event => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
         if (event.key === "Enter") event.preventDefault();
@@ -36,13 +37,13 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
         }
       }} />}
     {missing.map(id => <Button key={id} type="button" variant="link" onClick={() => onChange(selected.filter(v => v !== id))}>
-      移除不可用的前置任务 {id}
+      {t("移除不可用的前置任务 {0}", id)}
     </Button>)}
-    {full && <p role="status">最多选择 32 项前置任务。</p>}
+    {full && <p role="status">{t("最多选择 32 项前置任务。")}</p>}
     {matches.length ? <div className="dependency-options">
       {matches.map(task => {
         const checked = selected.includes(task.id);
-        const reason = descendants?.has(task.id) ? "会形成环" : !task.assignee_member_id ? "未分派" : "";
+        const reason = descendants?.has(task.id) ? t("会形成环") : !task.assignee_member_id ? t("未分派") : "";
         return <label className="ops-check" key={task.id}>
           <input type="checkbox" checked={checked} aria-label={task.title} aria-description={reason || taskStatusLabel(task)}
             disabled={!checked && (!!reason || full)} onChange={event => onChange(event.target.checked
@@ -52,7 +53,7 @@ export function DependencyChoices({ nodes, selected, onChange, disabled, descend
         </label>;
       })}
     </div> : <EmptyState compact announce={false} variant={keyword ? "no-results" : "first-use"}
-      title={keyword ? "没有匹配的任务" : "本频道暂无其他任务"} />}
+      title={keyword ? t("没有匹配的任务") : t("本频道暂无其他任务")} />}
   </fieldset>;
 }
 
@@ -65,8 +66,8 @@ export function TaskDependencyField({ path, request, revision = 0, ...selection 
   const [open, setOpen] = useState(count > 0);
   const graph = useRead<TaskGraph>({ request, revision }, open ? path + "/task-graph" : undefined, "retain");
   return <Disclosure variant="plain" className="task-dependency-field" open={open} onOpenChange={setOpen}
-    label={<><span>前置任务</span><small>{count ? `已选 ${count} 项` : "选填"}</small></>}>
-    {open && <Data {...graph} label="前置任务">
+    label={<><span>{t("前置任务")}</span><small>{count ? t("已选 {0} 项", count) : t("选填")}</small></>}>
+    {open && <Data {...graph} label={t("前置任务")}>
       {graph.data && <DependencyChoices {...selection} nodes={graph.data.nodes} disabled={selection.disabled || !!graph.error} />}
     </Data>}
   </Disclosure>;

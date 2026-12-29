@@ -1,3 +1,5 @@
+import { t } from "../../i18n/tasks";
+import { useLocale } from "../../i18n";
 import { useMemo } from "react";
 import { Icon } from "../../Icon";
 import type { TaskGraphNode } from "../../api/types";
@@ -74,17 +76,18 @@ function progressState(node: TaskGraphNode): WorkflowState {
 export function TaskDependencyMap({ graph, selected, onSelect, disabled }: {
   graph: Graph; selected: string; onSelect: (id: string) => void; disabled: boolean;
 }) {
+  const locale = useLocale();
   const layers = useMemo(() => taskLayers(graph, selected).map(layer => layer.map((node): WorkflowNode => {
-    const parents = node.depends_on.map(id => graph.tasks.get(id)?.title).join("、");
+    const parents = node.depends_on.map(id => graph.tasks.get(id)?.title).join(t("、"));
     const state = progressState(node);
     return {
       id: node.id, title: node.title, subtitle: taskStatusLabel(node), state,
       icon: state === "running" || state === "done" ? <Icon name="tasks" size={18} /> : <StatusMark state={taskStatusState(node)} />,
-      label: "选择任务 " + node.title,
-      description: taskStatusLabel(node) + (parents ? "，前置任务为" + parents : "，没有前置任务"),
+      label: t("选择任务 {0}", node.title),
+      description: parents ? t("{0}，前置任务为{1}", taskStatusLabel(node), parents) : t("{0}，没有前置任务", taskStatusLabel(node)),
       inputs: node.depends_on.map(from => ({ from, active: from === selected || node.id === selected })),
     };
-  })), [graph, selected]);
+  })), [graph, selected, locale]);
   const current = graph.tasks.get(selected);
   if (!current) return null;
   const steps = current.depends_on.flatMap(id => {
@@ -93,12 +96,12 @@ export function TaskDependencyMap({ graph, selected, onSelect, disabled }: {
   });
   const done = steps.filter(step => step.state === "done").length;
   const total = current.depends_on.length;
-  return <WorkflowStudio className="dependency-map" aria-label="任务关系，箭头从前置任务指向下游任务"
+  return <WorkflowStudio className="dependency-map" aria-label={t("任务关系，箭头从前置任务指向下游任务")}
     title={current.title} subtitle={taskStatusLabel(current)} arrows layers={layers}
     selected={selected} onSelect={onSelect} disabled={disabled}
     run={total ? {
-      title: "前置任务进度", state: done === total ? "done" : "queued",
-      status: done === total ? "全部完成" : "未全部完成",
-      value: done / total * 100, valueText: `已完成 ${done} / ${total}`, steps,
+      title: t("前置任务进度"), state: done === total ? "done" : "queued",
+      status: done === total ? t("全部完成") : t("未全部完成"),
+      value: done / total * 100, valueText: t("已完成 {0} / {1}", done, total), steps,
     } : undefined} />;
 }

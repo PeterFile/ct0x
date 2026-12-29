@@ -1,3 +1,4 @@
+import { t } from "../../i18n/schedules";
 import type { AnswerInput, Decision, Member } from "../../api/types";
 import { matchesDirectAnswer } from "../../api/answers";
 import { Disclosure } from "../../ui/Accordion";
@@ -55,11 +56,11 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
   return <div className="decision-retry">
     <div className="original-answer">
       {summary && <p>{summary}</p>}
-      {name && question.action !== "choose_owner" && <p>交给 {name} 接手{input.permanent && "，并转为固定成员"}</p>}
-      {question.action === "choose_owner" && selected?.effect === "assign" && <p>原选择会分派任务。</p>}
-      {selected?.effect === "cancel" && <p>原选择会取消任务。</p>}
+      {name && question.action !== "choose_owner" && <p>{input.permanent ? t("交给 {0} 接手，并转为固定成员", name) : t("交给 {0} 接手", name)}</p>}
+      {question.action === "choose_owner" && selected?.effect === "assign" && <p>{t("原选择会分派任务。")}</p>}
+      {selected?.effect === "cancel" && <p>{t("原选择会取消任务。")}</p>}
     </div>
-    {(question.options?.length || question.items?.length) ? <Disclosure label="查看原选项">
+    {(question.options?.length || question.items?.length) ? <Disclosure label={t("查看原选项")}>
       {question.options?.map((option, index) => <p key={index}>{choiceLabel(question, index)}
         {option.effect && !(question.action === "choose_owner" && option.effect === "assign") &&
           !["handover", "dismiss", "cancel", "continue_work"].includes(option.effect) && option.effect !== option.label && " " + option.effect}
@@ -68,8 +69,9 @@ export function OriginalAnswer({ decision, input, members, inChat, onRetry }: {
         {item.options.map(option => <p key={option.id}>{[option.label, option.impact, option.recommended_reason].filter(Boolean).join(" ")}</p>)}
       </div>)}
     </Disclosure> : null}
-    <p role="status">{!allowed ? "原答复已无法核实，请查看最新事项和已答回执。" :
-      chat ? `原答复尚未确认，请回到${input.chat_source?.subarea_id ? "子区" : "频道"}输入框重试。` : "上次答复尚未确认，重试会原样发送。"}</p>
-    {allowed && !chat && <Button type="button" variant="primary" onClick={onRetry}>重试原答复</Button>}
+    <p role="status">{!allowed ? t("原答复已无法核实，请查看最新事项和已答回执。") :
+      chat ? input.chat_source?.subarea_id ? t("原答复尚未确认，请回到子区输入框重试。") :
+        t("原答复尚未确认，请回到频道输入框重试。") : t("上次答复尚未确认，重试会原样发送。")}</p>
+    {allowed && !chat && <Button type="button" variant="primary" onClick={onRetry}>{t("重试原答复")}</Button>}
   </div>;
 }

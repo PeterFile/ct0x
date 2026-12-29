@@ -1,3 +1,4 @@
+import { t } from "../i18n/accounts";
 import type { ConnectionModel, ProviderStatus } from "../api/types";
 import { Select } from "../ui/Select";
 
@@ -19,14 +20,14 @@ export function ConnectionModelSelect({ name, models, selection, onSelect, disab
     groups.set(model.provider, entries);
   }
   return <label>
-    <span>{name} 模型选择{changed && <small>未保存</small>}</span>
-    <Select name="selection" aria-label={name + " 模型选择"} disabled={disabled} value={selection}
+    <span>{t("{0} 模型选择", name)}{changed && <small>{t("未保存")}</small>}</span>
+    <Select name="selection" aria-label={t("{0} 模型选择", name)} disabled={disabled} value={selection}
       onChange={event => onSelect(event.currentTarget.value)}>
-      <option value="">自动选择 沿用 {name} 默认模型</option>
+      <option value="">{t("自动选择 沿用 {0} 默认模型", name)}</option>
       {Array.from(groups, ([provider, entries]) => <optgroup key={provider} label={`${name} ${provider}`}>
         {entries.map(model => <option key={model.model} value={connectionModelRef(model)}>{connectionModelRef(model)}</option>)}
       </optgroup>)}
-      <option value="manual">手动填写</option>
+      <option value="manual">{t("手动填写")}</option>
     </Select>
   </label>;
 }
