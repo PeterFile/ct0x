@@ -13,7 +13,7 @@ async page => {
   await page.screenshot({ path: "cost-total.png" });
 
   await usage.getByLabel("排行维度").selectOption("model");
-  await button(usage.getByRole("region", { name: "用量排行" }), /first/).click();
+  await usage.getByRole("region", { name: "Token 分布" }).getByRole("option", { name: /first/ }).click();
   await summary.getByText("1 轮仅部分覆盖，未补入差额。").waitFor();
   await summary.getByText("$0.125", { exact: true }).waitFor();
   if (await summary.getByText(included).count()) throw Error("模型筛选后仍显示整轮差额");
