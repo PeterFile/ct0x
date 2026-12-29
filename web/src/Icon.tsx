@@ -71,6 +71,7 @@ import {
 const icons = {
   tasks: ListChecks,
   decisions: CircleHelp,
+  help: CircleHelp,
   members: Users,
   invite: UserPlus,
   removeMember: UserMinus,

@@ -166,7 +166,7 @@ async page => {
   await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   await selection.selectOption({ label: "codex" });
-  await button("保存").click();
+  await button("保存频道").click();
   await selection.waitFor({ state: "detached" });
   await input.fill("现在谁接话");
   await input.press("Enter");

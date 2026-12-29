@@ -45,7 +45,7 @@
 | EmptyState | [`EmptyState`](EmptyState.tsx) | [读取空态](ReadState.tsx) | 用标题说明当前结果，按需提供主操作与次操作。 | [测试](Notices.test.tsx) |
 | Toast | [`Toast`](Toast.tsx) | [写入回执](../features/operations/shared.tsx) | 短时反馈按 `id` 更新。同一操作从进行中变为完成时沿用原标识。 | [测试](Toast.test.tsx) |
 | Dialog | [`Dialog`](Dialog.tsx)、[`DialogSurface`](Dialog.tsx) | [放弃任务草稿](../features/operations/CreateTaskForm.tsx) | 确认和编辑用 `Dialog`，自定义内部布局用 `DialogSurface`。受控时传入 `open`、`onDismiss` 和回焦所需的触发元素。 | [测试](Dialog.test.tsx) |
-| Drawer | [`Drawer`](Drawer.tsx) | [编辑仓库](../features/workspace/RepositorySettings.tsx) | 侧边编辑面板，与对话框共用模态、忙碌和回焦行为。 | [测试](Dialog.test.tsx) |
+| Drawer | [`Drawer`](Drawer.tsx) | [远程待办](../features/remote/RemoteActions.tsx) | 侧边面板，与对话框共用模态、忙碌和回焦行为。 | [测试](Drawer.test.tsx) |
 | Popover | [`Popover`](Popover.tsx) | [任务参与成员](../features/operations/TaskParticipants.tsx) | 通过按钮打开补充信息或小表单。内部菜单用 `isNestedOverlay` 区分，按 Esc 先关闭最上层。 | [测试](Popover.test.tsx) |
 | HoverCard | [`HoverCard` / `HoverCardGroup`](HoverCard.tsx) | [消息实体预览](../features/chat/MessageHoverCards.tsx)、[消息正文](../features/chat/MessageContent.tsx)、[消息流](../features/chat/Chat.tsx)、[变更预览](../features/changes/ChatChanges.tsx) | 悬停或聚焦触发的只读预览卡，支持组内快速切换。触发元素滚出视口时关闭，拖动选择文字时不弹出。简短图标提示用 `data-tip`。 | [测试](HoverCard.test.tsx) |
 | DropdownMenu | [`DropdownMenu`](DropdownMenu.tsx) | [输入栏文件菜单](../features/chat/Chat.tsx)、[添加成员](../features/members/People.tsx)、[子区操作](../features/chat/Subareas.tsx)、[任务操作](../features/operations/TaskOverview.tsx) | 用按钮打开操作菜单，可分组并用 `describedBy` 关联说明。需要按右击位置打开时使用 `ContextMenu`。 | [测试](DropdownMenu.test.tsx) |
