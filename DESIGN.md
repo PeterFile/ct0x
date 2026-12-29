@@ -13,7 +13,7 @@ An agent preparing a weekly report asks whether to include weekends. Give the qu
 | Where | At a glance | On demand |
 | --- | --- | --- |
 | Main channel | The agent's finding and a single row for the subarea | Expand **1 项待答** on the [subarea row](web/src/features/chat/Subareas.tsx) to answer in place. |
-| Task list | A status mark, the task title and its creation time | Open the task for the owner, goal, pending question and activity. |
+| Task list | A title, status mark, creation time, ID and assignee avatar | Open the task for the owner, goal, pending question and activity. |
 | Subarea | The owner and full status above the discussion | Inspect the steps and file changes for a particular reply. |
 | Inbox | The project, source channel or subarea, and the question | Compare options, add a note or jump to the original message. |
 | Receipt | **答复已保存** confirms that the answer was saved. | Expand to see the question, the choice to include weekdays only, and any note. |
@@ -48,7 +48,7 @@ Use the system stack in `--font-ui` for Chinese and Latin text. Use `--font-mono
 
 | Content | Size | Layout |
 | --- | --- | --- |
-| Counts and task timestamps | `--text-micro` 11px | Keep short values at the trailing edge. |
+| Counts and task timestamps | `--text-micro` 11px | Right-align counts. Keep task timestamps beside the task ID. |
 | Group headings, message times and hints | `--text-meta` 12px | Use weight to separate headings from metadata. |
 | Navigation, tasks and menu items | `--text-compact` 13px | Center icons vertically and leave room for trailing actions. |
 | Workspace title, fields and answer choices | `--text-small` 14px | Align related labels on a common baseline. |
