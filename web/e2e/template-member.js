@@ -43,7 +43,7 @@ async page => {
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   await picker.waitFor();
-  if (await page.locator("dialog:modal").count() !== 1) throw Error("模型选择叠加了模态窗口");
+  if (await page.locator("dialog:modal").count() !== 0) throw Error("模型选择打开了模态窗口");
   await page.setViewportSize({ width: 390, height: 844 });
   await picker.getByRole("searchbox").press("Escape");
   await picker.waitFor({ state: "hidden" });
@@ -55,9 +55,8 @@ async page => {
   await button(picker, "应用选择").click();
   if (writes.length) throw Error("选择 Agent 就提交了模板");
   await page.screenshot({ path: "new-template.png" });
-  const save = button(form, "保存模板");
   const create = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/agent-profiles"));
-  await save.click();
+  await button(form, "保存模板").click();
   const profile = await (await create).json();
   if (!profile.id || profile.name !== name || profile.provider_id !== "test" || profile.skills?.join() !== "csv,check,review") {
     throw Error("新建模板的身份、Agent 或技能不符");
@@ -69,7 +68,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await retypeReview(form);
   await page.screenshot({ path: "edit-template-390.png" });
-  const saveBox = await save.boundingBox();
+  const saveBox = await button(form, "保存模板").boundingBox();
   if (!saveBox || !await skillField(form).evaluate(el => el === document.activeElement &&
       new FormData(el.form).get("skills") === "csv\ncheck\nreview")) throw Error("保存前技能草稿或焦点错误");
   const update = page.waitForResponse(response =>
