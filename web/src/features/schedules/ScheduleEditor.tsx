@@ -192,7 +192,7 @@ export function ScheduleEditor({ choices, initialInspection, close, created }: {
             choices.refresh();
           } }} /> :
           loading ? <p role="status">正在读取执行目标…</p> :
-          !bots?.length ? <p role="status">请先在设置中创建 Bot。</p> :
+          !bots?.length ? <p role="status">请先在侧栏的 Bot 页签新建。</p> :
           kind === "direct_chat" && bot && !chatChoices?.length ? <p role="status">该 Bot 暂无可写入的私聊，可选择每次新开私聊。</p> : null}
         {kind === "memory" ? <div className="schedule-consent">
           <Switch size="sm" checked={authorized} disabled={!bot} onCheckedChange={authorize}

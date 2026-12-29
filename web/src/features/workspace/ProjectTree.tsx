@@ -17,10 +17,11 @@ import { formatShortTime } from "../../ui/format";
 import { draftChanged, draftPresenceChanged, draftStorageKey, emptyDraft, hasChatDraft } from "../chat/draft";
 import type { InboxSummary } from "../inbox/inboxData";
 import { DirectoryField } from "../directories/DirectoryField";
-import { BotPortrait } from "../members/Bots";
+import { BotPortrait, type BotTarget } from "../members/Bots";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { ConversationGroup, ConversationSearch, conversationRows, type ConversationRow } from "./Conversations";
 import type { DirectList } from "./DirectChats";
+
 
 type Props = {
   manageChannel?: Ref<(channel: Channel) => void>;
@@ -30,6 +31,9 @@ type Props = {
   inbox?: InboxSummary;
   hasTaskDraft?: (path: string) => boolean;
   quickCreate?: ReactNode;
+  onBotTarget?: (target: BotTarget) => void;
+  botVisit?: number;
+  leaveBot?: (action: () => void) => void;
   notifications?: ReactNode;
   direct?: DirectList;
   onOpenMembers?: () => void;
@@ -96,7 +100,58 @@ function botMessageTime(iso?: string) {
   return <time dateTime={iso}>{label}</time>;
 }
 
+function BotRow({ bot, time, unread, current, disabled, onOpen, onBotTarget }: {
+  bot: BotConversation; time?: string; unread: number; current?: string; disabled: boolean;
+  onOpen: (bot: BotConversation) => void; onBotTarget?: Props["onBotTarget"];
+}) {
+  const [menu, setMenu] = useState<{ x: number; y: number; anchor: HTMLButtonElement }>();
+  const selected = !!bot.primary_chat_id && bot.primary_chat_id === current;
+  function toggle(anchor: HTMLButtonElement) {
+    const rect = anchor.getBoundingClientRect();
+    setMenu(menu ? undefined : { anchor, x: rect.left, y: rect.bottom });
+  }
+  return <div className="tree-scope-row tree-bot-row" data-selected={selected} data-menu-open={!!menu}>
+    <Button variant="link" className="tree-bot" aria-label={bot.name}
+      aria-current={selected ? "page" : undefined}
+      aria-description={bot.primary_unavailable ? "主会话暂不可用" :
+        [unread && `${unread} 条未读`, bot.last_message].filter(Boolean).join("，") || undefined}
+      data-unread={unread > 0 || undefined} disabled={disabled} onClick={() => {
+        setMenu(undefined);
+        onOpen(bot);
+      }}
+      onContextMenu={event => {
+        if (!onBotTarget || disabled) return;
+        event.preventDefault();
+        setMenu({ anchor: event.currentTarget, x: event.clientX, y: event.clientY });
+      }}
+      onKeyDown={event => {
+        if (!onBotTarget || event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        event.preventDefault();
+        toggle(event.currentTarget);
+      }}>
+      <span className="tree-bot-avatar"><BotPortrait bot={bot} size={56} /></span>
+      <span className="tree-bot-copy">
+        <span>{bot.name}</span>
+        {botMessageTime(time)}
+        {bot.last_message && <small>{bot.last_message}</small>}
+      </span>
+    </Button>
+    {onBotTarget && <Button variant="icon" className="channel-settings" aria-label={`管理 ${bot.name}`} data-tip="管理"
+      aria-haspopup="menu" aria-expanded={!!menu} disabled={disabled} onClick={event => toggle(event.currentTarget)}>
+      <Icon name="more" size={16} />
+    </Button>}
+    {menu && onBotTarget && <ContextMenu {...menu} label={`管理 ${bot.name}`} groups={[[
+      { id: "edit", icon: "edit", label: "编辑 Bot", onSelect: () => onBotTarget({ kind: "edit", id: bot.id }) },
+      { id: "documents", icon: "file", label: "Bot 文档", onSelect: () => onBotTarget({ kind: "documents", id: bot.id }) },
+    ]]} onClose={reason => {
+      setMenu(undefined);
+      if (reason !== "dismiss") menu.anchor.focus({ preventScroll: true });
+    }} />}
+  </div>;
+}
+
 export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, inbox, hasTaskDraft, quickCreate, notifications, direct, onOpenMembers, projects, conversations, conversationError, removedScopes, projectId, channelId, currentSubarea, error,
+  botVisit, onBotTarget, leaveBot = action => action(),
   onProject, onChannel, onMutation, onDeleted, alerts }: Props) {
   const counts = useMemo(() => {
     const result = new Map<string, number>();
@@ -125,7 +180,10 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     [conversations, projects, direct?.chats, removedScopes]);
   const chatDrafts = useMemo(() => new Set(active.filter(row => hasChatDraft(readLocal(draftStorageKey(row.path), emptyDraft)))
     .map(row => row.path)), [active, draftRevision]);
-  const [view, setView] = useState<"chats" | "bots" | "projects" | "all">("chats");
+  const [view, setView] = useState<"chats" | "bots" | "projects" | "all">(botVisit ? "bots" : "chats");
+  useLayoutEffect(() => {
+    if (botVisit) setView("bots");
+  }, [botVisit]);
   const [recentLimit, setRecentLimit] = useState(5);
   const [collapsed, setCollapsed] = useState({ pinned: false, recent: false });
   const [projectOpen, setProjectOpen] = useState<Record<string, boolean>>({});
@@ -295,21 +353,23 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
     else direct?.open(row.chat.id);
   }
 
-  async function openBot(bot: BotConversation) {
+  function openBot(bot: BotConversation) {
     if (!direct || openingBot) return;
     if (bot.primary_unavailable) return setMenuError("主会话所属项目暂不可用，请先检查项目状态。");
     setMenuError("");
-    if (bot.primary_chat_id) return direct.open(bot.primary_chat_id);
-    setOpeningBot(true);
-    try {
-      const chat = await request<DirectChat>(`${api}/bots/${encodeURIComponent(bot.id)}/primary-chat`, { method: "POST", body: {} });
-      direct.refresh();
-      direct.open(chat.id);
-    } catch (error) {
-      setMenuError("打开主会话失败：" + errorText(error));
-    } finally {
-      setOpeningBot(false);
-    }
+    leaveBot(async () => {
+      if (bot.primary_chat_id) return direct.open(bot.primary_chat_id);
+      setOpeningBot(true);
+      try {
+        const chat = await request<DirectChat>(`${api}/bots/${encodeURIComponent(bot.id)}/primary-chat`, { method: "POST", body: {} });
+        direct.refresh();
+        direct.open(chat.id);
+      } catch (error) {
+        setMenuError("打开主会话失败：" + errorText(error));
+      } finally {
+        setOpeningBot(false);
+      }
+    });
   }
 
   async function togglePin(row: ConversationRow) {
@@ -453,13 +513,19 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
         </Button>}
       </div>
       <nav className="ws-notifications" aria-label="工作区通知">
-        {quickCreate}
+        {view === "bots" && onBotTarget ? <div className="quick-channel-row">
+          <Button variant="link" className="notification-button" disabled={openingBot} onClick={() => onBotTarget({ kind: "new" })}>
+            <Icon name="plus" size={15} />新建 Bot
+          </Button>
+          <Button variant="icon" aria-label="从模板创建" data-tip="模板" disabled={openingBot}
+            onClick={() => onBotTarget({ kind: "copy" })}><Icon name="down" size={14} /></Button>
+        </div> : quickCreate}
         <ConversationSearch projects={projects} rows={active} bots={bots} error={failed} loading={loading}
-          onProject={id => {
+          onProject={id => leaveBot(() => {
             if (view !== "projects") openDrill("projects");
             setProjectOpen(previous => ({ ...previous, [id]: true }));
             onProject(id);
-          }} onOpen={openRow} onBot={openBot} />
+          })} onOpen={row => leaveBot(() => openRow(row))} onBot={openBot} />
         {notifications}
       </nav>
       <nav ref={nav} tabIndex={-1} aria-label="项目与频道" className="project-tree channel-list">
@@ -500,7 +566,10 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
           {!failed && !loading && !active.length && <EmptyState compact announce={false} className="tree-empty" title="暂无会话" />}
         </> : <>
           <SegmentedControl<"chats" | "bots"> label="会话导航" className="tree-views" activeRef={activeView}
-            value={view} onChange={setView} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]} />
+            value={view} onChange={next => {
+              if (next === "chats" && view === "bots") leaveBot(() => setView(next));
+              else setView(next);
+            }} items={[{ value: "chats", label: "会话" }, { value: "bots", label: "Bot" }]} />
           {view === "chats" ? <>
             {pinned.length > 0 && renderGroup("pinned", pinned)}
             {renderGroup("recent", recent)}
@@ -508,19 +577,8 @@ export function ProjectTree({ manageChannel, workspace, onCollapse, decisions, i
               <Icon name="folder" size={16} />项目<Icon name="chevronRight" size={14} />
             </Button>
           </> : <>
-            {botRows.map(({ bot, time, unread }) => <Button variant="link" className="tree-bot" aria-label={bot.name} key={bot.id}
-              aria-current={bot.primary_chat_id && bot.primary_chat_id === direct?.current ? "page" : undefined}
-              aria-description={bot.primary_unavailable ? "主会话暂不可用" :
-                [unread && `${unread} 条未读`, bot.last_message].filter(Boolean).join("，") || undefined}
-              data-unread={unread > 0 || undefined}
-              disabled={openingBot} onClick={() => void openBot(bot)}>
-              <span className="tree-bot-avatar"><BotPortrait bot={bot} size={56} /></span>
-              <span className="tree-bot-copy">
-                <span>{bot.name}</span>
-                {botMessageTime(time)}
-                {bot.last_message && <small>{bot.last_message}</small>}
-              </span>
-            </Button>)}
+            {botRows.map(row => <BotRow key={row.bot.id} {...row} current={direct?.current} disabled={openingBot}
+              onOpen={openBot} onBotTarget={onBotTarget} />)}
             {!loading && !failed && !bots.length && <EmptyState compact announce={false} className="tree-empty" title="暂无 Bot" />}
           </>}
         </>}

@@ -5,6 +5,7 @@ export type ShellNavigation = { id: IconName; label: string; reminder?: string }
 
 export interface AppShellProps {
   projects: ReactNode;
+  botHome?: ReactNode;
   projectsVisible: boolean;
   onDismissDrawer?: () => void;
   header?: ReactNode;
