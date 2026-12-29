@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const button = (name, host = page) => by(host, "button", name);
-  const settings = by(page, "dialog", "工作区设置");
+  const settings = by(page, "region", "工作区设置");
   const dialog = by(page, "dialog", "提升为项目经验");
   const field = name => dialog.getByLabel(name, { exact: true });
   const row = text => settings.getByRole("article").filter({ hasText: text });
@@ -177,7 +177,7 @@ async page => {
       saved.push({ record, source, fields });
       await verify();
     }
-    await button("关闭设置，返回聊天", settings).click();
+    await button("返回工作区", settings).click();
     await composer.waitFor();
     await timeline.getByText(notice, { exact: true }).waitFor();
     for (const { record, source, fields } of saved) {

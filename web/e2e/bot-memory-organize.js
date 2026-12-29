@@ -1,7 +1,7 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "dialog", "工作区设置");
+  const settings = by(page, "region", "工作区设置");
   const button = (name, host = settings) => by(host, "button", name);
   const entries = by(settings, "region", "记忆条目");
   const preview = by(settings, "region", "整理预览");

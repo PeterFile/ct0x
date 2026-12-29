@@ -124,17 +124,20 @@ export function Treemap({
           onBlur={() => { setFocus(undefined); setHover(undefined); }}
           onPointerEnter={event => point(event, node.id)} onPointerMove={event => point(event, node.id)}
           onKeyDown={event => navigate(event, i)} onClick={() => selection?.select(node.id)}>
-          {tile.width >= 40 && tile.height >= 24 && <span>
-            {node.label}{parent && " · " + value}
+          {tile.width >= 40 && tile.height >= 24 && <span className="ui-treemap-head">
+            <span>{node.label}</span>
+            {parent && <span className="ui-treemap-sub">{value}</span>}
           </span>}
-          {!parent && tile.width >= 40 && tile.height >= 40 && <span>
-            {value}{!nested && " · " + percent(share)}
+          {!parent && tile.width >= 40 && tile.height >= 40 && <span className="ui-treemap-meta">
+            <span>{value}</span>
+            {!nested && <span>{percent(share)}</span>}
           </span>}
         </div>;
       })}
     </div>
     {active && <div ref={tip} className="ui-treemap-tip" role="tooltip">
-      <span>{[active.node.label, active.node.detail].filter(Boolean).join(" · ")}</span>
+      <span className="ui-treemap-tip-title">{active.node.label}</span>
+      {active.node.detail && <span className="ui-treemap-tip-detail">{active.node.detail}</span>}
       <div>{valueLabel}<span>{format(active.node.value)}</span></div>
       <div>{shareLabel}<span>{percent(active.share)}</span></div>
     </div>}

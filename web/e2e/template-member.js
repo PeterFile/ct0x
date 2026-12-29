@@ -23,7 +23,7 @@ async page => {
   await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "工作区设置").click();
-  const settings = page.getByRole("dialog", { name: "工作区设置" });
+  const settings = page.getByRole("region", { name: "工作区设置" });
   await button(settings, "预设模板").click();
   await button(settings, "新建模板").click();
   const form = settings.locator(".people-editor");
@@ -82,7 +82,7 @@ async page => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await row.waitFor();
-  await button(settings, "关闭设置，返回聊天").click();
+  await button(settings, "返回工作区").click();
   await button(page, "频道侧栏").click();
   const panel = page.locator("#channel-context");
   await button(panel, "频道管理").click();

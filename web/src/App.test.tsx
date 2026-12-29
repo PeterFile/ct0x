@@ -370,7 +370,7 @@ it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关�
   const speaker = await screen.findByRole("button", { name: "成员头像 资料校对 复核" });
   fireEvent.click(speaker);
   fireEvent.click(screen.getByRole("menuitem", { name: "Bot 文档" }));
-  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
   const input = await settings.findByLabelText("USER.md 内容");
   expect(location.hash).toContain("page=bots");
   fireEvent.change(input, { target: { value: "新的偏好" } });
@@ -379,9 +379,9 @@ it("仅已绑定成员的资料卡可直达 Bot 文档，切换设置项和关�
   expect(keep).toHaveFocus();
   fireEvent.click(keep);
   expect(input).toHaveValue("新的偏好");
-  fireEvent.click(settings.getByRole("button", { name: "关闭设置，返回聊天" }));
+  fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
   fireEvent.click(settings.getByRole("button", { name: "放弃修改" }));
-  expect(screen.queryByRole("dialog", { name: "工作区设置" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "工作区设置" })).toBeNull();
   expect(speaker).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
   fireEvent.click(screen.getByRole("button", { name: "Bot 管理" }));
@@ -400,7 +400,7 @@ it("收件箱跳到频道作答后进入 Bot 文档，后退保留草稿", async
   await screen.findByRole("complementary", { name: "频道详情" });
   await screen.findByRole("button", { name: "返回原频道" });
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
   fireEvent.click(settings.getByRole("button", { name: "Bot 管理" }));
   fireEvent.click(await settings.findByRole("button", { name: "Bot 文档" }));
   const input = await settings.findByLabelText("USER.md 内容");
@@ -516,9 +516,9 @@ it("从成员历史直接查看选中轮次的瀑布图，关闭后继续使用�
   const escape = new Event("cancel", { cancelable: true });
   fireEvent(screen.getByRole("dialog", { name: "追踪" }), escape);
   expect(escape.defaultPrevented).toBe(false);
-  expect(screen.queryByRole("dialog", { name: "工作区设置" })).toBeNull();
+  expect(screen.getByRole("region", { name: "工作区设置" })).toBeVisible();
   fireEvent.click(trace.getByRole("button", { name: "关闭追踪" }));
-  expect(screen.getByRole("dialog", { name: "工作区设置" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "工作区设置" })).toBeVisible();
   expect(screen.queryByRole("dialog", { name: "追踪" })).toBeNull();
   expect(screen.getByRole("heading", { name: "运行时间线" })).toBeVisible();
 });
@@ -599,7 +599,7 @@ it("另一窗口中的运行结束后，已打开的日志更新本轮执行回�
   render(<App />);
   await openChannel();
   fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-  fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "Agent 运行日志" }));
+  fireEvent.click(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("button", { name: "Agent 运行日志" }));
   fireEvent.click(await screen.findByRole("button", { name: /^运行中/ }));
   expect(await screen.findByText("取消运行")).toBeVisible();
   expect(states).toEqual(["running"]);
@@ -676,7 +676,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
     fireEvent.click(screen.getByRole("button", { name: "重试原请求" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "重试原请求" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "关闭设置，返回聊天" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
     const timeline = within(screen.getByRole("region", { name: "消息时间线" }));
     expect(await timeline.findAllByText("重试同一条消息")).toHaveLength(1);
     expect(screen.queryByText(warning)).toBeNull();
@@ -1457,7 +1457,7 @@ describe("原生工作台", () => {
     render(<App />);
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-    const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+    const settings = within(screen.getByRole("region", { name: "工作区设置" }));
     const search = settings.getByLabelText("查找设置项");
     fireEvent.change(search, { target: { value: "bot" } });
     expect(settings.getByRole("button", { name: "Bot 管理" })).toBeVisible();
@@ -1482,7 +1482,7 @@ describe("原生工作台", () => {
     const { writes } = setup([{ id: "pi", display_name: "Pi", install: "installed" }]);
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "工作区设置" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "工作区设置" })).getByRole("button", { name: "预设模板" }));
+    fireEvent.click(within(screen.getByRole("region", { name: "工作区设置" })).getByRole("button", { name: "预设模板" }));
     fireEvent.click(screen.getByRole("button", { name: "新建模板" }));
     fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "复核员" } });
     fireEvent.change(screen.getByRole("textbox", { name: "角色" }), { target: { value: "验收复核" } });
@@ -1491,7 +1491,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
     fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
     expect(await screen.findByText("复核员")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "项目" }));
+    fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
     await openChannel();
     fireEvent.click(screen.getByRole("button", { name: "频道侧栏" }));
     fireEvent.click(screen.getByRole("button", { name: "频道管理" }));
@@ -2187,7 +2187,7 @@ it("全局待我处理和写入待确认各有一个入口，本频道待决只�
   fireEvent.click(screen.getByRole("button", { name: "写入待确认" }));
   expect(screen.getByRole("heading", { name: "写入待确认" })).toBeVisible();
   expect(screen.getByText(/系统回执/)).toBeVisible();
-  fireEvent(screen.getByRole("dialog", { name: "工作区设置" }), new Event("cancel", { cancelable: true }));
+  fireEvent.keyDown(screen.getByRole("region", { name: "工作区设置" }), { key: "Escape" });
   expect(screen.getByRole("button", { name: "写入待确认" })).toHaveFocus();
   screen.getByRole("button", { name: "收件箱" }).focus();
   fireEvent.click(screen.getByRole("button", { name: "收件箱" }));
@@ -2209,7 +2209,7 @@ it("重新读取暂存记录时通知与设置计数同步，不影响待答", a
   expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入，2 项");
   const pending = screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description");
   fireEvent.click(entry());
-  const view = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const view = within(screen.getByRole("region", { name: "工作区设置" }));
   expect(count()).toHaveTextContent("2");
   localStorage.setItem(key, "?");
   fireEvent(window, new StorageEvent("storage", { key }));
@@ -2227,7 +2227,7 @@ it("重新读取暂存记录时通知与设置计数同步，不影响待答", a
   expect(view.getByText("本浏览器暂无待确认的写入")).toBeVisible();
   expect(entry()).toHaveAccessibleDescription("本浏览器等待系统回执的写入");
   expect(view.queryByRole("status", { name: /写入待确认/ })).toBeNull();
-  fireEvent(screen.getByRole("dialog", { name: "工作区设置" }), new Event("cancel", { cancelable: true }));
+  fireEvent.keyDown(screen.getByRole("region", { name: "工作区设置" }), { key: "Escape" });
   expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
   expect(screen.getByRole("button", { name: "收件箱" }).getAttribute("aria-description")).toBe(pending);
 });
@@ -2567,7 +2567,18 @@ it("时间提示显示到秒，按 Escape 收起后保留当前消息的焦点",
   expect(time).toHaveFocus();
 });
 
-it("窄屏设置导航收起后焦点回到入口，再次展开可返回项目列表", async () => {
+it("通过链接直达设置时聚焦正文，可直接按 Escape 返回工作区", async () => {
+  setup();
+  history.replaceState(null, "", "/#aw?page=providers");
+  render(<App />);
+  const settings = await screen.findByRole("region", { name: "工作区设置" });
+  expect(within(settings).getByRole("region", { name: "服务商" })).toHaveFocus();
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  expect(settings).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "工作区设置" })).toHaveFocus();
+});
+
+it("窄屏设置导航收起后焦点回到入口，点击返回工作区退出设置", async () => {
   const media = new EventTarget();
   vi.stubGlobal("matchMedia", (query: string) => ({
     matches: 390 < Number(query.match(/[0-9]+/)?.[0]) * 16,
@@ -2578,26 +2589,24 @@ it("窄屏设置导航收起后焦点回到入口，再次展开可返回项目�
     setup();
     render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "工作区设置" }));
-    const dialog = screen.getByRole("dialog", { name: "工作区设置" });
-    const settings = within(dialog);
+    const region = screen.getByRole("region", { name: "工作区设置" });
+    const settings = within(region);
     const toggle = settings.getByRole("button", { name: "服务商", expanded: false });
     fireEvent.click(toggle);
     const navigation = settings.getByRole("navigation", { name: "工作区导航" });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(toggle).toHaveAttribute("aria-controls", navigation.id);
     expect(within(navigation).getByRole("button", { name: "服务商" })).toHaveFocus();
-    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    fireEvent.keyDown(region, { key: "Escape" });
     expect(navigation).not.toBeVisible();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     expect(toggle).toHaveFocus();
-    fireEvent.click(toggle);
-    fireEvent.click(within(navigation).getByRole("button", { name: "项目" }));
-    expect(dialog).not.toBeInTheDocument();
-    expect(screen.getByRole("complementary", { name: "项目列表" })).toHaveFocus();
+    fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
+    expect(region).not.toBeInTheDocument();
   } finally { vi.unstubAllGlobals(); }
 });
 
-it("无待确认写入时只保留设置中的核对入口，工作区仅一个关闭操作并归还焦点", async () => {
+it("无待确认写入时隐藏设置中的写入待确认入口，工作区仅一个返回操作并归还焦点", async () => {
   setup();
   render(<App />);
   await openChannel();
@@ -2610,25 +2619,25 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
     expect(utility.queryByRole("button", { name })).toBeNull();
   }
   fireEvent.click(settings);
-  const modal = screen.getByRole("dialog", { name: "工作区设置" });
+  const modal = screen.getByRole("region", { name: "工作区设置" });
   expect(within(modal).getByRole("navigation", { name: "工作区导航" })).toBeVisible();
   const skip = within(modal).getByRole("link", { name: "跳到当前内容" });
   expect(skip).toHaveAttribute("href", "#workspace-page");
   skip.focus();
   fireEvent.click(skip);
   expect(modal.querySelector("#workspace-page")).toHaveFocus();
-  expect(screen.getByRole("button", { name: "写入待确认" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "服务商" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "写入待确认" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "服务商" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "关闭服务商" })).toBeNull();
-  expect(within(modal).getByRole("button", { name: "关闭设置，返回聊天" })).toBeVisible();
+  expect(within(modal).getByRole("button", { name: "返回工作区" })).toBeVisible();
   expect(within(modal).getByRole("button", { name: "账号与额度" })).toBeVisible();
   const search = within(modal).getByRole("searchbox", { name: "查找设置项" });
   fireEvent.compositionStart(search);
-  fireEvent(modal, new Event("cancel", { cancelable: true }));
-  expect(modal).toHaveAttribute("open");
+  fireEvent.keyDown(search, { key: "Escape" });
+  expect(modal).toBeInTheDocument();
   fireEvent.compositionEnd(search);
   fireEvent.change(search, { target: { value: "不存在" } });
-  expect(search).toHaveAccessibleDescription("未找到匹配的设置项");
+  expect(search).toHaveAccessibleDescription(/未找到匹配的设置项/);
   fireEvent.click(within(modal).getByRole("button", { name: "清除筛选" }));
   expect(search).toHaveFocus();
   expect(search).toHaveValue("");
@@ -2645,10 +2654,10 @@ it("无待确认写入时只保留设置中的核对入口，工作区仅一个�
   expect(search).toHaveValue("技能");
   expect(within(modal).getByText("Enter")).toBeVisible();
   fireEvent.keyDown(search, { key: "Enter" });
-  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("全局技能库");
+  expect(modal.querySelector(":scope > header strong")).toHaveTextContent("技能库");
   expect(search).toHaveValue("");
   expect(screen.getByRole("button", { name: "技能库" })).toHaveAttribute("aria-current", "page");
-  fireEvent(modal, new Event("cancel", { cancelable: true }));
+  fireEvent.keyDown(modal, { key: "Escape" });
   expect(modal).not.toBeInTheDocument();
   expect(settings).toHaveFocus();
   expect(screen.queryByRole("region", { name: "项目资料" })).toBeNull();

@@ -517,7 +517,7 @@ it("从频道切到私聊、设置和返回时不丢失选择，浏览器再次�
   expect(button("私聊 个人")).toHaveAttribute("aria-current", "page");
   type("私聊草稿");
   fireEvent.click(button("工作区设置"));
-  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
   fireEvent.click(settings.getByRole("button", { name: "Bot 管理" }));
   expect(location.hash).toContain("direct=" + a);
   await back();
@@ -563,7 +563,7 @@ it("私聊列表不可读时保留未确认写入，重新核对可用后只重�
   Events.change(a);
   await screen.findByText(/私聊读取失败/);
   fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
   expect(journal.getByRole("button", { name: "重试原请求" })).toBeDisabled();
   expect(journal.queryByRole("button", { name: "清除失效记录" })).toBeNull();
   options.unavailable = false;
@@ -573,7 +573,7 @@ it("私聊列表不可读时保留未确认写入，重新核对可用后只重�
   await waitFor(() => expect(pendingWrites()).toEqual([]));
   expect(writes).toHaveLength(2);
   expect(writes[1]).toEqual(writes[0]);
-  fireEvent.click(journal.getByRole("button", { name: "关闭设置，返回聊天" }));
+  fireEvent.click(journal.getByRole("button", { name: "返回工作区" }));
   expect(input()).toHaveValue("乙草稿");
   fireEvent.click(button("私聊 甲"));
   expect(input()).toHaveValue("");
@@ -633,7 +633,7 @@ it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返�
   fireEvent.click(button("工作区设置"));
   fireEvent.click(button("工作区用量"));
   await act(() => vi.dynamicImportSettled());
-  const settings = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
   fireEvent.click(await settings.findByText("林青 校对模型"));
   expect(location.hash).not.toContain(a);
   fireEvent.change(settings.getByLabelText("排行维度"), { target: { value: "session" } });
@@ -642,9 +642,9 @@ it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返�
   expect((await screen.findByText("周报答复")).closest("article")).toHaveAttribute("aria-current", "location");
   expect(location.hash).toBe("#aw?direct=" + b);
   await back();
-  const previous = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const previous = within(screen.getByRole("region", { name: "工作区设置" }));
   expect(await previous.findByText("私聊 周报 模型调用")).toBeVisible();
-  fireEvent.click(previous.getByRole("button", { name: "关闭设置，返回聊天" }));
+  fireEvent.click(previous.getByRole("button", { name: "返回工作区" }));
   expect(input()).toHaveValue("访谈草稿");
 });
 
@@ -761,7 +761,7 @@ it("无法核实退出时保留原稿，错配回执只能由用户按原轮次�
   expect(screen.queryByText("已将本轮标记为失败，未重发原消息。")).toBeNull();
   expect(input()).toHaveValue("继续核对");
   fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
   const row = within(journal.getByRole("article", { name: /复核.*核对私聊执行/ }));
   expect(row.getByText(/排队.*可能/)).toBeVisible();
   expect(row.getByText(/原轮次.*old/)).toBeVisible();
@@ -771,7 +771,7 @@ it("无法核实退出时保留原稿，错配回执只能由用户按原轮次�
   await waitFor(() => expect(pendingWrites()).toEqual([]));
   expect(writes).toHaveLength(3);
   expect(writes[2]).toEqual(writes[1]);
-  fireEvent.click(journal.getByRole("button", { name: "关闭设置，返回聊天" }));
+  fireEvent.click(journal.getByRole("button", { name: "返回工作区" }));
   expect(await screen.findByText("已核对失败")).toBeVisible();
   expect(input()).toHaveValue("继续核对");
 });
@@ -935,7 +935,7 @@ it("只有服务端确认只读后才能清除待确认发送与核对，已读�
   render(<App />);
   await screen.findByText(/私聊读取失败/);
   fireEvent.click(button("写入待确认"));
-  const journal = within(screen.getByRole("dialog", { name: "工作区设置" }));
+  const journal = within(screen.getByRole("region", { name: "工作区设置" }));
   for (const retry of journal.getAllByRole("button", { name: "重试原请求" })) expect(retry).toBeDisabled();
   expect(journal.queryByText("清除失效记录")).toBeNull();
   options.unavailable = false;
