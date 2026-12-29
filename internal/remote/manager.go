@@ -2,6 +2,7 @@ package remote
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"agentworkspace/internal/remote/lan"
+	"agentworkspace/internal/remote/mesh"
 )
 
 type device struct {
@@ -28,13 +30,15 @@ type device struct {
 
 type record struct {
 	device
-	Leaf string `json:"leaf"`
+	Leaf    string `json:"leaf"`
+	Address uint8  `json:"address,omitempty"`
 }
 
 type registry struct {
 	Root      []byte            `json:"root"`
 	Interface string            `json:"interface"`
 	Port      uint16            `json:"port"`
+	Public    string            `json:"public,omitempty"`
 	Devices   map[string]record `json:"devices"`
 }
 
@@ -42,6 +46,7 @@ type network struct {
 	interfaces func() ([]lan.Interface, error)
 	listen     func(lan.Interface, uint16) (net.Listener, error)
 	advertise  func(lan.Interface, string, []byte) (io.Closer, error)
+	direct     func(context.Context, mesh.Grant) (net.Listener, error)
 }
 
 type host struct {
@@ -52,17 +57,19 @@ type host struct {
 }
 
 type Manager struct {
-	mu       sync.Mutex
-	active   sync.WaitGroup
-	monitor  *time.Timer
-	network  network
-	file     string
-	state    registry
-	business http.Handler
-	host     *host
-	invite   *invitation
-	problem  error
-	closed   bool
+	mu          sync.Mutex
+	active      sync.WaitGroup
+	monitor     *time.Timer
+	network     network
+	file        string
+	state       registry
+	business    http.Handler
+	host        *host
+	public      *publicAccess
+	publicError string
+	invite      *invitation
+	problem     error
+	closed      bool
 }
 
 var (
@@ -73,7 +80,7 @@ var (
 )
 
 func New(dataDir string, business http.Handler) *Manager {
-	return open(dataDir, business, network{lan.Interfaces, lan.ListenPort, lan.Advertise})
+	return open(dataDir, business, network{lan.Interfaces, lan.ListenPort, lan.Advertise, listenDirect})
 }
 
 func open(dataDir string, business http.Handler, n network) *Manager {
@@ -87,10 +94,18 @@ func open(dataDir string, business http.Handler, n network) *Manager {
 		m.problem = errState
 		return m
 	}
+	var taken [256]bool
 	for id, item := range m.state.Devices {
 		if id != item.ID || len(id) != 64 || (item.Leaf != "" && len(item.Leaf) != 64) {
 			m.problem = errState
 			return m
+		}
+		if a := item.Address; a != 0 {
+			if a < 2 || a > 254 || taken[a] {
+				m.problem = errState
+				return m
+			}
+			taken[a] = true
 		}
 	}
 	if name := m.state.Interface; name != "" {
@@ -99,6 +114,7 @@ func open(dataDir string, business http.Handler, n network) *Manager {
 			defer m.mu.Unlock()
 			m.problem = m.enable(name)
 			if m.problem == nil || m.problem == errNetwork {
+				m.restorePublic()
 				m.watch()
 			}
 		}()
@@ -181,7 +197,7 @@ func (m *Manager) enable(name string) error {
 		return err
 	}
 	m.host = &host{iface: iface, ca: ca, discovery: discovery}
-	m.host.api = m.serve(ln, nil)
+	m.host.api = m.serve(ln, ca, nil)
 	return nil
 }
 
@@ -198,6 +214,9 @@ func (m *Manager) watch() {
 		if m.monitor != timer {
 			return
 		}
+		if p := m.public; p != nil && p.api == nil && p.pending == nil {
+			m.startPublic()
+		}
 		if m.host != nil {
 			links, err := m.network.interfaces()
 			if err != nil || !slices.Contains(links, m.host.iface) {
@@ -206,9 +225,6 @@ func (m *Manager) watch() {
 		}
 		if m.host == nil {
 			m.problem = m.enable(m.state.Interface)
-			if m.problem != nil && m.problem != errNetwork {
-				return
-			}
 		}
 		timer.Reset(interval)
 	})
@@ -221,6 +237,7 @@ func (m *Manager) stop() {
 		m.monitor = nil
 	}
 	m.unbind()
+	m.stopPublic()
 }
 
 func (m *Manager) unbind() {
@@ -247,24 +264,25 @@ func (m *Manager) Close() error {
 }
 
 func (m *Manager) remove(id string) error {
-	if m.state.Devices[id].Leaf == "" {
+	d := m.state.Devices[id]
+	if d.Leaf == "" {
 		return errors.New("该设备未登记或已移除")
 	}
-	if err := m.store(record{device: device{ID: id}}); err != nil {
+	if err := m.store(record{device: device{ID: id}, Address: d.Address}); err != nil {
 		return err
 	}
 	if m.host != nil {
-		for _, peer := range m.host.api.peers {
-			if peer.id == id {
-				peer.close()
-			}
-		}
+		m.host.api.revoke(id)
+	}
+	if m.public != nil && m.public.api != nil {
+		m.public.api.revoke(id)
 	}
 	return nil
 }
 
 type status struct {
 	Enabled      bool            `json:"enabled"`
+	Public       publicStatus    `json:"public"`
 	Interface    string          `json:"interface"`
 	Interfaces   []lan.Interface `json:"interfaces"`
 	Devices      []device        `json:"devices"`
@@ -277,6 +295,13 @@ type status struct {
 func (m *Manager) status() status {
 	links, err := m.network.interfaces()
 	s := status{Enabled: m.monitor != nil, Interface: m.state.Interface, Interfaces: links, Devices: []device{}}
+	s.Public.Error = m.publicError
+	s.Public.RestartPending = m.public == nil && m.state.Public != ""
+	if p := m.public; p != nil {
+		s.Public.Enabled = true
+		s.Public.Bootstrap = p.grant.Bootstrap
+		s.Public.STUN = p.grant.STUN
+	}
 	if s.Interfaces == nil {
 		s.Interfaces = []lan.Interface{}
 	}
@@ -306,6 +331,9 @@ func (m *Manager) status() status {
 
 type command struct {
 	Action       string `json:"action"`
+	Bootstrap    string `json:"bootstrap"`
+	STUN         string `json:"stun"`
+	Acknowledge  bool   `json:"acknowledge"`
 	Interface    string `json:"interface"`
 	ID           string `json:"id"`
 	InvitationID string `json:"invitation_id"`
@@ -324,15 +352,13 @@ func (m *Manager) manage(c command) (any, error) {
 		m.watch()
 	case "disable":
 		m.stop()
-		if m.state.Interface != "" {
-			next := m.state
-			next.Interface = ""
-			if err := m.save(next); err != nil {
-				m.problem = errors.New("本次已关闭远程访问，设置保存失败，重启前请再次关闭")
-				return nil, m.problem
-			}
-		}
-		m.problem = nil
+		m.problem = m.saveDisabled(true)
+		return nil, m.problem
+	case "enable_public":
+		return nil, m.enablePublic(c)
+	case "disable_public":
+		m.stopPublic()
+		return nil, m.saveDisabled(false)
 	case "remove":
 		return nil, m.remove(c.ID)
 	case "invite":

@@ -7,6 +7,7 @@
 }
 .client-pair {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   width: min(100%, 24rem);
   gap: var(--space-4);
   color: var(--color-secondary);
@@ -56,7 +57,7 @@
 }
 .client-workspace > :is(aside, .client-reader) > header :is(h1, h2) { font-size: var(--text-body); }
 .client-workspace > :is(aside, .client-reader) > header :is(small, button.button-link) { margin-left: auto; }
-.client-workspace > :is(aside, .client-reader) > header :is(h2, small), .client-row > span, .client-row small {
+.client-workspace > :is(aside, .client-reader) > header :is(h2, small), .client-row > span:not(.client-path-detail), .client-row small {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -66,7 +67,20 @@
   color: var(--color-muted);
   font-size: var(--text-meta);
 }
-.client-host { padding: var(--space-3); }
+.client-host {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: var(--space-3);
+}
+.client-path { color: var(--color-secondary); font-size: var(--text-meta); }
+.client-path-detail {
+  display: block;
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
 .client-workspace nav { overflow-y: auto; padding: 0 var(--space-2) var(--space-2); }
 .client-workspace nav > p { padding: var(--space-2); }
 button.client-row.button-link {
@@ -125,7 +139,7 @@ button.client-row.button-link:is([aria-current], :focus-visible) { background: v
   font-size: var(--text-compact);
   color: var(--color-secondary);
 }
-.client-active .client-host > span, .client-author strong {
+.client-host > span:first-of-type, .client-author strong {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -163,6 +177,11 @@ button.client-row.button-link:is([aria-current], :focus-visible) { background: v
 .client-progress { max-height: 22dvh; overflow: auto; font-size: var(--text-compact); }
 .client-progress p { white-space: pre-wrap; }
 @media (width < 44rem) {
+  .client-workspace[data-selected="true"]:has(.client-path) { grid-template-rows: auto minmax(0, 1fr); }
+  .client-workspace[data-selected="true"]:has(.client-path):has(> .client-writes) { grid-template-rows: auto auto minmax(0, 1fr); }
+  .client-workspace[data-selected="true"] > aside:has(.client-path) { display: block; border-right: none; }
+  .client-workspace[data-selected="true"] > aside > :is(header, nav) { display: none; }
+  .client-workspace[data-selected="true"] .client-host { padding-block: var(--space-1); }
   .client-active .client-reader > header { gap: var(--space-1); padding-inline: var(--space-2); }
   .client-active .client-reader > header h2 { flex: 1; max-width: none; }
   .client-active .client-reader > header small { display: none; }
