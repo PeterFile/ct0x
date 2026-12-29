@@ -86,7 +86,7 @@ func memoryComparable(text string) string {
 }
 
 func memoryWithinLimit(e, limit domain.MemoryEntry) bool {
-	return (limit.ProjectID == "" || e.ProjectID == limit.ProjectID) &&
+	return (!limit.Private || e.Private) && (limit.ProjectID == "" || e.ProjectID == limit.ProjectID) &&
 		(limit.ChannelID == "" || e.ChannelID == limit.ChannelID) &&
 		(limit.ExpiresAt == nil || e.ExpiresAt != nil && !e.ExpiresAt.After(*limit.ExpiresAt))
 }
@@ -143,6 +143,7 @@ func checkMemoryCopies(doc domain.BotDocument, entries []domain.MemoryEntry, gua
 			}
 			if !isTarget && e.ProjectID == "" && e.ExpiresAt == nil && exact.ID != e.ID {
 				e.ProjectID, e.ChannelID, e.ExpiresAt = exact.ProjectID, exact.ChannelID, exact.ExpiresAt
+				e.Private = e.Private || exact.Private
 			}
 			e.Issue = "conflict"
 			continue

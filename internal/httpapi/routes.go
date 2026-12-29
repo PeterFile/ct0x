@@ -658,6 +658,18 @@ func restRoutes(s domain.Service) []Route {
 		localAccountRoute(read(directChatPath+"/decisions", pageFields, func(q request) (domain.Page[domain.Decision], error) {
 			return s.DirectDecisions(q.ctx, q.id("chat"), q.page)
 		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/memory/preview", "", http.StatusOK, func(q request, in domain.DirectMemoryInput, _ domain.Mutation) (domain.DirectMemoryPreview, error) {
+			if !localPromptRequest(q.r) {
+				return domain.DirectMemoryPreview{}, domain.Forbidden
+			}
+			return s.PreviewDirectMemory(q.ctx, q.id("chat"), in)
+		})),
+		localAccountRoute(change(http.MethodPost, directChatPath+"/memory/actions", "", http.StatusOK, func(q request, in domain.DirectMemoryConfirmation, m domain.Mutation) (domain.DirectMemoryReceipt, error) {
+			if !localPromptRequest(q.r) {
+				return domain.DirectMemoryReceipt{}, domain.Forbidden
+			}
+			return s.ApplyDirectMemory(q.ctx, q.id("chat"), in, m)
+		})),
 		localAccountRoute(read(directChatPath+"/messages", pageFields+" after_sequence message_id", func(q request) (domain.Page[domain.Message], error) {
 			return s.DirectHistory(q.ctx, q.id("chat"), q.history)
 		})),

@@ -234,6 +234,9 @@ func (s *Service) finishDirect(ctx context.Context, j directJob, p directPlan, p
 				return err
 			}
 			t.ReplyMessageID = message.ID
+			if err := tx.RecordDirectMemory(t.ID, p.references); err != nil {
+				return err
+			}
 		}
 		if t.State != domain.RunUnknown {
 			session := domain.DirectSession{ID: newID(), Generation: t.Generation + 1}

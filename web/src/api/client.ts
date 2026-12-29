@@ -96,6 +96,7 @@ export async function readPages<T>(path: string, signal?: AbortSignal, load: Api
 
 function isPrivateWrite(path: string, method?: string) {
   if (method === "POST" && path === schedulesPath) return true;
+  if (method === "POST" && /^\/api\/v1\/direct-chats\/[^/]+\/memory\/actions$/.test(path)) return true;
   if (method === "PUT" && /^\/api\/v1\/projects\/[^/]+\/repositories\/[^/]+\/setup\/trust$/.test(path)) return true;
   return method === "PUT" && /^\/api\/v1\/bots\/[^/]+\/documents\/(user|soul|memory)$/.test(path) ||
     method === "POST" && /^\/api\/v1\/bots\/[^/]+\/memory\/(actions|promotions)$/.test(path);
@@ -105,7 +106,8 @@ const journalKey = "aw:v1:writes";
 const localImports = new Map<string, { summary: string; original: string }>();
 const inFlight = new Map<string, Promise<unknown>>();
 function isReadOnlyPost(path: string, method?: string) {
-  return method === "POST" && (path === schedulesPath + "/preview" || path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
+  return method === "POST" && (/^\/api\/v1\/direct-chats\/[^/]+\/memory\/preview$/.test(path) ||
+    path === schedulesPath + "/preview" || path === `${api}/me/quotas/refresh` || path === `${api}/skill-imports/preview` ||
     /^\/api\/v1\/bots\/[^/]+\/memory\/promotions\/preview$/.test(path));
 }
 function storedJournal(): Write[] | undefined {
