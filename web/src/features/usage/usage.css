@@ -150,6 +150,7 @@
   gap: 1px;
   height: 4px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   overflow: hidden;
   background: var(--color-hover-strong);
 }
@@ -166,7 +167,7 @@
 .usage-numbers > div, .usage-costs > div {
   min-width: 0;
   padding: 12px 14px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
 }
 .usage-record small, .usage-ranking small, .usage-detail, .usage-summary small {
   color: var(--color-muted);
@@ -178,7 +179,7 @@
   line-height: var(--leading-tight);
   overflow-wrap: anywhere;
 }
-.usage-summary .usage-numbers dt::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-indicator); flex: none; }
+.usage-summary .usage-numbers dt::before { content: ""; width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: var(--color-indicator); flex: none; }
 .usage-summary .usage-numbers div:nth-child(2) dt::before { background: var(--color-success); }
 .usage-summary .usage-numbers div:nth-child(3) dt::before { background: var(--color-link); }
 .usage-summary .usage-numbers div:nth-child(4) dt::before { background: var(--color-warning); }
@@ -329,7 +330,10 @@ details[open] > summary .usage-limits { display: none; }
   padding: 12px;
   background: var(--color-inset);
   border: var(--border-rule);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
+}
+.usage-detail .usage-numbers > div {
+  border-radius: var(--radius-sm);
 }
 .usage-detail time { font-size: var(--text-meta); }
 .usage-detail dd { font-size: var(--text-small); }

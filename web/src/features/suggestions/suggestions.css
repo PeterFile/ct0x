@@ -3,7 +3,7 @@
   width: min(46rem, calc(100vw - 24px));
   height: min(44rem, calc(100dvh - 24px));
   border: var(--border-strong);
-  border-radius: var(--radius-overlay);
+  border-radius: var(--radius-modal);
   background: var(--color-panel);
   font-size: var(--text-compact);
   line-height: var(--leading-chat);

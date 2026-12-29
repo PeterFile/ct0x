@@ -523,6 +523,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  corner-shape: round;
   background: var(--color-muted);
   flex: none;
 }
@@ -747,6 +748,7 @@
   margin-inline-start: 0;
   border: var(--border-rule);
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-surface);
   color: var(--color-secondary);
   font-size: var(--text-compact);

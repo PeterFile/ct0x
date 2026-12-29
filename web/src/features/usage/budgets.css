@@ -64,7 +64,7 @@
   display: block;
   flex: 1 1 22rem;
   padding: var(--space-3);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
 }
 .budget-row .ui-spend-title, .budget-row .ui-spend-subtitle, .budget-row .ui-spend-legend-item {
   overflow-wrap: anywhere;
