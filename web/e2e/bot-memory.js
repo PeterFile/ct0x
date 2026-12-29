@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const home = by(page, "region", "Bot 工作区");
   const button = (name, host = home) => by(host, "button", name);
-  const tab = kind => by(home, "tab", kind + ".md");
+  const tab = kind => by(home, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
   const raw = by(home, "textbox", "MEMORY.md 内容");
   const list = home.getByLabel("记忆条目", { exact: true });
   const row = text => list.getByRole("article").filter({ hasText: text });
@@ -15,7 +15,7 @@ async page => {
   const external = "周报保留修订后的页码。";
   const draft = note + "附上引用日期。";
   const merged = external + "附上引用日期。";
-  const scope = "项目 测试 · 频道 群";
+  const scope = "项目 测试 频道 群";
 
   const capture = async (stage, width, target) => {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
@@ -42,6 +42,8 @@ async page => {
   const checkRow = async (content, range, source, revision, ...labels) => {
     const item = row(content);
     await item.filter({ hasText: revision }).filter({ hasText: range }).waitFor();
+    const facts = item.getByText("版本详情", { exact: true });
+    if (!await item.getByText(revision, { exact: true }).isVisible()) await facts.click();
     const text = await item.innerText();
     for (const label of [range, source, "来源版本", revision, ...labels]) {
       if (!text.includes(label)) throw Error("记忆条目未显示" + label);
@@ -64,7 +66,7 @@ async page => {
       throw Error("记忆操作回执中的正文、范围、来源或期限不符");
     }
     await editor.waitFor({ state: "hidden" });
-    await checkRow(content, channelID ? scope : "项目 测试", "界面编辑", item.source_revision, expiresAt ? "已过期" : "长期有效");
+    await checkRow(content, channelID ? scope : "项目 测试", "界面编辑", item.source_revision, ...(expiresAt ? ["已过期"] : []));
     return saved.revision;
   };
 
@@ -84,7 +86,7 @@ async page => {
     throw Error("MEMORY.md 没有按原文读取磁盘上的手写段落");
   }
   await button("管理记忆").click();
-  await checkRow(note, "此 Bot 跨频道", "磁盘编辑", file.revision, "长期有效");
+  await checkRow(note, "此 Bot 跨频道", "磁盘编辑", file.revision);
   const edit = button("编辑记忆", row(note));
   await capture("handwritten", 1440, edit);
   await edit.click();
@@ -159,6 +161,7 @@ async page => {
   const resolved = await confirm({ projectID, channelID, content: merged });
   await capture("resolved", 1440, button("编辑记忆", row(merged)));
   await button("编辑原文").click();
+  await home.getByText("文件详情", { exact: true }).click();
   await home.getByText(resolved, { exact: true }).waitFor();
   const content = await raw.inputValue();
   if (!content.includes(merged) || !content.endsWith("\n\n  每周五汇总。  \n")) throw Error("核对后原文丢失修改或破坏其他段落");

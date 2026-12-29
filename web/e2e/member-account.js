@@ -14,7 +14,7 @@ async page => {
   if (!(await picker.locator("option:checked").innerText()).includes("备用")) throw Error("模板缺少原账号");
   await picker.selectOption({ label: "固定使用 工作" });
   await page.screenshot({ path: "account-template.png" });
-  await button("保存模板").click();
+  await button("保存更改").click();
   const saved = await edit();
   if (!(await saved.locator("option:checked").innerText()).includes("工作")) throw Error("模板账号没有保存");
   await page.getByRole("button", { name: "账号与额度", exact: true }).click();

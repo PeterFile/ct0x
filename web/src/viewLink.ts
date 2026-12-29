@@ -53,6 +53,11 @@ export function readView(params = viewParams()) {
 }
 
 export function viewLink(params: URLSearchParams) {
+  if (params.get("page") === "profiles") {
+    params = new URLSearchParams(params);
+    params.set("page", "bots");
+    params.set("tab", "profiles");
+  }
   return location.pathname + location.search + (params.size ? "#aw?" + params : "");
 }
 

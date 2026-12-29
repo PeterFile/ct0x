@@ -1,12 +1,3 @@
-.memory-promotion {
-  --dialog-width: min(36rem, calc(100vw - var(--space-5)));
-  --dialog-height: calc(var(--viewport-height, 100dvh) - var(--space-5));
-}
-.memory-promotion .ui-dialog-body,
-.memory-promotion .ui-layer-footer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
 .memory-promotion .button-row { justify-content: flex-end; }
 .memory-promotion textarea { resize: vertical; }
 .memory-promotion code { white-space: normal; }

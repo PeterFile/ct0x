@@ -5,7 +5,8 @@ import { activeMemory, type PromotionSource } from "../../api/memoryPromotion";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
-import { useDialogEntry } from "../../ui/Dialog";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { formatDateTime, timestamp } from "../../ui/format";
 import { Input } from "../../ui/Input";
 import { MemoryList } from "../../ui/MemoryList";
@@ -36,17 +37,14 @@ function scopePurpose({ channel_id, project_id }: MemoryFields) {
 function memoryDetails(item: MemoryItem, scopes: Scopes, duplicate?: boolean) {
   return {
     context: <div className="document-version">
-      {item.revoked ? <strong className="document-conflict">{duplicate ? "重复副本不生效" : "已撤销 · 副本不生效"}</strong> :
+      {item.revoked ? <strong className="document-conflict">{duplicate ? "重复副本不生效" : "已撤销，副本不生效"}</strong> :
         item.issue && <strong className="document-conflict">{item.issue === "expired" ? "已过期" : "待核对"}</strong>}
       <strong>{scopes.label(item)}</strong>
-      <span>{expiry(item.expires_at)}</span>
+      {item.expires_at && <span>{expiry(item.expires_at)}</span>}
     </div>,
     source: <>
-      <div className="document-version">
-        <span>{documentSources[item.origin]}</span>
-        <span>来源版本 <code>{item.source_revision}</code></span>
-        {timestamp(item.updated_at)}
-      </div>
+      <span>{documentSources[item.origin]}</span>
+      <TechnicalFacts label="版本详情" rows={[["来源版本", item.source_revision], ["更新时间", timestamp(item.updated_at)]]} />
       {item.source && <SourceDetails source={item.source} scopes={scopes} />}
     </>,
   };
@@ -129,12 +127,13 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
     return (disk?.items ?? []).flatMap((item, index) =>
       !term || item.content.toLowerCase().includes(term) ? [{ item, number: index + 1 }] : []);
   }, [disk?.items, query]);
-  const page = useMemoryPage(matches);
+  const page = useMemoryPage(matches, true);
   const candidates = useCandidates(refresh, disk?.bot_id, view);
   const scopes = useMemoryScopes(disk?.items, draft, view && candidates.page?.items);
   const [choice, setChoice] = useState<Confirmation>();
   const [selected, setSelected] = useState<string>();
-  const [promotion, setPromotion, promotionKey] = useDialogEntry<PromotionSource & { button: HTMLButtonElement }>();
+  const [promotion, setPromotion] = useState<PromotionSource & { button: HTMLButtonElement }>();
+  const returnPromotion = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const add = useRef<HTMLButtonElement>(null);
   const organize = useRef<HTMLButtonElement>(null);
@@ -168,6 +167,10 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
 
   useLayoutEffect(() => {
     if (busy) return;
+    if (!promotion && returnPromotion.current) {
+      (returnPromotion.current.isConnected ? returnPromotion.current : add.current)?.focus({ preventScroll: true });
+      returnPromotion.current = null;
+    }
     if (exiting) {
       returning.current = true;
       setChoice(undefined);
@@ -186,7 +189,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
       const previous = trigger.current?.isConnected && !trigger.current.disabled ? trigger.current : undefined;
       (retry.current ?? editor.current ?? previous ?? active.current ?? add.current)?.focus();
     }
-  }, [choice, busy, exiting, draft, editor, result, organizing]);
+  }, [choice, busy, exiting, draft, editor, result, organizing, promotion]);
 
   function start(item?: MemoryItem) {
     if (!disk || locked) return;
@@ -237,6 +240,17 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
     edit({ ...draft, expires_at: iso, invalidDate: !valid || localTime(iso) !== value });
   }
 
+  const controls = disk && <div className="button-row">
+    {!!disk.organization?.length && <Button type="button" variant="secondary" ref={organize}
+      disabled={locked || unavailable} onClick={() => preview({ base: disk,
+        checked: new Set(disk.organization?.filter(item => item.reason === "duplicate").map(item => item.id)) })}>
+      整理记忆</Button>}
+    {disk.can_undo && <Button type="button" variant="secondary" ref={undo} disabled={locked}
+      onClick={event => { trigger.current = event.currentTarget; setChoice({ action: "undo", base_revision: disk.revision }); }}>
+      撤销上次操作</Button>}
+    <Button type="button" variant={choice || exiting ? "secondary" : "primary"} ref={add} disabled={locked} onClick={() => start()}>新增记忆</Button>
+  </div>;
+
   return <section aria-label="记忆条目" className="memory-entries ws-stack" onKeyDown={event => {
     if (event.key === "Escape" && event.target instanceof HTMLSelectElement) {
       event.stopPropagation();
@@ -251,7 +265,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
   }}>
     {readError && <AlertBanner size="sm" variant="danger" title={readError}
       action={{ label: "重新读取记忆", onClick: reload }} />}
-    {!disk && !readError && <p role="status">正在读取记忆…</p>}
+    {!disk && !readError && <Data data={undefined} label="记忆" skeleton="rows" />}
     {disk && <>
       {disk.conflict && <p role="alert" className="document-conflict">
         MEMORY.md 有冲突，已暂停使用。{draft && !pending && "请先复制草稿并取消编辑。"}
@@ -280,7 +294,7 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
       {state.preview ? <MemoryOrganization preview={state.preview}
         update={preview} cancel={cancel} save={save} pending={pending} disabled={locked || unavailable}
         info={(item, retained) => <MemoryInfo item={item} scopes={scopes} retained={retained} />} /> :
-      <fieldset className="ws-stack" disabled={!!choice || pending}>
+      <fieldset className="ws-stack" hidden={!!promotion} disabled={!!choice || pending || !!promotion}>
         {!draft && <MemoryCandidates disk={disk} scopes={scopes} candidates={candidates} view={view} browse={browse} active={active}
           actions={item => <div className="button-row">
             <Button type="button" variant="ghost" className="danger-ghost" disabled={!!readError || queueLocked}
@@ -311,10 +325,9 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
             <MemoryInfo item={draft.original} scopes={scopes} />
           </div>}
           {draft.candidate && <div className="memory-item">
-            <h4>建议原文 · {pending ? "写入待确认" : "未生效"}</h4>
+            <h4>建议原文 {pending ? "写入待确认" : "未生效"}</h4>
             <bdi className="memory-text">{draft.candidate.content}</bdi>
             <SourceDetails source={draft.candidate} scopes={scopes} />
-            <p className="document-purpose">批准后仅供此 Bot 参考，不会更改行为规则或权限。</p>
             <CandidateStatus candidates={candidates} />
             {!pending && !candidates.loading && !candidates.error && !candidate && <p role="alert">
               本页已找不到这条待审核建议。草稿已保留，请先复制草稿，再取消编辑并核对审核记录。
@@ -323,8 +336,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           <Textarea label="记忆内容" rows={5} autoGrow={false} ref={editor} spellCheck={false} autoComplete="off"
             value={draft.content} onValueChange={content => edit({ ...draft, content })} />
           <ScopeFields draft={draft} edit={edit} scopes={scopes} />
-          {scopes.missingSource ? <p role="alert">来源项目或频道不可用，无法批准。可取消编辑后拒绝这条建议。</p> :
-            invalidScope && <p role="alert">原项目或频道不可用，请重新选择范围。</p>}
+          {scopes.missingSource ? <AlertBanner size="sm" variant="warning" title="来源项目或频道不可用，无法批准。可取消编辑后拒绝这条建议。" /> :
+            invalidScope && <AlertBanner size="sm" variant="warning" title="原项目或频道不可用，请重新选择范围。" />}
           <div className="memory-expiry">
             <Input type="datetime-local" label="到期时间" ref={expiryInput} value={localTime(draft.expires_at)}
               validation={draft.invalidDate ? "error" : "none"}
@@ -335,8 +348,8 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           <p className="document-purpose">使用本地时间，留空长期有效。
             {draft.expires_at && Date.parse(draft.expires_at) <= Date.now() && "保存后这条记忆将标为已过期。"}
             {scopePurpose(draft)}</p>
-          {draft.invalidDate && <p role="alert">请填写有效的本地日期和时间。</p>}
-          {tooLarge && <p role="alert">文档不能超过 64 KiB，请缩短内容。</p>}
+          {draft.invalidDate && <AlertBanner size="sm" variant="danger" title="请填写有效的本地日期和时间。" />}
+          {tooLarge && <AlertBanner size="sm" variant="danger" title="文档不能超过 64 KiB，请缩短内容。" />}
           {stale && !pending && <div className="document-conflict">
             <span id={conflictReason}>文档已变更，请先核对。</span>
             <Button type="button" variant="link" onClick={() => {
@@ -346,29 +359,17 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
           </div>}
           <div className="button-row">
             <Button type="button" variant="secondary" onClick={stop}>取消编辑</Button>
-            <Button type="button" variant="primary" disabled={locked || stale || invalid || unavailable}
+            <Button type="button" variant={choice || exiting ? "secondary" : "primary"} disabled={locked || stale || invalid || unavailable}
               aria-describedby={stale && !pending ? conflictReason : undefined}
               onClick={() => draft.original || draft.candidate ? setChoice(actionFor(draft)) : submit(actionFor(draft))}>
               {draft.candidate ? "批准为参考" : "保存记忆"}</Button>
           </div>
         </div> : !view && <>
-          <div className="page-heading">
-            <span className="document-purpose">仅供此 Bot 参考。已过期或待核对的记忆暂不生效。</span>
-            <div className="button-row">
-              {!!disk.organization?.length && <Button type="button" variant="secondary" ref={organize}
-                disabled={locked || unavailable} onClick={() => preview({ base: disk,
-                  checked: new Set(disk.organization?.filter(item => item.reason === "duplicate").map(item => item.id)) })}>
-                整理记忆</Button>}
-              {disk.can_undo && <Button type="button" variant="secondary" ref={undo} disabled={locked}
-                onClick={event => { trigger.current = event.currentTarget; setChoice({ action: "undo", base_revision: disk.revision }); }}>
-                撤销上次操作</Button>}
-              <Button type="button" variant="primary" ref={add} disabled={locked} onClick={() => start()}>新增记忆</Button>
-            </div>
-          </div>
+          {!disk.items.length && controls}
           {!disk.items.length && !disk.conflict && <EmptyState compact announce={false}
-            title="暂无记忆，可新增条目或直接编辑原文。" />}
-          {!!disk.items.length && <MemoryList title="记忆列表" first={page.first}
-            count={query.trim() ? `匹配 ${matches.length} 条，共 ${disk.items.length} 条` : `共 ${disk.items.length} 条`}
+            title="暂无记忆" />}
+          {!!disk.items.length && <MemoryList title="记忆列表" first={page.first} actions={controls}
+            count={query.trim() ? `匹配 ${matches.length} 条，共 ${disk.items.length} 条` : undefined}
             search={{ value: query, onChange: value => { setQuery(value); page.reset(); } }}
             pagination={page.controls && <div className="memory-organization-actions">{page.controls}</div>}
             items={page.visible.map(({ item, number }) => ({
@@ -389,9 +390,11 @@ export function MemoryEntries({ state, browse, edit, preview, save, busy, exitin
             }))} />}
         </>}
       </fieldset>}
-      {promotion && <MemoryPromotion key={promotionKey} initial={promotion} disk={disk} readError={readError} reload={reload}
-        exit={promotionExit} close={() => setPromotion(undefined)}
-        returnFocus={() => (promotion.button.isConnected ? promotion.button : add.current)?.focus({ preventScroll: true })} />}
+      {promotion && <MemoryPromotion initial={promotion} disk={disk} readError={readError} reload={reload}
+        exit={promotionExit} close={() => {
+          returnPromotion.current = promotion.button;
+          setPromotion(undefined);
+        }} />}
     </>}
   </section>;
 }

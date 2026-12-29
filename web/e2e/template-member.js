@@ -56,7 +56,7 @@ async page => {
   if (writes.length) throw Error("选择 Agent 就提交了模板");
   await page.screenshot({ path: "new-template.png" });
   const create = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/agent-profiles"));
-  await button(form, "保存模板").click();
+  await button(form, "创建模板").click();
   const profile = await (await create).json();
   if (!profile.id || profile.name !== name || profile.provider_id !== "test" || profile.skills?.join() !== "csv,check,review") {
     throw Error("新建模板的身份、Agent 或技能不符");
@@ -68,7 +68,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await retypeReview(form);
   await page.screenshot({ path: "edit-template-390.png" });
-  const saveBox = await button(form, "保存模板").boundingBox();
+  const saveBox = await button(form, "保存更改").boundingBox();
   if (!saveBox || !await skillField(form).evaluate(el => el === document.activeElement &&
       new FormData(el.form).get("skills") === "csv\ncheck\nreview")) throw Error("保存前技能草稿或焦点错误");
   const update = page.waitForResponse(response =>

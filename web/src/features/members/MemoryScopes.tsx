@@ -56,7 +56,7 @@ export function useMemoryScopes(items?: MemoryItem[], draft?: Pick<MemoryDraft, 
   function label({ project_id, channel_id }: Partial<MemoryFields>) {
     if (!project_id) return "此 Bot 跨频道";
     const project = "项目 " + (projects.get(project_id) ?? project_id);
-    return channel_id ? project + " · 频道 " + (channels.get(project_id)?.names?.get(channel_id) ?? channel_id) : project;
+    return channel_id ? project + " 频道 " + (channels.get(project_id)?.names?.get(channel_id) ?? channel_id) : project;
   }
   function available({ project_id, channel_id }: MemoryFields) {
     return !project_id || projects.has(project_id) && (!channel_id || channels.get(project_id)?.names?.has(channel_id));

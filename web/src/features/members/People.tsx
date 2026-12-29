@@ -15,8 +15,9 @@ import { ContextMenu } from "../../ui/ContextMenu";
 import { DialogSurface, useDialogEntry, useDialogExit } from "../../ui/Dialog";
 import { DropdownMenu } from "../../ui/DropdownMenu";
 import { Input } from "../../ui/Input";
-import { PageHeader } from "../../ui/PageHeader";
 import { Textarea } from "../../ui/Textarea";
+import { Data } from "../../ui/ReadState";
+import { matching, useProfileLink } from "./catalogLink";
 import { ProfileSummary } from "./ProfileSummary";
 import { ProfileEditor, SkillInput } from "./ProfileEditor";
 import { BotMemberEditor } from "./BotMemberEditor";
@@ -558,10 +559,12 @@ function TemplateRole({ role, name }: { role: string; name: string }) {
 export function Profiles({ profiles, providers, error, updating, onMutation }: {
   profiles?: AgentProfile[]; providers: ProviderStatus[]; error?: string; updating?: boolean; onMutation: () => void;
 }) {
-  const [editor, setEditor] = useState<AgentProfile | "create" | null>(null);
+  const link = useProfileLink();
+  const [editor, setEditor] = useState<AgentProfile | "create" | null>(link.target === "new" ? "create" : null);
   const [archiving, setArchiving] = useState("");
   const [archived, setArchived] = useState<ReadonlySet<string>>(new Set());
   const shown = profiles?.filter(profile => !archived.has(profile.id));
+  const matches = matching(shown, providers, link.query);
   const create = useRef<HTMLButtonElement>(null);
   const editTrigger = useRef<HTMLButtonElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -575,18 +578,25 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   const path = `${api}/agent-profiles`;
 
   useLayoutEffect(() => {
+    if (!link.target || editor || !profiles || error || updating) return;
+    const profile = profiles.find(item => item.id === link.target && !item.archived_at);
+    if (profile) setEditor(profile);
+    else link.open();
+  }, [link.target, editor, profiles, error, updating]);
+
+  useLayoutEffect(() => {
     if (archiving && confirmation.current) {
       if (busy) confirmation.current.focus({ preventScroll: true });
       else cancel.current?.focus();
     } else if (source.current) {
-      if (!source.current.isConnected) create.current?.focus();
+      if (!source.current.isConnected) (create.current ?? results.current?.querySelector("button"))?.focus();
       source.current = null;
     }
   }, [archiving, busy, profiles]);
 
   useLayoutEffect(() => {
     if (returning !== undefined && !editor) {
-      (editTrigger.current ?? create.current)?.focus();
+      (editTrigger.current ?? create.current ?? results.current?.querySelector("button"))?.focus();
       setReturning(undefined);
     }
   }, [returning, editor]);
@@ -612,6 +622,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   }
 
   function open(value: typeof editor) {
+    link.open(value === "create" ? "new" : value?.id);
     if (!value) setReturning(editing?.id ?? "");
     setEditor(value);
     setArchiving("");
@@ -619,11 +630,14 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
   }
 
   return <div className="workspace-page ws-stack profiles">
-    <PageHeader rowClassName="page-heading profile-list-heading" title={<h1><Icon name="profiles" size={20} />预设模板</h1>}
-      badge={!editor && !!shown?.length && <span className="profile-count">{shown.length} 个模板</span>}
-      actions={!editor && <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}>
-        <Icon name="plus" size={16} /> 新建模板
-      </Button>} />
+    {!editor && !!shown?.length && <div className="page-heading profile-list-heading">
+      <Input className="catalog-search" type="search" aria-label="搜索模板" placeholder="搜索名称、角色或模型"
+        leadingIcon={<Icon name="search" size={16} />} clearable value={link.query} disabled={busy}
+        onValueChange={value => { setArchiving(""); setFailure(""); link.setQuery(value); }} />
+      <Button type="button" ref={create} variant="primary" disabled={busy} onClick={() => open("create")}>
+        <Icon name="plus" size={16} />新建模板
+      </Button>
+    </div>}
     <div className="ws-stack catalog-results" ref={results} role="group" aria-label="预设模板列表" tabIndex={-1}>
       {error && <AlertBanner variant="danger" size="sm"
         title={`模板读取失败：${error}${profiles ? " 当前列表可能未更新。" : ""}`}
@@ -632,10 +646,11 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           onMutation();
         } }} />}
       {editor && <ProfileEditor kind="template" record={editing} providers={providers}
-        close={() => open(null)} saved={() => { open(null); onMutation(); }} />}
-      {!editor && shown && shown.length > 0 && <div className="profile-list">
-        <div className="profile-labels" aria-hidden="true"><span>名称和角色</span><span>Agent、模型与推理级别</span></div>
-        {shown.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
+        close={() => open(null)} saved={() => { link.setQuery(""); open(null); onMutation(); }} />}
+      {!editor && !!shown?.length && !matches.length && <EmptyState compact announce={false}
+        variant="no-results" title="没有匹配的模板" secondaryAction={{ label: "清除筛选", onClick: () => link.setQuery("") }} />}
+      {!editor && !!matches.length && <div className="profile-list">
+        {matches.map(profile => <article key={profile.id} className="profile-row" aria-label={profile.name}
           data-archived={!!profile.archived_at} data-confirming={archiving === profile.id || undefined}>
           <div className="profile-identity">
             <Avatar id={profile.id} size={32} />
@@ -646,9 +661,7 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           <div className="profile-provider">
             <ProfileSummary profile={profile} providers={providers} />
           </div>
-          {profile.archived_at ? <Badge>已归档</Badge> : <div className="member-actions">
-            <Button variant="icon" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
-              data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="edit" size={17} /></Button>
+          {profile.archived_at ? <span className="profile-archived"><Badge>已归档</Badge></span> : <div className="member-actions">
             <Button variant="icon" aria-label="归档" aria-description={profile.name} aria-expanded={archiving === profile.id}
               data-tip="归档" disabled={busy} onClick={event => {
                 if (archiving === profile.id) return dismissArchive();
@@ -656,6 +669,8 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
                 setFailure("");
                 setArchiving(profile.id);
               }}><Icon name="archive" size={17} /></Button>
+            <Button variant="icon" className="profile-edit" ref={returning === profile.id ? editTrigger : undefined} aria-label="编辑模板" aria-description={profile.name}
+              data-tip="编辑" disabled={busy} onClick={() => open(profile)}><Icon name="chevronRight" size={17} /></Button>
           </div>}
           {archiving === profile.id && !profile.archived_at && <div className="people-confirm" role="group"
             ref={confirmation} tabIndex={-1} aria-busy={busy}
@@ -674,9 +689,9 @@ export function Profiles({ profiles, providers, error, updating, onMutation }: {
           </div>}
         </article>)}
       </div>}
-      {!editor && !error && !profiles && <p role="status">正在读取预设模板…</p>}
-      {!editor && !error && shown?.length === 0 && <EmptyState size="sm" headingAs="p" align="start" announce={false}
-        title="暂无预设模板" description="添加成员时可复用角色、Agent 和模型。" />}
+      {!editor && !error && !profiles && <Data label="预设模板" skeleton="rows" data={undefined} />}
+      {!editor && !error && shown?.length === 0 && <EmptyState announce={false} title="暂无预设模板"
+        primaryAction={{ label: "新建模板", onClick: () => open("create") }} />}
     </div>
   </div>;
 }

@@ -1140,7 +1140,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
     botHome={bot && <SettingsExit.Provider value={botExit}>
       {expandSidebar}
-      <Bots key={botVisit} target={bot} close={closeBot} providers={providers.data ?? []}
+      <Bots key={botVisit} target={bot} close={closeBot} onManageTemplates={() => setPage("profiles")} providers={providers.data ?? []}
         revision={revision("bot")} templateRevision={revision("agent_profile")}
         onMutation={() => { invalidate("bot"); invalidate("member"); }} />
     </SettingsExit.Provider>}

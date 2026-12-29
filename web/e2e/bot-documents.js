@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const home = by(page, "region", "Bot 工作区");
   const button = name => by(home, "button", name);
-  const tab = kind => by(home, "tab", kind + ".md");
+  const tab = kind => by(home, "tab", { USER: "用户偏好", SOUL: "角色设定", MEMORY: "记忆" }[kind]);
   const editor = kind => by(home, "textbox", kind + ".md 内容");
   const memory = editor("MEMORY");
   const disk = by(home, "textbox", "磁盘内容");

@@ -422,7 +422,7 @@ it("取消后退和前进时保留私聊中的 Bot 文档链接、草稿和前�
   await screen.findByDisplayValue("资料校对");
   const previous = location.hash;
   const home = await openWriterDocuments();
-  fireEvent.click(await home.findByRole("tab", { name: "SOUL.md" }));
+  fireEvent.click(await home.findByRole("tab", { name: "角色设定" }));
   await home.findByDisplayValue("核对材料");
   const documentLink = location.hash;
   expect(Object.fromEntries(new URLSearchParams(documentLink.slice(4)))).toEqual({
@@ -468,7 +468,7 @@ it("跨两项返回同一私聊里的另一份 Bot 文档，确认后才切换�
   await screen.findByRole("heading", { name: "新建 Bot" });
   const middle = location.hash;
   const home = await openWriterDocuments();
-  fireEvent.click(await home.findByRole("tab", { name: "SOUL.md" }));
+  fireEvent.click(await home.findByRole("tab", { name: "角色设定" }));
   const input = await home.findByDisplayValue("核对材料");
   fireEvent.change(input, { target: { value: "角色草稿" } });
   const last = location.hash;
@@ -1678,7 +1678,7 @@ describe("原生工作台", () => {
     fireEvent.click(screen.getByRole("button", { name: /^选择 Agent/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Pi" }));
     fireEvent.click(screen.getByRole("button", { name: "应用选择" }));
-    fireEvent.click(screen.getByRole("button", { name: "保存模板" }));
+    fireEvent.click(screen.getByRole("button", { name: "创建模板" }));
     expect(await screen.findByText("复核员")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "返回工作区" }));
     await openChannel();
@@ -3376,14 +3376,32 @@ it("打开项目技能时接收项目和工作区的技能变更", async () => {
   await waitFor(() => expect(indicator.textContent).not.toBe(changed));
 });
 
+it("从首页 Bot 选择器管理模板，返回后保留筛选和焦点，不加载 Bot 名录", async () => {
+  const { reads } = setup();
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Bot" }));
+  fireEvent.click(screen.getByRole("button", { name: "从模板创建" }));
+  const home = within(screen.getByRole("region", { name: "Bot 工作区" }));
+  fireEvent.change(home.getByRole("searchbox", { name: "搜索模板" }), { target: { value: "复核" } });
+  fireEvent.click(home.getByRole("button", { name: "管理模板" }));
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
+  fireEvent.click(await settings.findByRole("button", { name: "新建模板" }));
+  expect(new URLSearchParams(location.hash.slice(4)).get("profile")).toBe("new");
+  fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
+  expect(home.getByRole("searchbox", { name: "搜索模板" })).toHaveValue("复核");
+  expect(home.getByRole("button", { name: "管理模板" })).toHaveFocus();
+  expect(reads.some(url => url.includes("/bots?"))).toBe(false);
+});
+
 it.each(["page=profiles", "page=bots&tab=profiles"])("预设模板链接 %s 打开设置，不读取 Bot", async route => {
   const { reads } = setup();
-  history.replaceState(null, "", "/#aw?" + route);
+  history.replaceState(null, "", "/#aw?" + route + "&q=review");
   render(<App />);
   const settings = within(screen.getByRole("region", { name: "工作区设置" }));
   expect(settings.getByRole("button", { name: "预设模板" })).toHaveAttribute("aria-current", "page");
   expect(settings.queryByRole("tab", { name: "Bot" })).toBeNull();
   await settings.findByText("暂无预设模板");
+  expect(Object.fromEntries(new URLSearchParams(location.hash.slice(4)))).toEqual({ page: "bots", tab: "profiles", q: "review" });
   expect(reads.some(url => url.includes("/bots?"))).toBe(false);
   fireEvent.click(settings.getByRole("button", { name: "返回工作区" }));
   fireEvent.click(screen.getByRole("button", { name: "Bot" }));

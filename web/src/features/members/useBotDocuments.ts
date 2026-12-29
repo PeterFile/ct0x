@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
-import { readView, viewLink, viewParams } from "../../viewLink";
+import { viewParams } from "../../viewLink";
+import { documentLink, updateCatalog } from "./catalogLink";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
 import { readMemory, sameMemoryItem, writeMemory, type BotMemory, type CandidateQuery, type MemoryAction,
@@ -35,18 +36,6 @@ function editingContent(value: string, base: string) {
   return value.replaceAll("\n", () => endings[index++] ?? endings.at(-1) ?? "\n");
 }
 
-function documentLink(id: string) {
-  const params = viewParams();
-  if (readView(params).page !== "bots" || params.get("bot") !== id) return;
-  const kind = params.get("doc");
-  if (kind !== "memory" && kind !== "user" && kind !== "soul") return;
-  const status = params.get("view");
-  const before = params.get("before");
-  const view: CandidateQuery | undefined = status === "approved" || status === "pending" || status === "rejected"
-    ? { status, before: before || undefined } : undefined;
-  return { kind, manage: kind === "memory" && (!!view || status === "entries"), view } as const;
-}
-
 export function useBotDocuments(bot: string, initialMemory = false) {
   const [initial] = useState(() => documentLink(bot));
   const [kind, select] = useState<DocumentKind>(initialMemory ? "memory" : initial?.kind ?? "user");
@@ -57,14 +46,9 @@ export function useBotDocuments(bot: string, initialMemory = false) {
   const view = managing ? memory.view?.status ?? "entries" : kind === "memory" ? "raw" : undefined;
   const before = managing ? memory.view?.before : undefined;
   useEffect(() => {
-    const params = viewParams();
-    if (readView(params).page !== "bots" || params.get("bot") !== bot) return;
-    params.set("doc", kind);
-    if (view) params.set("view", view);
-    else params.delete("view");
-    if (before) params.set("before", before);
-    else params.delete("before");
-    history.replaceState(history.state, "", viewLink(params));
+    if (viewParams().get("bot") !== bot) return;
+    updateCatalog("bots", { doc: kind, view, before,
+      ...(view !== "entries" && { memoryPage: undefined }) });
   }, [bot, kind, view, before]);
   const [refresh, reload] = useReducer(value => value + 1, 0);
   const [busy, setBusy] = useState(false);

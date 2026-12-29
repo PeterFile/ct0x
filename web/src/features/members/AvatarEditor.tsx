@@ -1,49 +1,48 @@
-import { useId, useRef, useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Popover } from "../../ui/Popover";
 import { Input } from "../../ui/Input";
 import { defaultAppearance, Portrait, readAvatarDraft, resolveAppearance, saveAppearance, shapes, tints, type Appearance } from "../../Avatar";
+import "./avatar.css";
 
 export function IdentityFields({ name, draft, automatic, onChange, onReset, busy, invalid }: {
   name?: string; draft: Appearance; automatic?: boolean; onChange: (value: Appearance) => void; onReset: () => void;
   busy: boolean; invalid: boolean;
 }) {
-  const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
-  const description = useId();
+  const initial = useRef<HTMLInputElement>(null);
   const { shape, tint } = resolveAppearance(draft);
   const label = tint.name + shape.name;
 
-  function collapse() {
-    setOpen(false);
-    trigger.current?.focus();
-  }
-
-  return <div className="bot-identity" onKeyDown={event => {
-    if (!open || event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    event.preventDefault();
-    event.stopPropagation();
-    collapse();
-  }}>
-    <button type="button" className="bot-avatar" ref={trigger} disabled={busy} aria-expanded={open}
-      aria-label="选择头像" data-tip="换头像" aria-describedby={description} onClick={() => setOpen(!open)}>
-      <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
-      <Icon name="edit" size={12} />
-    </button>
+  return <div className="bot-identity">
+    <Popover aria-label="选择头像" width={340} align="start" arrow={false} initialFocus={initial}
+      className="avatar-picker" trigger={<button type="button" className="bot-avatar" ref={trigger} disabled={busy}
+        aria-label="选择头像" data-tip="换头像" aria-description={automatic ? "自动头像示例，保存成员后自动分配" :
+          label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + "头像仅存此浏览器"}>
+        <span role="img" data-tint={tint.id} aria-label={automatic ? "自动头像示例" : "预览 " + label}><Portrait appearance={draft} size={56} /></span>
+        <Icon name="edit" size={12} />
+      </button>}>
+      {({ close }) => <div className="avatar-editor" onKeyDown={event => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+          trigger.current?.focus({ preventScroll: true });
+        }
+      }}>
+        <AvatarOptions draft={draft} initial={initial} automatic={automatic} disabled={busy} onChange={onChange} />
+        <div className="button-row">
+          <Button type="button" variant="ghost" disabled={busy} onClick={onReset}>恢复默认头像</Button>
+          <Button type="button" disabled={busy} variant="secondary" onClick={() => {
+            close();
+            trigger.current?.focus();
+          }}>收起头像选项</Button>
+        </div>
+      </div>}
+    </Popover>
     <div className="bot-name">
       <Input name="name" label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label="名称" aria-required="true" readOnly={busy} defaultValue={name}
         error={invalid && "请输入成员名称。"} />
-      <small id={description} aria-live="polite">{automatic ? "自动头像示例，保存成员后自动分配" :
-        label + (shape.id === "pumpkin" ? " 固定橙色，" : " ") + "头像仅存此浏览器"}</small>
     </div>
-    {open && <div className="avatar-editor">
-      <AvatarOptions draft={draft} automatic={automatic} disabled={busy} onChange={onChange} />
-      <div className="button-row">
-        <Button type="button" variant="ghost" disabled={busy} onClick={onReset}>恢复默认头像</Button>
-        <Button type="button" disabled={busy} variant="secondary" onClick={collapse}>收起头像选项</Button>
-      </div>
-    </div>}
   </div>;
 }
 
@@ -62,8 +61,8 @@ export function BotAppearance({ draft, onChange, onReset }: {
   </div>;
 }
 
-function AvatarOptions({ draft, automatic, disabled, onChange, inline }: {
-  inline?: boolean;
+function AvatarOptions({ draft, automatic, disabled, onChange, inline, initial }: {
+  inline?: boolean; initial?: RefObject<HTMLInputElement | null>;
   draft: Appearance; automatic?: boolean; disabled?: boolean; onChange: (value: Appearance) => void;
 }) {
   const { shape, tint } = draft;
@@ -82,7 +81,8 @@ function AvatarOptions({ draft, automatic, disabled, onChange, inline }: {
     <fieldset disabled={disabled} data-tint={tint.id}>
       <legend className={inline ? "sr-only" : undefined}>造型</legend>
       <div>{shapes.map(item => <label key={item.id}>
-        <input type="radio" name="shape" autoFocus={!inline && (automatic ? item === shapes[0] : shape === item)} aria-label={item.name}
+        <input type="radio" name="shape" autoFocus={!inline && !initial && shape === item} aria-label={item.name}
+          ref={(automatic ? item === shapes[0] : shape === item) ? initial : undefined}
           checked={!automatic && shape === item} onChange={() => onChange({ shape: item, tint })} />
         <Portrait appearance={{ shape: item, tint }} size={32} />
       </label>)}</div>

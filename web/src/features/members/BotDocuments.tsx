@@ -5,7 +5,8 @@ import { Icon } from "../../Icon";
 import { useSettingsExit } from "../../shell/settingsExit";
 import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
-import { PageHeader } from "../../ui/PageHeader";
+import { Data } from "../../ui/ReadState";
+import { TechnicalFacts } from "../../ui/RecordDisplay";
 import { Tabs } from "../../ui/Tabs";
 import { Textarea } from "../../ui/Textarea";
 import { MemoryEntries } from "./MemoryEntries";
@@ -17,27 +18,27 @@ type Confirmation = { kind: "exit"; leave: () => void } |
   { kind: "merge" | "disk"; revision: string } | { kind: "restore"; revision: string; target: BotDocument };
 
 const actions = { exit: "放弃修改", merge: "确认合并", disk: "确认使用磁盘内容", restore: "确认恢复" };
-const documents = (Object.keys(documentNames) as DocumentKind[]).map(value => ({ value, label: documentNames[value] }));
+const titles = { user: "用户偏好", soul: "角色设定", memory: "记忆" };
+const documents = (Object.keys(documentNames) as DocumentKind[]).map(value => ({ value, label: titles[value] }));
 
 const purposes = {
   user: "用户偏好由工作区内所有 Bot 共享。",
   soul: "角色与行为偏好仅用于此 Bot，跨频道共享。",
-  memory: "普通段落供此 Bot 跨频道参考。可在「管理记忆」中限定范围和期限。请保留成对的条目标记。",
+  memory: "普通段落供此 Bot 跨频道参考。可单独设置每条记忆的范围和期限。",
 };
 
-function DocumentLocation({ path }: { path: string }) {
+function DocumentLocation({ path, name }: { path: string; name: string }) {
   const [notice, setNotice] = useState("");
   async function copy() {
     try {
       await navigator.clipboard.writeText(path);
       setNotice("已复制路径");
     } catch {
-      setNotice("复制失败，请手动选择路径。");
+      setNotice("复制失败，请在文件详情中选择路径。");
     }
   }
   return <div className="document-location">
-    <code>{path}</code>
-    <Button type="button" variant="icon" aria-label="复制路径" onClick={copy}><Icon name="copy" size={15} /></Button>
+    <Button type="button" variant="icon" data-tip="复制" aria-description={name} aria-label="复制路径" onClick={copy}><Icon name="copy" size={15} /></Button>
     {notice && <span role="status">{notice}</span>}
   </div>;
 }
@@ -60,6 +61,7 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
   const modified = [...dirty, ...waiting].join("、");
   const tooLarge = new TextEncoder().encode(content).byteLength > 65536;
   const locked = !!pending || !!readError;
+  const showComparison = conflict && !readError;
   const changed = confirmation && confirmation.kind !== "exit" && confirmation.revision !== disk?.revision;
 
   useLayoutEffect(() => {
@@ -104,7 +106,8 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
     if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     event.preventDefault();
     event.stopPropagation();
-    if (confirmation) continueEditing();
+    if (promotionExit.current) promotionExit.current();
+    else if (confirmation) continueEditing();
     else if (history) {
       setHistory(false);
       historyButton.current?.focus();
@@ -115,60 +118,63 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
       memoryButton.current?.focus();
     } else leave(close);
   }}>
-    {confirmation && <div className="template-exit">
-      <p role="alert">{warning}</p>
-      <div className="button-row">
-        <Button type="button" ref={cancel} variant="secondary" onClick={continueEditing}>继续编辑</Button>
-        {!changed && <Button type="button" variant={confirmation.kind === "merge" ? "primary" : "destructive"}
-          disabled={confirmation.kind !== "exit" && locked} onClick={confirm}>{actions[confirmation.kind]}</Button>}
-      </div>
-    </div>}
     <fieldset className="ws-stack" disabled={busy || !!confirmation} aria-busy={busy}>
-      <PageHeader rowClassName="page-heading" title={<h2>{bot.name}的文档</h2>}
-        actions={<Button type="button" variant="secondary" autoFocus onClick={() => leave(close)}>返回 Bot 列表</Button>} />
-      <Tabs label="文档" items={documents} value={kind} className="document-tabs" panelClassName="ws-stack"
-        activationMode="manual" focusPanel={false} onValueChange={next => { select(next); setHistory(false); }}>
-        {kind === "memory" && <PageHeader rowClassName="page-heading" title={<h3>{memory ? "管理记忆" : "Markdown 原文"}</h3>}
-          actions={<Button type="button" variant="secondary" ref={memoryButton}
-            disabled={!!draft || !!pending || !!memory?.draft || !!memory?.preview || memory?.result?.kind === "pending" || !!conflict}
-            onClick={() => { setHistory(false); manage(!memory); }}>{memory ? "编辑原文" : "管理记忆"}</Button>} />}
-        {!memory && <p className="document-purpose">{purposes[kind]}可直接修改磁盘文件，界面会自动同步。适用内容会发送到 Bot 所在的执行主机和所选模型，请勿填写密钥。
-          {kind === "memory" && (draft || pending || conflict) && "请先完成原文编辑，再管理记忆。"}
-        </p>}
+      <div className="page-heading document-heading">
+        <Button type="button" variant="icon" autoFocus aria-label="返回 Bot 列表" data-tip="返回"
+          onClick={() => leave(close)}><Icon name="back" size={16} /></Button>
+        <h2>{bot.name}的文档</h2>
+        {!memory && disk && <>
+          <DocumentLocation key={disk.path} path={disk.path} name={name} />
+          <Button type="button" ref={historyButton} variant="icon" aria-expanded={history} aria-label="版本历史" data-tip="历史"
+            onClick={() => setHistory(value => !value)}><Icon name="journal" size={16} /></Button>
+        </>}
+        {kind === "memory" && <Button type="button" variant="secondary" size="sm" ref={memoryButton}
+          disabled={!!draft || !!pending || !!memory?.draft || !!memory?.preview || memory?.result?.kind === "pending" || !!conflict}
+          onClick={() => {
+            if (promotionExit.current) return promotionExit.current();
+            setHistory(false);
+            manage(!memory);
+          }}>{memory ? "编辑原文" : "管理记忆"}</Button>}
+      </div>
+      <Tabs label="文档" items={documents} value={kind} className="document-tabs" panelClassName="ws-stack" size="sm"
+        activationMode="manual" focusPanel={false} onValueChange={next => {
+          if (promotionExit.current) return promotionExit.current();
+          select(next);
+          setHistory(false);
+        }}>
         {readError && <AlertBanner size="sm" variant="danger" title={readError}
           action={{ label: "重新读取文档", onClick: reload }} />}
         {memory ? <MemoryEntries state={memory} browse={browseMemory} edit={editMemory} save={saveMemory} busy={busy}
           preview={previewMemory}
           promotionExit={promotionExit}
           reload={reload} refresh={revision + refresh} exiting={!!confirmation} editor={editor} /> :
-          !disk ? !readError && <p role="status">正在读取文档…</p> : <>
-          <DocumentLocation key={disk.path} path={disk.path} />
+          !disk ? !readError && <Data data={undefined} label="文档" skeleton="detail" /> : <>
+          {kind === "memory" && (draft || pending || conflict) && <p className="document-purpose">请先完成原文编辑，再管理记忆。</p>}
           {disk.invalid_backup && <p className="document-conflict" role="alert">
             有一份旧文件副本超出大小限制或格式不符，尚未写入历史。请先备份，再将副本修正为 64 KiB 以内的 UTF-8 文本。
             <code>{disk.invalid_backup}</code>
           </p>}
-          <div className="page-heading">
-            <DocumentVersion file={disk} />
-            <Button type="button" ref={historyButton} variant="link" aria-expanded={history}
-              onClick={() => setHistory(value => !value)}><Icon name="journal" size={14} />版本历史</Button>
-          </div>
+          {disk.missing && !conflict && <p className="document-purpose">文件已删除</p>}
           {history && <DocumentHistory key={disk.revision} bot={bot.id} disk={disk} disabled={locked}
             restore={target => setConfirmation({ kind: "restore", target, revision: disk.revision })} />}
-          {conflict && <p className="document-conflict" role="alert">
+          {showComparison && <AlertBanner size="sm" variant="warning" title={<>
             {disk.missing ? "磁盘文件已删除。" : "磁盘内容已变更。"}
             {draft ? "草稿已保留。请在编辑框中合并修改，或使用磁盘内容。" : "请核对磁盘内容。"}
             {disk.conflict && "可在版本历史中查看冲突副本。"}
-          </p>}
+          </>} />}
           <div className="document-editors">
-            {conflict && <Textarea label="磁盘内容" rows={10} autoGrow={false} readOnly value={disk.content}
+            {showComparison && <Textarea label="磁盘内容" rows={10} autoGrow={false} readOnly value={disk.content}
               placeholder={disk.missing ? "文件已删除" : "空文件"} />}
-            <Textarea ref={editor} label={name + " 内容"} rows={10} autoGrow={false} spellCheck={false} autoComplete="off"
+            <Textarea ref={editor} aria-label={name + " 内容"} rows={10} autoGrow={false} spellCheck={false} autoComplete="off"
               value={content.replace(/\r\n?/g, "\n")} placeholder="在此编辑 Markdown 原文" readOnly={!!pending}
               error={tooLarge && "文档不能超过 64 KiB，请缩短内容。"} onValueChange={edit} />
           </div>
           {!busy && (result?.kind === "error" || result?.kind === "pending") &&
-            <p role="alert">{result.message}{pending && " 原请求仅在本次编辑期间保留。"}</p>}
-          <div className="button-row document-actions">
+            <AlertBanner size="sm" variant="danger" title={<>{result.message}{pending && " 原请求仅在本次编辑期间保留。"}</>} />}
+          <p className="document-purpose">{purposes[kind]}适用内容会发送到执行主机和所选模型，请勿填写密钥。</p>
+          <TechnicalFacts label="文件详情" rows={[["文件路径", disk.path],
+            [readError ? "上次读取版本" : "当前版本", <DocumentVersion file={disk} hideMissing />]]} />
+          {!confirmation && <div className="button-row document-actions">
             <span role="status">{busy ? "正在保存…" : result?.kind === "saved" ? result.message : ""}</span>
             {pending ? <Button type="button" variant="primary" onClick={() => save("retry")}>重试原请求</Button> :
               conflict ? <>
@@ -178,11 +184,19 @@ export function BotDocuments({ bot, close, revision = 0, initialMemory }: {
                   onClick={() => setConfirmation({ kind: "merge", revision: disk.revision })}>保存合并结果</Button>
               </> : <Button type="button" variant="primary" disabled={locked || !draft || tooLarge}
                 onClick={() => save("edit")}>保存文档</Button>}
-          </div>
+          </div>}
         </>}
       </Tabs>
-      {!!dirty.length && <span className="document-unsaved">未保存 · {dirty.join("、")}</span>}
-      {!!waiting.length && <span className="document-unsaved">保存待确认 · {waiting.join("、")}</span>}
+      {!!dirty.length && <span className="document-unsaved">未保存 {dirty.join("、")}</span>}
+      {!!waiting.length && <span className="document-unsaved">保存待确认 {waiting.join("、")}</span>}
     </fieldset>
+    {confirmation && <div className="template-exit">
+      <AlertBanner size="sm" variant="warning" title={warning} />
+      <div className="button-row">
+        <Button type="button" ref={cancel} variant="secondary" onClick={continueEditing}>继续编辑</Button>
+        {!changed && <Button type="button" variant={confirmation.kind === "merge" ? "primary" : "destructive"}
+          disabled={confirmation.kind !== "exit" && locked} onClick={confirm}>{actions[confirmation.kind]}</Button>}
+      </div>
+    </div>}
   </section>;
 }

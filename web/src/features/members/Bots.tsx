@@ -9,16 +9,11 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
 import { PageHeader } from "../../ui/PageHeader";
+import { matching } from "./catalogLink";
 import { BotDocuments } from "./BotDocuments";
 import { ProfileEditor } from "./ProfileEditor";
 import { ProfileSummary } from "./ProfileSummary";
 import "./bots.css";
-
-function matching<T extends AgentProfile | Bot>(items: T[] | undefined, providers: ProviderStatus[], query: string) {
-  const term = query.trim().toLowerCase();
-  return items?.filter(item => [item.name, item.role, item.provider_id, item.model,
-    providers.find(agent => agent.id === item.provider_id)?.display_name].join(" ").toLowerCase().includes(term)) ?? [];
-}
 
 export function BotPortrait({ bot, size = 32 }: { bot: Pick<Bot, "id" | "avatar">; size?: number }) {
   return <Portrait appearance={storedAppearance(bot.id, bot.avatar)} size={size} seed={bot.id} />;
@@ -83,9 +78,9 @@ export function BotChoices<T extends AgentProfile | Bot>({ items, providers, onC
 
 export type BotTarget = { kind: "new" | "copy" } | { kind: "edit" | "documents"; id: string; memory?: boolean };
 
-export function Bots({ target, providers, revision, templateRevision, onMutation, close }: {
+export function Bots({ target, providers, revision, templateRevision, onMutation, onManageTemplates, close }: {
   target: BotTarget; providers: ProviderStatus[]; revision: number; templateRevision: number;
-  onMutation: () => void; close: () => void;
+  onMutation: () => void; onManageTemplates?: () => void; close: () => void;
 }) {
   const [refresh, retry] = useReducer(n => n + 1, 0);
   const [record, setRecord] = useState<Bot>();
@@ -121,7 +116,11 @@ export function Bots({ target, providers, revision, templateRevision, onMutation
         close();
       }}>
         <PageHeader rowClassName="page-heading" title={<h2>{copying ? "从模板创建" : target.kind === "edit" ? "编辑 Bot" : "Bot 文档"}</h2>}
-          actions={<Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>} />
+          actions={<div className="button-row">
+            {copying && onManageTemplates && <Button type="button" variant="ghost" data-route="profiles"
+              onClick={onManageTemplates}>管理模板</Button>}
+            <Button type="button" variant="secondary" onClick={close}>返回 Bot 列表</Button>
+          </div>} />
         {copying ? <BotChoices template items={templates} providers={providers} loading={loading} error={profiles.error}
           retry={retry} onChoose={setSource} /> : status ?? <p role="alert">未找到此 Bot，请重新选择。</p>}
       </div> :

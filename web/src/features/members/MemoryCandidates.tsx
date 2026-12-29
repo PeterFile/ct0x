@@ -83,7 +83,7 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
       value={view?.status ?? "entries"} activeRef={view && active}
       items={[
         { value: "entries", label: "记忆条目" },
-        { value: "pending", label: <>{labels.pending} {page && <Badge size="sm">{page.pending_count}</Badge>}</> },
+        { value: "pending", label: <>{labels.pending} {!!page?.pending_count && <Badge size="sm">{page.pending_count}</Badge>}</> },
         { value: "approved", label: labels.approved },
         { value: "rejected", label: labels.rejected },
       ]}
@@ -94,9 +94,6 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
       }} />
     <CandidateStatus candidates={candidates} />
     {view && page && <>
-      {view.status === "pending" && <p className="document-purpose">
-        建议尚未生效。请核对原文与来源，批准后仅供此 Bot 参考，不会更改行为规则或权限。
-      </p>}
       {!page.items.length && !error && <EmptyState compact announce={false} variant="no-results"
         title={`暂无${labels[view.status]}的建议`} />}
       {page.items.map((item, index) => {
@@ -104,8 +101,8 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
           disk.items.find(entry => entry.source?.candidate_id === item.candidate_id && !entry.revoked) : undefined;
         return <article key={item.candidate_id} className="memory-item" aria-label={labels[item.status] + " " + (index + 1)}>
           <div className="document-version">
-            <strong>{item.status === "pending" ? "待审核 · 未生效" : item.status === "rejected" ? "已拒绝 · 未生效" :
-              current ? "已批准 · 仍在记忆中" : "曾批准 · 当前记忆中无此条目"}</strong>
+            <strong>{item.status === "pending" ? "待审核，未生效" : item.status === "rejected" ? "已拒绝，未生效" :
+              current ? "已批准，仍在记忆中" : "曾批准，当前记忆中无此条目"}</strong>
             {timestamp(item.reviewed_at ?? item.created_at)}
           </div>
           <div>建议原文<bdi className="memory-text">{item.content}</bdi></div>
@@ -116,7 +113,7 @@ export function MemoryCandidates({ disk, scopes, view, browse, candidates, activ
               <strong>当前记忆</strong>
               {current.issue && <span>{current.issue === "expired" ? "已过期" : "待核对"}，暂不生效</span>}
               <span>{scopes.label(current)}</span>
-              <span>{current.expires_at ? <>{timestamp(current.expires_at)} 到期</> : "长期有效"}</span>
+              {current.expires_at && <span>{timestamp(current.expires_at)} 到期</span>}
             </div>
             <bdi className="memory-text">{current.content}</bdi>
           </div>}

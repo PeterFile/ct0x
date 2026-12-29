@@ -128,7 +128,7 @@ async page => {
   await field(settings, "角色").fill("只查新稿");
   await button(settings, "移除 review").click();
   await field(settings, "技能").fill("draft");
-  const template = await save(button(settings, "保存模板"), "PUT", "/agent-profiles/" + bot.template_profile_id);
+  const template = await save(button(settings, "保存更改"), "PUT", "/agent-profiles/" + bot.template_profile_id);
   if (template.role !== "只查新稿" || template.skills?.join() !== "draft") throw Error("模板修改未保存");
   await templateRow.waitFor();
   await button(settings, "返回工作区").click();

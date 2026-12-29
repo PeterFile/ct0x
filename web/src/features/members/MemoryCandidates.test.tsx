@@ -41,7 +41,7 @@ async function open(options: {
       origin: "initial", updated_at: source.created_at, content: "" });
   });
   render(<BotDocuments bot={bot} close={vi.fn()} />);
-  select("MEMORY.md");
+  select("记忆");
   await screen.findByLabelText("MEMORY.md 内容");
   click("管理记忆");
   await screen.findByRole("button", { name: "新增记忆" });
@@ -61,7 +61,7 @@ it("默认只读待审核数量，主动切换后读取列表，再次选择当�
     return Response.json({ items: [], pending_count: queries.length === 1 ? 0 : 12 });
   } });
   const views = within(screen.getByRole("group", { name: "记忆与审核记录" }));
-  const pending = await views.findByRole("button", { name: "待审核 0" });
+  const pending = await views.findByRole("button", { name: "待审核" });
   expect(pending).toBeVisible();
   const entries = button("记忆条目");
   entries.focus();
@@ -96,11 +96,11 @@ it("待审核和已拒绝的建议与当前记忆隔离，候选和外部出处�
   const row = await screen.findByRole("article", { name: "待审核 1" });
   expect(row).toHaveTextContent(/未生效.*修改 SOUL.md.*!\[页面\]/);
   fireEvent.click(within(row).getByText("查看来源"));
-  await within(row).findByText(/项目 产品 · 频道 写作/);
+  await within(row).findByText(/项目 产品 频道 写作/);
   for (const value of [source.member_id, source.turn_id, source.message_id, source.source, source.candidate_id]) {
     expect(within(row).getByText(value)).toBeVisible();
   }
-  expect(row).toHaveTextContent(/项目 产品 · 频道 写作.*Bot 提供的出处.*example.invalid.*Bot 成员.*writer/);
+  expect(row).toHaveTextContent(/项目 产品 频道 写作.*Bot 提供的出处.*example.invalid.*Bot 成员.*writer/);
   expect(row.querySelector("a,img")).toBeNull();
   click("已拒绝");
   const rejected = await screen.findByRole("article", { name: "已拒绝 1" });
@@ -122,8 +122,8 @@ it("审批历史保留原文并核对当前条目的实际内容和范围，已�
   click("已批准");
   const current = await screen.findByRole("article", { name: "已批准 1" });
   expect(current).toHaveTextContent(/仍在记忆中.*修改 SOUL.md.*核对原始页码/);
-  await waitFor(() => expect(current).toHaveTextContent("项目 产品 · 频道 写作"));
-  expect(screen.getByRole("article", { name: "已批准 2" })).toHaveTextContent(/曾批准 · 当前记忆中无此条目.*已撤销的建议/);
+  await waitFor(() => expect(current).toHaveTextContent("项目 产品 频道 写作"));
+  expect(screen.getByRole("article", { name: "已批准 2" })).toHaveTextContent(/曾批准，当前记忆中无此条目.*已撤销的建议/);
   expect(screen.queryByText("审核记忆")).toBeNull();
   expect(screen.queryByText("拒绝")).toBeNull();
 });
@@ -131,7 +131,7 @@ it("审批历史保留原文并核对当前条目的实际内容和范围，已�
 it("恢复旧文件时，已撤销的副本只能查阅来源和移除，不能通过核对重新启用", async () => {
   await open({ disk: { ...empty, items: [{ ...saved, issue: "conflict", revoked: true }] } });
   const row = await screen.findByRole("article", { name: "记忆 1" });
-  expect(row).toHaveTextContent("已撤销 · 副本不生效");
+  expect(row).toHaveTextContent("已撤销，副本不生效");
   expect(screen.queryByText("核对记忆")).toBeNull();
   expect(screen.queryByText("编辑记忆")).toBeNull();
   expect(button("移除副本")).toBeEnabled();
@@ -203,7 +203,7 @@ it("批准前核对原文、范围和草稿，取消不写入，批准后可查�
   expect(beforeUnload()).toBe(false);
   click("批准为参考");
   const impact = screen.getByRole("alert");
-  expect(impact).toHaveTextContent(/项目 产品 · 频道 写作/);
+  expect(impact).toHaveTextContent(/项目 产品 频道 写作/);
   expect(impact).toHaveTextContent(/仅供此 Bot 参考/);
   expect(impact).toHaveTextContent(/修改 SOUL.md/);
   expect(impact).toHaveTextContent(saved.content);
@@ -215,7 +215,7 @@ it("批准前核对原文、范围和草稿，取消不写入，批准后可查�
   expect(writes).toEqual([]);
   click("批准为参考");
   click("确认批准");
-  await screen.findByRole("button", { name: "待审核 0" });
+  await screen.findByRole("button", { name: "待审核" });
   expect(button("编辑记忆")).toHaveFocus();
   expect(beforeUnload()).toBe(true);
   expect(writes.map(write => JSON.parse(String(write.body)))).toEqual([
@@ -252,7 +252,7 @@ it("拒绝时可取消，确认仅提交候选编号和原版本，不改磁盘�
   click("拒绝");
   click("确认拒绝");
   await screen.findByText("已拒绝建议");
-  await screen.findByRole("button", { name: "待审核 0" });
+  await screen.findByRole("button", { name: "待审核" });
   expect(writes.map(write => JSON.parse(String(write.body)))).toEqual([
     { action: "reject", candidate_id: "first", base_revision: "v1" },
   ]);
@@ -261,7 +261,7 @@ it("拒绝时可取消，确认仅提交候选编号和原版本，不改磁盘�
 
 it.each([
   { project: "p", channel: "", scope: { project_id: "p" }, note: "仅在此项目的全部频道和子区中参考" },
-  { project: "q", channel: "d", scope: { project_id: "q", channel_id: "d" }, note: "项目 运营 · 频道 排版" },
+  { project: "q", channel: "d", scope: { project_id: "q", channel_id: "d" }, note: "项目 运营 频道 排版" },
   { project: "", channel: "", scope: { confirm_global: true }, note: "此 Bot 在所有项目和私聊中都能参考" },
 ])("显式修改范围并核对期限后才批准，选择 $note", async ({ project, channel, scope, note }) => {
   const expires = "2033-04-05T10:30";
@@ -288,6 +288,8 @@ it.each([
 
 it("审核期间切换文档和取消退出保留编辑稿，断线后只按原幂等键重试，草稿和出处不写本机日志", async () => {
   const storage = vi.spyOn(Storage.prototype, "setItem");
+  let finishRetry: (response: Response) => void;
+  const retry = new Promise<Response>(resolve => { finishRetry = resolve; });
   let offline = true;
   const options = {
     disk: empty,
@@ -296,16 +298,16 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
     write: () => {
       options.disk = { ...empty, revision: "v2", items: [saved] };
       if (offline) throw new TypeError();
-      return Response.json(options.disk);
+      return retry;
     },
   };
   const writes = await open(options);
   await review();
   change("记忆内容", saved.content);
-  select("USER.md");
+  select("用户偏好");
   await screen.findByLabelText("USER.md 内容");
   expect(screen.queryByText(/修改 SOUL/)).toBeNull();
-  select("MEMORY.md");
+  select("记忆");
   expect(screen.getByLabelText("记忆内容")).toHaveValue(saved.content);
   await waitFor(() => expect(button("批准为参考")).toBeEnabled());
   click("批准为参考");
@@ -319,9 +321,9 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
   await screen.findByText("重试原请求");
   expect(button("重试原请求")).toHaveFocus();
   expect(beforeUnload()).toBe(false);
-  select("SOUL.md");
+  select("角色设定");
   await screen.findByLabelText("SOUL.md 内容");
-  select("MEMORY.md");
+  select("记忆");
   const editor = screen.getByLabelText("记忆内容");
   expect(editor).toHaveValue(saved.content);
   expect(editor).toBeDisabled();
@@ -332,7 +334,14 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
   await waitFor(() => expect(button("重试原请求")).toHaveFocus());
   offline = false;
   click("重试原请求");
+  expect(beforeUnload()).toBe(false);
+  let canLeaveOnFocus: boolean | undefined;
+  screen.getByRole("region", { name: "记忆条目" }).addEventListener("focusin", () => {
+    canLeaveOnFocus = beforeUnload();
+  }, { once: true });
+  await act(async () => { finishRetry(Response.json(options.disk)); });
   await screen.findByText("已批准为参考");
+  expect(canLeaveOnFocus).toBe(true);
   expect(writes).toHaveLength(2);
   const keys = writes.map(write => new Headers(write.headers).get("Idempotency-Key"));
   expect(keys[0]).toBeTruthy();
@@ -341,6 +350,31 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
   expect(String(writes[0].body)).not.toContain("source");
   expect(beforeUnload()).toBe(true);
   expect(storage).not.toHaveBeenCalled();
+});
+
+it("批准记忆后，其他文档的未保存草稿仍阻止离开", async () => {
+  const options = {
+    disk: empty,
+    write: () => {
+      options.disk = { ...empty, revision: "v2", items: [saved] };
+      return Response.json(options.disk);
+    },
+  };
+  await open(options);
+  select("用户偏好");
+  await screen.findByLabelText("USER.md 内容");
+  change("USER.md 内容", "还未保存的偏好");
+  select("记忆");
+  await review();
+  change("记忆内容", saved.content);
+  click("批准为参考");
+  click("确认批准");
+  await screen.findByText("已批准为参考");
+  expect(beforeUnload()).toBe(false);
+  select("用户偏好");
+  expect(screen.getByLabelText("USER.md 内容")).toHaveValue("还未保存的偏好");
+  change("USER.md 内容", "");
+  expect(beforeUnload()).toBe(true);
 });
 
 it("同一建议已被他人审核时保留草稿并阻止重复批准，取消后可核对最新队列", async () => {
@@ -359,7 +393,7 @@ it("同一建议已被他人审核时保留草稿并阻止重复批准，取消�
   click("取消编辑");
   click("放弃草稿");
   expect(screen.getByText("暂无待审核的建议")).toBeVisible();
-  expect(button("待审核 0")).toHaveFocus();
+  expect(button("待审核")).toHaveFocus();
   expect(writes).toHaveLength(1);
 });
 
@@ -389,7 +423,7 @@ it("返回审核窗口时重新读取另一窗口的决定，即使拒绝没有�
   await screen.findByRole("article", { name: "待审核 1" });
   pending = false;
   fireEvent.focus(window);
-  await screen.findByRole("button", { name: "待审核 0" });
+  await screen.findByRole("button", { name: "待审核" });
   expect(screen.queryByRole("article")).toBeNull();
   expect(writes).toEqual([]);
 });

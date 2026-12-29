@@ -161,7 +161,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
     </div> : <div className="button-row">
       <Button type="button" ref={cancel} variant="secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</Button>
       <Button type="submit" ref={submitButton} variant="primary" disabled={busy || !!blocked && !pending}>
-        {busy ? "正在保存…" : pending ? "原样重试" : bot ? record ? "保存更改" : "创建 Bot" : "保存模板"}
+        {busy ? "正在保存…" : pending ? "原样重试" : record ? "保存更改" : bot ? "创建 Bot" : "创建模板"}
       </Button>
     </div>}
   </form>;
