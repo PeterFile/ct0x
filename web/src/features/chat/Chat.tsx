@@ -295,7 +295,7 @@ export function Chat({
   } | null>(null);
   const [collectMessage, setCollectMessage, collectKey] = useDialogEntry<Message>();
   const [branch, setBranch, branchKey] = useDialogEntry<BranchSource>();
-  const [copyFeedback, setCopyFeedback] = useState<{ id: string; text: string }>();
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; id?: string; text: string }>();
   const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -334,14 +334,14 @@ export function Chat({
     const timer = window.setTimeout(() => setCopyFeedback(undefined), 2000);
     return () => window.clearTimeout(timer);
   }, [copyFeedback]);
-  const copyMessage = useCallback(async (id: string, content: string) => {
+  const copyMessage = useCallback(async (id: string | undefined, content: string) => {
     try {
       await navigator.clipboard.writeText(content);
-      if (alive.current) setCopyFeedback({ id, text: "消息已复制" });
+      if (alive.current) setCopyFeedback({ key: draftKey, id, text: "消息已复制" });
     } catch {
-      if (alive.current) setCopyFeedback({ id, text: "复制失败，重试" });
+      if (alive.current) setCopyFeedback({ key: draftKey, id, text: "复制失败，重试" });
     }
-  }, []);
+  }, [draftKey]);
   useEffect(() => {
     if (hasEntries) onSubareaHistory?.(path);
   }, [hasEntries, onSubareaHistory, path]);
@@ -1204,7 +1204,11 @@ export function Chat({
     <Disclosure variant="plain" label="错误详情">{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
-    {visible && !composerOnly && <SelectionToolbar key={draftKey} list={timeline.list} onCopy={copyMessage} />}
+    {visible && !composerOnly && <>
+      <SelectionToolbar key={draftKey} list={timeline.list} onCopy={text => copyMessage(undefined, text)} />
+      {copyFeedback?.key === draftKey && copyFeedback.id === undefined &&
+        <span className="selection-feedback" role="status">{copyFeedback.text}</span>}
+    </>}
     {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
       title={<>私聊问题读取失败，暂时无法核对答复。{questionError}</>} action={{ label: "重新读取问题", onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
@@ -1324,7 +1328,7 @@ export function Chat({
               </div>
             </Fragment>;
             const actions = <MessageActions
-              feedback={copyFeedback?.id === message.id ? copyFeedback.text : ""}
+              feedback={copyFeedback?.key === draftKey && copyFeedback.id === message.id ? copyFeedback.text : ""}
               onCopy={() => void copyMessage(message.id, message.content)}
               onReply={replyAction}>{trigger}</MessageActions>;
             if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {

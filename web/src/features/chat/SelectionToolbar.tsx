@@ -4,11 +4,11 @@ import { Button } from "../../ui/Button";
 import { useReduce } from "../../ui/useReduce";
 import "./selection-toolbar.css";
 
-type Excerpt = { id: string; text: string; rect: DOMRect };
+type Excerpt = { text: string; rect: DOMRect };
 
 export function SelectionToolbar({ list, onCopy }: {
   list: RefObject<HTMLElement | null>;
-  onCopy: (id: string, text: string) => void;
+  onCopy: (text: string) => void;
 }) {
   const [excerpt, setExcerpt] = useState<Excerpt>();
   const toolbar = useRef<HTMLDivElement>(null);
@@ -32,7 +32,7 @@ export function SelectionToolbar({ list, onCopy }: {
       const text = selection.toString();
       if (!id || !text.trim()) return;
       const rect = range.getBoundingClientRect();
-      if (rect.height && rect.width) setExcerpt({ id, text, rect });
+      if (rect.height && rect.width) setExcerpt({ text, rect });
     }
 
     viewport.addEventListener("pointerup", event => {
@@ -88,11 +88,11 @@ export function SelectionToolbar({ list, onCopy }: {
   }, [excerpt, list]);
 
   if (!excerpt) return null;
-  const { id, text } = excerpt;
+  const { text } = excerpt;
   function copy(content: string) {
     if (toolbar.current?.contains(document.activeElement)) list.current?.focus({ preventScroll: true });
     setExcerpt(undefined);
-    onCopy(id, content);
+    onCopy(content);
   }
   return createPortal(<div ref={toolbar} role="toolbar" aria-label="选文操作" className="selection-toolbar"
     data-animate={!reduce || undefined} onMouseDown={event => event.preventDefault()}

@@ -1,4 +1,5 @@
 .discussion-feed {
+  position: relative;
   --reading-edge: clamp(var(--space-3), 4cqi, var(--space-5));
   --column-width: min(100%, var(--reading-width), 100cqi - 2 * var(--reading-edge));
   flex: 1;

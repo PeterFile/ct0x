@@ -45,7 +45,9 @@ it("复制选区或逐行引用，不改草稿或复制整条消息", async () =
   fireEvent.click(screen.getByRole("button", { name: "复制选文" }));
   expect(writeText).toHaveBeenCalledExactlyOnceWith("甲\n乙");
   expect(screen.queryByRole("toolbar")).toBeNull();
-  await screen.findByText("消息已复制");
+  const feedback = await screen.findByText("消息已复制");
+  expect(feedback).toHaveAttribute("role", "status");
+  expect(feedback.closest("[data-message]")).toBeNull();
   select();
   fireEvent.keyUp(paragraph, { key: "ArrowRight", shiftKey: true });
   fireEvent.keyDown(paragraph, { key: "Tab" });
@@ -58,6 +60,21 @@ it("复制选区或逐行引用，不改草稿或复制整条消息", async () =
   expect(draft).toHaveValue("保留我的草稿");
   expect(screen.getByRole("region", { name: "消息时间线" })).toHaveFocus();
   await screen.findByText("消息已复制");
+});
+
+it("选文复制失败不占用消息操作行，整条复制仍在原消息反馈", async () => {
+  const { writeText, paragraph, select } = await openChat();
+  writeText.mockRejectedValueOnce(new Error("复制失败"));
+  select();
+  fireEvent.pointerUp(paragraph, { pointerType: "mouse", button: 0 });
+  fireEvent.click(screen.getByRole("button", { name: "复制选文" }));
+  const failure = await screen.findByText("复制失败，重试");
+  expect(failure.closest("[data-message]")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "复制消息" })[0]);
+  expect(writeText).toHaveBeenLastCalledWith("起点甲\n乙终点");
+  const feedback = await screen.findByText("消息已复制");
+  expect(feedback.closest("[data-message]")).toBe(paragraph.closest("[data-message]"));
+  expect(failure).not.toBeInTheDocument();
 });
 
 it("跨消息选区和触摸操作保留系统菜单，滚动、取消选择和离开聊天收起工具条", async () => {
