@@ -1,3 +1,4 @@
+import { t } from "./i18n/members";
 import type { Member } from "./api/types";
 
 export function memberLabels(members: Member[]) {
@@ -17,7 +18,7 @@ export function memberLabels(members: Member[]) {
     const identifier = name && counts.get(key(member)) === 1 && (!matches || role && role.length <= 36) ? undefined
       : counts.get(key(member, short)) === 1 ? short : member.id;
     const suffix = identifier ?? (matches ? role : undefined);
-    const roster = (name || "未命名成员") + (identifier ? " " + identifier : "");
+    const roster = (name || t("未命名成员")) + (identifier ? " " + identifier : "");
     return [member.id, { identifier, roster, suffix }];
   }));
 }

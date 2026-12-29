@@ -1,3 +1,5 @@
+import { getLocale, useLocale } from "../../i18n";
+import { t } from "../../i18n/chat";
 import { useCallback, type ReactNode, useMemo, useState, useSyncExternalStore } from "react";
 import { streamKey } from "../../api/client";
 import type { Decision, Task } from "../../api/types";
@@ -25,7 +27,7 @@ function speakerKind(id: string): SubareaSpeaker["kind"] {
 }
 
 function speakerName(id: string, names: RecipientNames) {
-  return id === "user" ? "你" : id === "platform" ? "平台" : names.get(id)?.recipient || "成员";
+  return id === "user" ? t("你") : id === "platform" ? t("平台") : names.get(id)?.recipient || t("成员");
 }
 
 function subareaSpeakers(task: Task, names: RecipientNames): SubareaSpeaker[] {
@@ -42,8 +44,8 @@ function subareaSpeakers(task: Task, names: RecipientNames): SubareaSpeaker[] {
 
 function assignment(task: Task, context: SubareaContext) {
   const member = context.members.find(item => item.id === task.assignee_member_id);
-  if (!member) return { name: "", state: task.assignee_member_id ? "负责人不可用" : "待分派" };
-  return { name: member.name || "未命名成员", state: member.status === "active" ? "" : "（不可用）" };
+  if (!member) return { name: "", state: task.assignee_member_id ? t("负责人不可用") : t("待分派") };
+  return { name: member.name || t("未命名成员"), state: member.status === "active" ? "" : t("（不可用）") };
 }
 
 export function activityAt(task: Task) {
@@ -52,11 +54,11 @@ export function activityAt(task: Task) {
 
 function elapsed(date: Date) {
   const minutes = Math.floor((Date.now() - date.getTime()) / 60000);
-  if (minutes < 1) return "刚刚";
-  if (minutes < 60) return minutes + " 分钟前";
-  if (minutes < 1440) return Math.floor(minutes / 60) + " 小时前";
-  if (minutes < 10080) return Math.floor(minutes / 1440) + " 天前";
-  return date.toLocaleDateString("zh-CN");
+  if (minutes < 1) return t("刚刚");
+  if (minutes < 60) return t("{0} 分钟前", minutes);
+  if (minutes < 1440) return t("{0} 小时前", Math.floor(minutes / 60));
+  if (minutes < 10080) return t("{0} 天前", Math.floor(minutes / 1440));
+  return date.toLocaleDateString(getLocale());
 }
 
 function DraftMark({ questions }: { questions: Decision[] }) {
@@ -66,21 +68,22 @@ function DraftMark({ questions }: { questions: Decision[] }) {
     return () => { for (const key of keys) window.removeEventListener(key, notify); };
   }, [questions]);
   const filled = useSyncExternalStore(subscribe, () => questions.some(hasDecisionDraft), () => false);
-  return filled ? <span className="subarea-draft">未发送</span> : null;
+  return filled ? <span className="subarea-draft">{t("未发送")}</span> : null;
 }
 
 function Activity({ task, context, questions, expanded, children, toggle }: {
   task: Task; context: SubareaContext; questions: Decision[]; expanded: boolean; children: ReactNode; toggle: ReactNode;
 }) {
+  const locale = useLocale();
   const preview = task.preview;
   const sender = preview?.sender_id;
-  const excerpt = useMemo(() => preview && plainMessageExcerpt(preview.excerpt), [preview?.excerpt]);
-  const names = useMemo(() => recipientNames(context.members), [context.members]);
+  const excerpt = useMemo(() => preview && plainMessageExcerpt(preview.excerpt), [preview?.excerpt, locale]);
+  const names = useMemo(() => recipientNames(context.members), [context.members, locale]);
   const speakers = useMemo(() => subareaSpeakers(task, names), [task, names]);
   const visible = speakers.slice(0, MAX_VISIBLE_SPEAKERS);
   const overflow = Math.max(0, speakers.length - visible.length);
   const speakersLabel = visible.length
-    ? "参与成员：" + visible.map(speaker => speaker.name).join("、") + (overflow ? "，另 " + overflow + " 位" : "")
+    ? t("参与成员：") + visible.map(speaker => speaker.name).join(t("、")) + (overflow ? t("，另 {0} 位", overflow) : "")
     : undefined;
   const at = activityAt(task);
   const matching = expanded && preview && questions.some(item => item.question.text === preview.excerpt);
@@ -95,9 +98,9 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
             <Avatar id={sender} kind={speakerKind(sender)} size={18} />
           </span>}
           <span className="subarea-excerpt">
-            {preview && sender ? <><b>{speakerName(sender, names)}</b>{!matching && <>：{excerpt || "附件"}</>}</> : "暂无消息"}
+            {preview && sender ? <><b>{speakerName(sender, names)}</b>{!matching && <>{t("：")}{excerpt || t("附件")}</>}</> : t("暂无消息")}
           </span>
-          <time dateTime={at}>{!preview && "创建于 "}{elapsed(new Date(at))}</time>
+          <time dateTime={at}>{!preview && t("创建于 ")}{elapsed(new Date(at))}</time>
         </span>
         {visible.length > 0 && <span className="subarea-avatar-stack" data-tip-group role="group" aria-label={speakersLabel}>
           {visible.map(speaker => (
@@ -121,7 +124,7 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
   const count = questions.length;
   const editable = useMemo(() => questions.filter(item => !context.waiting?.has(item.id)), [questions, context.waiting]);
   const waiting = count - editable.length;
-  const action = count ? count + " 项待答" : "已答回执";
+  const action = count ? t("{0} 项待答", count) : t("已答回执");
   const unread = context.unread.get(streamKey(context.path, task.id))?.unread;
   const { name, state } = assignment(task, context);
   const title = <>
@@ -130,12 +133,12 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       {name && <span>{name}</span>}{state}
     </span>}
     <span data-state={taskStatusState(task)}><TaskMark task={task} /> {taskStatusLabel(task)}</span>
-    {context.readOnly && <span className="subarea-readonly">只读</span>}
-    {!!unread && <span className="subarea-unread" aria-label={unread + " 条未读"}>未读 {unread}</span>}
+    {context.readOnly && <span className="subarea-readonly">{t("只读")}</span>}
+    {!!unread && <span className="subarea-unread" aria-label={t("{0} 条未读", unread)}>{t("未读")} {unread}</span>}
   </>;
-  const toggle = (count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + "，" + action}
+  const toggle = (count > 0 || receipts.length > 0) && <button type="button" aria-label={task.title + t("，") + action}
     className="subarea-questions" data-pending={count > 0} aria-expanded={expanded}
-    aria-description={waiting ? `其中 ${waiting} 项待确认` : undefined}
+    aria-description={waiting ? t("其中 {0} 项待确认", waiting) : undefined}
     onClick={() => setExpanded(!expanded)}>
     {!expanded && editable.length > 0 && <DraftMark questions={editable} />}
     {action}<Icon name="down" size={14} />
@@ -147,12 +150,12 @@ export function SubareaEntry({ task, context, preview }: { task: Task; context: 
       <button type="button" className="subarea-open" aria-current={context.current === task.id || undefined}
         onClick={() => context.onOpen(task.id)}>{title}</button>
       {context.onDetails && <Button type="button" variant="icon" className="subarea-details"
-        aria-label="查看任务详情" aria-description={task.title} onClick={() => context.onDetails?.(task.id)}>
+        aria-label={t("查看任务详情")} aria-description={task.title} onClick={() => context.onDetails?.(task.id)}>
         <Icon name="panelRight" size={16} />
       </Button>}
       {toggle}
     </div>}
-    {expanded && count > 1 && waiting > 0 && <p className="subarea-waiting">其中 {waiting} 项答复待确认</p>}
+    {expanded && count > 1 && waiting > 0 && <p className="subarea-waiting">{t("其中 {0} 项答复待确认", waiting)}</p>}
     {expanded && [...questions, ...receipts].map(item =>
       <DecisionCard key={item.id + ":" + item.version} decision={item} members={context.members} onAnswer={context.onAnswer}
         place={preview ? "popover" : "summary"} inline />)}

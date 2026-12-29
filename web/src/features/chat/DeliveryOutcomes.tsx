@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import type { RecipientDeliveryOutcome } from "../../api/types";
 import type { RecipientNames } from "./mentions";
 
@@ -19,14 +20,14 @@ const deliveryLabels = {
   task_state_disallowed: "当前任务状态不允许投递",
   driver_unsupported: "当前驱动不支持这项操作",
   failed: "投递失败",
-} satisfies Record<RecipientDeliveryOutcome["status"], string>;
+} as const satisfies Record<RecipientDeliveryOutcome["status"], string>;
 
 export function DeliveryOutcomes({ outcomes, names }: { outcomes: RecipientDeliveryOutcome[]; names: RecipientNames }) {
-  return <ul className="delivery-outcomes" aria-label="逐人投递结果">
+  return <ul className="delivery-outcomes" aria-label={t("逐人投递结果")}>
     {outcomes.map(({ recipient_member_id, status, reason }) => {
       const label = deliveryLabels[status] || "投递结果待核对";
       return <li key={recipient_member_id}>
-        {names.get(recipient_member_id)?.recipient || "成员 " + recipient_member_id} {label}
+        {names.get(recipient_member_id)?.recipient || t("成员 {0}", recipient_member_id)} {t(label)}
         {reason && reason !== label && <span> · {reason}</span>}
       </li>;
     })}

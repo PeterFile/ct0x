@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, channelPath, errorText, query, request } from "../../api/client";
 import { readPages } from "../../api/queries";
@@ -16,9 +17,9 @@ function RecoveryPanel({ attempt, name, refresh, onSettled }: {
   onSettled: (receipt: ReconcileResult, text: string) => void;
 }) {
   const write = useWrite(request, refresh);
-  return <div className="ops message-recovery" role="group" aria-label={name + "的运行结果待核对"}>
-    <ReconcileControls attempt={attempt} write={write} label={name + " 运行结果待核对"}
-      onSettled={result => onSettled(result, name + " 已核对，" + runStates[result.attempt.state] + "。未重发原消息。")} />
+  return <div className="ops message-recovery" role="group" aria-label={t("{0}的运行结果待核对", name)}>
+    <ReconcileControls attempt={attempt} write={write} label={t("{0} 运行结果待核对", name)}
+      onSettled={result => onSettled(result, t("{0} 已核对，{1}。未重发原消息。", name, runStates[result.attempt.state]))} />
     {write.feedback}
   </div>;
 }
@@ -60,8 +61,8 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
   if (!source || result?.url !== url) return byMessage;
   const refresh = () => setRetry(n => n + 1);
   if (!result.attempts) {
-    append(source.id, <AlertBanner key="retry" size="sm" variant="danger" title={<>待核对运行读取失败：{result.error}</>}
-      action={{ label: "重试读取待核对运行", onClick: () => { setResult(undefined); refresh(); } }} />);
+    append(source.id, <AlertBanner key="retry" size="sm" variant="danger" title={<>{t("待核对运行读取失败：")}{result.error}</>}
+      action={{ label: t("重试读取待核对运行"), onClick: () => { setResult(undefined); refresh(); } }} />);
     return byMessage;
   }
   const seen = new Set(receipts.keys());
@@ -71,7 +72,7 @@ export function useMessageRecovery(path: string, items: Message[], names: Recipi
       attempt.project_id !== message.project_id || attempt.channel_id !== message.channel_id ||
       (message.task_id && attempt.task_id !== message.task_id) || !message.route?.recipient_member_ids?.includes(attempt.actor_id)) continue;
     seen.add(attempt.id);
-    append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? "成员 " + attempt.actor_id}
+    append(message.id, <RecoveryPanel key={attempt.id} attempt={attempt} name={names.get(attempt.actor_id)?.recipient ?? t("成员 {0}", attempt.actor_id)}
       refresh={refresh} onSettled={(result, text) => setReceipts(previous => new Map(previous).set(attempt.id, { message: message.id, text, result }))} />);
   }
   return byMessage;

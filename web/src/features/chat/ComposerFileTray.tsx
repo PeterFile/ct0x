@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useEffect, useState } from "react";
 import { request } from "../../api/client";
 import type { FileContent, MessageReference } from "../../api/types";
@@ -91,7 +92,7 @@ function AttachmentPill({
       <Button
         type="button"
         variant="icon" className="composer-file-remove"
-        aria-label={`移除附件 ${name}`}
+        aria-label={t("移除附件 {0}", name)}
         onClick={onRemove}
       >
         <Icon name="close" size={14} />
@@ -118,7 +119,7 @@ function FileReferencePill({
       <Button
         type="button"
         variant="icon" className="composer-file-remove"
-        aria-label={`移除引用 ${fullLabel}`}
+        aria-label={t("移除引用 {0}", fullLabel)}
         onClick={onRemove}
       >
         <Icon name="close" size={14} />
@@ -156,10 +157,10 @@ export function ComposerFileTray({
   return (
     <div className="composer-file-tray">
       {(hasAttachments || hasFileRefs) && (
-        <ul className="composer-file-list" aria-label="聊天框文件与附件">
+        <ul className="composer-file-list" aria-label={t("聊天框文件与附件")}>
           {draft.attachments?.map((file, index) => {
             const markdown = attachmentText(file);
-            const name = plainMessageExcerpt(markdown) || "未命名文件";
+            const name = plainMessageExcerpt(markdown) || t("未命名文件");
             const url = extractAttachmentUrl(markdown);
             return (
               <AttachmentPill
@@ -181,7 +182,7 @@ export function ComposerFileTray({
         </ul>
       )}
       {hasUploads && (
-        <ul className="composer-file-list composer-upload-list" aria-label="附件上传">
+        <ul className="composer-file-list composer-upload-list" aria-label={t("附件上传")}>
           {uploads.map(entry => (
             <li key={entry.key} className="composer-file-pill composer-file-upload" data-error={Boolean(entry.error) || undefined}>
               <span className="composer-file-pill-body">
@@ -190,26 +191,26 @@ export function ComposerFileTray({
               </span>
               {entry.error ? (
                 <span className="composer-upload-actions">
-                  <span role="alert">{entry.error} 暂不能发新消息。</span>
+                  <span role="alert">{entry.error} {t("暂不能发新消息。")}</span>
                   <Button
                     type="button"
                     variant="link"
                     aria-description={entry.file.name}
                     onClick={() => onRetryUpload(entry)}
                   >
-                    重试上传
+                    {t("重试上传")}
                   </Button>
                   <Button
                     type="button"
                     variant="link"
-                    aria-label={`移除此项 ${entry.file.name}`}
+                    aria-label={t("移除此项 {0}", entry.file.name)}
                     onClick={() => onRemoveUpload(entry.key)}
                   >
-                    移除此项
+                    {t("移除此项")}
                   </Button>
                 </span>
               ) : (
-                <span className="composer-upload-status" role="status">上传中… 暂不能发新消息。</span>
+                <span className="composer-upload-status" role="status">{t("上传中… 暂不能发新消息。")}</span>
               )}
             </li>
           ))}
@@ -217,7 +218,7 @@ export function ComposerFileTray({
       )}
       {draftAttachmentIDs(draft) && (retryAnswer || draft.quote?.answer) && (
         <small className="composer-file-note">
-          {retryAnswer ? "重试原答复时，附件会保留在草稿中。" : "带附件的回复将作为普通消息发送。"}
+          {retryAnswer ? t("重试原答复时，附件会保留在草稿中。") : t("带附件的回复将作为普通消息发送。")}
         </small>
       )}
     </div>

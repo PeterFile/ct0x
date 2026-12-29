@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, channelPath, pendingWrites, request } from "../../api/client";
@@ -49,14 +50,14 @@ export function ExecutorSwitch(props: Props) {
   const run = ownerRun(props);
   if (!source && (!run || unavailable && !run.pending_switch)) return null;
   const pending = run?.pending_switch;
-  const label = pending && (pending.status === "waiting" ? "等待切换" : "正在停止");
+  const label = pending && (pending.status === "waiting" ? t("等待切换") : t("正在停止"));
   const disabled = unavailable || targets.failed || targets.loading || !run;
   const stale = source && (!run || source.turn_id !== run.turn_id || source.member_id !== run.member_id ||
     !sameModel(source.current_model, run.current_model) || source.pending_switch?.id !== pending?.id ||
     source.pending_switch?.status !== pending?.status || source.pending_switch && pending && !sameModel(source.pending_switch.target, pending.target));
   return <>
     <Button type="button" ref={trigger} variant={label ? "ghost" : "icon"} size="xs" className={label ? "switch-status" : undefined}
-      aria-label={label ?? title} aria-haspopup="dialog" aria-expanded={!!source} aria-disabled={disabled}
+      aria-label={label ?? t(title)} aria-haspopup="dialog" aria-expanded={!!source} aria-disabled={disabled}
       onClick={() => { if (!disabled) setSource(run); }}>
       {label || <Icon name="cpu" size={16} />}
     </Button>
@@ -100,30 +101,30 @@ function SwitchDialog({ source, task, trigger, stale, targets, providerRevision,
     if (receipt && modal.current?.open) layer.onDismiss();
   }
 
-  return <Dialog {...layer} ref={modal} trigger={trigger} className="executor-switch" title={title}
-    closeLabel="关闭切换" bodyClassName="ws-stack" dismissOnBackdrop={false}
+  return <Dialog {...layer} ref={modal} trigger={trigger} className="executor-switch" title={t(title)}
+    closeLabel={t("关闭切换")} bodyClassName="ws-stack" dismissOnBackdrop={false}
     footer={!stopping && <>
       <Button disabled={blocked} onClick={() => void submit(false)}>
-        {pending ? "取消等待" : "等待本轮结束后切换"}
+        {pending ? t("取消等待") : t("等待本轮结束后切换")}
       </Button>
-      <Button variant="destructive" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>立即切换</Button>
+      <Button variant="destructive" aria-describedby={warning} disabled={blocked} onClick={() => void submit(true)}>{t("立即切换")}</Button>
     </>}>
-    <p>只切换「{task.title}」使用的 Agent、模型或推理级别。负责人和成员默认设置保持不变。</p>
-    <div className="ws-field">本轮正在使用<ProfileSummary profile={source.current_model} providers={providers} /></div>
-    {pending ? <div className="ws-field">{stopping ? "正在停止，准备切换到" : "本轮结束后切换到"}
+    <p>{t("只切换「{0}」使用的 Agent、模型或推理级别。负责人和成员默认设置保持不变。", task.title)}</p>
+    <div className="ws-field">{t("本轮正在使用")}<ProfileSummary profile={source.current_model} providers={providers} /></div>
+    {pending ? <div className="ws-field">{stopping ? t("正在停止，准备切换到") : t("本轮结束后切换到")}
       <ProfileSummary profile={pending.target} providers={providers} /></div> :
       <fieldset className="ws-field" disabled={write.busy || unconfirmed || stale}>
-        <legend>切换到</legend>
+        <legend>{t("切换到")}</legend>
         <AgentDirectory value={directory}>
           <ModelFields providers={providers} initial={source.current_model} withAccount={false}
             onApply={({ agent, model, level }) => setTarget({ provider_id: agent, model: model || undefined, thinking_level: level || undefined })} />
         </AgentDirectory>
-        {directory.error && <AlertBanner size="sm" variant="danger" title="无法读取 Agent 目录，已保留选择。" action={{ label: "重新读取目录", onClick: directory.retry, disabled: directory.loading }} />}
+        {directory.error && <AlertBanner size="sm" variant="danger" title={t("无法读取 Agent 目录，已保留选择。")} action={{ label: t("重新读取目录"), onClick: directory.retry, disabled: directory.loading }} />}
       </fieldset>}
     <AlertBanner id={warning} variant="warning" size="sm" announce={false}
-      title={`${stopping ? "已请求停止本轮。" : "立即切换会中断本轮，未保存的进度可能丢失。"}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。`} />
+      title={t("{0}确认原进程退出、必要的工作树已封存且权限仍有效后才能接续。无法确认时，请查看运行日志。", stopping ? t("已请求停止本轮。") : t("立即切换会中断本轮，未保存的进度可能丢失。"))} />
     {write.feedback}
-    {unconfirmed && !write.busy && <p role="alert">切换结果未知，请在「写入待确认」核对原请求。</p>}
-    {targets.failed ? <AlertBanner size="sm" variant="danger" title="暂时无法核对当前运行，已保留选择。" action={{ label: "重新核对切换", onClick: targets.retry, disabled: targets.loading }} /> : stale && <p role="alert">本轮运行或切换请求已变化，请关闭后重新核对。</p>}
+    {unconfirmed && !write.busy && <p role="alert">{t("切换结果未知，请在「写入待确认」核对原请求。")}</p>}
+    {targets.failed ? <AlertBanner size="sm" variant="danger" title={t("暂时无法核对当前运行，已保留选择。")} action={{ label: t("重新核对切换"), onClick: targets.retry, disabled: targets.loading }} /> : stale && <p role="alert">{t("本轮运行或切换请求已变化，请关闭后重新核对。")}</p>}
   </Dialog>;
 }

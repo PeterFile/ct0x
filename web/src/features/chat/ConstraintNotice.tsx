@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { channelPath, errorText, query, request } from "../../api/client";
@@ -79,33 +80,33 @@ function ConstraintDetails({ match: { impact, title }, message, trigger, close }
     return () => controller.abort();
   }, [path, impact, attempt, layer.open]);
   const input = result?.input;
-  return createPortal(<Dialog {...layer} ref={dialog} trigger={trigger} className="constraint-details" title="任务约束变更">
-    <p>{title} <span className="muted">任务版本 {impact.task_revision}</span></p>
-    {!result ? <p role="status">正在查找对应的工作输入…</p> : input ? <>
-      <section><h3>补充原话</h3><p>{input.content}</p></section>
+  return createPortal(<Dialog {...layer} ref={dialog} trigger={trigger} className="constraint-details" title={t("任务约束变更")}>
+    <p>{title} <span className="muted">{t("任务版本")} {impact.task_revision}</span></p>
+    {!result ? <p role="status">{t("正在查找对应的工作输入…")}</p> : input ? <>
+      <section><h3>{t("补充原话")}</h3><p>{input.content}</p></section>
       <div className="constraint-pair">
         <section>
-          <h3>原约束{input.before_revision != null && ` 版本 ${input.before_revision}`}</h3>
-          {input.before_constraint ? <p>{input.before_constraint}</p> : <p className="muted">记录未提供原约束。</p>}
+          <h3>{t("原约束")}{input.before_revision != null && t(" 版本 {0}", input.before_revision)}</h3>
+          {input.before_constraint ? <p>{input.before_constraint}</p> : <p className="muted">{t("记录未提供原约束。")}</p>}
         </section>
         <section>
-          <h3>新约束{input.after_revision != null && ` 版本 ${input.after_revision}`}</h3>
+          <h3>{t("新约束")}{input.after_revision != null && t(" 版本 {0}", input.after_revision)}</h3>
           <p>{input.constraint}</p>
         </section>
       </div>
     </> : <div>
       <p>{message.content}</p>
-      <p role="alert">{result.error ? "读取工作输入失败，" + result.error : "没有找到可核实的工作输入。"}</p>
+      <p role="alert">{result.error ? t("读取工作输入失败，") + result.error : t("没有找到可核实的工作输入。")}</p>
       <Button variant="link" type="button" onClick={() => {
         dialog.current?.querySelector("button")?.focus();
         setResult(undefined);
         setAttempt(previous => previous + 1);
-      }}>重新查找</Button>
+      }}>{t("重新查找")}</Button>
     </div>}
     <TechnicalFacts rows={[
-      ["任务 ID", impact.task_id], ["影响 ID", impact.id], ["输入 ID", impact.input_id],
-      ["来源消息 ID", input?.source_message_id], ["通知消息 ID", message.id],
-      ["通知原文", input && <span>{message.content}</span>],
+      [t("任务 ID"), impact.task_id], [t("影响 ID"), impact.id], [t("输入 ID"), impact.input_id],
+      [t("来源消息 ID"), input?.source_message_id], [t("通知消息 ID"), message.id],
+      [t("通知原文"), input && <span>{message.content}</span>],
     ]} />
   </Dialog>, document.body);
 }
@@ -114,8 +115,8 @@ export function ConstraintNotice({ match, message }: { match: Match; message: Me
   const [open, setOpen, key] = useDialogEntry<true>();
   const trigger = useRef<HTMLButtonElement>(null);
   return <div className="constraint-notice">
-    <span>任务约束已更新</span>
-    <Button ref={trigger} type="button" variant="link" aria-haspopup="dialog" onClick={() => setOpen(true)}>查看变更</Button>
+    <span>{t("任务约束已更新")}</span>
+    <Button ref={trigger} type="button" variant="link" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t("查看变更")}</Button>
     {open && <ConstraintDetails key={match.impact.id + ":" + key} match={match} message={message} trigger={trigger.current}
       close={() => setOpen(undefined)} />}
   </div>;

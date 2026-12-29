@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { setLocale } from "../../i18n";
 import { ChannelSettings, type ChannelDraft } from "./ScopeSettings";
 
 const channel = { project_id: "p1", id: "c1", name: "发布", description: "原简介", created_at: "2026-01-01T00:00:00Z" };
@@ -25,6 +26,25 @@ function setup(waitForSave?: Promise<void>) {
 afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
+});
+
+it("英文界面沿用频道草稿和用户输入，保存时只提交原始字段", async () => {
+  const { props, writes } = setup();
+  const { rerender } = render(<ChannelSettings {...props} />);
+  fireEvent.change(screen.getByRole("textbox", { name: "名称" }), { target: { value: "保存" } });
+  await screen.findByRole("button", { name: "添加成员" });
+  try {
+    await setLocale("en-US");
+    rerender(<ChannelSettings {...props} />);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("保存");
+    expect(screen.getByLabelText("Description")).toHaveValue("原简介");
+    expect(writes).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    expect(writes).toEqual([[path, "PATCH", { name: "保存" }]]);
+  } finally {
+    await setLocale("zh-CN");
+  }
 });
 
 it("侧栏原地编辑频道，名单更新保留草稿，只提交修改过的字段", async () => {

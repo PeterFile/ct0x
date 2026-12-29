@@ -6,6 +6,7 @@ import type { Decision, Member, Message, Task } from "../../api/types";
 import { applyLiveActivity } from "../../api/liveActivity";
 import { stubDialogMethods } from "../../test/dialog";
 import { traceResponse } from "../../test/trace";
+import { setLocale } from "../../i18n";
 import { Chat } from "./Chat";
 import { MemberIdentities } from "../../Avatar";
 import { MemberWork } from "../members/MemberWork";
@@ -33,6 +34,26 @@ function readyToSend() {
 function page(...items: Message[]) {
   return Response.json({ items, next_cursor: "" });
 }
+
+it("中英文切换更新消息日期和可访问名称，保留用户原文与草稿", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => page({ ...message, content: "发送" })));
+  const props = chat([member]).props;
+  const view = render(<Chat {...props} />);
+  await screen.findByRole("separator", { name: "2026年12月2日" });
+  const input = screen.getByRole("textbox", { name: "消息" });
+  fireEvent.change(input, { target: { value: "草稿 {0}" } });
+  try {
+    await act(async () => { await setLocale("en-US"); });
+    view.rerender(<Chat {...props} />);
+    expect(screen.getByRole("separator", { name: "December 2, 2026" })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "Message" })).toBe(input);
+    expect(input).toHaveValue("草稿 {0}");
+    expect(screen.getByRole("button", { name: "Send" })).toBeVisible();
+    expect(screen.getByRole("article")).toHaveTextContent("发送");
+  } finally {
+    await act(async () => { await setLocale("zh-CN"); });
+  }
+});
 
 it.each([["partial", "部分完成"], ["blocked", "受阻"]] as const)("%s 简报与其他任务消息分开，回到原简报只恢复一次入口焦点", async (status, text) => {
   const task: Task = { ...scope, id: "t", title: "核实标题", status, revision: 3, assignee_member_id: "a" };

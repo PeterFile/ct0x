@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { defaultSpringConfig, stepSpring, type SpringState } from "./composerTokens";
 import { usePanelEntrance } from "../../ui/usePanelEntrance";
@@ -74,7 +75,7 @@ export function ComposerPopover({
   emptyText,
   statusText,
   errorText,
-  footerHint = "↑↓ 移动 · ↵ 选择 · esc 关闭",
+  footerHint = t("↑↓ 移动 · ↵ 选择 · esc 关闭"),
   onHighlight,
   onClose,
   closeLabel,

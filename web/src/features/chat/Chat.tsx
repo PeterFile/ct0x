@@ -1,3 +1,5 @@
+import { byLocale, getLocale, useLocale } from "../../i18n";
+import { t } from "../../i18n/chat";
 import { StatusMark, TaskMark } from "../operations/StatusMark";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, MouseEvent, ReactNode } from "react";
@@ -86,15 +88,15 @@ function memberDescription(member: Member, sharedLabel: string): string {
   const parts = [member.role, member.model || member.provider_id].filter(Boolean);
   if (parts.length) return parts.join(" · ");
   if (sharedLabel) return sharedLabel;
-  return "频道成员";
+  return t("频道成员");
 }
 
-const sourceLabels: Record<Message["source_kind"], string> = {
+const sourceLabels = {
   local_user_chat: "你", local_user_policy: "你", member: "成员", platform: "平台", unknown: "来源未知",
-};
+} as const satisfies Record<Message["source_kind"], string>;
 
-const dayFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
-const timeFormat = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+const dayFormat = byLocale(locale => new Intl.DateTimeFormat(locale, { dateStyle: "long" }));
+const timeFormat = byLocale(locale => new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hour12: false }));
 
 function avatarKind(source: Message["source_kind"]) {
   if (source === "member") return "member";
@@ -144,7 +146,7 @@ function groupMessages(items: Message[], unread: string | undefined, ctx: RowMet
   return items.map((message, index) => {
     const previous = items[index - 1];
     const date = new Date(message.created_at);
-    const nextDay = dayFormat.format(date);
+    const nextDay = dayFormat().format(date);
     const divider = nextDay !== day ? nextDay : "";
     const meta = resolveRowMeta(message, ctx);
     const grouped = !divider && unread !== message.id && !message.reply_to_message_id &&
@@ -160,8 +162,8 @@ function groupMessages(items: Message[], unread: string | undefined, ctx: RowMet
       message.source_kind === "local_user_chat" && message.quoted_source_kind === "local_user_chat" &&
       message.quote_excerpt && message.quote_excerpt === message.content && !quoted;
     return {
-      message, divider, grouped, ...meta, at: date.getTime(), time: timeFormat.format(date), stamp: date.toLocaleString("zh-CN"),
-      excerpt: sameSource ? "查看来源消息" : (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || "查看原消息",
+      message, divider, grouped, ...meta, at: date.getTime(), time: timeFormat().format(date), stamp: date.toLocaleString(getLocale()),
+      excerpt: sameSource ? t("查看来源消息") : (message.quote_excerpt && plainMessageExcerpt(message.quote_excerpt)) || t("查看原消息"),
       quoted,
     };
   });
@@ -181,8 +183,8 @@ function questionMarks(list: HTMLElement, messages: Message[], locate: (id: stri
         id: message.id, target, jump: () => locate(message.id),
         preview: () => {
           const answer = replies.get(message.id);
-          const prompt = plainMessageExcerpt(message.content).slice(0, 60) || "附件";
-          return answer ? `问　${prompt}\n答　${plainMessageExcerpt(answer).slice(0, 60)}` : `问　${prompt}`;
+          const prompt = plainMessageExcerpt(message.content).slice(0, 60) || t("附件");
+          return answer ? t("问　{0}\n答　{1}", prompt, plainMessageExcerpt(answer).slice(0, 60)) : t("问　{0}", prompt);
         },
       });
     } else if (message.source_kind === "member") {
@@ -203,10 +205,10 @@ function MemberNoticeText({ content, created, creator }: {
     <MemberName key={key} id={member.id}>{text}</MemberName>;
   const administrator = content.match(/^已创建管理员 Bot「(.+)」，已加入频道(。Agent 尚未就绪，请在工作区设置中检查后再接话)?$/u);
   if (administrator) return <>
-    新建的管理员「{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}」已加入频道
-    {administrator[2] && <span className="member-unavailable">。Agent 尚未就绪，暂不能接话。请检查工作区设置。</span>}
+    {t("新建的管理员「")}{created?.name === administrator[1] ? memberName(created, created.name, "created") : administrator[1]}{t("」已加入频道")}
+    {administrator[2] && <span className="member-unavailable">{t("。Agent 尚未就绪，暂不能接话。请检查工作区设置。")}</span>}
   </>;
-  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}已加入频道</>;
+  if (created?.name && content === created.name + " 已加入频道") return <>{memberName(created, created.name, "created")}{t("已加入频道")}</>;
   if (creator?.name && content.startsWith(creator.name + prefix)) {
     parts.push(memberName(creator, creator.name, "creator"));
     cursor = creator.name.length;
@@ -216,7 +218,7 @@ function MemberNoticeText({ content, created, creator }: {
     const markerIdx = content.indexOf(marker, cursor);
     if (markerIdx >= 0) {
       const nameStart = markerIdx + prefix.length;
-      parts.push(content.slice(cursor, nameStart), memberName(created, created.name, "created"));
+      parts.push(content.slice(cursor, markerIdx) + t(prefix), memberName(created, created.name, "created"));
       cursor = nameStart + created.name.length;
     }
   }
@@ -225,9 +227,10 @@ function MemberNoticeText({ content, created, creator }: {
   const role = created?.role && `」（角色：${created.role}）`;
   const joined = "，已加入频道";
   if (role && created.role && (suffix === role || suffix === role + joined)) {
-    return <>{parts}」{suffix === role + joined && joined}</>;
+    return <>{parts}{t("」")}{suffix === role + joined && t(joined)}</>;
   }
-  if (cursor < content.length) parts.push(content.slice(cursor));
+  if (suffix === "」" || suffix === "」" + joined) return <>{parts}{t("」")}{suffix.length > 1 && t(joined)}</>;
+  if (cursor < content.length) parts.push(suffix);
   return <>{parts}</>;
 }
 
@@ -322,7 +325,7 @@ export function Chat({
   } | null>(null);
   const [collectMessage, setCollectMessage, collectKey] = useDialogEntry<Message>();
   const [branch, setBranch, branchKey] = useDialogEntry<BranchSource>();
-  const [copyFeedback, setCopyFeedback] = useState<{ key: string; id?: string; text: string }>();
+  const [copyFeedback, setCopyFeedback] = useState<{ key: string; id?: string; copied: boolean }>();
   const [sentMessage, setSentMessage] = useState<Message>();
   const [writing, setWriting] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -364,9 +367,9 @@ export function Chat({
   const copyMessage = useCallback(async (id: string | undefined, content: string) => {
     try {
       await navigator.clipboard.writeText(content);
-      if (alive.current) setCopyFeedback({ key: draftKey, id, text: "消息已复制" });
+      if (alive.current) setCopyFeedback({ key: draftKey, id, copied: true });
     } catch {
-      if (alive.current) setCopyFeedback({ key: draftKey, id, text: "复制失败，重试" });
+      if (alive.current) setCopyFeedback({ key: draftKey, id, copied: false });
     }
   }, [draftKey]);
   useEffect(() => {
@@ -390,11 +393,12 @@ export function Chat({
   const hasExperience = Boolean(onOpenExperience);
   const hasAnswer = Boolean(onAnswer);
   const retiredChatId = direct?.read_only ? direct.id : undefined;
+  const locale = useLocale();
   const rows = useMemo(() => groupMessages(replies.items, timeline.unread, {
     readOnly, retiredChatId, subareaId, hasExperience, experienceShares, answersByMessage, decisionsByMessage,
     hasAnswer, constraints, tasksById, changesByMessage: changed.byMessage,
   }), [
-    replies.items, timeline.unread, readOnly, retiredChatId, subareaId, hasExperience, experienceShares,
+    locale, replies.items, timeline.unread, readOnly, retiredChatId, subareaId, hasExperience, experienceShares,
     answersByMessage, decisionsByMessage, hasAnswer, constraints, tasksById, changed.byMessage,
   ]);
   const turnMarks = useCallback((list: HTMLElement) => questionMarks(list, replies.items, timeline.locate), [replies.items, timeline.locate]);
@@ -457,7 +461,7 @@ export function Chat({
   const replyPreview = useMemo(() => {
     const text = quoteContent && plainMessageExcerpt(quoteContent);
     return text && text.length > 160 ? text.slice(0, 159).replace(/[\uD800-\uDBFF]$/, "") + "…" : text;
-  }, [quoteContent]);
+  }, [quoteContent, locale]);
   const answerKey = sameQuestion && answerDraftKey(sameQuestion);
   const [savedAnswer, setSavedAnswer] = useState<string>();
   useLayoutEffect(() => {
@@ -483,7 +487,7 @@ export function Chat({
   const uploadBlocked = uploads.length > 0 && !pending;
   const memberById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
   const activeMembers = useMemo(() => members.filter(member => member.status === "active"), [members]);
-  const names = useMemo(() => recipientNames(members), [members]);
+  const names = useMemo(() => recipientNames(members), [members, locale]);
   const recovery = useMessageRecovery(path, feed.items, names, messageRevision, activityFresh && !readOnly);
   const eligible = useMemo(() => {
     const allowed = policy.data?.allowed_worker_ids;
@@ -491,7 +495,7 @@ export function Chat({
       (!allowed?.length || allowed.includes(member.id)));
   }, [activeMembers, policy.data]);
   const invalid = draft.recipients.filter(id => !eligible.some(member => member.id === id));
-  const recipientName = (id: string) => names.get(id)?.recipient ?? `成员 ${id}`;
+  const recipientName = (id: string) => names.get(id)?.recipient ?? t("成员 {0}", id);
   const channelScope = useMemo(() => extractChannelScope(path), [path]);
   const [taskCatalogState, setTaskCatalogState] = useState({ path: "", attempt: 0 });
   const taskAttempt = taskCatalogState.path === path ? taskCatalogState.attempt : 0;
@@ -537,9 +541,9 @@ export function Chat({
     return list.sort((a, b) => {
       const aPrefix = q && a.name.toLowerCase().startsWith(q) ? 0 : 1;
       const bPrefix = q && b.name.toLowerCase().startsWith(q) ? 0 : 1;
-      return aPrefix - bPrefix || a.name.localeCompare(b.name, "zh-CN");
+      return aPrefix - bPrefix || a.name.localeCompare(b.name, locale);
     });
-  }, [skillCatalog.data]);
+  }, [skillCatalog.data, locale]);
 
   const filterMembers = useCallback((rawFilter?: string, keepMemberId?: string) => {
     const q = (rawFilter ?? "").trim().toLowerCase();
@@ -647,9 +651,9 @@ export function Chat({
   const label = (message: Quote) => {
     if (message.inherited_author) return message.inherited_author;
     if (direct && message.source_kind === "member" && message.sender_id === direct.bot_id) return direct.bot_name;
-    if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? sourceLabels.member;
-    if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return "你";
-    return sourceLabels[message.source_kind];
+    if (message.source_kind === "member") return names.get(message.sender_id)?.recipient ?? t(sourceLabels.member);
+    if (message.source_kind === "local_user_policy" && message.quoted_source_kind === "member") return t("你");
+    return t(sourceLabels[message.source_kind]);
   };
 
   const drafted = hasChatDraft(draft);
@@ -939,7 +943,7 @@ export function Chat({
     if (slashPicker) {
       return [{
         id: "skills",
-        label: "技能",
+        label: t("技能"),
         items: skillChoices.map<ComposerPopoverItem>(skill => ({
           id: `skill:${skill.id}`,
           title: `/${skill.name}`,
@@ -955,13 +959,13 @@ export function Chat({
       if (memberChoices.length) {
         groups.push({
           id: "bots",
-          label: "本频道 Bot",
+          label: t("本频道 Bot"),
           items: memberChoices.map<ComposerPopoverItem>(member => {
             const entry = names.get(member.id);
             const suffix = entry ? entry.label.slice(entry.name.length).trim() : "";
             return {
               id: `member:${member.id}`,
-              title: entry?.name ?? member.name ?? "成员",
+              title: entry?.name ?? member.name ?? t("成员"),
               description: memberDescription(member, suffix),
               ariaLabel: entry?.label,
               icon: <Avatar id={member.id} size={24} />,
@@ -973,7 +977,7 @@ export function Chat({
       if (atTaskChoices.length) {
         groups.push({
           id: "tasks",
-          label: "任务",
+          label: t("任务"),
           items: atTaskChoices.map<ComposerPopoverItem>(task => {
             const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
             return {
@@ -989,7 +993,7 @@ export function Chat({
       if (atFileChoices.length) {
         groups.push({
           id: "files",
-          label: "文件",
+          label: t("文件"),
           items: atFileChoices.map<ComposerPopoverItem>(file => {
             const base = fileBaseName(file.path);
             return {
@@ -1008,7 +1012,7 @@ export function Chat({
     if (hashPicker) {
       return [{
         id: "tasks",
-        label: "任务",
+        label: t("任务"),
         items: hashTaskChoices.map<ComposerPopoverItem>(task => {
           const assignee = task.assignee_member_id ? names.get(task.assignee_member_id)?.recipient : undefined;
           return {
@@ -1022,7 +1026,7 @@ export function Chat({
       }];
     }
     return [];
-  }, [slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names]);
+  }, [locale, slashPicker, atPicker, hashPicker, skillChoices, memberChoices, atTaskChoices, atFileChoices, hashTaskChoices, names]);
 
   const activeItems = useMemo(() => popoverGroups.flatMap(group => group.items), [popoverGroups]);
   const selectedIndex = activeItems.findIndex(item => item.id === picker?.selected);
@@ -1034,33 +1038,33 @@ export function Chat({
   const selected = autoSelectFirst ? 0 : selectedIndex;
   const selectedItem = selected >= 0 ? activeItems[selected] : undefined;
 
-  const pickerAriaLabel = slashPicker ? "选择技能" : atPicker ? "选择要提及的成员" : "选择要引用的任务";
+  const pickerAriaLabel = slashPicker ? t("选择技能") : atPicker ? t("选择要提及的成员") : t("选择要引用的任务");
   const popoverLoading = Boolean(
     (slashPicker && !skillCatalog.data && !skillCatalog.error) ||
     (hashPicker && !referencesFull && !taskCatalog.data && !taskCatalog.error) ||
     (atPicker && !referencesFull && atFileQueryRaw && !activeItems.length && (atFileTerm !== atFileQueryRaw || (!fileSearch.data && !fileSearch.error))),
   );
   const popoverError = slashPicker && skillCatalog.error && !skillCatalog.data
-    ? `技能读取失败：${skillCatalog.error}`
+    ? t("技能读取失败：{0}", skillCatalog.error)
     : hashPicker && !referencesFull && taskCatalog.error && !taskCatalog.data
-      ? `任务读取失败：${taskCatalog.error}　关闭后重新输入 # 可重试。`
+      ? t("任务读取失败：{0}　关闭后重新输入 # 可重试。", taskCatalog.error)
       : undefined;
   const popoverStatus = hashPicker && referencesFull
-    ? "文件和任务合计最多 16 项，请先移除已有引用。"
+    ? t("文件和任务合计最多 16 项，请先移除已有引用。")
     : popoverLoading
-      ? slashPicker ? "正在读取技能…" : atPicker ? "正在查找…" : "正在读取任务…"
+      ? slashPicker ? t("正在读取技能…") : atPicker ? t("正在查找…") : t("正在读取任务…")
       : undefined;
   const popoverEmpty = !activeItems.length && !popoverError && !popoverStatus
     ? slashPicker
-      ? "没有匹配的技能"
+      ? t("没有匹配的技能")
       : atPicker
-        ? "没有其他匹配的成员"
-        : "没有匹配的可引用任务"
+        ? t("没有其他匹配的成员")
+        : t("没有匹配的可引用任务")
     : undefined;
-  const popoverCloseDescription = slashPicker ? "关闭技能选择" : atPicker ? "关闭成员选择" : "关闭任务选择";
+  const popoverCloseDescription = slashPicker ? t("关闭技能选择") : atPicker ? t("关闭成员选择") : t("关闭任务选择");
   const popoverFooterHint = atPicker && selected < 0 && activeItems.length
-    ? "↑↓ 选择，回车确认"
-    : "↑↓ 移动 · ↵ 选择 · esc 关闭";
+    ? t("↑↓ 选择，回车确认")
+    : t("↑↓ 移动 · ↵ 选择 · esc 关闭");
 
   const activeTrigger = slashPicker?.trigger ?? atPicker?.trigger ?? hashPicker?.trigger ?? null;
 
@@ -1130,7 +1134,7 @@ export function Chat({
         if (!answerPath || !body?.text || !(deadline > Date.now())) return;
         const receipt = await request<Decision>(answerPath, { method: "POST", body, key: pending?.key });
         if (!confirmedAnswer(answerPath, body, receipt)) {
-          setFailure("服务尚未确认作答。");
+          setFailure(t("服务尚未确认作答。"));
           return;
         }
         if (clearSentAnswer(answerPath, body) && alive.current) {
@@ -1168,8 +1172,8 @@ export function Chat({
       onSent(result);
     } catch (error) {
       const rejected = error instanceof ApiError && error.status >= 400 && error.status < 500;
-      const action = answering ? "答复" : original?.steer_turn_id || steer_turn_id ? "本轮补充" : "消息";
-      if (rejected) setFailure(action + "未获接受：" + errorText(error));
+      const action = answering ? t("答复") : original?.steer_turn_id || steer_turn_id ? t("本轮补充") : t("消息");
+      if (rejected) setFailure(t("{0}未获接受：{1}", action, errorText(error)));
       else if (!(error instanceof ApiError && !error.status && error.message === "写入结果未知。可使用原请求重试。" &&
           pendingChatWrite(path, subareaId))) {
         setFailure(errorText(error));
@@ -1205,12 +1209,13 @@ export function Chat({
   }
 
   const arranging = feed.items.some(message => message.route?.status === "pending" && !message.route.steer_state);
-  const actionLabel = pending && !writing ? (retryAnswer ? "重试原答复" : "重试原消息")
-    : writing ? "发送中…" : answering ? "发送答复" : taskReply.selected ? "排队发送" : "发送";
-  const destination = subareaId ? channelName || inbox?.subarea_name || "当前子区" : channelName ? `#${channelName}` : "当前频道";
-  const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? "当前子区" : "当前频道");
-  const address = direct ? `发到私聊 ${direct.title}` : `发到 ${destination}`;
-  const placeholder = direct ? `给 ${direct.bot_name} 发消息` : subareaId ? `给「${destination}」负责人发消息` : "描述任务，或 @ 提及 Bot";
+  const copyStatus = copyFeedback?.key === draftKey ? copyFeedback.copied : undefined;
+  const actionLabel = pending && !writing ? (retryAnswer ? t("重试原答复") : t("重试原消息"))
+    : writing ? t("发送中…") : answering ? t("发送答复") : taskReply.selected ? t("排队发送") : t("发送");
+  const destination = subareaId ? channelName || inbox?.subarea_name || t("当前子区") : channelName ? `#${channelName}` : t("当前频道");
+  const recipientTarget = channelName || inbox?.subarea_name || (subareaId ? t("当前子区") : t("当前频道"));
+  const address = direct ? t("发到私聊 {0}", direct.title) : t("发到 {0}", destination);
+  const placeholder = direct ? t("给 {0} 发消息", direct.bot_name) : subareaId ? t("给「{0}」负责人发消息", destination) : t("描述任务，或 @ 提及 Bot");
   const hasFiles = Boolean(draft.attachments?.length || fileReferences.length || uploads.length);
   const hasContext = Boolean(
     draft.quote || barTaskReferences.length || plainMention || visibleRecipients.length ||
@@ -1226,27 +1231,27 @@ export function Chat({
   }
   const historyFailure = feed.failure && <div className="history-state" role="alert">
     <div className="button-row">
-      <strong>{feed.ready && rows.length ? "消息更新失败，显示上次结果" : "消息读取失败"}</strong>
-      <Button type="button" variant="link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? "正在读取…" : "重新读取"}</Button>
+      <strong>{feed.ready && rows.length ? t("消息更新失败，显示上次结果") : t("消息读取失败")}</strong>
+      <Button type="button" variant="link" disabled={feed.retrying} onClick={feed.retry}>{feed.retrying ? t("正在读取…") : t("重新读取")}</Button>
     </div>
-    <Disclosure variant="plain" label="错误详情">{feed.failure}</Disclosure>
+    <Disclosure variant="plain" label={t("错误详情")}>{feed.failure}</Disclosure>
   </div>;
   return <div className={composerOnly ? "task-composer" : "discussion-feed"}>
     {visible && !composerOnly && <>
       <SelectionToolbar key={draftKey} list={timeline.list} onCopy={text => copyMessage(undefined, text)} />
-      {copyFeedback?.key === draftKey && copyFeedback.id === undefined &&
-        <span className="selection-feedback" role="status">{copyFeedback.text}</span>}
+      {copyStatus !== undefined && copyFeedback?.id === undefined &&
+        <span className="selection-feedback" role="status">{copyStatus ? t("消息已复制") : t("复制失败，重试")}</span>}
     </>}
     {direct && questionError && <AlertBanner size="sm" variant="danger" className="history-state"
-      title={<>私聊问题读取失败，暂时无法核对答复。{questionError}</>} action={{ label: "重新读取问题", onClick: onRefreshQuestions }} />}
+      title={<>{t("私聊问题读取失败，暂时无法核对答复。")}{questionError}</>} action={{ label: t("重新读取问题"), onClick: onRefreshQuestions }} />}
     {!composerOnly && !!rows.length && historyFailure}
-    {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label="消息时间线" tabIndex={0}>
+    {!composerOnly && <div className="message-history" ref={timeline.list} onScroll={scrollReveal.onScroll} onPointerDown={scrollReveal.onPointerDown} role="region" aria-label={t("消息时间线")} tabIndex={0}>
       <ScrollRail mode="turn" marks={turnMarks} />
       <HoverCardGroup>
         <div className="message-stream" ref={timeline.stream}>
-        {!feed.ready && !feed.failure && <p className="history-state" role="status">正在读取历史消息…</p>}
+        {!feed.ready && !feed.failure && <p className="history-state" role="status">{t("正在读取历史消息…")}</p>}
         {feed.ready && !feed.failure && !rows.length && !feed.gaps.has(feed.items[0]?.sequence) &&
-          <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? "本子区暂无历史消息" : "暂无历史消息"} />}
+          <EmptyState compact announce={false} variant="first-use" className="channel-welcome" title={subareaId ? t("本子区暂无历史消息") : t("暂无历史消息")} />}
         {!rows.length && historyFailure}
         <LiveActivity history={rows} activity={replies.visible} stops={control.stops} path={path} names={memberById} fresh={activityFresh} administratorId={administratorId} onPreview={setPreview}>
           {({ message, divider, grouped: consecutive, share, files, decision, hasQuestionCard, linkedTask, notice, constraint, receipt, outgoing, time, stamp, quoted, excerpt }, interrupted) => {
@@ -1254,13 +1259,13 @@ export function Chat({
             const gap = feed.gaps.get(message.sequence);
             const separators = <>
               {gap && feed.paging !== gap && feed.gapFailures.has(gap) && <p role="alert" className="history-gap-error">
-                {gap.after_sequence ? "中间消息" : "更早的消息"}读取失败：{feed.gapFailures.get(gap)}
+                {gap.after_sequence ? t("中间消息") : t("更早的消息")}{t("读取失败：")}{feed.gapFailures.get(gap)}
               </p>}
               {gap && <Button type="button" variant="outline" size="xs" className="older-messages" disabled={!!feed.paging} onClick={() => { timeline.rememberScroll(); void feed.loadPage(gap); }}>
-                {feed.paging === gap ? "正在加载…" : gap.after_sequence ? "加载中间消息" : "加载更早的消息"}
+                {feed.paging === gap ? t("正在加载…") : gap.after_sequence ? t("加载中间消息") : t("加载更早的消息")}
               </Button>}
               {divider && <div data-scroll-group={divider} className="message-date" role="separator" aria-label={divider}>{divider}</div>}
-              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label="以下为新消息"><span>以下为新消息</span></div>}
+              {timeline.unread === message.id && <div className="message-date unread" role="separator" aria-label={t("以下为新消息")}><span>{t("以下为新消息")}</span></div>}
             </>;
             const grouped = !share && consecutive && !gap && !interrupted;
             const inherited = !!message.inherited_author;
@@ -1275,9 +1280,9 @@ export function Chat({
               focused={!!direct && !jump?.source && decision.status === "open" && timeline.located === message.id}
               decision={decision} waiting={waitingHere} members={members} onAnswer={onAnswer} place={subareaId ? "subarea" : "channel"} />;
             const timestamp = <time dateTime={message.created_at}>
-              <Button type="button" variant="link" className="message-time" aria-label={`发送于 ${stamp}`} data-tip={stamp} data-tip-on-click>{time}</Button>
+              <Button type="button" variant="link" className="message-time" aria-label={t("发送于 {0}", stamp)} data-tip={stamp} data-tip-on-click>{time}</Button>
               {draft.quote?.id === message.id && <span className="reply-marker">
-                <Icon name="reply" size={14} /><span className="sr-only">正在回复此消息</span>
+                <Icon name="reply" size={14} /><span className="sr-only">{t("正在回复此消息")}</span>
               </span>}
             </time>;
             const replyAction = readOnly ? undefined : () => {
@@ -1302,7 +1307,7 @@ export function Chat({
             const action = canDecision && decision ? decisionAction(message.route, decision) : undefined;
             const branchAction = !readOnly && branchList && message.subarea_id === subareaId && inChat(message, path) &&
               (direct ? message.project_id === (direct.project_id ?? "") : !message.direct_chat_id && message.channel_id)
-              ? { id: "branch", label: "从此处分支", icon: "sessions" as const, onSelect: () => setBranch(direct
+              ? { id: "branch", label: t("从此处分支"), icon: "sessions" as const, onSelect: () => setBranch(direct
                 ? { direct_chat_id: direct.id, message_id: message.id }
                 : { project_id: message.project_id, channel_id: message.channel_id!, subarea_id: subareaId, message_id: message.id }) }
               : undefined;
@@ -1321,23 +1326,23 @@ export function Chat({
               }
               const groups: ContextMenuGroup[] = entry && branchAction ? [[branchAction]] : [
                 [
-                  ...(replyAction ? [{ id: "reply", label: "回复", icon: "reply" as const, onSelect: replyAction }] : []),
+                  ...(replyAction ? [{ id: "reply", label: t("回复"), icon: "reply" as const, onSelect: replyAction }] : []),
                   ...(branchAction ? [branchAction] : []),
-                  ...(syncAction ? [{ id: "sync", label: "同步到子区", icon: "reconcile" as const, onSelect: syncAction }] : []),
+                  ...(syncAction ? [{ id: "sync", label: t("同步到子区"), icon: "reconcile" as const, onSelect: syncAction }] : []),
                 ],
                 [
                   {
-                    id: "copy", label: "复制消息", icon: "copy", onSelect: () => void copyMessage(message.id, message.content),
-                    submenu: { label: "其他复制方式", items: [
-                      { id: "quote", label: "复制为引用", icon: "reply", onSelect: () => void copyMessage(message.id, message.content.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")) },
-                      { id: "id", label: "复制消息编号", icon: "hash", onSelect: () => void copyMessage(message.id, message.id) },
+                    id: "copy", label: t("复制消息"), icon: "copy", onSelect: () => void copyMessage(message.id, message.content),
+                    submenu: { label: t("其他复制方式"), items: [
+                      { id: "quote", label: t("复制为引用"), icon: "reply", onSelect: () => void copyMessage(message.id, message.content.replace(/\r\n?/g, "\n").replace(/^/gm, "> ")) },
+                      { id: "id", label: t("复制消息编号"), icon: "hash", onSelect: () => void copyMessage(message.id, message.id) },
                     ] },
                   },
-                  ...(!direct && !readOnly ? [{ id: "collect", label: "收录项目经验", icon: "experiences" as const, onSelect: () => setCollectMessage(message) }] : []),
+                  ...(!direct && !readOnly ? [{ id: "collect", label: t("收录项目经验"), icon: "experiences" as const, onSelect: () => setCollectMessage(message) }] : []),
                 ],
                 [
-                  ...(taskId ? [{ id: "task", label: "查看关联任务", icon: "tasks" as const, onSelect: () => onOpenTask(taskId) }] : []),
-                  ...(canDecision && decision ? [{ id: "decision", label: "查看待决事项", icon: "decisions" as const, onSelect: () => onDecision(decision) }] : []),
+                  ...(taskId ? [{ id: "task", label: t("查看关联任务"), icon: "tasks" as const, onSelect: () => onOpenTask(taskId) }] : []),
+                  ...(canDecision && decision ? [{ id: "decision", label: t("查看待决事项"), icon: "decisions" as const, onSelect: () => onDecision(decision) }] : []),
                 ],
               ];
               const rect = anchor.getBoundingClientRect();
@@ -1351,7 +1356,7 @@ export function Chat({
             const menuKey = (event: KeyboardEvent<HTMLElement>) => {
               if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") openMessageMenu(event);
             };
-            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label="消息操作" data-tip="更多"
+            const trigger = <Button type="button" variant="icon" className="message-menu-trigger" onClick={openMessageMenu} aria-label={t("消息操作")} data-tip={t("更多")}
               aria-haspopup="menu" aria-expanded={messageMenu?.id === message.id} onKeyDown={event => { if (event.key === "ArrowDown") openMessageMenu(event); }}>
               <Icon name="more" size={16} />
             </Button>;
@@ -1364,7 +1369,7 @@ export function Chat({
               </div>
             </Fragment>;
             const actions = <MessageActions
-              feedback={copyFeedback?.key === draftKey && copyFeedback.id === message.id ? copyFeedback.text : ""}
+              copied={copyFeedback?.id === message.id ? copyStatus : undefined}
               onCopy={() => void copyMessage(message.id, message.content)}
               onReply={replyAction}>{trigger}</MessageActions>;
             if (!inherited && message.source_kind === "platform" && message.sender_id !== "platform" && !decision) {
@@ -1406,7 +1411,7 @@ export function Chat({
                         sender ? <MemberAvatar member={sender} size={32} recipientTarget={recipientTarget} onRecipient={() => chooseMember(sender)} /> :
                         <Avatar id={message.sender_id} size={32} kind={avatarKind(message.source_kind)} />}
                       <span className="message-author">
-                        {inherited ? <><strong>{label(message)}</strong><small>继承</small></> :
+                        {inherited ? <><strong>{label(message)}</strong><small>{t("继承")}</small></> :
                           sender && names.get(sender.id)?.shared ? <span className="shared-sender">
                           {sender.name && (sender.role?.length ?? 0) > 36 ?
                             <MemberName id={sender.id} distinguish tinted>{sender.name}</MemberName> :
@@ -1424,14 +1429,14 @@ export function Chat({
                         <StatusMark state={notice.result} />{notice.text}
                       </span> : content}
                       {notice.result && !taskId && <Button type="button" variant="link"
-                        onClick={() => onOpenTask(linkedTask.id)}>查看任务</Button>}
+                        onClick={() => onOpenTask(linkedTask.id)}>{t("查看任务")}</Button>}
                       {onOpenSubarea ? <Button type="button" variant="link"
                         ref={jump?.focusNotice && jump.id === message.id ? noticeButton : undefined}
                         onClick={() => onOpenSubarea(linkedTask.id, undefined, message.id)}>{notice.area}</Button> :
-                        <span className="muted">{notice.area === "查看子区全文" ? "完整报告见子区" : "请在子区查看详情"}</span>}
+                        <span className="muted">{notice.area === t("查看子区全文") ? t("完整报告见子区") : t("请在子区查看详情")}</span>}
                     </div> : content)}
                   {questionCard && timeline.located === message.id && questionPreview(message, decision) &&
-                    <Disclosure variant="plain" className="notice-details question-original" label="查看问题原文">{content}</Disclosure>}
+                    <Disclosure variant="plain" className="notice-details question-original" label={t("查看问题原文")}>{content}</Disclosure>}
                   {notice && notice.counts && <Disclosure variant="plain" className="notice-details" label={notice.limit}>
                     <p>{notice.counts}</p>
                   </Disclosure>}
@@ -1443,8 +1448,8 @@ export function Chat({
                       message={message} members={activeMembers} memberNames={names} path={messagesPath} readOnly={readOnly} onDeadLetters={onDeadLetters}
                       onRerouted={result => { add([result.message]); onSent(result); }} />}
                   {canDecision && decision && <Button type="button" variant="link" className="message-decision" onClick={() => onDecision(decision)}
-                    aria-description={action && "到侧栏查看待决事项"}>
-                    <Icon name="decisions" size={16} /><span>{action || "到侧栏查看待决事项"}</span>
+                    aria-description={action && t("到侧栏查看待决事项")}>
+                    <Icon name="decisions" size={16} /><span>{action || t("到侧栏查看待决事项")}</span>
                   </Button>}
                 </div>
                 {message.source_kind === "member" && steps && steps.count > 0 ?
@@ -1454,7 +1459,7 @@ export function Chat({
                   <div className="message-actions">{actions}</div>}
               </article>
               {direct?.branch?.anchor_message_id === message.id && inherited &&
-                <div className="message-date" role="separator" aria-label="从这里开始分支">从这里开始分支</div>}
+                <div className="message-date" role="separator" aria-label={t("从这里开始分支")}>{t("从这里开始分支")}</div>}
             </Fragment>;
           }}
         </LiveActivity>
@@ -1464,17 +1469,17 @@ export function Chat({
             revision={messageRevision + Number(activityFresh)}
             visible={visible} refresh={onDirectChange} onPreview={setPreview} />}
         </>}
-        {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title="本页消息的文件变更读取失败"
-          action={{ label: changed.retrying ? "正在读取变更…" : "重试读取变更", onClick: changed.retry, disabled: changed.retrying }} />}
+        {changed.error && <AlertBanner size="sm" variant="danger" className="history-state" title={t("本页消息的文件变更读取失败")}
+          action={{ label: changed.retrying ? t("正在读取变更…") : t("重试读取变更"), onClick: changed.retry, disabled: changed.retrying }} />}
         </div>
       </HoverCardGroup>
     </div>}
     {renderComposer(<div className="discussion-composer">
-      {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>查看已发送的子区消息</Button>}
+      {composerOnly && sentMessage && <Button type="button" variant="link" onClick={() => onLocate?.(sentMessage)}>{t("查看已发送的子区消息")}</Button>}
       {!composerOnly && !timeline.following && !locationFailure && <Button type="button" variant="ghost" size="xs" className="message-latest" onClick={timeline.latest}>
-        回到最新消息<Icon name="down" size={16} />
+        {t("回到最新消息")}<Icon name="down" size={16} />
       </Button>}
-      {!readOnly && arranging && <div className="composer-arranging" role="status">安排中</div>}
+      {!readOnly && arranging && <div className="composer-arranging" role="status">{t("安排中")}</div>}
       {!readOnly && <RunControls activity={replies.controls} fresh={activityFresh} {...control} names={memberById}
         onSteer={canSteer ? run => void send(run.turn_id) : undefined} steerMember={steerMember} steerEnabled={canSend} />}
       {targets && <RunDestination destination={taskReply} targets={targets} area={subareaId} member={taskMember}
@@ -1482,13 +1487,13 @@ export function Chat({
         disabled={!canSend} plain={plain} onSteer={turn => void send(turn)} />}
       {replies.failure && <div className="composer-notice">
         <div className="button-row">
-          <p role="alert">暂时无法核对正式回复，已保留可见片段。</p>
-          <Button variant="secondary" type="button" onClick={replies.retry}>重新核对回复</Button>
+          <p role="alert">{t("暂时无法核对正式回复，已保留可见片段。")}</p>
+          <Button variant="secondary" type="button" onClick={replies.retry}>{t("重新核对回复")}</Button>
         </div>
         {[...replies.unverified].map(([id, fragment], index) => <Disclosure key={id} variant="plain"
-          label={<>{recipientName(fragment.member)} 待核对片段{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
+          label={<>{recipientName(fragment.member)} {t("待核对片段")}{replies.unverified.size > 1 && ` ${index + 1}`}</>}>
           <MessageContent content={fragment.text} path={path} onPreview={setPreview} />
-          <small>轮次 {id}</small>
+          <small>{t("轮次")} {id}</small>
         </Disclosure>)}
       </div>}
       {locationFailure && <div className="location-error button-row">
@@ -1496,21 +1501,21 @@ export function Chat({
         <Button type="button" variant="link" onClick={() => {
           timeline.list.current?.focus({ preventScroll: true });
           timeline.locate(locationFailure.id);
-        }}>重新定位</Button>
+        }}>{t("重新定位")}</Button>
         <Button type="button" variant="link" onClick={() => {
           timeline.list.current?.focus({ preventScroll: true });
           timeline.latest();
-        }}>回到最新消息</Button>
+        }}>{t("回到最新消息")}</Button>
       </div>}
       {readOnly && direct ? <div className="composer-notice">
-        {direct.read_only ? <p role="status">关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。</p> :
-          directCheck === "unavailable" ? <AlertBanner size="sm" variant="danger" title="暂时无法核对关联项目，不能发送消息或打开附件。" action={{ label: "重新核对关联项目", onClick: onDirectChange }} /> : <p role="status">正在核对关联项目，暂时不能发送消息或打开附件。</p>}
-        {drafted && <Disclosure variant="plain" label="查看未发送的草稿">
-          {draft.quote && <p>回复 {plainMessageExcerpt(draft.quote.content)}</p>}
+        {direct.read_only ? <p role="status">{t("关联项目已永久删除。此私聊仅保留只读历史，不能再发送消息，也不再使用项目记忆和文件。")}</p> :
+          directCheck === "unavailable" ? <AlertBanner size="sm" variant="danger" title={t("暂时无法核对关联项目，不能发送消息或打开附件。")} action={{ label: t("重新核对关联项目"), onClick: onDirectChange }} /> : <p role="status">{t("正在核对关联项目，暂时不能发送消息或打开附件。")}</p>}
+        {drafted && <Disclosure variant="plain" label={t("查看未发送的草稿")}>
+          {draft.quote && <p>{t("回复")} {plainMessageExcerpt(draft.quote.content)}</p>}
           {draft.content && <p className="scope-confirm-name">{draft.content}</p>}
-          {draft.attachments?.map(item => <p key={attachmentText(item)}>附件 {plainMessageExcerpt(attachmentText(item))}</p>)}
+          {draft.attachments?.map(item => <p key={attachmentText(item)}>{t("附件")} {plainMessageExcerpt(attachmentText(item))}</p>)}
         </Disclosure>}
-      </div> : readOnly ? <p className="channel-read-only" role="status">{subareaId ? "此子区" : "此频道"}只读，恢复归档后可继续协作。</p> :
+      </div> : readOnly ? <p className="channel-read-only" role="status">{subareaId ? t("此子区只读，恢复归档后可继续协作。") : t("此频道只读，恢复归档后可继续协作。")}</p> :
         <form className="message-composer" aria-label={address} data-dragging={dragging || undefined} data-has-files={hasFiles || undefined} onSubmit={submit} onDragOver={event => {
           if (!event.dataTransfer.types.includes("Files")) return;
           event.preventDefault();
@@ -1545,7 +1550,7 @@ export function Chat({
             footerHint={popoverFooterHint}
             onHighlight={itemId => setPicker(current => current ? { ...current, selected: itemId } : null)}
             onClose={closePicker}
-            closeLabel="关闭并保留文字"
+            closeLabel={t("关闭并保留文字")}
             closeDescription={popoverCloseDescription}
           />
           <ComposerFileTray
@@ -1565,15 +1570,15 @@ export function Chat({
           <div className="composer-shell">
             {!!hasContext && <div className="composer-context">
               {draft.quote && <div className="composer-quote" data-answer={!!target || undefined}>
-                <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? "到子区查看原消息" : "定位原消息"}>
+                <button type="button" onClick={() => locateQuote(draft.quote!.id)} aria-description={composerOnly ? t("到子区查看原消息") : t("定位原消息")}>
                   <Icon name="reply" size={16} />
-                  <span>{target ? <strong>{stale ? "答复" : "将答复"}</strong> : "回复"} {label(draft.quote)} {replyPreview || "查看原消息"}</span>
+                  <span>{target ? <strong>{stale ? t("答复") : t("将答复")}</strong> : t("回复")} {label(draft.quote)} {replyPreview || t("查看原消息")}</span>
                 </button>
                 {target && <Button type="button" variant="link" onClick={() => {
                   storeDraft({ ...draft, ordinary: true, quote: target.automatic ? undefined : { ...draft.quote!, answer: undefined } });
                   textarea.current?.focus();
-                }}>作为普通消息</Button>}
-                <Button type="button" variant="icon" aria-label="取消引用" aria-description="取消回复对象，保留草稿正文和其他来源"
+                }}>{t("作为普通消息")}</Button>}
+                <Button type="button" variant="icon" aria-label={t("取消引用")} aria-description={t("取消回复对象，保留草稿正文和其他来源")}
                   onClick={() => {
                     storeDraft({ ...draft, ordinary: !!draft.quote?.answer, quote: undefined });
                     textarea.current?.focus();
@@ -1582,50 +1587,50 @@ export function Chat({
                 </Button>
               </div>}
               {target && (waitingForCard || questionChanged || expired || answeredHere) && <div className="mention-hint" role="status">
-                {answeredHere ? "原题已答复，草稿已保留。" : waitingForCard ? "原答复尚未确认，请在问题卡核对。" :
-                  expired ? "目标已到期，请重新选择。" : "问题已变化或暂时无法核对，请重新选择。"}
-                {waitingForCard && sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>定位原题</Button>}
+                {answeredHere ? t("原题已答复，草稿已保留。") : waitingForCard ? t("原答复尚未确认，请在问题卡核对。") :
+                  expired ? t("目标已到期，请重新选择。") : t("问题已变化或暂时无法核对，请重新选择。")}
+                {waitingForCard && sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>{t("定位原题")}</Button>}
               </div>}
               <ReferenceList items={barTaskReferences} onOpenTask={onOpenTask} onRemove={removeReferenceItem} />
-              {plainMention && <div className="mention-hint">未指定收件人，正文中的 @ 仅作文字。
-                <Button type="button" variant="link" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>选择收件人</Button>
+              {plainMention && <div className="mention-hint">{t("未指定收件人，正文中的 @ 仅作文字。")}
+                <Button type="button" variant="link" onClick={() => { openAtPicker(); textarea.current?.focus(); }}>{t("选择收件人")}</Button>
               </div>}
-              {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label="指定成员">
-                收件人{visibleRecipients.map(id =>
-                  <button type="button" key={id} aria-label={`移除收件人 ${recipientName(id)}`} data-invalid={invalid.includes(id)}
+              {!!visibleRecipients.length && <div className="composer-recipients" role="group" aria-label={t("指定成员")}>
+                {t("收件人")}{visibleRecipients.map(id =>
+                  <button type="button" key={id} aria-label={t("移除收件人 {0}", recipientName(id))} data-invalid={invalid.includes(id)}
                     onClick={() => removeRecipient(id)}>
-                    @{recipientName(id)}{invalid.includes(id) && !checkFailed && " 无法指定"}<Icon name="close" size={14} />
+                    @{recipientName(id)}{invalid.includes(id) && !checkFailed && t(" 无法指定")}<Icon name="close" size={14} />
                   </button>)}
-                {checkingRecipients && <span role="status">正在核对收件人…</span>}
+                {checkingRecipients && <span role="status">{t("正在核对收件人…")}</span>}
               </div>}
               {checkFailed && !pending && <div className="button-row">
-                <p role="alert">暂时无法核对收件人，消息尚未发送。</p>
-                <Button variant="secondary" type="button" onClick={() => setPolicyAttempt(n => n + 1)}>重新核对收件人</Button>
+                <p role="alert">{t("暂时无法核对收件人，消息尚未发送。")}</p>
+                <Button variant="secondary" type="button" onClick={() => setPolicyAttempt(n => n + 1)}>{t("重新核对收件人")}</Button>
               </div>}
-              {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">收件人{invalid.map(recipientName).join("、")}当前无法指定。</span>请移除或重新选择不可用的收件人。</p>}
+              {!checkFailed && !!invalid.length && <p role="alert"><span className="sr-only">{t("收件人{0}当前无法指定。", invalid.map(recipientName).join(t("、")))}</span>{t("请移除或重新选择不可用的收件人。")}</p>}
               {retryAnswer && !writing && <div className="pending-message" role="status">
-                <strong>待确认的原答复</strong>
+                <strong>{t("待确认的原答复")}</strong>
                 {sameQuestion && <Button type="button" variant="link" onClick={() => locateQuote(sameQuestion.source_message_id)}>
                   {questionSummary(sameQuestion.question)}
                 </Button>}
                 <p>{retryAnswer.text}</p>
-                <span>{answeredHere ? "原题已有答复，请到收件箱核对。" : expired ? "原题已过期，不能重试。" :
-                  retryBlocked ? "原题已变化，请到收件箱核对。" : "重试仅发送原答复，保留新草稿。"}</span>
+                <span>{answeredHere ? t("原题已有答复，请到收件箱核对。") : expired ? t("原题已过期，不能重试。") :
+                  retryBlocked ? t("原题已变化，请到收件箱核对。") : t("重试仅发送原答复，保留新草稿。")}</span>
               </div>}
               {failure && !original && <p role="alert">{failure}</p>}
             </div>}
-            {original && !writing && <section className="original-message" aria-label="待确认的原消息">
-              <header role="alert"><strong>{original.steer_turn_id ? "原补充" : "原消息"} 发送结果未知</strong>
-                <span>原请求只读，重试不含新草稿</span>
+            {original && !writing && <section className="original-message" aria-label={t("待确认的原消息")}>
+              <header role="alert"><strong>{original.steer_turn_id ? t("原补充") : t("原消息")} {t("发送结果未知")}</strong>
+                <span>{t("原请求只读，重试不含新草稿")}</span>
               </header>
               <div className="original-content" tabIndex={0}>
-                {original.queue_turn_id && <p>排队轮次 {original.queue_turn_id}</p>}
-                {original.steer_turn_id && <p>原运行 {original.steer_turn_id}</p>}
-                {!!original.recipient_member_ids?.length && <p>原收件人 {original.recipient_member_ids.map(recipientName).join("、")}</p>}
+                {original.queue_turn_id && <p>{t("排队轮次")} {original.queue_turn_id}</p>}
+                {original.steer_turn_id && <p>{t("原运行")} {original.steer_turn_id}</p>}
+                {!!original.recipient_member_ids?.length && <p>{t("原收件人")} {original.recipient_member_ids.map(recipientName).join(t("、"))}</p>}
                 {original.reply_to_message_id && <p className="original-reply">
-                  原回复对象 {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
+                  {t("原回复对象")} {originalQuote ? label(originalQuote) + " " + plainMessageExcerpt(originalQuote.content) : original.reply_to_message_id}
                 </p>}
-                {!!original.references?.length && <div role="group" aria-label="原引用，只读">
+                {!!original.references?.length && <div role="group" aria-label={t("原引用，只读")}>
                   <ReferenceList items={original.references} />
                 </div>}
                 <MessageContent content={original.content} path={path} onPreview={setPreview} />
@@ -1637,8 +1642,8 @@ export function Chat({
               <ComposerRichInput
                 textareaRef={textarea}
                 value={draft.content}
-                placeholder={!draft.content && (hasContext || hasFiles || writing) ? "写消息" : placeholder}
-                ariaLabel={composerOnly ? "子区消息" : "消息"}
+                placeholder={!draft.content && (hasContext || hasFiles || writing) ? t("写消息") : placeholder}
+                ariaLabel={composerOnly ? t("子区消息") : t("消息")}
                 ariaDescription={address}
                 ariaControls={picker ? pickerId : undefined}
                 ariaActiveDescendant={selected >= 0 ? `${pickerId}-${selected}` : undefined}
@@ -1676,24 +1681,24 @@ export function Chat({
               />
               <div className="composer-toolbar">
                 <div className="composer-file-wrap">
-                  {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label="添加附件"
+                  {direct ? <Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件")}
                     onClick={() => fileInput.current?.click()}><Icon name="plus" size={18} /></Button> :
                   <DropdownMenu
                     portal
                     placement="top"
                     align="start"
                     width={220}
-                    menuLabel="文件操作"
+                    menuLabel={t("文件操作")}
                     open={fileMenuOpen}
                     onOpenChange={setFileMenuOpen}
-                    trigger={<Button type="button" variant="icon" className="composer-add-button" aria-label="添加附件或引用文件、任务" data-tip="附件">
+                    trigger={<Button type="button" variant="icon" className="composer-add-button" aria-label={t("添加附件或引用文件、任务")} data-tip={t("附件")}>
                       <Icon name="plus" size={18} />
                     </Button>}
                     groups={[{
                       items: [
                         {
                           id: "attach",
-                          label: "添加附件",
+                          label: t("添加附件"),
                           icon: <Icon name="plus" size={15} />,
                           onSelect: () => {
                             textarea.current?.focus();
@@ -1702,7 +1707,7 @@ export function Chat({
                         },
                         {
                           id: "reference",
-                          label: "引用文件或任务",
+                          label: t("引用文件或任务"),
                           icon: <Icon name="file" size={15} />,
                           disabled: referencesFull,
                           describedBy: referencesFull ? referenceLimitId : undefined,
@@ -1710,20 +1715,20 @@ export function Chat({
                         },
                       ],
                     }]}
-                    footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label="引用上限">文件和任务合计最多 {maxReferences} 项，请先移除一个来源。</small> : undefined}
+                    footer={referencesFull ? <small id={referenceLimitId} role="status" aria-label={t("引用上限")}>{t("文件和任务合计最多 {0} 项，请先移除一个来源。", maxReferences)}</small> : undefined}
                   />}
                 </div>
-                <input ref={fileInput} type="file" multiple hidden aria-label="选择附件文件" onChange={event => {
+                <input ref={fileInput} type="file" multiple hidden aria-label={t("选择附件文件")} onChange={event => {
                   const input = event.currentTarget;
                   if (input.files?.length) onUpload(input.files);
                   input.value = "";
                 }} />
                 {elsewhere ? <Button type="button" key="resume" variant="link" className="composer-resume" disabled={editor.saving} onClick={editor.edit}>
-                  {retryAnswer ? "在此核对" : "在此作答"}
+                  {retryAnswer ? t("在此核对") : t("在此作答")}
                 </Button> : <Button type="submit" key="submit" variant="icon" className="composer-send" disabled={!canSend} aria-label={actionLabel}
-                  aria-description={`${address}。Enter 发送，Shift+Enter 换行`} data-tip={pending || writing || answering || taskReply.selected ? undefined : "发送"}>
+                  aria-description={t("{0}。Enter 发送，Shift+Enter 换行", address)} data-tip={pending || writing || answering || taskReply.selected ? undefined : t("发送")}>
                   {pending || writing || answering || taskReply.selected ? actionLabel : <>
-                    <span className="send-new-label" aria-hidden="true">发新消息</span>
+                    <span className="send-new-label" aria-hidden="true">{t("发新消息")}</span>
                     <Icon name="up" size={16} />
                   </>}
                 </Button>}
@@ -1744,7 +1749,7 @@ export function Chat({
     {branch && branchList && !readOnly && <NewDirectChat key={branchKey} list={branchList}
       branch={{ source: branch, title: direct?.title || channelName || destination, chat: direct }}
       returnFocus={() => focusMessageAction(branch.message_id)} close={() => setBranch(undefined)} />}
-    {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label="消息操作" groups={messageMenu.groups}
+    {messageMenu && <ContextMenu key={messageMenu.id} x={messageMenu.x} y={messageMenu.y} label={t("消息操作")} groups={messageMenu.groups}
       anchor={messageMenu.anchor} avoid={messageMenu.avoid} onClose={reason => {
         setMessageMenu(null);
         if (reason !== "dismiss") focusMessageAction(messageMenu.id);
@@ -1765,26 +1770,26 @@ function MessageQuote({ id, path, source, excerpt, quoted, label, locate }: {
 }) {
   const { data } = useQuery<{ items: Message[] }>(!quoted && source === "member" ? messageLookup(path) + "?message_id=" + encodeURIComponent(id) : "", 0);
   const original = quoted ?? data?.items?.find(item => item.id === id && item.source_kind === source && inChat(item, path));
-  return <button className="message-quote" aria-label={excerpt} aria-description={original ? `跳转到${label(original)}的原消息` : "跳转到原消息"}
+  return <button className="message-quote" aria-label={excerpt} aria-description={original ? t("跳转到{0}的原消息", label(original)) : t("跳转到原消息")}
     onClick={() => locate(id)}>
     {original ? <>
       <Avatar id={original.sender_id} kind={avatarKind(original.source_kind)} size={16} />
       <MemberName id={original.source_kind === "member" ? original.sender_id : undefined}>@{label(original)}</MemberName>
-    </> : source && <strong>{sourceLabels[source]}</strong>}
+    </> : source && <strong>{t(sourceLabels[source])}</strong>}
     <span>{excerpt}</span>
   </button>;
 }
 
-function MessageActions({ feedback, onCopy, onReply, children }: {
-  feedback: string; onCopy: () => void; onReply?: () => void; children: ReactNode;
+function MessageActions({ copied, onCopy, onReply, children }: {
+  copied?: boolean; onCopy: () => void; onReply?: () => void; children: ReactNode;
 }) {
   return <>
-    {feedback && <span role="status">{feedback}</span>}
-    {onReply && <Button type="button" variant="icon" onClick={onReply} aria-label="回复" data-tip="回复">
+    {copied !== undefined && <span role="status">{copied ? t("消息已复制") : t("复制失败，重试")}</span>}
+    {onReply && <Button type="button" variant="icon" onClick={onReply} aria-label={t("回复")} data-tip={t("回复")}>
       <Icon name="reply" size={16} />
     </Button>}
-    <Button type="button" variant="icon" onClick={onCopy} aria-label="复制消息" data-tip="复制">
-      <Icon name={feedback === "消息已复制" ? "check" : "copy"} size={16} />
+    <Button type="button" variant="icon" onClick={onCopy} aria-label={t("复制消息")} data-tip={t("复制")}>
+      <Icon name={copied ? "check" : "copy"} size={16} />
     </Button>
     {children}
   </>;
@@ -1805,7 +1810,7 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   const route = message.route;
   if (!route) return null;
 
-  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || "成员").join("、");
+  const names = route.recipient_member_ids?.map(id => memberNames.get(id)?.recipient || t("成员")).join(t("、"));
   const { text, explanation } = routeText(route, names, hasDecision, !!recovery, action);
   const canReroute = !readOnly && route.status === "unavailable" && !route.steer_state && !route.archived;
   const { outcomes, queue } = routeDelivery(route);
@@ -1816,17 +1821,17 @@ function MessageRouting({ message, recovery, hasDecision, action, members, membe
   if (!text && !showOutcomes && !recovery && !canReroute && !failed) return null;
   const endpoint = `${path}/${encodeURIComponent(message.id)}/reroute`;
   return <>
-    {(text || showOutcomes) && <div className="message-route" aria-label="消息路由状态" data-status={route.status} data-queue={queue}>
+    {(text || showOutcomes) && <div className="message-route" aria-label={t("消息路由状态")} data-status={route.status} data-queue={queue}>
       {text && <span>{text}</span>}
       {showOutcomes && <DeliveryOutcomes outcomes={outcomes} names={memberNames} />}
-      {explanation && <Disclosure key={explanation} variant="plain" label="安排详情"><p>{explanation}</p></Disclosure>}
+      {explanation && <Disclosure key={explanation} variant="plain" label={t("安排详情")}><p>{explanation}</p></Disclosure>}
     </div>}
     {recovery}
     {canReroute && <RerouteMessage key={route.failure_id ?? endpoint} endpoint={endpoint} failureId={route.failure_id}
       memberNames={memberNames} onRerouted={onRerouted}
       members={members.filter(member => !member.task_id || member.task_id === message.task_id)} />}
     {failed && onDeadLetters && <Button type="button" variant="link" className="message-decision" aria-haspopup="dialog"
-      onClick={event => onDeadLetters(event.currentTarget, message.id)}>查看死信</Button>}
+      onClick={event => onDeadLetters(event.currentTarget, message.id)}>{t("查看死信")}</Button>}
   </>;
 }
 
@@ -1854,7 +1859,7 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     (retryBody.failure_id === undefined || typeof retryBody.failure_id === "string" && !!retryBody.failure_id) &&
     (original === undefined || Array.isArray(original) && original.every(id => typeof id === "string" && !!id));
   const missing = !!recipient && !members.some(member => member.id === recipient);
-  const name = (id: string) => memberNames.get(id)?.recipient ?? "成员 " + id;
+  const name = (id: string) => memberNames.get(id)?.recipient ?? t("成员 {0}", id);
   useLayoutEffect(() => {
     if (!restore.current || busy) return;
     restore.current = false;
@@ -1865,7 +1870,7 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
     event.preventDefault();
     if (busy || !valid || !pending && missing) return;
     if (!readJournal() || previous()?.key !== pending?.key) {
-      setFailure("原安排记录已变化，请先到「写入待确认」核对。");
+      setFailure(t("原安排记录已变化，请先到「写入待确认」核对。"));
       return;
     }
     const body = retryBody ?? { failure_id: failureId, recipient_member_ids: recipient ? [recipient] : undefined };
@@ -1885,20 +1890,20 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
 
   if (!open) return <Button ref={trigger} type="button" variant="link" className="message-decision" aria-expanded={false}
     onClick={() => { restore.current = true; setOpen(true); }}>
-    {pending ? "核对原安排" : "重新安排"}
+    {pending ? t("核对原安排") : t("重新安排")}
   </Button>;
-  return <form className="ws-form message-reroute" aria-label="重新安排" onSubmit={reroute}>
-    {busy ? <p role="status">正在发送安排…</p> : pending ? valid ? <div>
-      <strong>安排结果待确认</strong>
-      <p>{original?.length ? "原请求收件人 " + original.map(name).join("、") : "原请求沿用上次安排"}</p>
-    </div> : <p role="alert">无法识别原请求，请到「写入待确认」核对。</p> : <>
-      <label>重新安排给<Select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
-        <option value="">沿用上次安排</option>
-        {missing && <option value={recipient} disabled>{name(recipient)}（不可用）</option>}
+  return <form className="ws-form message-reroute" aria-label={t("重新安排")} onSubmit={reroute}>
+    {busy ? <p role="status">{t("正在发送安排…")}</p> : pending ? valid ? <div>
+      <strong>{t("安排结果待确认")}</strong>
+      <p>{original?.length ? t("原请求收件人 {0}", original.map(name).join(t("、"))) : t("原请求沿用上次安排")}</p>
+    </div> : <p role="alert">{t("无法识别原请求，请到「写入待确认」核对。")}</p> : <>
+      <label>{t("重新安排给")}<Select ref={choice} name="recipient" value={recipient} onChange={event => setRecipient(event.target.value)}>
+        <option value="">{t("沿用上次安排")}</option>
+        {missing && <option value={recipient} disabled>{name(recipient)}{t("（不可用）")}</option>}
         {members.map(member => <option key={member.id} value={member.id}>{name(member.id)}</option>)}
       </Select></label>
-      <p className="muted">{missing ? "所选成员已不可用，请重新选择。" : recipient ?
-        `将这条消息改派给${name(recipient)}。` : "使用最近一次失败的安排重试这条消息。"}</p>
+      <p className="muted">{missing ? t("所选成员已不可用，请重新选择。") : recipient ?
+        t("将这条消息改派给{0}。", name(recipient)) : t("使用最近一次失败的安排重试这条消息。")}</p>
     </>}
     {failure && <p role="alert">{failure}</p>}
     <div className="button-row">
@@ -1907,8 +1912,8 @@ function RerouteMessage({ endpoint, failureId, members, memberNames, onRerouted 
         setRecipient("");
         setOpen(false);
         setFailure("");
-      }}>取消</Button>
-      {!busy && valid && <Button type="submit" variant="primary" size="sm" ref={confirm} disabled={!pending && missing}>{pending ? "重试原安排" : "确认安排"}</Button>}
+      }}>{t("取消")}</Button>
+      {!busy && valid && <Button type="submit" variant="primary" size="sm" ref={confirm} disabled={!pending && missing}>{pending ? t("重试原安排") : t("确认安排")}</Button>}
     </div>
   </form>;
 }

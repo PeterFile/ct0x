@@ -1,3 +1,5 @@
+import { useLocale } from "../../i18n";
+import { t } from "../../i18n/chat";
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { AdminMark, Avatar, MemberName } from "../../Avatar";
@@ -24,7 +26,7 @@ import { OpenTrace } from "../trace/OpenTrace";
 import "./live.css";
 
 const icons = { read: "file", write: "write", edit: "edit", command: "terminal", connector: "providers", tool: "settings" } as const;
-const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" };
+const toolStatus = { pending: "等待执行", running: "进行中", succeeded: "已完成", failed: "失败" } as const;
 
 type Stop = "pending" | "waiting" | { error: string };
 type Segment = {
@@ -62,18 +64,18 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   return tools.map(tool => {
     const { name, detail: target } = toolAction(tool);
     return <Disclosure key={tool.index} variant="plain" className="live-tool" data-state={tool.uncertain ? "uncertain" : tool.state}
-      aria-label={`工具操作 ${name} 第 ${tool.index} 项`} chevron={false} label={<>
+      aria-label={t("工具操作 {0} 第 {1} 项", name, tool.index)} chevron={false} label={<>
         <Icon name={icons[tool.kind]} size={16} />
         <span className="live-action">
           <span>{name}</span>
           {target && <span className="live-target">{target}</span>}
         </span>
-        <span className="live-tool-status">{tool.uncertain ? "结果待核对" : toolStatus[tool.state]}</span>
+        <span className="live-tool-status">{tool.uncertain ? t("结果待核对") : t(toolStatus[tool.state])}</span>
         <Icon name="down" size={14} />
       </>}>
-      <p>第 {tool.index} 项{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
-        {tool.state === "failed" && <>。请先在运行日志中核对影响，再重试。
-          {onLog && <Button type="button" variant="link" onClick={onLog}>查看本轮日志</Button>}
+      <p>{t("第 {0} 项", tool.index)}{tool.name && tool.name !== name && tool.name !== target && ` ${tool.name}`}
+        {tool.state === "failed" && <>{t("。请先在运行日志中核对影响，再重试。")}
+          {onLog && <Button type="button" variant="link" onClick={onLog}>{t("查看本轮日志")}</Button>}
         </>}
       </p>
     </Disclosure>;
@@ -82,11 +84,11 @@ function ToolRows({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
 
 function Tools({ tools, onLog }: { tools: LiveTool[]; onLog?: () => void }) {
   const completed = tools.filter(tool => tool.state === "succeeded");
-  return <div className="live-tools" role="group" aria-label="工具进度">
+  return <div className="live-tools" role="group" aria-label={t("工具进度")}>
     {completed.length > 0 && tools.length > 1 ? <>
       <Disclosure variant="plain" className="live-successes" chevron={false} label={<>
         <Icon name="check" size={16} />
-        <span>已完成 {completed.length} 项</span>
+        <span>{t("已完成 {0} 项", completed.length)}</span>
         <Icon name="down" size={14} />
       </>}>
         <ToolRows tools={completed} />
@@ -106,12 +108,12 @@ function RecentTools({ steps }: { steps: ReplySteps }) {
   const routine = (tool: LiveTool) => tool.state === "succeeded" && !tool.uncertain && tool.operation !== "propose_task_decision";
   const completed = tools.filter(routine);
   const visible = tools.filter(tool => !routine(tool));
-  const scope = `最近 ${tools.length} 项` + (tools.length < steps.count ? `，共记录 ${steps.count} 项` : "");
+  const scope = t("最近 {0} 项", tools.length) + (tools.length < steps.count ? t("，共记录 {0} 项", steps.count) : "");
   return <>
     {visible.length > 0 && <div className="live-tools"><ToolRows tools={visible} /></div>}
     {completed.length ? <Disclosure variant="plain" className="reply-recent"
       summaryProps={{ "aria-description": visible.length > 0 ? scope : undefined }}
-      label={visible.length > 0 ? `最近 ${tools.length} 项 另 ${completed.length} 项已完成` : scope}>
+      label={visible.length > 0 ? t("最近 {0} 项 另 {1} 项已完成", tools.length, completed.length) : scope}>
       <div className="live-tools"><ToolRows tools={completed} /></div>
     </Disclosure> : tools.length < steps.count && <p>{scope}</p>}
   </>;
@@ -134,7 +136,7 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
   const ms = steps.elapsed_ms;
   const elapsed = ms !== undefined && Number.isFinite(ms) && ms >= 0 ? duration(ms) : undefined;
   const long = steps.cropped || steps.count >= 100 || (elapsed?.length ?? 0) > 7;
-  const progress = <div className="reply-progress" role="group" aria-label="回复步骤">
+  const progress = <div className="reply-progress" role="group" aria-label={t("回复步骤")}>
     <button type="button" ref={trigger} className="reply-trace" aria-haspopup="dialog" data-long={long}
       aria-disabled={attempt > 0 || undefined} aria-busy={loading || undefined}
       onClick={() => { if (!attempt) setAttempt(1); }}
@@ -144,14 +146,14 @@ export function ReplyProgress({ message, steps, changes, memberLabel, waitingUnt
         event.stopPropagation();
         close();
       }}>
-      <span className="sr-only">查看追踪</span>
-      <span aria-hidden="true">追踪</span>
-      <span>{steps.cropped && "已记录 "}{steps.count} 个步骤{steps.cropped && "，部分省略"}</span>
-      {!!steps.failed && <span className="reply-failed">{steps.failed} 个失败</span>}
-      {!!steps.uncertain && <span className="reply-uncertain">{steps.uncertain} 个待核对</span>}
+      <span className="sr-only">{t("查看追踪")}</span>
+      <span aria-hidden="true">{t("追踪")}</span>
+      <span>{steps.cropped ? t("已记录 {0} 个步骤，部分省略", steps.count) : t("{0} 个步骤", steps.count)}</span>
+      {!!steps.failed && <span className="reply-failed">{t("{0} 个失败", steps.failed)}</span>}
+      {!!steps.uncertain && <span className="reply-uncertain">{t("{0} 个待核对", steps.uncertain)}</span>}
       {elapsed && <span>{elapsed}</span>}
       {statuses[steps.state] && <span>{statuses[steps.state]}</span>}
-      {waiting && !onQuestion && <span>等待回答</span>}
+      {waiting && !onQuestion && <span>{t("等待回答")}</span>}
       {inline && <Icon name="down" size={14} />}
     </button>
     {waiting && <RecentTools steps={steps} />}
@@ -185,7 +187,7 @@ function ReplyTrace({ message, steps, changes, memberLabel, trigger, onClose, on
     channelPath(data) === channelPath(message) && reply === message.id;
   const run = matched && data.receipt?.tools?.length === steps.count ? data : undefined;
   if (!run && (error || data)) return <p role="alert">
-    无法核对本轮步骤。<Button type="button" variant="link" aria-label="重试读取追踪" onClick={onRetry}>重试</Button>
+    {t("无法核对本轮步骤。")}<Button type="button" variant="link" aria-label={t("重试读取追踪")} onClick={onRetry}>{t("重试")}</Button>
   </p>;
   return run ? <OpenTrace trigger={trigger} run={run} files={{ record: changes }} memberLabel={memberLabel} onClose={onClose} /> : null;
 }
@@ -194,8 +196,8 @@ function StoppedReply({ run, path }: { run: LiveRunActivity; path: string }) {
   const { data, error } = useQuery<AgentRun>(`${api}/me/agent-runs/${encodeURIComponent(run.turn_id)}`, run.sequence);
   if (error || !data || data.id !== run.turn_id || data.member_id !== run.member_id || data.state !== run.state ||
       channelPath(data) !== path) return statuses.aborted;
-  if (data.reply_message_id || data.reply || data.messages?.length) return "已停止，本轮已有消息发出";
-  return data.activity_next_cursor ? statuses.aborted : "已停止，未完成的回复未发送";
+  if (data.reply_message_id || data.reply || data.messages?.length) return t("已停止，本轮已有消息发出");
+  return data.activity_next_cursor ? statuses.aborted : t("已停止，未完成的回复未发送");
 }
 
 type RunProps = {
@@ -205,7 +207,7 @@ type RunProps = {
 };
 
 export function runTarget(run: LiveRunActivity, member: string, parallel: boolean) {
-  return parallel ? `${member} ${run.attempt_id ? "任务 " + run.attempt_id : "聊天"}` : member;
+  return parallel ? `${member} ${run.attempt_id ? t("任务 ") + run.attempt_id : t("聊天")}` : member;
 }
 
 export function LiveStep({ run, target, member, fresh, waiting = false, roster = false, parallel = false }: {
@@ -215,16 +217,16 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
   const work = useContext(MemberWork);
   const [open, setOpen] = useState<boolean>();
   const dialog = useRef<HTMLDialogElement>(null);
-  const title = target + "的实时步骤";
+  const title = t("{0}的实时步骤", target);
   const status = liveStatusLabel(run, fresh, waiting);
   const tools = run.parts.flatMap(part => part.kind === "tool" ? [part.tool] : []);
   const current = status === phases.working || status === statuses.running
     ? tools.filter(tool => tool.state === "running").at(-1) ?? tools.filter(tool => tool.state === "pending").at(-1) ?? tools.at(-1)
     : undefined;
   const action = current && toolAction(current);
-  const label = current ? toolStatus[current.state] : status;
+  const label = current ? t(toolStatus[current.state]) : status;
   const failures = tools.filter(tool => tool.state === "failed").length;
-  const warning = fresh && failures && current?.state !== "failed" ? `${failures} 项失败` : undefined;
+  const warning = fresh && failures && current?.state !== "failed" ? t("{0} 项失败", failures) : undefined;
   const turn = progressKey(run);
   const step = fresh && !parallel && current && action?.detail
     ? JSON.stringify([turn, current.index, current.kind, current.state, action.name, action.detail]) : undefined;
@@ -250,11 +252,11 @@ export function LiveStep({ run, target, member, fresh, waiting = false, roster =
     </button>
     {open !== undefined && createPortal(<Dialog className="live-dialog" ref={dialog} title={title}
       open={open} onDismiss={() => setOpen(false)} onExitComplete={() => setOpen(undefined)}
-      icon={<Avatar id={run.member_id} size={24} />} closeLabel="关闭实时步骤">
-      <p role="status">本轮 {status}
+      icon={<Avatar id={run.member_id} size={24} />} closeLabel={t("关闭实时步骤")}>
+      <p role="status">{t("本轮")} {status}
         {fresh && tools.length > 0 && <span className={tools.length === 1 && !run.cropped ? "sr-only" : undefined}>
-          {` ${run.cropped ? "最近 " : ""}${tools.length} 个步骤`}</span>}
-        {fresh && failures > 0 && <span className="live-failures">{failures} 项失败</span>}
+          {run.cropped ? t(" 最近 {0} 个步骤", tools.length) : t(" {0} 个步骤", tools.length)}</span>}
+        {fresh && failures > 0 && <span className="live-failures">{t("{0} 项失败", failures)}</span>}
       </p>
       {fresh && tools.length > 0 && <Tools tools={tools} onLog={onLog} />}
     </Dialog>, document.body)}
@@ -286,23 +288,24 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
   steerMember?: string;
   steerEnabled?: boolean;
 }) {
-  const labels = useMemo(() => recipientNames([...names.values()]), [names]);
+  const locale = useLocale();
+  const labels = useMemo(() => recipientNames([...names.values()]), [names, locale]);
   const active = [...activity?.values() ?? []].filter(run => !run.closed);
   if (!active.length) return null;
-  return <section className="live-controls" aria-label="回复进度">
+  return <section className="live-controls" aria-label={t("回复进度")}>
     {active.map(run => {
       const record = names.get(run.member_id);
-      const member = labels.get(run.member_id)?.recipient ?? "成员";
+      const member = labels.get(run.member_id)?.recipient ?? t("成员");
       const parallel = active.some(other => other !== run && other.member_id === run.member_id);
       const target = runTarget(run, member, parallel);
       const assignment = run.attempt_id;
       const ambiguous = assignment && parallel && active.some(other => other !== run && other.member_id === run.member_id &&
         other.attempt_id?.slice(-4) === assignment.slice(-4));
-      const scope = assignment ? "任务 " + (assignment.length > 6 && !ambiguous ? "…" + assignment.slice(-4) : assignment) : "聊天";
+      const scope = assignment ? t("任务 ") + (assignment.length > 6 && !ambiguous ? "…" + assignment.slice(-4) : assignment) : t("聊天");
       const identity = <MemberName id={run.member_id}>{parallel ?
         <><span>{member}</span><span className="live-scope" data-full={ambiguous}>{scope}</span></> : member}</MemberName>;
       const stopping = stops.get(run.turn_id);
-      const stopLabel = stopping === "pending" ? "正在请求停止…" : "停止运行";
+      const stopLabel = stopping === "pending" ? t("正在请求停止…") : t("停止运行");
       const ongoing = stopping !== "waiting" && (run.state === "starting" || run.state === "running");
       return <div key={run.turn_id} className="live-progress" role="group" aria-label={target}>
         <ActiveAvatar member={record} id={run.member_id} name={member} size={22} />
@@ -313,14 +316,14 @@ export function RunControls({ activity, fresh, names, onSteer, steerMember, stee
             aria-busy={stopping === "pending"} disabled={stopping === "pending" || !fresh}
             onClick={() => void stop(run)}>
             <Icon name="stop" size={15} /><span className="live-action-full">{stopLabel}</span>
-            <span className="live-action-short">{stopping === "pending" ? "请求中…" : "停止"}</span>
+            <span className="live-action-short">{stopping === "pending" ? t("请求中…") : t("停止")}</span>
           </Button>
           {fresh && run.steerable && onSteer && (!steerMember || steerMember === run.member_id) &&
-            <Button type="button" variant="ghost" size="xs" className="live-steer" aria-label={`补充到${target}的当前回复`}
+            <Button type="button" variant="ghost" size="xs" className="live-steer" aria-label={t("补充到{0}的当前回复", target)}
               disabled={!steerEnabled || stopping === "pending"}
               onClick={() => onSteer(run)}>
-              <span className="live-action-full">补充到{target}的当前回复</span>
-              <span className="live-action-short">补充本轮</span>
+              <span className="live-action-full">{t("补充到{0}的当前回复", target)}</span>
+              <span className="live-action-short">{t("补充本轮")}</span>
             </Button>}
         </div>}
         {ongoing && typeof stopping === "object" && <p role="alert">{stopping.error}</p>}
@@ -338,10 +341,11 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
   onPreview: (reference: PreviewReference) => void;
 }) {
   const work = useContext(MemberWork);
-  const labels = useMemo(() => recipientNames([...names.values()]), [names]);
+  const locale = useLocale();
+  const labels = useMemo(() => recipientNames([...names.values()]), [names, locale]);
   function renderRun({ run, first, text, tools, receipt }: Segment) {
     const record = names.get(run.member_id);
-    const member = labels.get(run.member_id)?.recipient ?? "成员";
+    const member = labels.get(run.member_id)?.recipient ?? t("成员");
     const stopped = receipt?.discardedText && (run.state === "aborted" || run.state === "aborted_after_crash");
     const result = receipt && liveReceipt(run, receipt.reason);
     const generating = fresh && !run.closed && run.state === "running" && typeof stops.get(run.turn_id) !== "string"
@@ -357,13 +361,13 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
             <span className="message-author">
               <MemberName id={run.member_id} tinted>{member}</MemberName>
               {text && administratorId === run.member_id && <AdminMark />}
-              {text && generating && <small className="live-generating">生成中</small>}
-              {failed > 0 && <span className="live-failures">{failed} 项失败</span>}
+              {text && generating && <small className="live-generating">{t("生成中")}</small>}
+              {failed > 0 && <span className="live-failures">{t("{0} 项失败", failed)}</span>}
             </span>
           </span>
           <time dateTime={new Date(first.at).toISOString()}>{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>
-        {run.cropped && <small>仅显示最新片段</small>}
+        {run.cropped && <small>{t("仅显示最新片段")}</small>}
         {text && <StreamingMessage key={`${path}:${run.turn_id}:${first.order}`} active={generating} content={text} path={path} onPreview={onPreview} />}
         {tools.length > 0 && <Tools tools={tools} onLog={record && work && !work.readOnly ?
           () => work.onRun(record, run.turn_id, "timeline") : undefined} />}
@@ -372,7 +376,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
           {result.reason && <span className="live-reason">{result.reason}</span>}
           {run.state === "unknown" && record && work && !work.readOnly &&
             <Button type="button" variant="link" className="live-review" onClick={() => work.onRun(record, run.turn_id, "reconcile")}>
-              核对原运行
+              {t("核对原运行")}
             </Button>}
         </div>}
       </div>
@@ -387,7 +391,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
     while (next < runs.length && runs[next].slot === slot) next++;
     if (next > start) {
       const first = runs[start];
-      timeline.push(<section className="live-activity" aria-label="当前运行" key={`live:${first.run.turn_id}`}>
+      timeline.push(<section className="live-activity" aria-label={t("当前运行")} key={`live:${first.run.turn_id}`}>
         {runs.slice(start, next).map(renderRun)}
       </section>);
     }

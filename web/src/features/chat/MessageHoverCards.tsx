@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { isValidElement, useLayoutEffect, useRef, type ReactElement, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { spring } from "motion/react";
@@ -88,14 +89,14 @@ export function analyzeExternalLink(href: string, visibleText: string): External
     const targetHost = parsed.host.toLowerCase();
     const shownHost = shown.host.toLowerCase();
     if (shownHost !== targetHost) {
-      mismatchWarning = `显示域名（${shown.host}）与实际目标域名不一致`;
+      mismatchWarning = t("显示域名（{0}）与实际目标域名不一致", shown.host);
     } else if (candidate.explicitScheme && normalizeComparableUrl(shown) !== normalizeComparableUrl(parsed)) {
-      mismatchWarning = "显示链接与实际目标地址不一致";
+      mismatchWarning = t("显示链接与实际目标地址不一致");
     } else if (!candidate.explicitScheme) {
       const shownPath = shown.pathname === "/" && !shown.search && !shown.hash ? "" : `${shown.pathname}${shown.search}${shown.hash}`;
       const targetPath = parsed.pathname === "/" && !parsed.search && !parsed.hash ? "" : `${parsed.pathname}${parsed.search}${parsed.hash}`;
       if (shownPath && shownPath !== targetPath) {
-        mismatchWarning = "显示路径与实际目标地址不一致";
+        mismatchWarning = t("显示路径与实际目标地址不一致");
       }
     }
   }
@@ -118,7 +119,7 @@ function MemberPreviewBody({ member, displayName }: { member: Member; displayNam
   const metaParts = [
     member.provider_id,
     member.model,
-    member.lifecycle === "temporary" ? "临时成员" : "",
+    member.lifecycle === "temporary" ? t("临时成员") : "",
   ].filter(Boolean);
 
   return (
@@ -129,7 +130,7 @@ function MemberPreviewBody({ member, displayName }: { member: Member; displayNam
           <div className="msg-hover-title-row">
             <MemberName id={member.id} tinted>{displayName}</MemberName>
             <Badge size="sm" data-tone={active ? (tone === "neutral" ? undefined : tone) : undefined}>
-              {active ? action?.label ?? "空闲" : "已退出"}
+              {active ? action?.label ?? t("空闲") : t("已退出")}
             </Badge>
           </div>
           {member.role && <p className="msg-hover-desc">{member.role}</p>}
@@ -164,7 +165,7 @@ export function MemberHoverCard({
       placement="bottom"
       align="start"
       width={272}
-      aria-label={`成员预览 ${displayName}`}
+      aria-label={t("成员预览 {0}", displayName)}
       className="msg-hover-surface"
       trigger={trigger}
     >
@@ -182,18 +183,18 @@ function TaskPreviewBody({
   reference?: TaskReferenceItem;
   names?: RecipientNames;
 }) {
-  const title = task?.title ?? reference?.title ?? "任务";
+  const title = task?.title ?? reference?.title ?? t("任务");
   const state = task ? taskStatusState(task) : undefined;
   const summary = task?.description?.trim() || task?.preview?.excerpt?.trim() || "";
   const ownerEntry = task?.assignee_member_id ? names?.get(task.assignee_member_id) : undefined;
   const assignee = task
     ? !task.assignee_member_id
-      ? "待分派"
+      ? t("待分派")
       : !ownerEntry
-        ? "负责人不可用"
+        ? t("负责人不可用")
         : ownerEntry.active
           ? ownerEntry.recipient
-          : `${ownerEntry.recipient}（已退出）`
+          : t("{0}（已退出）", ownerEntry.recipient)
     : undefined;
   const revision = task?.revision ?? reference?.revision;
 
@@ -212,9 +213,9 @@ function TaskPreviewBody({
       </div>
       {summary && <p className="msg-hover-desc">{summary}</p>}
       <div className="msg-hover-meta">
-        {assignee && <span>负责人 {assignee}</span>}
-        {revision !== undefined && <span>版本 r{revision}</span>}
-        {!task && <span>已引用任务</span>}
+        {assignee && <span>{t("负责人")} {assignee}</span>}
+        {revision !== undefined && <span>{t("版本 r")}{revision}</span>}
+        {!task && <span>{t("已引用任务")}</span>}
       </div>
     </div>
   );
@@ -231,14 +232,14 @@ export function TaskHoverCard({
   names?: RecipientNames;
   trigger: ReactElement<React.HTMLAttributes<HTMLElement>>;
 }) {
-  const title = task?.title ?? reference?.title ?? "任务";
+  const title = task?.title ?? reference?.title ?? t("任务");
   return (
     <HoverCard
       portal
       placement="bottom"
       align="start"
       width={296}
-      aria-label={`任务预览 ${title}`}
+      aria-label={t("任务预览 {0}", title)}
       className="msg-hover-surface"
       trigger={trigger}
     >
@@ -267,7 +268,7 @@ function LinkDetails({ info, full }: { info: ExternalLinkAnalysis; full?: boolea
         </p>
       )}
       {info.insecure && (
-        <p className="msg-hover-note">未加密连接（http）</p>
+        <p className="msg-hover-note">{t("未加密连接（http）")}</p>
       )}
     </div>
   );
@@ -293,13 +294,13 @@ function LinkPreview({ info, origin, onClose }: {
   }, [layer.open, reduce, trigger]);
 
   return createPortal(
-    <Dialog {...layer} trigger={trigger} title="链接预览" closeLabel="关闭预览"
+    <Dialog {...layer} trigger={trigger} title={t("链接预览")} closeLabel={t("关闭预览")}
       className="msg-link-preview" icon={false} headingRef={title} initialFocus={title}
       style={{
         "--link-spring": linkSpring,
         transformOrigin: `calc(50% - 50vw + ${x}px) calc(50% - 50vh + ${y}px)`,
       } as React.CSSProperties}
-      footer={<a href={info.href} target="_blank" rel="noopener noreferrer">在新标签页打开<Icon name="external" size={14} /></a>}>
+      footer={<a href={info.href} target="_blank" rel="noopener noreferrer">{t("在新标签页打开")}<Icon name="external" size={14} /></a>}>
       <LinkDetails info={info} full />
     </Dialog>,
     document.body,
@@ -328,7 +329,7 @@ export function LinkHoverCard({
       align="start"
       width={304}
       disabled={!!origin}
-      aria-label={`外部链接预览 ${info.host}`}
+      aria-label={t("外部链接预览 {0}", info.host)}
       className="msg-hover-surface"
       trigger={anchor}
     >
@@ -338,8 +339,8 @@ export function LinkHoverCard({
   if (inPlan) return card;
   return <>
     {card}
-    <Button variant="icon" className="msg-link-trigger" aria-label={`预览链接 ${info.host}`}
-      aria-haspopup="dialog" data-tip="预览" onClick={event => {
+    <Button variant="icon" className="msg-link-trigger" aria-label={t("预览链接 {0}", info.host)}
+      aria-haspopup="dialog" data-tip={t("预览")} onClick={event => {
         const trigger = event.currentTarget;
         const box = trigger.getBoundingClientRect();
         setOrigin({

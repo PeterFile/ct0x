@@ -1,3 +1,4 @@
+import { t } from "../../i18n/workspace";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { errorText, request } from "../../api/client";
 import { projectChatWarning } from "./writeDetails";
@@ -19,8 +20,8 @@ const useRepositories = deferredView(() => import("./RepositorySettings"));
 
 function Repositories(props: RepositoryProps) {
   const { view, retry } = useRepositories();
-  if (view === null) return <AlertBanner size="sm" variant="danger" title="仓库设置载入失败。" action={{ label: "重新载入", onClick: retry }} />;
-  if (!view) return <p role="status">正在打开仓库设置…</p>;
+  if (view === null) return <AlertBanner size="sm" variant="danger" title={t("仓库设置载入失败。")} action={{ label: t("重新载入"), onClick: retry }} />;
+  if (!view) return <p role="status">{t("正在打开仓库设置…")}</p>;
   const Panel = view.default;
   return <Panel {...props} />;
 }
@@ -40,12 +41,12 @@ type Props = {
 };
 
 function memberLabel(member: Member, candidates: Member[]) {
-  const name = member.name || "成员";
-  const peers = candidates.filter(other => other.id !== member.id && (other.name || "成员") === name);
+  const name = member.name || t("成员");
+  const peers = candidates.filter(other => other.id !== member.id && (other.name || t("成员")) === name);
   if (!peers.length) return name;
   let n = 6;
   while (n < member.id.length && peers.some(other => other.id.slice(-n) === member.id.slice(-n))) n++;
-  return `${name} ${member.role || "成员"} ${member.id.slice(-n)}`;
+  return `${name} ${member.role || t("成员")} ${member.id.slice(-n)}`;
 }
 
 function ScopeHelp({ label, hint }: { label: string; hint: string }) {
@@ -59,7 +60,7 @@ function DefaultMember({ channel, path, current, selected, onSelect, busy, onAdd
   busy: boolean; onAdd?: () => void; memberRevision?: number;
 }) {
   const id = useId();
-  const hint = "默认接话人同时管理频道。改选不改变任务负责人。";
+  const hint = t("默认接话人同时管理频道。改选不改变任务负责人。");
   const issue = useId();
   const group = useRef<HTMLDivElement>(null);
   const [retry, setRetry] = useState(0);
@@ -69,42 +70,42 @@ function DefaultMember({ channel, path, current, selected, onSelect, busy, onAdd
   const roster = available.revision === revision ? available : undefined;
   const rules = "revision" in policy && policy.revision === revision ? policy : undefined;
   const error = roster?.error || rules?.error;
-  const placeholder = error ? "接话人读取失败" : "正在读取接话人";
+  const placeholder = error ? t("接话人读取失败") : t("正在读取接话人");
   const members = roster?.data;
   const ready = !error && members !== undefined && rules?.data !== undefined;
   const allowed = rules?.data?.allowed_worker_ids;
   const eligible = ready ? members.filter(member => member.project_id === channel.project_id && member.channel_id === channel.id &&
     member.status === "active" && !member.task_id && (!allowed?.length || allowed.includes(member.id))) : [];
   const previous = eligible.find(member => member.id === current);
-  const original = previous ? memberLabel(previous, eligible) : current ? "当前接话人不可用" : "尚未指定";
-  return <div ref={group} role="group" aria-label="接话人设置" tabIndex={-1} className="tree-default">
+  const original = previous ? memberLabel(previous, eligible) : current ? t("当前接话人不可用") : t("尚未指定");
+  return <div ref={group} role="group" aria-label={t("接话人设置")} tabIndex={-1} className="tree-default">
     <div className="ws-field">
       <div className="tree-member-label">
-        <label className="ws-field-label" htmlFor={id}>默认接话人</label>
-        <ScopeHelp label="接话人说明" hint={hint} />
+        <label className="ws-field-label" htmlFor={id}>{t("默认接话人")}</label>
+        <ScopeHelp label={t("接话人说明")} hint={hint} />
       </div>
       <Select id={id} name="default_chat_member_id" value={selected} aria-description={hint}
         disabled={busy || !eligible.length} onChange={event => onSelect(event.currentTarget.value)}>
         {!ready ? <option key={placeholder} disabled value={selected}>{placeholder}</option> : <>
           {!previous && <option value={current} disabled>{original}</option>}
           {selected !== current && !eligible.some(member => member.id === selected) &&
-            <option value={selected} disabled>原选择不可用，请重新选择</option>}
+            <option value={selected} disabled>{t("原选择不可用，请重新选择")}</option>}
           {eligible.map(member => <option key={member.id} value={member.id}>{memberLabel(member, eligible)}</option>)}
         </>}
       </Select>
     </div>
-    {ready && selected !== current && <small>改选前 {original}</small>}
+    {ready && selected !== current && <small>{t("改选前 {0}", original)}</small>}
     {error && <AlertBanner size="sm" variant="danger" title={<span id={issue}>
-      {roster?.error && <span>成员读取失败：{roster.error}</span>}
+      {roster?.error && <span>{t("成员读取失败：{0}", roster.error)}</span>}
       {roster?.error && rules?.error && <br />}
-      {rules?.error && <span>频道策略读取失败：{rules.error}</span>}
-    </span>} action={{ label: "重新读取接话人", describedBy: issue, disabled: busy, onClick: () => {
+      {rules?.error && <span>{t("频道策略读取失败：{0}", rules.error)}</span>}
+    </span>} action={{ label: t("重新读取接话人"), describedBy: issue, disabled: busy, onClick: () => {
       group.current?.focus({ preventScroll: true });
       setRetry(n => n + 1);
     } }} />}
     {ready && !eligible.length && <EmptyState compact announce={false}
-      title={onAdd ? "暂无可用接话人。请添加成员或检查频道名单。" : `暂无可用接话人。请到「${channel.name}」，点击顶部的频道成员头像组检查名单或添加成员。`}>
-      {onAdd && <Button type="button" variant="link" disabled={busy} onClick={onAdd}>添加成员</Button>}
+      title={onAdd ? t("暂无可用接话人。请添加成员或检查频道名单。") : t("暂无可用接话人。请到「{0}」，点击顶部的频道成员头像组检查名单或添加成员。", channel.name)}>
+      {onAdd && <Button type="button" variant="link" disabled={busy} onClick={onAdd}>{t("添加成员")}</Button>}
     </EmptyState>}
   </div>;
 }
@@ -114,7 +115,7 @@ export type ChannelDraft = Omit<ScopeUpdate, "archived">;
 function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation: Props["onMutation"],
   { onDismiss, drafts }: { onDismiss?: () => void; drafts?: Map<string, ChannelDraft> }) {
   const { type, target, path } = settings;
-  const kind = type === "project" ? "项目" : "频道";
+  const kind = type === "project" ? t("项目") : t("频道");
   const archived = !!target.archived_at;
   const editable = !parentArchived && !archived;
   const [localDraft, setLocalDraft] = useState<ChannelDraft>({});
@@ -167,8 +168,8 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
       onMutation(type);
       onDismiss?.();
     } catch (error) {
-      const action = body.archived == null ? "保存" : body.archived ? "归档" : "恢复";
-      setFailure(`${action}失败：${errorText(error)}`);
+      const action = body.archived == null ? t("保存") : body.archived ? t("归档") : t("恢复");
+      setFailure(t("{0}失败：{1}", action, errorText(error)));
     } finally {
       setBusy(false);
     }
@@ -188,7 +189,7 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
     if (type === "channel" && member !== current) {
       const select = form.querySelector("select");
       if (!select || select.disabled || select.value !== member || select.selectedOptions[0]?.disabled) {
-        return setFailure("请重新核对默认接话人。");
+        return setFailure(t("请重新核对默认接话人。"));
       }
       body.default_chat_member_id = member;
     }
@@ -199,14 +200,14 @@ function useScopeEditor(settings: Settings, parentArchived: boolean, onMutation:
   }
 
   function fields(onAdd?: () => void, memberRevision?: number) {
-    return parentArchived ? <p>所属项目已归档，频道历史只读。请先在项目设置中恢复项目。</p> :
-      archived ? <p>{kind}已归档，历史只读。恢复后可继续协作。</p> : <>
+    return parentArchived ? <p>{t("所属项目已归档，频道历史只读。请先在项目设置中恢复项目。")}</p> :
+      archived ? <p>{t("{0}已归档，历史只读。恢复后可继续协作。", kind)}</p> : <>
         <Input key="name" name="name" ref={field} value={name} required disabled={busy}
-          label={<span className="ws-field-label">名称<span className="ws-required" aria-hidden="true">*</span></span>}
-          error={invalid ? "请输入名称。" : undefined}
+          label={<span className="ws-field-label">{t("名称")}<span className="ws-required" aria-hidden="true">*</span></span>}
+          error={invalid ? t("请输入名称。") : undefined}
           onInvalid={event => { event.preventDefault(); requireName(); }}
           onValueChange={value => { setInvalid(false); change({ name: value }); }} />
-        <Input label={<span className="ws-field-label">简介</span>}
+        <Input label={<span className="ws-field-label">{t("简介")}</span>}
           name="description" value={description} disabled={busy} onValueChange={value => change({ description: value })} />
         {settings.type === "channel" && <DefaultMember channel={settings.target} path={path} current={current} selected={member} busy={busy}
           onSelect={value => change({ default_chat_member_id: value })} onAdd={onAdd} memberRevision={memberRevision} />}
@@ -230,7 +231,7 @@ export function ChannelSettings(props: ChannelSettingsProps) {
 function ChannelForm({ channel, path, parentArchived, onManage, onMutation, onOpenMembers, memberRevision, drafts }: ChannelSettingsProps) {
   const { fields, editable, busy, failure, dirty, save, confirmed, discard } =
     useScopeEditor({ type: "channel", target: channel, path }, parentArchived, onMutation, { drafts });
-  return <form className="ws-form" aria-label="频道设置" onSubmit={event => {
+  return <form className="ws-form" aria-label={t("频道设置")} onSubmit={event => {
     event.preventDefault();
     save(event.currentTarget);
   }}>
@@ -238,12 +239,12 @@ function ChannelForm({ channel, path, parentArchived, onManage, onMutation, onOp
     {editable && failure && <AlertBanner size="sm" variant="danger" title={failure} />}
     <div className="button-row">
       <Button type="button" variant="link" className="mr-auto" disabled={busy} aria-haspopup="dialog" onClick={onManage}>
-        {parentArchived ? "删除频道" : channel.archived_at ? "恢复与删除" : "归档与删除"}
+        {parentArchived ? t("删除频道") : channel.archived_at ? t("恢复与删除") : t("归档与删除")}
       </Button>
       {editable && <>
-        {confirmed && !dirty && <small role="status">已保存</small>}
-        {dirty && <Button type="button" variant="ghost" disabled={busy} onClick={discard}>放弃修改</Button>}
-        <Button type="submit" disabled={busy || !dirty} loading={busy}>保存</Button>
+        {confirmed && !dirty && <small role="status">{t("已保存")}</small>}
+        {dirty && <Button type="button" variant="ghost" disabled={busy} onClick={discard}>{t("放弃修改")}</Button>}
+        <Button type="submit" disabled={busy || !dirty} loading={busy}>{t("保存")}</Button>
       </>}
     </div>
   </form>;
@@ -251,7 +252,7 @@ function ChannelForm({ channel, path, parentArchived, onManage, onMutation, onOp
 
 export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers, onMutation, onDeleted }: Props) {
   const { type, target, path } = settings;
-  const kind = type === "project" ? "项目" : "频道";
+  const deleteLabel = type === "project" ? t("永久删除项目") : t("永久删除频道");
   const [confirmation, setConfirmation] = useState<string | undefined>(settings.confirm ? "" : undefined);
   const [leaving, setLeaving] = useState<"close" | "members" | "archive">();
   const [tab, setTab] = useState<"basic" | "repositories">("basic");
@@ -273,7 +274,7 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   const editing = listing && !!repositories.editor;
   const mismatch = !!confirmation && confirmation !== target.name;
   const reveal = !editable || name !== target.name || listing;
-  const archiveHint = dirty ? "归档不会保存上面的修改" : "归档后历史只读，可在此恢复";
+  const archiveHint = dirty ? t("归档不会保存上面的修改") : t("归档后历史只读，可在此恢复");
 
   useLayoutEffect(() => {
     const target = leaving ? modal.current?.querySelector<HTMLButtonElement>(".tree-discard button") :
@@ -323,54 +324,54 @@ export function ScopeSettings({ settings, parentArchived, onClose, onOpenMembers
   }}>
     {removing ? <>
       <div className="tree-delete-copy" id={info}>
-        <p>将永久删除{type === "project" ? "项目、全部频道及其中的消息、任务和附件" : "频道及其中的消息、任务和附件"}。</p>
-        <p>审计记录与本机项目目录会保留。</p>
-        {type === "project" && <p>{projectChatWarning}</p>}
+        <p>{type === "project" ? t("将永久删除项目、全部频道及其中的消息、任务和附件。") : t("将永久删除频道及其中的消息、任务和附件。")}</p>
+        <p>{t("审计记录与本机项目目录会保留。")}</p>
+        {type === "project" && <p>{t(projectChatWarning)}</p>}
       </div>
       <Input key="confirm" type="text" name="confirm_name" ref={field} required disabled={busy} autoComplete="off"
-        label={<span className="ws-field-label">输入名称 <strong className="scope-confirm-name">{target.name}</strong> 确认</span>}
-        aria-describedby={failure ? info + " " + issue : info} error={mismatch ? "请核对完整名称及首尾空格。" : undefined}
+        label={<span className="ws-field-label">{t("输入名称")} <strong className="scope-confirm-name">{target.name}</strong> {t("确认")}</span>}
+        aria-describedby={failure ? info + " " + issue : info} error={mismatch ? t("请核对完整名称及首尾空格。") : undefined}
         value={confirmation} onValueChange={value => { setConfirmation(value); setFailure(""); }} />
       {failure && <AlertBanner id={issue} size="sm" variant="danger" title={failure} />}
     </> : <>
       {fields(onOpenMembers && (() => leave("members")))}
       {failure && <AlertBanner size="sm" variant="danger" title={failure} />}
       <div className="tree-danger-row">
-        <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description="进入名称确认" onClick={() => {
+        <Button type="button" variant="ghost" className="danger-ghost" disabled={busy} aria-description={t("进入名称确认")} onClick={() => {
           setFailure("");
           setConfirmation("");
-        }}>永久删除{kind}</Button>
+        }}>{deleteLabel}</Button>
       </div>
     </>}
   </form>;
 
   const footer = leaving ? <div className="tree-discard">
-    <p role="alert">{leaving === "archive" ? "只归档，不保存本次修改。" : leaving === "members" ? "前往添加成员会放弃本次修改。" : "关闭会放弃未保存的修改。"}</p>
-    <Button type="button" variant="secondary" onClick={() => setLeaving(undefined)}>继续编辑</Button>
+    <p role="alert">{leaving === "archive" ? t("只归档，不保存本次修改。") : leaving === "members" ? t("前往添加成员会放弃本次修改。") : t("关闭会放弃未保存的修改。")}</p>
+    <Button type="button" variant="secondary" onClick={() => setLeaving(undefined)}>{t("继续编辑")}</Button>
     <Button type="button" variant="destructive" onClick={() => finish(leaving)}>
-      {leaving === "archive" ? "确认归档" : leaving === "members" ? "放弃并前往" : "放弃修改"}
+      {leaving === "archive" ? t("确认归档") : leaving === "members" ? t("放弃并前往") : t("放弃修改")}
     </Button>
   </div> : listing ? null : removing ? <>
-    <Button type="button" variant="secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>返回设置</Button>
-    <Button type="submit" form={form} variant="destructive" disabled={busy || confirmation !== target.name}>确认永久删除</Button>
+    <Button type="button" variant="secondary" disabled={busy} onClick={() => { setConfirmation(undefined); setFailure(""); }}>{t("返回设置")}</Button>
+    <Button type="submit" form={form} variant="destructive" disabled={busy || confirmation !== target.name}>{t("确认永久删除")}</Button>
   </> : <>
     {!parentArchived && <div className="tree-archive-controls">
       <Button type="button" variant="link" disabled={busy} aria-description={editable ? archiveHint : undefined}
-        onClick={() => leave("archive")}>{archived ? "恢复" : "归档"}</Button>
-      {editable && <ScopeHelp label="归档说明" hint={archiveHint} />}
+        onClick={() => leave("archive")}>{archived ? t("恢复") : t("归档")}</Button>
+      {editable && <ScopeHelp label={t("归档说明")} hint={archiveHint} />}
     </div>}
-    {editable && <Button type="submit" form={form} variant="primary" disabled={busy}>保存{kind}</Button>}
+    {editable && <Button type="submit" form={form} variant="primary" disabled={busy}>{type === "project" ? t("保存项目") : t("保存频道")}</Button>}
   </>;
 
   return <Dialog {...layer} className="scope-settings" ref={modal} icon={false}
-    title={<>{removing ? "永久删除" + kind : kind + "设置"}{!removing && reveal && <span>{target.name}</span>}</>}
-    trigger={settings.trigger} busy={busy} initialFocus={field} closeLabel={leaving ? false : editing ? "关闭仓库编辑" : "关闭弹窗"}
+    title={<>{removing ? deleteLabel : type === "project" ? t("项目设置") : t("频道设置")}{!removing && reveal && <span>{target.name}</span>}</>}
+    trigger={settings.trigger} busy={busy} initialFocus={field} closeLabel={leaving ? false : editing ? t("关闭仓库编辑") : t("关闭弹窗")}
     onDismiss={editing ? repositories.back : () => leave("close")} footer={footer}>
     <div inert={!!leaving}>
-      {showTabs && settings.type === "project" ? <Tabs label="项目设置" value={tab} onValueChange={setTab} focusPanel={false}
+      {showTabs && settings.type === "project" ? <Tabs label={t("项目设置")} value={tab} onValueChange={setTab} focusPanel={false}
         size="sm" items={[
-          { value: "basic", label: "基本设置", disabled: busy || editing, content: basic },
-          { value: "repositories", label: "Git 仓库", disabled: busy, content: <Repositories project={settings.target}
+          { value: "basic", label: t("基本设置"), disabled: busy || editing, content: basic },
+          { value: "repositories", label: t("Git 仓库"), disabled: busy, content: <Repositories project={settings.target}
             path={path + "/repositories"} navigation={repositories} busy={busy} setBusy={setBusy}
             onMutation={() => onMutation("project")} /> },
         ]} /> : basic}

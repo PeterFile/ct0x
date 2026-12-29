@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { pendingWrites } from "../../api/client";
 import type { BotConversation, Channel, ConversationIndex, DirectChat, Project } from "../../api/types";
+import { setLocale } from "../../i18n";
 import { stubDialogMethods } from "../../test/dialog";
 import { ProjectTree } from "./ProjectTree";
 import { writeDetails } from "./writeDetails";
@@ -43,6 +44,24 @@ function fixture(initial: ConversationIndex = { bots: [bot], items }, directChat
   const view = render(tree(initial));
   return { ...actions, direct, update: (next: ConversationIndex, error?: string) => view.rerender(tree(next, error)) };
 }
+
+it("英文会话导航保留频道、私聊原名和置顶分组，归档写入仍需核对原范围", async () => {
+  try {
+    await setLocale("en-US");
+    fixture();
+    expect(labels(group("Pinned"))).toEqual(["Direct chat 支线", "讨论 1"]);
+    expect(button("Subarea 计划")).toBeVisible();
+    expect(button("Projects")).toBeVisible();
+    const context = { projects: [{ ...projects[0], archived_at: created_at }] };
+    const write = { key: "original", path: "/api/v1/projects/p0", method: "PATCH" } as const;
+    expect(writeDetails({ ...write, body: { name: "恢复" } }, context)).toMatchObject({
+      action: "Edit", summary: "恢复", blocked: "The original scope was archived. Check the project or channel.",
+    });
+    expect(writeDetails({ ...write, body: { archived: false } }, context)).toMatchObject({ action: "Restore", blocked: "" });
+  } finally {
+    await setLocale("zh-CN");
+  }
+});
 
 it.each([0, 5, 8, 10, 15])("最近 %i 条按 5、10 和全部逐级浏览", total => {
   fixture({ bots: [], items: channelRows.slice(0, total) });

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/chat";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ApiError, errorText, pendingWrites, projectPath, request } from "../../api/client";
 import type { ExperienceInput, Message } from "../../api/types";
@@ -55,7 +56,7 @@ export function ExperienceSelection({ message, items, label, close, returnFocus 
     try {
       for (const item of pending) {
         if (!item.channel_id) {
-          setFailure({ item, reason: "缺少消息来源频道", unknown: false });
+          setFailure({ item, reason: t("缺少消息来源频道"), unknown: false });
           break;
         }
         const body: ExperienceInput = {
@@ -86,18 +87,18 @@ export function ExperienceSelection({ message, items, label, close, returnFocus 
     }
   }
 
-  return <Dialog {...layer} ref={dialog} className="collect-experience" title="收录项目经验" closeLabel={false}
+  return <Dialog {...layer} ref={dialog} className="collect-experience" title={t("收录项目经验")} closeLabel={false}
     busy={busy} onClose={returnFocus} onDismiss={() => { if (!active.current) layer.onDismiss(); }}
     footer={<>
-      {saved.length > 0 && <span role="status">已收录 {saved.length} 条项目经验</span>}
+      {saved.length > 0 && <span role="status">{t("已收录 {0} 条项目经验", saved.length)}</span>}
       {!done && <Button variant="secondary" disabled={busy} onClick={layer.onDismiss}>
-        {saved.length ? "关闭，保留已收录项" : "取消"}
+        {saved.length ? t("关闭，保留已收录项") : t("取消")}
       </Button>}
       <Button ref={primary} disabled={busy || !done && !pending.length} loading={busy} onClick={done ? layer.onDismiss : () => void save()}>
-        {done ? "完成" : busy ? "正在收录…" : `确认收录 ${pending.length} 条`}
+        {done ? t("完成") : busy ? t("正在收录…") : t("确认收录 {0} 条", pending.length)}
       </Button>
     </>}>
-    <p className="collect-hint">每条勾选的消息按原话保存，本频道成员可检索。<span>请勿收录凭据。</span></p>
+    <p className="collect-hint">{t("每条勾选的消息按原话保存，本频道成员可检索。")}<span>{t("请勿收录凭据。")}</span></p>
     <div className="collect-sources">
       {nearby.map(item => {
         const complete = saved.includes(item.id);
@@ -111,12 +112,12 @@ export function ExperienceSelection({ message, items, label, close, returnFocus 
           <span>
             {similar && <small>{label?.(item) ?? item.sender_id} <time dateTime={item.created_at}>{formatDateTime(item.created_at)}</time> #{item.sequence}</small>}
             {item.content}
-            {complete && <small>已收录</small>}
+            {complete && <small>{t("已收录")}</small>}
           </span>
         </label>;
       })}
     </div>
     {!!failures.length && <div role="alert">{failures.map(({ item, unknown, reason }) =>
-      <p key={item.id}>第 {nearby.indexOf(item) + 1} 条{unknown ? "收录结果未确认" : "收录失败"}：{reason}</p>)}</div>}
+      <p key={item.id}>{t("第 {0} 条{1}：{2}", nearby.indexOf(item) + 1, unknown ? t("收录结果未确认") : t("收录失败"), reason)}</p>)}</div>}
   </Dialog>;
 }

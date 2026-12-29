@@ -1,3 +1,4 @@
+import { t } from "../../i18n/members";
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { BotMemory, MemoryItem } from "../../api/botMemory";
 import { ApiError, errorText } from "../../api/client";
@@ -26,7 +27,7 @@ type Props = {
 };
 
 const labels = { problem: "问题", decision: "确认的结论", component: "适用组件",
-  applicable_version: "适用版本", conditions: "适用或失效条件" };
+  applicable_version: "适用版本", conditions: "适用或失效条件" } as const;
 
 function formFields(item: MemoryItem): PromotionFields {
   return { project_id: item.project_id ?? "", channel_id: item.channel_id ?? "", problem: "",
@@ -38,7 +39,8 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
 }) {
   function field(name: keyof typeof labels, rows?: number) {
     const required = name !== "conditions";
-    const props = { name, label: labels[name], "aria-label": labels[name], required,
+    const label = t(labels[name]);
+    const props = { name, label, "aria-label": label, required,
       value: draft[name] ?? "", autoComplete: "off", spellCheck: false,
       onValueChange: (value: string) => edit({ ...draft, [name]: value }) };
     return rows ? <Textarea rows={rows} autoGrow={false} {...props} /> : <Input {...props} />;
@@ -47,30 +49,30 @@ function PromotionForm({ source, draft, edit, scopes, disabled }: {
   const { project_id, channel_id } = draft;
   const unavailable = !loading && !error && (project_id && !projects.has(project_id) || channel_id && !channels?.has(channel_id));
   return <fieldset className="ws-form" disabled={disabled}>
-    <p className="document-purpose">只有下列字段会收录到所选频道，供后续对话参考。请先删去私密内容，原记忆不变。</p>
+    <p className="document-purpose">{t("只有下列字段会收录到所选频道，供后续对话参考。请先删去私密内容，原记忆不变。")}</p>
     <div className="memory-scopes">
-      <label className="ws-field">目标项目
+      <label className="ws-field">{t("目标项目")}
         <Select value={project_id} disabled={!!source.project_id || scopes.projectsLocked}
           onChange={event => edit({ ...draft, project_id: event.currentTarget.value, channel_id: "" })}>
-          <option value="">选择项目</option>
+          <option value="">{t("选择项目")}</option>
           {project_id && !projects.has(project_id) && <option disabled value={project_id}>{project_id}</option>}
           {[...projects].filter(([id]) => !source.project_id || source.project_id === id)
             .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Select>
       </label>
-      <label className="ws-field">目标频道
+      <label className="ws-field">{t("目标频道")}
         <Select value={channel_id} disabled={!!source.channel_id || loading || !!error || !channels}
           onChange={event => edit({ ...draft, channel_id: event.currentTarget.value })}>
-          <option value="">{project_id ? "选择频道" : "先选择项目"}</option>
+          <option value="">{project_id ? t("选择频道") : t("先选择项目")}</option>
           {channel_id && !channels?.has(channel_id) && <option disabled value={channel_id}>{channel_id}</option>}
           {channels && [...channels].filter(([id]) => !source.channel_id || source.channel_id === id)
             .map(([id, name]) => <option key={id} value={id}>{name}</option>)}
         </Select>
       </label>
     </div>
-    {loading && <p role="status">正在读取项目和频道…</p>}
-    {(error || unavailable) && <AlertBanner size="sm" variant="danger" title={error || "原项目或频道已不可用。"}
-      action={{ label: "重新读取范围", onClick: scopes.retry }} />}
+    {loading && <p role="status">{t("正在读取项目和频道…")}</p>}
+    {(error || unavailable) && <AlertBanner size="sm" variant="danger" title={error || t("原项目或频道已不可用。")}
+      action={{ label: t("重新读取范围"), onClick: scopes.retry }} />}
     {field("problem")}
     {field("decision", 4)}
     <div className="memory-scopes">{field("component")}{field("applicable_version")}</div>
@@ -84,14 +86,14 @@ function Destination({ preview }: { preview: PromotionPreview }) {
 
 function PublicFields({ preview }: { preview: PromotionPreview }) {
   function field(name: keyof typeof labels) {
-    return <div><dt>{labels[name]}</dt><dd><bdi>{preview[name] || "未填写"}</bdi></dd></div>;
+    return <div><dt>{t(labels[name])}</dt><dd><bdi>{preview[name] || t("未填写")}</bdi></dd></div>;
   }
   return <>
-    <h3><Destination preview={preview} /> 将收录以下内容</h3>
+    <h3><Destination preview={preview} />{t(" 将收录以下内容")}</h3>
     <dl className="promotion-fields">
       {field("problem")}{field("decision")}{field("component")}{field("applicable_version")}{field("conditions")}
     </dl>
-    <p className="document-purpose">撤销原记忆不会删除已确认的经验。如需停用，请到该频道的「项目经验」操作。</p>
+    <p className="document-purpose">{t("撤销原记忆不会删除已确认的经验。如需停用，请到该频道的「项目经验」操作。")}</p>
   </>;
 }
 
@@ -194,7 +196,7 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close 
     scopes.retry();
   }
 
-  return <section className="memory-promotion ws-stack" aria-label="提升为项目经验" ref={body} aria-busy={saving}
+  return <section className="memory-promotion ws-stack" aria-label={t("提升为项目经验")} ref={body} aria-busy={saving}
     onKeyDown={event => {
       if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       event.stopPropagation();
@@ -202,45 +204,45 @@ export function MemoryPromotion({ initial, disk, readError, reload, exit, close 
       event.preventDefault();
       cancel();
     }}>
-    <h3>提升为项目经验</h3>
-    {saved ? <p role="status">已提升为项目经验。可在 <Destination preview={step.preview} /> 的「项目经验」中查看或停用。</p> :
-      discard ? <p role="alert">{pending ? "写入结果尚未确认。退出后无法重试原请求，请先到目标频道核对项目经验。" :
-        "将放弃这份项目经验草稿，不会更改记忆或在频道留言。"}</p> : <>
+    <h3>{t("提升为项目经验")}</h3>
+    {saved ? <p role="status">{t("已提升为项目经验。可在 ")}<Destination preview={step.preview} />{t(" 的「项目经验」中查看或停用。")}</p> :
+      discard ? <p role="alert">{pending ? t("写入结果尚未确认。退出后无法重试原请求，请先到目标频道核对项目经验。") :
+        t("将放弃这份项目经验草稿，不会更改记忆或在频道留言。")}</p> : <>
       {preview ? <PublicFields preview={preview} /> :
         <PromotionForm source={source.item} draft={draft} scopes={scopes} disabled={step.kind === "loading"}
           edit={fields => { setDraft(fields); setStep({ kind: "edit" }); }} />}
-      <TechnicalFacts label="查看来源与目标标识" rows={[
-        ["Bot ID", source.bot], ["记忆 ID", source.item.id], ["来源版本", source.item.source_revision],
-        ["项目 ID", preview?.project_id ?? draft.project_id], ["频道 ID", preview?.channel_id ?? draft.channel_id],
+      <TechnicalFacts label={t("查看来源与目标标识")} rows={[
+        ["Bot ID", source.bot], [t("记忆 ID"), source.item.id], [t("来源版本"), source.item.source_revision],
+        [t("项目 ID"), preview?.project_id ?? draft.project_id], [t("频道 ID"), preview?.channel_id ?? draft.channel_id],
       ]} />
     </>}
     <footer className="ws-stack">
       {!discard && !saved && <>
         {preview && <p className="promotion-impact">{preview.notice ?
-          <>确认后，将在 <strong>#{preview.channel_name}</strong> 留下一条系统确认记录，不会唤醒成员。<bdi>{preview.notice}</bdi></> :
-          <>复用原始消息 <code>{preview.original_message_id}</code>，不会新增频道消息或唤醒成员。</>}</p>}
+          <>{t("确认后，将在 ")}<strong>#{preview.channel_name}</strong>{t(" 留下一条系统确认记录，不会唤醒成员。")}<bdi>{preview.notice}</bdi></> :
+          <>{t("复用原始消息 ")}<code>{preview.original_message_id}</code>{t("，不会新增频道消息或唤醒成员。")}</>}</p>}
         {"error" in step && step.error && <p role="alert">{step.error}
-          {pending ? "原请求仅在本次编辑期间保留。" : "草稿已保留，请核对后重新预览。"}</p>}
+          {pending ? t("原请求仅在本次编辑期间保留。") : t("草稿已保留，请核对后重新预览。")}</p>}
         {!pending && !saving && (readError ? <AlertBanner size="sm" variant="danger" title={readError}
-          action={{ label: "重新读取记忆", onClick: reload }} /> :
-          stale && <div role="alert">记忆已变更，草稿已保留。{latest ? <>
-            <bdi className="memory-text">最新记忆　{latest.content}</bdi>
+          action={{ label: t("重新读取记忆"), onClick: reload }} /> :
+          stale && <div role="alert">{t("记忆已变更，草稿已保留。")}{latest ? <>
+            <bdi className="memory-text">{t("最新记忆　{0}", latest.content)}</bdi>
             <Button type="button" variant="link" disabled={step.kind === "loading"} onClick={() => resume(latest)}>
-              保留草稿并按最新版本编辑</Button></> : "原条目已不可用，请复制草稿后取消。"}</div>)}
+              {t("保留草稿并按最新版本编辑")}</Button></> : t("原条目已不可用，请复制草稿后取消。")}</div>)}
       </>}
       <div className="button-row" key={discard ? "discard" : step.kind}>
-        {saved ? <Button ref={focus} onClick={close}>完成</Button> : discard ? <>
-          <Button variant="secondary" ref={focus} onClick={cancel}>继续编辑</Button>
-          <Button variant="destructive" onClick={close}>{pending ? "放弃重试并退出" : "放弃草稿"}</Button>
+        {saved ? <Button ref={focus} onClick={close}>{t("完成")}</Button> : discard ? <>
+          <Button variant="secondary" ref={focus} onClick={cancel}>{t("继续编辑")}</Button>
+          <Button variant="destructive" onClick={close}>{pending ? t("放弃重试并退出") : t("放弃草稿")}</Button>
         </> : <>
-          <Button variant="ghost" disabled={saving} onClick={cancel}>取消</Button>
-          {pending ? <Button ref={focus} onClick={confirm}>重试原请求</Button> : preview ? <>
+          <Button variant="ghost" disabled={saving} onClick={cancel}>{t("取消")}</Button>
+          {pending ? <Button ref={focus} onClick={confirm}>{t("重试原请求")}</Button> : preview ? <>
             <Button variant="secondary" ref={focus} disabled={saving}
-              onClick={() => setStep({ kind: "edit" })}>返回编辑</Button>
+              onClick={() => setStep({ kind: "edit" })}>{t("返回编辑")}</Button>
             <Button disabled={saving || blocked} onClick={confirm}>
-              {saving ? "正在提升…" : "确认提升"}</Button>
+              {saving ? t("正在提升…") : t("确认提升")}</Button>
           </> : <Button disabled={step.kind === "loading" || !valid || blocked} onClick={review}>
-            {step.kind === "loading" ? "正在预览…" : "预览提升"}</Button>}
+            {step.kind === "loading" ? t("正在预览…") : t("预览提升")}</Button>}
         </>}
       </div>
     </footer>

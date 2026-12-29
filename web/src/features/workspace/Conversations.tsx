@@ -1,3 +1,4 @@
+import { t } from "../../i18n/workspace";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { channelPath } from "../../api/client";
@@ -59,11 +60,11 @@ export function ConversationGroup({ label, icon, current, expanded, onToggle, co
         role: "button", tabIndex: 0, className: "tree-group-header tree-project-button",
         "aria-label": label, "aria-expanded": expanded, "aria-current": current ? "page" : undefined,
         ...count && { "data-unread": true },
-        "aria-description": count ? `${count} 条未读` : undefined,
+        "aria-description": count ? t("{0} 条未读", count) : undefined,
       }} label={<>
         <Icon name={icon} size={16} className="tree-project-icon" />
         <span>{label}</span>
-        {!!count && showCount && <small className="inbox-unread">未读 {count}</small>}
+        {!!count && showCount && <small className="inbox-unread">{t("未读 {0}", count)}</small>}
         <Icon name="down" size={14} className="tree-chevron" />
       </>}>
       <div className="tree-group-body" aria-hidden={!expanded}>{children}</div>
@@ -97,7 +98,7 @@ export function ConversationSearch({ projects, rows, bots, onProject, onOpen, on
   if (trigger) {
     for (const { id, name, archived_at, unassigned } of projects ?? []) {
       if (archived_at || unassigned || !match(name)) continue;
-      matches.push({ key: "project-" + id, label: name, detail: "项目", icon: <Icon name="folder" size={16} />, open: () => onProject(id) });
+      matches.push({ key: "project-" + id, label: name, detail: t("项目"), icon: <Icon name="folder" size={16} />, open: () => onProject(id) });
     }
     for (const bot of bots) {
       if (!match(bot.name)) continue;
@@ -107,7 +108,7 @@ export function ConversationSearch({ projects, rows, bots, onProject, onOpen, on
       const { channel, chat, project } = row;
       const label = channel ? channel.name : chat.title;
       if (!match(label) && !match(project?.name) && !match(chat?.bot_name)) continue;
-      matches.push({ key: row.path, label, detail: chat ? [chat.branch ? "分支" : "私聊", chat.bot_name, project?.name].filter(Boolean).join(" · ") : project.name,
+      matches.push({ key: row.path, label, detail: chat ? [chat.branch ? t("分支") : t("私聊"), chat.bot_name, project?.name].filter(Boolean).join(" · ") : project.name,
         icon: chat && <BotPortrait bot={{ id: chat.bot_id, avatar: chat.bot_avatar }} size={20} />,
         open: () => onOpen(row) });
     }
@@ -130,12 +131,12 @@ export function ConversationSearch({ projects, rows, bots, onProject, onOpen, on
       setSelection(undefined);
       setQuery("");
       composing.current = false;
-    }}><Icon name="search" size={15} />搜索</Button>
-    {createPortal(<DialogSurface className="ui-dialog tree-search" aria-label="搜索会话" open={!!trigger}
+    }}><Icon name="search" size={15} />{t("搜索")}</Button>
+    {createPortal(<DialogSurface className="ui-dialog tree-search" aria-label={t("搜索会话")} open={!!trigger}
       trigger={trigger} initialFocus={input} onDismiss={() => setTrigger(undefined)}>
       <header>
         <Input ref={input} role="combobox" aria-expanded={true} aria-controls={listId} aria-autocomplete="list"
-          aria-label="搜索项目、频道或 Bot" placeholder="搜索项目、频道或 Bot" autoComplete="off"
+          aria-label={t("搜索项目、频道或 Bot")} placeholder={t("搜索项目、频道或 Bot")} autoComplete="off"
           aria-activedescendant={activeId} leadingIcon={<Icon name="search" size={16} />} value={query}
           onValueChange={value => { setQuery(value); setSelection(undefined); }}
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
@@ -153,16 +154,16 @@ export function ConversationSearch({ projects, rows, bots, onProject, onOpen, on
               setSelection(matches[(next + matches.length) % matches.length].key);
             }
           }} />
-        <Button type="button" variant="icon" aria-label="关闭搜索" onClick={() => setTrigger(undefined)}><Icon name="close" size={16} /></Button>
+        <Button type="button" variant="icon" aria-label={t("关闭搜索")} onClick={() => setTrigger(undefined)}><Icon name="close" size={16} /></Button>
       </header>
-      <div id={listId} role="listbox" aria-label="搜索结果">
+      <div id={listId} role="listbox" aria-label={t("搜索结果")}>
         {matches.map((item, index) => <button type="button" role="option" tabIndex={-1} key={item.key} id={listId + "-" + index}
           aria-label={item.label + " " + item.detail} aria-selected={active === index} onClick={() => choose(item)}>
           {item.icon}<span>{item.label}</span><small>{item.detail}</small>
         </button>)}
       </div>
-      {error ? <p role="alert">{error}</p> : loading ? <p role="status">正在读取会话…</p> :
-        !current && <EmptyState compact variant="no-results" className="tree-empty" title={term ? "没有匹配的结果" : "暂无项目、会话或 Bot"} />}
+      {error ? <p role="alert">{error}</p> : loading ? <p role="status">{t("正在读取会话…")}</p> :
+        !current && <EmptyState compact variant="no-results" className="tree-empty" title={term ? t("没有匹配的结果") : t("暂无项目、会话或 Bot")} />}
     </DialogSurface>, document.body)}
   </>;
 }

@@ -1,3 +1,4 @@
+import { t } from "../../i18n/members";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { handleMenuKey } from "../../ui/menuKeys";
@@ -21,10 +22,10 @@ export function ActiveAvatar({ member, id, name, size, bodyTurn }: {
   const work = useContext(MemberWork);
   const action = actions.get(id) ?? fallback;
   const hint = name + " " + (action.detail ?? action.label);
-  const tip = name + " 整体活动 " + (action.detail ?? action.label);
+  const tip = t("{0} 整体活动 {1}", name, action.detail ?? action.label);
   if (member && member.id === id && work) return <MemberMenu member={member} activity={quiet ? undefined : action}
     live={{ hint, size, tip }} onRecipient={() => work.onMention(id)} />;
-  return <span className="active-avatar" role="img" aria-label={hint} aria-description="成员整体活动" data-action={hint} tabIndex={0}>
+  return <span className="active-avatar" role="img" aria-label={hint} aria-description={t("成员整体活动")} data-action={hint} tabIndex={0}>
     <Avatar id={id} mood={quiet ? undefined : action.mood} size={size} />
   </span>;
 }
@@ -45,7 +46,7 @@ export function MemberNameTrigger({ member, onRecipient, children, className, di
 export function MemberProfileTrigger({ member, children, label }: { member: Member; children: ReactNode; label?: string }) {
   const work = useContext(MemberWork);
   return <MemberMenu member={member} onRecipient={() => work?.onMention(member.id)} nameTrigger={children}
-    profileLabel={label ?? `查看成员 ${member.name}`} />;
+    profileLabel={label ?? t("查看成员 {0}", member.name)} />;
 }
 
 type MenuProps = {
@@ -69,7 +70,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
   const menu = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const { identifier } = useIdentity(member.id);
-  const name = displayName || (member.name?.trim() || "成员") + (identifier ? " " + identifier : "");
+  const name = displayName || (member.name?.trim() || t("成员")) + (identifier ? " " + identifier : "");
   const identity = member.role ? `${name} ${member.role}` : name;
   const hint = live?.tip ?? activity?.detail ?? activity?.label;
   const enabled = !!profileLabel || member.status === "active";
@@ -152,7 +153,7 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
       && !menu.current?.contains(event.relatedTarget) && !inSubmenu(event.relatedTarget)) setOpen(false);
   }}>
     <button type="button" className={isName ? "member-name-trigger" : live ? "active-avatar" : "member-avatar"} ref={trigger} disabled={!enabled}
-      aria-label={profileLabel ?? (isName ? `查看成员 ${identity}` : `成员头像 ${identity}`)}
+      aria-label={profileLabel ?? (isName ? t("查看成员 {0}", identity) : t("成员头像 {0}", identity))}
       aria-description={hint} data-action={!isName && !open && !contextMenu ? live?.hint ?? hint : undefined}
       aria-haspopup="menu" aria-expanded={(open && enabled) || (!!contextMenu && canMention)}
       onPointerEnter={!isName ? event => {
@@ -212,8 +213,8 @@ function MemberMenu({ member, onRecipient, activity, size, live, nameTrigger, cl
       anchor={trigger.current}
       x={contextMenu.x}
       y={contextMenu.y}
-      label={`${identity} 快捷操作`}
-      groups={[[{ id: "mention", label: "提及", icon: "at", onSelect: onRecipient }]]}
+      label={t("{0} 快捷操作", identity)}
+      groups={[[{ id: "mention", label: t("提及"), icon: "at", onSelect: onRecipient }]]}
       onClose={reason => {
         setContextMenu(null);
         if (reason === "escape") trigger.current?.focus({ preventScroll: true });
