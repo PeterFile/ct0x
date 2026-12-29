@@ -13,7 +13,10 @@ import "./remote-access.css";
 
 type Device = { id: string; name: string; last_seen?: string; workspace?: boolean };
 type Invitation = { invitation_id: string; qr: string; expires_at: string };
-type PublicAccess = { enabled: boolean; restart_pending?: boolean; bootstrap?: string; stun?: string; error?: string };
+type PublicAccess = {
+  enabled: boolean; restart_pending?: boolean; bootstrap?: string; stun?: string; error?: string;
+  relay?: boolean; epoch?: string;
+};
 type Status = {
   enabled: boolean;
   public?: PublicAccess;
@@ -29,6 +32,8 @@ type Status = {
 type Command =
   | { action: "enable"; interface: string }
   | { action: "enable_public"; bootstrap: string; stun: string; acknowledge: true }
+  | { action: "allow_relay"; relay: string; epoch: string; acknowledge: true }
+  | { action: "disable_relay"; epoch: string }
   | { action: "disable_public" }
   | { action: "disable" | "invite" | "allow_terminal" | "deny_terminal" }
   | { action: "cancel"; invitation_id: string }
@@ -90,13 +95,65 @@ function validEndpoint(value: string) {
   return match && Number(match[2]) <= 65535 && match[1].split(".").every(part => Number(part) <= 255 && String(Number(part)) === part);
 }
 
-function PublicConnection({ config, busy, canEnable, change }: {
+function validNode(address: string) {
+  return address.startsWith("tcp://") && validEndpoint(address.slice(6));
+}
+
+type PublicProps = {
   config: PublicAccess; busy: boolean; canEnable: boolean; change: (command: Command) => void;
-}) {
+};
+
+function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
+  const [draft, setDraft] = useState<{ relay: string; acknowledge: boolean }>();
+  const relay = draft?.relay.trim() ?? "";
+  const valid = validNode(relay);
+  const { epoch } = config;
+  return <section className="ws-stack remote-public" aria-label="自管中继">
+    <div className="remote-access-row">
+      <div>
+        <h2>自管中继 <Badge size="sm" dot tone={!config.relay ? "neutral" : config.error ? "warning" : "success"}>
+          {config.relay ? "已允许" : "未允许"}
+        </Badge></h2>
+        {config.relay ? <p>优先使用局域网，再尝试公网直连。直连失败时只通过指定节点转发，不使用第三方中继。</p> :
+          <p>引导节点只协助建立直连。若要在直连失败时转发业务，请单独指定并授权自己的节点。</p>}
+      </div>
+      {config.relay ? <Button variant="secondary" size="sm" disabled={busy}
+        onClick={() => change(epoch ? { action: "disable_relay", epoch } : { action: "disable_public" })}>撤销中继并关闭公网</Button> :
+        !draft && <Button variant="secondary" size="sm" disabled={!canEnable}
+          onClick={() => setDraft({ relay: "", acknowledge: false })}>设置自管中继</Button>}
+    </div>
+    {config.relay && <>
+      {config.error && <AlertBanner variant="warning" title={config.error} />}
+      <div>自管中继地址<code dir="ltr">{config.bootstrap}</code></div>
+    </>}
+    {draft && <Input label="自管中继地址" placeholder="tcp://公网IPv4:端口" value={draft.relay}
+      autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!canEnable}
+      onValueChange={value => setDraft({ relay: value, acknowledge: false })}
+      error={draft.acknowledge && !valid ? "请按 tcp://公网IPv4:端口 填写自管中继地址。" : undefined} />}
+    {draft && <p>授权后将断开现有公网连接，停用原引导节点和 STUN。仅在直连失败时使用指定节点，不使用第三方中继。</p>}
+    {(draft || config.relay) && <>
+      <p>业务内容端到端加密。中继可看到双方的公网 IP、端口、连接时间和流量大小。节点和流量费用由你承担。</p>
+      <p>请让已配对设备回到局域网更新配置。撤销中继会关闭公网访问，不恢复原引导节点，局域网访问不受影响。</p>
+    </>}
+    {draft && epoch && <>
+      <label className="remote-access-match"><input type="checkbox" checked={draft.acknowledge} disabled={!canEnable}
+        onChange={event => setDraft({ ...draft, acknowledge: event.currentTarget.checked })} />我确认该节点由我管理，同意转发加密业务并承担费用</label>
+      <div className="button-row">
+        <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
+        <Button disabled={!canEnable || !draft.acknowledge || !valid} onClick={() => {
+          setDraft({ ...draft, acknowledge: false });
+          change({ action: "allow_relay", relay, epoch, acknowledge: true });
+        }}>允许自管中继</Button>
+      </div>
+    </>}
+  </section>;
+}
+
+function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
   const [draft, setDraft] = useState<{ bootstrap: string; stun: string; acknowledge: boolean }>();
   const bootstrap = draft?.bootstrap.trim() ?? "";
   const stun = draft?.stun.trim() ? draft.stun.split(",").map(value => value.trim()) : [];
-  const validNode = bootstrap.startsWith("tcp://") && validEndpoint(bootstrap.slice(6));
+  const validBootstrap = validNode(bootstrap);
   const validStun = stun.length <= 2 && stun.every(validEndpoint);
   const paused = config.restart_pending;
   const configured = config.enabled || paused;
@@ -120,11 +177,11 @@ function PublicConnection({ config, busy, canEnable, change }: {
       <div>引导节点<code dir="ltr">{config.bootstrap}</code></div>
       {config.stun && <div>自管 STUN<code dir="ltr">{config.stun}</code></div>}
     </>}
-    {(config.enabled || draft) && <p>开启或更换节点后，请让已配对设备回到局域网更新配置。更换节点需先关闭公网直连。</p>}
+    {(config.enabled || draft) && <p>开启或更换节点后，请让已配对设备回到局域网更新配置。更换引导节点需先关闭公网直连。</p>}
     {draft && <>
       <Input label="引导节点" placeholder="tcp://公网IPv4:端口" value={draft.bootstrap} autoComplete="off" autoCapitalize="none"
         spellCheck={false} disabled={!canEnable} onValueChange={value => setDraft({ ...draft, bootstrap: value, acknowledge: false })}
-        error={draft.acknowledge && !validNode ? "请按 tcp://公网IPv4:端口 填写引导节点。" : undefined} />
+        error={draft.acknowledge && !validBootstrap ? "请按 tcp://公网IPv4:端口 填写引导节点。" : undefined} />
       <Input label="自管 STUN（可选）" placeholder="公网IPv4:端口" value={draft.stun} autoComplete="off" spellCheck={false}
         disabled={!canEnable} onValueChange={value => setDraft({ ...draft, stun: value, acknowledge: false })}
         hint="可填一到两个 TCP STUN 地址，用英文逗号分隔。"
@@ -134,13 +191,23 @@ function PublicConnection({ config, busy, canEnable, change }: {
         onChange={event => setDraft({ ...draft, acknowledge: event.currentTarget.checked })} />我已了解并同意共享上述网络信息</label>
       <div className="button-row">
         <Button variant="ghost" disabled={busy} onClick={() => setDraft(undefined)}>取消</Button>
-        <Button disabled={!canEnable || !draft.acknowledge || !validNode || !validStun} onClick={() => {
+        <Button disabled={!canEnable || !draft.acknowledge || !validBootstrap || !validStun} onClick={() => {
           setDraft({ ...draft, acknowledge: false });
           change({ action: "enable_public", bootstrap, stun: stun.join(","), acknowledge: true });
         }}>开启公网直连</Button>
       </div>
     </>}
   </section>;
+}
+
+function PublicConnection(props: PublicProps) {
+  const { config } = props;
+  const enabled = config.enabled && !config.restart_pending;
+  if (enabled && config.relay) return <RelayConnection {...props} />;
+  return <>
+    <DirectConnection {...props} />
+    {enabled && config.epoch?.trim() && <RelayConnection key={config.epoch} {...props} />}
+  </>;
 }
 
 export function RemoteAccess() {
@@ -241,7 +308,7 @@ export function RemoteAccess() {
               {waiting ? "等待恢复" : status.enabled ? "已开启" : "已关闭"}
             </Badge></h2>
             <p>配对时选择只读或允许操作工作区。更改权限需要移除设备并重新配对。</p>
-            {status.enabled && <p>关闭后将同时关闭公网直连，断开所有远程连接，保留已配对的设备。</p>}
+            {status.enabled && <p>关闭后将同时关闭公网访问，断开所有远程连接，保留已配对的设备。</p>}
           </div>
           <Switch aria-label="局域网访问" checked={status.enabled} disabled={busy || !status.enabled && (!ready || !!readError)}
             onCheckedChange={on => change(on ? { action: "enable", interface: network } : { action: "disable" })} />

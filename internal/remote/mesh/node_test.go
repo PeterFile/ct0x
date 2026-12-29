@@ -156,12 +156,17 @@ func (l *loopback) probe(ctx context.Context, o platform.TCPConnectOptions) (net
 
 func startBootstrap(t *testing.T) *net.TCPAddr {
 	t.Helper()
-	ctx := t.Context()
-	started := time.Now()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
+	return serveBootstrap(t, listener)
+}
+
+func serveBootstrap(t *testing.T, listener net.Listener) *net.TCPAddr {
+	t.Helper()
+	ctx := t.Context()
+	started := time.Now()
 	t.Cleanup(func() { listener.Close() })
 	discovery := &loopback{discovery: listener}
 	boot, err := et.New(ctx, et.Options{Platform: platform.Services{Sockets: discovery, DNS: &network{}, Environment: &network{}}})
@@ -204,6 +209,11 @@ func openPair(t *testing.T, ctx context.Context, bootstrap *net.TCPAddr, stun st
 	t.Helper()
 	g := newGrant()
 	g.STUN = stun
+	return openPairWithGrant(t, ctx, bootstrap, g, stun == "")
+}
+
+func openPairWithGrant(t *testing.T, ctx context.Context, bootstrap *net.TCPAddr, g Grant, direct bool) (*Node, *Node, *loopback, *loopback) {
+	t.Helper()
 	e, err := validate(g)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +230,7 @@ func openPair(t *testing.T, ctx context.Context, bootstrap *net.TCPAddr, stun st
 		}
 	})
 	clientnet := &loopback{bootstrap: bootstrap, public: dIP, peer: hIP, stun: e.stun, punch: make(chan netip.AddrPort, 1)}
-	if stun == "" {
+	if direct {
 		clientnet.server = hostnet.server
 	}
 	g.Address = "10.134.56.2"

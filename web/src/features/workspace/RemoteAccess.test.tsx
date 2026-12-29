@@ -13,6 +13,8 @@ const confirmed = () => new Response(null, { status: 204 });
 const privateOnly = { ...enabled, public: { enabled: false } };
 const bootstrap = "tcp://203.0.113.10:11010";
 const stun = "198.51.100.3:3478,198.51.100.4:3478";
+const relay = "tcp://203.0.113.11:11010";
+const direct = { ...enabled, terminal_control: false, public: { enabled: true, bootstrap, stun, epoch: "first" } };
 
 afterEach(() => {
   vi.useRealTimers();
@@ -90,6 +92,100 @@ it("不向主机提交带凭证的节点或多余的 STUN 地址，失败后不�
   expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
     { action: "enable_public", bootstrap, stun: "", acknowledge: true },
   ]);
+});
+
+it("单独授权自管中继只提交指定节点，撤销时关闭公网，保留局域网和终端原权限", async () => {
+  const allowed = { ...direct, public: { enabled: true, relay: true, bootstrap: relay, epoch: "second" } };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(direct))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json(allowed))
+    .mockResolvedValueOnce(confirmed()).mockResolvedValueOnce(Response.json({ ...privateOnly, terminal_control: false }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
+  const node = screen.getByLabelText("自管中继地址");
+  const consent = screen.getByRole("checkbox", { name: /我确认该节点由我管理/ });
+  expect(node).toHaveValue("");
+  expect(consent).not.toBeChecked();
+  expect(screen.getByText(/停用原引导节点和 STUN/)).toBeVisible();
+  expect(screen.getByText(/流量大小/)).toHaveTextContent("费用由你承担");
+  expect(button("允许自管中继")).toBeDisabled();
+  fireEvent.change(node, { target: { value: bootstrap } });
+  expect(button("允许自管中继")).toBeDisabled();
+  fireEvent.click(consent);
+  expect(button("允许自管中继")).toBeEnabled();
+  fireEvent.change(node, { target: { value: relay } });
+  expect(consent).not.toBeChecked();
+  expect(button("允许自管中继")).toBeDisabled();
+  fireEvent.click(consent);
+  click("允许自管中继");
+  await screen.findByRole("button", { name: "撤销中继并关闭公网" });
+  const panel = screen.getByRole("region", { name: "自管中继" });
+  expect(panel).toHaveTextContent("已允许");
+  expect(panel).toHaveTextContent(relay);
+  expect(panel).toHaveTextContent("不使用第三方中继");
+  expect(panel).toHaveTextContent("费用由你承担");
+  expect(panel).toHaveTextContent("回到局域网更新配置");
+  expect(panel).toHaveTextContent("撤销中继会关闭公网访问");
+  expect(screen.queryByText(bootstrap)).toBeNull();
+  expect(screen.queryByText(stun)).toBeNull();
+  expect(screen.queryByRole("button", { name: "关闭公网直连" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
+  click("撤销中继并关闭公网");
+  expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
+  expect(screen.getByRole("switch", { name: "局域网访问" })).toBeChecked();
+  expect(screen.getByRole("switch", { name: "允许远程控制终端" })).not.toBeChecked();
+  expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "allow_relay", relay, epoch: "first", acknowledge: true },
+    { action: "disable_relay", epoch: "second" },
+  ]);
+  expect(localStorage.length).toBe(0);
+});
+
+it("缺少配置版本时不提供中继授权，刷新失败时禁止提交，版本变化后清空原确认", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json({ ...enabled, public: { enabled: true, bootstrap } }))
+    .mockResolvedValueOnce(Response.json(direct)).mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(Response.json({ ...direct, public: { ...direct.public, epoch: "replacement" } }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  await screen.findByText(bootstrap);
+  expect(screen.queryByRole("button", { name: "设置自管中继" })).toBeNull();
+  click("刷新");
+  fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
+  fireEvent.change(screen.getByLabelText("自管中继地址"), { target: { value: relay } });
+  fireEvent.click(screen.getByRole("checkbox"));
+  expect(button("允许自管中继")).toBeEnabled();
+  click("刷新");
+  await waitFor(() => expect(button("允许自管中继")).toBeDisabled());
+  click("刷新");
+  fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
+  expect(screen.getByLabelText("自管中继地址")).toHaveValue("");
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(button("允许自管中继")).toBeDisabled();
+  expect(send.mock.calls.every(([, init]) => init.method === "GET")).toBe(true);
+});
+
+it("拒绝夹带凭证或多节点的中继地址，授权结果未知时只读回主机状态，不重发", async () => {
+  const send = vi.fn().mockResolvedValueOnce(Response.json(direct)).mockRejectedValueOnce(new TypeError())
+    .mockResolvedValueOnce(Response.json(direct));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  fireEvent.click(await screen.findByRole("button", { name: "设置自管中继" }));
+  const node = screen.getByLabelText("自管中继地址");
+  const consent = screen.getByRole("checkbox");
+  for (const value of ["tcp://name@203.0.113.11:11010", relay + "," + bootstrap, relay + "/proxy"]) {
+    fireEvent.change(node, { target: { value } });
+    fireEvent.click(consent);
+    expect(button("允许自管中继")).toBeDisabled();
+  }
+  fireEvent.change(node, { target: { value: relay } });
+  fireEvent.click(consent);
+  click("允许自管中继");
+  expect(await screen.findByText(/操作结果未知/)).toBeVisible();
+  expect(screen.getByLabelText("自管中继地址")).toHaveValue(relay);
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
+  expect(button("允许自管中继")).toBeDisabled();
+  expect(send.mock.calls.map(([, init]) => init.method)).toEqual(["GET", "POST", "GET"]);
 });
 
 it("局域网中断时显示公网故障并允许单独关闭公网", async () => {

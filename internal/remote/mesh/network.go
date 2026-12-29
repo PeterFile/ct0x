@@ -12,7 +12,7 @@ import (
 	"github.com/easytier/easytier/easytier-go/platform/netstd"
 )
 
-var errDenied = errors.New("公网连接不符合直连限制")
+var errDenied = errors.New("公网连接不符合授权限制")
 
 type tcpSockets struct{ netstd.SocketFactory }
 
@@ -24,7 +24,9 @@ type network struct {
 	endpoints
 	sockets  platform.SocketFactory
 	listener net.Listener
+	relay    func(context.Context, uint32) path
 	mu       sync.Mutex
+	manual   *wire
 	live     map[*wire]struct{}
 }
 
@@ -103,7 +105,17 @@ func (nw *network) ConnectTCP(ctx context.Context, o platform.TCPConnectOptions)
 		c.Close()
 		return nil, errDenied
 	}
-	return &wire{Conn: c, network: nw, purpose: o.Purpose}, nil
+	w := &wire{Conn: c, network: nw, purpose: o.Purpose}
+	if o.Purpose == platform.TCPConnectManual && nw.relay != nil {
+		nw.mu.Lock()
+		defer nw.mu.Unlock()
+		if nw.manual != nil {
+			c.Close()
+			return nil, errDenied
+		}
+		nw.manual = w
+	}
+	return w, nil
 }
 
 func (nw *network) ListenTCP(ctx context.Context, o platform.TCPListenOptions) (net.Listener, error) {

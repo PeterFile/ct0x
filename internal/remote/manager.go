@@ -30,16 +30,18 @@ type device struct {
 
 type record struct {
 	device
-	Leaf    string `json:"leaf"`
-	Address uint8  `json:"address,omitempty"`
+	Leaf       string `json:"leaf"`
+	Address    uint8  `json:"address,omitempty"`
+	RelayEpoch string `json:"relay_epoch,omitempty"`
 }
 
 type registry struct {
-	Root      []byte            `json:"root"`
-	Interface string            `json:"interface"`
-	Port      uint16            `json:"port"`
-	Public    string            `json:"public,omitempty"`
-	Devices   map[string]record `json:"devices"`
+	Root        []byte            `json:"root"`
+	Interface   string            `json:"interface"`
+	Port        uint16            `json:"port"`
+	Public      string            `json:"public,omitempty"`
+	RelayDigest string            `json:"relay_digest,omitempty"`
+	Devices     map[string]record `json:"devices"`
 }
 
 type network struct {
@@ -84,6 +86,7 @@ var (
 	errSave    = errors.New("无法保存设备登记，请检查主机数据目录")
 	errNetwork = errors.New("无法启动局域网访问，请检查所选网络接口")
 	errPending = errors.New("配对申请已失效或不匹配，请重新扫码")
+	errCommand = errors.New("设备操作参数有误")
 )
 
 func New(dataDir string, business http.Handler) *Manager {
@@ -314,6 +317,8 @@ func (m *Manager) status() status {
 	s.Public.RestartPending = m.public == nil && m.state.Public != ""
 	if p := m.public; p != nil {
 		s.Public.Enabled = true
+		s.Public.Epoch = p.grant.Epoch
+		s.Public.Relay = p.grant.Relay
 		s.Public.Bootstrap = p.grant.Bootstrap
 		s.Public.STUN = p.grant.STUN
 	}
@@ -347,12 +352,47 @@ func (m *Manager) status() status {
 
 type command struct {
 	Action       string `json:"action"`
-	Bootstrap    string `json:"bootstrap"`
-	STUN         string `json:"stun"`
-	Acknowledge  bool   `json:"acknowledge"`
-	Interface    string `json:"interface"`
-	ID           string `json:"id"`
-	InvitationID string `json:"invitation_id"`
+	Bootstrap    string `json:"bootstrap,omitempty"`
+	STUN         string `json:"stun,omitempty"`
+	Relay        string `json:"relay,omitempty"`
+	Epoch        string `json:"epoch,omitempty"`
+	Acknowledge  bool   `json:"acknowledge,omitempty"`
+	Interface    string `json:"interface,omitempty"`
+	ID           string `json:"id,omitempty"`
+	InvitationID string `json:"invitation_id,omitempty"`
+}
+
+func decodeCommand(w http.ResponseWriter, r *http.Request, c *command) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
+		return errCommand
+	}
+	fields := map[string]any{
+		"action": &c.Action, "bootstrap": &c.Bootstrap, "stun": &c.STUN,
+		"relay": &c.Relay, "epoch": &c.Epoch, "acknowledge": &c.Acknowledge,
+		"interface": &c.Interface, "id": &c.ID, "invitation_id": &c.InvitationID,
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		token, err := dec.Token()
+		name, ok := token.(string)
+		if err != nil || !ok || fields[name] == nil || seen[name] || dec.Decode(fields[name]) != nil {
+			return errCommand
+		}
+		seen[name] = true
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') || dec.Decode(new(any)) != io.EOF {
+		return errCommand
+	}
+	if c.Action == "allow_relay" || c.Action == "disable_relay" {
+		if seen["bootstrap"] || seen["stun"] || seen["interface"] || seen["id"] || seen["invitation_id"] ||
+			c.Action == "disable_relay" && (seen["acknowledge"] || seen["relay"]) {
+			return errors.New("请单独设置或撤销自管中继")
+		}
+	} else if seen["relay"] || seen["epoch"] {
+		return errors.New("请单独设置自管中继")
+	}
+	return nil
 }
 
 func (m *Manager) manage(c command) (any, error) {
@@ -372,6 +412,8 @@ func (m *Manager) manage(c command) (any, error) {
 		return nil, m.problem
 	case "enable_public":
 		return nil, m.enablePublic(c)
+	case "allow_relay", "disable_relay":
+		return nil, m.changeRelay(c)
 	case "disable_public":
 		m.stopPublic()
 		return nil, m.saveDisabled(false)
@@ -397,9 +439,15 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	var c command
-	if r.Method == http.MethodPost && !decode(w, r, &c, 1024) {
-		failure(w, 400, "设备操作参数有误")
-		return
+	if r.Method == http.MethodPost {
+		if err := decodeCommand(w, r, &c); err != nil {
+			code := http.StatusConflict
+			if err == errCommand {
+				code = http.StatusBadRequest
+			}
+			failure(w, code, err.Error())
+			return
+		}
 	}
 	m.mu.Lock()
 	var result any
