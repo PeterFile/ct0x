@@ -4,7 +4,7 @@ async page => {
     await page.setViewportSize({ width, height: 844 });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   };
-  const dialog = page.getByRole("dialog", { name: "工作区设置" });
+  const dialog = page.getByRole("region", { name: "工作区设置" });
   const nav = dialog.getByRole("navigation", { name: "工作区导航" });
   const section = dialog.locator("#workspace-page");
   const query = nav.getByRole("searchbox", { name: "查找设置项" });
@@ -16,7 +16,7 @@ async page => {
   await size(1500);
   await button("工作区设置").click();
   const url = page.url();
-  await button("关闭设置，返回聊天", dialog).press("Shift+Tab");
+  await button("返回工作区", dialog).press("Shift+Tab");
   await focused(skip);
   await page.keyboard.press("Enter");
   await focused(section);
@@ -40,7 +40,7 @@ async page => {
     const list = section.getByRole("region", { name: label + "列表" });
     const first = list.locator(".ops-pick button").first();
     if (label === "技能") {
-      await dialog.locator("header strong").filter({ hasText: "全局技能库" }).first().waitFor();
+      await dialog.locator("header strong").filter({ hasText: "技能库" }).first().waitFor();
       const guide = list.getByText("在哪里新建草稿", { exact: true });
       await guide.press("Enter");
       await list.getByText(/频道侧栏打开「项目技能」/).waitFor();
@@ -116,7 +116,7 @@ async page => {
     await nav.waitFor({ state: "hidden" });
     if ((await switcher.innerText()).trim() !== name) throw Error("未进入" + name);
   }
-  await button("关闭设置，返回聊天", dialog).click();
+  await button("返回工作区", dialog).click();
   await dialog.waitFor({ state: "hidden" });
   return "设置搜索、输入法、两类局部返回、焦点与栏目切换通过";
 }

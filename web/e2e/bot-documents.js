@@ -1,7 +1,7 @@
 async page => {
   page.setDefaultTimeout(10000);
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
-  const settings = by(page, "dialog", "工作区设置");
+  const settings = by(page, "region", "工作区设置");
   const button = name => by(settings, "button", name);
   const tab = kind => by(settings, "tab", kind + ".md");
   const editor = kind => by(settings, "textbox", kind + ".md 内容");
@@ -133,7 +133,7 @@ async page => {
   await button("查看版本 " + result).waitFor();
 
   await page.setViewportSize({ width: 1440, height: 900 });
-  await button("关闭设置，返回聊天").click();
+  await button("返回工作区").click();
   await settings.waitFor({ state: "hidden" });
   await page.reload();
   await by(page, "button", "频道侧栏").click();

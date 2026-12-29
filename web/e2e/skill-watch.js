@@ -88,7 +88,7 @@ async page => {
     if (!enabled.local_watch || enabled.id !== original.id) throw Error("重新监听时未保留回滚版本");
     await panel.getByText("有更新", { exact: true }).waitFor();
     await assertCurrent(original.id, 2);
-    await button(projectID ? "返回聊天" : "关闭设置，返回聊天").click();
+    await button(projectID ? "返回聊天" : "返回工作区").click();
   }
   await page.emulateMedia({ reducedMotion: null });
   await page.setViewportSize({ width: 1440, height: 900 });

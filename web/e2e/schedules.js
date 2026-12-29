@@ -2,7 +2,7 @@ async page => {
   const base = "/api/v1/schedules";
   const errors = [];
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
-  const settings = client => by(client, "dialog", "工作区设置");
+  const settings = client => by(client, "region", "工作区设置");
   const center = client => by(client, "dialog", "死信中心");
   const button = (name, root = settings(page)) => by(root, "button", name);
   const field = name => settings(page).getByLabel(name, { exact: true });

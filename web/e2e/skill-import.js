@@ -132,7 +132,7 @@ async page => {
           current.current_id !== original.id || current.items.length !== 2) throw Error(name + " 回滚未保留原快照和新版历史");
       await capture(file + "-restored", button("检查更新"));
     }
-    await button(projectID ? (width === 390 ? "返回聊天" : "关闭详情") : "关闭设置，返回聊天").click();
+    await button(projectID ? (width === 390 ? "返回聊天" : "关闭详情") : "返回工作区").click();
   }
   return "skill-import-e2e passed " + (updating ? "update and rollback" : "import");
 }

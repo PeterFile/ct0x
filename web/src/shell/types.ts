@@ -24,7 +24,6 @@ export interface AppShellProps {
   alerts?: ReactNode;
   notice?: ReactNode;
   onNavigate: (id: string) => void;
-  onList: () => void;
   onChat: () => void;
   onUseChat?: () => void;
   onCloseSubarea?: () => void;

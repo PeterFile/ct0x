@@ -3,7 +3,7 @@ async page => {
   let client = page;
   const errors = [];
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
-  const settings = () => by(client, "dialog", "工作区设置");
+  const settings = () => by(client, "region", "工作区设置");
   const button = (name, root = settings()) => by(root, "button", name);
   const field = name => settings().getByLabel(name, { exact: true });
   const select = name => by(settings(), "combobox", name);

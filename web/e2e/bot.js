@@ -3,7 +3,7 @@ async page => {
   const by = (host, role, name) => host.getByRole(role, { name, exact: true });
   const button = (host, name) => by(host, "button", name);
   const field = (host, name) => by(host, "textbox", name);
-  const settings = by(page, "dialog", "工作区设置");
+  const settings = by(page, "region", "工作区设置");
   const panel = page.locator("#channel-context");
   const workspace = settings.locator("#workspace-page");
   const manage = async () => {
@@ -61,7 +61,7 @@ async page => {
     await button(page, "工作区设置").click();
     await button(settings, "Bot 管理").click();
   };
-  const closeSettings = () => button(settings, "关闭设置，返回聊天").click();
+  const closeSettings = () => button(settings, "返回工作区").click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await button(page, "项目").click();
   await button(page, "群").click();

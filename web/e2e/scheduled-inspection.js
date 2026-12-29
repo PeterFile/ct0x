@@ -9,7 +9,7 @@ async page => {
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
   const button = (root, name) => by(root, "button", name);
   const suggestions = by(page, "dialog", "主动建议");
-  const settings = client => by(client, "dialog", "工作区设置");
+  const settings = client => by(client, "region", "工作区设置");
   const result = client => by(client, "dialog", "巡检结果");
   const row = (client, title) => by(settings(client), "article", title);
   const field = (client, label) => settings(client).getByLabel(label, { exact: true });
@@ -156,7 +156,7 @@ async page => {
     await page.keyboard.press("Escape");
     await result(page).waitFor({ state: "hidden" });
     await focus(firstResult.link, "查看巡检结果");
-    await button(settings(page), "关闭设置，返回聊天").click();
+    await button(settings(page), "返回工作区").click();
     if (await draft.inputValue() !== "待确认的库存草稿") throw Error("安排巡检丢失了频道草稿");
 
     await touch.goto(new URL("/", page.url()).href);
