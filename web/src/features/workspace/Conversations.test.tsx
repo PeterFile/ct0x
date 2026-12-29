@@ -8,6 +8,7 @@ import { writeDetails } from "./writeDetails";
 
 beforeAll(stubDialogMethods);
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
@@ -32,8 +33,8 @@ const channelRows = channels.map(channel => ({ channel, pinned: false }));
 const items = [{ direct_chat_id: "d2", pinned: true }, channelRows[0], { direct_chat_id: "d", pinned: false },
   { ...channelRows[1], pinned: true }, { direct_chat_id: "d3", pinned: false }, ...channelRows.slice(2)];
 
-function fixture(initial: ConversationIndex = { bots: [bot], items }) {
-  const direct = { chats, open: vi.fn(), refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(),
+function fixture(initial: ConversationIndex = { bots: [bot], items }, directChats = chats) {
+  const direct = { chats: directChats, open: vi.fn(), refresh: vi.fn(), refreshProjects: vi.fn(), manageBots: vi.fn(),
     botRevision: 0, projectRevision: 0, providerRevision: 0 };
   const actions = { onMutation: vi.fn(), onProject: vi.fn(), onChannel: vi.fn(), onDeleted: vi.fn(), onOpenMembers: vi.fn() };
   const tree = (conversations: ConversationIndex, conversationError?: string) => <ProjectTree
@@ -47,6 +48,7 @@ it.each([0, 5, 8, 10, 15])("最近 %i 条按 5、10 和全部逐级浏览", tota
   fixture({ bots: [], items: channelRows.slice(0, total) });
   expect(views().getByRole("button", { name: "会话", pressed: true })).toBeVisible();
   expect(labels(group("最近会话"))).toHaveLength(Math.min(5, total));
+  if (!total) expect(group("最近会话")).toHaveTextContent("暂无最近会话");
   expect(!!screen.queryByRole("button", { name: "展开" })).toBe(total > 5);
   if (total <= 5) return;
   fireEvent.click(button("展开"));
@@ -74,6 +76,10 @@ it("频道与私聊按后端顺序混排，置顶不挤占最近，展开后全�
   const { update } = fixture();
   expect(labels(group("置顶"))).toEqual(["私聊 支线", "讨论 1"]);
   expect(labels(group("最近会话"))).toEqual(["讨论 0", "私聊 校对", "私聊 设计稿", "讨论 2", "讨论 3"]);
+  expect(button("私聊 支线").firstElementChild).toHaveTextContent("支线");
+  expect(button("讨论 0").firstElementChild).toHaveTextContent("讨论 0");
+  expect(button("私聊 校对").firstElementChild).toHaveTextContent("校对");
+  expect(button("私聊 校对")).toHaveAccessibleDescription("小林");
   fireEvent.click(button("置顶"));
   expect(screen.queryByRole("button", { name: "私聊 支线" })).toBeNull();
   fireEvent.click(button("置顶"));
@@ -130,9 +136,8 @@ it("置顶频道和取消置顶私聊都发送明确范围，收到回执才刷�
   expect(pendingWrites()).toEqual([]);
 });
 
-it("方向键只移动焦点，激活 Bot 后可从空列表新建私聊或进入 Bot 管理", async () => {
-  vi.stubGlobal("fetch", async (path: string) => Response.json(path.endsWith("/providers") ? [] : { items: [] }));
-  const { direct } = fixture({ items: [], bots: [] });
+it("方向键只移动焦点，激活空 Bot 列表后没有新建私聊入口", () => {
+  fixture({ items: [], bots: [] });
   expect(views().getAllByRole("button")).toHaveLength(2);
   expect(screen.queryByRole("button", { name: "新建私聊" })).toBeNull();
   fireEvent.keyDown(button("会话"), { key: "ArrowRight" });
@@ -142,10 +147,7 @@ it("方向键只移动焦点，激活 Bot 后可从空列表新建私聊或进�
   fireEvent.click(button("Bot"));
   expect(button("Bot")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("暂无 Bot")).toBeVisible();
-  expect(button("新建私聊")).toHaveTextContent("新建私聊");
-  fireEvent.click(button("新建私聊"));
-  fireEvent.click(await screen.findByRole("button", { name: "打开 Bot 管理" }));
-  expect(direct.manageBots).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: "新建私聊" })).toBeNull();
 });
 
 it("Bot 只展示主聊摘要，已有主聊直接进入，缺少主聊时创建，不可见时不创建替代会话", async () => {
@@ -154,6 +156,8 @@ it("Bot 只展示主聊摘要，已有主聊直接进入，缺少主聊时创建
   const { direct } = fixture({ items, bots: [bot, { ...bot, id: "new-bot", name: "新同事", primary_chat_id: undefined, last_message: undefined },
     { ...bot, id: "old", name: "已归档", primary_chat_id: undefined, primary_unavailable: true, last_message: undefined }] });
   fireEvent.click(button("Bot"));
+  expect(screen.queryByRole("button", { name: "新建私聊" })).toBeNull();
+  expect(button("新同事")).toHaveTextContent(/^新同事$/);
   expect(button("小林")).toHaveTextContent("第一段的最新回复");
   expect(screen.queryByText("支线")).toBeNull();
   fireEvent.click(button("小林"));
@@ -161,20 +165,32 @@ it("Bot 只展示主聊摘要，已有主聊直接进入，缺少主聊时创建
   fireEvent.click(button("已归档"));
   expect(screen.getByRole("alert")).toHaveTextContent("主会话所属项目暂不可用");
   expect(send).not.toHaveBeenCalled();
+  fireEvent.click(button("小林"));
+  expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(button("新同事"));
   await waitFor(() => expect(direct.open).toHaveBeenCalledWith("new"));
   expect(send).toHaveBeenCalledWith("/api/v1/bots/new-bot/primary-chat", expect.objectContaining({ method: "POST" }));
 });
 
-it("取消新建私聊后回到 Bot 列表的文字入口", async () => {
-  vi.stubGlobal("fetch", async (path: string) => Response.json(path.endsWith("/providers") ? [] : { items: [] }));
-  fixture();
+it("Bot 只使用主聊的最后消息时间和未读，其他私聊更活跃也不会替换它", () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 11, 29, 10, 30) });
+  const index = (time: string): ConversationIndex => ({ bots: [bot], items: [
+    { direct_chat_id: "d2", pinned: false, last_message_at: "2026-12-29T10:29:00" },
+    { direct_chat_id: "d", pinned: false, last_message_at: time },
+  ] });
+  const { update } = fixture(index("2026-12-29T08:36:00"), [{ ...chats[1], unread: 9 }, { ...chats[0], unread: 2 }]);
   fireEvent.click(button("Bot"));
-  const create = button("新建私聊");
-  expect(create.querySelector("svg")).toBeNull();
-  fireEvent.click(create);
-  fireEvent.click(await screen.findByRole("button", { name: "关闭新建私聊" }));
-  expect(create).toHaveFocus();
+  const row = button("小林");
+  expect(row).toHaveAttribute("aria-description", "2 条未读，第一段的最新回复");
+  expect(within(row).getByText("08:36")).toHaveAttribute("datetime", "2026-12-29T08:36:00");
+  update(index("2026-12-28T23:59:00"));
+  expect(row).toHaveTextContent("昨天");
+  update(index("2026-12-24T12:00:00"));
+  expect(row).toHaveTextContent("周四");
+  update(index("2026-12-22T12:00:00"));
+  expect(row).toHaveTextContent("12/22");
+  update(index("invalid"));
+  expect(row).toHaveTextContent(/^小林第一段的最新回复$/);
 });
 
 it("错配回执保留原请求，日志区分主聊与置顶", async () => {
