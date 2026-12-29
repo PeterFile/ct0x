@@ -12,7 +12,7 @@
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
   padding: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--color-control-rule);
   box-shadow: var(--shadow-composer-popover);

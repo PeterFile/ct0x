@@ -19,11 +19,11 @@ export interface ButtonProps extends NativeButton {
 }
 
 const SIZES: Record<ButtonSize, { box: string; round: string; icon: string; key: string; end: string }> = {
-  xs: { box: "h-7 gap-1 px-2.5 text-[12px] leading-4", round: "rounded-[7px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[5px]", end: "-mr-[5px]" },
-  sm: { box: "h-8 gap-1.5 px-3 text-[13px] leading-[18px]", round: "rounded-[7px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[5px]", end: "-mr-[5px]" },
-  md: { box: "h-9 gap-2 px-3.5 text-[14px] leading-5", round: "rounded-[7px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[6px]", end: "-mr-1.5" },
-  lg: { box: "h-10 gap-2 px-4 text-[15px] leading-5", round: "rounded-[8px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[6px]", end: "-mr-1.5" },
-  xl: { box: "h-12 gap-2 px-5 text-[16px] leading-6", round: "rounded-[10px]", icon: "[&_svg]:size-5", key: "h-[22px] min-w-[22px] rounded-[6px]", end: "-mr-[7px]" },
+  xs: { box: "h-7 gap-1 px-2.5 text-[12px] leading-4", round: "rounded-ui-sm", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-ui-xs", end: "-mr-[5px]" },
+  sm: { box: "h-8 gap-1.5 px-3 text-[13px] leading-[18px]", round: "rounded-ui-control", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-ui-xs", end: "-mr-[5px]" },
+  md: { box: "h-9 gap-2 px-3.5 text-[14px] leading-5", round: "rounded-ui-control", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-ui-xs", end: "-mr-1.5" },
+  lg: { box: "h-10 gap-2 px-4 text-[15px] leading-5", round: "rounded-ui-control", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-ui-xs", end: "-mr-1.5" },
+  xl: { box: "h-12 gap-2 px-5 text-[16px] leading-6", round: "rounded-ui-card", icon: "[&_svg]:size-5", key: "h-[22px] min-w-[22px] rounded-ui-sm", end: "-mr-[7px]" },
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {

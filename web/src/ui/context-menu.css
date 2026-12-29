@@ -6,10 +6,10 @@
   max-height: calc(100dvh - 16px);
   overflow: auto;
   overscroll-behavior: contain;
-  padding: 6px;
+  padding: 5px;
   background: var(--color-floating);
   border: var(--border-strong);
-  border-radius: var(--radius-overlay);
+  border-radius: var(--radius-card);
   box-shadow: var(--overlay-shadow);
 }
 .context-menu-item[aria-current="page"] { background: var(--color-hover); }
@@ -26,7 +26,7 @@
 }
 .context-menu-row {
   display: flex;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-card) - 6px);
 }
 .context-menu-row[data-open] {
   background: var(--color-hover);
@@ -44,7 +44,7 @@
   padding: 6px 8px;
   gap: 10px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-card) - 6px);
   background: transparent;
   color: var(--color-text);
   font-size: var(--text-compact);

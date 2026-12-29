@@ -33,6 +33,7 @@
   margin-top: 1px;
   padding: 7px 7px 7px 13px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   border: 1px solid var(--border-soft);
   background: var(--raised);
   color: var(--fg);
@@ -52,6 +53,7 @@
   width: 16px;
   height: 1.5px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--series-1);
 }
 .ui-chart-plot {

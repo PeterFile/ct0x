@@ -5,7 +5,7 @@
   min-width: 0;
   min-height: 40px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   padding: 0 12px;
   gap: 8px;
   background: var(--surface);
@@ -46,7 +46,7 @@
   padding: 12px;
   margin: 0;
   border: 0;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--color-composer-shell);
   box-shadow: var(--shadow-overlay);
   color: var(--fg);
@@ -65,6 +65,7 @@
   border: 0;
   padding: 0;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   color: inherit;
   background: transparent;
   font: inherit;
@@ -106,9 +107,9 @@
   background: var(--color-composer-mention-pill-bg);
 }
 .ui-date-days > button[data-span=preview]::before { opacity: 0.6; }
-.ui-date-days > button[data-first]::before { border-radius: var(--radius-pill) 0 0 var(--radius-pill); }
-.ui-date-days > button[data-last]::before { border-radius: 0 var(--radius-pill) var(--radius-pill) 0; }
-.ui-date-days > button[data-first][data-last]::before { border-radius: var(--radius-pill); }
+.ui-date-days > button[data-first]::before { border-radius: var(--radius-pill) 0 0 var(--radius-pill); corner-shape: round; }
+.ui-date-days > button[data-last]::before { border-radius: 0 var(--radius-pill) var(--radius-pill) 0; corner-shape: round; }
+.ui-date-days > button[data-first][data-last]::before { border-radius: var(--radius-pill); corner-shape: round; }
 .ui-date-days > button > span {
   position: relative;
   display: grid;
@@ -116,6 +117,7 @@
   width: min(100%, 35px);
   height: 100%;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .ui-date-days > button:disabled > span { color: var(--fg-subtle); opacity: 0.55; }
@@ -133,6 +135,7 @@
   width: 4px;
   height: 4px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--fg-subtle);
 }
 .ui-date-days i[data-tone=warning] { background: var(--warning); }

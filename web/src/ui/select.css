@@ -2,7 +2,7 @@ select.ui-kit.ui-field.ui-select {
   min-width: 0;
   padding: 9px 12px 7px;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--fg);
   font: var(--weight-semibold) var(--text-small)/20px var(--font-ui);
@@ -101,7 +101,7 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     overscroll-behavior: contain;
     background: var(--raised);
     color: var(--fg);
-    border-radius: 16px;
+    border-radius: var(--radius-card);
     border: 0;
     box-shadow: var(--shadow-composer-popover);
     opacity: 0;
@@ -139,7 +139,7 @@ select.ui-select.ui-field:disabled { opacity: var(--opacity-disabled); }
     gap: 10px;
     padding: 8.5px 12px 7.5px 36px;
     min-height: 36px;
-    border-radius: 12px;
+    border-radius: calc(var(--radius-card) - 6px);
     font: var(--weight-semibold) var(--text-small)/20px var(--font-ui);
     letter-spacing: -0.006em;
     text-indent: 0;

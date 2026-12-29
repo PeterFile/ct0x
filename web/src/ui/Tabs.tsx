@@ -114,7 +114,7 @@ export function Tabs<T extends string>({
   const indicatorLook = {
     underline: "bottom-0 h-0.5 rounded-full bg-fg",
     pill: "rounded-full bg-surface shadow-[var(--shadow-btn-secondary)] dark:bg-[color-mix(in_srgb,var(--fg)_16%,var(--surface))]",
-    vertical: "rounded-[12px] bg-raised shadow-[var(--shadow-hairline)]",
+    vertical: "rounded-ui-control bg-raised shadow-[var(--shadow-hairline)]",
   }[variant];
 
   const row = useRef<HTMLDivElement>(null);
@@ -219,9 +219,9 @@ export function Tabs<T extends string>({
 
         if (variant === "underline") {
           return (
-            <button key={t.value} {...shared} className={`group relative flex ${s.h} ${stretch ? "flex-1" : "shrink-0"} items-center justify-center rounded-[12px] font-medium disabled:opacity-50 ${focusRing}`}>
+            <button key={t.value} {...shared} className={`group relative flex ${s.h} ${stretch ? "flex-1" : "shrink-0"} items-center justify-center rounded-ui-control font-medium disabled:opacity-50 ${focusRing}`}>
               <span
-                className={`flex ${s.box} ${s.gap} ${s.text} items-center rounded-[12px] transition-colors ${on ? "text-fg" : "text-fg-muted"} ${t.disabled ? "" : "group-hover:bg-fg/5"}`}
+                className={`flex ${s.box} ${s.gap} ${s.text} items-center rounded-ui-control transition-colors ${on ? "text-fg" : "text-fg-muted"} ${t.disabled ? "" : "group-hover:bg-fg/5"}`}
               >
                 {inside}
               </span>
@@ -249,7 +249,7 @@ export function Tabs<T extends string>({
           <button
             key={t.value}
             {...shared}
-            className={`relative flex ${s.h} w-full ${s.row} items-center rounded-[12px] ${s.text} font-medium transition-colors disabled:opacity-50 ${focusRing} ${
+            className={`relative flex ${s.h} w-full ${s.row} items-center rounded-ui-control ${s.text} font-medium transition-colors disabled:opacity-50 ${focusRing} ${
               on ? "text-fg" : "text-fg-muted enabled:hover:bg-fg/5"
             }`}
           >
@@ -293,7 +293,7 @@ export function Tabs<T extends string>({
           initial={switched && !reduce ? { opacity: 0 } : false}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.2, ease: "easeOut" }}
-          className={`min-w-0 rounded-[12px] ${vertical ? "flex-1" : ""} ${focusRing} ${panelClassName}`}
+          className={`min-w-0 rounded-ui-control ${vertical ? "flex-1" : ""} ${focusRing} ${panelClassName}`}
         >
           {active.content === undefined ? children : active.content}
         </motion.div>

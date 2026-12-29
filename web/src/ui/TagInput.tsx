@@ -256,7 +256,7 @@ export function ChipInput({
               inputRef.current?.focus();
             }
           }}
-          className={`flex min-h-10 w-full flex-wrap items-center gap-1.5 rounded-[14px] bg-surface p-1.5 transition-[box-shadow] duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-[var(--bg)] ${
+          className={`flex min-h-10 w-full flex-wrap items-center gap-1.5 rounded-ui-card bg-surface p-1.5 transition-[box-shadow] duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-[var(--bg)] ${
             red ? "shadow-[0_0_0_1px_var(--danger)] has-[input:focus-visible]:ring-[var(--danger)]" : "shadow-[var(--shadow-control)] has-[input:focus-visible]:ring-[var(--select)]"
           } ${disabled ? "cursor-not-allowed" : "cursor-text"}`}
         >
@@ -331,7 +331,7 @@ export function ChipInput({
               exit={{ opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.12 } }}
               transition={spring}
               onMouseDown={(e) => e.preventDefault()}
-              className="absolute inset-x-0 top-[calc(100%+6px)] z-30 origin-top rounded-[16px] bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
+              className="absolute inset-x-0 top-[calc(100%+6px)] z-30 origin-top rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]"
             >
               <div role="listbox" id={listId} aria-label="建议" className="flex flex-col gap-0.5">
                 {matches.map((s, i) => (
@@ -342,7 +342,7 @@ export function ChipInput({
                     aria-selected={i === hot}
                     onPointerMove={() => i !== hot && setActive(i)}
                     onClick={() => add([s.value])}
-                    className={`flex cursor-pointer items-center gap-2.5 rounded-[12px] px-2 py-1.5 transition-colors ${i === hot ? "bg-fg/5" : ""}`}
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-[calc(var(--radius-card)-6px)] px-2 py-1.5 transition-colors ${i === hot ? "bg-fg/5" : ""}`}
                   >
                     {avatars && (
                       <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded-full bg-muted text-[12px] font-medium text-fg">

@@ -49,7 +49,7 @@ type StatDefinition = Pick<StatCardProps, "className" | "label"> & {
   long?: boolean;
 };
 
-const card = "ui-kit flex w-full min-w-0 flex-col rounded-[20px] bg-surface p-5 shadow-[var(--shadow-card)]";
+const card = "ui-kit flex w-full min-w-0 flex-col rounded-ui-surface bg-surface p-5 shadow-[var(--shadow-card)]";
 const caption = "text-[13px] leading-5 text-fg-muted";
 const headline = "mt-1 text-[28px] font-medium leading-9 tracking-[-0.02em] text-fg tabular-nums";
 
@@ -319,7 +319,7 @@ function AnimatedStatCard({
             }}
             onBlur={() => setActive(null)}
             data-focus-ring
-            className={`absolute -inset-x-1 -inset-y-1 cursor-crosshair touch-pan-y rounded-[10px] ${focusRing}`}
+            className={`absolute -inset-x-1 -inset-y-1 cursor-crosshair touch-pan-y rounded-ui-control ${focusRing}`}
           />
           <span id={`${uid}-hint`} className="sr-only">
             使用左右方向键逐点查看，按 Home 或 End 跳到首尾，按 Esc 退出预览。

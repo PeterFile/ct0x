@@ -145,7 +145,7 @@ function FoldMenu({
           animate={{ opacity: 1, scale: 1, y: 0, pointerEvents: "auto" }}
           exit={reduce ? { opacity: 0, pointerEvents: "none" } : { opacity: 0, scale: 0.96, y: -4, pointerEvents: "none", transition: { duration: 0.12 } }}
           transition={reduce ? { duration: 0 } : spring}
-          className={`ui-kit ${dialog ? "fixed" : "absolute left-0 top-[calc(100%+6px)]"} z-40 w-max min-w-[180px] max-w-[min(260px,100vw-16px)] origin-top-left rounded-[16px] bg-surface p-1.5 shadow-[var(--shadow-overlay)]`}
+          className={`ui-kit ${dialog ? "fixed" : "absolute left-0 top-[calc(100%+6px)]"} z-40 w-max min-w-[180px] max-w-[min(260px,100vw-16px)] origin-top-left rounded-ui-card bg-surface p-1.5 shadow-[var(--shadow-overlay)]`}
         >
           <div
             ref={list}
@@ -175,7 +175,7 @@ function FoldMenu({
                     close();
                     onPick(item, offset + i, e);
                   }}
-                  className={`flex h-9 shrink-0 cursor-pointer select-none items-center gap-2 rounded-[12px] px-2.5 text-[14px] leading-5 text-fg outline-none ${i === active ? "bg-fg/[0.06]" : ""}`}
+                  className={`flex h-9 shrink-0 cursor-pointer select-none items-center gap-2 rounded-[calc(var(--radius-card)-6px)] px-2.5 text-[14px] leading-5 text-fg outline-none ${i === active ? "bg-fg/[0.06]" : ""}`}
                 >
                   <span className="min-w-0 truncate">{item.label}</span>
                 </Row>
@@ -234,7 +234,7 @@ function Crumb({ item, index, current, text, onNavigate }: {
       <span className="min-w-0 truncate">{item.label}</span>
     </>
   );
-  const box = `inline-flex h-7 min-w-0 max-w-[200px] items-center gap-1.5 rounded-[8px] px-1.5 leading-5 ${text}`;
+  const box = `inline-flex h-7 min-w-0 max-w-[200px] items-center gap-1.5 rounded-ui-sm px-1.5 leading-5 ${text}`;
   if (!present || current || !(item.href || onNavigate)) {
     return (
       <span aria-hidden={!present || undefined} aria-current={present && current ? "page" : undefined} title={item.label} className={`${box} ${current ? "font-medium text-fg" : "text-fg-muted"}`}>

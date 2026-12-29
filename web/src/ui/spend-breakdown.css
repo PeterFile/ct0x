@@ -40,7 +40,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 12px;
+  border-radius: var(--radius-control);
   background: var(--spend-icon-bg);
   border: 1px solid var(--spend-subtle-border);
   color: var(--fg);
@@ -80,7 +80,8 @@
   align-items: center;
   justify-items: center;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-pill-bg);
   border: 1px solid var(--spend-subtle-border);
   font-size: 13px;
@@ -109,7 +110,8 @@
 .ui-spend-running-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-running-dot);
   flex: none;
 }
@@ -117,7 +119,8 @@
 .ui-spend-idle-dot {
   width: 6px;
   height: 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--fg-subtle);
   flex: none;
 }
@@ -195,7 +198,8 @@
   position: relative;
   width: 100%;
   height: 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-track-bg);
   overflow: hidden;
 }
@@ -243,13 +247,15 @@
 }
 
 .ui-spend-segment[data-first] .ui-spend-segment-fill {
-  border-start-start-radius: 999px;
-  border-end-start-radius: 999px;
+  border-start-start-radius: var(--radius-pill);
+  border-end-start-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .ui-spend-segment[data-last] .ui-spend-segment-fill {
-  border-start-end-radius: 999px;
-  border-end-end-radius: 999px;
+  border-start-end-radius: var(--radius-pill);
+  border-end-end-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .ui-spend-budget-tick {
@@ -258,7 +264,8 @@
   bottom: -4px;
   z-index: 2;
   width: 1.5px;
-  border-radius: 1px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-tick);
   opacity: 0.72;
   transform: translateX(-50%);
@@ -292,7 +299,8 @@
   width: 7px;
   height: 7px;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .ui-spend-legend-label {
@@ -343,7 +351,8 @@
   align-items: center;
   flex: none;
   padding: 3px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-toggle-bg);
   border: 1px solid var(--spend-subtle-border);
 }
@@ -356,7 +365,8 @@
   min-height: 26px;
   padding: 4px 12px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: transparent;
   color: var(--fg-muted);
   font: 500 13px/1.25 var(--font-ui);
@@ -386,7 +396,8 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-toggle-thumb);
   box-shadow: var(--shadow-btn-secondary);
   pointer-events: none;
@@ -453,7 +464,7 @@
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--color-control);
   border: 1px solid var(--spend-subtle-border);
   color: var(--fg);
@@ -463,14 +474,16 @@
   width: 8px;
   height: 8px;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .ui-spend-row-track {
   position: relative;
   width: 100%;
   height: 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--spend-track-bg);
   overflow: hidden;
   contain: layout paint;
@@ -479,7 +492,8 @@
 .ui-spend-model-fill {
   position: absolute;
   inset: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 
 .ui-spend-row-amount {

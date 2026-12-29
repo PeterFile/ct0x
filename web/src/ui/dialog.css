@@ -22,7 +22,7 @@
   background: var(--surface);
   color: var(--fg);
   border: 0;
-  border-radius: 24px;
+  border-radius: var(--radius-modal);
   box-shadow: var(--shadow-overlay);
   font-size: var(--text-small);
   line-height: 20px;
@@ -40,7 +40,7 @@
   margin: 0 0 0 auto;
   width: min(360px, calc(100vw - 16px));
   height: calc(100dvh - 16px);
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
   opacity: 1;
   transition-timing-function: cubic-bezier(.25, 0, .5, .9);
 }
@@ -97,7 +97,7 @@
   width: 40px;
   height: 40px;
   flex: none;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--raised);
 }
 .ui-layer-panel[data-tone="danger"] .ui-layer-icon { color: var(--danger); background: var(--danger-soft); }
@@ -113,6 +113,7 @@ button.ui-layer-close {
   background: transparent;
   border: 0;
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 button.ui-layer-close:is(:hover, :focus-visible):enabled { background: var(--raised); color: var(--fg); }
 button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
@@ -156,7 +157,7 @@ button.ui-layer-close:focus-visible { outline: 2px solid var(--select); }
   min-height: 36px;
   padding: 8px 12px;
   border: none;
-  border-radius: 14px;
+  border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--fg);
   line-height: 20px;

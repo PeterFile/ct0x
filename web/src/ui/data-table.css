@@ -1,7 +1,7 @@
 .ui-data-table {
   --table-row-height: 49px;
   min-width: 0;
-  border-radius: 20px;
+  border-radius: var(--radius-surface);
   overflow: clip;
   color: var(--fg);
   background: var(--surface);
@@ -29,6 +29,7 @@
   color: var(--fg-subtle);
   background: var(--surface);
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 .ui-table-search:focus-within { box-shadow: 0 0 0 2px var(--select); }
 .ui-table-search input[type=search] {
@@ -94,12 +95,12 @@
 .ui-table-selector input, .ui-table-selector svg { grid-area: 1 / 1; }
 .ui-table-selector input {
   appearance: none;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--fg-subtle);
   opacity: 0.75;
   background: transparent;
 }
-.ui-table-selector input[type=radio] { border-radius: 50%; }
+.ui-table-selector input[type=radio] { border-radius: 50%; corner-shape: round; }
 .ui-table-selector input:is(:checked, :indeterminate) {
   border-color: var(--select);
   background: var(--select);

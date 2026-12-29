@@ -9,8 +9,8 @@
   flex-direction: column;
   box-sizing: border-box;
   max-width: calc(100vw - 16px);
-  padding: 6px;
-  border-radius: 16px;
+  padding: 5px;
+  border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--color-control-rule);
   box-shadow: var(--shadow-overlay);
@@ -37,7 +37,7 @@
   gap: 8px;
   height: 34px;
   padding: 0 10px;
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
   background: var(--raised);
   border: 1px solid var(--color-rule);
   transition: border-color 75ms ease, background-color 75ms ease;
@@ -121,7 +121,7 @@
   padding: 8px 10px;
   gap: 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: calc(var(--radius-card) - 6px);
   background: transparent;
   color: var(--fg);
   font: 500 14px/19px var(--font-ui);
@@ -231,7 +231,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-hover-strong);
   padding: 2px 8px;
   font-size: 11px;
