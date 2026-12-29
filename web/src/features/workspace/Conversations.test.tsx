@@ -47,6 +47,7 @@ it.each([0, 5, 8, 10, 15])("最近 %i 条按 5、10 和全部逐级浏览", tota
   fixture({ bots: [], items: channelRows.slice(0, total) });
   expect(views().getByRole("button", { name: "会话", pressed: true })).toBeVisible();
   expect(labels(group("最近会话"))).toHaveLength(Math.min(5, total));
+  if (!total) expect(group("最近会话")).toHaveTextContent("暂无最近会话");
   expect(!!screen.queryByRole("button", { name: "展开" })).toBe(total > 5);
   if (total <= 5) return;
   fireEvent.click(button("展开"));
@@ -74,6 +75,10 @@ it("频道与私聊按后端顺序混排，置顶不挤占最近，展开后全�
   const { update } = fixture();
   expect(labels(group("置顶"))).toEqual(["私聊 支线", "讨论 1"]);
   expect(labels(group("最近会话"))).toEqual(["讨论 0", "私聊 校对", "私聊 设计稿", "讨论 2", "讨论 3"]);
+  expect(button("私聊 支线").firstElementChild).toHaveTextContent("支线");
+  expect(button("讨论 0").firstElementChild).toHaveTextContent("讨论 0");
+  expect(button("私聊 校对").firstElementChild).toHaveTextContent("校对");
+  expect(button("私聊 校对")).toHaveAccessibleDescription("小林");
   fireEvent.click(button("置顶"));
   expect(screen.queryByRole("button", { name: "私聊 支线" })).toBeNull();
   fireEvent.click(button("置顶"));

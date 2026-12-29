@@ -1011,6 +1011,7 @@ describe("原生工作台", () => {
     const recent = await screen.findByRole("region", { name: "最近会话" });
     await within(recent).findByRole("button", { name: "告警" });
     expect(recent).toHaveTextContent(/告警.*复盘/);
+    expect(screen.queryByRole("region", { name: "置顶" })).toBeNull();
     const field = await screen.findByRole("textbox", { name: "消息" });
     fireEvent.change(field, { target: { value: "还在编辑" } });
     const source = FakeSource.instances.at(-1)!;
@@ -1020,10 +1021,15 @@ describe("原生工作台", () => {
     await waitFor(() => expect(recent).toHaveTextContent(/复盘.*告警/));
     other.pinned = true;
     act(() => source.send("channel", "pinned", target));
-    const pinned = screen.getByRole("region", { name: "置顶" });
-    await within(pinned).findByRole("button", { name: "复盘" });
+    const pinned = await screen.findByRole("region", { name: "置顶" });
+    expect(within(pinned).getByRole("button", { name: "复盘" })).toBeVisible();
     expect(within(recent).queryByRole("button", { name: "复盘" })).toBeNull();
     expect(field).toHaveValue("还在编辑");
+    other.pinned = false;
+    act(() => source.send("channel", "unpinned", target));
+    await within(recent).findByRole("button", { name: "复盘" });
+    expect(screen.queryByRole("region", { name: "置顶" })).toBeNull();
+    expect(screen.getByRole("textbox", { name: "消息" })).toHaveValue("还在编辑");
     expect(reads.some(path => path.startsWith(p("p2") + "/channels"))).toBe(false);
   });
 

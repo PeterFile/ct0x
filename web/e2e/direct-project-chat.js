@@ -16,6 +16,11 @@ async page => {
   ]);
   const chat = await response.json();
   if (!response.ok() || !chat.project_id || chat.project_name !== "月报项目") throw Error("项目绑定不符");
+  const recent = page.getByRole("region", { name: "最近会话", exact: true });
+  const titleLeft = name => recent.getByText(name, { exact: true }).evaluate(node => node.getBoundingClientRect().left);
+  const channelLeft = await titleLeft("会议资料");
+  if (await titleLeft("十二月数据") !== channelLeft) throw Error("私聊与频道的标题未左对齐");
+  if (await page.getByRole("region", { name: "置顶", exact: true }).count()) throw Error("空置顶分组仍占用侧栏");
   const field = page.getByRole("textbox", { name: "消息", exact: true });
   await field.fill("这份报表怎么汇总？");
   await field.press("Enter");
