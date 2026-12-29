@@ -947,6 +947,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
   const workspacePanel = workspaceSection ? <Operations section={workspaceSection} members={emptyMembers}
     focusedRun={workspaceSection === "runs" ? focusedRun : undefined}
+    usageConnecting={workspaceSection === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
     attemptSubject={workspaceSection === "reconcile" ? attempt => {
       const local = attempt.project_id === projectId && attempt.channel_id === channelId;
       return {
