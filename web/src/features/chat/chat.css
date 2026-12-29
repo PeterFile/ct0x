@@ -1,5 +1,5 @@
 .discussion-feed {
-  --reading-edge: clamp(var(--space-3), 4cqi, var(--space-5));
+  --reading-edge: clamp(var(--space-4), 4cqi, var(--space-5));
   --column-width: min(100%, var(--reading-width), 100cqi - 2 * var(--reading-edge));
   flex: 1;
   display: grid;
@@ -19,6 +19,9 @@
   scroll-padding-block: 28px;
   scrollbar-gutter: stable both-edges;
   scrollbar-color: transparent transparent;
+}
+.message-history:has(.scroll-mark:focus, [data-message][aria-current="location"]:focus-within) {
+  scroll-padding-block: 0;
 }
 .message-history::-webkit-scrollbar-thumb,
 .message-history::-webkit-scrollbar-thumb:hover {

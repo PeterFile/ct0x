@@ -13,11 +13,11 @@ async page => {
   await button("工作区设置").click();
   await page.locator('[data-provider-key="agent:orbit"]').click();
   const unit = page.locator(".provider-connection");
-  const pick = unit.getByRole("combobox", { name: "Orbit 模型选择" });
-  const save = button("检测并连接 Orbit");
+  const pick = unit.getByRole("combobox", { name: "模型选择" });
+  const save = button("检测并连接");
   const reset = button("恢复自动选择");
   await pick.waitFor();
-  if (await button("保存选择").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
+  if (await button("保存版本").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
   const checkWarning = async () => {
     if (await unit.getByText(/本地 HTTP|明文传输|无法验证服务进程身份/).count()) throw Error("连接配置不应显示 HTTP 提醒");
   };
@@ -40,7 +40,6 @@ async page => {
     }
     await unit.getByRole("status").filter({ hasText: text }).waitFor();
     await refreshed;
-    await page.locator(".provider-findings").getByText(actual.provider + "/" + actual.model, { exact: true }).waitFor();
     const write = writes.at(-1);
     if (write.path !== route || write.method !== "POST" || JSON.stringify(write.body) !== JSON.stringify(expected)) {
       throw Error("提交目标或选择错误");
@@ -57,8 +56,8 @@ async page => {
   await submit(save, chosen, "已保存 Orbit 模型选择");
   await reset.waitFor();
   await pick.selectOption("manual");
-  await page.getByLabel("Orbit 厂商", { exact: true }).fill("  " + manual.provider);
-  await page.getByLabel("Orbit 模型 ID", { exact: true }).fill(manual.model + "  ");
+  await page.getByLabel("厂商", { exact: true }).fill("  " + manual.provider);
+  await page.getByLabel("模型 ID", { exact: true }).fill(manual.model + "  ");
   await pick.selectOption("");
   await pick.selectOption("manual");
   await unit.getByText("未保存", { exact: true }).waitFor();

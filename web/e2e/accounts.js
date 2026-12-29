@@ -8,7 +8,7 @@ async page => {
   await button("添加 Codex 账号", group).click();
   const label = "项目交付与周报核对专用账号";
   await group.getByLabel("账号别名").fill(label);
-  await button("添加并查看登录命令", group).click();
+  await button("添加账号", group).click();
   const row = group.getByRole("article", { name: label });
   await button("复制命令", row).waitFor();
   await row.getByText(/未检测到凭据/).waitFor();
@@ -29,6 +29,6 @@ async page => {
   await button("移除账号", row).click();
   await button("确认移除", row).click();
   await row.waitFor({ state: "detached" });
-  await group.getByText(/0 个账号/).waitFor();
+  if (await group.getByText(/0 个账号/).count()) throw Error("不应显示 0 个账号");
   return "accounts-e2e passed";
 }

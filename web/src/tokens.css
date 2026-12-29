@@ -49,6 +49,8 @@
   --color-spine: rgb(255 255 255 / 14%);
   --color-scrollbar: rgb(255 255 255 / 14%);
   --color-scrollbar-hover: rgb(255 255 255 / 24%);
+  --color-scrollbar-pinned: #d6d6d6;
+  --color-scrollbar-outline: #ffffff;
   --color-heading: #f4f4f6;
   --color-text: #dfdfe4;
   --color-secondary: #b5b5be;

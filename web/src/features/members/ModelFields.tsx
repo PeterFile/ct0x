@@ -1,3 +1,4 @@
+import { ScrollRail } from "../../ui/ScrollRail";
 import { AccountField } from "./AccountField";
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { MemberInput, ProviderModel, ProviderStatus } from "../../api/types";
@@ -260,6 +261,7 @@ function ModelPicker({ anchor, origin, initial, saved, providers, onClose, onExi
           </button>)}
         </div>
         <div className="picker-column picker-models" key={agent.id} role="group" aria-label="模型">
+          <ScrollRail mode="menu" />
           <strong aria-live="polite"><span>{agent.name}{!selected && <em>预览</em>}</span>
             {agent.detail && <small>{agent.detail}</small>}
           </strong>
