@@ -13,6 +13,7 @@ import type { FileContent, Member, MessageReference, Task } from "../../api/type
 import { highlightMentions, highlightTaskReferences, type RecipientNames } from "./mentions";
 import { LinkHoverCard, MemberHoverCard, TaskHoverCard, type TaskReferenceItem } from "./MessageHoverCards";
 import { Button } from "../../ui/Button";
+import { TableScroll } from "../../ui/TableScroll";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Icon } from "../../Icon";
 import { Dialog, useDialogExit } from "../../ui/Dialog";
@@ -100,8 +101,7 @@ function codeLanguage(children: ReactNode) {
 }
 
 function MessageTable({ children }: { children?: ReactNode }) {
-  const ref = useScrollableContent<HTMLDivElement>(children);
-  return <div className="chat-table" ref={ref}><table>{children}</table></div>;
+  return <TableScroll className="chat-table"><table>{children}</table></TableScroll>;
 }
 
 function CopyableCodeBlock({ children }: { children?: ReactNode }) {
