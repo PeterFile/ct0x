@@ -29,6 +29,7 @@ export interface PanelContext {
   archivedScope?: "project" | "channel";
   terminalLocation?: string;
   terminalOffline?: boolean;
+  usageConnecting?: boolean;
   sessionTasks?: ReadonlyMap<string, Task>;
   members: Member[];
   loadingMembers?: boolean;

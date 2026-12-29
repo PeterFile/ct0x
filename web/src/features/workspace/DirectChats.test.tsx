@@ -643,7 +643,7 @@ it("在工作区用量中定位同一 Bot 的另一段私聊及原答复，返�
   expect(location.hash).toBe("#aw?direct=" + b);
   await back();
   const previous = within(screen.getByRole("region", { name: "工作区设置" }));
-  expect(await previous.findByText("私聊 周报 模型调用")).toBeVisible();
+  expect(await previous.findByText("私聊 周报")).toBeVisible();
   fireEvent.click(previous.getByRole("button", { name: "返回工作区" }));
   expect(input()).toHaveValue("访谈草稿");
 });
