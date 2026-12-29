@@ -160,6 +160,7 @@ async page => {
   const resolved = await confirm({ projectID, channelID, content: merged });
   await capture("resolved", 1440, button("编辑记忆", row(merged)));
   await button("编辑原文").click();
+  await settings.getByText("文件详情", { exact: true }).click();
   await settings.getByText(resolved, { exact: true }).waitFor();
   const content = await raw.inputValue();
   if (!content.includes(merged) || !content.endsWith("\n\n  每周五汇总。  \n")) throw Error("核对后原文丢失修改或破坏其他段落");

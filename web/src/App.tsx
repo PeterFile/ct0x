@@ -168,6 +168,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSubareaViewState(next);
   }, []);
   const [page, setPage] = useState<GlobalPage | undefined>(initial.page);
+  const [catalogVisit, revisitCatalog] = useReducer((current: number) => current + 1, 0);
   const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel | undefined>(initial.panel);
@@ -619,7 +620,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       const url = viewLink(params);
       if (url !== window.location.pathname + window.location.search + window.location.hash) history.replaceState(history.state, "", url);
     }
-  }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source]);
+  }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source, catalogVisit]);
 
   useLayoutEffect(() => {
     const index = viewIndex();
@@ -645,9 +646,15 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         returnFromInbox();
         return;
       }
-      if (page === view.page && linkedPanel === view.panel && directId === view.direct && !view.scope && !view.source && !jump?.source) return;
+      const sameCatalog = (page === "bots" || page === "profiles") && page === view.page && index !== viewIndex();
+      if (!sameCatalog && page === view.page && linkedPanel === view.panel && directId === view.direct &&
+          !view.scope && !view.source && !jump?.source) return;
       const next = selectScope({ ...(history.state?.awSelection ?? selection), directId: view.direct }, view);
       function apply() {
+        if (sameCatalog) {
+          setDocumentTarget(undefined);
+          revisitCatalog();
+        }
         restored.current = true;
         cancelSearch();
         setSelection(next);
@@ -1115,7 +1122,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
       }}
       openMemory={bot => { setDocumentTarget({ bot, memory: true, trigger: document.activeElement }); setPage("bots"); }} /> :
-      page === "bots" || page === "profiles" ? <Tabs label="Bot 与模板" size="sm" focusPanel={false}
+      page === "bots" || page === "profiles" ? <Tabs key={catalogVisit} label="Bot 与模板" size="sm" focusPanel={false}
         value={page} activationMode="manual" onValueChange={next => {
           if (exit.current) exit.current(() => setPage(next));
           else setPage(next);

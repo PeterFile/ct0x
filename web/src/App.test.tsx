@@ -437,6 +437,41 @@ it("取消后退和前进时保留私聊中的 Bot 文档链接、草稿和前�
   expect(history.length).toBe(length);
 });
 
+it("跨两项返回同一私聊里的另一份 Bot 文档，确认后才切换搜索和文档", async () => {
+  setupBotDocument();
+  history.replaceState(null, "", "/#aw?page=bots&direct=" + "d".repeat(32) + "&q=资料&bot=writer&doc=user");
+  render(<App />);
+  const settings = within(screen.getByRole("region", { name: "工作区设置" }));
+  await settings.findByDisplayValue("偏好");
+  const first = location.hash;
+  fireEvent.click(settings.getByRole("tab", { name: "预设模板" }));
+  await settings.findByText("暂无预设模板");
+  const middle = location.hash;
+  fireEvent.click(settings.getByRole("tab", { name: "Bot" }));
+  fireEvent.change(await settings.findByRole("searchbox", { name: "搜索 Bot" }), { target: { value: "复核" } });
+  fireEvent.click(await settings.findByRole("button", { name: "Bot 文档" }));
+  fireEvent.click(settings.getByRole("tab", { name: "角色设定" }));
+  const input = await settings.findByDisplayValue("核对材料");
+  fireEvent.change(input, { target: { value: "角色草稿" } });
+  const last = location.hash;
+  const length = history.length;
+  history.go(-2);
+  fireEvent.click(await settings.findByRole("button", { name: "继续编辑" }));
+  expect(input).toHaveValue("角色草稿");
+  expect(location.hash).toBe(last);
+  history.go(-2);
+  fireEvent.click(await settings.findByRole("button", { name: "放弃修改" }));
+  expect(await settings.findByDisplayValue("偏好")).toHaveAccessibleName("USER.md 内容");
+  expect(location.hash).toBe(first);
+  history.go(2);
+  expect(await settings.findByDisplayValue("核对材料")).toHaveAccessibleName("SOUL.md 内容");
+  expect(location.hash).toBe(last);
+  history.back();
+  await settings.findByText("暂无预设模板");
+  expect(location.hash).toBe(middle);
+  expect(history.length).toBe(length);
+});
+
 it("收件箱跳到频道作答后进入 Bot 文档，后退保留草稿", async () => {
   setupBotDocument();
   render(<App />);
