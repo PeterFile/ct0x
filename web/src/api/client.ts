@@ -176,13 +176,17 @@ async function sendJSON<T>(path: string, options: Omit<RequestOptions, "body"> &
   const receipt = method === "POST" && path.split("?", 1)[0].endsWith("/receipt") &&
     (isClient || terminalWrite.test(path.slice(0, -"/receipt".length)));
   const readLike = method === "GET" || receipt || isReadOnlyPost(path, method);
+  const terminalAction = options.terminal && terminalWrite.exec(path)?.[2];
+  if (terminalAction && signal?.aborted) {
+    throw new ApiError(0, { code: "unavailable", message: "已失去终端控制，操作未发送。" });
+  }
   const unknown = options.terminal ? "终端操作结果未知，请在「写入待确认」核对原请求。" :
     !isClient ? "写入结果未知。可使用原请求重试。" : contentType === "application/octet-stream" ?
     "附件上传结果未知，未添加到消息。" : "写入结果未知。请在「写入待确认」核对。";
   let response: Response;
   try {
     response = await fetch(path, {
-      method, signal, mode: "same-origin", redirect: "error",
+      method, signal: terminalAction ? undefined : signal, mode: "same-origin", redirect: "error",
       referrerPolicy: method === "GET" ? undefined : "strict-origin",
       headers: {
         Accept: "application/json",

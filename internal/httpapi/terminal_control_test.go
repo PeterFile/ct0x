@@ -148,3 +148,21 @@ func TestTerminalStreamKeepsActiveController(t *testing.T) {
 		}
 	}
 }
+
+func TestTerminalLaunchNeedsReceiptKey(t *testing.T) {
+	s := &terminalEndpoint{allowed: true}
+	handler, err := routeHandler(terminalRoutes(s, s, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/projects/p/channels/c/terminal-runs", strings.NewReader(`{"provider_id":"shell","rows":24,"cols":80}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(terminalWindowHeader, "window")
+	r.Header.Set(terminalStreamHeader, "stream")
+	r.Header.Set(terminalGenerationHeader, "2")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest || s.starts != 0 {
+		t.Fatalf("缺少原键的请求消耗了启动许可，状态 %d，调用次数 %d", w.Code, s.starts)
+	}
+}

@@ -24,8 +24,23 @@ const encoder = new TextEncoder();
 type Launch = { windowId: string; issuedAt: number };
 type Options = { can_control: boolean; providers: { id: string; display_name: string }[] };
 
+function pendingTerminal(path: string) {
+  return pendingWrites().filter(write => write.path === path).at(-1);
+}
+
 function usePending(path: string) {
-  return useSyncExternalStore(subscribeJournal, () => pendingWrites().filter(write => write.path === path).at(-1)?.key);
+  return useSyncExternalStore(subscribeJournal, () => pendingTerminal(path)?.key);
+}
+
+async function checkReceipt(path: string, key: string, signal: AbortSignal) {
+  const prior = pendingTerminal(path);
+  if (prior?.key !== key) return;
+  try {
+    if (await checkRemoteWrite(prior, signal)) return "confirmed";
+  } catch (error) {
+    if (apiFailure(error).status === 404) return "missing";
+    throw error;
+  }
 }
 
 export function TerminalRuns({ context, write }: { context: PanelContext; write: Write }) {
@@ -59,20 +74,19 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
   }, [unavailable]);
 
   async function checkStart() {
-    const prior = pendingWrites().find(item => item.key === pending && item.path === path);
-    if (!prior || opening.current || document.hidden || write.busy || runs.loading) return;
+    if (!pending || opening.current || document.hidden || write.busy || runs.loading) return;
     const abort = new AbortController();
     opening.current = abort;
     prepare(true);
     markMissing(undefined);
     warn("");
     try {
-      const receipt = await checkRemoteWrite(prior, abort.signal);
-      if (receipt && !abort.signal.aborted && write.path === path) write.dismiss();
-    } catch (error) {
+      const receipt = await checkReceipt(path, pending, abort.signal);
       if (abort.signal.aborted) return;
-      if (apiFailure(error).status === 404) markMissing(prior.key);
-      else warn("未能核对启动结果，已保留原请求。");
+      if (receipt === "missing") markMissing(pending);
+      if (receipt === "confirmed" && write.path === path) write.dismiss();
+    } catch {
+      if (!abort.signal.aborted) warn("未能核对启动结果，已保留原请求。");
     } finally {
       opening.current = undefined;
       prepare(false);
@@ -128,7 +142,7 @@ export function TerminalRuns({ context, write }: { context: PanelContext; write:
     {viewed && <section ref={main} className="terminal-main" aria-label="当前终端">
       <TerminalSurface key={url + (selected?.launch?.windowId ?? "")} url={url} run={viewed} name={name(viewed)} onRun={observe}
         launch={viewed.id === selected?.id ? selected.launch : undefined} write={write}
-        readOnly={context.readOnly} />
+        readOnly={context.readOnly} request={context.request} />
     </section>}
     <aside className="terminal-sidebar" aria-label="终端运行记录">
       <Data data={runs.data} error={runs.error} label="终端运行记录" retry={runs.retry} loading={runs.loading}>
@@ -159,12 +173,20 @@ function afterWrite(terminal: Terminal, bytes: Uint8Array, signal: AbortSignal) 
   });
 }
 
+type Command = "cancel" | "reconcile";
+type Review = { key: string; lease: TerminalOwner; run?: TerminalRun };
+
+function canCommand(action: Command, { state }: TerminalRun) {
+  if (action === "reconcile") return !isClient && (state === "unknown" || state === "cancel_requested");
+  return state === "starting" || state === "running" || !isClient && state === "unknown";
+}
+
 type Surface = {
   url: string; run: TerminalRun; name: string; onRun: (run: TerminalRun) => void;
-  launch?: Launch; write: Write; readOnly?: boolean;
+  launch?: Launch; write: Write; readOnly?: boolean; request: PanelContext["request"];
 };
 
-function TerminalSurface({ url, run, name, onRun, launch, write, readOnly }: Surface) {
+function TerminalSurface({ url, run, name, onRun, launch, write, readOnly, request }: Surface) {
   const host = useRef<HTMLDivElement>(null);
   const reported = useRef(run);
   reported.current = latestTerminal(reported.current, run);
@@ -177,11 +199,42 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly }: Sur
   const pendingCancel = usePending(url + "/cancel");
   const pendingReconcile = usePending(url + "/reconcile");
 
-  async function command(action: "cancel" | "reconcile") {
+  const [review, setReview] = useState<Review>();
+
+  async function checkCommand(path: string, key: string, lease: TerminalOwner) {
+    const query = { key, lease };
+    setReview(query);
+    warn("");
+    try {
+      const receipt = await checkReceipt(path, key, lease.signal);
+      if (!currentOwner(lease)) return;
+      if (receipt === "confirmed" && write.path === path) write.dismiss();
+      if (receipt !== "missing") return;
+      const items = await request<TerminalRun[]>(channelPath(run) + "/terminal-runs", { signal: lease.signal });
+      if (!currentOwner(lease) || pendingTerminal(path)?.key !== key) return;
+      const fresh = items.find(item => item.id === run.id && item.project_id === run.project_id &&
+        item.channel_id === run.channel_id && item.provider_id === run.provider_id);
+      if (!fresh || !Object.hasOwn(terminalStates, fresh.state) || latestTerminal(reported.current, fresh) !== fresh) {
+        warn("未能确认当前运行状态，请重新核对。");
+        return;
+      }
+      onRun(fresh);
+      setReview({ ...query, run: fresh });
+    } catch {
+      if (currentOwner(lease)) warn("核对失败，已保留原请求。");
+    } finally {
+      setReview(current => current === query ? undefined : current);
+    }
+  }
+
+  async function command(action: Command, key?: string) {
     const lease = currentOwner(access?.owner);
-    if (!lease || readOnly || write.busy) return;
-    const result = await write.send<TerminalRun>(`${url}/${action}`, "POST", {}, {
-      terminal: lease.proof, signal: lease.signal,
+    const path = `${url}/${action}`;
+    if (!lease || readOnly || write.busy || !canCommand(action, reported.current) || pendingTerminal(path)?.key !== key) return;
+    if (key && !reviewed(key, reported.current)) return checkCommand(path, key, lease);
+    setReview(undefined);
+    const result = await write.send<TerminalRun>(path, "POST", {}, {
+      terminal: lease.proof, signal: lease.signal, key: key ? crypto.randomUUID() : undefined,
       target: name, action: action === "cancel" ? "取消运行" : "核对退出状态", receipt: "",
     });
     if (lease.signal.aborted) return;
@@ -409,6 +462,20 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly }: Sur
   const live = !readOnly && connection === "live" && !terminalFinished(run);
   const mine = live && !!currentOwner(access?.owner);
   const disabled = !!access?.busy || write.busy;
+  function reviewed(key: string, latest: TerminalRun) {
+    return review?.key === key && review.lease === access?.owner &&
+      review.run?.updated_at === latest.updated_at && review.run.state === latest.state;
+  }
+  function commandButton(action: Command, key?: string) {
+    if (!canCommand(action, run)) return null;
+    const cancel = action === "cancel";
+    const check = key && !reviewed(key, run);
+    const label = cancel ? "取消运行" : "核对退出状态";
+    return <Button type="button" variant={cancel && !check ? "destructive" : "secondary"}
+      disabled={disabled || review?.lease === access?.owner && !review?.run} onClick={() => void command(action, key)}>
+      {check ? (cancel ? "核对取消回执" : "核对退出回执") : key ? "再次" + label : label}
+    </Button>;
+  }
   const controlAction = (action: "take" | "release" | "revoke") => {
     warn("");
     void control.current?.act(action);
@@ -425,10 +492,8 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly }: Sur
       {live && access?.canControl && <div className="button-row">
         {mine ? <>
           <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("release")}>放弃控制</Button>
-          {!isClient && (run.state === "unknown" || run.state === "cancel_requested") &&
-            <Button type="button" variant="secondary" disabled={disabled || !!pendingReconcile} onClick={() => void command("reconcile")}>核对退出状态</Button>}
-          {run.state !== "cancel_requested" &&
-            <Button type="button" variant="destructive" disabled={disabled || !!pendingCancel} onClick={() => void command("cancel")}>取消运行</Button>}
+          {commandButton("reconcile", pendingReconcile)}
+          {commandButton("cancel", pendingCancel)}
         </> : <>
           {!isClient && access.controlled &&
             <Button type="button" variant="secondary" disabled={disabled} onClick={() => controlAction("revoke")}>收回控制</Button>}
@@ -440,6 +505,8 @@ function TerminalSurface({ url, run, name, onRun, launch, write, readOnly }: Sur
       {connection === "connecting" && <p className="muted" role="status">正在连接终端…</p>}
       {connection === "reconnecting" && <p className="muted" role="status">终端连接中断，正在重连…</p>}
       {gap && <p className="muted" role="status">较早的终端输出已截断。</p>}
+      {mine && ((pendingCancel && reviewed(pendingCancel, run)) || (pendingReconcile && reviewed(pendingReconcile, run))) &&
+        <p className="muted" role="status">未查到回执，已刷新运行状态。再次操作会保留原请求。</p>}
       {notice && <p role="alert">{notice}</p>}
       <div className="terminal-screen" ref={host} aria-label="终端屏幕" role="region" />
     </div>

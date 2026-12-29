@@ -66,6 +66,9 @@ func terminalChange[B any](path string, status int, call func(request, B, domain
 		if err != nil {
 			return domain.TerminalRun{}, err
 		}
+		if m.Key == "" {
+			return domain.TerminalRun{}, domain.Invalid
+		}
 		run, err := call(q, body, proof, m)
 		if remote.DeviceID(q.ctx) != "" {
 			run = visibleTerminal(run)

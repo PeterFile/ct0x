@@ -78,3 +78,31 @@ it.each(["input", "size"])("收到非 204 响应时不能将 %s 视为已确认"
   expect(host).toHaveBeenCalledTimes(1);
   expect(pendingWrites()).toEqual([]);
 });
+
+it("写入登记完成前失去控制，取消操作不得发出", async () => {
+  const lease = new AbortController();
+  const target = path + "/run/cancel";
+  const issued = request(target, { method: "POST", key: "deferred", body: {}, terminal, signal: lease.signal });
+  lease.abort();
+  await expect(issued).rejects.toThrow();
+  expect(host).not.toHaveBeenCalled();
+});
+
+it("取消请求送达后先收到终态，仍读取同一请求的回执", async () => {
+  const lease = new AbortController();
+  const target = path + "/run/cancel";
+  const receipt = { ...run, state: "cancel_requested" };
+  host.mockImplementationOnce(async (_, init) => {
+    const response = Response.json(receipt);
+    const decode = response.json.bind(response);
+    response.json = async () => {
+      lease.abort();
+      init?.signal?.throwIfAborted();
+      return decode();
+    };
+    return response;
+  });
+  await expect(request(target, { method: "POST", key: "sent", body: {}, terminal, signal: lease.signal })).resolves.toEqual(receipt);
+  expect(host).toHaveBeenCalledTimes(1);
+  expect(pendingWrites()).toEqual([]);
+});

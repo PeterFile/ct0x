@@ -595,3 +595,110 @@ it("取消响应丢失时停写，保留待核条目，恢复后仅能显式接�
     path: base(channel) + "/" + running.id + "/cancel", method: "POST", key: expect.any(String), body: {},
   }]);
 });
+
+async function interruptedCommand(action: "cancel" | "reconcile") {
+  const cancel = action === "cancel";
+  const label = cancel ? "取消运行" : "核对退出状态";
+  const check = cancel ? "核对取消回执" : "核对退出回执";
+  const path = base(channel) + "/" + running.id + "/" + action;
+  const run: TerminalRun = cancel ? running : { ...running, state: "unknown" };
+  const result: TerminalRun = { ...run, state: cancel ? "cancel_requested" : "failed", updated_at: "2026-05-01T10:00:03Z" };
+  const streams = [feed(), feed()];
+  let index = 0;
+  const reads = vi.fn(async () => Response.json([run]));
+  const receipt = vi.fn(async () => new Response(null, { status: 404 }));
+  const send = vi.fn(async () => Response.json(result)).mockRejectedValueOnce(new TypeError("操作结果未知"));
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/options")) return Response.json(catalog);
+    if (url === base(channel)) return reads();
+    if (url.includes("/events?after=")) return streams[index++].response();
+    if (url.endsWith("/control")) {
+      const proof = JSON.parse(String(init?.body));
+      return Response.json(control(proof.generation + 1, true, proof.stream_id));
+    }
+    if (url.endsWith("/size")) return new Response(null, { status: 204 });
+    if (url === path + "/receipt") return receipt();
+    if (url === path) return send();
+    throw new Error("非预期请求");
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(panel());
+  await act(() => vi.dynamicImportSettled());
+  const take = async (source: ReturnType<typeof feed>, generation: number, stream: string) => {
+    act(() => source.frame(run, 0, "", { control: control(generation, false, stream) }));
+    fireEvent.click(await screen.findByRole("button", { name: "接管终端" }));
+    act(() => source.frame(run, 0, "", { control: control(generation + 1, true, stream) }));
+    await screen.findByRole("button", { name: "放弃控制" });
+  };
+  await take(streams[0], 1, "first");
+  fireEvent.click(screen.getByRole("button", { name: label }));
+  await waitFor(() => expect(streams[0].cancel).toHaveBeenCalledTimes(1));
+  const [original] = pendingWrites();
+  expect(original).toMatchObject({ path, method: "POST", body: {} });
+  await take(streams[1], 3, "second");
+  const checkButton = () => screen.getByRole("button", { name: check });
+  const next = "再次" + label;
+  const posts = () => fetcher.mock.calls.filter(([url]) => url === path);
+  return { checkButton, posts, receipt, reads, run, result, next, original, stream: streams[1], fetcher };
+}
+
+it.each(["cancel", "reconcile"] as const)("未送达的 %s 查无回执后先刷新原运行，只有再点新操作才发新键", async action => {
+  const { checkButton, posts, receipt, reads, next, original, run, fetcher } = await interruptedCommand(action);
+  const refresh = deferred<Response>();
+  reads.mockReturnValueOnce(refresh.promise);
+  fireEvent.click(checkButton());
+  await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  expect(receipt).toHaveBeenCalledTimes(1);
+  const check = fetcher.mock.calls.find(([url]) => url.endsWith("/receipt"))!;
+  expect(check[1]?.headers).toEqual({ Accept: "application/json", "Content-Type": "application/json", "Idempotency-Key": original.key });
+  expect(check[1]?.body).toBe("{}");
+  expect(screen.queryByRole("button", { name: next })).toBeNull();
+  await act(async () => refresh.resolve(Response.json([run])));
+  const another = await screen.findByRole("button", { name: next });
+  expect(posts()).toHaveLength(1);
+  expect(pendingWrites()).toEqual([original]);
+  fireEvent.click(another);
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  const [, second] = posts();
+  expect(second[1]?.headers).toMatchObject({
+    "Idempotency-Key": expect.any(String), "X-CT0X-Terminal-Stream": "second", "X-CT0X-Terminal-Generation": "4",
+  });
+  expect(second[1]?.headers).not.toHaveProperty("Idempotency-Key", original.key);
+  await waitFor(() => expect(pendingWrites()).toEqual([original]));
+});
+
+it("取消回执冲突、服务错误及运行查询失败都不能另发，匹配的回执只清除原待核记录", async () => {
+  const { checkButton, posts, receipt, reads, next, original, result } = await interruptedCommand("cancel");
+  receipt.mockResolvedValueOnce(new Response(null, { status: 409 })).mockResolvedValueOnce(new Response(null, { status: 503 }));
+  reads.mockResolvedValueOnce(new Response(null, { status: 500 }));
+  for (const attempt of [1, 2, 3]) {
+    fireEvent.click(checkButton());
+    await waitFor(() => expect(checkButton()).toBeEnabled());
+    expect(receipt).toHaveBeenCalledTimes(attempt);
+    expect(reads).toHaveBeenCalledTimes(attempt === 3 ? 2 : 1);
+    expect(screen.queryByRole("button", { name: next })).toBeNull();
+    expect(pendingWrites()).toEqual([original]);
+  }
+  receipt.mockResolvedValueOnce(Response.json(result));
+  fireEvent.click(checkButton());
+  await waitFor(() => expect(pendingWrites()).toEqual([]));
+  expect(posts()).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: next })).toBeNull();
+});
+
+it("再操作资格随接管代次变化而失效，运行已退出时不允许再对账", async () => {
+  const { checkButton, posts, reads, run, result, stream, next, original } = await interruptedCommand("reconcile");
+  fireEvent.click(checkButton());
+  await screen.findByRole("button", { name: next });
+  act(() => stream.frame(run, 0, "", { control: control(5, false, "second") }));
+  fireEvent.click(await screen.findByRole("button", { name: "接管终端" }));
+  act(() => stream.frame(run, 0, "", { control: control(6, true, "second") }));
+  await screen.findByRole("button", { name: "放弃控制" });
+  expect(screen.queryByRole("button", { name: next })).toBeNull();
+  reads.mockResolvedValueOnce(Response.json([result]));
+  fireEvent.click(checkButton());
+  await screen.findByText("启动或运行失败", { selector: "[role=status]" });
+  expect(screen.queryByRole("button", { name: next })).toBeNull();
+  expect(posts()).toHaveLength(1);
+  expect(pendingWrites()).toEqual([original]);
+});
