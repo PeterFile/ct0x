@@ -17,10 +17,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, Search } from "lucide-react";
+import { ScrollRail } from "./ScrollRail";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useOnePress } from "./useOnePress";
 import { fastSpring, useReduce } from "./useReduce";
-import { ScrollRail } from "./ScrollRail";
 import "./dropdown-menu.css";
 
 export type DropdownMenuPlacement = "top" | "bottom";
