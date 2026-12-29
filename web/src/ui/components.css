@@ -40,6 +40,14 @@
   --shadow-ui-field: var(--shadow-control);
   --shadow-ui-hairline: var(--shadow-hairline);
   --shadow-ui-overlay: var(--shadow-overlay);
+  --radius-ui-xs: var(--radius-xs);
+  --radius-ui-sm: var(--radius-sm);
+  --radius-ui-control: var(--radius-control);
+  --radius-ui-card: var(--radius-card);
+  --radius-ui-overlay: var(--radius-overlay);
+  --radius-ui-surface: var(--radius-surface);
+  --radius-ui-modal: var(--radius-modal);
+  --radius-ui-pill: var(--radius-pill);
 }
 
 @scope (:has(> .ui-kit)) to (:scope > :not(.ui-kit)) {
@@ -62,6 +70,8 @@
   :where(a):where(.flex, .inline-flex, .outline-none) { text-decoration: none; }
 
   @tailwind utilities source(none);
+
+  .rounded-full { corner-shape: round; }
 
   @media (prefers-reduced-motion: reduce) {
     .transition-colors, .transition-opacity, .transition-shadow,

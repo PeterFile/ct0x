@@ -165,10 +165,14 @@
   --border-rule: var(--rule-width) solid var(--color-rule);
   --border-strong: var(--rule-width) solid var(--color-rule-strong);
   --radius-xs: 4px;
-  --radius-sm: 5px;
-  --radius-control: 7px;
-  --radius-overlay: 10px;
+  --radius-sm: 6px;
+  --radius-control: 8px;
+  --radius-card: 14px;
+  --radius-overlay: 16px;
+  --radius-surface: 20px;
+  --radius-modal: 20px;
   --radius-pill: 999px;
+  --corner-shape: round;
   --overlay-shadow: 0 10px 28px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 7%);
   --shadow-modal: 0 24px 64px rgb(0 0 0 / 72%), 0 0 0 1px rgb(255 255 255 / 9%);
   --backdrop-scrim: rgb(4 4 6 / 74%);
@@ -201,6 +205,19 @@
     --motion-duration: 0ms;
     --motion-changes-expand: 0ms;
     --motion-changes-collapse: 0ms;
+  }
+}
+
+@supports (corner-shape: superellipse(1.5)) {
+  :root {
+    --corner-shape: superellipse(1.5);
+    --radius-xs: 5px;
+    --radius-sm: 8px;
+    --radius-control: 10px;
+    --radius-card: 16px;
+    --radius-overlay: 18px;
+    --radius-surface: 22px;
+    --radius-modal: 24px;
   }
 }
 
