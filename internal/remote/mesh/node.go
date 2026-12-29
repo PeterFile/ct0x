@@ -3,7 +3,6 @@ package mesh
 import (
 	"context"
 	_ "embed"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
@@ -20,7 +19,7 @@ import (
 
 const virtualPort = ":8443"
 
-var errUnavailable = errors.New("暂时无法直连，请检查引导节点和网络，或回到局域网")
+var errUnavailable = errors.New("公网连接暂时不可用，请检查节点和网络，或回到局域网")
 
 //go:embed easytier.lock
 var coreLock string
@@ -111,6 +110,9 @@ func open(ctx context.Context, g Grant, sockets platform.SocketFactory, ips []ne
 
 	nw := &network{endpoints: e, sockets: sockets, live: make(map[*wire]struct{})}
 	n := &Node{server: g.Address == HostIP, network: nw}
+	if g.Relay {
+		nw.relay = n.resolve
+	}
 	svc := platform.Services{Sockets: nw, DNS: nw, Environment: nw}
 	if n.server {
 		mapped, err := nw.prepare(ctx, ips)
@@ -131,7 +133,7 @@ func open(ctx context.Context, g Grant, sockets platform.SocketFactory, ips []ne
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, errors.New("无法启动公网直连")
+		return nil, errors.New("无法启动公网连接")
 	}
 	return n, nil
 }
@@ -172,11 +174,11 @@ bind_device = false
 disable_p2p = false
 lazy_p2p = false
 latency_first = false
-p2p_only = true
+p2p_only = %t
 disable_relay_data = true
 relay_network_whitelist = ""
 relay_all_peer_rpc = false
-disable_tcp_hole_punching = false
+disable_tcp_hole_punching = %t
 disable_udp_hole_punching = true
 disable_sym_hole_punching = true
 enable_exit_node = false
@@ -188,7 +190,7 @@ disable_quic_input = true
 disable_relay_kcp = true
 disable_relay_quic = true
 enable_udp_broadcast_relay = false
-`, g.Address, list(listeners), list(mapped), list(stun), g.Name, g.Secret, g.Bootstrap)
+`, g.Address, list(listeners), list(mapped), list(stun), g.Name, g.Secret, g.Bootstrap, !g.Relay, g.Relay)
 }
 
 func (n *Node) Close() error {
@@ -201,7 +203,7 @@ func (n *Node) Close() error {
 			n.stopWatching()
 		}
 		if n.host != nil && n.host.Close(context.Background()) != nil {
-			n.closeErr = errors.New("公网直连未正常关闭")
+			n.closeErr = errors.New("公网连接未正常关闭")
 		}
 		if n.network != nil && n.network.listener != nil {
 			n.network.listener.Close()
@@ -225,7 +227,8 @@ func (n *Node) Dial(ctx context.Context) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !n.Direct(ctx) {
+	before := n.path(ctx)
+	if before.link == nil {
 		return nil, errUnavailable
 	}
 	c, err := n.instance.Dial(ctx, "tcp4", HostIP+virtualPort)
@@ -235,7 +238,7 @@ func (n *Node) Dial(ctx context.Context) (net.Conn, error) {
 		}
 		return nil, errUnavailable
 	}
-	if !n.Direct(ctx) {
+	if n.path(ctx) != before {
 		c.Close()
 		return nil, errUnavailable
 	}
@@ -243,40 +246,23 @@ func (n *Node) Dial(ctx context.Context) (net.Conn, error) {
 }
 
 func (n *Node) Direct(ctx context.Context) bool {
+	return n.Path(ctx) == "direct"
+}
+
+func (n *Node) Path(ctx context.Context) string {
+	path := n.path(ctx)
+	if path.link == nil {
+		return ""
+	}
+	if path.link.purpose == platform.TCPConnectManual {
+		return "relay"
+	}
+	return "direct"
+}
+
+func (n *Node) path(ctx context.Context) path {
 	if n == nil || n.server || n.instance == nil || n.closed.Load() || ctx.Err() != nil {
-		return false
+		return path{}
 	}
-	routes, err := n.instance.ListRoute(ctx)
-	if err != nil {
-		return false
-	}
-	ip := netip.MustParseAddr(HostIP).As4()
-	var target uint32
-	for _, r := range routes {
-		if r.GetIpv4Addr().GetAddress().GetAddr() != binary.BigEndian.Uint32(ip[:]) {
-			continue
-		}
-		if target != 0 || r.GetCost() != 1 || r.GetPeerId() != r.GetNextHopPeerId() || r.GetPeerId() == 0 {
-			return false
-		}
-		target = r.GetPeerId()
-	}
-	if target == 0 {
-		return false
-	}
-	peers, err := n.instance.ListPeer(ctx)
-	if err != nil || ctx.Err() != nil || n.closed.Load() {
-		return false
-	}
-	for _, p := range peers {
-		if p.GetPeerId() != target {
-			continue
-		}
-		for _, c := range p.GetConns() {
-			if c.GetPeerId() == target && !c.GetIsClosed() && n.network.connected(c.GetMyPeerId(), target) {
-				return true
-			}
-		}
-	}
-	return false
+	return n.resolve(ctx, 0)
 }

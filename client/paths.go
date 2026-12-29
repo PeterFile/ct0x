@@ -12,7 +12,8 @@ import (
 
 type activePath struct {
 	endpoint
-	pool *shell.Route
+	pool  *shell.Route
+	stale bool
 }
 
 type pathWatch struct {
@@ -54,6 +55,12 @@ func (w *pathWatch) current() bool {
 	return w.watch == w && w.ctx.Err() == nil && w.book.Active == w.active && w.book.Hosts[w.active].Device == w.device
 }
 
+func (w *pathWatch) usable(active *activePath) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.current() && w.route == active && !active.stale
+}
+
 func (w *pathWatch) close() {
 	w.cancel()
 	if w.route != nil {
@@ -88,20 +95,21 @@ func (s *control) selected(ctx context.Context, wait bool) (*activePath, error) 
 		s.mu.Unlock()
 		return nil, nil
 	}
+	if active != nil && active.stale {
+		s.mu.Unlock()
+		return nil, issue
+	}
 	s.mu.Unlock()
 	if active != nil {
 		var failure error
 		if active.node != nil {
-			if !active.direct(ctx) {
-				failure = directFailure
+			if active.meshPath(ctx) != active.path {
+				failure = active.mode.offline()
 			}
 		} else if !s.links.valid(active.address) {
 			failure = unreachable
 		}
-		s.mu.Lock()
-		current := w.current() && active == w.route
-		s.mu.Unlock()
-		if !current {
+		if !w.usable(active) {
 			return nil, nil
 		}
 		if failure != nil {
@@ -117,14 +125,14 @@ func (s *control) selected(ctx context.Context, wait bool) (*activePath, error) 
 func (s *control) pathStatus() (string, string) {
 	active, err := s.selected(s.life, false)
 	var message string
-	if err != nil {
+	if err == unreachable {
+		message = "无法连接已配对的主机，请回到同一局域网同步配置"
+	} else if err != nil {
 		message = err.Error()
 	}
 	switch {
-	case active != nil && active.node != nil:
-		return "direct", message
 	case active != nil:
-		return "lan", message
+		return active.path, message
 	case err != nil:
 		return "unreachable", message
 	default:
@@ -152,6 +160,10 @@ func (w *pathWatch) retry(active *activePath, err error) {
 		w.mu.Unlock()
 		w.close()
 		return
+	}
+	if err == directFailure || err == relayFailure || err == unreachable {
+		active.stale = true
+		w.issue = err
 	}
 	select {
 	case w.wake <- struct{}{}:
@@ -198,7 +210,7 @@ func (w *pathWatch) publish(e endpoint, grant mesh.Grant, issue error) {
 		return
 	}
 	var retired meshNode
-	if e.address != "" || issue == identityFailure {
+	if e.address != "" || issue == identityFailure || issue == grantFailure {
 		if warning := w.remember(e.address, grant); warning != nil && issue == nil {
 			issue = warning
 		}
@@ -207,10 +219,15 @@ func (w *pathWatch) publish(e endpoint, grant mesh.Grant, issue error) {
 	old := w.route
 	if e.address == "" && e.node == nil {
 		w.route = nil
-	} else if old == nil || old.address != e.address || old.epoch != e.epoch {
+	} else if old == nil || old.stale || old.address != e.address || old.path != e.path || old.mode != e.mode {
 		active := &activePath{endpoint: e}
 		active.pool = shell.NewRoute(w.ctx, func(ctx context.Context) (net.Conn, error) {
-			return w.dial(ctx, e)
+			conn, err := w.dial(ctx, e)
+			if err == nil && !w.usable(active) {
+				conn.Close()
+				return nil, unreachable
+			}
+			return conn, err
 		}, func(err error) { w.retry(active, err) })
 		w.route = active
 	}
@@ -275,10 +292,12 @@ func (w *pathWatch) check() time.Duration {
 		w.mu.Unlock()
 		return 0
 	}
-	h, epoch := w.book.Hosts[w.active], w.grant.Epoch
+	h := w.book.Hosts[w.active]
+	mode := publicMode{epoch: w.grant.Epoch, relay: w.grant.Relay}
 	w.mu.Unlock()
-	e, g, err := w.findLAN(w.ctx, h, epoch)
+	e, g, err := w.findLAN(w.ctx, h, mode)
 	if err != unreachable {
+		e.mode = publicMode{}
 		w.publish(e, g, err)
 		return 10 * time.Second
 	}
@@ -287,11 +306,13 @@ func (w *pathWatch) check() time.Duration {
 		w.mu.Unlock()
 		return 0
 	}
-	node, grant := w.node, w.grant
+	node, grant, issue := w.node, w.grant, w.issue
 	w.mu.Unlock()
 	if grant == (mesh.Grant{}) {
 		if h.Public {
 			err = grantFailure
+		} else if issue == grantFailure || issue == identityFailure {
+			err = issue
 		}
 		w.publish(endpoint{}, grant, err)
 		return 5 * time.Second
@@ -299,7 +320,7 @@ func (w *pathWatch) check() time.Duration {
 	if node == nil {
 		node, err = w.open(grant)
 		if err != nil {
-			w.publish(endpoint{}, grant, directFailure)
+			w.publish(endpoint{}, grant, mode.offline())
 			return 10 * time.Second
 		}
 		w.mu.Lock()
@@ -311,20 +332,34 @@ func (w *pathWatch) check() time.Duration {
 		w.node = node
 		w.mu.Unlock()
 	}
-	e = endpoint{node: node, epoch: grant.Epoch}
+	e = endpoint{node: node, mode: mode}
 	ctx, cancel := context.WithTimeout(w.ctx, 5*time.Second)
 	defer cancel()
-	for !e.direct(ctx) {
+	for {
+		e.path = e.meshPath(ctx)
+		w.mu.Lock()
+		if w.current() && w.route != nil && w.route.node != nil && w.route.path != e.path {
+			w.route.stale = true
+			w.issue = mode.offline()
+		}
+		w.mu.Unlock()
+		if e.path == "direct" || e.path == "relay" && mode.relay {
+			break
+		}
+		if e.path != "" {
+			w.publish(endpoint{}, mesh.Grant{}, grantFailure)
+			return 5 * time.Second
+		}
 		select {
 		case <-ctx.Done():
-			w.publish(endpoint{}, grant, directFailure)
+			w.publish(endpoint{}, grant, mode.offline())
 			return time.Second
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
-	if _, err = w.probe(w.ctx, e, grant.Epoch); err != nil {
-		if err != identityFailure {
-			err = directFailure
+	if _, err = w.probe(w.ctx, e); err != nil {
+		if err != identityFailure && err != grantFailure {
+			err = mode.offline()
 		}
 		w.publish(endpoint{}, mesh.Grant{}, err)
 		return 5 * time.Second

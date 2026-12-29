@@ -17,12 +17,14 @@ import (
 
 const (
 	publicService     = "ct0x.host.network"
-	publicUnavailable = "公网直连暂不可用，正在重试"
+	publicUnavailable = "公网访问暂不可用，正在重试"
 )
 
 type publicStatus struct {
 	Enabled        bool   `json:"enabled"`
 	RestartPending bool   `json:"restart_pending,omitempty"`
+	Epoch          string `json:"epoch,omitempty"`
+	Relay          bool   `json:"relay,omitempty"`
 	Bootstrap      string `json:"bootstrap,omitempty"`
 	STUN           string `json:"stun,omitempty"`
 	Error          string `json:"error,omitempty"`
@@ -100,14 +102,22 @@ func (m *Manager) stopPublic() {
 	}
 }
 
+func relayDigest(relay bool, data []byte) string {
+	if relay {
+		return digest(data)
+	}
+	return ""
+}
+
 func (m *Manager) restorePublic() {
 	if m.state.Public == "" {
 		return
 	}
 	var g mesh.Grant
 	data, err := keyring.Get(publicService, digest(m.state.Root)+"."+m.state.Public)
-	if err != nil || json.Unmarshal([]byte(data), &g) != nil || g.Epoch != m.state.Public || g.Address != mesh.HostIP || mesh.Validate(g) != nil {
-		m.publicError = "无法恢复公网配置，请检查系统安全存储并重新开启公网直连"
+	if err != nil || json.Unmarshal([]byte(data), &g) != nil || g.Epoch != m.state.Public ||
+		relayDigest(g.Relay, []byte(data)) != m.state.RelayDigest || g.Address != mesh.HostIP || mesh.Validate(g) != nil {
+		m.publicError = "无法恢复公网配置，请检查系统安全存储或取消自动开启后重新设置"
 		return
 	}
 	var ca *authority
@@ -128,6 +138,9 @@ func (m *Manager) enablePublic(c command) error {
 	if m.host == nil {
 		return errors.New("请先开启局域网访问")
 	}
+	if m.state.RelayDigest != "" {
+		return errors.New("请先关闭公网访问，再重新设置引导节点")
+	}
 	if !c.Acknowledge {
 		return errors.New("请先确认引导节点和打洞服务器可见的网络信息")
 	}
@@ -137,10 +150,36 @@ func (m *Manager) enablePublic(c command) error {
 	if p := m.public; p != nil && p.grant.Bootstrap == c.Bootstrap && p.grant.STUN == c.STUN {
 		return nil
 	}
-	g := mesh.Grant{
-		Epoch: rand.Text(), Name: rand.Text(), Secret: rand.Text(),
-		Bootstrap: c.Bootstrap, STUN: c.STUN, Address: mesh.HostIP,
+	return m.installPublic(mesh.Grant{Bootstrap: c.Bootstrap, STUN: c.STUN})
+}
+
+func (m *Manager) changeRelay(c command) error {
+	allow := c.Action == "allow_relay"
+	p := m.public
+	if p == nil || p.grant.Epoch != c.Epoch || p.grant.Relay == allow {
+		return errors.New("公网设置已更改，请刷新后重新确认")
 	}
+	if allow {
+		if m.host == nil {
+			return errors.New("请先恢复局域网访问，再设置自管中继")
+		}
+		if !c.Acknowledge {
+			return errors.New("请确认中继节点由你管理，并了解转发可见的网络信息及流量费用")
+		}
+		if mesh.ValidateEndpoint(c.Relay, "") != nil {
+			return errors.New("请填写 tcp://公网IPv4:端口 格式的自管中继地址")
+		}
+	}
+	m.stopPublic()
+	if err := m.saveDisabled(false); err != nil || !allow {
+		return err
+	}
+	return m.installPublic(mesh.Grant{Bootstrap: c.Relay, Relay: true})
+}
+
+func (m *Manager) installPublic(g mesh.Grant) error {
+	g.Epoch, g.Name, g.Secret = rand.Text(), rand.Text(), rand.Text()
+	g.Address = mesh.HostIP
 	data, err := json.Marshal(g)
 	prefix := digest(m.state.Root) + "."
 	if err != nil || keyring.Set(publicService, prefix+g.Epoch, string(data)) != nil {
@@ -149,12 +188,14 @@ func (m *Manager) enablePublic(c command) error {
 	old := m.state.Public
 	next := m.state
 	next.Public = g.Epoch
+	next.RelayDigest = relayDigest(g.Relay, data)
 	next.Devices = maps.Clone(next.Devices)
 	for id, d := range next.Devices {
 		if d.Leaf == "" {
 			d.Address = 0
-			next.Devices[id] = d
 		}
+		d.RelayEpoch = ""
+		next.Devices[id] = d
 	}
 	if err := m.save(next); err != nil {
 		keyring.Delete(publicService, prefix+g.Epoch)
@@ -174,9 +215,10 @@ func (m *Manager) saveDisabled(all bool) error {
 	if all {
 		next.Interface = ""
 	}
-	if next.Public == "" && next.Interface == m.state.Interface {
+	if next.Public == "" && next.RelayDigest == "" && next.Interface == m.state.Interface {
 		return nil
 	}
+	next.RelayDigest = ""
 	var err error
 	if next.Public != "" {
 		err = keyring.Delete(publicService, digest(next.Root)+"."+next.Public)
@@ -184,7 +226,7 @@ func (m *Manager) saveDisabled(all bool) error {
 	}
 	if m.save(next) != nil {
 		if m.state.Public != "" {
-			m.publicError = "公网直连已暂停，关闭设置未保存，重启前请再次关闭"
+			m.publicError = "公网访问已暂停，关闭设置未保存，重启前请再次关闭"
 		}
 		if all {
 			return errors.New("远程访问已暂停，关闭设置未保存，重启前请再次关闭")
@@ -192,7 +234,7 @@ func (m *Manager) saveDisabled(all bool) error {
 		return errors.New(m.publicError)
 	}
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
-		m.publicError = "已关闭公网直连，但无法清除系统安全存储中的旧配置"
+		m.publicError = "已关闭公网访问，但无法清除系统安全存储中的旧配置"
 		return errors.New(m.publicError)
 	}
 	return nil
@@ -202,6 +244,8 @@ func (m *Manager) deviceGrant(d record) (mesh.Grant, error) {
 	if m.public == nil {
 		return mesh.Grant{}, nil
 	}
+	g := m.public.grant
+	next := d
 	if d.Address == 0 {
 		var used [256]bool
 		for _, item := range m.state.Devices {
@@ -209,19 +253,23 @@ func (m *Manager) deviceGrant(d record) (mesh.Grant, error) {
 		}
 		for i := 2; i <= 254; i++ {
 			if !used[i] {
-				d.Address = uint8(i)
+				next.Address = uint8(i)
 				break
 			}
 		}
-		if d.Address == 0 {
-			return mesh.Grant{}, errors.New("公网直连设备地址已用完，请移除旧设备并重新开启公网直连")
+		if next.Address == 0 {
+			return mesh.Grant{}, errors.New("公网设备地址已用完，请移除旧设备并重新设置公网访问")
 		}
-		if err := m.store(d); err != nil {
+	}
+	if g.Relay {
+		next.RelayEpoch = g.Epoch
+	}
+	if next != d {
+		if err := m.store(next); err != nil {
 			return mesh.Grant{}, err
 		}
 	}
-	g := m.public.grant
-	g.Address = "10.134.56." + strconv.Itoa(int(d.Address))
+	g.Address = "10.134.56." + strconv.Itoa(int(next.Address))
 	return g, nil
 }
 
@@ -238,14 +286,19 @@ func (m *Manager) probe(r *http.Request, local bool, d record) (any, error) {
 	}
 	switch r.RequestURI {
 	case "/_ct0x/path":
-		path, epoch := "lan", ""
+		result := struct {
+			Path  string `json:"path"`
+			Epoch string `json:"epoch"`
+			Relay bool   `json:"relay,omitempty"`
+		}{Path: "lan"}
 		if !local {
-			path = "direct"
+			result.Path = "direct"
 		}
 		if m.public != nil {
-			epoch = m.public.grant.Epoch
+			result.Epoch = m.public.grant.Epoch
+			result.Relay = m.public.grant.Relay
 		}
-		return map[string]string{"path": path, "epoch": epoch}, nil
+		return result, nil
 	case "/_ct0x/network":
 		if local {
 			return m.deviceGrant(d)
