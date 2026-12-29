@@ -259,6 +259,28 @@ func TestRelayRestartAndDisable(t *testing.T) {
 	}
 }
 
+func TestRelayPausedWhileKeyringLocked(t *testing.T) {
+	f, started := publicFixture(t)
+	f.enable()
+	f.call(publicCommand(), 204)
+	nextListener(t, started)
+	f.call(relayCommand(f.snapshot().Public.Epoch), 204)
+	nextListener(t, started)
+	f.Close()
+	unlock := f.lockKeyring()
+	f.restart()
+	s := f.snapshot().Public
+	if !s.RestartPending || !s.Relay || s.Enabled || s.Bootstrap != "" || s.Epoch != "" || len(started) != 0 {
+		t.Fatal("安全存储不可用时未明确保留暂停的中继授权")
+	}
+	f.call(command{Action: "disable_public"}, 409)
+	unlock()
+	f.restart()
+	if s := f.snapshot(); !s.Enabled || s.Public != (publicStatus{}) || len(started) != 0 {
+		t.Fatal("取消后重启仍尝试恢复中继或没有恢复局域网")
+	}
+}
+
 func TestRelayRestoreRequiresHostApproval(t *testing.T) {
 	for _, change := range []string{"enable", "downgrade", "replace"} {
 		t.Run(change, func(t *testing.T) {
@@ -292,6 +314,9 @@ func TestRelayRestoreRequiresHostApproval(t *testing.T) {
 			s := f.snapshot()
 			if !s.Enabled || s.Public.Enabled || s.Public.Error == "" || !s.Public.RestartPending || len(started) != 0 {
 				t.Fatal("未经主机重新确认就启用了不同的公网配置")
+			}
+			if s.Public.Relay != (change != "enable") {
+				t.Fatal("暂停状态未反映主机原有的中继授权")
 			}
 			f.call(command{Action: "disable_public"}, 204)
 			if f.snapshot().Public != (publicStatus{}) {

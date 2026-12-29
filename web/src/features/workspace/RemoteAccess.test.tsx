@@ -201,6 +201,26 @@ it("局域网中断时显示公网故障并允许单独关闭公网", async () =
   expect(JSON.parse(send.mock.calls[1][1].body)).toEqual({ action: "disable_public" });
 });
 
+it("中继暂停时提示重启恢复和费用，无需开启局域网即可撤销", async () => {
+  const paused = { ...idle, public: { enabled: false, restart_pending: true, relay: true, error: "无法恢复公网配置" } };
+  const send = vi.fn().mockResolvedValueOnce(Response.json(paused)).mockResolvedValueOnce(confirmed())
+    .mockResolvedValueOnce(Response.json({ ...idle, public: { enabled: false } }));
+  vi.stubGlobal("fetch", send);
+  render(<RemoteAccess />);
+  const panel = await screen.findByRole("region", { name: "自管中继" });
+  expect(panel).toHaveTextContent("已暂停");
+  expect(panel).toHaveTextContent("下次启动时会自动尝试恢复自管中继");
+  expect(panel).toHaveTextContent("费用由你承担");
+  expect(panel).not.toHaveTextContent(/已允许|自管中继地址/);
+  expect(screen.queryByRole("region", { name: "公网直连" })).toBeNull();
+  click("撤销中继并关闭公网");
+  expect(await screen.findByRole("button", { name: "设置公网直连" })).toBeDisabled();
+  expect(screen.queryByRole("region", { name: "自管中继" })).toBeNull();
+  expect(send.mock.calls.filter(([, init]) => init.body).map(([, init]) => JSON.parse(init.body))).toEqual([
+    { action: "disable_public" },
+  ]);
+});
+
 it("主机恢复失败且局域网未运行时仍可单独取消公网自动开启", async () => {
   const paused = { ...idle, error: "暂时无法读取主机身份", devices: [device],
     public: { enabled: false, restart_pending: true } };

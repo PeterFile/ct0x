@@ -321,6 +321,8 @@ func (m *Manager) status() status {
 		s.Public.Relay = p.grant.Relay
 		s.Public.Bootstrap = p.grant.Bootstrap
 		s.Public.STUN = p.grant.STUN
+	} else if s.Public.RestartPending {
+		s.Public.Relay = m.state.RelayDigest != ""
 	}
 	s.TerminalControl = m.terminals != nil && m.terminals.RemoteTerminalControl()
 	if s.Interfaces == nil {

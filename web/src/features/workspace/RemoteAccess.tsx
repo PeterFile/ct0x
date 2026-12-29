@@ -107,15 +107,16 @@ function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
   const [draft, setDraft] = useState<{ relay: string; acknowledge: boolean }>();
   const relay = draft?.relay.trim() ?? "";
   const valid = validNode(relay);
-  const { epoch } = config;
+  const { epoch, restart_pending: paused } = config;
   return <section className="ws-stack remote-public" aria-label="自管中继">
     <div className="remote-access-row">
       <div>
-        <h2>自管中继 <Badge size="sm" dot tone={!config.relay ? "neutral" : config.error ? "warning" : "success"}>
-          {config.relay ? "已允许" : "未允许"}
+        <h2>自管中继 <Badge size="sm" dot tone={!config.relay ? "neutral" : paused || config.error ? "warning" : "success"}>
+          {paused ? "已暂停" : config.relay ? "已允许" : "未允许"}
         </Badge></h2>
-        {config.relay ? <p>优先使用局域网，再尝试公网直连。直连失败时只通过指定节点转发，不使用第三方中继。</p> :
-          <p>引导节点只协助建立直连。若要在直连失败时转发业务，请单独指定并授权自己的节点。</p>}
+        {paused ? <p>公网访问已暂停，下次启动时会自动尝试恢复自管中继。恢复后可能产生流量费用。</p> :
+          config.relay ? <p>优先使用局域网和可用的公网直连。直连尚未建立时只通过指定节点转发，不使用第三方中继。</p> :
+          <p>引导节点只协助建立直连。若要在直连尚未建立时转发业务，请单独指定并授权自己的节点。</p>}
       </div>
       {config.relay ? <Button variant="secondary" size="sm" disabled={busy}
         onClick={() => change(epoch ? { action: "disable_relay", epoch } : { action: "disable_public" })}>撤销中继并关闭公网</Button> :
@@ -124,13 +125,13 @@ function RelayConnection({ config, busy, canEnable, change }: PublicProps) {
     </div>
     {config.relay && <>
       {config.error && <AlertBanner variant="warning" title={config.error} />}
-      <div>自管中继地址<code dir="ltr">{config.bootstrap}</code></div>
+      {config.bootstrap && <div>自管中继地址<code dir="ltr">{config.bootstrap}</code></div>}
     </>}
     {draft && <Input label="自管中继地址" placeholder="tcp://公网IPv4:端口" value={draft.relay}
       autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!canEnable}
       onValueChange={value => setDraft({ relay: value, acknowledge: false })}
       error={draft.acknowledge && !valid ? "请按 tcp://公网IPv4:端口 填写自管中继地址。" : undefined} />}
-    {draft && <p>授权后将断开现有公网连接，停用原引导节点和 STUN。仅在直连失败时使用指定节点，不使用第三方中继。</p>}
+    {draft && <p>授权后将断开现有公网连接，停用原引导节点和 STUN。直连尚未建立时可能使用指定节点，不使用第三方中继。</p>}
     {(draft || config.relay) && <>
       <p>业务内容端到端加密。中继可看到双方的公网 IP、端口、连接时间和流量大小。节点和流量费用由你承担。</p>
       <p>请让已配对设备回到局域网更新配置。撤销中继会关闭公网访问，不恢复原引导节点，局域网访问不受影响。</p>
@@ -203,7 +204,7 @@ function DirectConnection({ config, busy, canEnable, change }: PublicProps) {
 function PublicConnection(props: PublicProps) {
   const { config } = props;
   const enabled = config.enabled && !config.restart_pending;
-  if (enabled && config.relay) return <RelayConnection {...props} />;
+  if (config.relay && (enabled || config.restart_pending)) return <RelayConnection {...props} />;
   return <>
     <DirectConnection {...props} />
     {enabled && config.epoch?.trim() && <RelayConnection key={config.epoch} {...props} />}
