@@ -399,13 +399,15 @@ it("Pi 候选保留带斜杠的 ID，诊断详情不暴露 stat 哈希且保留�
   await open("Pi");
   const selection = await screen.findByLabelText("模型选择");
   expect(selection).toHaveValue("");
-  expect(screen.getByText(/HTTP 会明文传输消息和凭据.*无法验证服务进程身份/)).toBeVisible();
+  expect(screen.getByRole("option", { name: "gateway/group/deepseek" })).not.toHaveAccessibleDescription(/本地 HTTP/);
+  expect(screen.queryByText(/本地 HTTP|明文传输|无法验证服务进程身份/)).toBeNull();
   expect(screen.queryByText(/stat:abcdef/)).toBeNull();
   fireEvent.change(selection, { target: { value: "local/folder/group/two" } });
   expect(screen.queryByText(/无法验证服务进程身份/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "检测并连接" }));
   expect(await screen.findByRole("button", { name: "恢复自动选择" })).toBeVisible();
   expect(request).toHaveBeenCalledWith(path, { method: "POST", body: second });
+  expect(screen.queryByText(/本地 HTTP|明文传输|无法验证服务进程身份/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "恢复自动选择" }));
   expect(await screen.findByText("已恢复 Pi 自动选择。")).toBeVisible();
   await waitFor(() => expect(screen.getByLabelText("模型选择")).toHaveValue(""));
