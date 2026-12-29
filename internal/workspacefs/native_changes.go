@@ -59,6 +59,9 @@ func (s *NativeSamples) content(root string, e *NativeInventoryEntry) ([]byte, b
 	if e == nil {
 		return nil, true
 	}
+	if s == nil {
+		return nil, false
+	}
 	b := s.files[nativeFileID{root, e.Path}]
 	if b == nil || int64(b.Len()) != e.Size {
 		return nil, false
@@ -67,10 +70,10 @@ func (s *NativeSamples) content(root string, e *NativeInventoryEntry) ([]byte, b
 	return b.Bytes(), hex.EncodeToString(digest[:]) == e.SHA256
 }
 
-func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior, current *NativeSamples) ([]domain.FileChange, bool, error) {
+func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior, current *NativeSamples) ([]domain.FileChange, bool, []ArtifactFiles, error) {
 	changes, err := CompareNativeInventory(before, after)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	prefix := make(map[string]string)
 	if len(before.data.Roots) > 1 {
@@ -78,10 +81,17 @@ func NativeFileChanges(ctx context.Context, before, after NativeInventory, prior
 			prefix[tree.Root.ResourceKey] = "目录 " + strconv.Itoa(i+1) + "/"
 		}
 	}
-	return nativePatches(ctx, changes, prefix, prior, current)
+	sources := make([]ArtifactFiles, 0, len(after.data.Roots))
+	byKey := make(map[string]*ArtifactFiles)
+	for _, tree := range after.data.Roots {
+		sources = append(sources, ArtifactFiles{Root: tree.Root, entries: tree.Entries, samples: current})
+		byKey[tree.Root.ResourceKey] = &sources[len(sources)-1]
+	}
+	files, partial, err := nativePatches(ctx, changes, prefix, prior, current, byKey)
+	return files, partial, sources, err
 }
 
-func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix map[string]string, prior, current *NativeSamples) ([]domain.FileChange, bool, error) {
+func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix map[string]string, prior, current *NativeSamples, sources map[string]*ArtifactFiles) ([]domain.FileChange, bool, error) {
 	type move struct {
 		removed       *NativeInventoryEntry
 		adds, deletes int
@@ -140,11 +150,26 @@ func nativePatches(ctx context.Context, changes []NativeInventoryChange, prefix 
 				w.code = 'D'
 			}
 		}
+		item := domain.FileChange{WorktreeDiffFile: w.file()}
+		if source := sources[change.ResourceKey]; source != nil {
+			artifact := ArtifactChange{WorktreeDiffFile: item.WorktreeDiffFile}
+			artifact.Path = change.Path
+			if a != nil {
+				artifact.PreviousDigest = a.SHA256
+				if w.code == 'R' {
+					artifact.OldPath = a.Path
+				}
+			}
+
+			source.Changes = append(source.Changes, artifact)
+		}
 		if len(out) == maxChangeFiles {
 			partial = true
-			break
+			if sources == nil {
+				break
+			}
+			continue
 		}
-		item := domain.FileChange{WorktreeDiffFile: w.file()}
 		old, oldOK := prior.content(change.ResourceKey, a)
 		next, newOK := current.content(change.ResourceKey, b)
 		switch {

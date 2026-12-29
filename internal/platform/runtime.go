@@ -35,6 +35,8 @@ type run struct {
 	pausedWorktree domain.ID
 	nativeBefore   *workspacefs.NativeSamples
 	projectBefore  *workspacefs.ProjectSnapshot
+	taskBefore     *workspacefs.ProjectSnapshot
+	artifacts      *artifactCapture
 	gitCommon      *gitDirectory
 	view           projectRunView
 	liveChanges    *liveWorkspaceChanges
@@ -927,7 +929,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 			err = os.MkdirAll(plan.request.CWD, 0700)
 		}
 	}
-	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && !usesTaskLocalContext(job.wakeup.Reason) {
+	if err == nil && plan.request.NativeScope == nil && job.attempt.Worktree == nil && job.project.RootPath == "" && plan.request.CWD == s.projectWorkDir(job.project) {
 		err = s.observeManagedProject(ctx, &job, plan.request.CWD)
 	}
 	if err == nil && plan.request.NativeScope == nil {
@@ -977,6 +979,7 @@ func (s *Service) execute(ctx context.Context, job run) {
 				s.events.ClearWorkspaceChanges(job.project.ID)
 			}
 		}
+		job.taskBefore = s.observeTaskArtifacts(ctx, job, plan.request.TaskArtifacts)
 		receipt, err = job.node.Transport.Run(ctx, plan.request, func(e domain.ProviderEvent) error {
 			if e.Activity != nil && e.Process == nil && e.AcceptedAt == nil && e.NativeWorker == nil &&
 				e.WorktreeVolumeLease == nil {
@@ -1547,6 +1550,9 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 	var seal domain.WorktreeSeal
 	var changes domain.RunChanges
 	var authorTree domain.NativeVerificationTree
+	var stopArtifacts context.CancelFunc
+	job.artifacts, stopArtifacts = s.beginArtifacts(ctx, job.turn)
+	defer stopArtifacts()
 	volume, err := s.completeVolumeWorktree(ctx, job, receipt)
 	if err != nil {
 		return err
@@ -1575,6 +1581,7 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 	}
+	treeFailed := receipt.State == domain.RunFailed || receipt.State == domain.RunAborted
 	if len(job.repositories) > 0 && (receipt.State == domain.RunSucceeded || interruptedTree) {
 		if !repositoryReceipt(&receipt) {
 			receipt.State, receipt.Reason, receipt.Text = domain.RunFailed, "未收到选仓任务的系统沙箱执行回执，已保留工作树", ""
@@ -1607,17 +1614,36 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			seal, changes = s.captureWorktreeChanges(ctx, &job, seal, volume)
 		}
 	}
+	if job.attempt.Worktree != nil && !interruptedTree && treeFailed && (workerDrained || volume.sealed) {
+		if len(job.repositories) == 0 {
+			isolated := job
+			s.captureWorktreeChanges(ctx, &isolated, volume.seal, volume)
+		} else if repositoryReceipt(&receipt) {
+			isolated := job
+			isolated.repositories = append([]worktreeRun(nil), job.repositories...)
+			s.captureRepositoryChanges(ctx, isolated)
+		}
+	}
 	var observedScope *domain.NativeExecutionScope
 	if job.nativeBefore != nil && workerDrained && receipt.NativeWorker != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
 		observedScope = plan.request.NativeScope
 		changes = s.captureNativeChanges(ctx, job, receipt, plan)
 	}
 	if job.projectBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
-		files, partial, err := job.projectBefore.Changes(ctx, job.preexisting)
+		files, partial, observed, err := job.projectBefore.CaptureChanges(ctx, job.preexisting)
 		if err != nil {
 			slog.Warn("未能核对项目运行后的文件变化", "turn_id", job.turn.ID)
 		} else {
 			changes = domain.RunChanges{Scope: job.turn.Scope, RunID: job.turn.ID, AttemptID: job.attempt.ID, MemberID: job.member.ID, Source: "native", Files: files, Partial: partial}
+			job.artifacts.files(job, nil, observed, "native", "observed")
+		}
+	}
+	if job.taskBefore != nil && receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) {
+		_, _, files, err := job.taskBefore.CaptureChanges(job.artifacts.ctx, nil)
+		if err != nil {
+			slog.Warn("未能核对任务产物目录终态", "turn_id", job.turn.ID)
+		} else {
+			job.artifacts.files(job, nil, files, "task", "isolated")
 		}
 	}
 	var ordinary ordinaryKernelExit
@@ -1628,8 +1654,11 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 		}
 	}
 	var edits projectEdits
-	if receipt.State == domain.RunSucceeded && job.view.mode == independentView && job.view.files != nil {
+	if receipt.State != domain.RunNotStarted && scheduler.ProvenTerminal(receipt.State) && job.view.mode == independentView && job.view.files != nil {
 		edits.files, edits.partial, edits.scanErr = job.view.files.Changes(ctx, job.preexisting)
+		if receipt.State != domain.RunSucceeded {
+			job.artifacts.files(job, nil, job.view.files.Artifacts(edits.files, true), "conflict", "conflict")
+		}
 	}
 	var end *time.Time
 	if scheduler.ProvenTerminal(receipt.State) {
@@ -1833,20 +1862,26 @@ func (s *Service) finishRun(ctx context.Context, job run, receipt domain.Executi
 			return err
 		}
 		if terminal {
-			if len(changes.Files) > 0 && (observedScope == nil || nativeChangesAuthorized(tx, job, *observedScope)) {
+			authorized := observedScope == nil || nativeChangesAuthorized(tx, job, *observedScope)
+			if len(changes.Files) > 0 && authorized {
 				changes.ReplyMessageID, changes.CreatedAt = t.ReplyMessageID, t.UpdatedAt
 				if err := tx.InsertRunChanges(changes); err != nil {
 					return err
 				}
 			}
+			if authorized && len(job.artifacts.versions) > 0 && job.mayRecordArtifacts(tx, t) {
+				if err := tx.InsertArtifactVersions(t, job.artifacts.versions); err != nil {
+					return err
+				}
+			}
 			for _, tree := range job.repositories {
-				if err := saveWorktreeResult(tx, t, tree, tree.seal); err != nil {
+				if err := saveWorktreeResult(tx, t, job.project, tree, tree.seal); err != nil {
 					return err
 				}
 			}
 			if receipt.State == domain.RunSucceeded || interruptedTree {
 				if job.attempt.Worktree != nil && len(job.repositories) == 0 {
-					if err := saveWorktreeResult(tx, t, job.worktreeRun, seal); err != nil {
+					if err := saveWorktreeResult(tx, t, job.project, job.worktreeRun, seal); err != nil {
 						return err
 					}
 				}
