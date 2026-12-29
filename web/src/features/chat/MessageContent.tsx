@@ -175,7 +175,7 @@ export const MessageContent = memo(function MessageContent({
     <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={activeRehypePlugins} skipHtml
       urlTransform={(url, key) => previewURL(path, url) ?? (staticLinks ? "" : webURL(url) ?? (key === "href" && url.startsWith("#") ? url : ""))}
       components={{
-        a: ({ href, children }) => {
+        a: ({ href, children, node }) => {
           const preview = previewURL(path, href);
           if (preview) {
             const name = typeof children === "string" && children !== href ? children : "附件";
@@ -184,7 +184,9 @@ export const MessageContent = memo(function MessageContent({
           if (staticLinks) return <span>{children}</span>;
           if (href?.startsWith("#")) return <a href={href}>{children}</a>;
           if (!href) return <>{children}</>;
-          if (showPreviews && webURL(href)) return <LinkHoverCard href={href}>{children}</LinkHoverCard>;
+          if (showPreviews && webURL(href)) return (
+            <LinkHoverCard href={href} inPlan={node?.properties.dataPlanLink === true}>{children}</LinkHoverCard>
+          );
           return <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
         },
         mark: ({ node: _node, children, ...props }) => {

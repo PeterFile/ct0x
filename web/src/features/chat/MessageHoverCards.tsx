@@ -309,8 +309,10 @@ function LinkPreview({ info, origin, onClose }: {
 export function LinkHoverCard({
   href,
   children,
+  inPlan,
 }: {
   href: string;
+  inPlan: boolean;
   children: ReactNode;
 }) {
   const [origin, setOrigin, key] = useDialogEntry<LinkOrigin>();
@@ -319,7 +321,7 @@ export function LinkHoverCard({
   const anchor = <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
   if (!info) return anchor;
 
-  return <>
+  const card = (
     <HoverCard
       portal
       placement="bottom"
@@ -332,8 +334,12 @@ export function LinkHoverCard({
     >
       <LinkDetails info={info} />
     </HoverCard>
+  );
+  if (inPlan) return card;
+  return <>
+    {card}
     <Button variant="icon" className="msg-link-trigger" aria-label={`预览链接 ${info.host}`}
-      aria-haspopup="dialog" data-tip="预览链接" onClick={event => {
+      aria-haspopup="dialog" data-tip="预览" onClick={event => {
         const trigger = event.currentTarget;
         const box = trigger.getBoundingClientRect();
         setOrigin({

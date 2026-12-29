@@ -431,3 +431,15 @@ it("仅在启用消息预览的有效网页链接旁提供预览入口", () => {
   view.rerender(<MessageContent path="/channel" hoverPreviews staticLinks content={content} />);
   expect(screen.queryByRole("button", { name: /^预览链接/ })).toBeNull();
 });
+
+it("方案内链接只读悬浮，后续章节仍能展开链接预览", () => {
+  const content = "## 方案\n\n1. 参照[规范](https://example.test/plan)\n\n## 其他\n\n[参考](https://example.test/more)";
+  render(<MessageContent path="/channel" discussion hoverPreviews content={content} />);
+  const plan = within(screen.getByRole("region", { name: "方案" }));
+  expect(plan.queryByRole("button")).toBeNull();
+  const link = plan.getByRole("link", { name: "规范" });
+  act(() => link.focus());
+  expect(screen.getByRole("dialog", { name: "外部链接预览 example.test" })).toHaveTextContent("/plan");
+  fireEvent.click(screen.getByRole("button", { name: "预览链接 example.test" }));
+  expect(screen.getByRole("dialog", { name: "链接预览" })).toHaveTextContent("https://example.test/more");
+});
