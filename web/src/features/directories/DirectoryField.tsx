@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
@@ -48,7 +48,7 @@ export function DirectoryField({ label, path, onSelect, disabled, hintText, read
 }
 
 type PickerProps = {
-  trigger: HTMLElement;
+  trigger?: HTMLElement;
   initialPath?: string;
   onSelect: (path: string) => void;
   onClose: () => void;
@@ -73,7 +73,7 @@ function directoryTrail(page: DirectoryPage, previous: string[]) {
   return [...ancestors, page.path];
 }
 
-function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: PickerProps) {
+export function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: PickerProps) {
   const dialog = useDialogExit(onClose);
   const addressInput = useRef<HTMLInputElement>(null);
   const locationId = useId();
@@ -82,6 +82,10 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
   const [target, setTarget] = useState<{ path?: string; previous: string[] }>({ path: initialPath, previous: [] });
   const [addressDraft, setAddressDraft] = useState<string>();
   const [view, setView] = useState<DirectoryView>({ state: "loading" });
+
+  useLayoutEffect(() => {
+    if (!trigger) addressInput.current?.focus();
+  }, [trigger]);
 
   useEffect(() => {
     opening.current = false;
@@ -117,16 +121,16 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
   const reason = view.state === "loading" ? "正在读取目录…" : view.state === "error" ? view.message :
     !view.page.selectable ? "当前目录仅供浏览，不能选择。" : undefined;
 
-  return <Dialog {...dialog} trigger={trigger} initialFocus={addressInput} title="选择本机目录" closeLabel={false}
-    className="directory-picker" bodyClassName="directory-picker-body" footer={<>
-      {page && reason && <span className="directory-reason" id={reasonId}>{reason}</span>}
-      <Button variant="secondary" onClick={dialog.onDismiss}>取消</Button>
-      <Button disabled={!canSelect} aria-describedby={reason ? reasonId : edited ? locationId : undefined} onClick={() => {
-        if (!canSelect) return;
-        onSelect(page.path);
-        dialog.onDismiss();
-      }}>选择当前目录</Button>
-    </>}>
+  const footer = <>
+    {page && reason && <span className="directory-reason" id={reasonId}>{reason}</span>}
+    <Button variant="secondary" onClick={trigger ? dialog.onDismiss : onClose}>取消</Button>
+    <Button disabled={!canSelect} aria-describedby={reason ? reasonId : edited ? locationId : undefined} onClick={() => {
+      if (!canSelect) return;
+      onSelect(page.path);
+      if (trigger) dialog.onDismiss();
+    }}>选择当前目录</Button>
+  </>;
+  const content = <>
     <div className="directory-picker-location">
       <Input label="绝对路径" ref={addressInput} value={address} maxLength={2048} autoComplete="off" spellCheck={false}
         aria-describedby={edited ? locationId : undefined}
@@ -165,5 +169,13 @@ function DirectoryPicker({ trigger, initialPath, onSelect, onClose, read }: Pick
       </ul> : !page.truncated && <EmptyState compact announce={false} variant="no-results" title="没有可浏览的子目录。" />}
       {page.truncated && <small>只显示部分目录。可输入完整路径直接前往。</small>}
     </>}
-  </Dialog>;
+  </>;
+
+  return trigger ? <Dialog {...dialog} trigger={trigger} initialFocus={addressInput} title="选择本机目录" closeLabel={false}
+    className="directory-picker" bodyClassName="directory-picker-body" footer={footer}>{content}</Dialog> :
+    <section className="directory-picker-body" aria-label="选择本机目录">
+      <h3>选择本机目录</h3>
+      {content}
+      <div className="button-row">{footer}</div>
+    </section>;
 }

@@ -35,7 +35,7 @@ it("侧栏原地编辑频道，名单更新保留草稿，只提交修改过的�
   expect(save).toBeDisabled();
   fireEvent.change(name, { target: { value: "  " } });
   fireEvent.click(save);
-  expect(screen.getByRole("alert")).toHaveTextContent("请输入名称。");
+  expect(name).toHaveAccessibleDescription("请输入名称。");
   expect(name).toHaveFocus();
   fireEvent.change(name, { target: { value: "  上线  " } });
   fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
@@ -45,9 +45,10 @@ it("侧栏原地编辑频道，名单更新保留草稿，只提交修改过的�
   const latest = { ...channel, description: "更新的简介" };
   rerender(<ChannelSettings {...props} channel={latest} memberRevision={1} />);
   expect(name).toHaveValue("  上线  ");
-  expect(screen.getByLabelText("简介（可选）")).toHaveValue("更新的简介");
+  expect(screen.getByLabelText("简介")).toHaveValue("更新的简介");
   expect(await screen.findByRole("option", { name: "林青" })).toBeEnabled();
   expect(screen.queryByRole("option", { name: "夏天" })).toBeNull();
+  expect(screen.getByRole("button", { name: "接话人说明" })).toHaveAttribute("data-tip", "默认接话人同时管理频道。改选不改变任务负责人。");
   fireEvent.change(screen.getByLabelText("默认接话人"), { target: { value: "m1" } });
   fireEvent.click(save);
   await waitFor(() => expect(props.onMutation).toHaveBeenCalledOnce());

@@ -1052,7 +1052,7 @@ describe("原生工作台", () => {
     expect(within(selector).getByRole("option", { name: /林青 后端/ })).toHaveValue(duplicate.id);
     expect(within(selector).getByRole("option", { name: "尚未指定" })).toBeDisabled();
     fireEvent.change(selector, { target: { value: duplicate.id } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道" }));
     await waitFor(() => expect(screen.queryByLabelText("默认接话人")).not.toBeInTheDocument());
     await waitFor(() => expect(reads.filter(path => path.startsWith(p("p1") + "/channels?"))).toHaveLength(2));
     fireEvent.click(settings());
@@ -1061,7 +1061,7 @@ describe("原生工作台", () => {
     await waitFor(() => expect(secondSelector).toBeEnabled());
     expect(screen.queryByRole("option", { name: "按需安排" })).toBeNull();
     fireEvent.change(secondSelector, { target: { value: author.id } });
-    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存频道" }));
     await waitFor(() => expect(writes).toMatchObject([
       { path: c("p1"), method: "PATCH", body: { default_chat_member_id: duplicate.id } },
       { path: c("p1"), method: "PATCH", body: { default_chat_member_id: author.id } },
@@ -1935,9 +1935,12 @@ it("同前缀项目在单列项目树中完整显示名称，重排后仍可清�
   for (const name of ["北辰工作室", "北辰创作室"]) {
     expect(await screen.findByRole("button", { name })).toHaveTextContent(name);
   }
-  fireEvent.click(screen.getByRole("button", { name: "管理项目 北辰工作室" }));
-  expect(await screen.findByRole("dialog", { name: "项目设置" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  const trigger = screen.getByRole("button", { name: "管理项目 北辰工作室" });
+  fireEvent.click(trigger);
+  const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+  expect(dialog).toBeVisible();
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+  expect(trigger).toHaveFocus();
   app.unmount();
   projects.reverse();
   render(<App />);
