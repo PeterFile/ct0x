@@ -44,6 +44,7 @@
   inset: 0 2px 0 auto;
   width: 10px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   pointer-events: none;
 }
 .scroll-thumb {
@@ -51,6 +52,7 @@
   right: 3px;
   width: 4px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-scrollbar);
   transition: width var(--motion-fast), background var(--motion-fast), opacity var(--motion-duration);
 }
@@ -81,6 +83,7 @@
   display: block;
   height: 2px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-warning);
 }
 [data-rail="turn"] .scroll-mark::before { background: var(--color-secondary); }

@@ -20,6 +20,7 @@
   bottom: 3px;
   height: 4px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
 }
 .table-scroll-track > span {
   left: 0;
