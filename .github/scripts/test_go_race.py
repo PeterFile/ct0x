@@ -26,6 +26,28 @@ class LocalRaceTest(unittest.TestCase):
                         ran.extend(name for name in tests if re.search(pattern, name))
                 self.assertCountEqual(ran, tests)
 
+    def test_platform_separates_slow_tests_and_balances_new_tests(self):
+        slow = ["TestChatFileHoldGovernsTaskAdmission", "TestScheduleCatchupAndAutomaticFailure"]
+        tests = sorted(slow + [f"TestNew{i}" for i in range(15)] + [f"TestUnknown{i}" for i in range(30)])
+        groups = []
+        for shard, (package, _, _) in go_race.shards().items():
+            if package != go_race.PLATFORM_PACKAGE:
+                continue
+            pattern = go_race.test_pattern(shard, tests)
+            self.assertNotRegex("TestPublicationReviewRecovery", pattern)
+            groups.append([name for name in tests if re.search(pattern, name)])
+        self.assertIn([slow[0]], groups)
+        self.assertIn([slow[1]], groups)
+        self.assertCountEqual([name for group in groups for name in group], tests)
+        sizes = [len(group) for group in groups if group[0] not in slow]
+        self.assertLessEqual(max(sizes) - min(sizes), 1)
+
+    def test_platform_replay_is_independent_of_discovery_order(self):
+        tests = [f"TestNew{i}" for i in range(57)] + ["TestScheduleCatchupAndAutomaticFailure"]
+        for shard, (package, _, _) in go_race.shards().items():
+            if package == go_race.PLATFORM_PACKAGE:
+                self.assertEqual(go_race.test_pattern(shard, tests), go_race.test_pattern(shard, tests[::-1]))
+
     @patch("sys.platform", "linux")
     @patch.dict(os.environ, {"HOME": "/home/test"})
     @patch("go_race.remaining_packages", return_value=["./internal/httpapi"])

@@ -80,6 +80,8 @@ func TestDirectChatBrowser(t *testing.T) {
 	})
 	id := f.documentBot(t, "林星")
 	f.writeMemoryFile(t, f.readDocument(t, id, domain.MemoryDocument), global)
+	f.directChat(t, id, "", "周报核对")
+	f.directChat(t, id, "", "阅读计划")
 	runChatBrowser(t, f.s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-chat")
 	projects, err := f.s.Projects(f.ctx, domain.PageQuery{})
 	if err != nil || len(projects.Items) != 0 {
@@ -128,6 +130,7 @@ func TestDirectProjectChatBrowser(t *testing.T) {
 	} {
 		memory = f.applyBotMemory(t, memory, item, item.Content)
 	}
+	f.directChat(t, bot, project.ID, "十二月数据")
 	runChatBrowser(t, f.s, os.Getenv("AW_DIRECT_CHAT_EVIDENCE"), "direct-project-chat")
 	if current := f.readBotMemory(t, bot); current.Revision != memory.Revision {
 		t.Error("私聊意外修改了共享记忆")

@@ -289,4 +289,147 @@ describe("design tokens and base cascade", () => {
     expect(providerMark).toContain("border: 0;");
     expect(extractCssBlock(operationsSource, ".ops-provider-mark::before")).toContain("width: 6px;");
   });
+
+  it("defines a progressive concentric radius ladder with superellipse enhancement and round fallback", () => {
+    const parsePx = (value: string | undefined, label: string): number => {
+      expect(value, `missing ${label}`).toMatch(/^\d+px$/);
+      return Number.parseInt(value!, 10);
+    };
+
+    const rootBlock = tokensSource.split("@media")[0];
+    const baseMap = new Map(
+      [...rootBlock.matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]),
+    );
+    expect(baseMap.get("--corner-shape")).toBe("round");
+
+    const baseXs = parsePx(baseMap.get("--radius-xs"), "base --radius-xs");
+    const baseSm = parsePx(baseMap.get("--radius-sm"), "base --radius-sm");
+    const baseControl = parsePx(baseMap.get("--radius-control"), "base --radius-control");
+    const baseCard = parsePx(baseMap.get("--radius-card"), "base --radius-card");
+    const baseOverlay = parsePx(baseMap.get("--radius-overlay"), "base --radius-overlay");
+    const baseSurface = parsePx(baseMap.get("--radius-surface"), "base --radius-surface");
+    const baseModal = parsePx(baseMap.get("--radius-modal"), "base --radius-modal");
+    const basePill = parsePx(baseMap.get("--radius-pill"), "base --radius-pill");
+
+    expect(baseXs).toBeLessThan(baseSm);
+    expect(baseSm).toBeLessThan(baseControl);
+    expect(baseControl).toBeLessThan(baseCard);
+    expect(baseCard).toBeLessThan(baseOverlay);
+    expect(baseOverlay).toBeLessThan(baseSurface);
+    expect(baseSurface).toBeLessThanOrEqual(baseModal);
+    expect(baseModal).toBeLessThan(basePill);
+    expect(baseCard - 6).toBe(baseControl);
+    expect(baseOverlay - 8).toBe(baseControl);
+    expect(baseSurface - 6).toBe(baseCard);
+
+    const supportsMatch = tokensSource.match(
+      /@supports\s*\(corner-shape:\s*superellipse\(1\.5\)\)\s*\{\s*:root\s*\{([^}]*)\}\s*\}/,
+    );
+    expect(supportsMatch, "missing @supports (corner-shape: superellipse(1.5)) block").not.toBeNull();
+    const superMap = new Map(
+      [...supportsMatch![1].matchAll(/^\s*(--[\w-]+)\s*:\s*([^;]+);/gm)].map(([, name, value]) => [name, value.trim()]),
+    );
+    expect(superMap.get("--corner-shape")).toBe("superellipse(1.5)");
+
+    const superXs = parsePx(superMap.get("--radius-xs"), "superellipse --radius-xs");
+    const superSm = parsePx(superMap.get("--radius-sm"), "superellipse --radius-sm");
+    const superControl = parsePx(superMap.get("--radius-control"), "superellipse --radius-control");
+    const superCard = parsePx(superMap.get("--radius-card"), "superellipse --radius-card");
+    const superOverlay = parsePx(superMap.get("--radius-overlay"), "superellipse --radius-overlay");
+    const superSurface = parsePx(superMap.get("--radius-surface"), "superellipse --radius-surface");
+    const superModal = parsePx(superMap.get("--radius-modal"), "superellipse --radius-modal");
+
+    expect([superXs, superSm, superControl, superCard, superOverlay, superSurface, superModal]).toEqual([
+      5, 8, 10, 16, 18, 22, 24,
+    ]);
+    expect(superXs).toBeLessThan(superSm);
+    expect(superSm).toBeLessThan(superControl);
+    expect(superControl).toBeLessThan(superCard);
+    expect(superCard).toBeLessThan(superOverlay);
+    expect(superOverlay).toBeLessThan(superSurface);
+    expect(superSurface).toBeLessThan(superModal);
+    expect(superCard - 6).toBe(superControl);
+    expect(superOverlay - 8).toBe(superControl);
+    expect(superSurface - 6).toBe(superCard);
+    expect(superModal - 8).toBe(superCard);
+  });
+
+  it("applies base corner-shape inheritance, round exemptions, token-only radii, and concentric picker nesting in styles.css", () => {
+    const cleanStyles = stripComments(stylesSource);
+    expect(extractCssBlock(cleanStyles, ":where(*)")).toContain("corner-shape: var(--corner-shape);");
+    expect(extractCssBlock(cleanStyles, "*::before, *::after")).toContain("corner-shape: inherit;");
+    expect(cleanStyles).not.toMatch(/:where\([^)]*::(?:before|after)/);
+    expect(extractCssBlock(cleanStyles, ":where(dialog)")).toContain("border-radius: var(--radius-modal);");
+    expect(extractCssBlock(cleanStyles, ".ui-dialog")).toContain("border-radius: var(--radius-modal);");
+
+    const pickerPanel = extractCssBlock(cleanStyles, ".picker-panel");
+    expect(pickerPanel).toContain("padding: 5px;");
+    expect(pickerPanel).toContain("border: var(--border-strong);");
+    expect(pickerPanel).toContain("border-radius: var(--radius-card);");
+    expect(extractCssBlock(cleanStyles, ".picker-panel [role=option]")).toContain(
+      "border-radius: calc(var(--radius-card) - 6px);",
+    );
+
+    const allowedPart = (part: string): boolean => {
+      if (part === "0" || part === "inherit" || part === "50%") return true;
+      if (/^var\(--radius-[\w-]+\)$/.test(part)) return true;
+      return /^(?:calc|min|max|clamp)\(/.test(part) && part.includes("var(--radius-");
+    };
+
+    let exemptedBlocks = 0;
+    for (const [, selector, body] of cleanStyles.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const decls = body.split(";").map(entry => entry.trim()).filter(Boolean);
+      let needsRound = false;
+      let hasRound = false;
+      for (const decl of decls) {
+        const cornerMatch = decl.match(/^corner-shape\s*:\s*(.+)$/);
+        if (cornerMatch && cornerMatch[1].trim() === "round") {
+          hasRound = true;
+        }
+        const radiusMatch = decl.match(/^border(?:-[a-z-]+)?-radius\s*:\s*(.+)$/);
+        if (!radiusMatch) continue;
+        const value = radiusMatch[1].replace(/\s+/g, " ").trim();
+        let depth = 0;
+        let token = "";
+        const parts: string[] = [];
+        for (const ch of value) {
+          if (ch === "(") depth++;
+          else if (ch === ")") depth--;
+          if (ch === " " && depth === 0) {
+            if (token) parts.push(token);
+            token = "";
+          } else {
+            token += ch;
+          }
+        }
+        if (token) parts.push(token);
+        expect(parts.every(allowedPart), `raw border-radius in styles.css (${selector.trim()}): ${value}`).toBe(true);
+        if (/\b50%/.test(value) || value.includes("var(--radius-pill)")) {
+          needsRound = true;
+        }
+      }
+      if (needsRound) {
+        exemptedBlocks++;
+        expect(hasRound, `missing corner-shape: round in styles.css (${selector.trim()})`).toBe(true);
+      }
+    }
+    expect(exemptedBlocks).toBeGreaterThanOrEqual(2);
+  });
+
+  it("maps all radius tokens in ui/components.css and exempts rounded-full from superellipse", () => {
+    const componentsSource = stripComments(readFileSync(resolve(root, "ui/components.css"), "utf8"));
+    const themeBlock = extractCssBlock(componentsSource, "@theme inline");
+    for (const step of ["xs", "sm", "control", "card", "overlay", "surface", "modal", "pill"]) {
+      expect(themeBlock).toContain(`--radius-ui-${step}: var(--radius-${step});`);
+    }
+
+    const scopeStart = componentsSource.indexOf("@scope (:has(> .ui-kit)) to (:scope > :not(.ui-kit))");
+    const utilitiesIndex = componentsSource.indexOf("@tailwind utilities source(none);", scopeStart);
+    const roundedFullMatch = componentsSource.match(/\.rounded-full\s*\{([^}]*)\}/);
+    expect(scopeStart).toBeGreaterThan(-1);
+    expect(utilitiesIndex).toBeGreaterThan(scopeStart);
+    expect(roundedFullMatch, "missing .rounded-full corner-shape exemption").not.toBeNull();
+    expect(roundedFullMatch!.index!).toBeGreaterThan(utilitiesIndex);
+    expect(roundedFullMatch![1]).toMatch(/\bcorner-shape\s*:\s*round\b/);
+  });
 });
