@@ -1,34 +1,27 @@
-.repository-dialog:not(.ui-drawer) { --dialog-width: min(38rem, calc(100vw - 24px)); }
-
-.repository-dialog[open] + .repository-dialog.ui-drawer:not([open])::backdrop {
-  transition: none;
+.repository-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
 }
-
-.repository-dialog h2 span {
+.repository-panel :is(small, code) { color: var(--color-secondary); }
+.repository-panel :is(code, pre, .repository-path input) { font-family: var(--font-mono); }
+.repository-panel code {
   display: block;
-  font-size: var(--text-compact);
-  font-weight: var(--weight-normal);
-  color: var(--color-secondary);
-  max-height: 3em;
-  overflow: auto;
-}
-
-.repository-dialog:not(.ui-drawer) .ui-layer-footer { justify-content: space-between; }
-.repository-dialog .ws-form { grid-template-columns: minmax(0, 1fr); }
-.repository-dialog :is(small, code) { color: var(--color-secondary); }
-.repository-dialog :is(code, pre, .repository-path input) { font-family: var(--font-mono); }
-.repository-dialog code {
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-size: var(--text-meta);
   background: none;
   padding: 0;
   border: 0;
 }
-.repository-dialog .ui-layer-footer [role="alert"] { max-height: 20vh; overflow: auto; }
+.repository-root { display: grid; gap: var(--space-2); justify-items: start; }
+.repository-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); justify-content: end; }
+.repository-actions .danger-ghost { margin-inline-end: auto; }
+.repository-add { justify-self: end; }
 
 button.repository-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-3);
   text-align: start;
   white-space: normal;
@@ -36,8 +29,7 @@ button.repository-row {
   background: transparent;
   border-color: transparent;
 }
-.repository-row small { margin-inline-start: var(--space-2); }
-.repository-row code { display: block; }
+.repository-row strong { margin-inline-end: var(--space-2); }
 button.repository-row:hover:not(:disabled) { background: var(--color-hover); }
 
 .repository-script {
@@ -59,14 +51,10 @@ button.repository-row:hover:not(:disabled) { background: var(--color-hover); }
   white-space: pre;
   direction: ltr;
 }
-.repository-consent {
+.repository-script .ops-check {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   min-height: var(--control-height);
 }
-.repository-consent input { flex: none; }
-
-@media (width < 28rem) {
-  .repository-dialog .ws-form { gap: var(--space-3); }
-}
+.repository-script .ops-check input { flex: none; }

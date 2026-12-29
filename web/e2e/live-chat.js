@@ -18,7 +18,7 @@ async (page, checkAvatarFrames) => {
     const selection = page.getByLabel("默认接话人");
     await selection.getByRole("option", { name: "导出开发", exact: true }).waitFor({ state: "attached" });
     await selection.selectOption({ label });
-    await page.getByRole("button", { name: "保存", exact: true }).click();
+    await page.getByRole("button", { name: "保存频道", exact: true }).click();
     await selection.waitFor({ state: "detached" });
   }
   await defaultMember("导出开发");
@@ -367,8 +367,8 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "admin-reply.png" });
   await manageChannel("日常");
   await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证频道");
-  await page.getByRole("textbox", { name: "简介（可选）", exact: true }).fill("保留全部聊天记录");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("textbox", { name: "简介", exact: true }).fill("保留全部聊天记录");
+  await page.getByRole("button", { name: "保存频道", exact: true }).click();
   await page.getByRole("heading", { name: "归档验证频道", exact: true }).waitFor();
   await manageChannel("归档验证频道");
   await page.getByRole("button", { name: "归档", exact: true }).click();
@@ -383,7 +383,7 @@ async (page, checkAvatarFrames) => {
   await input.waitFor();
   await tree.getByRole("button", { name: "管理项目 浏览器新项目", exact: true }).click();
   await page.getByRole("textbox", { name: "名称", exact: true }).fill("归档验证项目");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "保存项目", exact: true }).click();
   await tree.getByRole("button", { name: "管理项目 归档验证项目", exact: true }).click();
   await page.getByRole("button", { name: "归档", exact: true }).click();
   await tree.getByText("已归档项目", { exact: true }).waitFor();

@@ -108,11 +108,14 @@ it("项目分组独立展开，空白合并，跨项目的管理与跳转只针�
   expect(onProject).not.toHaveBeenCalled();
   fireEvent.click(button("讨论 3"));
   expect(onChannel).toHaveBeenCalledWith("p1", "c3");
-  fireEvent.click(button("管理频道 讨论 3"));
+  const trigger = button("管理频道 讨论 3");
+  fireEvent.click(trigger);
   await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   expect(send.mock.calls.every(args => String(args[0]).includes("/projects/p1/channels/c3/"))).toBe(true);
   expect(screen.queryByRole("button", { name: "添加成员" })).toBeNull();
-  fireEvent.click(button("关闭"));
+  const dialog = screen.getByRole("dialog", { name: "频道设置" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "关闭弹窗" }));
+  expect(trigger).toHaveFocus();
   fireEvent.click(button("返回会话"));
   expect(button("项目")).toHaveFocus();
 });
