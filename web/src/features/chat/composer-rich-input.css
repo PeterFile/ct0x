@@ -90,7 +90,7 @@
 }
 
 .composer-token {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 2px 2px;
   margin: -2px -2px;
   box-decoration-break: clone;

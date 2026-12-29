@@ -55,6 +55,7 @@
   height: 18px;
   padding: 0 6px;
   border-radius: var(--radius-pill);
+  corner-shape: round;
   background: var(--color-inset);
   border: var(--border-rule);
   color: var(--color-muted);
