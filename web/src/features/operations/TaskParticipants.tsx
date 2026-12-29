@@ -88,10 +88,11 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
       initialFocus="panel" open={open} onOpenChange={next => setOpenTaskId(next ? task.id : null)} isNestedOverlay={inNestedOverlay}
       trigger={
         <button type="button" className="participant-stack-trigger" aria-label={`查看参与成员，共 ${entries.length} 人`}>
-          <span className="participant-stack" aria-hidden="true">
+          <span className="participant-stack" data-tip-group aria-hidden="true">
             {visible.map(entry => (
               <span
                 key={entry.id}
+                data-avatar-name={open ? undefined : entry.name ?? "成员不可见"}
                 className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
               >
                 <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} once={entry.member ? task.id : undefined} />
