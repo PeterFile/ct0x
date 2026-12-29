@@ -89,8 +89,10 @@ export function SelectField({ label, name, options, initial, placeholder, requir
   </Select></label>;
 }
 
-export function Check({ name, label, initial, required }: {
+export function Check({ name, label, initial, required, disabled, checked, onChange }: {
   name: string; label: string; initial?: boolean; required?: boolean;
+  disabled?: boolean; checked?: boolean; onChange?: (checked: boolean) => void;
 }) {
-  return <label className="ops-check"><input type="checkbox" name={name} defaultChecked={initial} required={required} />{label}</label>;
+  return <label className="ops-check"><input type="checkbox" name={name} defaultChecked={initial} required={required}
+    disabled={disabled} checked={checked} onChange={onChange && (event => onChange(event.currentTarget.checked))} />{label}</label>;
 }

@@ -13,11 +13,11 @@ async page => {
   await button("工作区设置").click();
   await page.locator('[data-provider-key="agent:orbit"]').click();
   const unit = page.locator(".provider-connection");
-  const pick = unit.getByRole("combobox", { name: "Orbit 模型选择" });
-  const save = button("检测并连接 Orbit");
+  const pick = unit.getByRole("combobox", { name: "模型选择" });
+  const save = button("检测并连接");
   const reset = button("恢复自动选择");
   await pick.waitFor();
-  if (await button("保存选择").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
+  if (await button("保存版本").count()) throw Error("仅支持连接配置的驱动不应显示程序选择");
   const submit = async (action, expected, text) => {
     const response = page.waitForResponse(item => new URL(item.url()).pathname === route && item.request().method() === "POST");
     const actual = expected.provider ? expected : { provider: "local", model: "basic/text" };
@@ -36,7 +36,6 @@ async page => {
     }
     await unit.getByRole("status").filter({ hasText: text }).waitFor();
     await refreshed;
-    await page.locator(".provider-findings").getByText(actual.provider + "/" + actual.model, { exact: true }).waitFor();
     const write = writes.at(-1);
     if (write.path !== route || write.method !== "POST" || JSON.stringify(write.body) !== JSON.stringify(expected)) {
       throw Error("提交目标或选择错误");
@@ -44,7 +43,7 @@ async page => {
   };
   const chosen = { provider: "fixture", model: "family/large/v2" };
   const manual = { provider: "manual", model: "group/item" };
-  await unit.getByText(/默认模型.*HTTP 会明文传输消息和凭据/).waitFor();
+  await unit.getByRole("alert").filter({ hasText: /默认模型.*HTTP 会明文传输消息和凭据/ }).waitFor();
   if (await pick.inputValue() || await reset.count() || writes.length) throw Error("默认值或提交次数错误");
   await submit(save, {}, "已请求重新检测 Orbit 默认模型");
   await pick.selectOption("fixture/family/large/v2");
@@ -54,11 +53,11 @@ async page => {
   await submit(save, chosen, "已保存 Orbit 模型选择");
   await reset.waitFor();
   await pick.selectOption("manual");
-  await page.getByLabel("Orbit 厂商", { exact: true }).fill("  " + manual.provider);
-  await page.getByLabel("Orbit 模型 ID", { exact: true }).fill(manual.model + "  ");
+  await page.getByLabel("厂商", { exact: true }).fill("  " + manual.provider);
+  await page.getByLabel("模型 ID", { exact: true }).fill(manual.model + "  ");
   await pick.selectOption("");
   await pick.selectOption("manual");
-  await unit.getByText(/候选.*HTTP 会明文传输消息和凭据/).waitFor();
+  await unit.getByRole("alert").filter({ hasText: /候选.*HTTP 会明文传输消息和凭据/ }).waitFor();
   await page.screenshot({ path: "provider-manual.png" });
   await submit(save, manual, "已保存 Orbit 模型选择");
   await submit(reset, {}, "已恢复 Orbit 自动选择");

@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import type { BranchSource } from "./api/types";
-import type { InspectionGrant, InspectionReference } from "./api/suggestions";
+import type { InspectionGrant } from "./api/suggestions";
 import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
 import { eventRevision, useEvents } from "./api/events";
@@ -39,7 +39,7 @@ import { captureReadingPosition, sourcePath, type MessageJump } from "./features
 import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
-import { Suggestions } from "./features/suggestions/Suggestions";
+import { Suggestions, type InspectionDestination } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
 import { MemberEditor, Members, Profiles } from "./features/members/People";
 import { Bots } from "./features/members/Bots";
@@ -178,7 +178,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const focusSidebar = useRef(false);
   const [jump, setJump] = useState<Target | undefined>(() => initial.source && sourceTarget(initial.source, 1));
-  const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement; report?: InspectionReference }>();
+  const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement }>();
   const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
   const deadLetterButton = useRef<HTMLButtonElement>(null);
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
@@ -314,7 +314,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
   const memberPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
-  const [selectedSchedule, selectSchedule] = useState<string | InspectionGrant>();
+  const [scheduleEntry, setScheduleEntry] = useState<string | InspectionGrant>();
   const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; memory?: boolean; trigger: Element | null }>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
@@ -929,6 +929,20 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         focused={focusedDecision?.id === decision.id && focusedDecision.version === decision.version} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
+  function acceptSuggestion() {
+    invalidate("task");
+    invalidate("message");
+  }
+
+  function locateSuggestion({ project_id, channel_id, task_id, message_id }: InspectionDestination) {
+    setSuggestions(undefined);
+    navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
+    if (task_id && !message_id) {
+      setFocusedTask({ id: task_id, ticket: ++ticket.current });
+      setPanel("tasks");
+    }
+  }
+
   const onMessageJump: PanelContext["onMessageJump"] = origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
     navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
   const workspacePanel = workspaceSection ? <Operations section={workspaceSection} members={emptyMembers}
@@ -1112,9 +1126,9 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+    page={page === "schedules" ? <Schedules entry={scheduleEntry} onEntryHandled={() => setScheduleEntry(undefined)}
       openSuggestions={trigger => setSuggestions({ trigger })}
-      openInspection={(report, trigger) => setSuggestions({ report, trigger })}
+      onAccepted={acceptSuggestion} onLocate={locateSuggestion}
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
       refresh={() => { refreshDirect(); invalidate("project"); }}
@@ -1348,22 +1362,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onRefresh={() => invalidate("project")} onClose={() => setSuggestions(undefined)}
           onSchedule={grant => {
             setSuggestions(undefined);
-            selectSchedule(grant);
+            setScheduleEntry(grant);
           }}
-          onAccepted={() => { invalidate("task"); invalidate("message"); }}
-          onLocate={({ project_id, channel_id, task_id, message_id }) => {
-            setSuggestions(undefined);
-            navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
-            if (task_id && !message_id) {
-              setFocusedTask({ id: task_id, ticket: ++ticket.current });
-              setPanel("tasks");
-            }
-          }} />}
+          onAccepted={acceptSuggestion} onLocate={locateSuggestion} />}
         {deadLetters?.path === path && !page && !inbox && <DeadLetters key={path} {...deadLetters}
           channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
           revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
           fallback={deadLetterButton} onLocate={locateMessage} onClose={() => setDeadLetters(undefined)}
-          onPlan={id => { selectSchedule(id); setPage("schedules"); }}
+          onPlan={id => { setScheduleEntry(id); setPage("schedules"); }}
           onChange={() => invalidate("message")} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}

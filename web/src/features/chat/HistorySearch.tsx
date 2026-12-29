@@ -8,6 +8,7 @@ import { AlertBanner } from "../../ui/Alert";
 import { EmptyState } from "../../ui/EmptyState";
 import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
+import { ScrollRail, type ScrollMark } from "../../ui/ScrollRail";
 import { CursorPagination } from "../../ui/Pagination";
 import { questionPreview } from "../inbox/inboxData";
 import { plainMessageExcerpt } from "./MessageContent";
@@ -169,6 +170,14 @@ const Excerpt = memo(function Excerpt({ content, search }: { content: string; se
   if (cursor < windowEnd) parts.push(text.slice(cursor, windowEnd));
   return <>{windowStart > 0 && "…"}{parts}{windowEnd < text.length && "…"}</>;
 });
+
+function searchMarks(list: HTMLElement): ScrollMark[] {
+  return Array.from(list.querySelectorAll<HTMLButtonElement>(".history-hit"), target => ({
+    id: target.dataset.hit!, target,
+    preview: () => target.querySelector(".history-excerpt")?.textContent ?? "",
+    jump: () => target.click(),
+  }));
+}
 
 type SearchPage = { search: string; cursors: string[] };
 export type HistorySession = { input?: string; page?: SearchPage; scrollTop?: number; selected?: string; revealSelected?: boolean; ticket?: number };
@@ -341,6 +350,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
     </form>}
     <div ref={results} className="history-results ws-stack" role="region" aria-label="搜索结果"
       onScroll={event => { if (data) remember({ scrollTop: event.currentTarget.scrollTop, revealSelected: false }); }}>
+      <ScrollRail key={search} mode="hit" marks={searchMarks} />
       {error && <AlertBanner size="sm" variant="danger"
         title={<>{data ? "结果未刷新，显示上次内容" : "搜索失败"}：{error}</>}
         action={{ label: refreshing ? "正在重试…" : "重试搜索", onClick: retry, disabled: refreshing }} />}
@@ -354,7 +364,7 @@ export function HistorySearch({ path, revision, onJump, onLocate, tasks, members
             const preview = questionPreview(message, questions.get(message.id));
             const excerpt = preview && (!search || plainMessageExcerpt(preview).toLowerCase().includes(search.toLowerCase()))
               ? preview : message.content;
-            return <button key={message.id} className="history-hit" aria-current={restored?.selected === message.id || undefined}
+            return <button key={message.id} data-hit={message.id} className="history-hit" aria-current={restored?.selected === message.id || undefined}
               onClick={() => {
                 remember({ selected: message.id, scrollTop: results.current?.scrollTop, revealSelected: true });
                 if (onLocate) onLocate(message);

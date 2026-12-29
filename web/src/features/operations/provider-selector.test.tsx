@@ -6,7 +6,7 @@ import { Journal } from "../workspace/Journal";
 import OperationsPanel from ".";
 import type { ApiRequest } from "./shared";
 
-afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 const id = "local/agent";
 const selection = "/api/v1/providers/local%2Fagent/selection";
@@ -32,30 +32,31 @@ function setup() {
   return { writes, set(next: ProviderInstallations) { group = next; rerender(page(2)); } };
 }
 
-const select = () => screen.getByRole("combobox", { name: "本机 版本与路径" });
-const save = () => screen.getByRole("button", { name: "保存选择" });
+const select = () => screen.getByRole("combobox", { name: "版本与路径" });
+const save = () => screen.getByRole("button", { name: "保存版本" });
 
 it("相同路径按版本选择，返回列表后草稿仍对应原程序，提交被拒绝时保留原值", async () => {
   const { writes } = setup();
   writes.mockRejectedValueOnce({ status: 403, problem: { message: "不能修改此版本" } });
   const open = async () => fireEvent.click(await screen.findByRole("button", { name: /^本机/ }));
   await open();
-  expect(select()).toHaveDisplayValue("1.2 /opt/program");
+  expect(select()).toHaveDisplayValue("1.2");
+  expect(within(select()).getByRole("option", { name: "1.2" })).toHaveAccessibleDescription("/opt/program");
   expect(save()).toBeDisabled();
   expect(screen.getByRole("option", { name: /未找到/ })).toBeDisabled();
-  const choice = within(select()).getByRole("option", { name: "2 /opt/program" }) as HTMLOptionElement;
+  const choice = within(select()).getByRole("option", { name: "2" }) as HTMLOptionElement;
   fireEvent.change(select(), { target: { value: choice.value } });
   expect(screen.getByText("待保存")).toBeVisible();
-  fireEvent.click(screen.getByText("返回服务商列表"));
+  fireEvent.click(screen.getByText("返回服务商"));
   await open();
-  expect(select()).toHaveDisplayValue("2 /opt/program");
+  expect(select()).toHaveDisplayValue("2");
   expect(writes).not.toHaveBeenCalled();
   fireEvent.click(save());
   expect(await screen.findByRole("alert")).toHaveTextContent("不能修改此版本");
   expect(writes).toHaveBeenCalledWith(selection, { method: "POST", body: right });
-  expect(select()).toHaveDisplayValue("2 /opt/program");
+  expect(select()).toHaveDisplayValue("2");
   expect(save()).toBeEnabled();
-  fireEvent.change(select(), { target: { value: (within(select()).getByRole("option", { name: "1.2 /opt/program" }) as HTMLOptionElement).value } });
+  fireEvent.change(select(), { target: { value: (within(select()).getByRole("option", { name: "1.2" }) as HTMLOptionElement).value } });
   expect(screen.queryByRole("alert")).toBeNull();
   expect(save()).toBeDisabled();
   expect(writes).toHaveBeenCalledTimes(1);
@@ -64,10 +65,10 @@ it("相同路径按版本选择，返回列表后草稿仍对应原程序，提�
 it("候选中途换版不冒用新版本，失效的待选路径仍可核对", async () => {
   const { set, writes } = setup();
   fireEvent.click(await screen.findByRole("button", { name: /^本机/ }));
-  const choice = screen.getByRole("option", { name: "2 /opt/program" }) as HTMLOptionElement;
+  const choice = screen.getByRole("option", { name: "2" }) as HTMLOptionElement;
   fireEvent.change(select(), { target: { value: choice.value } });
   set({ ...item, candidates: [{ ...right, version: "3", install: "installed" }] });
-  await screen.findByRole("option", { name: "3 /opt/program" });
+  await screen.findByRole("option", { name: "3" });
   expect(select()).toHaveDisplayValue("待保存的版本已不可用");
   expect(screen.getByText("2 /opt/program", { selector: "code" })).toBeVisible();
   expect(save()).toBeDisabled();

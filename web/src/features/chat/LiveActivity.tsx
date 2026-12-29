@@ -14,7 +14,7 @@ import { api, channelPath, errorText, request } from "../../api/client";
 import { useQuery } from "../../api/queries";
 import { publicTool, type LivePart, type LiveRunActivity, type LiveTool } from "../../api/liveActivity";
 import type { AgentRun, Attempt, Member, Message, ReplySteps, RunChanges } from "../../api/types";
-import { MessageContent } from "./MessageContent";
+import { StreamingMessage } from "./StreamingMessage";
 import type { PreviewReference } from "./MessageContent";
 import { toolAction } from "../toolAction";
 import { recipientNames } from "./mentions";
@@ -364,7 +364,7 @@ export function LiveActivity<T extends HistoryRow>({ activity, path, names, fres
           <time dateTime={new Date(first.at).toISOString()}>{formatShortTime(new Date(first.at).toISOString())}</time>
         </header>
         {run.cropped && <small>仅显示最新片段</small>}
-        {text && <MessageContent content={text} path={path} onPreview={onPreview} />}
+        {text && <StreamingMessage key={`${path}:${run.turn_id}:${first.order}`} active={generating} content={text} path={path} onPreview={onPreview} />}
         {tools.length > 0 && <Tools tools={tools} onLog={record && work && !work.readOnly ?
           () => work.onRun(record, run.turn_id, "timeline") : undefined} />}
         {result && <div className="live-progress live-receipt">

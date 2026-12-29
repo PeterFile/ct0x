@@ -1,0 +1,53 @@
+.selection-feedback {
+  position: absolute;
+  z-index: 4;
+  inset: 12px 0 auto;
+  margin-inline: auto;
+  width: max-content;
+  max-width: 100%;
+  padding: 6px 10px;
+  pointer-events: none;
+  user-select: none;
+  background: var(--color-floating);
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  box-shadow: var(--shadow-overlay);
+  font-size: var(--text-meta);
+  color: var(--color-text);
+}
+.selection-toolbar {
+  position: fixed;
+  z-index: var(--layer-popover);
+  display: flex;
+  padding: 3px;
+  user-select: none;
+}
+.selection-toolbar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-floating);
+  border: var(--border-strong);
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--overlay-shadow);
+}
+.selection-toolbar button {
+  color: var(--color-text);
+  border-radius: var(--radius-control);
+}
+.selection-toolbar button:is(:hover, :focus-visible) {
+  background: var(--color-selected-strong);
+  color: var(--color-heading);
+}
+.selection-toolbar[data-animate]::before {
+  animation: selection-panel-in var(--motion-duration) var(--motion-ease) backwards;
+}
+.selection-toolbar[data-animate] button {
+  animation: selection-action-in var(--motion-fast) var(--motion-ease) 30ms backwards;
+}
+@keyframes selection-panel-in {
+  from { opacity: 0; transform: scaleX(.84); }
+}
+@keyframes selection-action-in {
+  from { opacity: 0; transform: translateX(-10px); }
+}

@@ -1,15 +1,16 @@
 import { importKind, localWatch } from "../../api/skills";
 import type { SkillLocation, SkillSnapshot } from "../../api/types";
 import { Disclosure } from "../../ui/Accordion";
+import { AlertBanner } from "../../ui/Alert";
 import { useScrollableContent } from "../../ui/useScrollableContent";
 import { Facts, TechnicalFacts } from "../../ui/RecordDisplay";
 import "./skill-record.css";
 
-const sources = { builtin: "内置", user: "用户安装", native: "CLI 原生", project_draft: "项目草稿" };
+const sources = { builtin: "内置", user: "用户安装", native: "工具自带", project_draft: "项目草稿" };
 
 export function skillSource(skill: SkillSnapshot) {
   const kind = importKind(skill);
-  if (kind) return (skill.project_id ? "项目" : "工作区") + (kind === "git" ? " · Git 导入" : " · 本地导入");
+  if (kind) return (skill.project_id ? "项目" : "工作区") + (kind === "git" ? " Git 导入" : "本地导入");
   return sources[skill.source] ?? "来源未知";
 }
 
@@ -44,7 +45,7 @@ export function SkillContents({ skill, preview }: { skill: SkillSnapshot; previe
     ]} />
     {preview && body ? <Disclosure label="查看技能正文">{body}</Disclosure> : body}
     <TechnicalFacts rows={[
-      ["快照 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
+      ["版本 ID", skill.id], ["SHA-256", skill.content_sha256], ["来源地址", skill.source_uri],
       ["项目 ID", skill.project_id], ["频道 ID", skill.channel_id],
     ]} />
   </>;
@@ -58,10 +59,10 @@ export function SkillRecord({ skill }: { skill: SkillSnapshot }) {
       <span className="skill-source">{skillSource(skill)}</span>
     </div>
     {skill.description && <p className="skill-description">{skill.description}</p>}
-    {skill.source_missing ? <p className="skill-notice">
-      <span>{hasContent ? "来源缺失 快照保留" : "来源缺失"}</span>
-      {hasContent && <span>此版本需按快照 ID 加载。</span>}
-    </p> : skill.conflict && <p className="skill-notice">名称冲突</p>}
+    {skill.source_missing ? <AlertBanner size="sm" variant="warning"
+      title={hasContent ? "来源缺失，已保留当前版本" : "来源缺失"}>
+      {hasContent && "此版本需按版本 ID 加载。"}
+    </AlertBanner> : skill.conflict && <AlertBanner size="sm" variant="warning" title="名称冲突" />}
     <SkillContents skill={skill} />
   </>;
 }

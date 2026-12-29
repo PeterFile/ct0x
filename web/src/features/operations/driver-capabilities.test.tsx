@@ -24,8 +24,8 @@ it("服务商详情保持打开时，按最新能力独立切换模型连接和�
     <OperationsPanel section="providers" revision={revision} members={[]} request={request as ApiRequest} />;
   const { rerender } = render(panel(0));
   fireEvent.click(await screen.findByRole("button", { name: /^海燕/ }));
-  const connect = { name: "检测并连接 海燕" };
-  const save = { name: "保存选择" };
+  const connect = { name: "检测并连接" };
+  const save = { name: "保存版本" };
   expect(await screen.findByRole("button", connect)).toBeVisible();
   expect(screen.queryByRole("button", save)).toBeNull();
 
@@ -33,7 +33,7 @@ it("服务商详情保持打开时，按最新能力独立切换模型连接和�
   rerender(panel(1));
   expect(await screen.findByRole("button", save)).toBeVisible();
   expect(screen.queryByRole("button", connect)).toBeNull();
-  expect(screen.queryByRole("combobox", { name: "海燕 模型选择" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "模型选择" })).toBeNull();
 
   capabilities = { ...capabilities, connection_config: true };
   rerender(panel(2));
