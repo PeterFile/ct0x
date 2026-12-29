@@ -288,6 +288,8 @@ it.each([
 
 it("审核期间切换文档和取消退出保留编辑稿，断线后只按原幂等键重试，草稿和出处不写本机日志", async () => {
   const storage = vi.spyOn(Storage.prototype, "setItem");
+  let finishRetry: (response: Response) => void;
+  const retry = new Promise<Response>(resolve => { finishRetry = resolve; });
   let offline = true;
   const options = {
     disk: empty,
@@ -296,7 +298,7 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
     write: () => {
       options.disk = { ...empty, revision: "v2", items: [saved] };
       if (offline) throw new TypeError();
-      return Response.json(options.disk);
+      return retry;
     },
   };
   const writes = await open(options);
@@ -332,7 +334,14 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
   await waitFor(() => expect(button("重试原请求")).toHaveFocus());
   offline = false;
   click("重试原请求");
+  expect(beforeUnload()).toBe(false);
+  let canLeaveOnFocus: boolean | undefined;
+  screen.getByRole("region", { name: "记忆条目" }).addEventListener("focusin", () => {
+    canLeaveOnFocus = beforeUnload();
+  }, { once: true });
+  await act(async () => { finishRetry(Response.json(options.disk)); });
   await screen.findByText("已批准为参考");
+  expect(canLeaveOnFocus).toBe(true);
   expect(writes).toHaveLength(2);
   const keys = writes.map(write => new Headers(write.headers).get("Idempotency-Key"));
   expect(keys[0]).toBeTruthy();
@@ -341,6 +350,31 @@ it("审核期间切换文档和取消退出保留编辑稿，断线后只按原�
   expect(String(writes[0].body)).not.toContain("source");
   expect(beforeUnload()).toBe(true);
   expect(storage).not.toHaveBeenCalled();
+});
+
+it("批准记忆后，其他文档的未保存草稿仍阻止离开", async () => {
+  const options = {
+    disk: empty,
+    write: () => {
+      options.disk = { ...empty, revision: "v2", items: [saved] };
+      return Response.json(options.disk);
+    },
+  };
+  await open(options);
+  select("用户偏好");
+  await screen.findByLabelText("USER.md 内容");
+  change("USER.md 内容", "还未保存的偏好");
+  select("记忆");
+  await review();
+  change("记忆内容", saved.content);
+  click("批准为参考");
+  click("确认批准");
+  await screen.findByText("已批准为参考");
+  expect(beforeUnload()).toBe(false);
+  select("用户偏好");
+  expect(screen.getByLabelText("USER.md 内容")).toHaveValue("还未保存的偏好");
+  change("USER.md 内容", "");
+  expect(beforeUnload()).toBe(true);
 });
 
 it("同一建议已被他人审核时保留草稿并阻止重复批准，取消后可核对最新队列", async () => {

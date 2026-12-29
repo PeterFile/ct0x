@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { documentLink, updateCatalog } from "./catalogLink";
 import { ApiError, errorText } from "../../api/client";
 import { documentNames, readDocument, writeDocument, type BotDocument, type DocumentKind, type DocumentWrite } from "../../api/botDocuments";
@@ -122,7 +122,7 @@ export function useBotDocuments(bot: string, initialMemory = false) {
     };
   }, [bot, kind, refresh, managing]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!warnOnClose) return;
     const warn = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener("beforeunload", warn);
