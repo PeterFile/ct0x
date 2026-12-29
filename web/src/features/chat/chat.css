@@ -1,6 +1,7 @@
 .discussion-feed {
-  --reading-edge: clamp(var(--space-3), 4cqi, var(--space-5));
+  --reading-edge: clamp(var(--space-4), 4cqi, var(--space-5));
   --column-width: min(100%, var(--reading-width), 100cqi - 2 * var(--reading-edge));
+  position: relative;
   flex: 1;
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -10,15 +11,44 @@
   background: var(--color-panel);
 }
 
+@media (forced-colors: none) {
+  .im-chat > .discussion-feed:first-child:not(:has(> .history-state)),
+  .im-subarea-split-header + .discussion-feed:not(:has(> .history-state)) {
+    --chat-inset: var(--header-height);
+    position: relative;
+    margin-block-start: calc(-1 * var(--chat-inset));
+    & > .selection-feedback { top: calc(var(--chat-inset) + 12px); }
+    &::before, &::after {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      height: calc(var(--header-height) + var(--space-4));
+      z-index: 2;
+      pointer-events: none;
+      backdrop-filter: blur(3px);
+      mask-image: linear-gradient(var(--color-panel) 45%, transparent);
+    }
+    &::after {
+      background: var(--color-chat-header);
+      backdrop-filter: blur(12px);
+      mask-image: linear-gradient(var(--color-panel) 12%, transparent 92%);
+    }
+  }
+}
+
 .message-history {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   overflow-anchor: none;
   overscroll-behavior: contain;
-  scroll-padding-block: 28px;
+  padding-block-start: var(--chat-inset, 0px);
+  scroll-padding-block: calc(var(--chat-inset, 0px) + 28px) 28px;
   scrollbar-gutter: stable both-edges;
   scrollbar-color: transparent transparent;
+}
+.message-history:has(.scroll-mark:focus, [data-message][aria-current="location"]:focus-within) {
+  scroll-padding-block: 0;
 }
 .message-history::-webkit-scrollbar-thumb,
 .message-history::-webkit-scrollbar-thumb:hover {

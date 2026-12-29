@@ -7,14 +7,14 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { ChipInput } from "../../ui/TagInput";
 import { Textarea } from "../../ui/Textarea";
-import { IdentityFields } from "./AvatarEditor";
+import { BotAppearance } from "./AvatarEditor";
 import { ModelFields } from "./ModelFields";
 import { peopleInput } from "./peopleInput";
 import "./template-editor.css";
 
 export function SkillInput({ skills, autoFocus, onChange }: { skills?: string[]; autoFocus?: boolean; onChange: () => void }) {
-  return <ChipInput name="skills" label={<>技能<span className="muted">（选填）</span></>} aria-label="技能"
-    hint="用逗号或换行分隔" placeholder="例如：go, sqlite, review" autoFocus={autoFocus}
+  return <ChipInput name="skills" label="技能" aria-label="技能"
+    placeholder="例如 go, sqlite, review" autoFocus={autoFocus}
     validate={null} avatars={false} separators={/[\n,，]/} allowDuplicates commitOnBlur={false}
     defaultValue={skills} onValueChange={onChange} />;
 }
@@ -138,14 +138,12 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
       <h2>{record ? "编辑" : "新建"}{bot ? " Bot" : "模板"}</h2>
       {pending ? <span>保存待确认</span> : dirty && !busy && <span>未保存</span>}
     </div>
-    {bot && <p className="people-hint">{template ? `复制「${template.name}」的配置，不复制账号。之后修改模板不会影响此 Bot。` :
-      record ? "已加入的频道从下一轮起使用新的默认配置。频道单独设置的角色或模型保持不变。" : "创建后，可在多个频道选用此 Bot。"}</p>}
     <fieldset disabled={busy || !!pending || !!exit} aria-label={bot ? "Bot 资料" : "模板资料"}>
-      {original ? <IdentityFields name={profile?.name} draft={avatar ?? original} workspace busy={busy} invalid={invalid.name}
-        onChange={setAvatar} onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} /> :
-        <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
-          aria-label="名称" aria-required="true" placeholder="例如：后端工程师" defaultValue={profile?.name}
-          error={invalid.name && "请输入模板名称。"} />}
+      {original && <BotAppearance draft={avatar ?? original} onChange={setAvatar}
+        onReset={() => setAvatar(record ? defaultAppearance(record.id) : original)} />}
+      <Input name="name" autoFocus label={<>名称<span className="ws-required" aria-hidden="true"> *</span></>}
+        aria-label="名称" aria-required="true" placeholder={bot ? undefined : "例如：后端工程师"} defaultValue={profile?.name}
+        error={invalid.name && (bot ? "请输入 Bot 名称。" : "请输入模板名称。")} />
       <Textarea name="role" label={<>角色<span className="ws-required" aria-hidden="true"> *</span></>}
         aria-label="角色" aria-required="true" placeholder="描述职责、偏好与协作边界"
         defaultValue={profile?.role} error={invalid.role && (bot ? "请输入 Bot 角色。" : "请输入模板角色。")} />
@@ -163,7 +161,7 @@ export function ProfileEditor({ kind, record, template, providers, close, saved,
     </div> : <div className="button-row">
       <Button type="button" ref={cancel} variant="secondary" disabled={busy} onClick={() => leave(close)}>{bot ? "返回 Bot 列表" : "返回模板列表"}</Button>
       <Button type="submit" ref={submitButton} variant="primary" disabled={busy || !!blocked && !pending}>
-        {busy ? "正在保存…" : pending ? "原样重试" : bot ? "保存 Bot" : "保存模板"}
+        {busy ? "正在保存…" : pending ? "原样重试" : bot ? record ? "保存更改" : "创建 Bot" : "保存模板"}
       </Button>
     </div>}
   </form>;

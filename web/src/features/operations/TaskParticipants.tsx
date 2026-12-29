@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Popover } from "../../ui/Popover";
-import { Avatar, MemberName } from "../../Avatar";
+import { Avatar, AvatarGroup, MemberName } from "../../Avatar";
 import { Icon } from "../../Icon";
 import type { Member, TaskDetails } from "../../api/types";
 import { recipientNames } from "../chat/mentions";
@@ -12,8 +12,6 @@ import type { taskActivity } from "./TaskTimeline";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import "./task-participants.css";
-
-const MAX_VISIBLE = 4;
 
 const participantStates: Partial<Record<string, MarkState>> = {
   执行中: "running", 执行失败: "failed", 待执行: "queued", 已接手: "queued", 已交接: "transferred",
@@ -80,25 +78,19 @@ export function TaskParticipants({ activity, context, task }: TaskParticipantsPr
   if (!entries.length) return null;
 
   const mood = taskStatusMood(task);
-  const visible = entries.slice(0, MAX_VISIBLE);
-  const overflow = entries.length - visible.length;
 
   return <div className="task-participants" role="group" aria-label="参与成员">
     <Popover portal aria-label="参与成员" className="participant-popover" align="start" width={268} gap={6} arrow={false}
       initialFocus="panel" open={open} onOpenChange={next => setOpenTaskId(next ? task.id : null)} isNestedOverlay={inNestedOverlay}
       trigger={
         <button type="button" className="participant-stack-trigger" aria-label={`查看参与成员，共 ${entries.length} 人`}>
-          <span className="participant-stack" aria-hidden="true">
-            {visible.map(entry => (
-              <span
-                key={entry.id}
-                className={entry.member ? "participant-stack-avatar" : "participant-stack-avatar participant-stack-avatar-missing"}
-              >
-                <Avatar id={entry.id} size={32} kind={entry.member ? "member" : "system"} mood={entry.member ? mood : undefined} once={entry.member ? task.id : undefined} />
-              </span>
-            ))}
-            {overflow > 0 && <span className="participant-stack-overflow">+{overflow}</span>}
-          </span>
+          <AvatarGroup people={entries.map(({ id, member, name }) => ({
+            id,
+            name: open ? undefined : name ?? "成员不可见",
+            kind: member ? "member" : "system",
+            mood: member ? mood : undefined,
+            once: member ? task.id : undefined,
+          }))} />
         </button>
       }>
       {({ close }) => <>

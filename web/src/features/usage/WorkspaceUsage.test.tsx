@@ -32,30 +32,112 @@ function openUsage(load: (query: URLSearchParams) => Promise<UsageReport>) {
   const jump = vi.fn();
   const request = vi.fn((path: string) => path === "/api/v1/me/budgets"
     ? Promise.resolve({ revision: 0, limits: [], rates: [], pending: [] }) : load(new URL(path, "http://localhost").searchParams));
-  render(<WorkspaceUsage context={{ members: [], revision: 0, request: request as ApiRequest, onMessageJump: jump }} />);
-  return jump;
+  const view = render(<WorkspaceUsage context={{ members: [], revision: 0, request: request as ApiRequest, onMessageJump: jump }} />);
+  return { jump, request, ...view };
 }
 
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+const pickTile = (name: string | RegExp) => {
+  const region = screen.getByRole("region", { name: "Token 分布" });
+  fireEvent.click(within(region).getByRole("option", { name }));
+};
 
-it("工作区金额按来源列出，缺少金额和实际为零分别展示，逐条定位原话和答复", async () => {
-  const jump = openUsage(async () => ({ ...report, totals: { ...totals, estimated_costs: 0, estimated_usd: 0 } }));
+it("工作区用量以无框摘要带展示实报费用、隐藏缺报项，展开明细可定位原话与查看技术标识", async () => {
+  const { jump } = openUsage(async () => ({ ...report, totals: { ...totals, estimated_costs: 0, estimated_usd: 0 } }));
   const summary = within(await screen.findByRole("group", { name: "累计用量" }));
   expect(summary.getByText("2,000")).toBeVisible();
   expect(screen.getByText("8 次调用 2 条汇总")).toBeVisible();
-  expect(screen.getByText("$0.00")).toBeVisible();
-  expect(screen.getByText("未提供")).toBeVisible();
+  expect(summary.getByText("实际费用").nextElementSibling).toHaveTextContent(/^\$0\.00$/);
+  expect(summary.getByText("订阅等价").nextElementSibling).toHaveTextContent(/^\$0\.0011$/);
+  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("3 条");
+  expect(summary.queryByText("估算费用")).toBeNull();
+  expect(summary.queryByText("未提供")).toBeNull();
   expect(screen.queryByText(/轮差额/)).toBeNull();
-  expect(screen.getByText("$0.0011")).toBeVisible();
-  expect(screen.getByText("3 条")).toBeVisible();
   expect(screen.getByText("16 Token")).toBeVisible();
+  expect(screen.getByRole("button", { name: "定位消息" })).not.toBeVisible();
+  expect(screen.queryByText(/模型调用/)).toBeNull();
   fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
+  expect(screen.getByRole("button", { name: "定位消息" })).toBeVisible();
   expect(screen.getByText("账号 开发组")).toBeVisible();
   expect(screen.getByText("任务 导出年报")).toBeVisible();
-  expect(screen.getByText((_, node) => node?.tagName === "P" && node.textContent === "会话 s5")).toBeVisible();
+  fireEvent.click(screen.getByText("查看技术标识"));
+  expect(screen.getByText("s5")).toBeVisible();
+  expect(screen.getByText("r")).toBeVisible();
   press("查看答复");
   press("定位消息");
   expect(jump.mock.calls).toEqual(["answer", "original"].map(message_id => [{ project_id: "p2", channel_id: "c7", message_id }]));
+});
+
+it("顶层在用量统计与预算与价格两个页签间切换，并将 tab 持久化到 URL", async () => {
+  history.replaceState(null, "", "/#aw?page=usage");
+  try {
+    const { request } = openUsage(async () => report);
+    await screen.findByRole("group", { name: "累计用量" });
+    expect(location.hash).not.toContain("tab=");
+    expect(request).not.toHaveBeenCalledWith("/api/v1/me/budgets", expect.anything());
+    fireEvent.click(screen.getByRole("tab", { name: "预算与价格" }));
+    await screen.findByRole("region", { name: "当前预算" });
+    expect(location.hash).toContain("tab=budgets");
+    expect(request).toHaveBeenCalledWith("/api/v1/me/budgets", expect.anything());
+    fireEvent.click(screen.getByRole("tab", { name: "用量统计" }));
+    await screen.findByRole("group", { name: "累计用量" });
+    expect(location.hash).not.toContain("tab=");
+    act(() => {
+      history.replaceState(null, "", "/#aw?page=usage&tab=budgets");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByRole("region", { name: "当前预算" });
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+it.each(["已连接", "离线", "连接停滞"])("从链接进入用量时只读一次，后续更新仍会刷新，%s", async state => {
+  vi.useFakeTimers();
+  history.replaceState(null, "", "/#aw?page=usage&rank=channel&range=all");
+  try {
+    const request = vi.fn().mockResolvedValue(report);
+    const context = { revision: 0, members: [], request };
+    const view = render(<WorkspaceUsage context={{ ...context, usageConnecting: true }} />);
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.getByText("正在读取用量…")).toBeInTheDocument();
+    expect(screen.queryByText("当前范围没有用量记录。")).toBeNull();
+    const revision = state === "已连接" ? 1 : 0;
+    if (state === "连接停滞") {
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    } else {
+      view.rerender(<WorkspaceUsage context={{ ...context, revision, usageConnecting: false }} />);
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith("/api/v1/me/usage?limit=20", expect.anything());
+    expect(screen.getByLabelText("排行维度")).toHaveValue("channel");
+    await act(async () => {
+      view.rerender(<WorkspaceUsage context={{ ...context, revision: revision + 1, usageConnecting: false }} />);
+    });
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally {
+    history.replaceState(null, "", "/");
+    vi.useRealTimers();
+  }
+});
+
+it("初次加载渲染 usage 骨架屏而非纯文本，无费用数据时整块隐藏费用区", async () => {
+  let release!: (value: UsageReport) => void;
+  const { container } = openUsage(() => new Promise<UsageReport>(resolve => { release = resolve; }));
+  expect(container.querySelector('.read-skeleton[data-kind="usage"]')).not.toBeNull();
+  expect(screen.queryByLabelText("开始日期")).toBeNull();
+  expect(screen.queryByRole("button", { name: "查询" })).toBeNull();
+  await act(async () => release({
+    ...report,
+    totals: { ...totals, actual_costs: 0, estimated_costs: 0, subscription_costs: 0, unknown_costs: 10 },
+  }));
+  const group = await screen.findByRole("group", { name: "累计用量" });
+  const summary = within(group);
+  expect(group.querySelector(".usage-costs")).toBeNull();
+  expect(group.querySelector(".usage-bar")).toBeNull();
+  expect(summary.queryByText(/未提供|费用未知|\$/)).toBeNull();
+  expect(summary.getByText("输出").nextElementSibling).toHaveTextContent("304");
 });
 
 const privateCall: UsageRow = {
@@ -63,12 +145,14 @@ const privateCall: UsageRow = {
   member_id: "", member_name: "林青", project_id: "", project_name: "", task_id: undefined, task_title: undefined,
 };
 
-it("无项目与关联项目的私聊按会话定位原消息和答复，不显示频道前缀", async () => {
+it("无项目与关联项目的私聊不使用斜杠拼接与重复模型调用，展开后按会话定位原消息和答复", async () => {
   const bound = { ...privateCall, id: "r:2", direct_chat_id: "bound", project_id: "p2", project_name: "结算" };
-  const jump = openUsage(async () => ({ ...report, items: [privateCall, bound] }));
+  const { jump } = openUsage(async () => ({ ...report, items: [privateCall, bound] }));
   const list = within(await screen.findByRole("region", { name: "用量明细" }));
-  expect(list.getByText("私聊 访谈笔记 模型调用")).toBeVisible();
-  expect(list.getByText("结算 / 私聊 访谈笔记 模型调用")).toBeVisible();
+  expect(list.getAllByText("私聊 访谈笔记")).toHaveLength(2);
+  expect(list.getByText("结算")).toBeVisible();
+  expect(list.queryByText(/ \/ /)).toBeNull();
+  expect(list.queryByText(/模型调用/)).toBeNull();
   expect(list.queryByText(/#/)).toBeNull();
   for (const label of list.getAllByText("林青 local/模型 A+B")) {
     fireEvent.click(label);
@@ -90,17 +174,18 @@ it.each([
   openUsage(async params => params.has(dimension + "_id") ?
     { ...report, items: [{ ...privateCall, project_id }] } : report);
   fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });
-  fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name }));
+  pickTile(name);
   expect(await screen.findByRole("alert")).toHaveTextContent("用量明细与当前筛选范围不符");
   expect(screen.queryByText(/访谈笔记/)).toBeNull();
   expect(screen.queryByRole("button", { name: "定位消息" })).toBeNull();
 });
 
-it("项目筛选保留本项目关联的私聊并按私聊定位", async () => {
-  const jump = openUsage(async () => ({ ...report, items: [{ ...privateCall, project_id: "p2", project_name: "结算" }] }));
+it("项目筛选保留本项目关联的私聊并可在展开后按私聊定位", async () => {
+  const { jump } = openUsage(async () => ({ ...report, items: [{ ...privateCall, project_id: "p2", project_name: "结算" }] }));
   fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "project" } });
-  fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name: /结算/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "定位消息" }));
+  pickTile(/结算/);
+  fireEvent.click(await screen.findByText("林青 local/模型 A+B"));
+  press("定位消息");
   expect(jump).toHaveBeenCalledWith({ direct_chat_id: "personal", message_id: "original" });
 });
 
@@ -122,25 +207,12 @@ it("明确的整轮零差额与没有整轮费用分开", async () => {
   expect(await screen.findByText("已计入 1 轮差额（$0.00），未拆分到单次调用。")).toBeVisible();
 });
 
-it("零用量仍可逐项核对，三类缺报金额共享说明且不影响未知费用条数", async () => {
-  openUsage(async () => ({ ...report, totals: { ...totals, input: 0, output: 0, cache_read: 0, cache_write: 0,
-    actual_costs: 0, estimated_costs: 0, subscription_costs: 0, unknown_costs: 10 } }));
-  const group = await screen.findByRole("group", { name: "累计用量" });
-  const summary = within(group);
-  expect(summary.getByText("实际费用、估算费用、订阅等价").nextElementSibling).toHaveTextContent(/^未提供$/);
-  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("10 条");
-  expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("未知");
-  expect(summary.getByText("输出").nextElementSibling).toHaveTextContent("0");
-  expect(summary.queryByText(/\$/)).toBeNull();
-  expect(group.querySelector(".usage-bar")).toBeNull();
-});
-
-it("正数小于显示精度时写上界，保留明确的部分缓存写入及记录原始时间", async () => {
+it("正数小于显示精度时写上界，费用未知为零时不展示噪音项，展开保留原记录时间", async () => {
   openUsage(async () => ({ ...report, totals: { ...totals, actual_usd: 0.0000000003, unknown_costs: 0 } }));
   const group = await screen.findByRole("group", { name: "累计用量" });
   const summary = within(group);
   expect(summary.getByText("实际费用").nextElementSibling).toHaveTextContent("< $0.00000001");
-  expect(summary.getByText("费用未知").nextElementSibling).toHaveTextContent("0 条");
+  expect(summary.queryByText("费用未知")).toBeNull();
   expect(summary.getByText("缓存写入").nextElementSibling).toHaveTextContent("76");
   expect(summary.getByText(/2 条记录未拆分缓存写入/)).toBeVisible();
   fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
@@ -149,7 +221,7 @@ it("正数小于显示精度时写上界，保留明确的部分缓存写入及�
   expect(time.closest("button")).toHaveAccessibleDescription(call.time);
 });
 
-it("从七维排名按标识组合筛选，同名频道带正确项目，空模型单独查询", async () => {
+it("从七维矩形图组合筛选，同名频道带正确项目，空模型单独查询，再次点击同一色块取消筛选", async () => {
   const queries: URLSearchParams[] = [];
   openUsage(async params => { queries.push(params); return report; });
   for (const [dimension, name, field, value] of [
@@ -159,51 +231,48 @@ it("从七维排名按标识组合筛选，同名频道带正确项目，空模�
     ["session", /s5/, "session_id", "s5"], ["project", /结算/, "project_id", "p2"],
   ] as const) {
     fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });
-    fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name }));
+    pickTile(name);
     expect(queries.at(-1)?.get(field)).toBe(value);
     expect(queries.at(-1)?.get("project_id")).toBe("p2");
   }
+  await screen.findByRole("region", { name: "Token 分布" });
+  pickTile(/结算/);
+  expect(screen.queryByRole("button", { name: /移除项目 结算/ })).toBeNull();
+  expect(queries.at(-1)?.get("project_id")).toBe("p2");
   press("清除维度筛选");
   fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "model" } });
-  press(/未报告模型/);
+  pickTile(/未报告模型/);
   expect(queries.at(-1)?.get("model")).toBe("");
   expect(queries.at(-1)?.has("project_id")).toBe(false);
+  await screen.findByRole("region", { name: "Token 分布" });
+  pickTile(/未报告模型/);
+  expect(queries.at(-1)?.has("model")).toBe(false);
 });
 
-it("单项排行仅保留对象和数值，核对标识不查询，维度为空时保留选择器与明细", async () => {
+it("单项分布也绘制全宽矩形图，不显示重复列表、ID 按钮或序号前缀，维度为空时保留选择器", async () => {
   const load = vi.fn(async () => ({ ...report, rankings: { member: [share("abcdef012345", "小雨")], task: [] } }));
   openUsage(load);
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  const list = within(region);
-  expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
-  expect(region.querySelector(".ranking-place, code")).toBeNull();
-  expect(list.queryByRole("listbox")).toBeNull();
-  const ids = list.getByRole("button", { name: "显示完整标识" });
-  fireEvent.click(ids);
-  expect(ids).toHaveAttribute("aria-pressed", "true");
-  const fullID = list.getByText("abcdef012345");
-  expect(fullID).toBeVisible();
-  fullID.focus();
-  expect(fullID).toHaveFocus();
-  fireEvent.click(ids);
-  expect(list.queryByText("abcdef012345")).toBeNull();
-  const dimension = list.getByLabelText("排行维度");
+  const region = await screen.findByRole("region", { name: "Token 分布" });
+  const view = within(region);
+  const tile = view.getByRole("option", { name: "小雨，Token 2,000，占比 100%" });
+  expect(tile).toBeVisible();
+  expect(region.querySelector("ol, figcaption, code, .ranking-identifiers")).toBeNull();
+  expect(view.queryByRole("button", { name: "显示完整标识" })).toBeNull();
+  expect(view.queryByText(/abcdef012345/)).toBeNull();
+  const dimension = view.getByLabelText("排行维度");
   dimension.focus();
   fireEvent.change(dimension, { target: { value: "task" } });
-  await waitFor(() => expect(list.getByText("当前范围没有关联任务。")).toBeVisible());
+  await waitFor(() => expect(view.getByText("当前范围没有关联任务。")).toBeVisible());
   expect(dimension).toHaveValue("task");
   expect(dimension).toHaveFocus();
-  expect(list.queryByRole("status")).toBeNull();
-  expect(list.queryByRole("alert")).toBeNull();
-  expect(list.queryByRole("button", { name: "显示完整标识" })).toBeNull();
+  expect(view.queryByRole("listbox")).toBeNull();
   expect(screen.getByRole("region", { name: "用量明细" })).toBeVisible();
   fireEvent.change(dimension, { target: { value: "member" } });
-  expect(list.queryByText("当前范围没有关联任务。")).toBeNull();
-  expect(list.getByRole("button", { name: "小雨，2,000 Token" })).toBeVisible();
+  expect(view.getByRole("option", { name: "小雨，Token 2,000，占比 100%" })).toBeVisible();
   expect(load).toHaveBeenCalledTimes(1);
 });
 
-it("重名排行保留原序与项目路径，前缀冲突时继续区分，按原标识替换筛选", async () => {
+it("重名矩形图保留项目路径与前缀区分、不含序号前缀，点选后可切换筛选", async () => {
   const queries: URLSearchParams[] = [];
   const source = { project_id: "p1", channel_name: "读书" };
   const first = share("abcde1239m/1", "小雨", source);
@@ -212,103 +281,108 @@ it("重名排行保留原序与项目路径，前缀冲突时继续区分，按�
     queries.push(params);
     return { ...report, rankings: { member: [first, second] } };
   });
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  const list = within(region);
-  const rows = list.getAllByRole("button", { name: /小雨/ });
-  expect(rows).toHaveLength(2);
-  expect(rows[0]).toHaveAccessibleName("第 1 名，小雨，p1 读书 abcde1239，2,000 Token");
-  expect(rows[1]).toHaveAccessibleDescription(second.id);
-  const chart = within(list.getByRole("listbox", { name: "成员 Token 占比" }));
+  const chart = within(await screen.findByRole("listbox", { name: "成员 Token 占比" }));
   const tiles = chart.getAllByRole("option");
   expect(tiles).toHaveLength(2);
-  expect(tiles[0]).toHaveAccessibleName("1. 小雨，p1 读书 abcde1239，Token 2,000，榜内占比 67%");
-  expect(tiles[1]).toHaveAccessibleName("2. 小雨，p1 读书 abcde1238，Token 1,000，榜内占比 33%");
+  expect(tiles[0]).toHaveAccessibleName("小雨，p1 读书 abcde1239，Token 2,000，占比 67%");
+  expect(tiles[1]).toHaveAccessibleName("小雨，p1 读书 abcde1238，Token 1,000，占比 33%");
   const area = (tile: HTMLElement) => parseFloat(tile.style.width) * parseFloat(tile.style.height);
   expect(area(tiles[1]) / area(tiles[0])).toBeCloseTo(0.5, 2);
-  expect(list.getByText("占比按本榜的 3,000 Token 计算")).toBeVisible();
-  fireEvent.click(rows[1]);
+  fireEvent.click(tiles[1]);
   expect(queries.at(-1)?.get("member_id")).toBe(second.id);
   expect(await screen.findByRole("button", { name: /移除.*小雨 abcde1238/ })).toBeVisible();
-  const current = await screen.findByRole("button", { name: /第 2 名.*小雨/ });
-  expect(current).toHaveAttribute("aria-current", "true");
-  press(/第 1 名.*小雨/);
+  const refreshed = within(await screen.findByRole("listbox", { name: "成员 Token 占比" })).getAllByRole("option");
+  expect(refreshed[1]).toHaveAttribute("aria-selected", "true");
+  fireEvent.click(refreshed[0]);
   expect(queries.at(-1)?.getAll("member_id")).toEqual([first.id]);
   expect(queries).toHaveLength(3);
-  expect(await screen.findByRole("button", { name: /第 1 名.*小雨/ })).toHaveAttribute("aria-current", "true");
 });
 
-it("同成员会话不重复短标识，全零排行不绘制用量", async () => {
-  const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0, member_name: "小雨" };
-  const rows = ["abcdef12123", "abcdef12234"].map(id => share(id, id, zero));
-  openUsage(async () => ({ ...report, rankings: { session: rows } }));
-  const region = await screen.findByRole("region", { name: "用量排行" });
-  fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
-  expect(within(region).getByRole("button", { name: "第 2 名，小雨 abcdef122，0 Token" })).toBeVisible();
-  expect(within(region).getByRole("button", { name: "第 1 名，小雨 abcdef121，0 Token" })).toBeEnabled();
-  expect(within(region).queryByRole("listbox")).toBeNull();
-});
-
-it("矩形图只按当前维度计量，预览不查询，选取和移除筛选恢复焦点，零值仍可选择", async () => {
-  const queries: URLSearchParams[] = [];
-  const empty = share("empty", "无用量", { input: 0, output: 0, cache_read: 0, cache_write: 0 });
-  const first = share("one", "一组", { input: 16537433203783 });
-  const tiny = share("two", "二组", { input: 0, output: 0, cache_read: 1, cache_write: 0 });
-  openUsage(async params => {
-    queries.push(params);
-    return { ...report, rankings: { ...report.rankings, member: [first, tiny, empty] } };
-  });
-  const chart = await screen.findByRole("listbox", { name: "成员 Token 占比" });
+it("存在零消耗条目时在矩形图下方静默提示，全零维度显示空态", async () => {
+  const zero = { input: 0, output: 0, cache_read: 0, cache_write: 0 };
+  const rows = ["abcdef12123", "abcdef12234"].map(id => share(id, id, { ...zero, member_name: "小雨" }));
+  openUsage(async () => ({
+    ...report,
+    rankings: {
+      member: [share("one", "一组", { input: 16537433203783 }), share("two", "二组", { ...zero, cache_read: 1 }), share("empty", "无用量", zero)],
+      session: rows,
+    },
+  }));
+  const region = await screen.findByRole("region", { name: "Token 分布" });
+  const chart = within(region).getByRole("listbox", { name: "成员 Token 占比" });
   const tiles = within(chart).getAllByRole("option");
   expect(tiles).toHaveLength(2);
-  expect(tiles[0]).toHaveAccessibleName(/Token 16,537,433,204,563/);
-  expect(tiles[1]).toHaveAccessibleName(/Token 1，榜内占比 <1%/);
+  expect(within(region).getByText("另有 1 项无消耗")).toBeVisible();
   act(() => tiles[0].focus());
   fireEvent.keyDown(tiles[0], { key: "ArrowRight" });
   expect(tiles[1]).toHaveFocus();
-  expect(screen.getByRole("tooltip")).toHaveTextContent("二组Token1榜内占比<1%");
-  expect(queries).toHaveLength(1);
-  fireEvent.keyDown(tiles[1], { key: "Enter" });
-  expect(queries.at(-1)?.get("member_id")).toBe("two");
-  const remove = await screen.findByRole("button", { name: /移除成员 二组/ });
-  expect(remove).toHaveFocus();
-  fireEvent.click(remove);
-  const rank = await screen.findByLabelText("排行维度");
-  expect(rank).toHaveFocus();
-  press(/第 3 名，无用量，0 Token/);
-  expect(queries.at(-1)?.get("member_id")).toBe("empty");
-  fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: "channel" } });
-  const channels = await screen.findByRole("listbox", { name: "频道 Token 占比" });
-  expect(within(channels).getAllByRole("option", { name: /榜内占比 50%/ })).toHaveLength(2);
-  fireEvent.click(within(channels).getByRole("option", { name: /结算/ }));
-  expect(queries.at(-1)?.get("channel_id")).toBe("c7");
-  expect(queries.at(-1)?.get("project_id")).toBe("p2");
-  expect(queries.at(-1)?.get("member_id")).toBe("empty");
+  expect(screen.getByRole("tooltip")).toHaveTextContent("二组Token1占比<1%");
+  fireEvent.change(within(region).getByLabelText("排行维度"), { target: { value: "session" } });
+  expect(within(region).queryByRole("listbox")).toBeNull();
+  expect(within(region).getByText("当前范围的会话均无 Token 消耗。")).toBeVisible();
 });
 
-it("明细按游标翻页保持服务端总数，不给压缩汇总伪造调用或消息，切换日期回到第一页", async () => {
+it("用量明细默认显示前 10 条并提供显示更多，翻页保留旧行不闪白，压缩记录不显示费用未知噪音", async () => {
+  const twenty = Array.from({ length: 20 }, (_, i) => ({
+    ...call, id: `r:${i + 1}`, member_name: `成员${i + 1}`, cost_basis: "unknown" as const, cost_usd: undefined,
+  }));
+  let releasePage2!: (value: UsageReport) => void;
+  const page2 = new Promise<UsageReport>(resolve => { releasePage2 = resolve; });
   const queries: URLSearchParams[] = [];
   openUsage(async params => {
     queries.push(params);
-    return params.has("before") ? { ...report, items: [{
+    return params.has("before") ? page2 : { ...report, items: twenty, totals: { ...totals, calls: 25, aggregates: 0 }, next_cursor: "page+2?" };
+  });
+  const list = within(await screen.findByRole("region", { name: "用量明细" }));
+  expect(list.getAllByText(/成员\d+ local\/模型 A\+B/)).toHaveLength(10);
+  expect(list.queryByText("费用未知")).toBeNull();
+  fireEvent.click(list.getByRole("button", { name: "显示更多" }));
+  expect(list.getAllByText(/成员\d+ local\/模型 A\+B/)).toHaveLength(20);
+  expect(list.queryByRole("button", { name: "显示更多" })).toBeNull();
+  press("下一页");
+  expect(screen.getByRole("region", { name: "用量明细" })).toHaveAttribute("aria-busy", "true");
+  expect(list.getAllByText(/成员\d+ local\/模型 A\+B/)).toHaveLength(20);
+  expect(list.getByText("正在读取用量明细…")).toBeVisible();
+  await act(async () => releasePage2({
+    ...report,
+    totals: { ...totals, calls: 25, aggregates: 0 },
+    items: [{
       ...call, id: "old", kind: "compaction", run_id: undefined, task_id: undefined, message_id: undefined, reply_message_id: undefined,
       cache_write_unknown: true, cache_write: 0, cost_basis: "unknown", cost_usd: undefined,
-    }] } : { ...report, next_cursor: "page+2?" };
-  });
-  await screen.findByText("共 10 条");
-  press("下一页");
-  expect(await screen.findByText(/会话压缩/)).toBeVisible();
+    }],
+  }));
+  expect(await screen.findByText("会话压缩")).toBeVisible();
   expect(queries.at(-1)?.get("before")).toBe("page+2?");
-  expect(screen.getByText("8 次调用 2 条汇总")).toBeVisible();
-  expect(screen.queryByText("定位消息")).toBeNull();
-  fireEvent.click(screen.getByText(/会话压缩/));
+  fireEvent.click(screen.getByText("小雨 local/模型 A+B"));
   expect(screen.getByText("未知")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "定位消息" })).toBeNull();
   press("近 30 天");
-  expect(await screen.findByText(/模型调用/)).toBeVisible();
+  expect(await screen.findByText("成员1 local/模型 A+B")).toBeVisible();
   expect(queries.at(-1)?.has("before")).toBe(false);
   expect(screen.queryByText("上一页")).toBeNull();
 });
 
-it("下滚时保留生效日期、成员路径与总量，原条件可见就收起，未应用草稿不替换范围", async () => {
+it("空态在非全部日期时提供查看全部日期按钮，存在筛选时提供清除筛选按钮", async () => {
+  const queries: URLSearchParams[] = [];
+  openUsage(async params => {
+    queries.push(params);
+    if (params.has("member_id") || params.has("from")) {
+      return { ...report, totals: { ...totals, calls: 0, aggregates: 0 }, items: [] };
+    }
+    return report;
+  });
+  await screen.findByText("当前范围没有用量记录。");
+  press("查看全部日期");
+  await screen.findByText("共 10 条");
+  expect(queries.at(-1)?.has("from")).toBe(false);
+  pickTile(/小雨/);
+  await screen.findByText("当前范围没有用量记录。");
+  press("清除筛选");
+  await screen.findByText("共 10 条");
+  expect(queries.at(-1)?.has("member_id")).toBe(false);
+});
+
+it("下滚时保留生效日期与成员路径且不使用斜杠，点击返回日期控件", async () => {
   let scrolled!: (value: boolean) => void;
   const disconnect = vi.fn();
   vi.stubGlobal("IntersectionObserver", class {
@@ -324,19 +398,15 @@ it("下滚时保留生效日期、成员路径与总量，原条件可见就收�
     const { unmount } = render(<div className="ws-global">
       <WorkspaceUsage context={{ revision: 0, members: [], request: request as ApiRequest }} />
     </div>);
-    fireEvent.click(await screen.findByRole("button", { name: /小雨/ }));
+    await screen.findByRole("listbox", { name: "成员 Token 占比" });
+    pickTile(/小雨/);
     await screen.findByRole("group", { name: "累计用量" });
-    const start = screen.getByLabelText("开始日期") as HTMLInputElement;
-    const from = start.value;
-    fireEvent.change(start, { target: { value: "2001-01-01" } });
     expect(screen.queryByRole("button", { name: /返回用量筛选/ })).toBeNull();
     act(() => scrolled(true));
-    const current = screen.getByRole("button", { name: /返回用量筛选.*结算 \/ 日常 \/ 小雨.*2,000 Token/ });
-    expect(current).toHaveTextContent(from);
-    expect(current).not.toHaveTextContent("2001-01-01");
+    const current = screen.getByRole("button", { name: /返回用量筛选.*结算 日常 小雨.*2,000 Token/ });
+    expect(current).not.toHaveTextContent("/");
     fireEvent.click(current);
-    expect(start).toHaveFocus();
-    expect(start).toHaveValue("2001-01-01");
+    expect(screen.getByRole("button", { name: "日历选取" })).toHaveFocus();
     act(() => scrolled(false));
     expect(screen.queryByRole("button", { name: /返回用量筛选/ })).toBeNull();
     expect(load).toHaveBeenCalledTimes(2);
@@ -347,7 +417,7 @@ it("下滚时保留生效日期、成员路径与总量，原条件可见就收�
   }
 });
 
-it("宽数字按原精度和字段保留，可在窄栏占一整行", async () => {
+it("宽数字按原精度和字段保留并标记 data-long", async () => {
   openUsage(async () => ({ ...report, totals: { ...totals, input: 16537433203783, actual_usd: 30579840644.00306 } }));
   const group = within(await screen.findByRole("group", { name: "累计用量" }));
   expect(group.getByText("16,537,433,203,783").parentElement).toHaveAttribute("data-long", "true");
@@ -355,7 +425,7 @@ it("宽数字按原精度和字段保留，可在窄栏占一整行", async () =
   expect(group.getByText("输出").parentElement).not.toHaveAttribute("data-long");
 });
 
-it("过期响应不覆盖新筛选，日期范围错误阻止请求，失败后可重试", async () => {
+it("过期响应不覆盖新筛选，失败后可重试或点击当前预设重试", async () => {
   let release!: (value: UsageReport) => void;
   const delayed = new Promise<UsageReport>(resolve => { release = resolve; });
   const load = vi.fn()
@@ -363,66 +433,77 @@ it("过期响应不覆盖新筛选，日期范围错误阻止请求，失败后�
     .mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce({ ...report, totals: { ...totals, calls: 0, aggregates: 0 }, items: [] });
   openUsage(load);
-  const from = screen.getByLabelText("开始日期");
-  const to = screen.getByLabelText("结束日期");
-  expect(from).toHaveAttribute("type", "date");
-  expect(to).toHaveAttribute("type", "date");
-  fireEvent.change(from, { target: { value: "2026-12-02" } });
-  fireEvent.change(to, { target: { value: "2026-12-01" } });
-  const form = screen.getByRole("form", { name: "自选日期" }) as HTMLFormElement;
-  expect(Object.fromEntries(new FormData(form))).toEqual({ from: "2026-12-02", to: "2026-12-01" });
-  press("查询");
-  expect(screen.getByRole("alert")).toHaveTextContent("开始日期不能晚于结束日期");
-  expect(from).toBeInvalid();
-  expect(to).toBeInvalid();
-  fireEvent.change(to, { target: { value: "2026-12-02" } });
-  expect(from).toBeValid();
-  expect(to).toBeValid();
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(load).toHaveBeenCalledTimes(1);
   press("全部日期");
-  await screen.findByText("重试");
-  press("重试");
+  await screen.findByRole("button", { name: "重新读取用量" });
+  press("重新读取用量");
   await screen.findByText("当前范围没有用量记录。");
   await act(async () => release(report));
   expect(screen.queryByText("共 10 条")).toBeNull();
   expect(screen.getByText("当前范围没有用量记录。")).toBeVisible();
 });
 
-it("日期输入不替换生效的近七天，确认后保留筛选，全部日期允许两个空值", async () => {
-  const queries: URLSearchParams[] = [];
-  openUsage(async params => { queries.push(params); return report; });
-  const member = within(await screen.findByRole("region", { name: "用量排行" })).getByRole("button", { name: /小雨/ });
-  fireEvent.click(member);
-  await screen.findByText("共 10 条");
-  const from = screen.getByLabelText("开始日期");
-  const to = screen.getByLabelText("结束日期");
-  const update = (input: HTMLElement, value: string) => fireEvent.change(input, { target: { value } });
-  const applied = [queries[0].get("from"), queries[0].get("to")].join(" 至 ");
-  update(from, "2026-08-15");
-  update(to, "2026-08-18");
-  expect(screen.getByText(/尚未应用/)).toHaveTextContent(applied);
-  expect(screen.getByRole("button", { name: "近 7 天" })).toHaveAttribute("aria-pressed", "true");
-  fireEvent.blur(to);
-  expect(queries).toHaveLength(2);
-  to.focus();
-  press("查询");
-  expect(to).toHaveFocus();
-  expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({ from: "2026-08-15", to: "2026-08-18", member_id: "m3" });
-  expect(screen.queryByText(/尚未应用/)).toBeNull();
-  await screen.findByText("共 10 条");
-  press("全部日期");
-  expect(queries.at(-1)?.has("from")).toBe(false);
-  expect(queries.at(-1)?.has("to")).toBe(false);
-  expect(from).toHaveValue("");
-  expect(to).toHaveValue("");
-  expect(from).not.toBeRequired();
-  expect(to).not.toBeRequired();
-  update(from, "2026-09-07");
-  expect(to).toBeRequired();
-  press("查询");
-  expect(queries).toHaveLength(4);
-  await screen.findByText("共 10 条");
+it("日历选完区间后立即应用并写入链接，后退恢复原范围", async () => {
+  history.replaceState(null, "", "/#aw?page=usage&from=2026-11-23&to=2026-11-30");
+  const reads: URLSearchParams[] = [];
+  try {
+    openUsage(async query => { reads.push(query); return report; });
+    await screen.findByText("共 10 条");
+    const initial = location.hash;
+    press("日历选取");
+    press("2026-11-16");
+    expect(reads).toHaveLength(1);
+    expect(location.hash).toBe(initial);
+    press("下个月");
+    press("2026-12-23");
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(Object.fromEntries(reads[1])).toMatchObject({ from: "2026-11-16", to: "2026-12-23" });
+    expect(location.hash).toContain("from=2026-11-16&to=2026-12-23");
+    press("日历选取");
+    press("2026-11-10");
+    act(() => {
+      history.replaceState(null, "", "/" + initial);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(reads).toHaveLength(3));
+    expect(screen.queryByRole("dialog", { name: "日历选取" })).toBeNull();
+    expect(Object.fromEntries(reads[2])).toEqual(Object.fromEntries(reads[0]));
+  } finally {
+    history.replaceState(null, "", "/");
+  }
+});
+
+it("全部七个维度筛选、模型名称与非 32 位标识均写入 URL 并支持恢复与 popstate", async () => {
+  const id = "a".repeat(32);
+  history.replaceState(null, "", "/#aw?page=usage&from=2026-12-01&to=2026-12-03&rank=channel&project=" + id + "&account=host%3Adev&model=local%2F%E6%A8%A1%E5%9E%8B+A%2BB&session=sess-9");
+  const reads: URLSearchParams[] = [];
+  try {
+    openUsage(async query => { reads.push(query); return report; });
+    const rank = await screen.findByLabelText("排行维度");
+    expect(rank).toHaveValue("channel");
+    expect(reads).toHaveLength(1);
+    expect(Object.fromEntries(reads[0])).toEqual({
+      limit: "20", from: "2026-12-01", to: "2026-12-03",
+      project_id: id, account_id: "host:dev", model: "local/模型 A+B", session_id: "sess-9",
+    });
+    expect(location.hash).toContain("account=host%3Adev");
+    expect(location.hash).toContain("session=sess-9");
+    fireEvent.change(rank, { target: { value: "model" } });
+    expect(location.hash).toContain("rank=model");
+    expect(reads).toHaveLength(1);
+    act(() => {
+      history.replaceState(null, "", "/#aw?page=usage&from=2026-02-30&to=2026-12-03&rank=unknown");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(reads).toHaveLength(2));
+    expect(reads[1].get("from")).not.toBe("2026-02-30");
+    expect(reads[1].has("project_id")).toBe(false);
+    expect(reads[1].has("account_id")).toBe(false);
+    expect(reads[1].has("model")).toBe(false);
+    expect(reads[1].has("session_id")).toBe(false);
+    expect(await screen.findByLabelText("排行维度")).toHaveValue("member");
+  } finally {
+    history.replaceState(null, "", "/");
+  }
 });
 
 it("删除条件回到相邻项，最后一项移除后焦点和原排行维度一起恢复", async () => {
@@ -430,7 +511,7 @@ it("删除条件回到相邻项，最后一项移除后焦点和原排行维度�
   openUsage(async params => { queries.push(params); return report; });
   async function pick(dimension: string, name: RegExp) {
     fireEvent.change(await screen.findByLabelText("排行维度"), { target: { value: dimension } });
-    fireEvent.click(within(screen.getByRole("region", { name: "用量排行" })).getByRole("button", { name }));
+    pickTile(name);
     await screen.findByText("共 10 条");
   }
   await pick("channel", /结算/);
@@ -480,103 +561,31 @@ it("后页加载或失败仍可返回，重试保留原游标，回到首页时�
   await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
 });
 
-it("在后页激活日期段只替换日期，保留成员并回到日期与首页，无日期时仍能比较排行", async () => {
+it("在后页激活趋势日期段只替换日期，保留成员并回到日期控件与首页，无趋势时仍保留分布", async () => {
   const queries: URLSearchParams[] = [];
   openUsage(async params => {
     queries.push(params);
     const filtered = params.get("from") === "2026-06-14" && params.get("to") === "2026-06-14";
     return { ...report, days: filtered ? null : [{ ...totals, date: "2026-06-14" }], next_cursor: params.has("before") ? "" : "details" };
   });
-  fireEvent.click(await screen.findByRole("button", { name: /小雨/ }));
+  await screen.findByRole("listbox", { name: "成员 Token 占比" });
+  pickTile(/小雨/);
   fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
   await screen.findByRole("button", { name: "上一页" });
   press("2026-06-14，2,000 Token");
-  expect(screen.getByLabelText("开始日期")).toHaveFocus();
-  expect(await screen.findByRole("region", { name: "用量排行" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "日历选取" })).toHaveFocus();
+  expect(await screen.findByRole("region", { name: "Token 分布" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "用量趋势" })).toBeNull();
   expect(queries).toHaveLength(4);
   expect(queries[2].get("before")).toBe("details");
   expect(Object.fromEntries(queries[3])).toEqual({ member_id: "m3", limit: "20", from: "2026-06-14", to: "2026-06-14" });
 });
 
-it("恢复链接只读取已应用的日期和可分享的对象，不发送敏感筛选或草稿", async () => {
-  const id = "a".repeat(32);
-  history.replaceState(null, "", "/#aw?page=usage&from=2026-12-01&to=2026-12-03&rank=channel&project=" + id + "&account=private&model=local&session=secret");
-  const reads: URLSearchParams[] = [];
-  try {
-    openUsage(async query => { reads.push(query); return report; });
-    const rank = await screen.findByLabelText("排行维度");
-    expect(rank).toHaveValue("channel");
-    expect(reads).toHaveLength(1);
-    expect(Object.fromEntries(reads[0])).toEqual({ limit: "20", from: "2026-12-01", to: "2026-12-03", project_id: id });
-    const applied = location.hash;
-    expect(applied).not.toMatch(/private|local|secret/);
-    fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2026-11-29" } });
-    expect(location.hash).toBe(applied);
-    expect(reads).toHaveLength(1);
-    fireEvent.change(rank, { target: { value: "model" } });
-    expect(location.hash).toContain("rank=model");
-    expect(reads).toHaveLength(1);
-    act(() => {
-      history.replaceState(null, "", "/#aw?page=usage&from=2026-02-30&to=2026-12-03&rank=unknown");
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await waitFor(() => expect(reads).toHaveLength(2));
-    expect(reads[1].get("from")).not.toBe("2026-02-30");
-    expect(reads[1].has("project_id")).toBe(false);
-    expect(await screen.findByLabelText("排行维度")).toHaveValue("member");
-  } finally {
-    history.replaceState(null, "", "/");
-  }
-});
-
-it("日历只填写草稿，查询后才写链接，返回时丢弃未选完的范围", async () => {
-  history.replaceState(null, "", "/#aw?page=usage&from=2026-11-23&to=2026-11-30");
-  const reads: URLSearchParams[] = [];
-  try {
-    openUsage(async query => { reads.push(query); return report; });
-    await screen.findByText("共 10 条");
-    const initial = location.hash;
-    press("日历选取");
-    press("2026-11-16");
-    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-23");
-    press("下个月");
-    press("2026-12-23");
-    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-16");
-    expect(screen.getByLabelText("结束日期")).toHaveValue("2026-12-23");
-    expect(screen.getByText(/尚未应用/)).toHaveTextContent("2026-11-23 至 2026-11-30");
-    expect(reads).toHaveLength(1);
-    expect(location.hash).toBe(initial);
-    press("查询");
-    await screen.findByText("共 10 条");
-    expect(reads).toHaveLength(2);
-    expect(Object.fromEntries(reads[1])).toMatchObject({ from: "2026-11-16", to: "2026-12-23" });
-    expect(location.hash).toContain("from=2026-11-16&to=2026-12-23");
-    press("日历选取");
-    press("2026-11-10");
-    act(() => {
-      history.replaceState(null, "", "/" + initial);
-      window.dispatchEvent(new PopStateEvent("popstate"));
-    });
-    await screen.findByText("共 10 条");
-    expect(screen.queryByRole("dialog", { name: "日历选取" })).toBeNull();
-    expect(screen.getByLabelText("开始日期")).toHaveValue("2026-11-23");
-    expect(screen.getByLabelText("结束日期")).toHaveValue("2026-11-30");
-    expect(reads).toHaveLength(3);
-    expect(Object.fromEntries(reads[2])).toEqual(Object.fromEntries(reads[0]));
-  } finally {
-    history.replaceState(null, "", "/");
-  }
-});
-
-it("点击已选预设重试失败的请求，并丢弃日期草稿", async () => {
+it("点击已选预设重试失败的请求", async () => {
   const load = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(report);
   openUsage(load);
-  await screen.findByText("重试");
-  fireEvent.change(screen.getByLabelText("开始日期"), { target: { value: "2020-02-28" } });
+  await screen.findByRole("button", { name: "重新读取用量" });
   press("近 7 天");
   await screen.findByText("共 10 条");
   expect(load).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText(/尚未应用/)).toBeNull();
-  expect(screen.getByLabelText("开始日期")).toHaveValue(load.mock.calls[0][0].get("from"));
 });

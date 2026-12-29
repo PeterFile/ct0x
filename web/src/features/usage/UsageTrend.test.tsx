@@ -11,14 +11,20 @@ function day(date: string, input = 0): UsageTotals & { date: string } {
   };
 }
 
-it("单日保留可点击的完整日期和读数，缺日段不画坐标或零值", () => {
+it("单日通过折线图渲染独立方点与完整读数，缺日段不渲染", () => {
   const onChange = vi.fn();
   const { container, rerender } = render(<UsageTrend days={null} onChange={onChange} />);
   expect(container).toBeEmptyDOMElement();
   rerender(<UsageTrend days={[day("2026-12-20", 12650)]} onChange={onChange} />);
+  const trend = screen.getByRole("region", { name: "用量趋势" });
   const button = screen.getByRole("button", { name: "2026-12-20，12,650 Token" });
-  expect(container.querySelector(".usage-chart, .usage-axis, .usage-peak")).toBeNull();
-  expect(button).toHaveTextContent("12,650 Token");
+  expect(container.querySelector(".usage-day, .usage-peak")).toBeNull();
+  expect(trend).toHaveTextContent("12,650 Token");
+  expect(trend).toHaveTextContent("2026-12-20");
+  const marker = button.querySelector("rect");
+  expect(Number(marker?.getAttribute("width"))).toBeGreaterThan(0);
+  expect(marker?.getAttribute("height")).toBe(marker?.getAttribute("width"));
+  expect(button.querySelector("line")).toBeNull();
   fireEvent.click(button);
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ from: "2026-12-20", to: "2026-12-20" });
 });
@@ -31,10 +37,10 @@ it("初始读出第一处峰值，预览已报告的零值不查询，只在激�
   const peak = "峰值区间 2026-12-01";
   expect(screen.getAllByRole("button")).toHaveLength(3);
   expect(trend).toHaveTextContent(peak);
+  expect(container.querySelector(".usage-peak")).toBeNull();
   const zero = screen.getByRole("button", { name: "2026-12-02，0 Token" });
   fireEvent.mouseEnter(zero);
   expect(trend).toHaveTextContent("预览区间 2026-12-02");
-  expect(container.querySelector(".usage-peak")).toHaveTextContent("810");
   fireEvent.mouseLeave(trend);
   expect(trend).toHaveTextContent(peak);
   fireEvent.focus(zero);

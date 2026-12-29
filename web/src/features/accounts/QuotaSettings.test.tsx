@@ -1,17 +1,23 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MotionConfig } from "motion/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { accountsPath, type ProviderAccount } from "../../api/accounts";
-import { pendingWrites, request as apiRequest, type ApiRequest, type RequestOptions } from "../../api/client";
+import { ApiError, pendingWrites, request as apiRequest, type ApiRequest, type RequestOptions } from "../../api/client";
 import { quotasPath, type AccountQuota, type QuotaReport } from "../../api/quotas";
 import { accountDriver } from "../../test/accountDriver";
 import { providerStatus } from "../../test/provider";
 import OperationsPanel from "../operations";
 import { QuotaMonitor, QuotaShortcut, Quotas } from "./QuotaMonitor";
-import { formatResetCountdown } from "./QuotaPopover";
-import { AccountUsage, QuotaSettings } from "./QuotaSettings";
-import { useWrite } from "../operations/shared";
+import { formatResetCountdown } from "./quotaFormat";
+import { AccountUsage, QuotaSettings, useQuotaEditor } from "./QuotaSettings";
+import { useWrite, type Write } from "../operations/shared";
+
+function QuotaForm({ write }: { write: Write }) {
+  const editor = useQuotaEditor(write);
+  return editor && <QuotaSettings providers={providers} editor={editor} />;
+}
 
 const account: ProviderAccount = {
   id: "work", provider_id: "codex", label: "工作账号", priority: 1, revision: 4, auth_revision: 1,
@@ -22,7 +28,7 @@ const driver = accountDriver("codex", "Codex");
 const providers = [
   { ...driver, capabilities: { ...driver.capabilities, quota: true } },
   { ...providerStatus, id: "meter", display_name: "额度助手", capabilities: { ...providerStatus.capabilities, quota: true } },
-  accountDriver("orbit", "轨道"),
+  { ...accountDriver("orbit", "轨道"), capabilities: { ...accountDriver("orbit", "轨道").capabilities, quota: true } },
 ];
 const current: AccountQuota = {
   ...target, label: account.label, status: "ok", auth_revision: 1, default: true, paused: false, stale: false,
@@ -44,6 +50,7 @@ afterEach(() => {
   localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  window.history.replaceState(null, "", "/");
 });
 
 it("格式化倒计时为紧凑的 d / h / m，并在到期时标为待确认恢复", () => {
@@ -54,8 +61,8 @@ it("格式化倒计时为紧凑的 d / h / m，并在到期时标为待确认恢
   expect(formatResetCountdown("2026-01-01T10:30:00Z", now)).toEqual({ text: "待确认恢复", expired: true });
 });
 
-it("展示默认账号的剩余额度和提醒，过期的本机数据与积分余额分别标明", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+it("展示默认账号的剩余额度和提醒，隐藏零余额与不支持服务商的刷新按钮，自动保存提醒设置且修复浮层跳转目标", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-01-01T10:30:00Z"));
   const onNavigate = vi.fn();
   const request = vi.fn(async (path: string, options?: RequestOptions) => {
@@ -65,15 +72,16 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
     throw new Error(path);
   });
   const reload = vi.fn();
-  render(<Quotas.Provider value={{ data: report, providers, reload }}>
-    <QuotaShortcut onNavigate={onNavigate} />
-    <OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />
-  </Quotas.Provider>);
+  render(<MotionConfig reducedMotion="always">
+    <Quotas.Provider value={{ data: report, providers, reload }}>
+      <QuotaShortcut onNavigate={onNavigate} />
+      <OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />
+    </Quotas.Provider>
+  </MotionConfig>);
 
   const shortcut = screen.getByRole("button", { name: "查看账号与额度，1 条提醒" });
   expect(shortcut).toHaveTextContent("剩余");
   expect(shortcut).toHaveTextContent("87.5%");
-  expect(shortcut).not.toHaveTextContent("账号与额度");
   expect(shortcut).toHaveAttribute("aria-expanded", "false");
 
   fireEvent.click(shortcut);
@@ -89,16 +97,17 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   expect(codexSection.getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("data-type", "segments");
   expect(codexSection.getByRole("progressbar", { name: "Codex 周额度" })).toHaveAttribute("data-type", "bar");
   expect(within(popover).getByText("额度助手")).toBeVisible();
-  expect(within(popover).queryByText("轨道")).toBeNull();
+  expect(within(popover).queryByRole("button", { name: "刷新 轨道 额度" })).toBeNull();
 
   fireEvent.click(within(popover).getByRole("button", { name: "使用详情" }));
   expect(onNavigate).toHaveBeenLastCalledWith("usage");
-  expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
 
   fireEvent.click(shortcut);
   const reopened = screen.getByRole("dialog", { name: "使用量" });
-  fireEvent.click(within(reopened).getByRole("button", { name: "管理账户" }));
-  expect(onNavigate).toHaveBeenLastCalledWith("providers");
+  fireEvent.click(within(reopened).getByRole("button", { name: "管理账号与额度" }));
+  expect(onNavigate).toHaveBeenLastCalledWith("accounts");
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
 
   fireEvent.click(shortcut);
   const third = screen.getByRole("dialog", { name: "使用量" });
@@ -107,15 +116,21 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
 
   const named = within(await screen.findByRole("group", { name: "Codex 工作账号额度" }));
   expect(named.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
-  expect(named.getByText(/余额 0 积分/)).toBeVisible();
+  expect(named.queryByText(/余额 0 积分/)).toBeNull();
+  expect(named.queryByText(/未提供余额/)).toBeNull();
+  expect(named.queryByText(/重置时间未知/)).toBeNull();
+  expect(named.queryByText(/2026/)).toBeNull();
   expect(screen.getByRole("group", { name: "Codex 本机配置额度" })).toHaveTextContent("请重新登录 上次数据");
   const other = screen.getByRole("group", { name: "额度助手 本机配置额度" });
   expect(screen.queryByRole("button", { name: "添加 额度助手 账号" })).toBeNull();
   expect(screen.getByRole("button", { name: "添加 轨道 账号" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "刷新轨道 本机配置额度" })).toBeNull();
   expect(other).toHaveTextContent("普通额度不可用");
-  expect(other).toHaveTextContent("未提供余额 额外消费 22 USD 消费上限 50 USD");
-  expect(screen.getByText(/达到 80% 提醒线/)).toBeVisible();
+  expect(other).not.toHaveTextContent("未提供余额");
+  expect(other).toHaveTextContent("额外消费 22 / 50 USD");
+  expect(screen.getByRole("alert")).toHaveTextContent(/达到 80% 提醒线/);
+  expect(screen.queryByRole("button", { name: "保存设置" })).toBeNull();
+
   async function click(name: string, path: string, method: string, body: unknown) {
     const button = screen.getByRole("button", { name });
     await waitFor(() => expect(button).toBeEnabled());
@@ -126,16 +141,31 @@ it("展示默认账号的剩余额度和提醒，过期的本机数据与积分�
   }
   await click("刷新Codex 工作账号额度", quotasPath + "/refresh", "POST", target);
   await click("刷新额度助手 本机配置额度", quotasPath + "/refresh", "POST", { provider_id: "meter", account_id: "" });
-  await click("关闭Codex 工作账号 5 小时提醒", quotasPath + "/dismiss", "POST", { id: "first" });
-  fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "75" } });
-  fireEvent.click(screen.getByRole("switch", { name: "自动监控额度" }));
-  await click("保存设置", quotasPath, "PUT", { monitoring: false, threshold: 75 });
+  await click("知道了", quotasPath + "/dismiss", "POST", { id: "first" });
+
+  const field = screen.getByRole("spinbutton", { name: /已用达到/ });
+  const beforeThreshold = reload.mock.calls.length;
+  fireEvent.change(field, { target: { value: "75" } });
+  fireEvent.blur(field);
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(beforeThreshold + 1));
+  expect(request).toHaveBeenCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold: 75 } });
+
+  const beforeToggle = reload.mock.calls.length;
+  fireEvent.click(screen.getByRole("switch", { name: "额度低时提醒" }));
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(beforeToggle + 1));
+  expect(request.mock.calls.filter(([, options]) => options?.method === "PUT")).toEqual([
+    [quotasPath, { method: "PUT", body: { monitoring: true, threshold: 75 } }],
+    [quotasPath, { method: "PUT", body: { monitoring: false, threshold: 75 } }],
+  ]);
+  expect(screen.queryByRole("spinbutton", { name: /已用达到/ })).toBeNull();
 });
 
-it("额度加载、读取失败与空结果分开显示，重试后焦点留在使用量浮层", () => {
+it("额度加载、读取失败与空结果分开显示，重试后焦点留在使用量浮层", async () => {
   const reload = vi.fn();
   const view = (data?: QuotaReport, error?: string) =>
-    <Quotas.Provider value={{ data, error, reload, providers }}><QuotaShortcut /></Quotas.Provider>;
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data, error, reload, providers }}><QuotaShortcut /></Quotas.Provider>
+    </MotionConfig>;
   const { rerender } = render(view());
   const trigger = screen.getByRole("button", { name: "查看账号与额度" });
   fireEvent.click(trigger);
@@ -155,14 +185,17 @@ it("额度加载、读取失败与空结果分开显示，重试后焦点留在�
   expect(empty.closest('[role="status"], [role="alert"]')).toBeNull();
   expect(popover.queryByRole("button", { name: "重试" })).toBeNull();
   fireEvent.keyDown(dialog, { key: "Escape" });
-  expect(trigger).toHaveFocus();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
+  await waitFor(() => expect(trigger).toHaveFocus());
 });
 
 it("重新读取额度失败时保留上次结果，重试只读取报告", () => {
   const reload = vi.fn();
   const fetch = vi.fn();
   vi.stubGlobal("fetch", fetch);
-  render(<Quotas.Provider value={{ data: report, providers, error: "连接中断", reload }}><QuotaShortcut /></Quotas.Provider>);
+  render(<MotionConfig reducedMotion="always">
+    <Quotas.Provider value={{ data: report, providers, error: "连接中断", reload }}><QuotaShortcut /></Quotas.Provider>
+  </MotionConfig>);
   fireEvent.click(screen.getByRole("button", { name: /查看账号与额度/ }));
   const popover = within(screen.getByRole("dialog", { name: "使用量" }));
   expect(popover.getByRole("alert")).toHaveTextContent("显示上次结果：连接中断");
@@ -172,7 +205,7 @@ it("重新读取额度失败时保留上次结果，重试只读取报告", () =
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开与按 Esc 归还焦点", () => {
+it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开与按 Esc 归还焦点", async () => {
   const threeProviders = [
     ...providers.slice(0, 2),
     { ...providerStatus, id: "claude", display_name: "Claude", capabilities: { ...providerStatus.capabilities, quota: true } },
@@ -190,9 +223,11 @@ it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开�
   };
 
   render(
-    <Quotas.Provider value={{ data: threeReport, providers: threeProviders, reload: vi.fn() }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data: threeReport, providers: threeProviders, reload: vi.fn() }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+      </Quotas.Provider>
+    </MotionConfig>,
   );
 
   const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
@@ -204,7 +239,7 @@ it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开�
   expect(within(popover).getByRole("progressbar", { name: "Claude 5h 额度" })).toBeVisible();
   expect(within(popover).queryByRole("progressbar", { name: "Gemini 5h 额度" })).toBeNull();
 
-  expect(popover).toHaveFocus();
+  await waitFor(() => expect(popover).toHaveFocus());
   fireEvent.keyDown(popover, { key: "Escape", isComposing: true });
   expect(popover).toHaveFocus();
   const geminiSection = within(within(popover).getByRole("region", { name: "Gemini额度" }));
@@ -214,9 +249,9 @@ it("三个及以上服务商自动折叠多余项以保持紧凑，支持展开�
   expect(geminiToggle).toHaveAttribute("aria-expanded", "true");
   expect(geminiSection.getByRole("progressbar", { name: "Gemini 5h 额度" })).toBeVisible();
 
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull();
-  expect(shortcut).toHaveFocus();
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "使用量" })).toBeNull());
+  await waitFor(() => expect(shortcut).toHaveFocus());
 });
 
 it("到达重置时间时显示待确认恢复动画，刷新确认额度回升后触发恢复动画并按 auth_revision 隔离", async () => {
@@ -241,9 +276,11 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
   };
 
   const view = render(
-    <Quotas.Provider value={{ data: initialReport, providers, reload }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data: initialReport, providers, reload }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+      </Quotas.Provider>
+    </MotionConfig>,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "查看账号与额度" }));
@@ -277,9 +314,11 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
   expect(reload).toHaveBeenCalledTimes(1);
 
   view.rerender(
-    <Quotas.Provider value={{ data: restoredReport, providers, reload }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data: restoredReport, providers, reload }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+      </Quotas.Provider>
+    </MotionConfig>,
   );
 
   expect(within(popover).getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("data-recovery", "restored");
@@ -300,9 +339,11 @@ it("到达重置时间时显示待确认恢复动画，刷新确认额度回升�
     }],
   };
   view.rerender(
-    <Quotas.Provider value={{ data: reauthReport, providers, reload }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data: reauthReport, providers, reload }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+      </Quotas.Provider>
+    </MotionConfig>,
   );
   expect(within(popover).queryByText(/已恢复/)).toBeNull();
 });
@@ -319,9 +360,9 @@ it("本地倒计时不会刷新服务商或自动恢复已耗尽额度，重新�
     </Quotas.Provider>;
   }
   const view = render(<View revision={1} />);
-  expect(screen.getByText("30 分钟后重置")).toBeVisible();
+  expect(screen.getByText("距重置 30m")).toBeVisible();
   act(() => vi.advanceTimersByTime(30 * 60000));
-  expect(screen.getByText("已到重置时间，待确认")).toBeVisible();
+  expect(screen.getByText("待确认恢复")).toBeVisible();
   expect(screen.getByText("剩余 15%")).toBeVisible();
   expect(request).not.toHaveBeenCalled();
   expect(reload).not.toHaveBeenCalled();
@@ -339,9 +380,11 @@ it("点击底栏刷新额度不会写入待确认队列，即使失败或已有�
   vi.stubGlobal("fetch", fetch);
 
   render(
-    <Quotas.Provider value={{ data: report, providers, reload: vi.fn() }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
+    <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data: report, providers, reload: vi.fn() }}>
+        <QuotaShortcut onNavigate={vi.fn()} />
+      </Quotas.Provider>
+    </MotionConfig>,
   );
 
   fireEvent.click(screen.getByRole("button", { name: "刷新额度" }));
@@ -352,7 +395,7 @@ it("点击底栏刷新额度不会写入待确认队列，即使失败或已有�
 it("同一条提醒在事件更新后只显示一次，停用监控后收起提醒但外部仍直接显示周额度剩余", async () => {
   const fetch = vi.fn(async (path: string) => Response.json(path === "/api/v1/providers" ? providers : report));
   vi.stubGlobal("fetch", fetch);
-  const monitor = (revision: number) => <QuotaMonitor revision={revision}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor>;
+  const monitor = (revision: number) => <MotionConfig reducedMotion="always"><QuotaMonitor revision={revision}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor></MotionConfig>;
   const view = render(monitor(1));
   expect(await screen.findByText("1")).toBeVisible();
   view.rerender(monitor(2));
@@ -368,92 +411,9 @@ it("同一条提醒在事件更新后只显示一次，停用监控后收起提�
   await waitFor(() => expect(screen.queryByText("1")).toBeNull());
   const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
   expect(shortcut).toHaveTextContent("剩余87.5%");
-  expect(shortcut).not.toHaveTextContent("账号与额度");
 });
 
-it("侧栏托盘优先显示周额度剩余，缺少周额度时优先长周期并回退最紧窗口，周额度耗尽才标红", () => {
-  const priorityReport: QuotaReport = {
-    monitoring: true,
-    threshold: 80,
-    alerts: [],
-    items: [
-      {
-        ...current,
-        windows: [
-          { key: "five_hour", minutes: 300, used_percent: 100 },
-          { key: "seven_day", minutes: 10080, used_percent: 28 },
-        ],
-      },
-      {
-        ...current,
-        provider_id: "meter",
-        account_id: "",
-        label: "",
-        windows: [
-          { key: "five_hour", minutes: 300, used_percent: 92 },
-          { key: "primary", minutes: 1440, used_percent: 35 },
-        ],
-      },
-    ],
-  };
-
-  const view = render(
-    <Quotas.Provider value={{ data: priorityReport, providers, reload: vi.fn() }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
-  );
-
-  const shortcut = screen.getByRole("button", { name: "查看账号与额度" });
-  expect(shortcut).toHaveTextContent("72%");
-  expect(shortcut).toHaveTextContent("65%");
-  expect(shortcut).not.toHaveTextContent("0%");
-  expect(shortcut).not.toHaveTextContent("8%");
-  expect(shortcut).not.toHaveAttribute("data-warning");
-  expect(shortcut).not.toHaveAttribute("data-danger");
-
-  fireEvent.click(shortcut);
-  const popover = screen.getByRole("dialog", { name: "使用量" });
-  const codexRegion = within(within(popover).getByRole("region", { name: "Codex额度" }));
-  expect(codexRegion.getByText("5h 剩余")).toBeVisible();
-  expect(codexRegion.getByText("周剩余")).toBeVisible();
-
-  const shortOnlyReport: QuotaReport = {
-    monitoring: true,
-    threshold: 80,
-    alerts: [],
-    items: [{ ...current, windows: [{ key: "five_hour", minutes: 300, used_percent: 40 }] }],
-  };
-  view.rerender(
-    <Quotas.Provider value={{ data: shortOnlyReport, providers, reload: vi.fn() }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
-  );
-  expect(shortcut).toHaveTextContent("60%");
-  expect(shortcut).not.toHaveAttribute("data-danger");
-
-  const weeklyExhaustedReport: QuotaReport = {
-    monitoring: true,
-    threshold: 80,
-    alerts: [],
-    items: [{
-      ...current,
-      windows: [
-        { key: "five_hour", minutes: 300, used_percent: 10 },
-        { key: "seven_day", minutes: 10080, used_percent: 100 },
-      ],
-    }],
-  };
-  view.rerender(
-    <Quotas.Provider value={{ data: weeklyExhaustedReport, providers, reload: vi.fn() }}>
-      <QuotaShortcut onNavigate={vi.fn()} />
-    </Quotas.Provider>,
-  );
-  expect(shortcut).toHaveTextContent("0%");
-  expect(shortcut).not.toHaveTextContent("90%");
-  expect(shortcut).toHaveAttribute("data-danger", "true");
-});
-
-it("关闭自动监控后托盘、弹窗与设置页均隐藏提醒，仍保留可读额度展示与手动刷新入口", () => {
+it("关闭自动监控后隐藏阈值控件与说明文案，仍保留可读额度展示与手动刷新入口", () => {
   const pausedReport: QuotaReport = {
     monitoring: false,
     threshold: 80,
@@ -464,11 +424,13 @@ it("关闭自动监控后托盘、弹窗与设置页均隐藏提醒，仍保留�
   function View() {
     const write = useWrite(vi.fn() as ApiRequest, vi.fn());
     return (
-      <Quotas.Provider value={{ data: pausedReport, providers, reload: vi.fn() }}>
-        <QuotaShortcut onNavigate={vi.fn()} />
-        <QuotaSettings providers={providers} write={write} />
-        <AccountUsage provider={providers[0]} account={account} write={write} />
-      </Quotas.Provider>
+      <MotionConfig reducedMotion="always">
+        <Quotas.Provider value={{ data: pausedReport, providers, reload: vi.fn() }}>
+          <QuotaShortcut onNavigate={vi.fn()} />
+          <QuotaForm write={write} />
+          <AccountUsage provider={providers[0]} account={account} write={write} />
+        </Quotas.Provider>
+      </MotionConfig>
     );
   }
 
@@ -480,9 +442,10 @@ it("关闭自动监控后托盘、弹窗与设置页均隐藏提醒，仍保留�
   expect(screen.queryByLabelText(/条额度提醒/)).toBeNull();
   expect(screen.getByRole("button", { name: "刷新额度" })).toBeEnabled();
 
-  expect(screen.getByText("监控已关闭，暂停自动刷新和提醒，仍可手动刷新。")).toBeVisible();
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(screen.queryByText(/监控已关闭/)).toBeNull();
+  expect(screen.getByRole("switch", { name: "额度低时提醒" })).toHaveAccessibleDescription(/开启后自动刷新并提醒/);
   expect(screen.queryByText(/达到 80% 提醒线/)).toBeNull();
-  expect(screen.queryByRole("button", { name: /关闭.*提醒/ })).toBeNull();
   expect(screen.getByRole("meter", { name: "周剩余额度" })).toHaveAttribute("aria-valuenow", "87.5");
   expect(screen.getByRole("button", { name: "刷新Codex 工作账号额度" })).toBeEnabled();
 
@@ -523,10 +486,12 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   function View() {
     const write = useWrite(apiRequest, reload);
     return (
-      <Quotas.Provider value={{ data: twoProviderReport, providers, reload }}>
-        <QuotaShortcut onNavigate={vi.fn()} />
-        <AccountUsage provider={providers[0]} account={account} write={write} />
-      </Quotas.Provider>
+      <MotionConfig reducedMotion="always">
+        <Quotas.Provider value={{ data: twoProviderReport, providers, reload }}>
+          <QuotaShortcut onNavigate={vi.fn()} />
+          <AccountUsage provider={providers[0]} account={account} write={write} />
+        </Quotas.Provider>
+      </MotionConfig>
     );
   }
 
@@ -541,20 +506,17 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   expect(await within(popover).findByRole("alert")).toHaveTextContent("无法连接服务。");
   expect(reload).not.toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
-  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
   const dismiss = within(popover).getByRole("button", { name: "关闭刷新错误" });
   dismiss.focus();
   fireEvent.click(dismiss);
-  expect(within(popover).queryByRole("alert")).toBeNull();
-  expect(popover).toHaveFocus();
+  await waitFor(() => expect(within(popover).queryByRole("alert")).toBeNull());
   expect(within(popover).getByRole("progressbar", { name: "Codex 5h 额度" })).toHaveAttribute("aria-valuenow", "15");
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新全部额度" }));
   expect(await within(popover).findByRole("alert")).toHaveTextContent("服务暂不可用");
   expect(reload).not.toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
-  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
   const accountRefresh = screen.getByRole("button", { name: "刷新Codex 工作账号额度" });
   fireEvent.click(accountRefresh);
@@ -562,13 +524,11 @@ it("单个刷新与全部刷新在断网或服务错误失败时均不向 pendin
   await waitFor(() => expect(accountRefresh).toBeEnabled());
   expect(reload).not.toHaveBeenCalled();
   expect(pendingWrites()).toEqual([]);
-  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 
   fireEvent.click(within(popover).getByRole("button", { name: "刷新全部额度" }));
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   expect(await within(popover).findByRole("alert")).toHaveTextContent("无法连接服务。");
   expect(pendingWrites()).toEqual([]);
-  expect(localStorage.getItem("aw:v1:writes")).toBeNull();
 });
 
 it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
@@ -580,7 +540,7 @@ it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
     throw new Error(url);
   });
   vi.stubGlobal("fetch", fetchMock);
-  render(<QuotaMonitor revision={0}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor>);
+  render(<MotionConfig reducedMotion="always"><QuotaMonitor revision={0}><QuotaShortcut onNavigate={vi.fn()} /></QuotaMonitor></MotionConfig>);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(quotasPath, expect.anything()));
   expect(await screen.findByRole("button", { name: "刷新额度" })).toBeEnabled();
   const initialQuotaReads = fetchMock.mock.calls.filter(([url]) => url === quotasPath).length;
@@ -589,66 +549,46 @@ it("关闭监控后 QuotaMonitor 停止 30 秒自动轮询", async () => {
   expect(fetchMock.mock.calls.filter(([url]) => url === quotasPath).length).toBe(initialQuotaReads);
 });
 
-it("左下角模型余额入口居中留白、比例与设置刷新图标统一，且悬停和展开不显示大范围背景高亮", () => {
+it("左下角模型余额入口提供悬停反馈并预留刷新图标槽位，不再包含手写浮层动画", () => {
   const css = readFileSync(resolve(import.meta.dirname, "quota.css"), "utf8");
-  const shellCss = readFileSync(resolve(import.meta.dirname, "../../shell/shell.css"), "utf8");
-  const shellTsx = readFileSync(resolve(import.meta.dirname, "../../shell/AppShell.tsx"), "utf8");
   const monitorTsx = readFileSync(resolve(import.meta.dirname, "QuotaMonitor.tsx"), "utf8");
-  const utility = shellCss.match(/\.ws-utility\s*\{([^}]*)\}/)?.[1] ?? "";
-  const shortcut = css.match(/\.ws-utility\s+\.quota-shortcut\s*\{([^}]*)\}/)?.[1] ?? "";
-  const chips = css.match(/\.quota-tray-chips\s*\{([^}]*)\}/)?.[1] ?? "";
-  const chip = css.match(/\.quota-chip\s*\{([^}]*)\}/)?.[1] ?? "";
-  const providerIcon = css.match(/\.quota-chip\s+\.ops-provider-icon\s*\{([^}]*)\}/)?.[1] ?? "";
-  const chipValue = css.match(/\.quota-chip-value\s*\{([^}]*)\}/)?.[1] ?? "";
-  const refresh = css.match(/\.ws-utility\s+\.quota-bar-refresh\s*\{([^}]*)\}/)?.[1] ?? "";
+  const popoverTsx = readFileSync(resolve(import.meta.dirname, "QuotaPopover.tsx"), "utf8");
 
-  expect(utility).toMatch(/min-height:\s*44px/);
-  expect(utility).toMatch(/gap:\s*8px/);
-  expect(shortcut).toMatch(/flex:\s*0\s+1\s+auto/);
-  expect(shortcut).toMatch(/margin-inline-start:\s*auto/);
-  expect(shortcut).toMatch(/gap:\s*8px/);
-  expect(shortcut).toMatch(/background:\s*transparent/);
-  expect(chips).toMatch(/gap:\s*10px/);
-  expect(chip).toMatch(/gap:\s*5px/);
-  expect(providerIcon).toMatch(/width:\s*15px/);
-  expect(providerIcon).toMatch(/height:\s*15px/);
-  expect(chipValue).toMatch(/font-size:\s*var\(--text-compact\)/);
-  expect(refresh).toMatch(/margin-inline-start:\s*auto/);
-  expect(refresh).toMatch(/width:\s*28px/);
-  expect(refresh).toMatch(/height:\s*28px/);
-  expect(shellTsx).toMatch(/<Icon\s+name="settings"\s+size=\{15\}\s*\/>/);
-  expect(monitorTsx).toMatch(/<Icon\s+name="refresh"\s+size=\{15\}\s*\/>/);
-  expect(monitorTsx).toMatch(/<Icon\s+name="alertTriangle"\s+size=\{14\}\s+className="quota-chip-alert"\s*\/>/);
-  expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:hover:not\(:disabled\),\s*\.ws-utility\s+\.quota-shortcut:enabled:active,\s*\.ws-utility\s+\.quota-shortcut\[aria-expanded="true"\]\s*\{[^}]*background:\s*transparent/);
-  expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:focus-visible\s*\{[^}]*background:\s*var\(--color-selected-strong\)/);
+  expect(css).toMatch(/\.ws-utility\s+\.quota-shortcut:hover:not\(:disabled\)\s*\{[^}]*background:\s*var\(--color-hover\)/);
+  expect(css).toMatch(/\.ws-utility\s+\.quota-bar-slot\s*\{[^}]*width:\s*28px/);
+  expect(css).not.toContain(".quota-alert");
+  expect(monitorTsx).not.toMatch(/open\?:/);
+  expect(popoverTsx).not.toContain("createPortal");
 });
 
-it("已用提醒线只提交 1 至 94 的整数，无效草稿失焦和回车后不会退回已保存的值", async () => {
-  const request = vi.fn().mockResolvedValue(report);
+it("已用提醒线失焦自动保存 1 至 94 的整数，无效值不提交且保存失败回滚并弹错误 Toast", async () => {
+  const request = vi.fn().mockRejectedValueOnce(new ApiError(500, { code: "internal", message: "保存失败" })).mockResolvedValue(report);
   const reload = vi.fn();
   function View() {
     const write = useWrite(request, vi.fn());
     return <Quotas.Provider value={{ data: report, providers, reload }}>
-      <QuotaSettings providers={providers} write={write} />
+      {write.feedback}
+      <QuotaForm write={write} />
     </Quotas.Provider>;
   }
   render(<View />);
   const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: /已用达到/ });
-  const save = screen.getByRole("button", { name: "保存设置" });
   for (const value of ["", "0", "94.5", "50.5", "95"]) {
     fireEvent.change(field, { target: { value } });
     fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.blur(field);
-    fireEvent.click(save);
     expect(field).toBeInvalid();
     expect(field.value).toBe(value);
     expect(request).not.toHaveBeenCalled();
   }
+  fireEvent.change(field, { target: { value: "70" } });
+  fireEvent.blur(field);
+  expect((await screen.findByText("保存失败")).closest('[role="alert"]')).toBeInTheDocument();
+  expect(field).toHaveValue(80);
   for (const threshold of [1, 94]) {
     fireEvent.change(field, { target: { value: String(threshold) } });
-    fireEvent.click(save);
-    await waitFor(() => expect(save).toBeEnabled());
-    expect(request).toHaveBeenLastCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(request).toHaveBeenLastCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold } }));
   }
 });
 
@@ -657,10 +597,12 @@ it("没有可读百分比时不显示额度，过期快照增加时不宣告恢�
   function View({ item }: { item: AccountQuota }) {
     const write = useWrite(request, vi.fn());
     const data = { ...report, items: [item], alerts: [] };
-    return <Quotas.Provider value={{ data, providers, reload: vi.fn() }}>
-      <QuotaShortcut />
-      <AccountUsage provider={providers[0]} account={account} write={write} />
-    </Quotas.Provider>;
+    return <MotionConfig reducedMotion="always">
+      <Quotas.Provider value={{ data, providers, reload: vi.fn() }}>
+        <QuotaShortcut />
+        <AccountUsage provider={providers[0]} account={account} write={write} />
+      </Quotas.Provider>
+    </MotionConfig>;
   }
   const windows = [{ key: "five_hour", minutes: 300, used_percent: NaN }];
   const { rerender } = render(<View item={{ ...current, status: "unknown", windows }} />);
@@ -678,4 +620,81 @@ it("没有可读百分比时不显示额度，过期快照增加时不宣告恢�
   rerender(<View item={refreshed} />);
   expect(screen.getByText("+85% 已恢复")).toBeVisible();
   expect(request).not.toHaveBeenCalled();
+});
+
+it("提醒线保存期间切换监控，按最新设置串行保存，避免轮询覆盖用户刚提交的值", async () => {
+  let resolveFirst!: (report: QuotaReport) => void;
+  const request = vi.fn().mockImplementationOnce(() => new Promise<QuotaReport>(resolve => { resolveFirst = resolve; }))
+    .mockResolvedValue({ ...report, monitoring: false, threshold: 70 });
+  const reload = vi.fn();
+  function View({ data }: { data: QuotaReport }) {
+    const write = useWrite(request, vi.fn());
+    return <Quotas.Provider value={{ data, providers, reload }}>
+      <QuotaForm write={write} />
+    </Quotas.Provider>;
+  }
+  const { rerender } = render(<View data={report} />);
+  const field = screen.getByRole("spinbutton", { name: /已用达到/ });
+  fireEvent.change(field, { target: { value: "70" } });
+  fireEvent.blur(field);
+  expect(request).toHaveBeenCalledWith(quotasPath, { method: "PUT", body: { monitoring: true, threshold: 70 } });
+  rerender(<View data={{ ...report }} />);
+  expect(field).toHaveValue(70);
+  const toggle = screen.getByRole("switch", { name: "额度低时提醒" });
+  fireEvent.click(toggle);
+  expect(screen.queryByRole("spinbutton")).toBeNull();
+  expect(request).toHaveBeenCalledOnce();
+  await act(async () => resolveFirst({ ...report, threshold: 70 }));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request).toHaveBeenLastCalledWith(quotasPath, { method: "PUT", body: { monitoring: false, threshold: 70 } });
+  expect(toggle).not.toBeChecked();
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("保存中切换页签保留刚提交的提醒线，仅在成功后发送最新值，首次成功=%s", async success => {
+  const writes: unknown[] = [];
+  let finish!: () => void;
+  const request = async (path: string, options?: RequestOptions) => {
+    if (path === accountsPath) return [account];
+    if (path === "/api/v1/providers") return providers;
+    if (path === "/api/v1/me/routing") return { items: [] };
+    if (path !== quotasPath || options?.method !== "PUT") throw new Error(path);
+    writes.push(options.body);
+    if (writes.length === 1) {
+      await new Promise<void>(resolve => { finish = resolve; });
+      if (!success) throw new ApiError(400, { code: "invalid", message: "提醒线保存失败" });
+    }
+    return { ...report, ...options.body as Partial<QuotaReport> };
+  };
+  const reload = vi.fn();
+  render(<Quotas.Provider value={{ data: report, providers, reload }}>
+    <OperationsPanel section="accounts" revision={0} members={[]} request={request as ApiRequest} />
+  </Quotas.Provider>);
+  await act(() => vi.dynamicImportSettled());
+  const field = () => screen.getByRole("spinbutton", { name: /已用达到/ });
+  const change = (value: string) => {
+    fireEvent.change(field(), { target: { value } });
+    fireEvent.blur(field());
+  };
+  change("72");
+  fireEvent.click(screen.getByRole("tab", { name: "自动切换" }));
+  await screen.findByText("暂无可设置的本机成员。");
+  fireEvent.click(screen.getByRole("tab", { name: "账号与额度" }));
+  expect(field()).toHaveValue(72);
+  expect(field()).toBeEnabled();
+  change("68");
+  change("65");
+  expect(field()).toHaveValue(65);
+  expect(writes).toEqual([{ monitoring: true, threshold: 72 }]);
+  await act(async () => finish());
+  if (success) {
+    expect(writes).toEqual([{ monitoring: true, threshold: 72 }, { monitoring: true, threshold: 65 }]);
+    expect(field()).toHaveValue(65);
+    expect(reload).toHaveBeenCalledOnce();
+  } else {
+    expect(await screen.findByText("提醒线保存失败")).toBeVisible();
+    expect(field()).toHaveValue(80);
+    expect(writes).toEqual([{ monitoring: true, threshold: 72 }]);
+    expect(reload).not.toHaveBeenCalled();
+  }
 });

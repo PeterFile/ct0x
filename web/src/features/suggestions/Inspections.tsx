@@ -14,6 +14,7 @@ import { Data } from "../../ui/ReadState";
 import { Select } from "../../ui/Select";
 import { timestamp } from "../../ui/format";
 import { usePage, useRead, type useWrite } from "../operations/shared";
+import { ProviderIcon } from "../operations/ProviderIcon";
 import { scopes } from "../usage/BudgetEditors";
 import { money } from "../usage/costs";
 
@@ -35,13 +36,20 @@ export function Budget({ target, report }: { target: InspectionTarget; report?: 
     ?.options.some(model => model.model === target.model && model.subscription);
   const rate = report?.rates.find(row => row.provider_id === target.provider_id && row.model === target.model);
   return <div className="suggestion-cost">
-    <p>巡检模型　<strong>{target.provider_id} / {target.model}</strong></p>
+    <p className="suggestion-model">
+      <span>巡检模型</span>
+      <span className="suggestion-provider">
+        <ProviderIcon identity={`agent:${target.provider_id}`} fallback="providers" />
+        <span>{target.provider_id}</span>
+        <strong>{target.model}</strong>
+      </span>
+    </p>
     {report && <>
       {subscription ? <p>使用订阅额度，巡检前会核对可用额度。</p> :
-        rate ? <p>每百万词元　输入 {money(rate.input_usd_per_million)} · 输出 {money(rate.output_usd_per_million)}</p> :
+        rate ? <p>每百万 Token 输入 {money(rate.input_usd_per_million)}，输出 {money(rate.output_usd_per_million)}</p> :
         <p>未设置此模型的按量单价。</p>}
       {limits?.length ? limits.map(limit => <p key={limit.scope}>
-        {scopes[limit.scope]}　剩余 {money(limit.remaining_usd)} / {money(limit.limit_usd)}
+        {scopes[limit.scope]} 剩余 {money(limit.remaining_usd)} / {money(limit.limit_usd)}
       </p>) : <p>暂无适用预算，请在工作区用量中设置。</p>}
     </>}
   </div>;
@@ -94,8 +102,8 @@ function GrantForm({ project, channels, grants, report, revision, write, disable
     {members.error && <AlertBanner size="sm" variant="danger" title={`成员读取失败。${members.error}`} />}
     {channel && !members.data && !members.error && <p role="status">正在读取频道成员…</p>}
     {channel && choices && !choices.length && <p>{reconfirm ?
-      "此频道没有原 Bot，请更换频道或先在频道管理中加入原 Bot。" : "请先在频道管理中加入 Bot。"}</p>}
-    {member && !target && <p>请先在频道管理中为此 Bot 指定具体模型。</p>}
+      "此频道没有原 Bot，请更换频道或点击频道顶部的头像组添加原 Bot。" : "请先点击频道顶部的头像组添加 Bot。"}</p>}
+    {member && !target && <p>请点击频道顶部的头像组，为此 Bot 指定具体模型。</p>}
     {target && <Budget target={target} report={report} />}
     {existing && <p>此 Bot 已获本项目的巡检授权。如需更换频道或模型，请先撤销原授权。</p>}
     <div className="suggestion-line suggestion-actions">
@@ -108,7 +116,7 @@ function GrantForm({ project, channels, grants, report, revision, write, disable
 const runStates = { succeeded: "已完成", failed: "失败", running: "巡检中" };
 
 function Charge({ run }: { run: Inspection }) {
-  if (run.pending_charge) return <>费用待核对 · 预留 {money(run.reserved_usd)}</>;
+  if (run.pending_charge) return <>费用待核对，预留 {money(run.reserved_usd)}</>;
   if (run.actual_usd != null) return <>实际费用 {money(run.actual_usd)}</>;
   if (run.estimated_usd != null) return <>估算费用 {money(run.estimated_usd)}</>;
   if (run.state === "running") return <>已预留 {money(run.reserved_usd)}</>;
@@ -118,13 +126,14 @@ function Charge({ run }: { run: Inspection }) {
 export function InspectionSummary({ run, bot }: { run: Inspection; bot: string }) {
   return <article className="suggestion-row">
     <header className="suggestion-line">
-      <strong>{bot} · {runStates[run.state]}</strong>{timestamp(run.started_at)}
+      <span className="suggestion-line"><strong>{bot}</strong>{runStates[run.state]}</span>{timestamp(run.started_at)}
     </header>
-    <p>发现 {run.found} 项 · 新增 {run.added} 项 · 检查 {run.source_count} 条线索、{run.files_read} 个文件</p>
+    <p>发现 {run.found} 项，新增 {run.added} 项。检查 {run.source_count} 条线索、{run.files_read} 个文件。</p>
     {run.partial && <p className="suggestion-warning">仅检查了部分内容。</p>}
     {run.error && <p role="alert">{run.error}</p>}
-    <p className="suggestion-cost">{run.provider_id} / {run.model} · <Charge run={run} />
-      {run.usage && <> · 输入 {run.usage.input_tokens}、输出 {run.usage.output_tokens} 词元</>}
+    <p className="suggestion-line suggestion-cost">
+      <span>{run.provider_id}</span><span>{run.model}</span><span><Charge run={run} /></span>
+      {run.usage && <span>输入 {run.usage.input_tokens}、输出 {run.usage.output_tokens} Token</span>}
     </p>
   </article>;
 }

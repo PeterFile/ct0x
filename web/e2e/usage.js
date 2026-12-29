@@ -1,8 +1,10 @@
 async page => {
   await page.setViewportSize({ width: 1344, height: 980 });
   const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
+  const tab = (scope, name) => scope.getByRole("tab", { name, exact: true });
+  const option = (scope, name) => scope.getByRole("option", { name });
   const usage = page.getByRole("region", { name: "工作区用量", exact: true });
-  const ranking = usage.getByRole("region", { name: "用量排行" });
+  const ranking = usage.getByRole("region", { name: "Token 分布" });
   const ledger = usage.getByRole("region", { name: "用量明细" });
   const read = parameter => page.waitForResponse(response => {
     const url = new URL(response.url());
@@ -27,8 +29,6 @@ async page => {
   const initial = page.url();
   const dates = new URLSearchParams(new URL(initial).hash.slice(4));
   if (dates.get("page") !== "usage" || !dates.has("from") || !dates.has("to")) throw Error("已应用日期没有写入链接");
-  await usage.getByLabel("开始日期").fill("2020-01-01");
-  if (page.url() !== initial) throw Error("未应用的日期进入链接");
   await rank.selectOption("channel");
   await checkRank("channel");
   const shared = page.url();
@@ -36,16 +36,26 @@ async page => {
   const other = await page.context().browser().newPage();
   const requests = [];
   other.on("request", request => {
-    if (new URL(request.url()).pathname.startsWith("/api/v1/me/usage")) requests.push(request.method());
+    const url = new URL(request.url());
+    if (url.pathname.startsWith("/api/v1/me/usage")) requests.push([request.method(), url.searchParams.get("from"), url.searchParams.get("to")]);
   });
+  const checkReads = count => {
+    if (requests.length !== count || requests.some(([method, from, to]) =>
+      method !== "GET" || from !== dates.get("from") || to !== dates.get("to"))) {
+      throw Error("用量请求次数或日期有误：" + JSON.stringify(requests));
+    }
+  };
   try {
     await other.goto(shared);
     const restored = other.getByLabel("排行维度");
     await restored.waitFor();
-    if (await restored.inputValue() !== "channel" || await other.getByLabel("开始日期").inputValue() !== dates.get("from")) throw Error("新会话没有恢复用量条件");
+    const restoredParams = new URLSearchParams(new URL(other.url()).hash.slice(4));
+    if (await restored.inputValue() !== "channel" || restoredParams.get("from") !== dates.get("from")) throw Error("新会话没有恢复用量条件");
+    checkReads(1);
     await other.reload();
     await restored.waitFor();
-    if (await restored.inputValue() !== "channel" || requests.join() !== "GET,GET") throw Error("刷新后用量读取次数或排行维度有误");
+    if (await restored.inputValue() !== "channel") throw Error("刷新后排行维度有误");
+    checkReads(2);
   } finally {
     await other.close();
   }
@@ -65,52 +75,47 @@ async page => {
     if (value !== amount) throw Error("费用或记录条数归属错误：" + label);
   }
   await totals.getByText("1 条记录未拆分缓存写入，已计入输入。").waitFor();
-  if (await button(ledger, "定位消息").count() !== 5 || await button(ranking, /小雨/).count() !== 2) throw Error("同名成员或明细被合并");
+  if (await ledger.locator(".usage-record").count() !== 5 || await option(ranking, /小雨/).count() !== 2) throw Error("同名成员或明细被合并");
   const trend = usage.getByRole("region", { name: "用量趋势" });
+  const rankBounds = await ranking.boundingBox();
   const chartBounds = await trend.boundingBox();
-  const calendar = usage.getByRole("form", { name: "自选日期" });
-  if ((await calendar.getByLabel("开始日期").boundingBox()).height < 36) throw Error("桌面日期控件高度不足");
-  const apply = button(calendar, "查询");
-  await calendar.getByLabel("开始日期").fill("2026-01-01");
-  await usage.getByText(/尚未应用/).waitFor();
-  if (!await totals.getByText("14,566", { exact: true }).isVisible()) throw Error("未应用日期替换了当前报告");
-  await button(usage, "近 7 天").click();
-  if (await usage.getByText(/尚未应用/).count() || !await apply.isEnabled()) throw Error("选择预设后仍未生效");
-  if ((await ranking.boundingBox()).x < chartBounds.x + chartBounds.width) throw Error("桌面排行未与趋势并排显示");
+  if (chartBounds.y < rankBounds.y + rankBounds.height - 2) throw Error("Token 分布未纵向排在趋势上方");
+  const triggerBounds = await button(usage, "日历选取").boundingBox();
+  const presetBounds = await usage.locator(".usage-presets").boundingBox();
+  if (Math.abs(triggerBounds.height - presetBounds.height) > 2) throw Error("日期栏控件高度不一致");
   await page.screenshot({ path: "usage-desktop.png" });
+  await tab(usage, "预算与价格").click();
+  if (!new URL(page.url()).hash.includes("tab=budgets")) throw Error("预算页签没有写入链接");
   const budget = usage.getByRole("region", { name: "预算管理" });
-  await button(budget, /预算与价格/).click();
   await button(budget, "添加价格").click();
   await budget.getByLabel("服务商").selectOption({ index: 1 });
-  await budget.getByLabel("模型 ID").fill("atlas/large");
+  await budget.getByLabel("模型名称").fill("atlas/large");
   await budget.getByLabel(/输入单价/).fill("1.5");
   await budget.getByLabel(/输出单价/).fill("12");
   await budget.getByLabel(/每轮预计输入/).fill("9000");
   await budget.getByLabel(/每轮预计输出/).fill("1024");
-  await button(budget, "保存").click();
+  await button(budget, "保存价格").click();
   await budget.getByText(/每百万 Token 输入/).waitFor();
   await button(budget, "添加预算").click();
   await budget.getByLabel("预算上限（美元）").fill("38.50");
-  await button(budget, "保存").click();
-  await button(budget, /本月可用 \$38.50/).waitFor();
+  await button(budget, "保存预算").click();
+  await budget.getByText(/可用 \$38\.50/).waitFor();
   await button(budget, "添加预算").click();
   await budget.getByLabel("预算范围").selectOption("member");
-  await budget.getByLabel("搜索成员").fill("小雨");
-  await budget.getByLabel("选择成员").selectOption({ value: report.items[0].member_id });
+  const member = budget.getByRole("combobox", { name: "成员", exact: true });
+  await member.fill("小雨");
+  const row = report.items[0];
+  const choice = [row.member_name, row.project_name, row.channel_name].join(" ");
+  await budget.getByRole("option", { name: choice, exact: true }).click();
+  if (await member.inputValue() !== choice) throw Error("预算成员与所选频道不符");
   await budget.getByLabel("预算上限（美元）").fill("1.5");
-  await button(budget, "保存").click();
+  await button(budget, "保存预算").click();
   await budget.getByText(/成员日预算 小雨/).waitFor();
-  const aligned = await button(usage, "近 7 天").evaluate(node => {
-    const mark = node.querySelector(".ui-segment-mark")?.getBoundingClientRect();
-    const box = node.getBoundingClientRect();
-    return mark && Math.abs(mark.top - box.top) < 1 && Math.abs(mark.left - box.left) < 1;
-  });
-  if (!aligned) throw Error("保存预算时选中背景离开日期按钮");
   await page.screenshot({ path: "budget-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   if (await budget.evaluate(el => el.scrollWidth > el.clientWidth + 1)) throw Error("窄屏预算内容超出容器");
   await page.screenshot({ path: "budget-mobile.png" });
-  await button(budget, /预算与价格/).click();
+  await tab(usage, "用量统计").click();
   await page.setViewportSize({ width: 1344, height: 980 });
   const day = report.days.find(item => item.calls === 0 && item.aggregates === 0).date;
   const zero = button(trend, day + "，0 Token");
@@ -120,6 +125,9 @@ async page => {
   };
   page.on("request", countQueries);
   await page.setViewportSize({ width: 390, height: 844 });
+  const clipped = await ranking.locator(".ui-treemap-meta > span").evaluateAll(spans =>
+    spans.some(span => span.clientWidth && span.scrollWidth > span.clientWidth + 1));
+  if (clipped) throw Error("窄屏色块内的用量或占比被截断");
   await zero.focus();
   await trend.getByText("0 Token", { exact: true }).waitFor();
   if (await trend.evaluate(el => el.scrollWidth > el.clientWidth)) throw Error("窄屏趋势横向溢出");
@@ -138,18 +146,22 @@ async page => {
   await usage.getByLabel("排行维度").selectOption("channel");
   const target = report.items.find(item => item.project_name === "测试" && item.model === "atlas/large");
   const channelRead = read(params => params.get("project_id") === target.project_id && params.get("channel_id") === target.channel_id);
-  await button(ranking, /测试/).click();
+  await option(ranking, /测试/).click();
   const channel = await (await channelRead).json();
   if (channel.totals.calls !== 4 || channel.totals.aggregates !== 0) throw Error("同名频道被错误合并");
   await usage.getByText("11,043", { exact: true }).first().waitFor();
   await usage.getByLabel("排行维度").selectOption("account");
   const accountRead = read(params => params.get("account_id") === "host:test" && params.get("channel_id") === target.channel_id);
-  await button(ranking, /本机配置/).click();
+  await option(ranking, /本机配置/).click();
   const account = await (await accountRead).json();
   if (account.totals.actual_usd !== 0.023 || account.items.some(row => row.account_name !== "本机配置")) throw Error("按账号筛选后金额或归属错误");
   await usage.getByLabel("排行维度").selectOption("model");
-  await button(ranking, /atlas\/large/).click();
+  await option(ranking, /atlas\/large/).click();
   await usage.getByText("6,570", { exact: true }).first().waitFor();
+  const filteredParams = new URLSearchParams(new URL(page.url()).hash.slice(4));
+  if (filteredParams.get("account") !== "host:test" || filteredParams.get("model") !== "atlas/large") {
+    throw Error("账号或模型筛选没有写入链接");
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   const nav = page.getByRole("navigation", { name: "工作区导航" });
   const switcher = page.locator(".settings-switch");
@@ -164,11 +176,18 @@ async page => {
   await ledger.getByText("小雨 atlas/large").first().click();
   await ledger.getByText("2,410", { exact: true }).waitFor();
   const timestamp = ledger.locator("details[open] time").first();
+  await timestamp.evaluate(async node => {
+    await Promise.allSettled(node.closest("details").getAnimations({ subtree: true }).map(animation => animation.finished));
+    node.scrollIntoView({ block: "center", behavior: "instant" });
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   await timestamp.click();
   const raw = await timestamp.getAttribute("datetime");
   if (!raw || !report.items.some(row => row.time === raw)) throw Error("明细时间不是原记录时间");
-  await page.getByRole("tooltip").filter({ hasText: raw }).waitFor();
+  const hint = page.getByRole("tooltip").filter({ hasText: raw });
+  await hint.waitFor();
   await page.keyboard.press("Escape");
+  await hint.waitFor({ state: "hidden" });
   if (!await timestamp.isVisible() || !await usage.isVisible()) throw Error("关闭时间提示时退出了明细");
   await ledger.getByText("账号 本机配置", { exact: true }).first().waitFor();
   await button(ledger, "查看答复").waitFor();
@@ -179,7 +198,6 @@ async page => {
   if (!(await range.getAttribute("aria-label")).includes("atlas/large")) throw Error("下滚时丢失当前筛选");
   const top = (await page.locator(".ws-global").boundingBox()).y;
   if (Math.abs((await range.boundingBox()).y - top) > 1) throw Error("用量范围没有紧跟设置标题");
-  if (/atlas|large|本机配置/.test(decodeURIComponent(page.url()))) throw Error("敏感条件进入链接");
   await page.screenshot({ path: "usage-mobile.png" });
   await button(ledger, "定位消息").first().click();
   const message = page.locator('[data-message="' + target.message_id + '"][data-located=true]');

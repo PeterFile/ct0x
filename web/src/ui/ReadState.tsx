@@ -13,6 +13,8 @@ function isEmptyData(data: unknown): boolean {
   return false;
 }
 
+export type DataSkeleton = "rows" | "detail" | "usage" | "accounts";
+
 export function Data({ data, error, children, label, empty, retry, loading, skeleton }: {
   data: unknown;
   error?: string;
@@ -21,7 +23,7 @@ export function Data({ data, error, children, label, empty, retry, loading, skel
   empty?: ReactNode;
   retry?: () => void;
   loading?: boolean;
-  skeleton?: "rows" | "detail";
+  skeleton?: DataSkeleton;
 }) {
   const failureId = useId();
   const showEmpty = data !== undefined && empty !== undefined && empty !== null && empty !== false &&
@@ -42,6 +44,15 @@ export function Data({ data, error, children, label, empty, retry, loading, skel
           <span className="read-skeleton-bar" data-size="wide" />
           <span className="read-skeleton-bar" data-size="medium" />
           <span className="read-skeleton-bar" data-size="short" />
+        </> : skeleton === "usage" ? <>
+          <span className="read-skeleton-bar" data-size="heading" />
+          <span className="read-skeleton-bar" data-size="block" />
+          <span className="read-skeleton-bar" data-size="wide" />
+          <span className="read-skeleton-bar" data-size="medium" />
+        </> : skeleton === "accounts" ? <>
+          <span className="read-skeleton-bar" data-size="medium" />
+          <span className="read-skeleton-bar" data-size="wide" />
+          <span className="read-skeleton-bar" data-size="wide" />
         </> : <>
           <span className="read-skeleton-bar" data-size="heading" />
           <span className="read-skeleton-bar" data-size="wide" />

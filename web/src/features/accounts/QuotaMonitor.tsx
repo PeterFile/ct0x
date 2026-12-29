@@ -1,21 +1,21 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { errorText, request } from "../../api/client";
 import { quotasPath, type QuotaReport, type QuotaWindow } from "../../api/quotas";
 import { useQuery } from "../../api/queries";
 import type { DriverSpec } from "../../api/types";
 import { Icon } from "../../Icon";
 import { Button } from "../../ui/Button";
+import { Popover } from "../../ui/Popover";
 import { ProviderIcon } from "../operations/ProviderIcon";
 import {
-  formatRemainingPercent,
   QuotaPopover,
   quotaTargetKey,
   quotaWindowKey,
-  reportedWindows,
   selectQuotaEntries,
   type QuotaEntry,
   type QuotaRoute,
 } from "./QuotaPopover";
+import { formatRemainingPercent, quotaRemainingPercent, reportedWindows } from "./quotaFormat";
 import "./quota.css";
 
 export const Quotas = createContext<{ data?: QuotaReport; providers?: DriverSpec[]; error?: string; reload: () => void } | null>(null);
@@ -45,14 +45,12 @@ export function percent(value: number) {
 }
 
 export function remaining(entry: QuotaWindow) {
-  return percent(Math.max(0, 100 - entry.used_percent));
+  return percent(quotaRemainingPercent(entry));
 }
 
 export function QuotaShortcut({
-  open,
   onNavigate,
 }: {
-  open?: () => void;
   onNavigate?: (route: QuotaRoute) => void;
 }) {
   const state = useContext(Quotas);
@@ -64,9 +62,6 @@ export function QuotaShortcut({
   const prevRemainingRef = useRef<Map<string, number>>(new Map());
   const recoveryTimersRef = useRef<Map<string, number>>(new Map());
   const providerTimersRef = useRef<Map<string, number>>(new Map());
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const trayRef = useRef<HTMLDivElement>(null);
-  const popoverId = useId();
 
   const report = state?.data;
   const entries = useMemo(() => selectQuotaEntries(report, state?.providers), [report, state?.providers]);
@@ -82,7 +77,7 @@ export function QuotaShortcut({
       if (item.status !== "ok" || item.stale || item.paused || item.ordinary_usage_allowed === false) continue;
       for (const window of reportedWindows(item)) {
         const key = quotaWindowKey(item, window.key);
-        const rem = Math.max(0, Math.min(100, 100 - window.used_percent));
+        const rem = quotaRemainingPercent(window);
         const prev = prevMap.get(key);
         if (prev !== undefined && rem > prev + 0.05) {
           newlyRecovered.push({ windowKey: key, providerId: item.provider_id, delta: rem - prev });
@@ -136,11 +131,6 @@ export function QuotaShortcut({
     for (const timer of providerTimersRef.current.values()) window.clearTimeout(timer);
   }, []);
 
-  const closePopover = useCallback((restoreFocus = false) => {
-    setPopoverOpen(false);
-    if (restoreFocus) triggerRef.current?.focus({ preventScroll: true });
-  }, []);
-
   if (!state) return null;
 
   const alerts = report?.monitoring ? report.alerts ?? [] : [];
@@ -188,83 +178,70 @@ export function QuotaShortcut({
     }
   }
 
-  function handleNavigate(route: QuotaRoute) {
-    if (onNavigate) onNavigate(route);
-    else open?.();
-  }
+  const trigger = (
+    <button
+      type="button"
+      className="quota-shortcut"
+      data-warning={hasWarning || undefined}
+      data-danger={hasDanger || undefined}
+      aria-label={`查看账号与额度${alerts.length ? `，${alerts.length} 条提醒` : ""}`}
+    >
+      <span className="quota-tray-prefix">剩余</span>
+      {showChips ? (
+        <span className="quota-tray-chips">
+          {visibleEntries.map(entry => {
+            const isRecovered = entry.isHealthy && recoveredProviders.has(entry.providerId);
+            return (
+              <span
+                key={entry.providerId}
+                className="quota-chip"
+                data-tone={entry.externalTone}
+                data-stale={entry.item.stale || undefined}
+                data-recovered={isRecovered || undefined}
+              >
+                <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
+                {entry.hasReadableQuota && entry.externalRemaining !== undefined ? (
+                  <span className="quota-chip-value">{formatRemainingPercent(entry.externalRemaining)}</span>
+                ) : (
+                  <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
+                )}
+              </span>
+            );
+          })}
+          {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
+        </span>
+      ) : state.error ? (
+        <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
+      ) : (
+        <span className="quota-tray-placeholder">{!report ? "…" : "--"}</span>
+      )}
+      <span role="status" className="quota-tray-status">
+        {alerts.length > 0 && (
+          <span className="notification-count quota-tray-badge" aria-label={`${alerts.length} 条额度提醒`}>
+            {alerts.length}
+          </span>
+        )}
+      </span>
+    </button>
+  );
 
   return (
-    <div ref={trayRef} className="quota-tray">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="quota-shortcut"
-        data-warning={hasWarning || undefined}
-        data-danger={hasDanger || undefined}
-        aria-haspopup="dialog"
-        aria-expanded={popoverOpen}
-        aria-controls={popoverOpen ? popoverId : undefined}
-        aria-label={`查看账号与额度${alerts.length ? `，${alerts.length} 条提醒` : ""}`}
-        onClick={() => setPopoverOpen(value => !value)}
+    <div className="quota-tray">
+      <Popover
+        trigger={trigger}
+        placement="top"
+        align="start"
+        portal
+        width={336}
+        gap={8}
+        arrow={false}
+        aria-label="使用量"
+        initialFocus="panel"
+        open={popoverOpen}
+        onOpenChange={setPopoverOpen}
+        className="quota-popover"
       >
-        <span className="quota-tray-prefix">剩余</span>
-        {showChips ? (
-          <span className="quota-tray-chips">
-            {visibleEntries.map(entry => {
-              const isRecovered = entry.isHealthy && recoveredProviders.has(entry.providerId);
-              return (
-                <span
-                  key={entry.providerId}
-                  className="quota-chip"
-                  data-tone={entry.externalTone}
-                  data-stale={entry.item.stale || undefined}
-                  data-recovered={isRecovered || undefined}
-                >
-                  <ProviderIcon identity={`agent:${entry.providerId}`} fallback="providers" />
-                  {entry.hasReadableQuota && entry.externalRemaining !== undefined ? (
-                    <span className="quota-chip-value">{formatRemainingPercent(entry.externalRemaining)}</span>
-                  ) : (
-                    <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
-                  )}
-                </span>
-              );
-            })}
-            {hiddenCount > 0 && <span className="quota-tray-more">+{hiddenCount}</span>}
-          </span>
-        ) : state.error ? (
-          <Icon name="alertTriangle" size={14} className="quota-chip-alert" />
-        ) : (
-          <span className="quota-tray-placeholder">{!report ? "…" : "--"}</span>
-        )}
-        <span role="status" className="quota-tray-status">
-          {alerts.length > 0 && (
-            <span className="notification-count quota-tray-badge" aria-label={`${alerts.length} 条额度提醒`}>
-              {alerts.length}
-            </span>
-          )}
-        </span>
-      </button>
-
-      {!state.error && refreshableEntries.length > 0 && (
-        <Button
-          type="button"
-          variant="icon"
-          className="quota-bar-refresh quota-refresh-button"
-          aria-label="刷新额度"
-          data-tip="刷新"
-          disabled={refreshingAll}
-          data-spinning={refreshingAll || undefined}
-          onClick={() => void refreshEntries(refreshableEntries)}
-        >
-          <Icon name="refresh" size={15} />
-        </Button>
-      )}
-
-      {popoverOpen && (
         <QuotaPopover
-          id={popoverId}
-          anchorRef={triggerRef}
-          trayRef={trayRef}
           report={report}
           entries={entries}
           error={state.error}
@@ -276,10 +253,27 @@ export function QuotaShortcut({
           onRefreshAll={() => void refreshEntries(refreshableEntries)}
           onRefreshEntry={entry => void refreshEntries([entry])}
           onRetry={state.reload}
-          onNavigate={handleNavigate}
-          onClose={closePopover}
+          onNavigate={route => onNavigate?.(route)}
+          onClose={() => setPopoverOpen(false)}
         />
-      )}
+      </Popover>
+
+      <span className="quota-bar-slot">
+        {!state.error && refreshableEntries.length > 0 && (
+          <Button
+            type="button"
+            variant="icon"
+            className="quota-bar-refresh quota-refresh-button"
+            aria-label="刷新额度"
+            data-tip="刷新"
+            disabled={refreshingAll}
+            data-spinning={refreshingAll || undefined}
+            onClick={() => void refreshEntries(refreshableEntries)}
+          >
+            <Icon name="refresh" size={15} />
+          </Button>
+        )}
+      </span>
     </div>
   );
 }

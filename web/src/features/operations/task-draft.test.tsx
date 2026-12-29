@@ -110,7 +110,7 @@ async function start() {
   return fixture;
 }
 
-it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用，跳回已有任务时不覆盖草稿", async () => {
+it("切换设置、搜索、频道和项目可恢复新建任务及聊天引用，跳回已有任务时不覆盖草稿", async () => {
   const { writes } = await start();
   const pane = screen.getByRole("complementary", { name: "频道详情" });
   const projects = screen.getByRole("complementary", { name: "项目列表" });
@@ -126,7 +126,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   fireEvent.keyDown(search, { key: "Escape" });
   const before = taskPanel();
   fireEvent.scroll(before, { target: { scrollTop: 160 } });
-  click("频道管理", pane);
+  click("频道设置", pane);
   before.scrollTop = 0;
   click("任务", pane);
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
@@ -135,8 +135,8 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(pane.scrollTop).toBe(0);
   const restored = screen.getByLabelText<HTMLInputElement>("任务目标");
   expect([restored.selectionStart, restored.selectionEnd]).toEqual([2, 4]);
-  fireEvent.focus(within(header).getByRole("searchbox", { name: "搜索历史" }));
-  click("查看最近消息", header);
+  fireEvent.keyDown(chat, { key: "f", ctrlKey: true });
+  click("最近消息", pane);
   click("频道侧栏", header);
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(taskPanel().scrollTop).toBe(160);
@@ -159,7 +159,7 @@ it("切换成员、搜索、频道和项目可恢复新建任务及聊天引用�
   expect(within(chat).getByRole("button", { name: "取消引用" })).toBeVisible();
   click("查看关联任务", chat);
   await within(pane).findByRole("region", { name: "任务详情" });
-  click("频道管理", pane);
+  click("频道设置", pane);
   click("任务", pane);
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   expect(screen.getByLabelText("负责成员")).toHaveValue("one");
@@ -197,7 +197,7 @@ it("恢复时成员已失效，保留文本并要求修正，不提交失效数�
   expect(writes).toHaveLength(1);
   expect(writes[0].path).toBe("/api/v1/projects/studio/channels/chat/subareas");
   expect(writes[0].body).toStrictEqual({ title: goal, kind: "general" });
-  click("频道管理");
+  click("频道设置");
   click("任务");
   expect(screen.queryByLabelText("任务目标")).toBeNull();
 });
@@ -207,7 +207,7 @@ it("跨面板保留多项前置任务，断线后按原选择和原键重试创�
   fireEvent.click(screen.getByText("前置任务"));
   fireEvent.click(await screen.findByRole("checkbox", { name: "核对旧版订单样本" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "复核退货" }));
-  click("频道管理");
+  click("频道设置");
   click("任务");
   expect(await screen.findByRole("checkbox", { name: "复核退货" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "核对旧版订单样本" })).toBeChecked();
@@ -235,7 +235,7 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   change("任务类型", "coding");
   fireEvent.click(screen.getByText("前置任务"));
   fireEvent.click(await screen.findByRole("checkbox", { name: "核对旧版订单样本" }));
-  click("频道管理");
+  click("频道设置");
   click("任务");
   expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "接口仓" })).toBeChecked();
@@ -251,7 +251,9 @@ it("任务按勾选顺序保留仓库和前置条件，重发不替换后改的�
   expect(fixture.writes[0]).toMatchObject({ body: { kind: "coding", assignee_member_id: "one",
     depends_on: ["upstream"], repository_ids: ["web", "studio"] } });
   expect(fixture.writes[1]).toEqual(fixture.writes[0]);
-  click("关闭设置，返回聊天");
+  click("返回工作区");
+  expect(screen.getByRole("region", { name: "新建任务" })).toBeVisible();
+  click("关闭详情");
   click("频道侧栏");
   expect(await screen.findByRole("checkbox", { name: "网页仓" })).toBeChecked();
   expect(screen.getByRole("checkbox", { name: "接口仓" })).not.toBeChecked();
@@ -261,7 +263,7 @@ it("仓库读取失败或被同名仓替换时保留原选择，只有主动移�
   const fixture = await start();
   fireEvent.click(await screen.findByText("工作仓库"));
   fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
-  click("频道管理");
+  click("频道设置");
   fixture.unavailable = true;
   click("任务");
   await screen.findByText(/仓库读取失败/);
@@ -283,7 +285,7 @@ it.each([{ node_id: "remote" }, { project_id: "other" }])("不沿用其他节点
   const fixture = await start();
   fireEvent.click(await screen.findByText("工作仓库"));
   fireEvent.click(screen.getByRole("checkbox", { name: "网页仓" }));
-  click("频道管理");
+  click("频道设置");
   fixture.repositories = [repositories[0], { ...repositories[1], ...other, root_path: "/other" }];
   click("任务");
   await screen.findByText(/仓库列表与当前项目或节点不符/);
@@ -323,7 +325,7 @@ it("恢复可选项时无需选择上游任务", async () => {
   change("说明与约束", "只检查导出模块");
   expect(screen.queryByLabelText("要求独立验证")).toBeNull();
   expect(screen.queryByLabelText("请求工作区写入")).toBeNull();
-  click("频道管理");
+  click("频道设置");
   click("任务");
   expect(screen.getByLabelText("说明与约束")).toHaveValue("只检查导出模块");
   expect(screen.getByLabelText("任务类型")).toHaveValue("coding");
@@ -340,7 +342,7 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   fixture.fail = true;
   fireEvent.click(submit());
   await screen.findByText(/写入结果未知/);
-  click("频道管理");
+  click("频道设置");
   click("任务");
   expect(screen.getByLabelText("任务目标")).toHaveValue(goal);
   if (edited) change("任务目标", "修改后的目标");
@@ -356,7 +358,9 @@ it.each([false, true])("请求中断时保留草稿，重试原请求只清理�
   expect(fixture.writes[0].body).not.toHaveProperty("requirement");
   expect(fixture.writes[0].body).not.toHaveProperty("acceptance");
   expect(fixture.writes[0].body).not.toHaveProperty("verification_required");
-  click("关闭设置，返回聊天");
+  click("返回工作区");
+  expect(screen.getByLabelText("任务目标")).toHaveValue(edited ? "修改后的目标" : "");
+  click("关闭详情");
   click("频道侧栏");
   if (edited) expect(screen.getByLabelText("任务目标")).toHaveValue("修改后的目标");
   else expect(screen.queryByLabelText("任务目标")).toBeNull();

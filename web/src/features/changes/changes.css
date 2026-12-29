@@ -44,7 +44,7 @@
   display: block;
   width: 6px;
   height: 6px;
-  border-radius: 1.5px;
+  border-radius: calc(var(--radius-xs) / 2);
   background: var(--color-diffstat-empty);
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
@@ -59,7 +59,7 @@
   margin-block: 8px 2px;
   background: var(--color-surface);
   border: var(--border-rule);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
   overflow: hidden;
   transition:
     border-color var(--motion-fast) var(--motion-ease),
@@ -166,7 +166,7 @@
   padding: 4px;
   background: var(--color-panel);
   border: var(--border-rule);
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-card) - 7px);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1px;

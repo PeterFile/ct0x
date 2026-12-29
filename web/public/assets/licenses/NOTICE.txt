@@ -1,0 +1,11 @@
+ct0x 使用 EasyTier 实现可选的公网连接。EasyTier 和 Go 绑定按 GNU LGPL 第 3 版授权。同目录附有 LGPL-3.0.txt 与 GPL-3.0.txt。使用者可以修改该库，并为调试这些修改进行逆向工程。
+
+Go 绑定和 WASM 嵌入代码
+https://github.com/EasyTier/EasyTier/tree/2a1d058095a2dc265343efb611beaace529c5f2d/easytier-go
+
+内嵌 EasyTier 核心的 Rust 源代码
+https://github.com/EasyTier/EasyTier/tree/469614084533781d4352668042a31594718f604a
+easytier_core.wasm SHA-256 23184c6e2619e1848e5d682d055911f4625eae77cc35020fcc83df1a4dd792ba
+
+wazero 的 MetaCubeX 分支 9ae6bdcf2a7d 使用 Apache License 2.0。见 Apache-2.0.txt 与 wazero-NOTICE.txt。
+Go protobuf v1.34.2 和客户端 MyGo d44f77731ab4 的版权与许可见 protobuf.txt 和 mygo.txt。

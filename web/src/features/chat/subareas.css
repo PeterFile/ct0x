@@ -370,7 +370,7 @@
   height: var(--header-height);
   padding-inline: 16px 10px;
   gap: 8px;
-  border-bottom: var(--border-rule);
+  z-index: var(--layer-heading);
   color: var(--color-muted);
   min-width: 0;
 }

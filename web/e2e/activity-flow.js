@@ -93,7 +93,7 @@ async (page, checkAvatarFrames) => {
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
     await show.waitFor();
-    await page.getByRole("button", { name: "关闭设置，返回聊天", exact: true }).click();
+    await page.getByRole("button", { name: "返回工作区", exact: true }).click();
     await input.waitFor();
     if (await input.inputValue() !== draft) throw new Error("从追踪返回后草稿丢失");
     return { metrics: values, phases: receipt.phases.length, toolDurationMs: seconds * 1000 };
@@ -145,13 +145,17 @@ async (page, checkAvatarFrames) => {
   if (await running.count() || !await stop.isEnabled()) throw new Error("思考期间出现独立消息或无法停止");
   const avatar = developer.getByRole("img", { name: "导出开发 正在思考" });
   await checkAvatarFrames(page, avatar, { mood: "thinking" });
-  await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
-  await page.getByRole("button", { name: "频道管理", exact: true }).click();
-  const panel = page.getByRole("complementary", { name: "频道详情" });
-  const face = panel.getByRole("button", { name: /^成员头像 导出开发/ });
+  const memberButton = page.getByRole("button", { name: /^频道成员/ });
+  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
   await page.emulateMedia({ reducedMotion: "no-preference" });
+  await memberButton.hover();
+  await memberButton.locator('.avatar-art[data-mood="thinking"] > svg').waitFor();
+  await avatar.locator('.avatar-art[data-mood="thinking"] > .avatar-figure').waitFor();
+  await memberButton.click();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
+  const face = members.getByRole("button", { name: /^成员头像 导出开发/ });
   await face.hover();
-  const hint = panel.getByRole("button", { name: /^成员头像 导出开发/, description: /正在思考/ });
+  const hint = members.getByRole("button", { name: /^成员头像 导出开发/, description: /正在思考/ });
   await hint.waitFor();
   await face.locator('.avatar-art[data-mood="thinking"] > svg').waitFor();
   await avatar.locator('.avatar-art[data-mood="thinking"] > .avatar-figure').waitFor();
@@ -172,7 +176,7 @@ async (page, checkAvatarFrames) => {
   await page.screenshot({ path: "desktop/agent-settings.png" });
   await page.keyboard.press("Escape");
   await editor.waitFor({ state: "hidden" });
-  await panel.getByRole("button", { name: "设置 导出开发 的 Agent" }).click();
+  await members.getByRole("button", { name: "设置 导出开发 的 Agent" }).click();
   await editor.waitFor();
   await editor.getByRole("button", { name: "关闭", exact: true }).click();
   await face.click();
@@ -226,9 +230,8 @@ async (page, checkAvatarFrames) => {
   await advanceStep("05-tool-running", "读取样例", "导出样例.csv", "进行中");
   await developer.getByRole("img", { name: /正在执行 读取样例/ }).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
-  await page.getByRole("button", { name: "频道管理", exact: true }).click();
-  const memberStep = panel.getByRole("button", { name: /导出开发的实时步骤/ });
+  await memberButton.click();
+  const memberStep = members.getByRole("button", { name: /导出开发的实时步骤/ });
   await memberStep.getByText("进行中", { exact: true }).waitFor();
   await memberStep.getByText("导出样例.csv", { exact: true }).waitFor({ state: "hidden" });
   if (await memberStep.getAttribute("aria-label") !== await step.getAttribute("aria-label") ||
@@ -247,7 +250,7 @@ async (page, checkAvatarFrames) => {
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   if (!await memberStep.evaluate(el => el === document.activeElement)) throw new Error("未返回成员实时步骤入口");
-  await panel.getByRole("button", { name: "关闭详情" }).click();
+  await members.getByRole("button", { name: "关闭成员列表" }).click();
   await capture("06-tool-succeeded", [introduction], "已完成");
   await advanceStep("07-tools-grouped", "核对列名", "旧版表头.csv", "已完成");
   await step.click();

@@ -19,7 +19,7 @@ const providers = [accountDriver("test", "本地测试")];
 const click = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
 const toggle = (name: string) => fireEvent.click(screen.getByRole("switch", { name }));
 const choose = () => {
-  click("添加成员");
+  click("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "选用已有 Bot" }));
 };
 
@@ -65,7 +65,7 @@ it("频道按需读取 Bot，禁止重复加入，允许离席 Bot 重入并显�
   expect(writes).toEqual([["POST", path + "/members", {
     bot_id: "bot", bot_overrides: { model: { provider_id: "test", model: "", thinking_level: "" } },
   }]]);
-  expect(screen.getByRole("button", { name: "添加成员" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "添加 Bot" })).toHaveFocus();
 });
 
 it.each(["覆盖角色", "覆盖模型"])("只切换「%s」也会拦截离开，放弃后恢复继承", async name => {
@@ -108,14 +108,16 @@ it("Bot 配置保留遮罩和输入法保护，模型取消只返回配置，保
   const trigger = screen.getByRole("button", { name: /^选择 Agent/ });
   fireEvent.click(trigger);
   const picker = screen.getByRole("dialog", { name: "选择 Agent 和模型" });
-  expect(dialog).not.toBeVisible();
+  expect(dialog).toBeVisible();
+  expect(dialog).toContainElement(picker);
+  expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
   const search = screen.getByRole("searchbox");
   fireEvent.compositionStart(search);
   expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false);
-  expect(fireEvent(picker, new Event("cancel", { cancelable: true }))).toBe(false);
-  expect(search).toHaveFocus();
+  expect(picker).toBeInTheDocument();
+  await waitFor(() => expect(search).toHaveFocus());
   fireEvent.compositionEnd(search);
-  fireEvent(picker, new Event("cancel", { cancelable: true }));
+  fireEvent.keyDown(search, { key: "Escape" });
   expect(trigger).toHaveFocus();
   expect(screen.queryByRole("button", { name: "继续编辑" })).toBeNull();
   toggle("覆盖模型");
@@ -127,7 +129,7 @@ it("Bot 配置保留遮罩和输入法保护，模型取消只返回配置，保
   expect(write).toHaveBeenCalledOnce();
   complete(Response.json(member));
   await waitFor(() => expect(saved).toHaveBeenCalledOnce());
-  expect(screen.getByRole("button", { name: "添加成员" })).toHaveFocus();
+  expect(screen.getByRole("button", { name: "添加 Bot" })).toHaveFocus();
 });
 
 it("角色可单独覆盖，失联时保留草稿，收到错误频道回执时继续保留原请求", async () => {

@@ -1,0 +1,45 @@
+.table-scroll-frame {
+  min-width: 0;
+  position: relative;
+}
+[data-table-rail] { scrollbar-width: none; }
+[data-table-rail]::-webkit-scrollbar { display: none; }
+.table-scroll-track {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  height: 16px;
+  margin: -16px 3px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.table-scroll-track[data-auto]:not(:hover, [data-dragging], [data-scrolling]) { opacity: 0; }
+.table-scroll-track::before,
+.table-scroll-track > span {
+  position: absolute;
+  bottom: 3px;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+}
+.table-scroll-track > span {
+  left: 0;
+  background-color: var(--color-scrollbar);
+}
+.table-scroll-track:is(:hover, [data-dragging])::before {
+  content: "";
+  inset-inline: 0;
+  background-color: var(--color-hover-strong);
+  height: 8px;
+}
+.table-scroll-track:is(:hover, [data-dragging]) > span {
+  height: 8px;
+  background-color: var(--color-scrollbar-hover);
+}
+.table-scroll-track[data-pinned] > span {
+  background-color: var(--color-scrollbar-pinned);
+  outline: 2px solid var(--color-scrollbar-outline);
+}
+.table-scroll-track[data-dragging] > span { background-color: var(--color-muted); }
+.table-scroll-track:not([data-reduced]) { transition: opacity var(--motion-fast); }
+.table-scroll-track:not([data-reduced]) > span { transition: height var(--motion-fast); }

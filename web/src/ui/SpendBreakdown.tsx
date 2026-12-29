@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, animate, motion } from "motion/react";
-import { Check, Coins } from "lucide-react";
+import { Check } from "lucide-react";
 import { useReduce } from "./useReduce";
 import "./spend-breakdown.css";
 
@@ -52,8 +52,6 @@ const EASE = [0.22, 1, 0.36, 1] as const;
 const BAR_SPRING = { type: "spring", stiffness: 320, damping: 32 } as const;
 const TAB_SPRING = { type: "spring", stiffness: 460, damping: 38 } as const;
 const INSTANT = { duration: 0 } as const;
-
-const MATRIX_RINGS = [2, 1, 2, 1, 0, 1, 2, 1, 2] as const;
 
 const DEFAULT_STATUS_LABELS: Record<SpendStatus, string> = {
   running: "运行中",
@@ -270,7 +268,7 @@ export function SpendBreakdown({
   };
 
   const resolvedStatusLabel = statusLabel ?? DEFAULT_STATUS_LABELS[status];
-  const headerIcon = icon === undefined ? <Coins size={18} strokeWidth={1.75} aria-hidden /> : icon;
+  const headerIcon = icon ?? false;
 
   const remainingContent = formatRemaining
     ? formatRemaining(remaining, safeBudget)
@@ -318,13 +316,7 @@ export function SpendBreakdown({
               exit={reduce ? { opacity: 0, transition: INSTANT } : { opacity: 0, y: 3 }}
               transition={reduce ? INSTANT : { duration: 0.18, ease: EASE }}
             >
-              {status === "running" && (
-                <span className="ui-spend-matrix" aria-hidden>
-                  {MATRIX_RINGS.map((ring, index) => (
-                    <span key={index} className="ui-spend-matrix-dot" data-ring={ring} />
-                  ))}
-                </span>
-              )}
+              {status === "running" && <span className="ui-spend-running-dot" aria-hidden />}
               {status === "done" && <Check size={14} strokeWidth={2.2} aria-hidden />}
               {status === "idle" && <span className="ui-spend-idle-dot" aria-hidden />}
               <span>{resolvedStatusLabel}</span>

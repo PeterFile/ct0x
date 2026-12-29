@@ -19,18 +19,18 @@ export interface ButtonProps extends NativeButton {
 }
 
 const SIZES: Record<ButtonSize, { box: string; round: string; icon: string; key: string; end: string }> = {
-  xs: { box: "h-7 gap-1 px-2.5 text-[12px] leading-4", round: "rounded-[10px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[6px]", end: "-mr-[5px]" },
-  sm: { box: "h-8 gap-1.5 px-3 text-[13px] leading-[18px]", round: "rounded-[12px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[6px]", end: "-mr-[5px]" },
-  md: { box: "h-9 gap-2 px-3.5 text-[14px] leading-5", round: "rounded-[14px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[8px]", end: "-mr-1.5" },
-  lg: { box: "h-10 gap-2 px-4 text-[15px] leading-5", round: "rounded-[14px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[8px]", end: "-mr-1.5" },
-  xl: { box: "h-12 gap-2 px-5 text-[16px] leading-6", round: "rounded-[16px]", icon: "[&_svg]:size-5", key: "h-[22px] min-w-[22px] rounded-[8px]", end: "-mr-[7px]" },
+  xs: { box: "h-7 gap-1 px-2.5 text-[12px] leading-4", round: "rounded-[7px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[5px]", end: "-mr-[5px]" },
+  sm: { box: "h-8 gap-1.5 px-3 text-[13px] leading-[18px]", round: "rounded-[7px]", icon: "[&_svg]:size-4", key: "h-[18px] min-w-[18px] rounded-[5px]", end: "-mr-[5px]" },
+  md: { box: "h-9 gap-2 px-3.5 text-[14px] leading-5", round: "rounded-[7px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[6px]", end: "-mr-1.5" },
+  lg: { box: "h-10 gap-2 px-4 text-[15px] leading-5", round: "rounded-[8px]", icon: "[&_svg]:size-5", key: "h-5 min-w-5 rounded-[6px]", end: "-mr-1.5" },
+  xl: { box: "h-12 gap-2 px-5 text-[16px] leading-6", round: "rounded-[10px]", icon: "[&_svg]:size-5", key: "h-[22px] min-w-[22px] rounded-[6px]", end: "-mr-[7px]" },
 };
 
 const VARIANTS: Record<ButtonVariant, string> = {
   link: "button-link",
   icon: "icon-button",
   primary:
-    "bg-button text-inverse-fg shadow-button-primary before:bg-inverse-fg active:before:opacity-[0.14]",
+    "bg-inverse text-inverse-fg before:bg-inverse-fg active:before:opacity-[0.14]",
   secondary: "bg-surface text-fg shadow-button-secondary dark:bg-raised after:pointer-events-none after:absolute after:inset-0 after:rounded-[inherit] after:opacity-0 after:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--fg)_18%,transparent)] dark:after:opacity-100 before:bg-fg active:before:opacity-[0.08]",
   outline:
     "bg-surface text-fg shadow-[0_0_0_1px_var(--border-soft)] before:bg-fg active:before:opacity-[0.08] dark:bg-transparent dark:shadow-[0_0_0_1px_var(--border)]",
@@ -58,7 +58,7 @@ export function Button({
   ref,
   variant = "primary",
   size = "md",
-  shape = "pill",
+  shape = "rounded",
   loading = false,
   leadingIcon,
   trailingIcon,

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { pendingWrites, request } from "../../api/client";
 import { grantsPath, inspectionsPath, suggestionsPath, type InspectionGrant, type Suggestion } from "../../api/suggestions";
@@ -169,7 +169,8 @@ it("只给所选项目和频道的 Bot 授权，核对模型和预算，手动�
   expect(grantButton()).toBeDisabled();
   expect(screen.getByText(/指定具体模型/)).toBeVisible();
   choose("提出并执行建议的 Bot", "m");
-  expect(screen.getByText("test / review")).toBeVisible();
+  expect(screen.getByText("test")).toBeVisible();
+  expect(screen.getByText("review")).toBeVisible();
   expect(screen.getByText(/工作区月预算/)).toHaveTextContent("$4.20 / $6.00");
   expect(screen.getByText(/成员日预算/)).toHaveTextContent("$2.00 / $3.00");
   expect(screen.queryByText(/项目月预算/)).toBeNull();
@@ -188,8 +189,9 @@ it("只给所选项目和频道的 Bot 授权，核对模型和预算，手动�
   choose("巡检项目", "q");
   await screen.findByText(/此项目没有可用频道/);
   expect(screen.queryByRole("button", { name: "立即巡检" })).toBeNull();
-  choose("巡检项目", "p");
-  fireEvent.click(await screen.findByRole("button", { name: "撤销授权" }));
+  await act(async () => { choose("巡检项目", "p"); });
+  await waitFor(() => expect(button("撤销授权")).toBeEnabled());
+  await act(async () => { fireEvent.click(button("撤销授权")); });
   await waitFor(() => expect(screen.queryByRole("button", { name: "撤销授权" })).toBeNull());
   expect(writes[2]).toMatchObject({ path: grantsPath + "/g", method: "DELETE", body: undefined });
   expect(pendingWrites()).toEqual([]);

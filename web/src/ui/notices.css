@@ -6,5 +6,3 @@
   cursor: not-allowed;
   scale: none;
 }
-.empty-loader stop:first-child { stop-color: var(--ai-start); }
-.empty-loader stop:last-child { stop-color: var(--ai-end); }

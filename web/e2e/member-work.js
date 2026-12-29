@@ -2,7 +2,7 @@ async page => {
   page.setDefaultTimeout(8000);
   await page.setViewportSize({ width: 390, height: 844 });
   const prompt = "请检查新版 CSV 的列名。";
-  const chat = page.getByRole("button", { name: "关闭设置，返回聊天", exact: true });
+  const chat = page.getByRole("button", { name: "返回工作区", exact: true });
   const input = page.getByRole("textbox", { name: "消息", exact: true });
   const dialog = page.getByRole("dialog", { name: "追踪" });
   const panel = page.getByRole("complementary", { name: "频道详情" });
@@ -11,9 +11,8 @@ async page => {
   const history = panel.getByRole("group", { name: "历史记录" });
   const draft = await input.inputValue();
   async function openHistory() {
-    await page.getByRole("button", { name: "频道侧栏", exact: true }).click();
-    await page.getByRole("button", { name: "频道管理", exact: true }).click();
-    await panel.getByRole("button", { name: /^成员头像 导出开发/ }).click();
+    await page.getByRole("button", { name: /^频道成员/ }).click();
+    await page.getByRole("dialog", { name: "频道成员", exact: true }).getByRole("button", { name: /^成员头像 导出开发/ }).click();
     await menu.getByRole("menuitem", { name: "更多操作" }).click();
     const response = page.waitForResponse(r => /\/members\/[^/]+\/work$/.test(new URL(r.url()).pathname) && r.ok());
     await more.getByRole("menuitem", { name: "成员工作记录" }).click();

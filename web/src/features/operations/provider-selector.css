@@ -19,7 +19,6 @@
   gap: var(--space-2);
   align-items: end;
 }
-.provider-selector form > button { min-height: var(--control-height); }
 .provider-selector form > p {
   grid-column: 1 / -1;
   font-size: var(--text-compact);
@@ -31,37 +30,11 @@
   font-weight: var(--weight-normal);
   margin-inline-start: var(--space-2);
 }
-.provider-binary-field {
-  display: block;
-  position: relative;
-  min-width: 0;
-}
-.ops .provider-binary-field select {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.provider-binary-field > span {
-  position: absolute;
-  visibility: hidden;
-  overflow: hidden;
-  white-space: nowrap;
-  left: 10px;
-  top: 0;
-  max-width: calc(100% - 44px);
-  font: var(--weight-semibold) var(--text-small)/20px var(--font-ui);
-  letter-spacing: -0.006em;
-}
-.provider-stale { display: grid; gap: 4px; font-size: var(--text-compact); }
-.provider-stale strong { font-weight: var(--weight-medium); color: var(--color-warning); }
-.provider-stale p { color: var(--color-secondary); }
-.provider-stale code { margin-inline-start: var(--space-2); color: var(--color-text); }
 .ops .provider-configured > summary { color: var(--color-secondary); font-size: var(--text-compact); }
 @container operations (width < 28rem) {
   .ops .ops-provider .provider-selector form { grid-template-columns: minmax(0, 1fr); }
   .ops .ops-provider .provider-selector form > button { justify-self: end; }
   .provider-path-review { grid-row: 2; }
-  .provider-stale code { display: block; margin: 0; }
 }
 @media (pointer: coarse) {
   .ops .provider-selector :is(select, summary, button) { min-height: 44px; }

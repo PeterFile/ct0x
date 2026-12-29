@@ -23,7 +23,7 @@ async page => {
   await button(page, "项目").click();
   await button(page, "群").click();
   await button(page, "工作区设置").click();
-  const settings = page.getByRole("dialog", { name: "工作区设置" });
+  const settings = page.getByRole("region", { name: "工作区设置" });
   await button(settings, "预设模板").click();
   await button(settings, "新建模板").click();
   const form = settings.locator(".people-editor");
@@ -43,7 +43,7 @@ async page => {
   await form.locator(".model-trigger").press("ArrowDown");
   const picker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
   await picker.waitFor();
-  if (await page.locator("dialog:modal").count() !== 1) throw Error("模型选择叠加了模态窗口");
+  if (await page.locator("dialog:modal").count() !== 0) throw Error("模型选择打开了模态窗口");
   await page.setViewportSize({ width: 390, height: 844 });
   await picker.getByRole("searchbox").press("Escape");
   await picker.waitFor({ state: "hidden" });
@@ -55,9 +55,8 @@ async page => {
   await button(picker, "应用选择").click();
   if (writes.length) throw Error("选择 Agent 就提交了模板");
   await page.screenshot({ path: "new-template.png" });
-  const save = button(form, "保存模板");
   const create = page.waitForResponse(response => response.request().method() === "POST" && response.url().endsWith("/agent-profiles"));
-  await save.click();
+  await button(form, "保存模板").click();
   const profile = await (await create).json();
   if (!profile.id || profile.name !== name || profile.provider_id !== "test" || profile.skills?.join() !== "csv,check,review") {
     throw Error("新建模板的身份、Agent 或技能不符");
@@ -69,7 +68,7 @@ async page => {
   await page.setViewportSize({ width: 390, height: 844 });
   await retypeReview(form);
   await page.screenshot({ path: "edit-template-390.png" });
-  const saveBox = await save.boundingBox();
+  const saveBox = await button(form, "保存模板").boundingBox();
   if (!saveBox || !await skillField(form).evaluate(el => el === document.activeElement &&
       new FormData(el.form).get("skills") === "csv\ncheck\nreview")) throw Error("保存前技能草稿或焦点错误");
   const update = page.waitForResponse(response =>
@@ -82,11 +81,10 @@ async page => {
   }
   await page.setViewportSize({ width: 1440, height: 900 });
   await row.waitFor();
-  await button(settings, "关闭设置，返回聊天").click();
-  await button(page, "频道侧栏").click();
-  const panel = page.locator("#channel-context");
-  await button(panel, "频道管理").click();
-  await button(panel, "添加成员").click();
+  await button(settings, "返回工作区").click();
+  await page.getByRole("button", { name: /^频道成员/ }).click();
+  const panel = page.getByRole("dialog", { name: "频道成员", exact: true });
+  await button(panel, "添加 Bot").click();
   await page.getByRole("menuitem", { name: "浏览模板", exact: true }).click();
   const search = page.getByRole("searchbox", { name: "搜索模板", exact: true });
   await search.fill(name);

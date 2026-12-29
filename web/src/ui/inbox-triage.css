@@ -540,11 +540,9 @@
   min-height: 36px;
   padding: 0 16px;
   border: 0;
-  border-radius: 9999px;
-  background-image: var(--grad-primary);
+  border-radius: var(--radius-control);
   background-color: var(--inverse);
   color: var(--inverse-fg);
-  box-shadow: var(--shadow-btn-primary);
   font: 500 13.5px/18px var(--font-ui);
   letter-spacing: -0.008em;
   white-space: nowrap;
@@ -553,13 +551,11 @@
 }
 
 .ui-inbox-triage .ui-inbox-triage-submit:hover:not(:disabled) {
-  background-image: var(--grad-primary);
   background-color: var(--inverse);
   filter: brightness(1.03);
 }
 
 .ui-inbox-triage .ui-inbox-triage-submit:active:not(:disabled) {
-  background-image: var(--grad-primary);
   background-color: var(--inverse);
   filter: brightness(0.95);
 }

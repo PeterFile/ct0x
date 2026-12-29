@@ -32,7 +32,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("滚动到新消息后输入区增高缩窄可视高度，不会把阅读位置拉回旧锚点", () => {
+it.each([0, 44])("顶部悬浮 %ipx 时定位到可读区域，输入区高度变化后保留新阅读位置", inset => {
   const callbacks: Array<() => void> = [];
   vi.stubGlobal("ResizeObserver", class {
     constructor(private callback: () => void) {}
@@ -42,10 +42,11 @@ it("滚动到新消息后输入区增高缩窄可视高度，不会把阅读位�
   let height = 400;
   let scrollTop = 0;
   const rowHeight = 40;
-  const scrollHeight = items.length * rowHeight;
+  const scrollHeight = inset + items.length * rowHeight;
 
   const { rerender } = render(<Harness jump={{ id: "m25", ticket: 1 }} />);
   const list = screen.getByRole("region", { name: "消息时间线" });
+  list.style.paddingTop = inset + "px";
   Object.defineProperties(list, {
     clientWidth: { get: () => 800, configurable: true },
     clientHeight: { get: () => height, configurable: true },
@@ -58,7 +59,7 @@ it("滚动到新消息后输入区增高缩窄可视高度，不会把阅读位�
   });
   list.getBoundingClientRect = () => new DOMRect(0, 0, 800, height);
   list.querySelectorAll<HTMLElement>("[data-message]").forEach((node, index) => {
-    node.getBoundingClientRect = () => new DOMRect(0, index * rowHeight - scrollTop, 800, rowHeight);
+    node.getBoundingClientRect = () => new DOMRect(0, inset + index * rowHeight - scrollTop, 800, rowHeight);
   });
 
   rerender(<Harness jump={{ id: "m25", ticket: 2 }} />);
@@ -66,11 +67,11 @@ it("滚动到新消息后输入区增高缩窄可视高度，不会把阅读位�
   fireEvent.scroll(list);
 
   const key = `aw:v1:position:${streamKey("/api/v1/projects/p1/channels/c1", "t1")}`;
-  scrollTop = 10 * rowHeight;
+  scrollTop = 10 * rowHeight + 10;
   height = 376;
   act(() => { callbacks.forEach(fn => fn()); });
-  expect(scrollTop).toBe(10 * rowHeight);
-  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ message: "m11", offset: 0 });
+  expect(scrollTop).toBe(10 * rowHeight + 10);
+  expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ message: "m11", offset: -10 });
 
   scrollTop = 5 * rowHeight;
   height = 352;

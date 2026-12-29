@@ -1,8 +1,22 @@
+.accounts-tab-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
 .account-heading {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+}
+.account-heading[data-interactive="true"] {
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+  padding-block: 4px;
+  transition: background-color var(--motion-fast) var(--motion-ease);
+}
+.account-heading[data-interactive="true"]:hover {
+  background: var(--color-hover);
 }
 .account-heading > :last-child { margin-inline-start: auto; flex: none; }
 .account-heading > div:first-of-type { min-width: 0; }
@@ -17,7 +31,7 @@
   border-block-start: var(--border-rule);
 }
 .account-group :is(h3, h4) { margin-block-end: 3px; overflow-wrap: anywhere; }
-.account-group h4 > .ui-badge {
+.account-group h4 > :is(.ui-badge, small) {
   margin-inline-start: var(--space-2);
   vertical-align: middle;
 }

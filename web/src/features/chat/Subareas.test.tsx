@@ -938,7 +938,7 @@ it("模型选择器先处理 Escape，关闭切换对话框后焦点回到子区
   fireEvent.click(button(/选择 Agent 和模型，当前 codex/));
   const picker = screen.getByRole("dialog", { name: "选择 Agent 和模型" });
   fireEvent.keyDown(within(picker).getByRole("searchbox"), { key: "Escape" });
-  expect(picker).not.toBeInTheDocument();
+  await waitFor(() => expect(picker).not.toBeInTheDocument());
   expect(button(/选择 Agent 和模型，当前 codex/)).toHaveFocus();
   fireEvent(screen.getByRole("dialog", { name: switching }), new Event("cancel", { cancelable: true }));
   expect(button(switching)).toHaveFocus();

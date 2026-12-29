@@ -72,7 +72,7 @@
   padding: 4px;
   background: var(--color-inset);
   border: var(--border-rule);
-  border-radius: var(--radius-control);
+  border-radius: var(--radius-card);
 }
 .directory-picker-list button {
   display: flex;
@@ -84,7 +84,7 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: calc(var(--radius-card) - 5px);
   background: transparent;
   color: var(--color-text);
   font-weight: var(--weight-normal);

@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useReduce } from "./useReduce";
 import "./chart.css";
@@ -61,7 +61,6 @@ function PeriodButtons({ data, selection, format, peak }: Periods & { format: (v
 }
 
 export function Chart(props: ChartProps) {
-  const gradient = useId();
   const reduce = useReduce();
   const { data, forecast, selection, format = String } = props;
   if (!data.length) return null;
@@ -82,12 +81,6 @@ export function Chart(props: ChartProps) {
   const point = (i: number, v: number) => rounded(x(i) * 1000) + "," + rounded((1 - (v - min) / range) * 156);
   const end = point(last, data[last].value);
   const line = data.map((p, i) => (i && !p.breakBefore ? "L" : "M") + point(i, p.value)).join("");
-  const area = data.map((p, i) => {
-    const start = i === 0 || p.breakBefore;
-    const finish = i === last || data[i + 1].breakBefore;
-    const base = rounded(x(i) * 1000) + ",178";
-    return (start ? "M" + base : "") + "L" + point(i, p.value) + (finish ? "L" + base + "Z" : "");
-  }).join("");
   const future = (field: "value" | "lower" | "upper") =>
     prediction?.points.map((p, i) => point(last + i + 1, p[field])) ?? [];
   const step = Math.max(1, Math.ceil(last / 14));
@@ -120,18 +113,11 @@ export function Chart(props: ChartProps) {
       </div>
       <div className="ui-chart-drawing" aria-hidden="true">
         <svg viewBox="0 0 1000 156" preserveAspectRatio="none">
-          <defs>
-            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={ink} stopOpacity={0.18} />
-              <stop offset="100%" stopColor={ink} stopOpacity={0} />
-            </linearGradient>
-          </defs>
           <g className="ui-chart-series" style={{ transform: `translateY(${(upper - max) / height * 156}px) scale(${share}, ${range / height})` }}>
-            <path fill={`url(#${gradient})`} d={area} />
             {!selection && <path fill="none" d={line} stroke={ink} vectorEffect="non-scaling-stroke" />}
             <AnimatePresence key={presenceKey} initial={false}>
               {visible && <motion.g initial={false} exit={exit} transition={reduce ? { duration: 0 } : { delay: 0.03, duration: 0.32 }}>
-                <path fill={ink} fillOpacity={0.16}
+                <path fill={ink} fillOpacity={0.14}
                   d={`M${end}L${future("upper").join("L")}L${future("lower").reverse().join("L")}Z`} />
                 <path fill="none" stroke={ink} strokeOpacity={0.8} vectorEffect="non-scaling-stroke"
                   d={`M${end}L${future("value").join("L")}`} />
@@ -139,7 +125,10 @@ export function Chart(props: ChartProps) {
             </AnimatePresence>
           </g>
         </svg>
-        {!selection && <span className="ui-chart-dot" style={{ left: percent(x(last) * share), top: percent(y(data[last].value)) }} />}
+        {!selection && data.map((item, i) => (
+          <span key={i} className="ui-chart-marker" data-last={i === last || undefined}
+            style={{ left: percent(x(i) * share), top: percent(y(item.value)) }} />
+        ))}
       </div>
       <div className="ui-chart-extrema" aria-hidden={selection ? true : undefined}>
         <span className="ui-chart-high" data-right={x(high) * share > 0.5}

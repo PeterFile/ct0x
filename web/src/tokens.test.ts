@@ -125,9 +125,12 @@ describe("design tokens and base cascade", () => {
     }
   });
 
-  it("keeps fills solid outside primary actions, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
+  it("keeps fills solid, avoids uppercase decoration or edge stripes, and keeps selection from changing text metrics", () => {
     for (const file of cssFiles) {
-      const fills = file.name === "tokens.css" ? file.source.replace(/--grad-primary:\s*linear-gradient\(/, "") : file.source;
+      let fills = file.source;
+      if (file.name === "features/chat/chat.css") {
+        fills = fills.replace(/mask-image:\s*linear-gradient\(var\(--color-panel\)(?: \d+%)?, transparent(?: \d+%)?\);/g, "");
+      }
       expect(fills, file.name).not.toMatch(/(?:linear|radial|conic)-gradient\(/i);
       expect(file.source, file.name).not.toMatch(/\btext-transform\s*:\s*uppercase\b/i);
       expect(file.source, file.name).not.toMatch(/\bbox-shadow\s*:[^;]*\binset\s+-?[23]px\s+0\s+var\(--color-/);
@@ -273,8 +276,8 @@ describe("design tokens and base cascade", () => {
     const shellSource = readFileSync(resolve(root, "shell/shell.css"), "utf8");
     const operationsSource = readFileSync(resolve(root, "features/operations/operations.css"), "utf8");
 
-    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("background: var(--color-panel);");
-    expect(extractCssBlock(shellSource, ".ui-dialog.ws-settings[open]")).toContain("grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);");
+    expect(extractCssBlock(shellSource, ".ws-settings")).toContain("background: var(--color-panel);");
+    expect(extractCssBlock(shellSource, ".ws-settings")).toContain("grid-template-columns: var(--settings-nav-width) minmax(0, 1fr);");
     expect(extractCssBlock(shellSource, ".ws-settings > header")).toContain("height: var(--header-height);");
     const navBlock = extractCssBlock(shellSource, ".ws-settings-nav");
     expect(navBlock).toContain("width: var(--settings-nav-width);");
@@ -284,10 +287,11 @@ describe("design tokens and base cascade", () => {
 
     const providerHeading = extractCssBlock(operationsSource, ".ops-provider-group-head > h3");
     expect(providerHeading).toContain("font-size: var(--text-compact);");
-    const providerMark = extractCssBlock(operationsSource, ".ops-provider-mark");
-    expect(providerMark).toContain("background: transparent;");
-    expect(providerMark).toContain("border: 0;");
-    expect(extractCssBlock(operationsSource, ".ops-provider-mark::before")).toContain("width: 6px;");
+    const providerIcon = extractCssBlock(operationsSource, ".ops-provider-icon");
+    expect(providerIcon).toContain("background: transparent;");
+    expect(providerIcon).toContain("border: 0;");
+    expect(providerIcon).toContain("border-radius: var(--radius-sm);");
+    expect(operationsSource).not.toContain(".ops-provider-mark");
   });
 
   it("defines a progressive concentric radius ladder with superellipse enhancement and round fallback", () => {

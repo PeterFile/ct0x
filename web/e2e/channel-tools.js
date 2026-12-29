@@ -7,9 +7,11 @@ async page => {
       const visible = selector => Boolean(header.querySelector(selector)?.getBoundingClientRect().width);
       for (let frame = 0; frame < 3; frame++) {
         if (frame) await new Promise(resolve => requestAnimationFrame(resolve));
-        const input = visible(".channel-search-input");
-        const icon = visible(".channel-search-trigger");
-        if (input === icon || innerWidth < 896 && input) throw Error("切换频道工具时出现重复或缺失的入口 " + innerWidth + " / " + frame);
+        const members = visible('button[aria-label^="频道成员"]');
+        const icon = visible('button[aria-label="搜索历史"]');
+        if (!members || visible('input[type="search"]') || icon !== (innerWidth < 896 || header.clientWidth < 500 || !matchMedia("(hover: hover) and (pointer: fine)").matches)) {
+          throw Error("频道成员或搜索入口错误 " + innerWidth + " / " + frame);
+        }
         if (header.querySelector(".project-tools")) throw Error("顶栏不应再包含项目资料入口");
       }
     });
@@ -25,19 +27,47 @@ async page => {
   await heading.waitFor();
   await heading.click();
   if (await page.getByRole("dialog", { name: "频道资料" }).count()) throw Error("点击频道名不应打开频道资料弹层");
+  const memberButton = button(/^频道成员/);
+  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
+  const search = page.getByRole("searchbox", { name: "搜索历史", exact: true });
   const widths = [];
-  for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360]) {
+  for (const width of [1440, 896, 895, 896, 895, 704, 703, 704, 500, 460, 390, 360, 320, 360]) {
     await resize(width);
     const data = await page.locator(".im-chat-header").evaluate(el => {
       const visible = selector => el.querySelector(selector)?.getBoundingClientRect().width ?? 0;
       if (el.scrollWidth > el.clientWidth || document.documentElement.scrollWidth !== innerWidth) throw Error("顶栏越界");
-      return { available: el.clientWidth, title: visible(".channel-name span"), search: visible(".channel-search-input"),
-        icon: visible(".channel-search-trigger") };
+      return { available: el.clientWidth, title: visible(".channel-name span"), members: visible('button[aria-label^="频道成员"]'),
+        icon: visible('button[aria-label="搜索历史"]') };
     });
-    if (!data.title || Boolean(data.search) === Boolean(data.icon) || (width < 896 && !data.icon)) throw Error(JSON.stringify(data));
-    if (Boolean(await button("搜索历史").count()) !== Boolean(data.icon)) throw Error("频道工具重复或不可操作");
+    if (!data.title || !data.members || await memberButton.count() !== 1 || await search.count() ||
+      await button("搜索历史").count() !== Number(Boolean(data.icon))) throw Error(JSON.stringify(data));
+    await draft.press("Control+f");
+    await search.waitFor();
+    await focus(search);
+    await search.press("Escape");
+    await search.waitFor({ state: "hidden" });
+    await memberButton.waitFor();
     widths.push({ width, ...data });
   }
+  await button(/^频道成员，共 \d+ 人$/).waitFor();
+  await memberButton.press("Enter");
+  const add = members.getByRole("button", { name: "添加 Bot", exact: true });
+  await add.waitFor();
+  const active = await members.locator('button[aria-label^="成员头像 "]:enabled').count();
+  const faces = await memberButton.locator(".avatar-art").count();
+  const overflow = (await memberButton.innerText()).trim();
+  if (await memberButton.getAttribute("aria-label") !== "频道成员，共 " + active + " 人" ||
+    faces !== Math.min(active, 4) || overflow !== (active > 4 ? "+" + (active - 4) : "")) {
+    throw Error("头像组与频道成员数不一致 " + JSON.stringify({ active, faces, overflow }));
+  }
+  await add.press("Escape");
+  await members.waitFor({ state: "detached" });
+  await focus(memberButton);
+  await button("搜索历史").click();
+  await search.waitFor();
+  await focus(search);
+  await search.press("Escape");
+  await search.waitFor({ state: "hidden" });
   const sidebar = button("频道侧栏");
   await sidebar.press("Enter");
   const tabs = page.getByRole("navigation", { name: "频道侧栏" });

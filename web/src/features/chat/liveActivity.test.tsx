@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { MotionConfig } from "motion/react";
+import type { DirectChat } from "../../api/types";
+import { DirectActivity } from "./DirectActivity";
 import { eventKey, useEvents } from "../../api/events";
 import { holdDialogExit, stubDialogMethods } from "../../test/dialog";
 import { MemberWork } from "../members/MemberWork";
@@ -758,4 +761,122 @@ it("流式生成阶段不启用消息正文 HoverCard", () => {
   fireEvent.pointerEnter(link, { pointerType: "mouse", buttons: 0 });
   act(() => vi.advanceTimersByTime(400));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("保持 Markdown 链接和代码完整，不把超链接的开头先变成可点击地址", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  const view = render(<LiveActivity {...props} activity={send(1, { text: "我" })} />);
+  view.rerender(<LiveActivity {...props} activity={send(2, { text: "先看" })} />);
+  const attachment = props.path + "/attachments/a1/content";
+  view.rerender(<LiveActivity {...props} activity={send(3, { text: " [资料](" + attachment + ") 和 `go test`" })} />);
+  expect(screen.getByRole("button", { name: "资料" })).toBeVisible();
+  expect(screen.getByText("go test").tagName).toBe("CODE");
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.getByRole("paragraph")).toHaveTextContent("我先看 资料 和 go test");
+});
+
+it("运行中启用减少动态效果时立即补齐余下的文字", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  function frame(sequence: number, reduce: boolean) {
+    return <MotionConfig reducedMotion={reduce ? "always" : "never"}>
+      <LiveActivity {...props} activity={send(sequence, { text: sequence === 1 ? "我" : "还在检查" })} />
+    </MotionConfig>;
+  }
+  const view = render(frame(1, false));
+  view.rerender(frame(2, false));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我$/);
+  view.rerender(frame(2, true));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我还在检查$/);
+  view.rerender(frame(2, false));
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我还在检查$/);
+});
+
+it("私聊轮次变化后直接显示新快照，旧增量不能跨轮补上", async () => {
+  vi.useFakeTimers();
+  const chat: DirectChat = {
+    id: "a", title: "工作记录", bot_id: "bot", bot_name: "小林", bot_avatar: { shape: "cloud", tint: "blue" },
+    created_at: "2026-12-26", updated_at: "2026-12-26", unread: 0,
+  };
+  const receive = vi.fn()
+    .mockResolvedValueOnce(Response.json({ turn_id: "one", state: "running", text: "我" }))
+    .mockResolvedValueOnce(Response.json({ turn_id: "one", state: "running", text: "我正在检查" }))
+    .mockResolvedValueOnce(Response.json({ turn_id: "two", state: "running", text: "我正在检查新任务" }));
+  vi.stubGlobal("fetch", receive);
+  const page = (revision: number) => <DirectActivity chat={chat} messages={[]} revision={revision}
+    visible refresh={vi.fn()} onPreview={vi.fn()} />;
+  const view = render(page(1));
+  await act(async () => {});
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我$/);
+  await act(async () => view.rerender(page(2)));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我$/);
+  await act(async () => view.rerender(page(3)));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我正在检查新任务$/);
+  act(() => vi.advanceTimersByTime(300));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^我正在检查新任务$/);
+});
+
+it("流式短回复保留完整句意，未收到句尾时也会按时显示", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  const view = render(<LiveActivity {...props} activity={send(1, { text: "我" })} />);
+  view.rerender(<LiveActivity {...props} activity={send(2, { text: "还没" })} />);
+  const body = screen.getByRole("paragraph");
+  expect(body).toHaveTextContent(/^我$/);
+  view.rerender(<LiveActivity {...props} activity={send(3, { text: "确认。" })} />);
+  expect(body).toHaveTextContent(/^我还没确认。$/);
+  view.rerender(<LiveActivity {...props} activity={send(4, { text: "等待回复" })} />);
+  act(() => vi.advanceTimersByTime(260));
+  expect(body).toHaveTextContent(/^我还没确认。等待回复$/);
+});
+
+it("频道增量按词出现，慢速不拆字素，快批次及时追上", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  const start = "我们正在检查完整的回复内容和目前的运行状态，";
+  const view = render(<LiveActivity {...props} activity={send(1, { text: start })} />);
+  const body = screen.getByRole("paragraph");
+  act(() => vi.advanceTimersByTime(180));
+  view.rerender(<LiveActivity {...props} activity={send(2, { text: "hello world" })} />);
+  expect(body.textContent?.trim()).toBe(start + "hello");
+  act(() => vi.advanceTimersByTime(800));
+  view.rerender(<LiveActivity {...props} activity={send(3, { text: "👩‍💻ab" })} />);
+  expect(body.textContent).toBe(start + "hello world👩‍💻");
+  act(() => vi.advanceTimersByTime(260));
+  const batch = "一起核对所有结果".repeat(8);
+  view.rerender(<LiveActivity {...props} activity={send(4, { text: batch })} />);
+  expect(body).toHaveTextContent("一起核对");
+  act(() => vi.advanceTimersByTime(260));
+  expect(body.textContent).toBe(start + "hello world👩‍💻ab" + batch);
+});
+
+it("总结按句出现，文本重写和状态切换立即取消旧尾段", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  const view = render(<LiveActivity {...props} activity={send(1, { text: "总结：" })} />);
+  view.rerender(<LiveActivity {...props} activity={send(2, { text: "操作已完成。仍在核对" })} />);
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^总结：操作已完成。$/);
+  view.rerender(<LiveActivity {...props} activity={send(3, { replace: true, text: "总结：需修改" })} />);
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^总结：需修改$/);
+  view.rerender(<LiveActivity {...props} activity={send(4, { text: "内容" })} />);
+  expect(screen.getByRole("paragraph")).not.toHaveTextContent("内容");
+  view.rerender(<LiveActivity {...props} activity={send(5, { phase: "checking_receipt" })} />);
+  act(() => vi.advanceTimersByTime(500));
+  expect(screen.getByRole("paragraph")).toHaveTextContent(/^总结：需修改内容$/);
+});
+
+it("长文的两次增量连成一句，等待期间不拆开未完成的后半句", () => {
+  vi.useFakeTimers();
+  const send = liveRun();
+  const initial = "这段结果已经通过测试。".repeat(14);
+  const view = render(<LiveActivity {...props} activity={send(1, { text: initial })} />);
+  view.rerender(<LiveActivity {...props} activity={send(2, { text: "接下来" })} />);
+  act(() => vi.advanceTimersByTime(80));
+  expect(screen.getByRole("paragraph").textContent).toBe(initial);
+  view.rerender(<LiveActivity {...props} activity={send(3, { text: "继续测试。最后" })} />);
+  expect(screen.getByRole("paragraph").textContent).toBe(initial + "接下来继续测试。");
+  act(() => vi.advanceTimersByTime(180));
+  expect(screen.getByRole("paragraph").textContent).toBe(initial + "接下来继续测试。最后");
 });

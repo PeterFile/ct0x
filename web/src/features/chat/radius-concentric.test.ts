@@ -188,7 +188,7 @@ describe("core shell, chat, inbox, and trace concentric border radii", () => {
     expect(extractCssBlock(richInput, ".composer-token")).toContain("border-radius: var(--radius-sm);");
   });
 
-  it("enforces concentric radii on composer-popover, question-card, channel-search-popover, and trace dialog", () => {
+  it("enforces concentric radii on composer-popover, question-card, history results, and trace dialog", () => {
     const popover = readCss("features/chat/composer-popover.css");
     expect(extractCssBlock(popover, ".composer-popover")).toContain("border-radius: var(--radius-card);");
     expect(extractCssBlock(popover, ".composer-popover-items")).toContain("padding: 5px;");
@@ -211,14 +211,9 @@ describe("core shell, chat, inbox, and trace concentric border radii", () => {
     const narrowQuestion = questionCard.match(/@container\s*\(max-width:\s*300px\)\s*\{[\s\S]*?\n\}/);
     expect(narrowQuestion?.[0]).toContain(".question-card .question-form { padding: 8px; }");
 
-    const shell = readCss("shell/shell.css");
-    const searchPopover = extractCssBlock(shell, ".channel-search-popover");
-    expect(searchPopover).toContain("padding: 5px;");
-    expect(searchPopover).toContain("border: var(--border-strong);");
-    expect(searchPopover).toContain("border-radius: var(--radius-card);");
-    expect(extractCssBlock(shell, ".channel-search-popover button")).toContain(
-      "border-radius: calc(var(--radius-card) - 6px);",
-    );
+    const history = readCss("features/chat/history-search.css");
+    expect(extractCssBlock(history, ".history-hit")).toContain("border-radius: var(--radius-sm);");
+    expect(extractCssBlock(history, ".history-excerpt mark")).toContain("border-radius: var(--radius-xs);");
 
     const trace = readCss("features/trace/trace.css");
     expect(extractCssBlock(trace, ".trace-dialog")).toContain("border-radius: var(--radius-modal);");

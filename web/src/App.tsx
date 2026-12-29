@@ -3,7 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import { api, channelPath, pendingWrites, projectPath, readLocal, removeLocal, request, streamKey, subscribeJournal, writeLocal } from "./api/client";
 import type { Write } from "./api/client";
 import type { BranchSource } from "./api/types";
-import type { InspectionGrant, InspectionReference } from "./api/suggestions";
+import type { InspectionGrant } from "./api/suggestions";
 import { directChatsPath, directPath } from "./api/directChats";
 import { inQuestionChat } from "./api/answers";
 import { eventRevision, useEvents } from "./api/events";
@@ -17,13 +17,12 @@ import { AlertBanner } from "./ui/Alert";
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { EmptyState } from "./ui/EmptyState";
-import { Input } from "./ui/Input";
 import { moveButtonFocus } from "./ui/Tabs";
 import { useIconTips } from "./ui/useIconTips";
 import { QuotaMonitor } from "./features/accounts/QuotaMonitor";
 import { ChangeVisibility } from "./features/changes/ChangeVisibility";
 import { AppShell, journalHint } from "./shell/AppShell";
-import { useChannelSpace } from "./shell/ChannelTools";
+import { useChannelSearch } from "./shell/ChannelTools";
 import { clearSentSubarea, SubareaBar, SubareaEntry, Subareas, SubareaSplitHeader, type SubareaContext, type SubareaView } from "./features/chat/Subareas";
 import { Chat, type ComposerPosition } from "./features/chat/Chat";
 import { DeadLetters } from "./features/chat/DeadLetters";
@@ -39,10 +38,12 @@ import { captureReadingPosition, sourcePath, type MessageJump } from "./features
 import { inboxReadBody, inlineDecisionKind, summarizeInbox } from "./features/inbox/inboxData";
 import { ChannelReceipts, DecisionCard, Inbox, InboxTrigger, pendingDecisionAnswer, useDecisionReminders } from "./features/inbox/Inbox";
 import { useQuestionReceipts } from "./features/inbox/QuestionCard";
-import { Suggestions } from "./features/suggestions/Suggestions";
+import { Suggestions, type InspectionDestination } from "./features/suggestions/Suggestions";
 import { AnswerWorkspace } from "./features/inbox/AnswerWorkspace";
-import { MemberEditor, Members, Profiles } from "./features/members/People";
-import { Bots } from "./features/members/Bots";
+import { ChannelMembers } from "./features/members/ChannelMembers";
+import { MemberEditor, Profiles } from "./features/members/People";
+import { SettingsExit } from "./shell/settingsExit";
+import { Bots, type BotTarget } from "./features/members/Bots";
 import { Schedules } from "./features/schedules/Schedules";
 import { AgentDirectory } from "./features/members/ModelFields";
 import OperationsPanel from "./features/operations";
@@ -52,28 +53,36 @@ import { createSkillDrafts } from "./features/operations/skill-draft";
 import { createExperienceDrafts } from "./features/operations/experience-draft";
 import { Journal } from "./features/workspace/Journal";
 import { RemoteAccess } from "./features/workspace/RemoteAccess";
-import { messageParams, objectId, pushView, readView, viewLink, viewParams } from "./viewLink";
+import { messageParams, objectId, pushView, readView, viewIndex, viewLink, viewParams } from "./viewLink";
 import type { InboxTab } from "./features/inbox/inboxData";
 import { QuickChannel } from "./features/workspace/QuickChannel";
+import { ChannelSettings, type ChannelDraft } from "./features/workspace/ScopeSettings";
 import { ProjectTree } from "./features/workspace/ProjectTree";
 import { BranchOrigin, DirectHeader, directTitles, type DirectList } from "./features/workspace/DirectChats";
 
 const globalOperations = { usage: "工作区用量", runs: "Agent 运行日志", skills: "技能库", providers: "服务商", accounts: "账号与额度", reconcile: "核对执行结果" } as const;
 const channelOperations = { tasks: "任务", sessions: "会话", changes: "项目变更", experiences: "项目经验", skills: "项目技能", terminal: "终端" } as const;
-const contextPanels = { members: "成员", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
+const contextPanels = { members: "频道设置", member: "成员历史", history: "搜索历史", decisions: "本频道待决" } as const;
 const channelPanels = { ...contextPanels, ...channelOperations };
 const sidebarPanels = ["tasks", "members", "sessions", "terminal", "changes", "experiences", "skills"] as const;
 type SidebarPanel = typeof sidebarPanels[number];
 type OperationsSection = keyof typeof globalOperations | keyof typeof channelOperations;
 type OperationsProps = PanelContext & { navigation?: ReactNode; section: OperationsSection; onClose?: () => void; closeLabel?: string };
 type ActivePanel = keyof typeof channelPanels;
-type GlobalPage = "schedules" | "bots" | "profiles" | "journal" | "remote" | keyof typeof globalOperations;
+type GlobalPage = "schedules" | "profiles" | "journal" | "remote" | keyof typeof globalOperations;
 type Selection = { projectId?: string; directId?: string; subareaId?: string; channels: Record<string, string> };
 type Target = MessageJump & { path: string; subareaId?: string };
 const selectionKey = "aw:v1:selection";
 const subareaViewKey = "aw:v1:subarea-view";
 const emptyMembers: Member[] = [];
 const emptyDecisions: ReadonlyMap<string, Decision> = new Map();
+
+function botTarget(params: URLSearchParams): BotTarget | undefined {
+  const id = params.get("bot");
+  if (!id) return;
+  if (id === "new" || id === "copy") return { kind: id };
+  return { kind: params.has("doc") ? "documents" : "edit", id };
+}
 
 function readSubareaView(): SubareaView {
   return readLocal<unknown>(subareaViewKey, "full") === "split" ? "split" : "full";
@@ -111,15 +120,10 @@ function selectScope(current: Selection, { scope, source }: ReturnType<typeof re
 const singleLayout = "(width < 44rem)";
 const splitLayout = "(width < 70rem)";
 const threePaneLayout = "(width < 86rem)";
-const compactSearchLayout = "(width < 56rem)";
 
 function layoutCapacity(threePanes: boolean) {
   if (window.matchMedia?.(singleLayout).matches) return "single";
   return window.matchMedia?.(threePanes ? threePaneLayout : splitLayout).matches ? "split" : "full";
-}
-
-function compactSearchCapacity() {
-  return Boolean(window.matchMedia?.(compactSearchLayout).matches);
 }
 
 function subscribeLayout(onChange: () => void) {
@@ -128,12 +132,6 @@ function subscribeLayout(onChange: () => void) {
   return () => {
     for (const query of media) query?.removeEventListener("change", onChange);
   };
-}
-
-function subscribeCompactSearch(onChange: () => void) {
-  const media = window.matchMedia?.(compactSearchLayout);
-  media?.addEventListener("change", onChange);
-  return () => { media?.removeEventListener("change", onChange); };
 }
 
 const operationEvents: Record<OperationsSection, readonly EventType[]> = {
@@ -167,18 +165,24 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(subareaViewKey, next);
     setSubareaViewState(next);
   }, []);
-  const [page, setPage] = useState<GlobalPage | undefined>(initial.page);
-  const [memberActions, setMemberActions] = useState<HTMLDivElement | null>(null);
+  const [page, setPage] = useState<GlobalPage | undefined>(initial.page === "bots" ? undefined : initial.page);
+  const [bot, setBot] = useState(() => initial.page === "bots" ? botTarget(viewParams()) : undefined);
+  const [botVisit, visitBot] = useReducer((value: number) => value + 1, Number(initial.page === "bots"));
+  const botExit = useRef<((leave: () => void) => void) | null>(null);
+  const botTrigger = useRef<Element | null>(null);
+  const botLink = useRef<{ params: URLSearchParams; index: number } | undefined>(undefined);
+  const [catalogVisit, revisitCatalog] = useReducer((current: number) => current + 1, 0);
+  const [membersPath, setMembersPath] = useState<string>();
   const manageChannel = useRef<(channel: Channel) => void>(null);
   const [panel, setPanel] = useState<ActivePanel | undefined>(initial.panel);
   const [experienceEntry, setExperienceEntry] = useState<(ExperiencePage & { path: string; ticket: number })>();
-  const [requestedPane, setPane] = useState<"list" | "chat" | undefined>(directId || selection.projectId || initial.panel ? undefined : "list");
+  const [requestedPane, setPane] = useState<"list" | "chat" | undefined>(initial.page === "bots" ? bot ? "chat" : "list" : directId || selection.projectId || initial.panel ? undefined : "list");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const sidebarToggle = useRef<HTMLButtonElement>(null);
   const focusSidebar = useRef(false);
   const [jump, setJump] = useState<Target | undefined>(() => initial.source && sourceTarget(initial.source, 1));
-  const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement; report?: InspectionReference }>();
+  const [suggestions, setSuggestions] = useState<{ trigger: HTMLButtonElement }>();
   const [deadLetters, setDeadLetters] = useState<{ path: string; trigger: HTMLButtonElement; messageId?: string }>();
   const deadLetterButton = useRef<HTMLButtonElement>(null);
   const noticeOrigin = useRef<{ path: string; task: string; message: string } | null>(null);
@@ -211,19 +215,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const [subareaChannel, setSubareaChannel] = useState("");
   const [removedScopes, markRemoved] = useReducer((current: ReadonlySet<string>, path: string) => new Set(current).add(path), new Set<string>());
   const ticket = useRef(initial.source ? 1 : 0);
-  const historyInput = useRef<HTMLInputElement>(null);
+  const [channelDrafts] = useState(() => new Map<string, ChannelDraft>());
   const [historySessions] = useState(() => new Map<string, HistorySession>());
-  const [searchInput, setSearchInput] = useState("");
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [searchRequest, setSearchRequest] = useState<{ path: string; term: string; ticket: number }>();
-  const searchComposing = useRef(false);
-  const searchDebounce = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const searchContext = useRef<{ path: string; panel?: ActivePanel; page?: GlobalPage; inlineSearch: boolean }>({ path: "", inlineSearch: false });
   const [local, invalidate] = useReducer((current: Record<string, number>, type: EventType | "reset" | "workspace") => ({ ...current, [type]: (current[type] ?? 0) + 1 }), {});
   const [journalRevision, updateJournal] = useReducer((current: number) => current + 1, 0);
   const capacity = useSyncExternalStore(subscribeLayout, () => layoutCapacity(Boolean(panel && subareaView === "split" && selection.subareaId)));
-  const compactSearch = useSyncExternalStore(subscribeCompactSearch, compactSearchCapacity);
-  const { measure, space } = useChannelSpace();
   const { changes, status, activity, activityFresh } = useEvents(!directId && selection.projectId && selection.channels[selection.projectId]
     ? { project_id: selection.projectId, channel_id: selection.channels[selection.projectId], subarea_id: selection.subareaId } : undefined);
   const projectRevision = revision("project");
@@ -271,19 +267,19 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const subareaId = selection.projectId === projectId && channelId === rememberedChannel ? selection.subareaId : undefined;
   const location = directId ? directPath(directId) : streamKey(path, subareaId);
   const mobile = capacity === "single";
-  const mainShowsChannel = Boolean(subareaView === "split" && !mobile && path && subareaId);
-  const primarySubareaId = mainShowsChannel ? undefined : subareaId;
+  const showSplitSubarea = Boolean(subareaView === "split" && !mobile && path && subareaId);
+  const primarySubareaId = showSplitSubarea ? undefined : subareaId;
   const showFullSubareaBar = Boolean(path && primarySubareaId);
-  const showSplitSubarea = Boolean(mainShowsChannel && !page);
-  const layout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
+  const workspaceLayout = capacity === "split" && !panel && !showSplitSubarea ? "full" : capacity;
+  const layout = bot && !mobile ? "full" : workspaceLayout;
   const treeFailed = Boolean(projects.error || channels.error);
   const needsProject = mobile && !jump?.source && !directId && !path && (treeFailed || availableProjects?.length === 0 || availableChannels?.length === 0);
   const pane = requestedPane ?? (needsProject ? "list" : "chat");
   const treeVisible = layout === "full" ? !sidebarCollapsed : mobile ? pane === "list" : drawerOpen;
 
   useLayoutEffect(() => {
-    if (layout !== "split" || page) setDrawerOpen(false);
-  }, [layout, page]);
+    if (layout !== "split") setDrawerOpen(false);
+  }, [layout]);
 
   useLayoutEffect(() => {
     if (!focusSidebar.current) return;
@@ -302,29 +298,50 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     }
   }
 
-  const inlineSearch = !mobile && !compactSearch && space !== "narrow";
+  const channelVisible = !!path && !page && !bot && !inbox && !drawerOpen && (!mobile || pane === "chat");
+  const membersOpen = membersPath === path && channelVisible && (!mobile || !panel);
+  useLayoutEffect(() => {
+    if (!membersOpen && membersPath) setMembersPath(undefined);
+  }, [membersOpen, membersPath]);
+
+  function openMembers() {
+    setDrawerOpen(false);
+    setPane("chat");
+    if (mobile) closeContext();
+    setMembersPath(path);
+  }
+
+  const historyOpen = !!path && panel === "history";
+  const { historyInput, openSearch, closeSearch } = useChannelSearch(
+    channelVisible && !membersOpen && (!mobile || !panel || historyOpen),
+    historyOpen,
+    open => {
+      setFocusedMember(undefined);
+      setPanel(open ? "history" : undefined);
+      setPane("chat");
+    },
+  );
   const tasks = useCatalog<Task>(path ? path + "/tasks" : "", revision("task", scope) + revision("turn", scope) + revision("decision", scope));
   const taskById = useMemo(() => new Map(tasks.data?.map(task => [task.id, task])), [tasks.data]);
   const runTargets = useRunTargets(!scopeArchived && !page ? scope : undefined,
     revision("turn", scope) + revision("task", scope) + Number(status === "live"), status === "offline");
   const activeTask = subareaId ? taskById.get(subareaId) : undefined;
   const sidebarPage = panel === "decisions" ? "tasks" : panel;
-  const scopedPage = !page && path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
-  const contextPanel = !page && panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
+  const scopedPage = path && sidebarPage && sidebarPage in channelOperations ? sidebarPage as keyof typeof channelOperations : undefined;
+  const contextPanel = panel && panel in contextPanels ? panel as keyof typeof contextPanels : undefined;
   const workspace = useQuery<Workspace>(`${api}/workspace`, (local.reset ?? 0) + (local.workspace ?? 0));
   const members = useCatalog<Member>(path ? `${path}/members?include_left=true` : "", revision("member", scope));
-  const memberPanel = panel === "members";
+  const settingsPanel = panel === "members";
   const [editingAgent, setEditingAgent] = useState<{ path: string; id: string }>();
-  const [selectedSchedule, selectSchedule] = useState<string | InspectionGrant>();
-  const [documentTarget, setDocumentTarget] = useState<{ bot: { id: string; name: string }; memory?: boolean; trigger: Element | null }>();
+  const [scheduleEntry, setScheduleEntry] = useState<string | InspectionGrant>();
   const editMember = !scopeArchived && editingAgent?.path === path
     ? members.data?.find(item => item.id === editingAgent.id && item.status === "active") : undefined;
-  const loadMembers = memberPanel || !!editMember;
+  const loadMembers = membersOpen || !!editMember;
   const activeMember = panel === "member" && focusedMember?.path === path
     ? members.data?.find(item => item.id === focusedMember.member.id) ?? focusedMember.member : undefined;
-  const profiles = useCatalog<AgentProfile>(page === "profiles" || memberPanel ? `${api}/agent-profiles` : "", revision("agent_profile"));
+  const profiles = useCatalog<AgentProfile>(page === "profiles" || membersOpen ? `${api}/agent-profiles` : "", revision("agent_profile"));
   const providerRevision = revision("provider");
-  const providers = useQuery<ProviderStatus[]>(page === "profiles" || page === "bots" || loadMembers ? `${api}/providers` : "", providerRevision);
+  const providers = useQuery<ProviderStatus[]>(page === "profiles" || bot || loadMembers ? `${api}/providers` : "", providerRevision);
   const decisionRevision = revision("decision") + bindingRevision + revision("channel");
   const receiptRevision = decisionRevision + revision("turn") + revision("delivery");
   const directMessageRevision = revision("direct_chat", { entity_id: directId });
@@ -399,42 +416,54 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     writeLocal(selectionKey, next);
   }, [projectId, channelId, rememberedChannel, selection]);
 
-  function cancelSearch() {
-    if (searchDebounce.current !== undefined) {
-      clearTimeout(searchDebounce.current);
-      searchDebounce.current = undefined;
-    }
-  }
-
   useLayoutEffect(() => {
-    searchContext.current = { path, panel, page, inlineSearch };
-  }, [path, panel, page, inlineSearch]);
-
-  useLayoutEffect(() => {
-    cancelSearch();
-    searchComposing.current = false;
-    setSearchInput(historySessions.get(path)?.input ?? "");
-    setSearchFocused(false);
-  }, [path, inlineSearch, historySessions]);
-
-  useEffect(() => {
-    cancelSearch();
-  }, [page, panel]);
-
-  useLayoutEffect(() => {
-    if (!documentTarget || page === "bots") return;
-    const { trigger } = documentTarget;
-    if (!page && trigger instanceof HTMLElement && trigger.isConnected && !trigger.closest("[hidden]")) {
+    if (bot || page) return;
+    const trigger = botTrigger.current;
+    botTrigger.current = null;
+    if (trigger instanceof HTMLElement && trigger.isConnected && !trigger.closest("[hidden]")) {
       trigger.focus({ preventScroll: true });
     }
-    setDocumentTarget(undefined);
-  }, [documentTarget, page]);
+  }, [bot, page]);
+
+  function checkBotExit(next: () => void) {
+    if (!botExit.current) return next();
+    setPage(undefined);
+    if (mobile) setPane("chat");
+    botExit.current(next);
+  }
+
+  function openBot(target: BotTarget) {
+    const trigger = document.activeElement;
+    function show() {
+      botLink.current = undefined;
+      botTrigger.current = trigger;
+      setPage(undefined);
+      setBot(target);
+      visitBot();
+      setDrawerOpen(false);
+      setPane("chat");
+    }
+    checkBotExit(show);
+  }
+
+  function closeBot() {
+    setBot(undefined);
+    if (mobile) setPane("list");
+    else if (workspaceLayout === "split") setDrawerOpen(true);
+    else setSidebarCollapsed(false);
+  }
+
+  function leaveBot(next: () => void) {
+    function leave() {
+      if (bot) closeBot();
+      next();
+    }
+    checkBotExit(leave);
+  }
 
   useEffect(() => {
     if (suggestions && page !== "schedules") setSuggestions(undefined);
   }, [page, suggestions]);
-
-  useEffect(() => cancelSearch, []);
 
   useEffect(() => subscribeJournal(updateJournal), []);
 
@@ -457,10 +486,12 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function selectChat(next: Selection, nextPane: typeof pane, target?: Target) {
+    setMembersPath(undefined);
     setDrawerOpen(false);
     if (nextPane === "list" && !mobile) setSidebarCollapsed(false);
     writeLocal(selectionKey, next);
     setSelection(next);
+    setBot(undefined);
     setPage(undefined);
     setPanel(undefined);
     setFocusedMember(undefined);
@@ -503,7 +534,11 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [projectId, channelId, openSubarea]);
 
   function scopeDeleted(deleted: Scope) {
-    markRemoved(deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id));
+    const removed = deleted.channel_id ? channelPath(deleted) : projectPath(deleted.project_id);
+    markRemoved(removed);
+    for (const path of channelDrafts.keys()) {
+      if (path === removed || path.startsWith(removed + "/")) channelDrafts.delete(path);
+    }
     invalidate("reset");
     const channelsByProject = { ...selection.channels };
     if (!deleted.channel_id || channelsByProject[deleted.project_id] === deleted.channel_id) delete channelsByProject[deleted.project_id];
@@ -524,15 +559,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setSelection(next);
   }
 
-  function showWorkspace(next: typeof pane) {
-    if (next === "list") {
-      setSidebarCollapsed(false);
-      setDrawerOpen(mainShowsChannel && capacity === "split");
+  function returnToWorkspace() {
+    if (page) {
+      setPage(undefined);
+      return;
     }
-    setPane(next);
-    setPage(undefined);
-    setPanel(undefined);
-    setFocusedMember(undefined);
+    setPane("chat");
+    closeContext();
     setJump(undefined);
     setMention(undefined);
   }
@@ -558,7 +591,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     else {
       const params = viewParams();
       params.delete("inbox");
-      history.replaceState(null, "", viewLink(params));
+      history.replaceState({ awIndex: viewIndex() }, "", viewLink(params));
       setInbox(undefined);
     }
   }
@@ -571,7 +604,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       history.go(1 - depth);
       return;
     }
-    history.replaceState(null, "", viewLink(new URLSearchParams()));
+    history.replaceState({ awIndex: viewIndex() }, "", viewLink(new URLSearchParams()));
     restored.current = true;
     setOrigins([...origins, { selection, pane, panel, page, path: directId ? location : path, focusedMember, prior: inbox.prior, restorePosition: captureReadingPosition(location) }]);
     setInbox(undefined);
@@ -600,28 +633,40 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   const linkedPanel = panel === "member" ? "members" : panel;
+  function workspaceParams() {
+    if (bot) {
+      if (botLink.current) return botLink.current.params;
+      const params = new URLSearchParams({ page: "bots", bot: "id" in bot ? bot.id : bot.kind });
+      if (directId) params.set("direct", directId);
+      if (bot.kind === "documents") params.set("doc", bot.memory ? "memory" : "user");
+      return params;
+    }
+    return !linkedPanel && jump?.source ? messageParams(jump.source) : panelParams(linkedPanel, projectId, channelId, directId);
+  }
   const source = !page && !linkedPanel ? jump?.source : undefined;
-  const route = page ? "page=" + page : linkedPanel ? "panel=" + linkedPanel :
+  const route = page ? "page=" + page : bot ? "bot=" + botVisit : linkedPanel ? "panel=" + linkedPanel :
     source ? messageParams(source).toString() : directId ? "direct=" + directId : "";
   const lastRoute = useRef(route);
   useLayoutEffect(() => {
     const changed = lastRoute.current !== route;
     lastRoute.current = route;
     if (inbox) return;
-    const params = source ? messageParams(source) : panelParams(page ? undefined : linkedPanel, projectId, channelId, directId);
+    if (page && bot && readView().page === "bots") botLink.current = { params: viewParams(), index: viewIndex() };
+    const params = page ? panelParams(undefined, projectId, channelId, directId) : workspaceParams();
     if (page) params.set("page", page);
     if (restored.current) {
       restored.current = false;
-      if (!page && !readView().inbox) history.replaceState(history.state, "", viewLink(params));
+      if (!page && !bot && !readView().inbox) history.replaceState(history.state, "", viewLink(params));
     } else if (changed) {
       pushView(params);
-    } else if (linkedPanel && !page && channelId && readView().panel === linkedPanel) {
+    } else if (linkedPanel && !page && !bot && channelId && readView().panel === linkedPanel) {
       const url = viewLink(params);
       if (url !== window.location.pathname + window.location.search + window.location.hash) history.replaceState(history.state, "", url);
     }
-  }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source]);
+  }, [route, inbox, linkedPanel, page, projectId, channelId, directId, source, catalogVisit]);
 
   useLayoutEffect(() => {
+    const index = viewIndex();
     function back() {
       if (afterHistoryStep.current) {
         const jump = afterHistoryStep.current;
@@ -639,22 +684,36 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setInbox(undefined);
         return;
       }
-      if (origins.length && !page) {
+      if (origins.length && !page && !bot) {
         restored.current = true;
         returnFromInbox();
         return;
       }
-      if (page === view.page && linkedPanel === view.panel && directId === view.direct && !view.scope && !view.source && !jump?.source) return;
+      const params = viewParams();
+      const sameCatalog = page === "profiles" && page === view.page && index !== viewIndex();
+      const settings = view.page && view.page !== "bots" ? view.page : undefined;
+      const returning = page && !settings && workspaceParams().toString() === params.toString();
+      if (!bot && !sameCatalog && page === view.page && directId === view.direct &&
+          (page || linkedPanel === view.panel && !view.scope && !view.source && !jump?.source)) return;
       const next = selectScope({ ...(history.state?.awSelection ?? selection), directId: view.direct }, view);
       function apply() {
+        if (sameCatalog) revisitCatalog();
         restored.current = true;
-        cancelSearch();
+        setPage(settings);
+        setFocusedRun(undefined);
+        if (returning || settings && view.direct === directId) return;
+        const target = view.page === "bots" ? botTarget(params) : undefined;
+        setBot(target);
+        if (view.page === "bots") {
+          botLink.current = { params, index: viewIndex() };
+          visitBot();
+          setPane(target ? "chat" : "list");
+          if (view.direct === directId) return;
+        }
         setSelection(next);
         writeLocal(selectionKey, next);
-        setPage(view.page);
         setPanel(view.panel);
         setPane("chat");
-        setFocusedRun(undefined);
         setFocusedMember(undefined);
         setFocusedTask(undefined);
         setFocusedDecision(undefined);
@@ -662,22 +721,29 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setMention(undefined);
         setTaskReference(undefined);
       }
-      if (page && exit.current) {
-        let accepted = false;
-        let deferred = false;
-        exit.current(() => {
-          accepted = true;
-          if (!deferred) return apply();
-          afterHistoryStep.current = apply;
-          history.back();
-        });
-        if (!accepted) {
-          deferred = true;
-          const current = new URLSearchParams(route);
-          if (directId) current.set("direct", directId);
-          pushView(current);
-        }
-      } else apply();
+      const targetIndex = viewIndex();
+      const covered = page && !settings && !returning && bot && botLink.current?.index !== targetIndex ? botLink.current : undefined;
+      function leave() {
+        afterHistoryStep.current = apply;
+        history.go(targetIndex - viewIndex() || -1);
+      }
+      function returnToEditor() {
+        if (!covered) return leave();
+        afterHistoryStep.current = () => {
+          restored.current = true;
+          setPage(undefined);
+          checkBotExit(leave);
+        };
+        history.go(covered.index - viewIndex());
+      }
+      if (!page) {
+        if (settings || !botExit.current) return apply();
+        afterHistoryStep.current = () => checkBotExit(leave);
+      } else if (exit.current) {
+        afterHistoryStep.current = () => exit.current ? exit.current(returnToEditor) : returnToEditor();
+      } else if (covered) return returnToEditor();
+      else return apply();
+      history.go(index - targetIndex || 1);
     }
     window.addEventListener("popstate", back);
     return () => window.removeEventListener("popstate", back);
@@ -713,6 +779,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function openTask(id: string) {
+    setMembersPath(undefined);
     if (panel !== "tasks" || detailArea !== id) setFocusedTask({ id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel("tasks");
@@ -728,6 +795,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }
 
   function mentionMember(id: string) {
+    setMembersPath(undefined);
     setMention({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
     setFocusedMember(undefined);
     setPanel(undefined);
@@ -749,63 +817,6 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     setPanel(undefined);
     setFocusedMember(undefined);
     setJump({ path, subareaId: primarySubareaId, id, ticket: ++ticket.current });
-  }
-
-  function runSearch(targetPath: string, term: string) {
-    const current = searchContext.current;
-    if (!targetPath || !current.inlineSearch || current.page || current.path !== targetPath) return;
-    setSearchFocused(false);
-    const sessionPage = historySessions.get(targetPath)?.page;
-    if (current.panel === "history" && sessionPage?.search === term && !sessionPage.cursors.length) return;
-    setFocusedMember(undefined);
-    setPanel("history");
-    setPane("chat");
-    setSearchRequest({ path: targetPath, term, ticket: ++ticket.current });
-  }
-
-  function scheduleSearch(targetPath: string, next: string) {
-    cancelSearch();
-    const term = next.trim();
-    if (!term) {
-      if (next) historySessions.set(targetPath, { input: next });
-      else historySessions.delete(targetPath);
-      setSearchRequest(current => current?.path === targetPath ? undefined : current);
-      setPanel(current => current === "history" ? undefined : current);
-      if (document.activeElement === historyInput.current) setSearchFocused(true);
-      return;
-    }
-    searchDebounce.current = setTimeout(() => {
-      searchDebounce.current = undefined;
-      runSearch(targetPath, term);
-    }, 200);
-  }
-
-  function submitSearch(value = searchInput) {
-    if (!path) return;
-    cancelSearch();
-    historySessions.set(path, { ...historySessions.get(path), input: value });
-    setSearchFocused(false);
-    setFocusedMember(undefined);
-    setPanel("history");
-    setPane("chat");
-    setSearchRequest({ path, term: value.trim(), ticket: ++ticket.current });
-  }
-
-  function clearSearch() {
-    cancelSearch();
-    if (path) historySessions.delete(path);
-    setSearchInput("");
-    setSearchRequest(undefined);
-    setSearchFocused(false);
-    if (panel === "history") closeContext();
-    historyInput.current?.focus({ preventScroll: true });
-  }
-
-  function closeSearch() {
-    cancelSearch();
-    closeContext();
-    if (inlineSearch) historyInput.current?.focus({ preventScroll: true });
-    setSearchFocused(false);
   }
 
   function closeContext() {
@@ -850,14 +861,13 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     ...(Operations ? Object.entries(globalOperations).map(([id, label]) => ({ id: id as keyof typeof globalOperations, label })) : []),
     { id: "remote", label: "远程访问" },
     { id: "schedules", label: "定时工作" },
-    { id: "bots", label: "Bot 管理" },
     { id: "profiles", label: "预设模板" },
-    { id: "journal", label: "写入待确认", reminder: queued ? String(queued) : undefined },
+    ...(queued || page === "journal" ? [{ id: "journal" as const, label: "写入待确认", reminder: queued ? String(queued) : undefined }] : []),
   ];
 
-  const operations = Operations && (page && page in globalOperations ? page as OperationsSection : scopedPage);
-  const operationScope = operations === "changes" ? { project_id: projectId } : scope;
-  const sessionRevision = operations === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
+  const workspaceSection = page && page in globalOperations ? page as keyof typeof globalOperations : undefined;
+  const operationScope = scopedPage === "changes" ? { project_id: projectId } : scope;
+  const sessionRevision = scopedPage === "sessions" ? projectRevision + channelRevision + Number(status === "live") : 0;
   const total = scopeArchived || decisions.error ? 0 : channelItems.length;
   const pending = total ? channelDecisions.length : 0;
   const pendingLabel = total ? `${pending} 项可答` : undefined;
@@ -891,17 +901,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   }, [sidebarPage]);
   const navigation = sidebarOpen && <nav ref={sidebarNavigation} className="channel-tabs" aria-label="频道侧栏" onKeyDown={moveButtonFocus}>
     {sidebarPanels.map(key => {
-      const label = key === "members" ? "频道管理" : channelPanels[key];
+      const label = channelPanels[key];
       const scopeLabel = mobile && sidebarPage === key && channel ? `#${channel.name} ` : "";
       return <Button type="button" key={key} variant="icon" aria-label={label}
-        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "成员" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
+        data-tip={sidebarPage === key ? undefined : key === "tasks" ? "任务" : key === "members" ? "设置" : key === "sessions" ? "会话" : key === "terminal" ? "终端" : key === "changes" ? "变更" : key === "experiences" ? "经验" : "技能"} aria-pressed={sidebarPage === key}
         aria-description={key === "tasks" ? pendingLabel : undefined} onClick={event => {
           if (sidebarPage !== key) {
             restoreNavigation.current = document.activeElement === event.currentTarget;
             showSidebar(key);
           }
         }}>
-        <Icon name={key} size={16} />
+        <Icon name={key === "members" ? "settings" : key} size={16} />
         {sidebarPage === key && <span className="channel-tab-label">{scopeLabel}{label}</span>}
         {key === "tasks" && pending > 0 && (sidebarPage !== "tasks" || !countVisible || !!unconfirmed) &&
           <span className="channel-tab-count" aria-hidden="true">可答 {pending}</span>}
@@ -927,28 +937,28 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         focused={focusedDecision?.id === decision.id && focusedDecision.version === decision.version} onAnswer={refreshDecisions} />)}
     </div>}
   </> : null;
-  const entryTicket = operations === "tasks" ? focusedTask?.ticket : operations === "experiences" ? experiencePage?.ticket : "";
-  const taskProject = directId ? undefined : project && { ...project, revision: projectRevision, defaultMemberID: channel?.default_chat_member_id };
-  const operationPanel = Operations && operations ? <Operations key={`${operations}:${page ? "" : path}:${entryTicket}`} section={operations}
-    experiencePage={experiencePage} onShare={shares.record}
-    navigation={page || !sidebarOpen ? undefined : navigation} decisionGroup={operations === "tasks" ? decisionGroup : undefined}
-    receiptGroup={operations === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
-      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
-    focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
-    scope={page ? undefined : scope}
-    projectName={page ? undefined : project?.name}
-    archivedScope={!page && scopeArchived ? project?.archived_at ? "project" : "channel" : undefined}
-    members={page ? emptyMembers : members.data ?? emptyMembers}
-    onTaskVisible={operations === "tasks" ? setDetailArea : undefined}
-    focusedTask={operations === "tasks" ? focusedTask?.id : undefined}
-    focusedRun={operations === "runs" ? focusedRun : undefined}
-    focusedChange={operations === "changes" && focusedChange?.path === path ? focusedChange : undefined}
-    onClearFocusedChange={operations === "changes" ? () => setFocusedChange(undefined) : undefined}
-    taskDecisions={operations === "tasks" && !scopeArchived ? [
-      ...(decisions.error ? [] : channelItems), ...(answers ?? []),
-    ] : undefined}
-    sessionTasks={operations === "sessions" ? taskById : undefined}
-    attemptSubject={operations === "reconcile" ? attempt => {
+  function acceptSuggestion() {
+    invalidate("task");
+    invalidate("message");
+  }
+
+  function locateSuggestion({ project_id, channel_id, task_id, message_id }: InspectionDestination) {
+    setSuggestions(undefined);
+    leaveBot(() => {
+      navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
+      if (task_id && !message_id) {
+        setFocusedTask({ id: task_id, ticket: ++ticket.current });
+        setPanel("tasks");
+      }
+    });
+  }
+
+  const onMessageJump: PanelContext["onMessageJump"] = origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
+    navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id);
+  const workspacePanel = workspaceSection ? <Operations section={workspaceSection} members={emptyMembers}
+    focusedRun={workspaceSection === "runs" ? focusedRun : undefined}
+    usageConnecting={workspaceSection === "usage" && initial.page === "usage" && status === "connecting" && typeof EventSource !== "undefined"}
+    attemptSubject={workspaceSection === "reconcile" ? attempt => {
       const local = attempt.project_id === projectId && attempt.channel_id === channelId;
       return {
         project: availableProjects?.find(item => item.id === attempt.project_id)?.name,
@@ -956,23 +966,44 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         actor: local ? members.data?.find(item => item.id === attempt.actor_id)?.name : undefined,
       };
     } : undefined}
+    skillDrafts={skillDrafts} revision={operationEvents[workspaceSection].reduce((total, type) => total + revision(type), 0)}
+    request={request} onMessageJump={origin => leaveBot(() => onMessageJump(origin))} /> : null;
+  const entryTicket = scopedPage === "tasks" ? focusedTask?.ticket : scopedPage === "experiences" ? experiencePage?.ticket : "";
+  const taskProject = directId ? undefined : project && { ...project, revision: projectRevision, defaultMemberID: channel?.default_chat_member_id };
+  const operationPanel = scopedPage ? <Operations key={`${scopedPage}:${path}:${entryTicket}`} section={scopedPage}
+    experiencePage={experiencePage} onShare={shares.record}
+    navigation={navigation} decisionGroup={scopedPage === "tasks" ? decisionGroup : undefined}
+    receiptGroup={scopedPage === "tasks" && scope?.channel_id && hasReceipts ? <ChannelReceipts key={path} scope={scope}
+      members={members.data} revision={receiptRevision} onOrigin={reopenDecision} onOriginal={locateQuestion} onAnswer={refreshDecisions} /> : null}
+    focusedDecision={panel === "decisions" ? focusedDecision?.id : undefined}
+    scope={scope}
+    projectName={project?.name}
+    archivedScope={scopeArchived ? project?.archived_at ? "project" : "channel" : undefined}
+    members={members.data ?? emptyMembers}
+    onTaskVisible={scopedPage === "tasks" ? setDetailArea : undefined}
+    focusedTask={scopedPage === "tasks" ? focusedTask?.id : undefined}
+    focusedChange={scopedPage === "changes" && focusedChange?.path === path ? focusedChange : undefined}
+    onClearFocusedChange={scopedPage === "changes" ? () => setFocusedChange(undefined) : undefined}
+    taskDecisions={scopedPage === "tasks" && !scopeArchived ? [
+      ...(decisions.error ? [] : channelItems), ...(answers ?? []),
+    ] : undefined}
+    sessionTasks={scopedPage === "sessions" ? taskById : undefined}
     changesAccessRevision={projectRevision + channelRevision}
-    messageRevision={operations === "tasks" ? revision("message", scope) : undefined}
+    messageRevision={scopedPage === "tasks" ? revision("message", scope) : undefined}
     taskDrafts={taskDrafts} skillDrafts={skillDrafts} experienceDrafts={experienceDrafts}
     taskChannelName={channel?.name} taskProject={taskProject} loadingMembers={!members.data && !members.error}
     taskDraftTarget={primarySubareaId ? activeTask?.title ?? "当前子区" : channel?.name}
-    decisionSummary={decisionSummary} readOnly={!page && scopeArchived}
-    onDiscussTask={path && operations === "tasks" && !scopeArchived ? task => {
+    decisionSummary={decisionSummary} readOnly={scopeArchived}
+    onDiscussTask={path && scopedPage === "tasks" && !scopeArchived ? task => {
       setTaskReference({ path, task, ticket: ++ticket.current });
       setPanel(undefined);
       setPane("chat");
     } : undefined}
     onDecisionChange={refreshDecisions}
-    revision={operationEvents[operations].reduce((total, type) => total + revision(type, page || type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
-    request={request} closeLabel={scopedPage ? mobile ? "返回聊天" : "关闭详情" : undefined}
-    onClose={page ? undefined : () => setPanel(undefined)}
-    onMessageJump={origin => "direct_chat_id" in origin ? openDirect(origin.direct_chat_id, origin.message_id) :
-      navigate(origin.project_id, origin.channel_id, origin.message_id, selection.channels, origin.subarea_id)} /> : null;
+    revision={operationEvents[scopedPage].reduce((total, type) => total + revision(type, type === "agent_profile" || type === "provider" || type === "skill" ? undefined : operationScope), sessionRevision)}
+    request={request} closeLabel={mobile ? "返回聊天" : "关闭详情"}
+    onClose={closeContext}
+    onMessageJump={onMessageJump} /> : null;
 
   const answerNotice = answerIssue && <AlertBanner size="sm" variant="danger" className="ws-answer-issue"
     title={<span className="ws-answer-message">{answerIssue}</span>}
@@ -989,20 +1020,18 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         !members.data?.some(member => member.id === activeTask.assignee_member_id && member.status === "active")} />,
     onAnswer: refreshDecisions, onOpen: openSubarea, onDetails: openTask, onRefresh: () => { invalidate("task"); invalidate("message"); },
   };
-  const trimmedSearch = searchInput.trim();
-  const savedSearch = path ? historySessions.get(path)?.page : undefined;
   const contextId = path ? sidebarPage : undefined;
   const layoutSignal = `${layout}:${sidebarCollapsed}:${contextId ?? ""}:${showSplitSubarea ? "subarea" : ""}`;
   const directNavigation: DirectList = {
     chats, current: directId, error: directList.error, botRevision: revision("bot"), refresh: refreshDirect,
     projects: !projects.error && projects.revision === projectRevision ? availableProjects : undefined,
     projectRevision, providerRevision, refreshProjects: () => invalidate("project"),
-    open: openDirect, manageBots: () => { setPanel(undefined); setPage("bots"); },
+    open: openDirect, manageBots: () => openBot({ kind: "new" }),
   };
   const renderChat = (areaId: string | undefined, primary: boolean, composerOnly = false) => {
     const areaLocation = streamKey(path, areaId);
     const areaDecisions = composerOnly ? decisionsFor(areaId) : primary ? primaryDecisionsByMessage : splitDecisionsByMessage;
-    const visible = !inbox && !page && (!mobile || (pane === "chat" && !panel));
+    const visible = !inbox && !page && !bot && (!mobile || (pane === "chat" && !panel));
     if (direct) return <Chat key={`${location}:${restoredChat}`} path={location} direct={direct} directCheck={directCheck} onDirectChange={refreshDirect}
       branchList={directNavigation}
       positions={composerPositions} members={emptyMembers} visible={visible} layoutSignal={layoutSignal}
@@ -1025,7 +1054,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         setPanel("experiences");
       }}
       composerOnly={composerOnly} positions={composerPositions}
-      composerHost={primary && areaId && detailArea === areaId && operations === "tasks" ? detailFooter : null}
+      composerHost={primary && areaId && detailArea === areaId && scopedPage === "tasks" ? detailFooter : null}
       renderSubarea={areaId ? undefined : id => {
         const task = taskById.get(id);
         return task && <SubareaEntry task={task} context={subareas} />;
@@ -1036,7 +1065,7 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       policyRevision={revision("policy", scope)}
       messageRevision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)} resetRevision={changes.reset}
       inbox={summary.byPath.get(areaLocation)} onRead={markRead}
-      visible={composerOnly ? false : primary ? visible : !inbox && showSplitSubarea}
+      visible={composerOnly ? false : primary ? visible : !page && !bot && !inbox && showSplitSubarea}
       layoutSignal={layoutSignal}
       jump={!composerOnly && jump?.path === path && jump.subareaId === areaId ? jump : undefined}
       mention={!composerOnly && mention?.path === path && mention.subareaId === areaId ? mention : undefined}
@@ -1062,10 +1091,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
   const missingSource = source && !directId && !path && (treeFailed || projects.revision === projectRevision && !project ||
     channels.revision === channelRevision && !channel);
   const previous = origins.at(-1);
-  const inboxBack = previous && !page && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
+  const inboxBack = previous && <Button type="button" variant="link" className="notification-button inbox-back" onClick={() => history.back()}>
     <Icon name="back" size={16} />{previous.selection.directId ? "返回原私聊" : previous.path ? "返回原频道" : "返回项目列表"}
   </Button>;
-  const quickCreate = !page && <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
+  const quickCreate = <QuickChannel projects={availableProjects} conversations={conversations.data} removedScopes={removedScopes}
     updating={projects.revision !== projectRevision || !("revision" in conversations) || conversations.revision !== conversationRevision}
     error={projects.error || conversations.error} onRefresh={() => invalidate("project")}
     onCreated={next => {
@@ -1073,20 +1102,22 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       invalidate("channel");
       navigate(next.project_id, next.id);
     }} />;
-  const notifications = !page ? <>
+  const notifications = <>
     {treeVisible && inboxBack}
     <div className="ws-inbox-row">
-      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => openInbox()}
+      <InboxTrigger count={actionable?.length ?? 0} summary={summary} open={!!inbox} onOpen={() => leaveBot(() => openInbox())}
         unreadError={unread.error} decisionError={decisions.error} />
     </div>
     {journalItem?.reminder && <button type="button" className="notification-button ws-journal-button" aria-label={journalItem.label}
       aria-description={`${journalHint}，${journalItem.reminder} 项`}
-      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); setPanel(undefined); }}>
+      data-route="journal" aria-controls="workspace-page" onClick={() => { setFocusedRun(undefined); setPage("journal"); }}>
       <Icon name="journal" size={15} />
       <span className="inbox-trigger-label">{journalItem.label}</span>
       <span className="notification-count" role="status" aria-live="off" aria-label={`${journalItem.label}：${journalItem.reminder}`}>{journalItem.reminder}</span>
     </button>}
-  </> : null;
+  </>;
+  const expandSidebar = !treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
+    aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>;
   const shell = <AppShell settingsExit={exit} pane={pane} navigation={globalItems} layout={layout} pageId={page} contextId={contextId}
     projectsVisible={treeVisible} onDismissDrawer={toggleSidebar}
     alerts={treeAlerts}
@@ -1095,43 +1126,47 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
     onCloseSubarea={() => openSubarea(undefined)}
     status={status}
     contextLabel={scopedPage ? channelOperations[scopedPage] : undefined}
-    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); setPanel(undefined); }} onList={() => showWorkspace("list")} onChat={() => showWorkspace("chat")}
+    onNavigate={id => { setFocusedRun(undefined); setPage(id as GlobalPage); }} onChat={returnToWorkspace}
     projects={<ProjectTree onCollapse={toggleSidebar} manageChannel={manageChannel} inbox={summary} decisions={actionable} hasTaskDraft={path => hasTaskContent(taskDrafts.items.get(path + "/subareas"))}
       direct={directNavigation} quickCreate={quickCreate}
-      notifications={notifications} onOpenMembers={path ? () => showSidebar("members") : undefined} workspace={workspace.data?.name} projects={availableProjects}
+      botVisit={botVisit} onBotTarget={openBot} leaveBot={leaveBot}
+      notifications={notifications} onOpenMembers={path ? openMembers : undefined} workspace={workspace.data?.name} projects={availableProjects}
       conversations={conversations.data} conversationError={conversations.error} removedScopes={removedScopes}
-      currentSubarea={subareaId && !page ? {
+      currentSubarea={subareaId ? {
         title: activeTask?.title ?? summary.byPath.get(location)?.subarea_name ?? "子区",
         onSelect: () => openSubarea(subareaId),
       } : undefined}
       projectId={projectId} channelId={channelId} error={treeFailed} alerts={treeVisible && treeAlerts}
       onProject={id => navigate(id)} onChannel={(project, channel) => navigate(project, channel)} onMutation={invalidate} onDeleted={scopeDeleted} />}
-    page={page === "schedules" ? <Schedules selected={selectedSchedule} onSelect={selectSchedule}
+    botHome={bot && <SettingsExit.Provider value={botExit}>
+      {expandSidebar}
+      <Bots key={botVisit} target={bot} close={closeBot} providers={providers.data ?? []}
+        revision={revision("bot")} templateRevision={revision("agent_profile")}
+        onMutation={() => { invalidate("bot"); invalidate("member"); }} />
+    </SettingsExit.Provider>}
+    page={page === "schedules" ? <Schedules entry={scheduleEntry} onEntryHandled={() => setScheduleEntry(undefined)}
       openSuggestions={trigger => setSuggestions({ trigger })}
-      openInspection={(report, trigger) => setSuggestions({ report, trigger })}
+      onAccepted={acceptSuggestion} onLocate={locateSuggestion}
       botRevision={revision("bot")} projects={directNavigation.projects} projectError={projects.error}
       chats={directReady ? chats : undefined} chatError={directList.error}
       refresh={() => { refreshDirect(); invalidate("project"); }}
-      openSource={target => {
+      openSource={target => leaveBot(() => {
         if (target.direct_chat_id) refreshDirect();
         else { invalidate("channel"); invalidate("task"); }
         selectChat(sourceSelection(selection, target), "chat", sourceTarget(target, ++ticket.current));
-      }}
-      openMemory={bot => { setDocumentTarget({ bot, memory: true, trigger: document.activeElement }); setPage("bots"); }} /> :
-      page === "bots" ? <Bots providers={providers.data ?? []} initialDocuments={documentTarget?.bot} initialMemory={documentTarget?.memory}
-      revision={revision("bot")} templateRevision={revision("agent_profile")}
-      onMutation={() => { invalidate("bot"); invalidate("member"); }} /> :
-      page === "profiles" ? <Profiles profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
-      updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
+      })}
+      openMemory={item => openBot({ kind: "documents", id: item.id, memory: true })} /> :
+      page === "profiles" ? <Profiles key={catalogVisit} profiles={profiles.data} providers={providers.data ?? []} error={profiles.error}
+        updating={profiles.revision !== revision("agent_profile")} onMutation={() => invalidate("agent_profile")} /> :
       page === "remote" ? <RemoteAccess /> :
       page === "journal" ? <Journal onRefresh={updateJournal} onRetry={onRecovered}
         projects={!projects.error && projects.revision === projectRevision ? availableProjects : undefined}
         channels={availableChannels} directChats={directReady ? chats : undefined}
         decisions={decisionsReady ? decisions.data : undefined} tasks={tasks.data} members={members.data}
         onRefreshQuestions={() => { invalidate("project"); refreshQuestions(); }} questionRevision={decisionRevision + directRevision}
-        inbox={unread.error ? undefined : unread.data} /> : page ? operationPanel : null}
+        inbox={unread.error ? undefined : unread.data} /> : workspacePanel}
     notice={<>
-      {!treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
+      {!page && !treeVisible && inboxBack && <div className="ws-inbox-return">{inboxBack}</div>}
       {inbox ? <Inbox items={unresolved} count={actionable?.length ?? 0} waiting={waiting} error={decisions.error} revision={decisionRevision}
       receiptRevision={receiptRevision} messageRevision={inboxRevision} summary={summary} projects={availableProjects} loading={!unread.data} messageError={unread.error}
       focused={inbox.focused} activeTab={inbox.tab} onTab={changeInboxTab} onClose={closeInbox}
@@ -1142,95 +1177,29 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       onAnswer={refreshDecisions} feedback={answerNotice} /> : answerNotice || (reminder.items.length > 0 ? <section className="ws-decision-notice" aria-label="待决提醒">
       <div role="status">
         <Button type="button" variant="link" onMouseDown={event => event.preventDefault()}
-          onClick={() => openInbox(reminder.items[0])}>查看 {reminder.items.length} 项新待决</Button>
+          onClick={() => leaveBot(() => openInbox(reminder.items[0]))}>查看 {reminder.items.length} 项新待决</Button>
       </div>
       <Button type="button" variant="icon" aria-label="关闭待决提醒" aria-description="只收起本批提醒，事项仍可在收件箱处理"
         onMouseDown={event => event.preventDefault()} onClick={reminder.dismiss}><Icon name="close" size={15} /></Button>
     </section> : null)}
     </>}
-    header={<header className="im-chat-header" ref={measure}>
-      {!treeVisible && <Button ref={sidebarToggle} variant="icon" className="sidebar-toggle" aria-label="展开侧栏" data-tip="展开"
-        aria-expanded={false} aria-controls="project-list" onClick={toggleSidebar}><Icon name="panelLeftOpen" size={16} /></Button>}
+    header={<header className="im-chat-header">
+      {!bot && expandSidebar}
       {directId ? <DirectHeader chat={direct} /> : <div className="im-chat-summary">
         {channel ? <h2 className="channel-name"><span>{channel.name}</span></h2> : <h2>{project?.name ?? "项目"}</h2>}
         {scopeArchived && <Badge size="sm">已归档</Badge>}
       </div>}
       {showFullSubareaBar && <SubareaBar key={location} channelName={channel?.name} context={subareas} task={activeTask} onDetails={openTask} />}
       {path && <nav className="channel-nav" aria-label="频道工具">
-        {inlineSearch && <div className="channel-search-wrap" onKeyDown={event => {
-          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || searchComposing.current) return;
-          event.preventDefault();
-          event.stopPropagation();
-          cancelSearch();
-          if (panel === "history") closeSearch();
-          else if (event.target !== historyInput.current) historyInput.current?.focus({ preventScroll: true });
-          else historyInput.current?.blur();
-          setSearchFocused(false);
-        }} onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            setSearchFocused(false);
-            if (panel !== "history") cancelSearch();
-          }
-        }}>
-          <form role="search" className="channel-search-form" data-active={panel === "history" || searchFocused || undefined} onSubmit={event => {
-            event.preventDefault();
-            if (searchComposing.current) return;
-            submitSearch(searchInput);
-          }}>
-            <Input ref={historyInput} name="q" type="search" size="sm" className="channel-search-input" aria-label="搜索历史"
-              placeholder="搜索" value={searchInput} aria-description="搜索本频道和子区，空词按 Enter 查看最近消息"
-              onFocus={() => setSearchFocused(true)}
-              onClick={() => setSearchFocused(true)}
-              onCompositionStart={() => {
-                searchComposing.current = true;
-                cancelSearch();
-              }}
-              onCompositionEnd={event => {
-                searchComposing.current = false;
-                const next = event.currentTarget.value;
-                setSearchInput(next);
-                historySessions.set(path, { ...historySessions.get(path), input: next });
-                scheduleSearch(path, next);
-              }}
-              onChange={event => {
-                const next = event.currentTarget.value;
-                setSearchInput(next);
-                historySessions.set(path, { ...historySessions.get(path), input: next });
-                cancelSearch();
-                if (!searchComposing.current) scheduleSearch(path, next);
-              }}
-              trailing={searchInput || panel === "history" ?
-                <Button key="clear" type="button" variant="icon" className="channel-search-action" aria-label="清除搜索" onClick={clearSearch}><Icon name="close" size={14} /></Button> :
-                <Button key="submit" type="submit" variant="icon" className="channel-search-action" aria-label="查看最近消息"><Icon name="search" size={14} /></Button>} />
-          </form>
-          {searchFocused && panel !== "history" && <div className="channel-search-popover" role="region" aria-label="搜索建议">
-            {trimmedSearch ? <button type="button" aria-label={`立即搜索 ${trimmedSearch}`} aria-description="本频道，含子区"
-              onMouseDown={event => event.preventDefault()} onClick={() => submitSearch(searchInput)}>
-              <Icon name="search" size={14} /><span>立即搜索</span><kbd>Enter</kbd>
-            </button> :
-              <button type="button" onMouseDown={event => event.preventDefault()} onClick={() => { setSearchInput(""); submitSearch(""); }}>
-                <Icon name="journal" size={14} /><span>本频道和子区的最近消息</span><kbd>Enter</kbd>
-              </button>
-            }
-            {savedSearch && <button type="button" aria-label={`返回上次结果，${savedSearch.search || "最近消息"}`}
-              onMouseDown={event => event.preventDefault()} onClick={() => {
-              cancelSearch();
-              setSearchFocused(false);
-              setPanel("history");
-              setPane("chat");
-            }}>
-              <Icon name="back" size={14} /><span>返回上次结果</span>
-              <small>{savedSearch.search && savedSearch.search === trimmedSearch ? "接着浏览" : savedSearch.search || "最近消息"}</small>
-            </button>}
-            <p className="channel-search-hint">输入自动模糊匹配　Esc 退出</p>
-          </div>}
-        </div>}
-        <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索"
-          variant="icon" className="channel-search-trigger" aria-expanded={panel === "history"}
-          onClick={() => {
-            if (panel === "history") historyInput.current?.focus({ preventScroll: true });
-            else { setPanel("history"); setPane("chat"); }
-          }}><Icon name="search" size={16} /></Button>
+        <ChannelMembers key={`${path}:members`} path={path} channelName={channel?.name} open={membersOpen}
+          onOpenChange={open => setMembersPath(open ? path : undefined)} botRevision={revision("bot")}
+          members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
+          onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
+          catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
+          providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} />
+        <Button type="button" aria-controls="channel-context" aria-label="搜索历史" data-tip="搜索" aria-keyshortcuts="Control+f Meta+f"
+          variant="icon" className="channel-search-trigger" aria-expanded={historyOpen}
+          onClick={event => openSearch(event.currentTarget)}><Icon name="search" size={16} /></Button>
         <Button type="button" ref={deadLetterButton} variant="icon" aria-label="死信中心" data-tip="死信" aria-haspopup="dialog"
           onClick={event => setDeadLetters({ path, trigger: event.currentTarget })}><Icon name="deadLetters" size={16} /></Button>
         <Subareas key={path} context={subareas} onBrowse={() => { setSubareaChannel(path); invalidate("task"); }} />
@@ -1267,11 +1236,10 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
       <SubareaSplitHeader key={location} task={activeTask} context={subareas} onDetails={openTask} onClose={() => openSubarea(undefined)} />
       {renderChat(subareaId, false)}
     </aside> : undefined}
-    context={contextPanel === "history" && path ? <HistorySearch key={`${path}:history`} embedded={inlineSearch} path={path} members={members.data} channelName={channel?.name}
+    context={historyOpen ? <HistorySearch key={path} path={path} members={members.data} channelName={channel?.name}
       decisions={decisions.error || scopeArchived ? undefined : channelItems}
       revision={revision("message", scope)} sessions={historySessions} tasks={taskById}
-      inputRef={inlineSearch ? undefined : historyInput}
-      request={inlineSearch && searchRequest?.path === path ? searchRequest : undefined}
+      inputRef={historyInput}
       onClose={closeSearch} onJump={channelJump} onLocate={locateMessage} /> :
       scopedPage === "tasks" ? <div className="task-panel">
         {operationPanel}
@@ -1280,23 +1248,17 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         </div>}
       </div> : scopedPage ? operationPanel : contextPanel && contextPanel !== "history" && path && (contextPanel !== "member" || activeMember) ? <>
       <header className="im-context-header">
-        {memberPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
+        {settingsPanel ? navigation : contextPanel === "member" && activeMember ? <MemberWorkTitle member={activeMember} /> : <>
           <Icon name={contextPanel === "member" ? "journal" : contextPanel} />
           <h2>{contextPanels[contextPanel]}</h2>
         </>}
-        {memberPanel && <div className="member-actions" ref={setMemberActions}>
-          {channel && <Button variant="icon" type="button" data-tip="设置" aria-label="频道设置"
-            onClick={() => manageChannel.current?.(channel)}><Icon name="settings" size={17} /></Button>}
-        </div>}
         <Button type="button" variant="icon" aria-label={mobile ? "返回聊天" : "关闭详情"}
           aria-description={activeMember && "关闭成员工作记录"} onClick={closeContext}><Icon name="close" /></Button>
       </header>
       <div className="im-context-body" key={contextPanel === "member" && activeMember ? `${path}:member:${activeMember.id}` : `${path}:${panel}`}>
-        {memberPanel ? <Members path={path} actions={memberActions} channelName={channel?.name} botRevision={revision("bot")}
-            members={members.data ?? emptyMembers} error={members.error} loading={!members.data && !members.error}
-            onRetry={() => invalidate("member")} profiles={profiles.data ?? []}
-            catalog={{ loading: profiles.revision !== revision("agent_profile"), error: profiles.error, retry: () => invalidate("agent_profile") }}
-            providers={providers.data ?? []} onMention={mentionMember} onMutation={() => { invalidate("member"); invalidate("decision"); }} /> :
+        {settingsPanel && channel ? <ChannelSettings drafts={channelDrafts} channel={channel} path={path} parentArchived={!!project?.archived_at}
+          memberRevision={revision("member", scope) + revision("policy", scope)}
+          onManage={() => manageChannel.current?.(channel)} onMutation={() => invalidate("channel")} onOpenMembers={openMembers} /> :
           panel === "member" && activeMember ? <MemberWorkPanel member={activeMember} onClose={closeContext} /> :
           null}
       </div>
@@ -1314,27 +1276,20 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
         questionSource: decision => decision.subarea_id ? taskById.get(decision.subarea_id)?.title || "子区" : channel?.name || "频道",
         decisionError: decisions.error, onMention: mentionMember, onQuestion: reopenDecision, onTask: openTask,
         onEdit: id => setEditingAgent({ path, id }),
-        onDocuments: bot => {
-          setDocumentTarget({ bot, trigger: document.activeElement });
-          setPage("bots");
-          setPanel(undefined);
-        },
+        onDocuments: item => openBot({ kind: "documents", id: item.id }),
         onHistory: member => {
+          setMembersPath(undefined);
           setFocusedMember({ path, member });
           setPanel("member");
           setPane("chat");
         },
         onRuns: member => {
           setFocusedRun({ member: member.id, name: member.name || "成员", target: "timeline" });
-          setFocusedMember(undefined);
           setPage("runs");
-          setPanel(undefined);
         },
         onRun: (member, id, target) => {
           setFocusedRun({ member: member.id, name: member.name || "成员", id, target });
-          setFocusedMember(undefined);
           setPage("runs");
-          setPanel(undefined);
         } }}>
         <AnswerWorkspace locate={locateQuestion}>
           <ChangeVisibility>
@@ -1347,22 +1302,14 @@ export function App({ Operations = OperationsPanel }: { Operations?: ComponentTy
           onRefresh={() => invalidate("project")} onClose={() => setSuggestions(undefined)}
           onSchedule={grant => {
             setSuggestions(undefined);
-            selectSchedule(grant);
+            setScheduleEntry(grant);
           }}
-          onAccepted={() => { invalidate("task"); invalidate("message"); }}
-          onLocate={({ project_id, channel_id, task_id, message_id }) => {
-            setSuggestions(undefined);
-            navigate(project_id, channel_id, message_id, selection.channels, message_id ? task_id : undefined);
-            if (task_id && !message_id) {
-              setFocusedTask({ id: task_id, ticket: ++ticket.current });
-              setPanel("tasks");
-            }
-          }} />}
+          onAccepted={acceptSuggestion} onLocate={locateSuggestion} />}
         {deadLetters?.path === path && !page && !inbox && <DeadLetters key={path} {...deadLetters}
           channelName={channel?.name} members={members.data ?? emptyMembers} readOnly={scopeArchived}
           revision={revision("message", scope) + revision("delivery", scope) + revision("turn", scope)}
           fallback={deadLetterButton} onLocate={locateMessage} onClose={() => setDeadLetters(undefined)}
-          onPlan={id => { selectSchedule(id); setPanel(undefined); setPage("schedules"); }}
+          onPlan={id => { setScheduleEntry(id); setPage("schedules"); }}
           onChange={() => invalidate("message")} />}
         {editMember && <MemberEditor key={editMember.id} initial={editMember} path={path} profiles={[]} botRevision={revision("bot")}
           providers={providers.data ?? []} onClose={() => setEditingAgent(undefined)}

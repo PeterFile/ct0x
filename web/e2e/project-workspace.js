@@ -93,7 +93,7 @@ async page => {
   await detail.getByText("项目原目录", { exact: true }).waitFor();
   await detail.getByRole("button", { name: "1 个文件有变更 +1 −0 原目录 运行期间观察到，归属不确定", exact: true }).waitFor();
   await page.screenshot({ path: "write-run.png" });
-  await button("关闭设置，返回聊天").click();
+  await button("返回工作区").click();
   await button("子区").click();
   const areas = page.getByRole("dialog", { name: "子区", exact: true });
   await areas.getByRole("button", { name: "创建", exact: true }).waitFor();

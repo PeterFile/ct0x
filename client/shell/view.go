@@ -99,8 +99,8 @@ func (v *View) Close() error {
 	v.state.mu.Lock()
 	v.state.values = nil
 	v.state.mu.Unlock()
-	if v.remote != nil {
-		v.remote.read.CloseIdleConnections()
+	if v.remote != nil && v.remote.fixed != nil {
+		v.remote.fixed.Close()
 	}
 	return err
 }

@@ -1,9 +1,9 @@
 .ui-chart {
   min-width: 0;
-  padding: 19px 20px;
-  border-radius: 20px;
-  background: var(--surface);
-  box-shadow: var(--shadow-card);
+  padding: 16px 18px;
+  border-radius: var(--radius-overlay);
+  background: var(--color-surface);
+  border: var(--border-rule);
   color: var(--fg-muted);
   font-size: 13px;
   line-height: 20px;
@@ -80,14 +80,17 @@
   stroke-linecap: round;
   stroke-width: 1.5;
 }
-.ui-chart-dot {
+.ui-chart-marker {
   position: absolute;
-  width: 9px;
-  height: 9px;
+  width: 7px;
+  height: 7px;
   transform: translate(-50%, -50%);
-  border: 1.5px solid var(--series-1);
-  border-radius: 50%;
-  background: var(--surface);
+  background: var(--series-1);
+}
+.ui-chart-marker[data-last=true] {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 1.5px var(--color-surface);
 }
 .ui-chart-extrema > span {
   position: absolute;
@@ -124,13 +127,13 @@
   transform: translateX(calc(-100% - 6px));
 }
 .ui-chart[data-forecast=true] .ui-chart-current { transform: translateX(calc(-50% - 3px)); }
-.ui-chart[data-reduce] :is(.ui-chart-grid, .ui-chart-series, .ui-chart-dot, .ui-chart-current, .ui-chart-extrema > span) {
+.ui-chart[data-reduce] :is(.ui-chart-grid, .ui-chart-series, .ui-chart-marker, .ui-chart-current, .ui-chart-extrema > span) {
   transition: none;
 }
 .ui-chart[data-forecast=false]:not([data-reduce]) :is(.ui-chart-grid, .ui-chart-series) {
   transition: transform var(--chart-resize);
 }
-.ui-chart[data-forecast=false]:not([data-reduce]) :is(.ui-chart-dot, .ui-chart-current, .ui-chart-extrema > span) {
+.ui-chart[data-forecast=false]:not([data-reduce]) :is(.ui-chart-marker, .ui-chart-current, .ui-chart-extrema > span) {
   transition: left var(--chart-resize), top var(--chart-resize), transform var(--chart-resize);
 }
 .ui-chart[data-forecast=true]:not([data-reduce]) .ui-chart-drawing {
@@ -164,56 +167,8 @@
 .ui-chart-periods line { stroke: var(--series-1); }
 .ui-chart-periods button[data-highlight=true] rect { fill: var(--select-text); }
 .ui-chart-period { display: none; }
-@media (any-pointer: coarse) {
-  .ui-chart-plot:has(.ui-chart-periods) { height: auto; }
-  .ui-chart-plot:has(.ui-chart-periods) :is(.ui-chart-grid, .ui-chart-extrema, .ui-chart-drawing, svg) { display: none; }
-  .ui-chart-periods {
-    position: static;
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 4px var(--space-3);
-  }
-  .ui-chart-periods button { min-height: 44px; }
-  .ui-chart-period {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0 6px;
-    width: 100%;
-    padding-block: 4px 7px;
-    text-align: start;
-    color: var(--fg-muted);
-    font-size: var(--text-meta);
-    font-weight: var(--weight-normal);
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .ui-chart-period strong { color: var(--fg); }
-  .ui-chart-period i, .ui-chart-period::after {
-    position: absolute;
-    inset: auto auto 0 0;
-    height: 3px;
-    border-radius: var(--radius-xs);
-    background: var(--series-1);
-  }
-  .ui-chart-period::after { content: ""; width: 100%; height: 1px; background: var(--border-soft); }
-  .ui-chart-period i { z-index: 1; }
-  .ui-chart-period i::after {
-    content: "";
-    position: absolute;
-    left: max(0px, 100% - 6px);
-    bottom: 0;
-    width: 6px;
-    height: 6px;
-    background: inherit;
-  }
-  .ui-chart-periods button[data-highlight=true] i { background: var(--select-text); }
-}
 @media (forced-colors: active) {
   .ui-chart-periods svg { forced-color-adjust: none; fill: ButtonText; }
   .ui-chart-periods line { stroke: ButtonText; }
   .ui-chart-periods button[data-highlight=true] rect { fill: Highlight; }
-  .ui-chart-period i { forced-color-adjust: none; background: ButtonText; }
-  .ui-chart-periods button[data-highlight=true] i { background: Highlight; }
 }

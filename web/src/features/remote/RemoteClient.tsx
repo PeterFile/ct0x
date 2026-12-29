@@ -11,7 +11,10 @@ import { useForeground } from "./useForeground";
 import "./remote.css";
 
 type Host = { id: string; name: string };
-type Status = { active?: string; hosts: Host[]; pending?: Host; error?: string; camera: boolean };
+type Status = {
+  active?: string; hosts: Host[]; pending?: Host; error?: string; camera: boolean;
+  path?: "lan" | "direct" | "relay" | "connecting" | "unreachable"; path_error?: string;
+};
 type Action = "scan" | "import" | "switch" | "cancel";
 const control = "/_client/control/";
 
@@ -24,15 +27,41 @@ async function readAccess(signal: AbortSignal) {
   }
 }
 
-function Workspace({ host, onHosts }: { host: string; onHosts: () => void }) {
+function pathLabel(status: Status, checking: boolean) {
+  if (status.path === "unreachable") return "主机不可达";
+  if (checking || status.path === "connecting") return "正在重连";
+  if (status.path === "lan") return "局域网";
+  if (status.path_error) return "路径待确认";
+  if (status.path === "direct") return "公网直连";
+  if (status.path === "relay") return "自管中继";
+  return "路径待确认";
+}
+
+function Connection({ status, checking }: { status: Status; checking: boolean }) {
+  if (!status.path) return null;
+  const reason = status.path_error || (status.path === "unreachable" ? "请检查主机是否在线，或回到局域网更新配置。" : "");
+  return <>
+    <span className="client-path" role="status">{pathLabel(status, checking)}</span>
+    {reason && <span className="client-path-detail">{reason}</span>}
+  </>;
+}
+
+function Workspace({ host, status, checking, onHosts }: {
+  host: string; status: Status; checking: boolean; onHosts: () => void;
+}) {
   const { data, error, refresh } = useForeground(readAccess, 0, true);
+  const renderHost = (offline: boolean) => <div className="client-host">
+    <Icon name="providers" size={14} /><span>{host}</span>
+    <Connection status={status} checking={checking || offline || !!error} />
+  </div>;
   if (!data) return <main className="client-center">
     <EmptyState title={error || "正在连接主机…"} variant={error ? "error" : undefined}
+      description={status.path && <Connection status={status} checking={checking || !!error} />}
       primaryAction={error ? { label: "重试", onClick: refresh } : undefined}
       secondaryAction={{ label: "切换主机", onClick: onHosts }} />
   </main>;
-  return data.workspace === true ? <RemoteWorkspace host={host} onHosts={onHosts} verify={refresh} />
-    : <ReadOnlyWorkspace host={host} onHosts={onHosts} />;
+  return data.workspace === true ? <RemoteWorkspace renderHost={renderHost} onHosts={onHosts} verify={refresh} />
+    : <ReadOnlyWorkspace renderHost={renderHost} onHosts={onHosts} />;
 }
 
 export function RemoteClient() {
@@ -43,16 +72,45 @@ export function RemoteClient() {
   const [name, setName] = useState("");
   const image = useRef<HTMLInputElement>(null);
   const initial = useRef<string | null>(null);
-  const readStatus = useCallback(async (signal: AbortSignal) => {
+  const visibility = useRef(Promise.resolve(true));
+  const [checking, setChecking] = useState(false);
+  const readStatus = useCallback(async (signal: AbortSignal): Promise<Status> => {
+    const resumed = await visibility.current;
+    if (signal.aborted) throw signal.reason;
     const status = await request<Status>(control + "status", { signal });
-    if (!signal.aborted) initial.current ??= status.active ?? "";
+    if (!signal.aborted) {
+      initial.current ??= status.active ?? "";
+      setChecking(false);
+    }
     if (initial.current !== (status.active ?? "")) {
       throw new ApiError(409, { code: "conflict", message: "已切换主机，请重新打开客户端。" });
     }
+    if (!resumed && status.path) return { ...status, path: "connecting", path_error: "无法恢复网络连接，请重新打开客户端。" };
     return status;
   }, []);
-  const { data, error, refresh } = useForeground(readStatus, status => status.pending || switching ? 1000 : 0);
+  const { data, error, refresh } = useForeground(readStatus, status =>
+    status.pending || switching ? 1000 : status.active && status.path ? 3000 : 0, true);
   const current = data?.hosts?.find(h => h.id === data.active);
+  const tracksPath = data && !!current && !!data.path;
+
+  useEffect(() => {
+    if (tracksPath === false) return;
+    function notify() {
+      const visible = !document.hidden;
+      if (visible && !tracksPath) return;
+      if (!visible) setChecking(true);
+      visibility.current = visibility.current.then(async () => {
+        const response = await fetch(control + "visibility", {
+          method: "POST", mode: "same-origin", redirect: "error", keepalive: true,
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visible }),
+        }).catch(() => null);
+        return !!response?.ok;
+      });
+    }
+    notify();
+    document.addEventListener("visibilitychange", notify, true);
+    return () => document.removeEventListener("visibilitychange", notify, true);
+  }, [tracksPath]);
 
   useEffect(() => {
     if (data?.error) setSwitching(false);
@@ -87,7 +145,8 @@ export function RemoteClient() {
       primaryAction={error ? { label: "重试", onClick: refresh } : undefined} />
   </main>;
   if (current && !settings && !data.pending && !busy) {
-    return <Workspace key={current.id} host={current.name} onHosts={() => setSettings(true)} />;
+    return <Workspace key={current.id} host={current.name} status={data} checking={checking || !!error}
+      onHosts={() => setSettings(true)} />;
   }
   const disabled = !!busy || !name.trim();
   return <main className="client-center">
@@ -103,7 +162,8 @@ export function RemoteClient() {
         {!!data.hosts?.length && <div className="client-hosts">
           {data.hosts.map(host => <Button key={host.id} variant="link" className="client-row" disabled={!!busy}
             onClick={() => host === current ? setSettings(false) : void send("switch", { id: host.id })}>
-            <Icon name={host === current ? "check" : "providers"} size={16} /><span>{host.name}</span><Icon name="chevronRight" size={15} />
+            <Icon name={host === current ? "check" : "providers"} size={16} /><span>{host.name}</span>
+            {host === current && data.path ? <Connection status={data} checking={checking || !!error} /> : <Icon name="chevronRight" size={15} />}
           </Button>)}
         </div>}
         <p>在同一局域网的主机上打开「远程访问」，选择「添加设备」。配对后可按主机授权收发消息、管理任务、审批和查看终端。主机另行允许后才能接管终端并执行命令。</p>

@@ -18,12 +18,15 @@ async page => {
       ] },
       { id: "claude", display_name: "Claude Code", install: "unchecked", models: [{ id: "sonnet", name: "Sonnet", thinking_levels: ["low", "high"] }] },
       { id: "gemini", display_name: "Gemini CLI", install: "unchecked" },
-      { id: "pi", display_name: "Pi", install: "unchecked" }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
+      { id: "pi", display_name: "Pi", install: "unchecked", connection: {
+        candidates: [{ provider: "local", model: "basic", local_http: true }],
+        resolved_model: { provider: "local", model: "basic" },
+      } }, ...agents, { id: "offline", display_name: "离线测试", install: "missing" },
     ] });
   });
   await button("工作区设置").click();
   await button("预设模板").click();
-  const settings = page.getByRole("dialog", { name: "工作区设置" });
+  const settings = page.getByRole("region", { name: "工作区设置" });
   const search = settings.getByRole("searchbox", { name: "查找设置项" });
   const style = el => {
     const css = getComputedStyle(el);
@@ -40,6 +43,17 @@ async page => {
   const profileTrigger = settings.getByRole("button", { name: /^选择 Agent/ });
   await profileTrigger.click();
   const profilePicker = page.getByRole("dialog", { name: "选择 Agent 和模型", exact: true });
+  const pi = profilePicker.getByRole("button", { name: "Pi", exact: true });
+  await pi.waitFor();
+  await profilePicker.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const origin = await profilePicker.boundingBox();
+  await pi.click();
+  await profilePicker.getByRole("button", { name: "Pi", pressed: true }).waitFor();
+  const selected = await profilePicker.boundingBox();
+  if (!await profileTrigger.isVisible() || !origin || !selected || origin.x !== selected.x || origin.y !== selected.y ||
+      origin.height !== selected.height || await page.getByText(/HTTP 会明文传输/).count()) {
+    throw Error("选择 Pi 后模板或选择器位置发生变化，或出现 HTTP 提醒");
+  }
   await profilePicker.getByRole("searchbox").fill("atlas-mini");
   await profilePicker.getByRole("button", { name: /^Atlas Mini/ }).click();
   await profilePicker.getByRole("button", { name: "低", exact: true }).click();
@@ -73,10 +87,11 @@ async page => {
   await row.waitFor({ state: "hidden" });
   await page.keyboard.press("Escape");
   await settings.waitFor({ state: "hidden" });
-  await button("频道侧栏").click();
-  await button("频道管理").click();
+  const memberButton = page.getByRole("button", { name: /^频道成员/ });
+  const members = page.getByRole("dialog", { name: "频道成员", exact: true });
+  await memberButton.click();
   for (const name of ["Yangjian", "codex", "离线成员"]) {
-    await button("添加成员").click();
+    await members.getByRole("button", { name: "添加 Bot" }).click();
     const menu = page.getByRole("menu", { name: "添加成员" });
     await menu.getByText("浏览模板").waitFor();
     if (name === "离线成员") await page.screenshot({ path: "invite.png", animations: "disabled" });
@@ -123,7 +138,7 @@ async page => {
     }
     await page.getByRole("heading", { name: "添加成员" }).waitFor({ state: "hidden" });
   }
-  await button("关闭详情").click();
+  await button("关闭成员列表").click();
   await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   const selection = page.getByLabel("默认接话人");
@@ -166,7 +181,7 @@ async page => {
   await button("管理频道 日常").locator("..").hover();
   await button("管理频道 日常").click();
   await selection.selectOption({ label: "codex" });
-  await button("保存").click();
+  await button("保存频道").click();
   await selection.waitFor({ state: "detached" });
   await input.fill("现在谁接话");
   await input.press("Enter");
@@ -183,10 +198,8 @@ async page => {
   }
   await page.screenshot({ path: "changed.png" });
   await button("关闭弹窗").click();
-  await button("频道侧栏").click();
-  await button("频道管理").click();
-  const panel = page.getByRole("complementary", { name: "频道详情" });
-  const avatar = panel.getByRole("button", { name: /^成员头像 codex/ });
+  await memberButton.click();
+  const avatar = members.getByRole("button", { name: /^成员头像 codex/ });
   const edit = async () => {
     await avatar.click({ button: "right" });
     await page.getByRole("menuitem", { name: "更换头像" }).waitFor();
@@ -194,7 +207,7 @@ async page => {
     await page.getByRole("menuitem", { name: "更换头像" }).click();
   };
   await edit();
-  const editor = panel.getByRole("form", { name: "更换头像" });
+  const editor = members.getByRole("form", { name: "更换头像" });
   const choice = name => editor.getByRole("radio", { name, exact: true });
   const shape = await choice("花瓣").isChecked() ? "云朵" : "花瓣";
   const tint = await choice("绿色").isChecked() ? "紫色" : "绿色";
@@ -205,7 +218,7 @@ async page => {
     await editor.getByRole("img", { name: "预览 " + tint + shape }).waitFor();
     if (await editor.evaluate(form => form.scrollWidth > form.clientWidth ||
       new Set([...form.querySelectorAll("button")].map(button => button.offsetTop)).size !== 1)) {
-      throw new Error("更换头像超出侧栏或操作按钮换行");
+      throw new Error("更换头像超出成员列表或操作按钮换行");
     }
   };
   const previous = await appearance(avatar);
@@ -229,8 +242,7 @@ async page => {
   const sender = article.getByRole("button", { name: /^成员头像 codex/ });
   if (await appearance(sender) !== chosen) throw new Error("重开后的消息头像未保留");
   if (await sender.locator("[data-mood]").count()) throw new Error("历史头像播放了实时动作");
-  if (!await panel.isVisible()) await button("频道侧栏").click();
-  await button("频道管理").click();
+  await memberButton.click();
   if (await appearance(avatar) !== chosen) throw new Error("重开后的名单头像未保留");
   await edit();
   await checkPreview();
@@ -238,7 +250,7 @@ async page => {
   await button("恢复默认").click();
   await button("保存头像").click();
   if (await appearance(sender) !== previous) throw new Error("未恢复默认头像");
-  await panel.getByRole("button", { name: "关闭详情" }).click();
+  await button("关闭成员列表").click();
   await sender.click();
   const menu = page.getByRole("menu", { name: /^codex/ });
   const editAvatar = menu.getByRole("menuitem", { name: "更换头像" });
@@ -264,6 +276,7 @@ async page => {
   await sender.click();
   await menu.getByRole("menuitem", { name: "更多操作" }).click();
   await more.getByRole("menuitem", { name: "成员工作记录" }).click();
+  const panel = page.getByRole("complementary", { name: "频道详情" });
   const history = panel.getByRole("group", { name: "历史记录" });
   await history.getByRole("button", { name: /现在谁接话.*追踪/ }).waitFor();
   if (await history.getByText("请联系离线成员", { exact: true }).count()) throw new Error("出现了其他成员的运行");

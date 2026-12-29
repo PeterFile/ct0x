@@ -40,7 +40,8 @@ function readMessage(params: URLSearchParams) {
 }
 
 export function readView(params = viewParams()) {
-  const page = pages.find(key => key === params.get("page"));
+  const requested = pages.find(key => key === params.get("page"));
+  const page = requested === "bots" && params.get("tab") === "profiles" ? "profiles" : requested;
   const panel = !page ? panels.find(key => key === params.get("panel")) : undefined;
   const source = !page && !panel ? readMessage(params) : undefined;
   const project = source?.project_id ?? (panel && objectId(params.get("project")));
@@ -55,6 +56,10 @@ export function viewLink(params: URLSearchParams) {
   return location.pathname + location.search + (params.size ? "#aw?" + params : "");
 }
 
+export function viewIndex() {
+  return history.state?.awIndex ?? 0;
+}
+
 export function pushView(params: URLSearchParams, depth = 0) {
   const usage = params.get("page") === "usage";
   const awDirect = usage ? objectId(params.get("direct")) ?? readView().direct : undefined;
@@ -64,6 +69,6 @@ export function pushView(params: URLSearchParams, depth = 0) {
   }
   const url = viewLink(params);
   if (url !== location.pathname + location.search + location.hash) {
-    history.pushState({ awDepth: depth, awDirect }, "", url);
+    history.pushState({ awIndex: viewIndex() + 1, awDepth: depth, awDirect }, "", url);
   }
 }

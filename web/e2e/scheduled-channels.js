@@ -3,7 +3,7 @@ async page => {
   let client = page;
   const errors = [];
   const by = (root, role, name) => root.getByRole(role, { name, exact: true });
-  const settings = () => by(client, "dialog", "工作区设置");
+  const settings = () => by(client, "region", "工作区设置");
   const button = (name, root = settings()) => by(root, "button", name);
   const field = name => settings().getByLabel(name, { exact: true });
   const select = name => by(settings(), "combobox", name);
@@ -63,7 +63,7 @@ async page => {
   const choose = async kind => {
     await select("执行内容").selectOption(kind);
     await select("执行项目").selectOption({ label: "测试" });
-    if (kind === "new_channel") await select("执行 Bot").selectOption({ label: "林星 · 校对" });
+    if (kind === "new_channel") await select("执行 Bot").selectOption({ label: "林星" });
     else await select("频道").selectOption({ label: "群" });
   };
   const begin = async (title, kind) => {
@@ -72,6 +72,7 @@ async page => {
     await field("计划名称").fill(title);
     await select("重复方式").selectOption("interval");
     await field("间隔分钟数").fill("180");
+    await field("间隔分钟数").blur();
     await choose(kind);
   };
   const create = async (title, kind) => {
@@ -132,7 +133,7 @@ async page => {
   await choose("channel");
   await settings().getByText(/只发送给「夏青」/).waitFor();
   await field("频道消息").fill("保留频道草稿");
-  await select("收件人").selectOption({ label: "白露 · 协作" });
+  await select("收件人").selectOption({ label: "白露" });
   if (await field("频道消息").inputValue()) throw Error("切换成员时带入了其他收件人的草稿");
   await select("执行内容").selectOption("subarea");
   if (await field("追加内容").inputValue() !== "请核查日期列的时区") throw Error("任务子区草稿丢失");
@@ -145,9 +146,12 @@ async page => {
 
   const monthly = "每月核对发票";
   await begin(monthly, "channel");
-  await select("收件人").selectOption({ label: "白露 · 协作" });
+  await select("收件人").selectOption({ label: "白露" });
   await field("频道消息").fill("核对月度发票");
-  await button("刷新执行目标").click();
+  await Promise.all([
+    client.waitForResponse(response => /\/members$/.test(new URL(response.url()).pathname) && response.ok()),
+    client.evaluate(() => window.dispatchEvent(new Event("focus"))),
+  ]);
   await settings().getByText(/只发送给「白露」/).waitFor();
   if (await field("频道消息").inputValue() !== "核对月度发票") throw Error("目标刷新丢失频道草稿");
   const channel = await create(monthly, "channel");
@@ -177,7 +181,7 @@ async page => {
     const report = "每周订单子区";
     await client.setViewportSize({ width: 390, height: 844 });
     await begin(report, "new_subarea");
-    await select("任务负责人").selectOption({ label: "白露 · 协作" });
+    await select("任务负责人").selectOption({ label: "白露" });
     await settings().getByText(/每次执行都会新建任务子区/).waitFor();
     await field("任务内容").fill("汇总本周订单");
     await capture("touch-create", button("创建计划"), 390);

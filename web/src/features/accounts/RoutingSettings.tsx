@@ -1,28 +1,31 @@
-import { useId, type ReactNode, type ChangeEvent } from "react";
+import { useId, type ChangeEvent, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import { connectionCandidates, connectionModelRef } from "../ConnectionModelSelect";
 import { accountSpec, providerName, type ProviderAccount } from "../../api/accounts";
 import { routingPath, type MemberRouting, type ProviderFallback, type RoutingPolicy, type RoutingReport } from "../../api/routing";
 import type { ProviderStatus } from "../../api/types";
 import { Icon } from "../../Icon";
+import { AlertBanner } from "../../ui/Alert";
 import { Button } from "../../ui/Button";
+import { DropdownMenu } from "../../ui/DropdownMenu";
 import { EmptyState } from "../../ui/EmptyState";
-import { Select } from "../../ui/Select";
-import { formatDateTime } from "../../ui/format";
 import { Input } from "../../ui/Input";
 import { Data } from "../../ui/ReadState";
+import { TimeHint } from "../../ui/RecordDisplay";
+import { Select, type SelectGroup, type SelectOption } from "../../ui/Select";
 import { Switch } from "../../ui/Switch";
+import { ProviderIcon } from "../operations/ProviderIcon";
 import { useRead, type PanelContext, type Write } from "../operations/shared";
 import "./routing.css";
-
-export type RoutingView = { owner: string; draft?: RoutingPolicy };
 
 type RoutingProps = {
   context: PanelContext;
   write: Write;
   accounts: ProviderAccount[];
   providers: ProviderStatus[];
-  view?: RoutingView;
-  change: (view?: RoutingView) => void;
+  owner?: string;
+  draft?: RoutingPolicy;
+  onSelectOwner: (owner: string) => void;
+  onDraftChange: Dispatch<SetStateAction<RoutingPolicy | undefined>>;
 };
 
 function input(member: MemberRouting): RoutingPolicy {
@@ -40,14 +43,14 @@ function modelAvailable(target: ProviderFallback, status?: ProviderStatus) {
   return !target.model || !status?.models?.length || !!model;
 }
 
-export function RoutingSettings({ context, write, accounts, providers, view, change }: RoutingProps) {
-  const result = useRead<RoutingReport>(context, view && routingPath);
+export function RoutingSettings({ context, write, accounts, providers, owner, draft, onSelectOwner, onDraftChange }: RoutingProps) {
+  const result = useRead<RoutingReport>(context, routingPath);
   const members = result.data?.items ?? [];
-  const member = view?.owner ? members.find(m => m.member_id === view.owner) : members[0];
-  const policy = member && (view?.draft ?? input(member));
+  const member = owner ? members.find(m => m.member_id === owner) : members[0];
+  const policy = member && (draft?.member_id === member.member_id ? draft : input(member));
   const source = providers.find(p => p.id === member?.provider_id);
   const busy = write.busy || result.loading;
-  const dirty = !!view?.draft && !!member;
+  const dirty = !!draft && !!member && draft.member_id === member.member_id;
   const ready = accounts.filter(a => !a.paused && a.auth_present && a.id !== member?.account_id &&
     accountSpec(providers.find(p => p.id === a.provider_id)));
   const primary = member?.account_id ? accounts.find(a => a.id === member.account_id)?.label ?? "账号不可用" : "本机配置";
@@ -60,42 +63,67 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
     !other.some(a => a.id === target.account_id && a.provider_id === target.provider_id) ||
     !modelAvailable(target, providers.find(p => p.id === target.provider_id))));
   const invalid = accountMissing || providerMissing;
-  const select = (owner: string) => change({ owner });
+
+  const groupedMembers = new Map<string, MemberRouting[]>();
+  for (const item of members) {
+    const groupKey = item.project || "工作区";
+    const list = groupedMembers.get(groupKey) ?? [];
+    list.push(item);
+    groupedMembers.set(groupKey, list);
+  }
+  const memberOptions: (SelectOption | SelectGroup)[] = [
+    ...(!member ? [{ value: "", label: "请选择其他成员", disabled: true }] : []),
+    ...Array.from(groupedMembers, ([project, items]): SelectGroup => ({
+      label: project,
+      options: items.map(m => ({
+        value: m.member_id,
+        label: m.channel ? `${m.name} #${m.channel}` : m.name,
+        description: m.auto_account || m.auto_provider ? "已开启" : undefined,
+      })),
+    })),
+  ];
 
   function edit(patch: Partial<RoutingPolicy>) {
-    if (policy) change({ owner: policy.member_id, draft: { ...policy, ...patch } });
+    if (!policy) return;
+    if (!owner) onSelectOwner(policy.member_id);
+    onDraftChange({ ...policy, ...patch });
   }
 
   async function save() {
     if (!policy || stale || invalid || busy || !dirty) return;
     const body = { ...policy, accounts: policy.auto_account ? policy.accounts : [], providers: policy.auto_provider ? policy.providers : [] };
-    if (await write.send<RoutingReport>(routingPath, "PUT", body, "已保存自动切换设置，下次执行时生效。")) select(policy.member_id);
+    if (await write.send<RoutingReport>(routingPath, "PUT", body, "已保存自动切换设置，下次执行时生效。")) {
+      onDraftChange(current => current === policy ? undefined : current);
+    }
   }
 
-  return <section aria-label="成员自动切换" className="account-group routing-settings">
-    <div className="account-heading">
-      <div>
-        <h3>成员自动切换</h3>
-        <small>额度耗尽时，先试同一服务商的备用账号，再试备用服务商。</small>
-      </div>
-      <Button type="button" variant="secondary" id="routing-toggle" aria-expanded={!!view} disabled={dirty || write.busy}
-        onClick={() => view ? change() : select("")}>{view ? "收起" : "选择成员"}</Button>
-    </div>
-    {view && <Data {...result} label="切换设置">
+  return <section aria-label="成员自动切换" className="routing-settings">
+    <p className="routing-intro">额度耗尽时，先试同一服务商的备用账号，再试备用服务商。</p>
+    <Data {...result} label="切换设置" skeleton="detail">
       {members.length > 0 ? <label>成员
-        <Select value={member?.member_id ?? ""} disabled={busy || dirty} onChange={e => select(e.target.value)}>
-          {!member && <option value="" disabled>请选择其他成员</option>}
-          {members.map(m => <option key={m.member_id} value={m.member_id}>
-            {m.name} {m.project} / {m.channel}{m.auto_account || m.auto_provider ? " 已开启" : ""}
-          </option>)}
-        </Select>
+        <Select aria-label="成员" value={member?.member_id ?? ""} disabled={busy || dirty}
+          options={memberOptions} onChange={e => onSelectOwner(e.target.value)} />
       </label> : <EmptyState compact announce={false} variant="no-results" title="暂无可设置的本机成员。" />}
-      {!member && view.owner && <p role="alert">成员已不可用，请重新选择。</p>}
+      {!member && owner && <AlertBanner size="sm" variant="warning" title="成员已不可用，请重新选择。" />}
       {member && policy && <div className="account-editor">
-        <div>
-          <strong>首选　{providerName(providers, member.provider_id)} {primary} {member.model || "默认模型"}</strong>
-          {member.last_switch && <p className="routing-history">最近切换　{member.last_switch} {formatDateTime(member.switched_at, "")}</p>}
-        </div>
+        <dl className="routing-summary">
+          <div className="routing-summary-row">
+            <dt>首选</dt>
+            <dd className="routing-primary">
+              <ProviderIcon identity={`agent:${member.provider_id}`} fallback="providers" />
+              <strong>{providerName(providers, member.provider_id)}</strong>
+              <span>{primary}</span>
+              <span className="routing-model">{member.model || "默认模型"}</span>
+            </dd>
+          </div>
+          {member.last_switch && <div className="routing-summary-row">
+            <dt>最近切换</dt>
+            <dd className="routing-history">
+              <span>{member.last_switch}</span>
+              {member.switched_at && <TimeHint at={member.switched_at} short />}
+            </dd>
+          </div>}
+        </dl>
         {(accountSpec(source) || policy.auto_account) && <Switch label="自动切换备用账号" checked={policy.auto_account}
           disabled={busy} onCheckedChange={auto_account => edit({ auto_account })} />}
         {policy.auto_account && <Order label="备用账号" selected={policy.accounts} available={same}
@@ -112,15 +140,15 @@ export function RoutingSettings({ context, write, accounts, providers, view, cha
               onChange={next => edit({ providers: policy.providers.map((p, n) => n === i ? next : p) })} />}
           </Order>
         </>}
-        {stale && <p role="alert">设置已更新，请取消本次修改后重新选择。</p>}
+        {stale && <AlertBanner size="sm" variant="warning" title="设置已更新，请取消本次修改后重新选择。" />}
         {dirty && ((!policy.auto_account && member.accounts.length > 0) || (!policy.auto_provider && member.providers.length > 0)) &&
           <small>保存后会清空已关闭选项的备用顺序。</small>}
         <div className="button-row">
-          <Button type="button" variant="primary" onClick={save} disabled={busy || !dirty || stale || invalid}>保存切换设置</Button>
-          {dirty && <Button type="button" variant="secondary" disabled={write.busy} onClick={() => select(member.member_id)}>取消</Button>}
+          <Button type="button" variant="primary" size="sm" onClick={save} disabled={busy || !dirty || stale || invalid}>保存切换设置</Button>
+          {dirty && <Button type="button" variant="secondary" size="sm" disabled={write.busy} onClick={() => onDraftChange(undefined)}>取消</Button>}
         </div>
       </div>}
-    </Data>}
+    </Data>
   </section>;
 }
 
@@ -143,7 +171,11 @@ function Order({ label, selected, available, providers, busy, onChange, children
       const title = account ? name(account) : "账号不可用，请移除";
       return <div key={id}>
         <div className="account-heading">
-          <span>{i + 1}. {title}</span>
+          <span className="routing-order-item">
+            <span className="routing-order-index">{i + 1}.</span>
+            {account && providers && <ProviderIcon identity={`agent:${account.provider_id}`} fallback="providers" />}
+            <span>{title}</span>
+          </span>
           <div className="button-row">
             {(["上移", "下移", "移除"] as const).map((action, n) =>
               <Button type="button" variant="icon" aria-label={action + title} data-tip={action} key={action}
@@ -156,11 +188,22 @@ function Order({ label, selected, available, providers, busy, onChange, children
         {account && children?.(i)}
       </div>;
     })}
-    {choices.length > 0 && selected.length < 16 ? <Select value="" aria-label={"添加" + label} disabled={busy}
-      onChange={e => { if (choices.some(a => a.id === e.target.value)) onChange([...selected, e.target.value]); }}>
-      <option value="" disabled>添加{label}…</option>
-      {choices.map(a => <option value={a.id} key={a.id}>{name(a)}</option>)}
-    </Select> : selected.length === 0 && <small>暂无可用{label}。请先添加账号并检查凭据。</small>}
+    {choices.length > 0 && selected.length < 16 ? <DropdownMenu
+      menuLabel={`添加${label}`}
+      align="start"
+      disabled={busy}
+      trigger={<Button type="button" variant="secondary" size="sm" disabled={busy}>
+        <Icon name="plus" size={14} />添加{label}
+      </Button>}
+      groups={[{
+        items: choices.map(a => ({
+          id: a.id,
+          label: name(a),
+          icon: providers ? <ProviderIcon identity={`agent:${a.provider_id}`} fallback="providers" /> : undefined,
+          onSelect: () => onChange([...selected, a.id]),
+        })),
+      }]}
+    /> : selected.length === 0 && <small>暂无可用{label}。请先添加账号并检查凭据。</small>}
   </div>;
 }
 

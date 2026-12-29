@@ -186,7 +186,7 @@ it("刷新失败保留已有页和原词，过期页不能覆盖正在编辑的�
     .mockRejectedValueOnce(new TypeError("network")).mockResolvedValueOnce(Response.json({ items: [] }));
   vi.stubGlobal("fetch", fetcher);
   const sessions = new Map<string, HistorySession>([["/channel", { input: "新词", page: { search: "旧词", cursors: ["older"] }, selected: "r1" }]]);
-  const props = { embedded: true, path: "/channel", channelName: "讨论", sessions, onJump: vi.fn() };
+  const props = { path: "/channel", channelName: "讨论", sessions, onJump: vi.fn() };
   const view = render(<HistorySearch {...props} revision={1} />);
   const row = await screen.findByRole("button", { name: /主频道.*旧结果/ });
   expect(row).toHaveAttribute("aria-current", "true");
@@ -202,7 +202,7 @@ it("刷新失败保留已有页和原词，过期页不能覆盖正在编辑的�
   expect(sessions.get("/channel")?.input).toBe("新词");
 });
 
-it("紧凑搜索的输入法先处理 Enter 和 Esc，退出不触发待查请求", async () => {
+it("搜索的输入法先处理 Enter 和 Esc，退出不触发待查请求", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
   const sessions = new Map<string, HistorySession>();
@@ -222,7 +222,7 @@ it("紧凑搜索的输入法先处理 Enter 和 Esc，退出不触发待查请�
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索请求", async () => {
+it("重新打开搜索恢复输入和当前页，不重复查询第一页", async () => {
   const fetcher = vi.fn(async (url: string) => {
     const cursor = new URL(url, "http://localhost").searchParams.get("before");
     return Response.json(cursor
@@ -232,21 +232,54 @@ it("嵌入模式不重复渲染搜索框，重挂时不重放已处理的搜索�
   vi.stubGlobal("fetch", fetcher);
   const sessions = new Map<string, HistorySession>();
   const onClose = vi.fn();
-  const request = { term: "订单", ticket: 7 };
-  const first = render(<HistorySearch embedded path="/channel" revision={1} sessions={sessions} request={request} onClose={onClose} onJump={vi.fn()} />);
-  expect(screen.queryByRole("searchbox")).toBeNull();
+  const props = { path: "/channel", revision: 1, sessions, onClose, onJump: vi.fn() };
+  const first = render(<HistorySearch {...props} />);
+  const input = screen.getByRole("searchbox");
+  fireEvent.change(input, { target: { value: "订单" } });
+  fireEvent.submit(input.closest("form")!);
   expect(await screen.findByText("第一页")).toBeVisible();
   expect(screen.getAllByRole("status").map(node => node.textContent)).toEqual(["本页 1 条结果"]);
   fireEvent.click(screen.getByRole("button", { name: "下一页" }));
   expect(await screen.findByText("第二页")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "收起搜索结果" }));
+  fireEvent.click(screen.getByRole("button", { name: "关闭搜索，保留输入" }));
   expect(onClose).toHaveBeenCalledTimes(1);
   first.unmount();
-  render(<HistorySearch embedded path="/channel" revision={1} sessions={sessions} request={request} onClose={onClose} onJump={vi.fn()} />);
+  render(<HistorySearch {...props} />);
+  expect(screen.getByRole("searchbox")).toHaveValue("订单");
   expect(await screen.findByText("第二页")).toBeVisible();
   expect(fetcher.mock.calls.map(call => call[0])).toEqual([
     "/channel/history?q=%E8%AE%A2%E5%8D%95&fuzzy=1&limit=50",
     "/channel/history?q=%E8%AE%A2%E5%8D%95&fuzzy=1&before=c2&limit=50",
     "/channel/history?q=%E8%AE%A2%E5%8D%95&fuzzy=1&before=c2&limit=50",
   ]);
+});
+
+it("搜索标记预览当前命中上下文，复用子区跳转及选中记录", async () => {
+  const observers = new Set<() => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(readonly update: () => void) {}
+    observe() { observers.add(this.update); }
+    disconnect() { observers.delete(this.update); }
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const item: Message = { project_id: "p", channel_id: "c", created_at: "2026-12-01T00:00:00Z", id: "m", sequence: 2,
+    source_kind: "member", sender_id: "a", content: "核对预算", subarea_id: "s" };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [item] })));
+  const locate = vi.fn();
+  const sessions = new Map<string, HistorySession>();
+  render(<HistorySearch path="/channel" revision={1} onJump={vi.fn()} onLocate={locate}
+    sessions={sessions} />);
+  const input = screen.getByRole("searchbox", { name: "搜索历史" });
+  fireEvent.change(input, { target: { value: "预算" } });
+  fireEvent.submit(input.closest("form")!);
+  await screen.findByText("预算", { selector: "mark" });
+  const list = screen.getByRole("region", { name: "搜索结果" });
+  Object.defineProperties(list, { clientHeight: { value: 200 }, scrollHeight: { value: 800 } });
+  act(() => { observers.forEach(update => update()); });
+  const mark = screen.getByRole("button", { name: "跳转到第 1 条搜索结果" });
+  fireEvent.focus(mark);
+  expect(screen.getByRole("tooltip")).toHaveTextContent("核对预算");
+  fireEvent.click(mark);
+  expect(locate).toHaveBeenCalledExactlyOnceWith(item);
+  expect(sessions.get("/channel")?.selected).toBe(item.id);
 });

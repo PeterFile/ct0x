@@ -12,7 +12,8 @@ it("按正权重分区，同权项顺序不变，子项按父块归一化并显�
   const tiles = screen.getAllByRole("img");
   expect(tiles).toHaveLength(4);
   expect(tiles[0]).toHaveAccessibleName("甲，数值 90，占比 90%");
-  expect(tiles[1]).toHaveTextContent("乙 · 10");
+  expect(tiles[1]).toHaveTextContent("乙10");
+  expect(tiles[1]).not.toHaveTextContent("·");
   expect(tiles[2]).toHaveAccessibleName("乙组，数值 3，占比 8%");
   act(() => tiles[2].focus());
   expect(screen.getByRole("tooltip")).toHaveTextContent("乙组数值3占比8%");

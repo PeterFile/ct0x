@@ -29,7 +29,10 @@ async page => {
   await button("测试 / 群 / " + title, inbox).waitFor();
   await button("关闭收件箱", inbox).click();
   const jump = async n => {
+    await input.press("Control+f");
     const search = page.getByRole("searchbox", { name: "搜索历史" });
+    await search.waitFor();
+    if (!await search.evaluate(node => node === document.activeElement)) throw Error("搜索历史未获焦点");
     await search.fill(record(n));
     await search.press("Enter");
     await page.getByRole("region", { name: "搜索结果" }).getByRole("button").filter({ hasText: record(n) }).click();
@@ -44,7 +47,9 @@ async page => {
   await time.press("Enter");
   const stamp = page.getByRole("tooltip");
   await stamp.waitFor();
-  if (await stamp.innerText() !== await time.getAttribute("data-tip")) throw Error("定位后显示的发送时间不属于目标消息");
+  const expectedTime = await time.getAttribute("data-tip");
+  const displayedTime = await stamp.innerText();
+  if (displayedTime !== expectedTime) throw Error("定位后显示的发送时间不属于目标消息 " + JSON.stringify({ expectedTime, displayedTime }));
   await page.keyboard.press("Escape");
   await stamp.waitFor({ state: "hidden" });
   await located.waitFor();

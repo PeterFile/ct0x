@@ -145,7 +145,7 @@ it("从受限模板添加成员时沿用服务端工具范围", async () => {
   const save = vi.fn(memberReceipt);
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} providers={[]} members={[]} profiles={[profile]} onMention={vi.fn()} onMutation={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   fireEvent.click(screen.getByText(profile.name!));
   expect(screen.getByLabelText("名称")).toHaveValue("林青");
@@ -252,10 +252,10 @@ it("成员表单只要求名称和 Agent，逐项提示并保留技能、角色�
   const refresh = vi.fn();
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} members={[]} profiles={[]} providers={[pi]} onMutation={refresh} onMention={vi.fn()} />);
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   const name = screen.getByLabelText("名称");
-  pick("添加技能（选填）");
+  pick("添加技能");
   expect(screen.queryByText("未保存")).toBeNull();
   fireEvent.change(screen.getByLabelText("技能"), { target: { value: " 设计，校对,\n写作 " } });
   expect(screen.getByLabelText("技能")).toHaveValue("写作 ");
@@ -340,14 +340,14 @@ it("从空白添加成员时先预览头像，成员保存成功后才按返回�
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
   render(<Members path={channel} members={[]} profiles={[]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   const name = screen.getByLabelText("名称");
   expect(name).toHaveFocus();
   fireEvent.change(name, { target: { value: "蓝鲸" } });
   fireEvent.change(screen.getByLabelText("角色"), { target: { value: "开发" } });
   expect(screen.queryByRole("textbox", { name: "技能" })).toBeNull();
-  pick("添加技能（选填）");
+  pick("添加技能");
   expect(screen.getByRole("textbox", { name: "技能" })).toHaveFocus();
   fireEvent.change(screen.getByLabelText(/技能/), { target: { value: "go，sqlite" } });
   fireEvent.click(pickerTrigger());
@@ -407,7 +407,7 @@ it("搜索模板保留服务商分组名称和已存值，唯一匹配只在输�
   render(<Members path={channel} members={[]} profiles={[item, { ...item, id: "old", archived_at: created_at },
     { ...template, id: "other", name: "小李", role: "整理", provider_id: "codex" }]}
     providers={[{ ...pi, display_name: "本机服务" }, codex]} onMutation={vi.fn()} onMention={vi.fn()} />);
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const input = screen.getByRole("searchbox", { name: "搜索模板" });
   expect(input).toHaveFocus();
@@ -437,7 +437,7 @@ it("模板读取与空状态分开，失败可以重读，始终保留空白创�
     <Members path={channel} members={[]} profiles={profiles} providers={[pi]}
       catalog={{ loading, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(view(true));
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   const input = screen.getByRole("searchbox");
   expect(screen.getByText("正在读取模板…")).toBeVisible();
@@ -465,7 +465,7 @@ it("成员表单核对模板失败只重读目录，保留改过的姓名并禁�
   const view = (error?: string) => <Members path={channel} members={[]} profiles={[template]} providers={[pi]}
     catalog={{ loading: false, error, retry }} onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(view());
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   pick(/林青/);
   const input = screen.getByLabelText("名称");
@@ -487,7 +487,7 @@ it("更换模板前保留原稿，旧模板更新或归档后禁止提交，确�
   const view = (profile: AgentProfile) =>
     <Members path={channel} members={[]} profiles={[profile]} providers={[pi]} onMutation={vi.fn()} onMention={vi.fn()} />;
   const { rerender } = render(view({ ...template, skills: ["csv"] }));
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   pick(/林青/);
   const input = screen.getByLabelText("名称");
@@ -528,7 +528,7 @@ it("切换模板或恢复默认时清除新成员的头像草稿，保存后自�
   const onMutation = vi.fn();
   render(<Members path={channel} members={[]} profiles={[template, { ...template, id: "second", name: "蓝鲸" }]}
     providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   pick(/林青/);
   pick("选择头像");
@@ -601,7 +601,7 @@ it("成员已创建但浏览器无法保存头像时只提示重新设置头像�
   vi.stubGlobal("fetch", save);
   const onMutation = vi.fn();
   render(<Members path={channel} members={[]} profiles={[template]} providers={[pi]} onMutation={onMutation} onMention={vi.fn()} />);
-  pick("添加成员");
+  pick("添加 Bot");
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   pick(/林青/);
   pick("选择头像");
@@ -638,14 +638,14 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} providers={[pi, codex, { ...pi, id: "sh", display_name: "终端", transport: "pty" }]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
   const trigger = pickerTrigger();
   fireEvent.keyDown(trigger, { key: "ArrowDown" });
   const search = pickerSearch();
   expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
-  expect(search).toHaveFocus();
+  await waitFor(() => expect(search).toHaveFocus());
   expect(screen.queryByRole("button", { name: /终端/ })).toBeNull();
   fireEvent.keyDown(search, { key: "ArrowDown" });
   const first = screen.getByRole("button", { name: "Pi" });
@@ -664,7 +664,7 @@ it("用键盘搜索和选择 Agent，取消搜索保留原值，人工终端不�
   fireEvent.keyDown(pickerSearch(), { key: "Enter", isComposing: true });
   expect(pickerSearch()).toHaveValue("PI");
   fireEvent.keyDown(pickerSearch(), { key: "Escape" });
-  expect(screen.queryByRole("dialog", { name: "选择 Agent 和模型" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "选择 Agent 和模型" })).toBeNull());
   expect(trigger).toHaveFocus();
   expect(trigger).toHaveTextContent("Codex");
   expect(save).not.toHaveBeenCalled();
@@ -793,7 +793,7 @@ it("搜索和展开旧版模型，切换模型清空原强度，选择后按 ID 
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} providers={[{ ...codex, models }, pi]}
     profiles={[]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "从空白开始" }));
   fireEvent.change(screen.getByLabelText("名称"), { target: { value: "蓝鲸" } });
   fireEvent.click(pickerTrigger());
@@ -833,7 +833,7 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   vi.stubGlobal("fetch", save);
   render(<Members path={channel} providers={[{ ...codex, models }, pi]}
     profiles={[profile]} members={[]} onMention={vi.fn()} onMutation={vi.fn()} />);
-  fireEvent.click(screen.getByRole("button", { name: "添加成员" }));
+  fireEvent.click(screen.getByRole("button", { name: "添加 Bot" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "浏览模板" }));
   fireEvent.click(screen.getByText(profile.name!));
   expect(pickerTrigger()).toHaveTextContent("archived original");
@@ -848,7 +848,7 @@ it("模板的旧模型和强度可保留，也能改回 Agent 默认且不回填
   });
 });
 
-it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提示", () => {
+it("更换 Agent 清空模型和强度，Pi 的本地和自定义模型都不显示 HTTP 提醒", () => {
   const profile: AgentProfile = {
     id: "template", workspace_id: "w", name: "蓝鲸", role: "开发", provider_id: "codex",
     model: "atlas", thinking_level: "high", created_at, updated_at: created_at,
@@ -859,12 +859,17 @@ it("更换 Agent 清空模型和强度，Pi 自定义模型保留本地 HTTP 提
   expect(pickerTrigger()).toHaveTextContent("Atlas 高");
   fireEvent.click(pickerTrigger());
   pick("Pi");
-  expect(screen.getByRole("button", { name: "沿用默认" })).toBeDisabled();
+  expect(screen.queryByRole("group", { name: "推理级别" })).toBeNull();
   pick("local/demo");
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
   pick(/自定义模型/);
-  expect(screen.getByLabelText("模型 ID")).toBeVisible();
-  expect(screen.getByText(/HTTP 会明文传输/)).toBeVisible();
+  const custom = screen.getByLabelText("模型 ID");
+  expect(custom).toHaveValue("local/demo");
+  fireEvent.change(custom, { target: { value: "local/new" } });
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
+  pick("应用选择");
+  expect(pickerTrigger()).toHaveTextContent("Pi local/new 默认推理");
+  expect(screen.queryByText(/HTTP 会明文传输/)).toBeNull();
 });
 
 it("统一搜索跨 Agent 查找多段模型 ID，取消恢复原配置，确认才回填", () => {
@@ -967,7 +972,7 @@ it("首读、失败、空名单和只有退出记录互不混淆，同名同职�
   expect(screen.getByRole("alert")).toHaveTextContent("未获许可");
   expect(screen.queryByText("暂无频道成员")).toBeNull();
   rerender(<Members {...properties} members={[]} />);
-  expect(screen.getByRole("button", { name: "添加成员" })).toHaveTextContent("添加成员");
+  expect(screen.getByRole("button", { name: "添加 Bot" })).toHaveTextContent("添加 Bot");
   expect(screen.getByText("暂无频道成员")).toBeVisible();
   rerender(<Members {...properties} members={[{ ...member, status: "left" }]} />);
   expect(screen.getByRole("heading", { name: "已退出 1" })).toBeVisible();
@@ -979,39 +984,33 @@ it("首读、失败、空名单和只有退出记录互不混淆，同名同职�
   expect(screen.getByRole("button", { name: /查看成员 小周 right-suffix/ })).toBeVisible();
 });
 
-it("添加成员菜单兼容 actionHost 挂载、键盘打开回焦、再次点击关闭及切频道收起", () => {
-  const host = document.createElement("div");
-  document.body.appendChild(host);
+it("添加 Bot 菜单支持键盘打开回焦、再次点击关闭及切频道收起", () => {
   const member: Member = { project_id: "p", channel_id: "c", id: "m1", name: "林青", role: "开发", status: "active", join_kind: "manual", created_at };
-  const baseProps = { path: channel, providers: [], profiles: [], members: [member], actions: host, onMutation: vi.fn(), onMention: vi.fn() };
-  try {
-    const { rerender } = render(<Members {...baseProps} />);
-    const trigger = within(host).getByRole("button", { name: "添加成员" });
-    expect(trigger).toHaveAttribute("aria-haspopup", "menu");
-    expect(trigger).toHaveAttribute("aria-expanded", "false");
+  const baseProps = { path: channel, providers: [], profiles: [], members: [member], onMutation: vi.fn(), onMention: vi.fn() };
+  const { rerender } = render(<Members {...baseProps} />);
+  const trigger = screen.getByRole("button", { name: "添加 Bot" });
+  expect(trigger).toHaveAttribute("aria-haspopup", "menu");
+  expect(trigger).toHaveAttribute("aria-expanded", "false");
 
-    trigger.focus();
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    const menu = screen.getByRole("menu", { name: "添加成员" });
-    expect(menu).toHaveFocus();
-    expect(trigger).toHaveAttribute("aria-expanded", "true");
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  const menu = screen.getByRole("menu", { name: "添加成员" });
+  expect(menu).toHaveFocus();
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
 
-    fireEvent.pointerDown(trigger);
-    fireEvent.click(trigger);
-    expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
+  fireEvent.pointerDown(trigger);
+  fireEvent.click(trigger);
+  expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
 
-    trigger.focus();
-    fireEvent.keyDown(trigger, { key: "ArrowDown" });
-    fireEvent.keyDown(screen.getByRole("menu", { name: "添加成员" }), { key: "Enter" });
-    expect(screen.getByRole("dialog", { name: "添加成员" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
-    expect(trigger).toHaveFocus();
+  trigger.focus();
+  fireEvent.keyDown(trigger, { key: "ArrowDown" });
+  fireEvent.keyDown(screen.getByRole("menu", { name: "添加成员" }), { key: "Enter" });
+  expect(screen.getByRole("dialog", { name: "添加成员" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+  expect(trigger).toHaveFocus();
 
-    fireEvent.click(trigger);
-    expect(screen.getByRole("menu", { name: "添加成员" })).toBeVisible();
-    rerender(<Members {...baseProps} path="/api/v1/projects/p/channels/c2" />);
-    expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
-  } finally {
-    host.remove();
-  }
+  fireEvent.click(trigger);
+  expect(screen.getByRole("menu", { name: "添加成员" })).toBeVisible();
+  rerender(<Members {...baseProps} path="/api/v1/projects/p/channels/c2" />);
+  expect(screen.queryByRole("menu", { name: "添加成员" })).toBeNull();
 });

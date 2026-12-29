@@ -15,9 +15,18 @@
   border-radius: var(--radius-xs);
   background: var(--color-hover-strong);
 }
-.read-skeleton[data-kind="rows"] .read-skeleton-bar {
-  height: 28px;
+.read-skeleton[data-kind="rows"] .read-skeleton-bar,
+.read-skeleton[data-kind="accounts"] .read-skeleton-bar {
+  height: 36px;
   border-radius: var(--radius-sm);
+}
+.read-skeleton[data-kind="usage"] .read-skeleton-bars {
+  gap: var(--space-3);
+}
+.read-skeleton-bar[data-size="block"] {
+  height: 180px;
+  width: 100%;
+  border-radius: var(--radius-control);
 }
 .read-skeleton-bar[data-size="heading"] {
   height: 18px;

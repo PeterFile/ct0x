@@ -40,6 +40,12 @@ it("预测收起期间开启减弱动画，立即移除旧日期和说明并保�
   expect(screen.getByText("预计 1 月 2 日用量")).toBeVisible();
 });
 
+it("单个孤立数据点也渲染方形标记且不含渐变填充", () => {
+  const { container } = render(<Chart {...labels} data={[{ value: 42 }]} format={value => value + " Token"} />);
+  expect(container.querySelectorAll(".ui-chart-marker")).toHaveLength(1);
+  expect(container.querySelector("linearGradient")).toBeNull();
+});
+
 it("没有记录不画图，有历史记录但没有预测时只显示历史日期和极值", () => {
   const { container, rerender } = render(<Chart {...labels} data={[]} />);
   expect(container).toBeEmptyDOMElement();

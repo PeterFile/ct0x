@@ -176,7 +176,7 @@ export function Input({
             onChange?.(e);
             onValueChange?.(e.target.value);
           }}
-          className={`h-full w-full min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed ${s.text}`}
+          className={`h-full w-full min-w-0 flex-1 bg-transparent text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed ${s.text} ${clearable ? "[&::-webkit-search-cancel-button]:hidden" : ""}`}
           spellCheck={rest.type === "email" || rest.type === "url" ? false : undefined}
           {...rest}
         />

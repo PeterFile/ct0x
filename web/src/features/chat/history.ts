@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { PointerEvent, RefObject } from "react";
+import { scrollRevealMs } from "../../ui/scrollThumb";
 import { ApiError, channelPath, errorText, query, readLocal, request, streamKey, writeLocal } from "../../api/client";
 import { directChatsPath, directPath, inDirectChat } from "../../api/directChats";
 import { subscribeMessageUpdates } from "../../api/events";
@@ -210,6 +211,10 @@ function rows(list: HTMLElement) {
   return list.querySelectorAll<HTMLElement>("[data-message], [data-turn]");
 }
 
+function readingTop(list: HTMLElement) {
+  return list.getBoundingClientRect().top + (Number.parseFloat(getComputedStyle(list).paddingTop) || 0);
+}
+
 export function captureReadingPosition(path: string) {
   const key = `aw:v1:position:${path}`;
   const position = readLocal<MessageAnchor | "latest">(key, "latest");
@@ -289,7 +294,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
       remember("latest");
       return;
     }
-    const top = node.getBoundingClientRect().top;
+    const top = readingTop(node);
     for (const row of rows(node)) {
       const rect = row.getBoundingClientRect();
       if (rect.bottom <= top) continue;
@@ -339,11 +344,11 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     return scrollable;
   }
 
-  function locate(id: string) {
+  const locate = useCallback((id: string) => {
     setLocated(id);
     setFailure(undefined);
     setTarget({ message: id, offset: 0 });
-  }
+  }, []);
 
   useEffect(() => {
     if (jump && jump.ticket !== handled) {
@@ -401,7 +406,7 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
     for (const row of rows(node)) {
       if ("message" in anchor ? row.dataset.message !== anchor.message :
         row.dataset.turn !== anchor.turn || row.dataset.part !== anchor.part) continue;
-      node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+      node.scrollTop += row.getBoundingClientRect().top - readingTop(node) - anchor.offset;
       restoredTop.current = node.scrollTop;
       settledTop.current = node.scrollTop;
       if (node.clientHeight > 0 && node.scrollHeight - node.clientHeight - node.scrollTop <= 1) remember("latest");
@@ -452,8 +457,6 @@ export function useTimeline(path: string, visible: boolean, feed: ReturnType<typ
 
   return { list, stream, rememberScroll, locate, located, following, reading, attentive, latest, failure, unread };
 }
-
-const scrollRevealMs = 900;
 
 export function useScrollReveal(
   list: RefObject<HTMLDivElement | null>,

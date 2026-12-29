@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } fro
 import type { TaskDetails } from "../../api/types";
 import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
+import { Facts } from "../../ui/RecordDisplay";
 import { DropdownMenu, type DropdownMenuGroup, type DropdownMenuItem } from "../../ui/DropdownMenu";
 import { formatDateTime, formatShortDateTime, statusTone } from "../../ui/format";
 import { Icon } from "../../Icon";
@@ -103,8 +104,8 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
   return <div className="task-overview">
     <div className="task-activity-title">
       <Title key={task.title} title={task.title} />
-      {showLatest && <Button type="button" variant="link" onClick={showLatest}>
-        最新活动<Icon name="down" size={14} />
+      {showLatest && <Button type="button" variant="icon" aria-label="最新活动" data-tip="到最新" onClick={showLatest}>
+        <Icon name="down" size={16} />
       </Button>}
       {groups.length > 0 && <DropdownMenu key={task.id} portal menuLabel="任务操作" groups={groups}
         trigger={<Button ref={moreTriggerRef} type="button" variant="icon" className="task-more-trigger"
@@ -113,13 +114,15 @@ export function TaskOverview({ task, activity, context, moreActions, moreTrigger
         </Button>} />}
     </div>
     <div className="task-byline">
-      <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
-        {taskStatusLabel(task)}
-      </Badge>
-      {!!task.repository_ids?.length && <span>已选 {task.repository_ids.length} 个仓库</span>}
-      {created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
-        <time dateTime={task.created_at}>创建于 {formatShortDateTime(task.created_at)}</time>
-      </Button>}
+      <Facts rows={[
+        ["任务状态", <Badge data-state={state} data-tone={statusTone(state)} icon={<TaskMark task={task} />}>
+          {taskStatusLabel(task)}
+        </Badge>],
+        ["创建时间", created && <Button type="button" variant="link" className="task-created" aria-label={created} data-tip={created} data-tip-on-click>
+          <time dateTime={task.created_at}>{formatShortDateTime(task.created_at)}</time>
+        </Button>],
+        ["工作仓库", !!task.repository_ids?.length && `${task.repository_ids.length} 个`],
+      ]} />
     </div>
     <TaskParticipants activity={activity} context={context} task={task} />
     {dependencies}

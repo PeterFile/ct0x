@@ -52,20 +52,13 @@ export function UsageTrend({ days, onChange }: { days: UsageReport["days"]; onCh
   const sameYear = first.slice(0, 4) === last.slice(0, 4);
   const amount = (period: Interval) => count(period.tokens) + " Token";
   const label = (period: Interval) => [intervalLabel(period), amount(period), coverage(period)].filter(Boolean).join("，");
-  if (periods.length === 1) return <section aria-label="用量趋势" className="usage-trend">
-    <h3>Token 趋势</h3>
-    <button className="usage-day" type="button" aria-label={label(active)} onClick={() => onChange({ from: first, to: last })}>
-      <time dateTime={first}>{first}</time>
-      <strong>{amount(active)}</strong>
-    </button>
-  </section>;
   return <Chart aria-label="用量趋势" className="usage-trend" label={<h3>Token 趋势</h3>}
     value={amount(active)} description={<>
-      <span>{active === peak ? "峰值区间" : "预览区间"} <span>{intervalLabel(active)}</span></span>
+      <span>{periods.length > 1 ? (active === peak ? "峰值区间 " : "预览区间 ") : ""}<span>{intervalLabel(active)}</span></span>
       {coverage(active) && <small>{coverage(active)}</small>}
     </>}
-    startLabel={first} endLabel={last}
-    format={value => value === peak.tokens ? <span className="usage-peak">{count(value)}</span> : count(value)}
+    startLabel={first} endLabel={first === last ? "" : last}
+    format={count}
     data={periods.map((period, index) => {
       const previous = periods[index - 1];
       return {

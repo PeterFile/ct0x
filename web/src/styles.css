@@ -123,6 +123,9 @@ svg { flex: none; vertical-align: middle; }
 .ws-settings :is(input:not([type=radio], [type=checkbox], [type=range], [type=file], [type=button], [type=submit]), textarea):focus:not(:user-invalid, [aria-invalid=true]) {
   border-color: var(--color-indicator);
 }
+:is(.ws-settings, .scope-settings) .ui-text-control:has(> :is(input, textarea):focus-visible) {
+  box-shadow: 0 0 0 1px var(--color-indicator);
+}
 :where(input, textarea, select):is(:user-invalid, [aria-invalid=true]) { border-color: var(--color-danger); }
 :where(input, textarea, select):disabled { opacity: var(--opacity-disabled); cursor: not-allowed; }
 :where(input:not([type=radio], [type=checkbox], [type=file], [type=range]), textarea, select):enabled:hover {
@@ -313,7 +316,7 @@ strong[data-member-tint="gray"] { color: var(--color-member-name-gray); }
   color: var(--color-canvas);
   transform: translateY(calc(-100% - var(--space-6)));
 }
-.skip-link:focus { transform: translateY(0); }
+.skip-link:focus-visible { transform: translateY(0); }
 .ws-stack { display: grid; align-content: start; gap: var(--space-3); min-width: 0; }
 .workspace-page { max-width: var(--settings-width); }
 .technical-facts > summary {

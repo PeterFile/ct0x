@@ -314,7 +314,7 @@ describe("SpendBreakdown", () => {
     );
 
     expect(screen.getByText("运行中")).toBeInTheDocument();
-    expect(container.querySelectorAll(".ui-spend-matrix-dot")).toHaveLength(9);
+    expect(container.querySelector(".ui-spend-running-dot")).not.toBeNull();
 
     const finishedSteps: SpendStep[] = [
       { id: "s1", label: "读取任务", breakdown: { alpha: 0.5 } },
@@ -334,7 +334,7 @@ describe("SpendBreakdown", () => {
     expect(screen.getByText("已结算")).toBeInTheDocument();
     expect(screen.getByTestId("spend-remaining")).toHaveTextContent("剩余 $0.52 / $3.00");
     await waitFor(() => expect(screen.getByTestId("spend-total")).toHaveTextContent("$2.48"));
-    await waitFor(() => expect(container.querySelectorAll(".ui-spend-matrix-dot")).toHaveLength(0));
+    await waitFor(() => expect(container.querySelector(".ui-spend-running-dot")).toBeNull());
   });
 
   it("遵循减少动态效果偏好并立即更新数值与状态标记", () => {

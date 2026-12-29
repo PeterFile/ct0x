@@ -55,7 +55,6 @@
 .dead-letters li + li { margin-top: var(--space-1); }
 .dead-letters time { color: var(--color-secondary); }
 .dead-letter-actions { flex-wrap: wrap; gap: var(--space-1); }
-.dead-letter-actions .schedule-filter { white-space: nowrap; }
 .dead-letter-actions :is(label, .button-link) { margin-right: auto; }
 .dead-letter-actions button { font-size: var(--text-compact); min-height: 2rem; }
 .dead-letter-editor { padding-top: var(--space-2); }

@@ -99,9 +99,9 @@ function Activity({ task, context, questions, expanded, children, toggle }: {
           </span>
           <time dateTime={at}>{!preview && "创建于 "}{elapsed(new Date(at))}</time>
         </span>
-        {visible.length > 0 && <span className="subarea-avatar-stack" role="group" aria-label={speakersLabel}>
+        {visible.length > 0 && <span className="subarea-avatar-stack" data-tip-group role="group" aria-label={speakersLabel}>
           {visible.map(speaker => (
-            <span key={speaker.id} className="subarea-avatar-stack-item" aria-hidden="true">
+            <span key={speaker.id} className="subarea-avatar-stack-item" data-avatar-name={speaker.name} aria-hidden="true">
               <Avatar id={speaker.id} kind={speaker.kind} size={20} />
             </span>
           ))}

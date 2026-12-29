@@ -1,8 +1,6 @@
-import type { ReactNode } from "react";
-import type { ProviderStatus } from "../../api/types";
-import { Disclosure } from "../../ui/Accordion";
-import { statusTone } from "../../ui/format";
-import { Facts, TimeHint } from "../../ui/RecordDisplay";
+import type { ProviderInstallations, ProviderStatus } from "../../api/types";
+import { AlertBanner } from "../../ui/Alert";
+import { TechnicalFacts, TimeHint, type FactRows } from "../../ui/RecordDisplay";
 import { connectionModelRef } from "../ConnectionModelSelect";
 import "./provider-report.css";
 
@@ -26,56 +24,9 @@ function recorded(at?: string) {
   return at ? <TimeHint at={at} className="inspection-time" /> : undefined;
 }
 
-function statusWord(status: string, label: string) {
-  return <span className="ops-provider-mark" data-tone={statusTone(status)}>{label}</span>;
-}
-
 function limitation(status: ProviderStatus) {
   const native = status.native_execution;
   if (native) return native.ready ? "可启动，执行后仍需核验内核回执。" : native.reason || "原生执行条件未满足。";
-}
-
-function foreground(status: ProviderStatus) {
-  return status.install !== "installed" || status.account === "logged_out" || status.native_execution?.ready === false ||
-    status.connectivity === "limited" || status.connectivity === "unavailable" || (status.transport === "pty" && !status.pty_agent);
-}
-
-function containsWarning(text?: string) {
-  return !!text && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|尚未完成检测|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(text);
-}
-
-type Field = [string, ReactNode];
-
-function InspectionRecord({ subject, detail }: { subject: Field; detail: Field }) {
-  const rows = [subject, detail].filter(([, value]) => value != null && value !== "");
-  if (!rows.length) return null;
-  return <dl className="ops-facts inspection-record">
-    {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-  </dl>;
-}
-
-function ModelObservation({ status }: { status: ProviderStatus }) {
-  const observed = status.connectivity_evidence;
-  if (!observed) return null;
-  return <>
-    <InspectionRecord subject={["模型连通性事件", modelOutcomes[observed.outcome] || observed.outcome]}
-      detail={["模型观测时间", recorded(observed.observed_at)]} />
-    {observed.resets_at && <Facts rows={[["额度重置时间", recorded(observed.resets_at)]]} />}
-  </>;
-}
-
-function activeObservation(status: ProviderStatus) {
-  return status.connectivity === "limited" || status.connectivity === "unavailable";
-}
-
-function earlyEvidence(status: ProviderStatus) {
-  return !!status.evidence && !savedChoice(status) && status.evidence !== status.native_execution?.reason &&
-    (foreground(status) || containsWarning(status.evidence));
-}
-
-function LocalInspection({ status }: { status: ProviderStatus }) {
-  return <InspectionRecord subject={["本地检测证据", savedChoice(status) ? undefined : status.evidence]}
-    detail={["本地检测时间", recorded(status.checked_at)]} />;
 }
 
 function savedChoice(status: ProviderStatus) {
@@ -89,48 +40,44 @@ export function pendingInspection(status?: ProviderStatus) {
   return savedChoice(status);
 }
 
-export function ProviderSummary({ status, description, website, inlineReceipt }: {
-  status: ProviderStatus; description?: string; website?: ReactNode; inlineReceipt?: boolean;
+function providerWarnings(status: ProviderStatus) {
+  const items: string[] = [];
+  if (status.install === "missing") items.push("尚未安装程序，运行前请先安装。");
+  else if (status.install === "incompatible") items.push("当前版本不兼容，请更换为兼容版本。");
+  if (status.account === "logged_out") items.push("当前未登录，请先在本机完成登录。");
+  const observed = status.connectivity_evidence;
+  if (status.connectivity === "unavailable") {
+    items.push(observed ? (modelOutcomes[observed.outcome] || observed.outcome) : "服务商当前不可用。");
+  } else if (status.connectivity === "limited") {
+    items.push(observed ? (modelOutcomes[observed.outcome] || observed.outcome) : "服务商当前受限。");
+  }
+  if (status.transport === "pty" && !status.pty_agent) {
+    items.push("此终端仅供人工控制，不能用于成员执行。");
+  }
+  if (status.native_execution?.ready === false) {
+    items.push(status.native_execution.reason || "原生执行条件未满足。");
+  }
+  return items;
+}
+
+export function ProviderSummary({ status, description, inlineReceipt }: {
+  status: ProviderStatus; description?: string; inlineReceipt?: boolean;
 }) {
-  const { last_run: last, resolved_model: resolved, route, account_provider: vendor } = status.connection ?? {};
-  const verified = route && new Date(route.observed_at).getUTCFullYear() > 1;
-  const routing = route?.reason || (verified ? "已验证" : status.capabilities?.machine_model ? "未验证" : undefined);
-  const warning = containsWarning(description);
-  const showSite = !description || status.install === "missing" || status.install === "incompatible" || warning;
-  const manual = status.transport === "pty" && !status.pty_agent;
+  const warnings = providerWarnings(status);
+  if (description && /限制|受限|警告|风险|权限|阻断|禁止|拒绝|无法|不兼容|失败|仅限|需要|凭据|不支持|明文|尚未完成检测|\b(?:only|warning|risk|permission|requires?|denied|blocked|unsupported|insecure)\b/i.test(description)) {
+    warnings.push(description);
+  }
   const pending = pendingInspection(status);
-  return <>
-    {warning && <p className="inspection-warning">{description}</p>}
-    {description && !warning && <Disclosure className="provider-description" label="本机发现说明">
-      <p>{description}</p>
-      {!showSite && website}
-    </Disclosure>}
-    {showSite && website && <Facts rows={[["官方网站", website]]} />}
-    <div className="provider-health">
-      <dl>
-        <div><dt>安装</dt><dd>{statusWord(status.install, install[status.install])}</dd></div>
-        <div><dt>账户</dt><dd>{statusWord(status.account, account[status.account])}</dd>
-          {vendor && <><dt className="sr-only">账户厂商</dt><dd>{vendor}</dd></>}
-        </div>
-        <div><dt>连通性</dt><dd>{statusWord(status.connectivity, connectivity[status.connectivity])}</dd></div>
-      </dl>
-    </div>
-    <div className="provider-findings">
-      {manual && <p className="inspection-warning">此终端仅供人工控制，不能用于成员执行。</p>}
-      {status.native_execution && <p className={status.native_execution.ready ? undefined : "inspection-warning"}>
-        <span>原生执行</span>{limitation(status)}
-      </p>}
-      {earlyEvidence(status) && <LocalInspection status={status} />}
-      {activeObservation(status) && <ModelObservation status={status} />}
-      {status.capabilities?.connection_config && <>
-        <InspectionRecord subject={["后台结构化选人", routing]} detail={["选人核验时间", recorded(route?.observed_at)]} />
-        {resolved && <Facts rows={[["当前模型", connectionModelRef(resolved)]]} />}
-        <InspectionRecord subject={["最近实际模型", connectionModelRef(last?.connection?.resolved_model)]}
-          detail={["最近模型回执", recorded(last?.observed_at)]} />
-      </>}
-      {pending && !inlineReceipt && <p role="status">{pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}</p>}
-    </div>
-  </>;
+  const showPending = pending && !inlineReceipt;
+  if (!warnings.length && !showPending) return null;
+  return <div className="provider-findings">
+    {warnings.length > 0 && <AlertBanner size="sm" variant="warning" title={warnings[0]}>
+      {warnings.length > 1 && warnings.slice(1).map(item => <p key={item}>{item}</p>)}
+    </AlertBanner>}
+    {showPending && <p role="status" className="provider-pending">
+      {pending === "model" ? `${status.display_name || status.id} 模型选择已保存，检测尚未完成。` : "服务商选择已保存，检测尚未完成。"}
+    </p>}
+  </div>;
 }
 
 function Abilities({ status }: { status: ProviderStatus }) {
@@ -146,19 +93,40 @@ function Abilities({ status }: { status: ProviderStatus }) {
   </div>;
 }
 
-export function ProviderReport({ status }: { status: ProviderStatus }) {
+export function ProviderReport({ status, candidates }: {
+  status: ProviderStatus;
+  candidates?: ProviderInstallations["candidates"];
+}) {
+  const { last_run: last, resolved_model: resolved, route, account_provider: vendor } = status.connection ?? {};
+  const verified = route && new Date(route.observed_at).getUTCFullYear() > 1;
+  const routing = route?.reason || (verified ? "已验证" : status.capabilities?.machine_model ? "未验证" : undefined);
+  const observed = status.connectivity_evidence;
   const transport = status.transport === "pty" ? (status.pty_agent ? "终端（支持成员执行）" : "终端（人工控制）") : status.transport;
-  return <Disclosure className="provider-inspection" label="检测详情与回执">
-    {!activeObservation(status) && <ModelObservation status={status} />}
-    <Facts rows={[["能力", <Abilities status={status} />]]} />
-    <InspectionRecord subject={["本次检测路径", status.path && <code>{status.path}</code>]}
-      detail={["本次检测版本", status.version]} />
-    <Facts rows={[
-      ["传输协议", transport],
-      ["当前配置版本", status.connection?.config_revision],
-      ["最近运行配置版本", status.connection?.last_run?.connection?.config_revision],
-      ["最近运行账户厂商", status.connection?.last_run?.connection?.account_provider],
-    ]} />
-    {!earlyEvidence(status) && <LocalInspection status={status} />}
-  </Disclosure>;
+  const discoveredPaths = candidates?.map(item => item.path).filter(path => path && path !== status.path);
+  const rows: FactRows = [
+    ["安装状态", install[status.install]],
+    ["账户状态", account[status.account]],
+    ["账户厂商", vendor],
+    ["连通性", connectivity[status.connectivity]],
+    ["当前模型", connectionModelRef(resolved)],
+    ["最近实际模型", connectionModelRef(last?.connection?.resolved_model)],
+    ["最近模型回执", recorded(last?.observed_at)],
+    ["模型连通性事件", observed && (modelOutcomes[observed.outcome] || observed.outcome)],
+    ["模型观测时间", recorded(observed?.observed_at)],
+    ["额度重置时间", recorded(observed?.resets_at)],
+    ["后台结构化选人", routing],
+    ["选人核验时间", recorded(route?.observed_at)],
+    ["原生执行", limitation(status)],
+    ["检测路径", status.path],
+    ["检测版本", status.version],
+    ["本机发现路径", discoveredPaths?.length ? discoveredPaths.join("\n") : undefined],
+    ["传输协议", transport],
+    ["能力", <Abilities status={status} />],
+    ["本地检测证据", savedChoice(status) ? undefined : status.evidence],
+    ["本地检测时间", recorded(status.checked_at)],
+    ["最近运行账户厂商", last?.connection?.account_provider],
+  ];
+  return <div className="provider-inspection">
+    <TechnicalFacts label="诊断详情" rows={rows} />
+  </div>;
 }

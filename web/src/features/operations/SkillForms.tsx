@@ -1,9 +1,12 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { SkillInput, SkillSnapshot } from "../../api/types";
 import type { useSkillDraft } from "./skill-draft";
 import { Disclosure } from "../../ui/Accordion";
-import { Check, Form, Submit } from "../../ui/FormControls";
+import { AlertBanner } from "../../ui/Alert";
+import { Button } from "../../ui/Button";
+import { Form } from "../../ui/FormControls";
 import { Input } from "../../ui/Input";
+import { Switch } from "../../ui/Switch";
 import { Textarea } from "../../ui/Textarea";
 import { failure, type PanelContext, type Write } from "./shared";
 
@@ -34,7 +37,7 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
         onSaved(result.id);
       } else save({ ...draft, pending: false, rejected, submitted: rejected ? undefined : body });
     }}>
-      <Input label={<span>技能名称 <span className="ws-required" aria-hidden="true">*</span></span>}
+      <Input size="sm" label={<span>技能名称 <span className="ws-required" aria-hidden="true">*</span></span>}
         hint="列表名称限小写字母、数字和连字符，最多 64 字符。"
         name="name" placeholder="例如 source-check" required value={draft.name}
         pattern=".*\S.*" title="请输入技能名称。"
@@ -55,18 +58,25 @@ export function SkillEditor({ context, write, onSaved, editor }: Props & { edito
         onChange={event => save({ name: draft.name, content: event.currentTarget.value })} />
       <div className="skill-destination">
         <span>{target}</span>
-        <Submit label="保存频道技能草稿" busy={busy} primary />
+        <Button type="submit" variant="primary" size="sm" disabled={busy}>保存频道技能草稿</Button>
       </div>
     </Form>
   </div>;
 }
 
 export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Props & { skill: SkillSnapshot; refreshing: boolean }) {
+  const [confirmed, setConfirmed] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
   const projectOnly = skill.project_id && skill.project_id === context.scope?.project_id && !skill.channel_id;
   const archived = !!context.readOnly && !(projectOnly && context.archivedScope === "channel");
+  const disabled = archived || refreshing || write.busy || !skill.project_id;
   return <Disclosure variant="plain" className="skill-promotion" label="提升为全局技能">
-    <Form readOnly={archived || refreshing || write.busy || !skill.project_id} onSubmit={async data => {
-      if (!data.has("confirm") || !skill.project_id || skill.content === undefined) return;
+    <Form readOnly={disabled} onSubmit={async () => {
+      if (!confirmed) {
+        toggleRef.current?.focus();
+        return;
+      }
+      if (!skill.project_id || skill.content === undefined) return;
       const body: SkillInput = {
         name: skill.name, content: "", project_id: skill.project_id, channel_id: skill.channel_id, promote_from: skill.id,
       };
@@ -77,11 +87,14 @@ export function PromoteSkill({ context, write, onSaved, skill, refreshing }: Pro
       if (result) onSaved(result.id);
     }}>
       <div className="skill-destination"><strong>{skill.name}</strong><span>→ 全局技能库</span></div>
-      {!skill.project_id && <p role="alert">无法核实来源项目，请重新读取技能快照。</p>}
-      {refreshing && <p role="status">正在核对原快照…</p>}
-      {archived && <p>恢复{context.archivedScope === "project" ? "项目" : "频道"}后才能提升。</p>}
-      <Check label={skill.resources?.length ? "确认允许在全局技能库复用此正文和资源" : "确认允许在全局技能库复用此正文"} name="confirm" required />
-      <Submit label="确认提升" busy={write.busy} primary />
+      {!skill.project_id && <AlertBanner size="sm" variant="danger" title="无法核实来源项目，请重新读取技能详情。" />}
+      {refreshing && <p role="status">正在核对技能详情…</p>}
+      {archived && <AlertBanner size="sm" variant="warning" title={`恢复${context.archivedScope === "project" ? "项目" : "频道"}后才能提升。`} />}
+      <Switch ref={toggleRef} size="sm" name="confirm" checked={confirmed} disabled={disabled} onCheckedChange={setConfirmed}
+        label={skill.resources?.length ? "确认允许在全局技能库复用此正文和资源" : "确认允许在全局技能库复用此正文"} />
+      <div className="skill-actions">
+        <Button type="submit" variant="primary" size="sm" disabled={disabled}>确认提升</Button>
+      </div>
     </Form>
   </Disclosure>;
 }

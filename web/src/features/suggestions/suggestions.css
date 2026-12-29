@@ -3,7 +3,7 @@
   width: min(46rem, calc(100vw - 24px));
   height: min(44rem, calc(100dvh - 24px));
   border: var(--border-strong);
-  border-radius: var(--radius-overlay);
+  border-radius: var(--radius-modal);
   background: var(--color-panel);
   font-size: var(--text-compact);
   line-height: var(--leading-chat);
@@ -143,6 +143,47 @@
   text-align: end;
   user-select: none;
 }
+.suggestion-model,
+.suggestion-provider {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.suggestion-provider .ops-provider-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-xs);
+}
+.suggestion-provider .ops-provider-icon img {
+  width: 16px;
+  height: 16px;
+}
+.suggestion-report {
+  grid-template-columns: minmax(0, 1fr);
+  font-size: var(--text-compact);
+  line-height: var(--leading-chat);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.suggestion-report-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.suggestion-report-bar h2 {
+  margin: 0;
+  font-size: var(--text-body);
+  font-weight: var(--weight-semibold);
+  color: var(--color-heading);
+}
+.suggestion-report-project {
+  color: var(--color-secondary);
+  font-size: var(--text-compact);
+}
+.suggestion-inline-code { margin-top: var(--space-2); }
+.suggestion-inline-code .suggestion-code { margin-top: var(--space-2); }
 @media (width < 44rem) {
   .ui-dialog.ui-layer.suggestions { --layer-gap: var(--space-3); width: calc(100vw - 12px); }
   .suggestion-fields { grid-template-columns: minmax(0, 1fr); }

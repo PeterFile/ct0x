@@ -77,7 +77,7 @@ async page => {
     const original = originals.find(item => item.name === name);
     if (updating) {
       if (!original || original.project_id !== projectID) throw Error(name + " 重开后丢失或范围错误");
-      await button(name + " " + scope + " · " + (git ? "Git 导入" : "本地导入")).click();
+      await button(name + " " + scope + (git ? " Git 导入" : "本地导入")).click();
       await checkDetail(name, first, originalFile);
     } else {
       await button("导入技能").click();
@@ -119,7 +119,8 @@ async page => {
     if (updating) {
       await button("版本历史").click();
       const history = page.getByRole("article", { name: /^技能版本/ });
-      await history.filter({ hasText: updatedFile }).waitFor();
+      await history.first().getByText("当前版本", { exact: true }).waitFor();
+      await history.nth(1).getByRole("button").click();
       await history.filter({ hasText: originalFile }).getByRole("button", { name: "回滚到此版本" }).click();
       const versions = "skills/" + saved.id + "/versions" + (projectID ? "?project_id=" + projectID : "");
       if ((await read(versions)).current_id !== saved.id) throw Error(name + " 确认前已回滚");
@@ -132,7 +133,7 @@ async page => {
           current.current_id !== original.id || current.items.length !== 2) throw Error(name + " 回滚未保留原快照和新版历史");
       await capture(file + "-restored", button("检查更新"));
     }
-    await button(projectID ? (width === 390 ? "返回聊天" : "关闭详情") : "关闭设置，返回聊天").click();
+    await button(projectID ? (width === 390 ? "返回聊天" : "关闭详情") : "返回工作区").click();
   }
   return "skill-import-e2e passed " + (updating ? "update and rollback" : "import");
 }

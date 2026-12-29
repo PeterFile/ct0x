@@ -1,4 +1,33 @@
-.ws-shell[data-context=members] .im-context-body { padding: 12px 14px 28px; }
+.channel-members-trigger {
+  min-width: 34px;
+  min-height: 36px;
+  padding: 2px 5px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  corner-shape: round;
+  color: var(--color-muted);
+  background: transparent;
+}
+.channel-members-trigger:is(:hover, [aria-expanded=true]) { background: var(--color-hover); }
+.channel-members-trigger:focus-visible { outline: 2px solid var(--color-accent); }
+@container main (max-width: 400px) {
+  .channel-members-trigger .avatar-group > span { font-size: 24px; }
+  .channel-members-trigger .avatar-art { width: 1em; height: 1em; }
+}
+.channel-members-popover.ui-popover-panel { z-index: calc(var(--layer-popover) - 1); }
+.channel-members-popover > .ui-popover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 8px 8px;
+  max-height: min(480px, calc(100dvh - 112px));
+}
+.member-directory {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.channel-members-popover .ui-dropdown-root { flex: none; }
+.channel-members-popover .member-add { width: 100%; background: var(--color-hover); }
 .member-directory > h3 {
   margin: 0;
   padding: 4px 8px;
@@ -30,6 +59,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   display: grid;
   place-items: center;
   background: transparent;
@@ -126,11 +156,6 @@
 }
 .member-actions { display: flex; gap: 2px; }
 .member-actions .icon-button { border-radius: var(--radius-sm); }
-.member-actions .member-add { gap: 4px; padding-inline: 4px; font-size: var(--text-compact); }
-@media (max-width: 23.99rem) {
-  .ws-shell[data-context=members] .im-context-header { padding-inline: 8px; gap: 4px; }
-  .member-actions .member-add svg { display: none; }
-}
 .member-actions .icon-button:hover:not(:disabled) {
   background: var(--color-hover-strong);
   color: var(--color-heading);
@@ -285,6 +310,7 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  corner-shape: round;
   background: transparent;
 }
 .bot-avatar:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--color-selected-strong); }
@@ -296,6 +322,7 @@
   height: 20px;
   padding: 3px;
   border-radius: 50%;
+  corner-shape: round;
   border: var(--border-strong);
   background: var(--color-raised);
 }

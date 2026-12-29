@@ -4,6 +4,7 @@
   --color-inset: #101012;
   --color-aside: #131315;
   --color-panel: #161618;
+  --color-chat-header: color-mix(in srgb, var(--color-panel) 86%, transparent);
   --color-surface: #1c1c1f;
   --color-composer: #202024;
   --color-composer-shell: #282828;
@@ -49,6 +50,8 @@
   --color-spine: rgb(255 255 255 / 14%);
   --color-scrollbar: rgb(255 255 255 / 14%);
   --color-scrollbar-hover: rgb(255 255 255 / 24%);
+  --color-scrollbar-pinned: #d6d6d6;
+  --color-scrollbar-outline: #ffffff;
   --color-heading: #f4f4f6;
   --color-text: #dfdfe4;
   --color-secondary: #b5b5be;
@@ -194,9 +197,8 @@
   --layer-popover: 20;
   --layer-heading: 4;
   --column-side: clamp(14rem, 19vw, 15.5rem);
-  --settings-width: 47.5rem;
+  --settings-width: 60rem;
   --settings-inset-top: 20px;
-  --settings-width-wide: 67.5rem;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -237,14 +239,16 @@
   --track: #3b3b3b;
   --track-strong: #484848;
   --series-1: #4c8dff;
-  --treemap-1: #33486d;
-  --treemap-2: #304160;
-  --treemap-3: #2f3c55;
-  --treemap-4: #2e3a4c;
-  --treemap-5: #2d3543;
-  --treemap-6: #2a323c;
-  --treemap-7: #2a3038;
-  --treemap-tip-label: #606064;
+  --treemap-1: #243d63;
+  --treemap-2: #22464b;
+  --treemap-3: #36335c;
+  --treemap-4: #473c28;
+  --treemap-5: #254436;
+  --treemap-6: #48323e;
+  --treemap-7: #2c2e35;
+  --treemap-stroke: rgb(255 255 255 / 9%);
+  --treemap-stroke-hover: rgb(255 255 255 / 22%);
+  --treemap-tip-label: #93939e;
   --select: #216ef4;
   --select-text: #82adfd;
   --select-soft: rgb(33 110 244 / 18%);
@@ -260,10 +264,6 @@
   --alert-success: rgb(18 161 80 / 20%);
   --alert-warning: rgb(245 165 36 / 18%);
   --alert-danger: rgb(229 72 77 / 20%);
-  --ai-start: #8c59ff;
-  --ai-end: #5db7e1;
-  --grad-primary: linear-gradient(#f5f5f7, #e9e9ec 50%, #d8d8db);
-  --shadow-btn-primary: inset 0 1px 0 rgb(255 255 255 / 90%), inset 0 -1px 1px rgb(0 0 0 / 15%);
   --shadow-btn-secondary: 0 1px 2px rgb(0 0 0 / 6%);
   --shadow-card: 0 1px 2px rgb(0 0 0 / 8%);
   --shadow-control: 0 0 0 1px rgb(255 255 255 / 5%);

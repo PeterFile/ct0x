@@ -17,9 +17,10 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, Search } from "lucide-react";
+import { ScrollRail } from "./ScrollRail";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
+import { usePanelEntrance } from "./usePanelEntrance";
 import { useOnePress } from "./useOnePress";
-import { fastSpring, useReduce } from "./useReduce";
 import "./dropdown-menu.css";
 
 export type DropdownMenuPlacement = "top" | "bottom";
@@ -140,7 +141,6 @@ function DropdownMenuPanel({
   onClose,
 }: PanelProps) {
   const present = useIsPresent();
-  const reduce = useReduce();
   const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const onCloseRef = useRef(onClose);
@@ -405,6 +405,7 @@ function DropdownMenuPanel({
     }
   };
 
+  const reduce = usePanelEntrance(panelRef, present && pos.ready, pos.side);
   const top = pos.side === "top";
   const from = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: top ? 6 : -6 };
   const originX = align === "start" ? "0%" : align === "center" ? "50%" : "100%";
@@ -426,10 +427,10 @@ function DropdownMenuPanel({
       data-side={pos.side}
       data-align={align}
       data-reduce={reduce || undefined}
-      initial={from}
-      animate={{ opacity: pos.ready ? 1 : 0, scale: 1, y: 0 }}
+      initial={false}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
       exit={{ ...from, pointerEvents: "none", transition: { duration: reduce ? 0 : 0.12 } }}
-      transition={reduce ? { duration: 0 } : fastSpring}
+      transition={{ duration: 0 }}
       onKeyDown={handleKeyDown}
       className={`ui-kit ui-dropdown-panel ${className}`.trim()}
       style={{
@@ -471,6 +472,7 @@ function DropdownMenuPanel({
           if (!normalizedQuery) setActiveId(null);
         }}
       >
+        <ScrollRail mode="menu" />
         {visibleGroups.length === 0 ? (
           <div className="ui-dropdown-empty" role="status">{emptyText}</div>
         ) : (

@@ -40,6 +40,7 @@
   padding: 8px 6px 16px;
   margin: 0;
 }
+.history-results.ws-stack[data-rail] { padding-inline-end: 16px; }
 .history-search form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 12px 4px; flex: none; }
 .history-search form > .ui-field { flex: 1 1 128px; }
 .history-search form .ui-field > div:has(.icon-button) { padding-inline-end: 4px; }

@@ -160,7 +160,6 @@ function AnimatedStatCard({
   const x = (i: number) => PAD.left + (n > 1 ? (i / (n - 1)) * plotW : plotW / 2);
   const y = (v: number) => PAD.top + (1 - (v - domain.lo) / span) * (HEIGHT - PAD.top - PAD.bottom);
   const line = straight(pts.map((v, i) => [x(i), y(v)]));
-  const area = data.length > 1 ? `${line}L${r2(x(last))},${HEIGHT}L${r2(x(0))},${HEIGHT}Z` : "";
   const prevLine = prevDrawn ? straight(prevDrawn.map((v, i) => [x(i), y(v)])) : "";
 
   const dir = delta === undefined ? null : delta > 0 ? "up" : delta < 0 ? "down" : "flat";
@@ -246,22 +245,6 @@ function AnimatedStatCard({
       {n > 0 && (
         <div ref={plotRef} className="relative mt-4 [contain:inline-size]" style={{ height: HEIGHT }}>
           <svg role="img" aria-label={summary} width={measured || "100%"} height={HEIGHT} className="block overflow-visible">
-            <defs>
-              <linearGradient id={`${uid}-area`} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor={ink} stopOpacity={0.18} />
-                <stop offset="100%" stopColor={ink} stopOpacity={0} />
-              </linearGradient>
-            </defs>
-            {area && (
-              <motion.path
-                d={area}
-                fill={`url(#${uid}-area)`}
-                initial={reduce ? false : { opacity: 0 }}
-                animate={{ opacity: run ? 1 : 0 }}
-                transition={reduce ? { duration: 0 } : { duration: 0.6, delay: 0.5 }}
-              />
-            )}
-
             {prevLine && (
               <motion.path
                 d={prevLine}
@@ -269,8 +252,8 @@ function AnimatedStatCard({
                 stroke="var(--fg-subtle)"
                 strokeOpacity={PREV_OPACITY}
                 strokeWidth={1.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: previous && run ? 1 : 0 }}
                 transition={reduce ? { duration: 0 } : previous ? { duration: 0.4, delay: 0.25 } : { duration: 0.18 }}
@@ -279,39 +262,41 @@ function AnimatedStatCard({
                 }}
               />
             )}
-            {data.length > 0 && (
+            {data.length > 1 && (
               <motion.path
                 d={line}
                 fill="none"
                 stroke={ink}
                 strokeWidth={1.5}
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                strokeLinecap="square"
+                strokeLinejoin="miter"
                 initial={reduce ? false : { pathLength: 0 }}
                 animate={run ? { pathLength: 1 } : { pathLength: 0 }}
                 transition={{ duration: reduce ? 0 : 1, ease }}
               />
             )}
-            {data.length > 0 && (
-              <motion.circle
-                cx={x(last)}
-                cy={y(pts[last])}
-                r={3.5}
-                fill="var(--surface)"
+            {pts.map((v, i) => (
+              <motion.rect
+                key={i}
+                x={r2(x(i) - 3)}
+                y={r2(y(v) - 3)}
+                width={6}
+                height={6}
+                fill={i === last ? ink : "var(--surface)"}
                 stroke={ink}
                 strokeWidth={1.5}
-                initial={reduce ? false : { scale: 0 }}
-                animate={run ? { scale: 1 } : { scale: 0 }}
-                transition={reduce ? { duration: 0 } : { ...fastSpring, delay: 0.85 }}
+                initial={reduce ? false : { opacity: 0 }}
+                animate={run ? { opacity: 1 } : { opacity: 0 }}
+                transition={reduce ? { duration: 0 } : { duration: 0.2, delay: i === last ? 0.5 : 0.2 }}
               />
-            )}
+            ))}
             {active !== null && (
               <g aria-hidden>
                 <line x1={x(active)} x2={x(active)} y1={0} y2={HEIGHT} stroke="var(--track-strong)" strokeWidth={1} />
                 {previous && active < previous.length && (
-                  <circle cx={x(active)} cy={y(previous[active])} r={3.5} fill="var(--surface)" stroke="var(--fg-subtle)" strokeWidth={1.5} />
+                  <rect x={r2(x(active) - 3)} y={r2(y(previous[active]) - 3)} width={6} height={6} fill="var(--surface)" stroke="var(--fg-subtle)" strokeWidth={1.5} />
                 )}
-                {active < data.length && <circle cx={x(active)} cy={y(pts[active])} r={4} fill={ink} stroke="var(--surface)" strokeWidth={2} />}
+                {active < data.length && <rect x={r2(x(active) - 3.5)} y={r2(y(pts[active]) - 3.5)} width={7} height={7} fill={ink} stroke="var(--surface)" strokeWidth={1.5} />}
               </g>
             )}
           </svg>

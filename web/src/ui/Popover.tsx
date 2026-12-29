@@ -18,7 +18,7 @@ import {
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import { X } from "lucide-react";
-import { fastSpring, useReduce } from "./useReduce";
+import { usePanelEntrance } from "./usePanelEntrance";
 import { useOnePress } from "./useOnePress";
 import "./popover.css";
 
@@ -103,7 +103,6 @@ export function Popover({
   className = "",
 }: PopoverProps) {
   const id = useId();
-  const reduce = useReduce();
   const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false);
   const [inner, setInner] = useState(defaultOpen);
   const open = !disabled && (openProp ?? inner);
@@ -175,6 +174,8 @@ export function Popover({
         : { side, left, y, arrow: arrowX, ready: true }
     );
   }, [placement, align, avoidCollisions, portal, width, gap]);
+
+  if (!open && pos.ready) setPos({ ...pos, ready: false });
 
   const panelRef = useCallback(
     (node: HTMLDivElement | null) => {
@@ -299,12 +300,12 @@ export function Popover({
       setRestoreOnExit(false);
       setEngaged(true);
       if (panel.current) place();
-      else setPos((p) => ({ ...p, ready: false }));
       setOpen(true);
     }
   };
 
   const layer = (node: ReactNode) => (portal ? hydrated && createPortal(node, document.body) : node);
+  const reduce = usePanelEntrance(panel, open && pos.ready, pos.side);
   const top = pos.side === "top";
   const from = reduce ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: top ? 6 : -6 };
   const api: PopoverApi = { close: () => close(true) };
@@ -331,10 +332,10 @@ export function Popover({
               aria-describedby={description ? `${id}-desc` : undefined}
               aria-label={title ? undefined : ariaLabel}
               tabIndex={-1}
-              initial={from}
-              animate={{ opacity: pos.ready ? 1 : 0, scale: 1, y: 0, pointerEvents: "auto" }}
+              initial={false}
+              animate={{ opacity: 1, scale: 1, y: 0, pointerEvents: "auto" }}
               exit={{ ...from, pointerEvents: "none", transition: { duration: reduce ? 0 : 0.12 } }}
-              transition={reduce ? { duration: 0 } : fastSpring}
+              transition={{ duration: 0 }}
               style={{
                 width,
                 maxWidth: `calc(100vw - ${EDGE * 2}px)`,
