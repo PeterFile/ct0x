@@ -225,7 +225,7 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   for (const span of mentionBar.querySelectorAll("span")) {
     fireEvent.pointerEnter(span, { pointerType: "mouse", buttons: 0 });
   }
-  act(() => vi.advanceTimersByTime(400));
+  act(() => vi.advanceTimersByTime(600));
   expect(screen.queryByRole("dialog")).toBeNull();
 
   const codeElements = container.querySelectorAll("code, pre");
@@ -238,7 +238,7 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   fireEvent.click(inlineMark);
   expect(screen.queryByRole("dialog")).toBeNull();
   fireEvent.pointerEnter(inlineMark, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   const memberCard = screen.getByRole("dialog", { name: "成员预览 林青" });
   expect(memberCard).toHaveTextContent("前端架构");
   expect(memberCard).toHaveTextContent("codex");
@@ -253,7 +253,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   ]);
   fireEvent.pointerLeave(inlineMark, { pointerType: "mouse" });
   fireEvent.pointerEnter(taskNodes[0], { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
   const taskCard = screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" });
   expect(taskCard).toHaveTextContent("进行中");
@@ -267,7 +266,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   expect(phishLink).toHaveAttribute("target", "_blank");
   fireEvent.pointerLeave(taskNodes[0], { pointerType: "mouse" });
   fireEvent.pointerEnter(phishLink, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   const linkCard = screen.getByRole("dialog", { name: "外部链接预览 evil.test" });
   expect(linkCard).toHaveTextContent("HTTPS");
   expect(linkCard).toHaveTextContent("/login");
@@ -278,7 +276,6 @@ it("落盘消息正文为绑定的 @成员、#任务与外链提供严格只读�
   const httpLink = screen.getByRole("link", { name: "纯文本入口" });
   fireEvent.pointerLeave(phishLink, { pointerType: "mouse" });
   fireEvent.pointerEnter(httpLink, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(60));
   const httpCard = screen.getByRole("dialog", { name: "外部链接预览 legacy.example.org" });
   expect(httpCard).toHaveTextContent("HTTP");
   expect(httpCard).toHaveTextContent("未加密连接（http）");
@@ -379,7 +376,7 @@ it("staticLinks 为 true 时不挂载任何 HoverCard，且未打开卡片时 Me
 
   const mention = view.container.querySelector('mark[data-member-id="m1"]')!;
   fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
-  act(() => vi.advanceTimersByTime(300));
+  act(() => vi.advanceTimersByTime(500));
   expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("空闲");
   view.rerender(<Harness tick={3} offline={true} />);
   expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toHaveTextContent("连接中断，当前动作未知");

@@ -2905,20 +2905,18 @@ it("消息流跨消息悬停热切换同一时刻仅开一张只读卡，输入�
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   try {
     fireEvent.pointerEnter(mention, { pointerType: "mouse", buttons: 0 });
-    act(() => vi.advanceTimersByTime(300));
+    act(() => vi.advanceTimersByTime(500));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "成员预览 林青" })).toBeInTheDocument();
 
     fireEvent.pointerLeave(mention, { pointerType: "mouse" });
     fireEvent.pointerEnter(taskRef, { pointerType: "mouse", buttons: 0 });
     expect(screen.queryByRole("dialog", { name: "成员预览 林青" })).toBeNull();
-    act(() => vi.advanceTimersByTime(60));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "任务预览 导出月报 CSV" })).toBeInTheDocument();
 
     fireEvent.pointerLeave(taskRef, { pointerType: "mouse" });
     fireEvent.pointerEnter(link, { pointerType: "mouse", buttons: 0 });
-    act(() => vi.advanceTimersByTime(60));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "外部链接预览 docs.example.com" })).toBeInTheDocument();
   } finally {
