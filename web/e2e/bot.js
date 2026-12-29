@@ -187,7 +187,9 @@ async page => {
   await modelOverride.click();
   const reset = await save(button(editing, "保存频道配置"), "PATCH", "/members/" + second.id);
   checkInherited(reset);
-  await panel.getByText(role, { exact: true }).waitFor();
+  await editing.waitFor({ state: "hidden" });
+  await panel.getByRole("article").filter({ has: button(page, "设置 " + name + " 的 Agent") })
+    .getByText(role, { exact: true }).waitFor();
   await button(panel, "成员操作 " + name).click();
   await by(page, "menuitem", "将" + name + "移出频道").click();
   const left = await save(button(panel, "确认移出" + name), "DELETE", "/members/" + second.id);
